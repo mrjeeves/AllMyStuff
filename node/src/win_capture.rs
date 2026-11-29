@@ -44,6 +44,8 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_OUTDUPL_POINTER_SHAPE_INFO,
 };
 
+use crate::win_privilege::DesktopFollower;
+
 /// One captured desktop frame, already RGBA.
 pub struct RawFrame {
     pub rgba: Vec<u8>,
@@ -72,9 +74,67 @@ impl Drop for Session {
     }
 }
 
+fn spawn_capture<C, T: Send + 'static>(
+    prepare: impl FnOnce() -> Result<(C, T), String> + Send + 'static,
+    pump: impl FnOnce(C, &AtomicBool, &mut DesktopFollower) + Send + 'static,
+) -> Result<(Session, T), String> {
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let thread = std::thread::spawn(move || {
+        crate::os_perf::boost_media_thread();
+        let mut desktop = DesktopFollower::new();
+        follow_input_desktop(&mut desktop);
+        match prepare() {
+            Ok((capture, info)) => {
+                if ready_tx.send(Ok(info)).is_ok() {
+                    pump(capture, &stop_thread, &mut desktop);
+                }
+            }
+            Err(error) => {
+                let _ = ready_tx.send(Err(error));
+            }
+        }
+    });
+    let session = Session {
+        stop,
+        thread: Some(thread),
+    };
+    let info = ready_rx
+        .recv()
+        .map_err(|_| "Windows capture thread exited before startup".to_string())??;
+    Ok((session, info))
+}
+
+fn follow_input_desktop(desktop: &mut DesktopFollower) {
+    if desktop.follow() {
+        tracing::info!(desktop = %desktop.desktop_name(), "Windows capture attached to the input desktop");
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+#[ignore = "requires an interactive Windows display and a hardware D3D11 device"]
+fn fresh_cpu_and_gpu_capture_receive_frames_from_the_console() {
+    let monitor = xcap::Monitor::all()
+        .unwrap()
+        .into_iter()
+        .find(|monitor| monitor.is_primary().unwrap_or(false))
+        .expect("an active primary display");
+    let monitor_id = monitor.id().unwrap();
+    let (session, frames, _) = start(monitor_id).unwrap();
+    let frame = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(frame.width > 0 && frame.height > 0);
+    drop(session);
+
+    let gpu = start_gpu(monitor_id, 720).unwrap();
+    let frame = gpu.frames.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!((frame.out_w, frame.out_h), gpu.out_size);
+}
+
 /// Begin duplicating the monitor with this id (xcap's monitor id — the
 /// raw `HMONITOR` value, which is also what `DXGI_OUTPUT_DESC` carries).
-/// Fails fast on the caller's thread when the output can't be duplicated
+/// Returns the setup error when the output can't be duplicated
 /// right now (someone else holds it, RDP session), so the caller can fall
 /// back without waiting on a channel.
 /// A live duplication: the session handle, its frame stream, and the
@@ -93,10 +153,6 @@ pub fn start_named(
     monitor_id: u32,
     stable_name: Option<&str>,
 ) -> Result<StartedDuplication, String> {
-    let mut dup = match stable_name {
-        Some(name) => Duplication::new_named(name)?,
-        None => Duplication::new(monitor_id)?,
-    };
     // A shallow channel: the consumer drains to the freshest frame each
     // tick; anything it hasn't taken by the time two more arrive is stale.
     let (tx, rx) = mpsc::sync_channel::<RawFrame>(2);
@@ -106,27 +162,27 @@ pub fn start_named(
     // the copy). Best-effort — an unused lane just means fresh allocations,
     // exactly the old behaviour.
     let (reclaim_tx, reclaim_rx) = mpsc::sync_channel::<Vec<u8>>(4);
-    dup.reclaim = Some(reclaim_rx);
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_thread = stop.clone();
-    let thread = std::thread::spawn(move || pump(dup, &stop_thread, &tx));
-    Ok((
-        Session {
-            stop,
-            thread: Some(thread),
+    let stable_name = stable_name.map(str::to_owned);
+    let (session, ()) = spawn_capture(
+        move || {
+            let mut duplication = match stable_name {
+                Some(name) => Duplication::new_named(&name)?,
+                None => Duplication::new(monitor_id)?,
+            };
+            duplication.reclaim = Some(reclaim_rx);
+            Ok((duplication, ()))
         },
-        rx,
-        reclaim_tx,
-    ))
+        move |duplication, stop, desktop| pump(duplication, stop, &tx, desktop),
+    )?;
+    Ok((session, rx, reclaim_tx))
 }
 
-fn pump(mut dup: Duplication, stop: &AtomicBool, tx: &mpsc::SyncSender<RawFrame>) {
-    // The duplication readback competes with whatever loaded the GPU/CPU —
-    // the exact condition the stream exists for.
-    crate::os_perf::boost_media_thread();
-    // Follows desktop switches so a UAC prompt is *captured* rather than
-    // freezing the stream — see the ACCESS_LOST arm below.
-    let mut desktop = crate::win_privilege::DesktopFollower::new();
+fn pump(
+    mut dup: Duplication,
+    stop: &AtomicBool,
+    tx: &mpsc::SyncSender<RawFrame>,
+    desktop: &mut DesktopFollower,
+) {
     while !stop.load(Ordering::SeqCst) {
         match dup.next_frame(100) {
             Ok(Some(frame)) => {
@@ -149,31 +205,6 @@ fn pump(mut dup: Duplication, stop: &AtomicBool, tx: &mpsc::SyncSender<RawFrame>
                 tracing::debug!(
                     "duplication of {device_name} ({old_id:#x}) lost — re-acquiring by name"
                 );
-                // The secure-desktop case, and the reason this loop used to
-                // look like a freeze: a duplication belongs to the desktop its
-                // thread is attached to, so once Windows switches to `Winlogon`
-                // for a UAC prompt, re-acquiring from a thread still standing on
-                // `Default` rebuilds a duplication of a desktop nobody is
-                // looking at. Every re-acquire "succeeds" and every frame is the
-                // stale desktop, for as long as the prompt is up.
-                //
-                // Attaching to the input desktop first is what fixes it.
-                // Attaching needs SYSTEM (the `Winlogon` desktop admits nobody
-                // else), so on an unprivileged agent `follow` simply returns
-                // false and the retry loop below rides the prompt out as it
-                // always did. This is only reached on `ACCESS_LOST` — a desktop
-                // switch — never per frame.
-                if desktop.follow() {
-                    tracing::info!(
-                        "capture: following desktop switch to {:?}{}",
-                        desktop.desktop_name(),
-                        if desktop.on_secure_desktop() {
-                            " (secure desktop — UAC prompt)"
-                        } else {
-                            ""
-                        }
-                    );
-                }
                 // DXGI requires the lost duplication interface to be
                 // released before DuplicateOutput is attempted again.
                 drop(dup.dup.take());
@@ -182,6 +213,8 @@ fn pump(mut dup: Duplication, stop: &AtomicBool, tx: &mpsc::SyncSender<RawFrame>
                     if stop.load(Ordering::SeqCst) {
                         return;
                     }
+                    // The console can switch again while the output recovers.
+                    follow_input_desktop(desktop);
                     match Duplication::new_named(&device_name) {
                         Ok(mut d) => {
                             // The reclaim lane outlives the duplication —
@@ -845,7 +878,7 @@ pub use gpu_lane::{start_gpu, start_gpu_named, GpuFrame, GpuLane};
 #[cfg(feature = "host")]
 mod gpu_lane {
     use super::*;
-    use crate::gpu_pipeline::{create_video_device, GpuConvert, NV12_RING};
+    use crate::gpu_pipeline::{create_video_device, encoder_device_manager, GpuConvert, NV12_RING};
     use windows::Win32::Foundation::LUID;
     use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, D3D11_USAGE_DEFAULT};
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -946,6 +979,39 @@ mod gpu_lane {
         stable_name: Option<&str>,
         out_edge: u32,
     ) -> Result<GpuLane, String> {
+        let (tx, frames) = mpsc::sync_channel::<GpuFrame>(2);
+        let (release, release_rx) = mpsc::sync_channel::<usize>(NV12_RING);
+        let stable_name = stable_name.map(str::to_owned);
+        let (session, startup) = spawn_capture(
+            move || prepare_gpu(monitor_id, stable_name.as_deref(), out_edge, release_rx),
+            move |mut capture, stop, desktop| pump_gpu(&mut capture, stop, &tx, desktop),
+        )?;
+        let manager = encoder_device_manager(&startup.device)?;
+        Ok(GpuLane {
+            session,
+            frames,
+            release,
+            device: startup.device,
+            manager,
+            adapter_luid: startup.adapter_luid,
+            out_size: startup.out_size,
+            src_size: startup.src_size,
+        })
+    }
+
+    struct GpuStartup {
+        device: ID3D11Device,
+        adapter_luid: LUID,
+        out_size: (u32, u32),
+        src_size: (u32, u32),
+    }
+
+    fn prepare_gpu(
+        monitor_id: u32,
+        stable_name: Option<&str>,
+        out_edge: u32,
+        release: mpsc::Receiver<usize>,
+    ) -> Result<(GpuDup, GpuStartup), String> {
         let (device, context) = create_video_device()?;
         let bound = unsafe {
             match stable_name {
@@ -966,7 +1032,6 @@ mod gpu_lane {
         }
         let (dw, dh) = crate::video::fit_within_even(sw, sh, out_edge);
         let gpu = GpuConvert::on_device(device.clone(), context.clone(), sw, sh, dw, dh)?;
-        let manager = gpu.manager();
         let adapter_luid = unsafe {
             let dxgi: IDXGIDevice = device.cast().map_err(|e| e.to_string())?;
             let adapter: IDXGIAdapter = dxgi.GetAdapter().map_err(|e| e.to_string())?;
@@ -984,11 +1049,13 @@ mod gpu_lane {
             desc.AdapterLuid
         };
         let clean = bgra_default_texture(&device, sw, sh)?;
-        let (tx, rx) = mpsc::sync_channel::<GpuFrame>(2);
-        let (release_tx, release_rx) = mpsc::sync_channel::<usize>(NV12_RING);
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_thread = stop.clone();
-        let mut d = GpuDup {
+        let startup = GpuStartup {
+            device: device.clone(),
+            adapter_luid,
+            out_size: (dw, dh),
+            src_size: (sw, sh),
+        };
+        let capture = GpuDup {
             device,
             context,
             dup: Some(bound.dup),
@@ -1006,23 +1073,9 @@ mod gpu_lane {
             have_clean: false,
             presented: None,
             last_emit: Instant::now(),
-            release: release_rx,
+            release,
         };
-        let device = d.device.clone();
-        let thread = std::thread::spawn(move || pump_gpu(&mut d, &stop_thread, &tx));
-        Ok(GpuLane {
-            session: Session {
-                stop,
-                thread: Some(thread),
-            },
-            frames: rx,
-            release: release_tx,
-            device,
-            manager,
-            adapter_luid,
-            out_size: (dw, dh),
-            src_size: (sw, sh),
-        })
+        Ok((capture, startup))
     }
 
     /// A GPU-resident BGRA texture with no bind flags — copy target, blt
@@ -1093,12 +1146,12 @@ mod gpu_lane {
         release: mpsc::Receiver<usize>,
     }
 
-    // SAFETY: all COM state lives on a multithread-protected device and is
-    // driven only by the capture thread this value moves onto at spawn.
-    unsafe impl Send for GpuDup {}
-
-    fn pump_gpu(d: &mut GpuDup, stop: &AtomicBool, tx: &mpsc::SyncSender<GpuFrame>) {
-        crate::os_perf::boost_media_thread();
+    fn pump_gpu(
+        d: &mut GpuDup,
+        stop: &AtomicBool,
+        tx: &mpsc::SyncSender<GpuFrame>,
+        desktop: &mut DesktopFollower,
+    ) {
         while !stop.load(Ordering::SeqCst) {
             // Slots the consumer has finished with go back into rotation
             // before we look for a frame to put in one.
@@ -1122,11 +1175,18 @@ mod gpu_lane {
                     // A lost duplication must be released before DXGI will
                     // permit DuplicateOutput on the replacement interface.
                     drop(d.dup.take());
+                    // Wait for the new desktop's pixels before composing any
+                    // cursor-only frames. The previous desktop is stale.
+                    d.have_clean = false;
+                    d.cursor = None;
+                    d.ptr_visible = false;
+                    d.presented = None;
                     let deadline = Instant::now() + Duration::from_secs(10);
                     loop {
                         if stop.load(Ordering::SeqCst) {
                             return;
                         }
+                        follow_input_desktop(desktop);
                         match unsafe { duplicate_output_named(&d.device, &device_name) } {
                             Ok(bound) => {
                                 let desc = unsafe { bound.dup.GetDesc() };

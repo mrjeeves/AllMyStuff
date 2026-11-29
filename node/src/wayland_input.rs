@@ -213,11 +213,22 @@ impl Injector {
         Self::default()
     }
 
+    #[cfg(test)]
     pub(crate) fn apply(
         &mut self,
         route: &str,
         peer: &str,
         action: InputAction,
+    ) -> Result<(), String> {
+        self.apply_if_active(route, peer, action, || true)
+    }
+
+    pub(crate) fn apply_if_active(
+        &mut self,
+        route: &str,
+        peer: &str,
+        action: InputAction,
+        still_active: impl FnOnce() -> bool,
     ) -> Result<(), String> {
         match &action {
             InputAction::Unknown => return Ok(()),
@@ -256,6 +267,11 @@ impl Injector {
             .entry(route.into())
             .or_insert_with(|| RouteState::new(binding));
         let control = state.control()?;
+        // A queued event can start resolving its capture before revocation
+        // and only find a live capture afterward. Check again before sending it.
+        if !still_active() {
+            return Ok(());
+        }
         match action {
             InputAction::MouseMove { x, y, .. } => {
                 control.absolute(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))
@@ -451,6 +467,24 @@ mod tests {
             code: Some(code.into()),
             down,
         }
+    }
+
+    #[test]
+    fn checks_route_lease_after_resolving_capture() {
+        let p = peer();
+        let mut injector = Injector::new();
+        let event = key("a", "KeyA", true);
+        let error = injector
+            .apply_if_active("r", &p, event.clone(), || {
+                panic!("lease check must follow capture lookup")
+            })
+            .unwrap_err();
+        assert!(is_pending(&error));
+
+        let control = Mock::new();
+        let _guard = register(&p, None, control.clone());
+        injector.apply_if_active("r", &p, event, || false).unwrap();
+        assert!(control.events.lock().is_empty());
     }
 
     #[test]

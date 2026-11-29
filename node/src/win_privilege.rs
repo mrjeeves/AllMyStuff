@@ -26,7 +26,7 @@
 //! | Reach | Needs | Gets you |
 //! |---|---|---|
 //! | [`Posture::can_drive_elevated_windows`] | High integrity, **or** UIAccess | Event Viewer, Services, regedit, admin shells |
-//! | [`Posture::can_follow_secure_desktop`] | `SYSTEM` integrity | the UAC consent dialog itself |
+//! | [`Posture::can_follow_secure_desktop`] | `SYSTEM` integrity | Windows sign-in and UAC consent |
 //!
 //! Most repairs need the first. Clicking "Yes" on UAC for the customer needs
 //! the second, and that is only reachable when the session is hosted by the
@@ -204,11 +204,12 @@ mod imp {
         WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
     };
     use windows_sys::Win32::System::StationsAndDesktops::{
-        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, SetThreadDesktop,
+        CloseDesktop, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
+        SetThreadDesktop,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateProcessAsUserW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
-        OpenThreadToken, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW,
+        CreateProcessAsUserW, GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, OpenProcess,
+        OpenProcessToken, OpenThreadToken, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW,
         CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
         STARTUPINFOW,
     };
@@ -1051,9 +1052,6 @@ mod imp {
     /// live one and drops the previous only *after* a successful switch.
     struct Desktop(*mut c_void);
 
-    // SAFETY: HDESK is a kernel handle, valid in any thread of the process.
-    unsafe impl Send for Desktop {}
-
     impl Drop for Desktop {
         fn drop(&mut self) {
             if !self.0.is_null() {
@@ -1064,44 +1062,46 @@ mod imp {
         }
     }
 
-    /// Open the desktop currently receiving input, and read its name.
-    fn open_input_desktop() -> Option<(Desktop, String)> {
-        // SAFETY: documented call; a null return signals failure.
-        let h = unsafe { OpenInputDesktop(0, FALSE, DESKTOP_ALL) };
-        if h.is_null() {
+    fn desktop_name(handle: *mut c_void) -> Option<String> {
+        if handle.is_null() {
             return None;
         }
-        let desktop = Desktop(h);
         let mut buf = [0u16; 256];
         let mut needed = 0u32;
         // SAFETY: `buf` is 256 writable u16s and its byte length is passed exactly.
         let ok = unsafe {
             GetUserObjectInformationW(
-                h,
+                handle,
                 UOI_NAME as i32,
                 buf.as_mut_ptr() as *mut c_void,
                 std::mem::size_of_val(&buf) as u32,
                 &mut needed,
             )
         };
-        let name = if ok != 0 {
+        if ok != 0 {
             let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            String::from_utf16_lossy(&buf[..end])
+            Some(String::from_utf16_lossy(&buf[..end]))
         } else {
-            String::new()
-        };
+            None
+        }
+    }
+
+    /// Open the desktop currently receiving input, and read its name.
+    fn open_input_desktop() -> Option<(Desktop, String)> {
+        let desktop = Desktop(unsafe { OpenInputDesktop(0, FALSE, DESKTOP_ALL) });
+        let name = desktop_name(desktop.0)?;
         Some((desktop, name))
     }
 
     /// Keeps one thread attached to whichever desktop is currently receiving
-    /// input, so capture and injection follow the user across a UAC prompt
-    /// instead of going blind and deaf the moment the secure desktop appears.
+    /// input, including the secure desktop for Windows sign-in and UAC.
     ///
     /// One per thread: `SetThreadDesktop` is a *per-thread* association, and it
     /// fails outright on a thread that owns any window or hook — which is why
     /// the injector and capture threads (neither creates a window) are the two
     /// places this is used.
     pub struct DesktopFollower {
+        original: *mut c_void,
         current: Option<Desktop>,
         name: String,
     }
@@ -1114,14 +1114,17 @@ mod imp {
 
     impl DesktopFollower {
         pub fn new() -> DesktopFollower {
+            // GetThreadDesktop supplies a borrowed handle for this thread.
+            let original = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
             DesktopFollower {
+                original,
                 current: None,
-                name: String::new(),
+                name: desktop_name(original).unwrap_or_default(),
             }
         }
 
         /// The name of the desktop this thread is attached to (`"Default"`,
-        /// `"Winlogon"`, a screensaver desktop), empty before the first attach.
+        /// `"Winlogon"`, a screensaver desktop), when Windows supplies it.
         pub fn desktop_name(&self) -> &str {
             &self.name
         }
@@ -1148,7 +1151,7 @@ mod imp {
                 // call retries.
                 return false;
             };
-            if self.current.is_some() && name == self.name {
+            if name == self.name {
                 return false; // unchanged; `desktop` closes on drop
             }
             // SAFETY: `desktop.0` is a live handle; this thread owns no windows
@@ -1164,6 +1167,16 @@ mod imp {
             self.current = Some(desktop);
             self.name = name;
             true
+        }
+    }
+
+    impl Drop for DesktopFollower {
+        fn drop(&mut self) {
+            if self.current.is_some() && !self.original.is_null() {
+                // CloseDesktop cannot release the handle while the thread is
+                // using it. Return to the borrowed desktop before dropping it.
+                unsafe { SetThreadDesktop(self.original) };
+            }
         }
     }
 }
@@ -1328,8 +1341,9 @@ mod tests {
         assert!(!p.can_follow_secure_desktop());
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn a_follower_starts_unattached() {
+    fn the_follower_stub_has_no_secure_desktop() {
         let f = DesktopFollower::new();
         assert!(!f.on_secure_desktop());
     }

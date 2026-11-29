@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../store.svelte";
+  import { isTauri } from "../tauri";
   import { displayName, networkDisplayName } from "../types";
 
   const meshes = $derived.by(() => {
@@ -36,6 +37,41 @@
   });
   let changingVenue = $state(false);
   let changingMesh = $state(false);
+  let ownerName = $state("");
+  let editingOwner = $state(false);
+  let savingOwner = $state(false);
+  let ownerError = $state("");
+  const startingFleet = $derived(!app.inFleet);
+  const canEditOwner = $derived(startingFleet || app.isFleetOwner);
+  const namePending = $derived(ownerName.trim() !== app.fleetName);
+  const nodeReady = $derived(!isTauri() || app.backendConnected);
+
+  $effect(() => {
+    const liveName = app.fleetName;
+    if (!editingOwner) ownerName = liveName;
+  });
+
+  async function saveOwnerName(event: SubmitEvent) {
+    event.preventDefault();
+    const name = ownerName.trim();
+    if (!nodeReady || !canEditOwner || savingOwner || !name || !namePending) return;
+    savingOwner = true;
+    ownerError = "";
+    try {
+      if (startingFleet) {
+        await app.startFleet(name);
+      } else if (await app.setFleetName(name)) {
+        await app.loadOwnedFleet();
+      } else {
+        return;
+      }
+      editingOwner = false;
+    } catch (error) {
+      ownerError = error instanceof Error ? error.message : String(error);
+    } finally {
+      savingOwner = false;
+    }
+  }
 
   function meshSettings(section: "status" | "servers") {
     if (section === "servers") {
@@ -71,21 +107,53 @@
   <header>
     <h2>Fleet setup</h2>
     {#if !app.inFleet}
-      <button class="btn small" onclick={() => app.openSettings("fleet")}>Start or join a fleet</button>
+      <button class="btn small" onclick={() => app.openSettings("fleet")}>Join a fleet</button>
     {/if}
   </header>
+  <div class="card owner-card">
+    {#if canEditOwner}
+      <form class="owner-row" onsubmit={saveOwnerName}>
+        <label for="workspace-fleet-owner">Fleet Owner Name</label>
+        <input id="workspace-fleet-owner" type="text" placeholder="Enter your name"
+          maxlength="120" autocomplete="name" bind:value={ownerName}
+          aria-describedby={startingFleet ? "workspace-fleet-owner-hint" : undefined}
+          oninput={() => { editingOwner = true; ownerError = ""; }}
+          disabled={savingOwner} />
+        {#if startingFleet || namePending || savingOwner}
+          <button class="btn small primary" type="submit"
+            disabled={!nodeReady || savingOwner || !ownerName.trim() || !namePending}>
+            {savingOwner ? "Saving…" : startingFleet ? "Start fleet" : "Save"}
+          </button>
+        {/if}
+      </form>
+      {#if startingFleet}
+        <p id="workspace-fleet-owner-hint">Start a private fleet with just this device. You can claim your other devices afterward.</p>
+      {/if}
+      {#if ownerError}<p class="owner-error" role="alert">{ownerError}</p>{/if}
+    {:else}
+      <div class="owner-row"><strong>Fleet Owner Name</strong><span>{app.fleetName || "Unnamed owner"}</span></div>
+      <p>Fleet owners can edit this name.</p>
+    {/if}
+  </div>
   <div class="setup-columns">
     <div class="card">
-      <div class="row">
-        <h3>Ready to claim</h3>
-        {#if app.claimables.length}
-          <button class="btn small primary" onclick={() => app.openClaim()}>Review devices</button>
-        {/if}
-      </div>
+      <h3>Ready to claim</h3>
       {#if app.claimables.length}
         <div class="setup-devices">
           {#each app.claimables as device (device.id)}
-            <div class="member row"><span>{displayName(device)}</span><span class="on">Ready</span></div>
+            {@const name = displayName(device)}
+            {@const detail = [device.summary?.os, ...(device.networks ?? [])].filter(Boolean).join(" · ")}
+            {@const sending = app.isSendingClaim(device.id)}
+            <div class="member row">
+              <div class="card-copy">
+                <strong title={name}>{name}</strong>
+                {#if detail}<p title={detail}>{detail}</p>{/if}
+              </div>
+              <button class="btn small primary claim-button" aria-label={sending ? "Sending claim for " + name : "Claim " + name}
+                disabled={!nodeReady || sending} onclick={() => app.claim(device.id)}>
+                {sending ? "Sending…" : "Claim"}
+              </button>
+            </div>
           {/each}
         </div>
       {:else}
@@ -113,7 +181,7 @@
 <div class="networking" aria-label="Private networking">
   <section aria-label="Venue">
     <header><h2>Venue</h2><button class="btn small" onclick={() => meshSettings("servers")}>Manage venues</button></header>
-    <p>Signaling and relays help devices find each other.</p>
+    <p>Virtual "places" for devices to gather and signal to each other.</p>
     {#each app.venues as venue (venue.id)}
       {@const enabled = app.isVenueActive(venue.id)}
       {@const venueMeshes = app.normalNetworks.filter((network) => !app.isLocalClaimMesh(network)
@@ -128,7 +196,7 @@
 
   <section aria-label="Mesh">
     <header><h2>Mesh</h2><button class="btn small" onclick={() => meshSettings("status")}>Manage meshes</button></header>
-    <p>Devices on the same mesh can find and reach each other.</p>
+    <p>Signal "names" that devices gather under at Venues.</p>
     {#each meshes as mesh (mesh.id)}
       <div class="card compact">
         <div class="card-copy"><strong title={mesh.label}>{mesh.label}</strong><p title={mesh.detail}>{mesh.detail}</p></div>
@@ -140,7 +208,7 @@
 
   <section aria-label="Fleet">
     <header><h2>Fleet</h2></header>
-    <p>Devices you own and manage together.</p>
+    <p>Private Mesh for only your personal devices to find each other across Venues.</p>
     <div class="card compact">
       {#if app.inFleet}
         {@const label = app.fleetName ? app.fleetName + "’s fleet" : "Your fleet"}
@@ -167,6 +235,20 @@
   h3 { font-size: 0.83rem; }
   p { color: var(--ink-soft); font-size: 0.8rem; line-height: 1.45; overflow-wrap: anywhere; }
   .card { display: grid; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: 0.83rem; overflow-wrap: anywhere; }
+  .owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
+  .owner-row label { font-weight: 650; }
+  .owner-row input {
+    flex: 1 1 9rem; min-width: 0; max-width: 17rem; color: var(--ink);
+    background: transparent; border: 1px solid transparent; border-bottom: 1px dashed var(--line-strong);
+    border-radius: 0; padding: 0.3rem 0.4rem;
+  }
+  .owner-row input::placeholder { color: var(--ink-soft); font-style: italic; }
+  .owner-row input:hover, .owner-row input:focus {
+    background: var(--surface-2); border-bottom-color: var(--accent-ink);
+  }
+  .owner-row span { color: var(--ink-soft); }
+  .owner-card .owner-error { color: var(--danger); }
+  .claim-button { flex-shrink: 0; }
   .row span:last-child { color: var(--ink-soft); font-size: 0.73rem; }
   .row span.on, .switch-control .on, .fleet-status .on { color: var(--ok); }
   .compact { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0.45rem; }

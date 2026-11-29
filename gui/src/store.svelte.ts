@@ -802,6 +802,7 @@ class AppStore {
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
   claimOpen = $state(false);
+  private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
    *  (opened from the link button in its card's button bar) — the same
@@ -1452,21 +1453,21 @@ class AppStore {
   /** Name (or rename) the fleet — members only (the backend enforces it;
    *  the demo mirrors the rule). The renamed roster gossips out and every
    *  member converges, exactly like a kick. */
-  async setFleetName(name: string) {
+  async setFleetName(name: string): Promise<boolean> {
     const clean = name.trim();
     if (this.backendConnected) {
       try {
         await fleetSetName(clean);
-        // No toast — the fleet name shows its new value in the pane immediately.
+        return true;
       } catch (e) {
         this.toast("warn", `Couldn't name the fleet: ${String(e)}`);
+        return false;
       }
-      return;
     }
     // Demo/web: apply the same membership rule locally.
     if (!this.ownedFleet || !this.isFleetMember(this.localId)) {
       this.toast("warn", "You can't name a fleet you aren't in");
-      return;
+      return false;
     }
     if ((this.ownedFleet.name ?? "") !== clean) {
       this.ownedFleet = {
@@ -1475,11 +1476,17 @@ class AppStore {
         version: this.ownedFleet.version + 1,
       };
     }
-    // No toast — the fleet name shows its new value in the pane immediately.
+    return true;
   }
 
   async startFleet(name: string): Promise<void> {
     if (!isTauri()) {
+      if (!this.inFleet) {
+        const device = this.localNode;
+        if (!device) throw new Error("This device is still connecting");
+        if (device.claimable) throw new Error("Turn off claim mode before starting a fleet");
+        this.addToDemoFleet(device);
+      }
       if (this.ownedFleet) this.ownedFleet = { ...this.ownedFleet, name: name.trim() };
       return;
     }
@@ -6712,6 +6719,10 @@ class AppStore {
 
   // ---- ownership / claiming ---------------------------------------
 
+  isSendingClaim(nodeId: string): boolean {
+    return this.sendingClaims.includes(canonicalNodeId(nodeId));
+  }
+
   /** Adopt a device as one of yours. Honours Task 4: this only works when
    *  the device is *claimable* (booted in claim mode, still unowned) or
    *  already says you own it — you can't flat-out take a box that has an
@@ -6734,12 +6745,17 @@ class AppStore {
       return;
     }
     if (this.backendConnected) {
+      const claimId = canonicalNodeId(nodeId);
+      if (this.sendingClaims.includes(claimId)) return;
+      this.sendingClaims = [...this.sendingClaims, claimId];
       // The device confirms by re-advertising presence with owner = us (the
       // `claimed` ownership event toasts the success); a delivery failure
       // rejects, so the ask never silently goes nowhere.
-      claimNode(nodeId).catch((e) => {
-        this.toast("warn", `Couldn't ask ${n.label} to join: ${String(e)}`);
-      });
+      void claimNode(nodeId)
+        .catch((e) => this.toast("warn", `Couldn't ask ${n.label} to join: ${String(e)}`))
+        .finally(() => {
+          this.sendingClaims = this.sendingClaims.filter((id) => id !== claimId);
+        });
       this.toast("info", `Asking ${n.label} to join your fleet…`);
     } else {
       // Demo/web: the claimable device accepts and joins the fleet, so the

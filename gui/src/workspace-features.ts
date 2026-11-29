@@ -2,7 +2,7 @@
 export const workspaceFeatures = [
   { id: "remote-control", title: "Remote control", description: "Control a desktop and pop out its monitors.", icon: "🖥" },
   { id: "private-networking", title: "Private networking", description: "Claim devices and manage your fleet, meshes, and venues.", icon: "⌘" },
-  { id: "always-on", title: "Always On", description: "Keep devices reachable after a reboot.", icon: "∞" },
+  { id: "always-on", title: "Always On", description: "Keep this device reachable in the background.", icon: "∞" },
   { id: "support", title: "Support", description: "Give or receive remote help with a support number.", icon: "🛟" },
   { id: "sites", title: "Sites", description: "Reach services, even with mapped storage.", icon: "🌐" },
   { id: "mapped-drives", title: "Mapped drives", description: "Mount shared folders as native drives.", icon: "💾" },

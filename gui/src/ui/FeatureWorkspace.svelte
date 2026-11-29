@@ -63,7 +63,8 @@
 </script>
 
 <section class="features" aria-label="Features">
-  <nav class="feature-subnav" aria-label="All features">
+  <nav class="feature-subnav" class:grid-header={!selected} aria-label="All features">
+    {#if !selected}<h1 class="grid-title">Features</h1>{/if}
     {#each workspaceFeatures as feature (feature.id)}
       <button class="feature-jump" aria-current={feature.id === selected?.id ? "page" : undefined}
         onclick={() => choose(feature)}>
@@ -74,7 +75,7 @@
     {/each}
   </nav>
   <div class="feature-viewport" bind:this={viewport}>
-    <div class="content">
+    <div class="content" class:grid-content={!selected}>
       {#if selected}
         <header class="view-head">
           <div>
@@ -152,9 +153,6 @@
         </div>
         {/if}
       {:else}
-        <header class="view-head">
-          <h1>Features</h1>
-        </header>
         <div class="feature-grid">
           {#each workspaceFeatures as feature (feature.id)}
             <button class="tile" onclick={() => choose(feature)}>
@@ -182,10 +180,13 @@
   }
   .feature-viewport { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
   .content { max-width: 1220px; margin: auto; padding: clamp(1rem, 3vw, 2.55rem); }
+  .grid-content { padding-block-start: 0.9rem; }
   .feature-subnav {
     position: relative; z-index: 2; flex: none; display: flex; flex-wrap: wrap; justify-content: center;
     gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);
   }
+  .feature-subnav.grid-header { justify-content: flex-start; align-items: center; }
+  .grid-title { flex: none; margin-inline: 0.4rem 0.65rem; font-size: 1.05rem; }
   .feature-jump {
     position: relative; padding: 0.38rem 0.56rem; white-space: nowrap; color: var(--ink-soft);
     font: inherit; font-size: 0.8rem; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;

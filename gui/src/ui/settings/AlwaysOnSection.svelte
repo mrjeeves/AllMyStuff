@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { isTauri } from "../../tauri";
+  import AlwaysOnIllustration from "./AlwaysOnIllustration.svelte";
 
   let { featureView = false }: { featureView?: boolean } = $props();
   const web = !isTauri();
@@ -71,8 +72,9 @@
 <div class="section" class:feature-view={featureView}>
   {#if !featureView}
     <h3>Always On</h3>
-    <p class="lead">Keep this machine available when the window is closed.</p>
   {/if}
+
+  <AlwaysOnIllustration platform={svc?.platform} systemService={svc?.scope === "system"} />
 
   {#if web}
     <section class="block">
@@ -81,113 +83,113 @@
       </p>
     </section>
   {:else}
-    <!-- Startup -->
-    <section class="block">
-      <div class="title">Startup</div>
-      <label class="toggle">
-        <input
-          type="checkbox"
-          checked={autostartOn}
-          onchange={(e) => app.setAutostart(e.currentTarget.checked)}
-        />
-        <span>
-          <b>Start with computer</b>
-          <span class="hint">Launch AllMyStuff automatically when you log in.</span>
-        </span>
-      </label>
-      <label class="toggle" class:disabled={!autostartOn}>
-        <input
-          type="checkbox"
-          checked={wb?.start_minimized ?? false}
-          disabled={!autostartOn}
-          onchange={(e) => app.setWindowBehavior({ start_minimized: e.currentTarget.checked })}
-        />
-        <span>
-          <b>Start minimized</b>
-          <span class="hint">
-            Open in the {trayWord} instead of showing the window.
-          </span>
-        </span>
-      </label>
-    </section>
-
-    <!-- Window behaviour -->
-    <section class="block">
-      <div class="title">Window</div>
-      <label class="toggle">
-        <input
-          type="checkbox"
-          checked={wb?.close_to_tray ?? false}
-          onchange={(e) => app.setWindowBehavior({ close_to_tray: e.currentTarget.checked })}
-        />
-        <span>
-          <b>Closing keeps it running</b>
-          <span class="hint">
-            Close the window without quitting AllMyStuff.
-          </span>
-        </span>
-      </label>
-      <label class="toggle">
-        <input
-          type="checkbox"
-          checked={wb?.minimize_to_tray ?? false}
-          onchange={(e) => app.setWindowBehavior({ minimize_to_tray: e.currentTarget.checked })}
-        />
-        <span>
-          <b>Minimize to the {trayWord}</b>
-          <span class="hint">Minimizing hides the window to the {trayWord} instead of the taskbar.</span>
-        </span>
-      </label>
-    </section>
-
-    <!-- Background service (the headless, advanced option) -->
-    <section class="block">
-      <div class="row">
-        <div class="grow">
-          <div class="title">Run as a background service</div>
-          <div class="hint">
-            Install a {serviceKind} service to stay available while logged out. This is installed
-            only when you choose the button below.
+    <div class="controls">
+      <!-- Background service -->
+      <section class="block">
+        <div class="row">
+          <div class="grow">
+            <div class="title">Run as a background service</div>
+            <div class="hint">
+              The {serviceKind} service keeps this device available after the app quits.
+            </div>
           </div>
+          <span class="pill" class:on={running} class:idle={installed && !running}>{statusWord}</span>
         </div>
-        <span class="pill" class:on={running} class:idle={installed && !running}>{statusWord}</span>
-      </div>
 
-      {#if !loaded}
-        <p class="fineprint">Reading service status…</p>
-      {:else if unsupported}
-        <p class="fineprint">
-          A background service isn't available on {platformLabel(svc?.platform)}: you can still run
-          <code>allmystuff serve</code> by hand.
-        </p>
-      {:else if !installed}
-        <div class="actions">
-          <button class="btn primary" disabled={busy} onclick={() => app.installService()}>
-            {busy ? "Installing…" : "Install as a service"}
-          </button>
-        </div>
-        {#if svc?.needs_privilege}
-          <p class="fineprint">Windows will ask for administrator approval to install it.</p>
-        {/if}
-      {:else}
-        <div class="actions">
-          {#if running}
-            <button class="btn" disabled={busy} onclick={() => app.stopService()}>Stop</button>
-            <button class="btn" disabled={busy} onclick={() => app.restartService()}>Restart</button>
-          {:else}
-            <button class="btn primary" disabled={busy} onclick={() => app.startService()}>Start</button>
+        {#if !loaded}
+          <p class="fineprint">Reading service status…</p>
+        {:else if unsupported}
+          <p class="fineprint">
+            A background service isn't available on {platformLabel(svc?.platform)}: you can still run
+            <code>allmystuff serve</code> by hand.
+          </p>
+        {:else if !installed}
+          <div class="actions">
+            <button class="btn primary" disabled={busy} onclick={() => app.installService()}>
+              {busy ? "Installing…" : "Install as a service"}
+            </button>
+          </div>
+          {#if svc?.needs_privilege}
+            <p class="fineprint">Windows will ask for administrator approval to install it.</p>
           {/if}
-          <button class="btn danger" class:armed={armedUninstall} disabled={busy} onclick={uninstall}>
-            {armedUninstall ? "Click to confirm" : "Uninstall"}
-          </button>
-        </div>
-        <div class="meta">
-          <span>Starts at {startsWhen}: <b>{enabled ? "yes" : "no"}</b></span>
-          <span>Status: <b>{running ? "running" : "stopped"}</b></span>
-        </div>
-      {/if}
-    </section>
+        {:else}
+          <div class="actions">
+            {#if running}
+              <button class="btn" disabled={busy} onclick={() => app.stopService()}>Stop</button>
+              <button class="btn" disabled={busy} onclick={() => app.restartService()}>Restart</button>
+            {:else}
+              <button class="btn primary" disabled={busy} onclick={() => app.startService()}>Start</button>
+            {/if}
+            <button class="btn danger" class:armed={armedUninstall} disabled={busy} onclick={uninstall}>
+              {armedUninstall ? "Click to confirm" : "Uninstall"}
+            </button>
+          </div>
+          <div class="meta">
+            <span>Starts at {startsWhen}: <b>{enabled ? "yes" : "no"}</b></span>
+            <span>Status: <b>{running ? "running" : "stopped"}</b></span>
+          </div>
+        {/if}
+      </section>
 
+      <!-- Startup -->
+      <section class="block">
+        <div class="title">Startup</div>
+        <label class="toggle">
+          <input
+            type="checkbox"
+            checked={autostartOn}
+            onchange={(e) => app.setAutostart(e.currentTarget.checked)}
+          />
+          <span>
+            <b>Start with computer</b>
+            <span class="hint">Launch AllMyStuff automatically when you log in.</span>
+          </span>
+        </label>
+        <label class="toggle" class:disabled={!autostartOn}>
+          <input
+            type="checkbox"
+            checked={wb?.start_minimized ?? false}
+            disabled={!autostartOn}
+            onchange={(e) => app.setWindowBehavior({ start_minimized: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Start minimized</b>
+            <span class="hint">
+              Open in the {trayWord} instead of showing the window.
+            </span>
+          </span>
+        </label>
+      </section>
+
+      <!-- Window behaviour -->
+      <section class="block">
+        <div class="title">Window</div>
+        <label class="toggle">
+          <input
+            type="checkbox"
+            checked={wb?.close_to_tray ?? false}
+            onchange={(e) => app.setWindowBehavior({ close_to_tray: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Closing keeps it running</b>
+            <span class="hint">
+              Close the window without quitting AllMyStuff.
+            </span>
+          </span>
+        </label>
+        <label class="toggle">
+          <input
+            type="checkbox"
+            checked={wb?.minimize_to_tray ?? false}
+            onchange={(e) => app.setWindowBehavior({ minimize_to_tray: e.currentTarget.checked })}
+          />
+          <span>
+            <b>Minimize to the {trayWord}</b>
+            <span class="hint">Minimizing hides the window to the {trayWord} instead of the taskbar.</span>
+          </span>
+        </label>
+      </section>
+    </div>
   {/if}
 </div>
 
@@ -195,8 +197,9 @@
   .section {
     display: flex;
     flex-direction: column;
+    gap: 0.85rem;
   }
-  .feature-view {
+  .feature-view .controls {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     gap: 0.8rem;
@@ -209,14 +212,8 @@
     padding: 0.9rem;
   }
   h3 {
-    margin: 0 0 0.4rem;
+    margin: 0;
     font-size: 1.2rem;
-  }
-  .lead {
-    color: var(--ink-soft);
-    font-size: 0.84rem;
-    line-height: 1.5;
-    margin: 0 0 1.1rem;
   }
   .block {
     border-top: 1px solid var(--line);

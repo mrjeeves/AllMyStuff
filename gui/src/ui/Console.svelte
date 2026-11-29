@@ -26,6 +26,7 @@
   // the pen one (see console-touch.ts): drags glide the cursor,
   // tap-then-drag holds the button, and two fingers pinch-zoom the view.
   import { flushSync, onMount, tick, untrack } from "svelte";
+  import { observeAutoHideMouse, readAutoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { makeKeyForwarder } from "../input-keys";
   import { chordedMouseButtonDown } from "../input-mouse";
   import { VideoStageStats } from "../video-stage-stats";
@@ -1664,22 +1665,12 @@
   // ---- pointer lock (automatic fullscreen or explicit mouse capture) --
   // Auto-Hide Mouse captures on a fullscreen stage click. The explicit
   // Relative mouse button also works in any window mode.
-  const autoHideMouseKey = "ams.consoleAutoHideMouse";
-  function readAutoHideMouse() {
-    try {
-      return localStorage.getItem(autoHideMouseKey) !== "off";
-    } catch {
-      return true;
-    }
-  }
   let autoHideMouse = $state(readAutoHideMouse());
+  $effect(() => observeAutoHideMouse((enabled) => { autoHideMouse = enabled; }));
+
   function toggleAutoHideMouse() {
     autoHideMouse = !autoHideMouse;
-    try {
-      localStorage.setItem(autoHideMouseKey, autoHideMouse ? "on" : "off");
-    } catch {
-      // The preference still applies to this console if local storage is disabled.
-    }
+    saveAutoHideMouse(autoHideMouse);
   }
 
   let pointerLocked = $state(false);

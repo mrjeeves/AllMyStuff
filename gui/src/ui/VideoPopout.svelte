@@ -19,6 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
+  import { observeAutoHideMouse, readAutoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import ModePill from "./ModePill.svelte";
   import { ActiveStreamTune } from "../stream-tune";
@@ -437,11 +438,14 @@
   }
 
   // ---- pointer lock (fullscreen mouse capture) -----------------------
-  // Game-mode aiming: in fullscreen control, a click captures the mouse
-  // and RELATIVE deltas stream to the host (`mouse_move_rel`) — FPS
+  // Game-mode aiming: with Auto-Hide Mouse enabled, a fullscreen click
+  // captures the mouse and relative deltas stream to the host — FPS
   // camera control instead of a cursor pinned to the window edge. Esc
   // (the browser's own gesture) releases it. Automatic capture follows
   // fullscreen; an explicit relative-mouse session can also run windowed.
+  let autoHideMouse = $state(readAutoHideMouse());
+  $effect(() => observeAutoHideMouse((enabled) => { autoHideMouse = enabled; }));
+
   let pointerLocked = $state(false);
   let nativePointerLocked = $state(false);
   // Relative mouse — the console's switch, in the popped-out window. See the
@@ -452,16 +456,20 @@
   let relativeMouse = $state(false);
   function lockChanged() {
     pointerLocked = document.pointerLockElement === stageEl;
+    if (pointerLocked && !wantsCapture) {
+      document.exitPointerLock();
+      pointerLocked = false;
+    }
     lockedMotion.reset();
     if (pointerLocked && nativePointerLocked) void releaseNativePointerLock(false);
     if (!pointerLocked && !nativePointerLocked) relativeMouse = false;
   }
-  const wantsCapture = $derived((fullscreen || relativeMouse) && controlActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && autoHideMouse) || relativeMouse) && controlActive && !kvmSource);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
     const captureWanted =
-      (fullscreen || relativeIntent) && controlActive && !kvmSource;
+      ((fullscreen && autoHideMouse) || relativeIntent) && controlActive && !kvmSource;
     if (!captureWanted || pointerLocked || nativePointerLocked || pointerLockPending || !target) return;
 
     pointerLockPending = true;
@@ -479,8 +487,12 @@
         return;
       }
       await target.requestPointerLock();
+      if (!wantsCapture && document.pointerLockElement === target) {
+        document.exitPointerLock();
+        return;
+      }
       setTimeout(() => {
-        if (relativeMouse && !pointerLocked && !nativePointerLocked) {
+        if (wantsCapture && !pointerLocked && !nativePointerLocked) {
           void activateNativePointerLock(target);
         }
       }, 150);
@@ -495,7 +507,7 @@
   }
   let nativePointerLockPending = false;
   async function activateNativePointerLock(target = stageEl) {
-    if (!target || pointerLocked || nativePointerLocked || nativePointerLockPending) return;
+    if (!wantsCapture || !target || target !== stageEl || !target.isConnected || pointerLocked || nativePointerLocked || nativePointerLockPending) return;
     nativePointerLockPending = true;
     try {
       const rect = target.getBoundingClientRect();
@@ -504,7 +516,7 @@
         y: rect.top + rect.height / 2,
       });
       if (!captured) return;
-      if (pointerLocked || !relativeMouse || !controlActive || kvmSource) {
+      if (!wantsCapture || pointerLocked || target !== stageEl || !target.isConnected) {
         await setMacRelativePointerCapture(false);
         return;
       }

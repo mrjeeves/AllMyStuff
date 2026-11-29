@@ -201,7 +201,7 @@
 
   <section aria-label="Fleet">
     <header><h2>Fleet</h2></header>
-    <p>Private, invite-only Mesh for only your own personal devices to find each other across Venues.</p>
+    <p>Private Mesh for only your personal devices to find each other across Venues.</p>
     <div class="card compact">
       {#if app.inFleet}
         {@const label = app.fleetName ? app.fleetName + "’s fleet" : "Your fleet"}

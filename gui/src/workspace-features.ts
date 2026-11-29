@@ -20,3 +20,7 @@ export type WorkspaceFeatureId = WorkspaceFeature["id"];
 export function featurePreview(id: WorkspaceFeatureId): string {
   return `${import.meta.env.BASE_URL}feature-previews/${id === "hardware-kvm" ? "kvm-angled.png" : id + ".webp"}`;
 }
+
+export function isFeaturePreviewCloseup(id: WorkspaceFeatureId): boolean {
+  return id === "sites" || id === "mapped-drives" || id === "support";
+}

@@ -3,6 +3,7 @@
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
+  import type { WorkspaceFeatureId } from "../workspace-features";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -45,6 +46,7 @@
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
+  import FeatureNavigation from "./FeatureNavigation.svelte";
   import FeatureWorkspace from "./FeatureWorkspace.svelte";
   import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
@@ -84,6 +86,8 @@
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
   let filesNavigator = $state<Snippet>();
+  let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
+  const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -124,6 +128,15 @@
   function closeRoomManager() {
     app.roomsDialog = null;
     app.roomDraftOpen = false;
+  }
+
+  function selectFeature(feature: WorkspaceFeatureId | null) {
+    featureWorkspace?.resetScroll();
+    app.openFeature(feature);
+    if (feature === "always-on" && !isMobile()) {
+      void app.loadUpdateStatus();
+      void app.loadLatestRelease();
+    }
   }
   const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID"
     : app.roomsDialog === "create" ? "Create room" : "Manage rooms");
@@ -231,7 +244,7 @@
 <svelte:window onkeydown={(event) => {
   if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
-    app.openFeature("support");
+    selectFeature("support");
   }
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
@@ -309,10 +322,13 @@
         ["advanced", "Advanced", "Every connection tool and device panel"],
       ] as choice}
         <button
-          class:lit={app.uiMode === choice[0]}
-          aria-pressed={app.uiMode === choice[0]}
+          class:lit={activeWorkspaceMode === choice[0]}
+          aria-pressed={activeWorkspaceMode === choice[0]}
           title={choice[2]}
-          onclick={() => app.setUiMode(choice[0] as "normal" | "features" | "advanced")}
+          onclick={() => {
+            featureWorkspace?.resetScroll();
+            app.setUiMode(choice[0] as "normal" | "features" | "advanced");
+          }}
         >{choice[1]}</button>
       {/each}
     </div>
@@ -359,6 +375,8 @@
     </div>
   </header>
 
+  <FeatureNavigation onSelect={selectFeature} />
+
   <main class="stage">
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">
@@ -368,21 +386,13 @@
       </div>
       {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
         <div class="features-layer">
-          <FeatureWorkspace />
+          <FeatureWorkspace bind:this={featureWorkspace} onSelect={selectFeature} />
         </div>
       {/if}
       {#if app.filesWorkspaceOpen}
         <section class="files-layer" aria-label="Fleetfiles workspace">
-          <div class="files-layer-head">
-            <strong>Fleetfiles</strong>
-            <button class="btn small" onclick={() => app.closeFilesWorkspace()}>
-              {app.uiMode === "features" ? "Back to features" : "Back to graph"}
-            </button>
-          </div>
-          <div class="files-surface">
-            <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-              onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
-          </div>
+          <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+            onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
         </section>
       {/if}
     </div>
@@ -727,11 +737,6 @@
   .features-layer, .files-layer { position: absolute; inset: 0; background: var(--bg); }
   .features-layer { z-index: 9; }
   .files-layer { z-index: 10; display: flex; flex-direction: column; }
-  .files-layer-head {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 0.43rem 0.7rem; border-bottom: 1px solid var(--line); background: var(--surface);
-  }
-  .files-surface { display: flex; flex: 1; min-height: 0; min-width: 0; }
   .room-backdrop { position: absolute; inset: 0; background: transparent; border: none; }
   .room-manager { z-index: 76; }
   .room-manager-panel {

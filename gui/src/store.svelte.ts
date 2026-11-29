@@ -2832,6 +2832,7 @@ class AppStore {
   }
 
   openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
+    if (feature === "files" && this.filesWorkspaceOpen) return;
     if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     if (feature === "files") {
       this.workspaceFeature = null;
@@ -2845,11 +2846,6 @@ class AppStore {
   openFilesWorkspace(openSidebar = true) {
     this.filesWorkspaceOpen = true;
     this.sidebarOpen = openSidebar;
-  }
-
-  closeFilesWorkspace() {
-    this.filesWorkspaceOpen = false;
-    this.sidebarOpen = false;
   }
 
   openDevices() {

@@ -1804,6 +1804,10 @@ export function filesWorkspaceWindowTarget(): string | null {
   }
 }
 
+export function connectFilesRoute(from: string, to: string): Promise<string> {
+  return requiredInvoke<string>("connect_route", { from, to, media: "generic" });
+}
+
 /** Send one file request down an active files route (this window is the
  *  viewer; the far end owns the disk). Throws when the backend refuses. */
 export async function fileSend(

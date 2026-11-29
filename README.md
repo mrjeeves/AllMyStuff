@@ -142,6 +142,13 @@ On Windows, the installer also adds an AMSTerm launcher, shortcuts, and an
 **AMSTerm here** folder menu. If this machine's node is not running, `amst`
 starts the desktop app or the installed headless node as appropriate.
 
+### Use AllMyStuff from Codex
+
+Ask Codex to use `$skill-installer` with the [AllMyStuff Fleet skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff-fleet).
+Then try `Use $allmystuff-fleet to check whether my workstation is reachable`.
+The agent needs `amst` and access to your AMS node from its shell. The receiving
+device still controls which actions it permits.
+
 ## Headless machines
 
 Run a server, build machine, or other computer without the desktop interface:

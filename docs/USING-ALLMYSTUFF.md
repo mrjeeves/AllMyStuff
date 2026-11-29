@@ -305,8 +305,9 @@ nine-digit support number displayed on their device. They review your request
 before a connection opens. Reconnect to a device from **Saved devices** or
 remove its saved entry when you no longer need it.
 
-To receive help, go online for support and share your number with the person
-helping you. Their name and verification code appear under **Support access**.
+To receive help, open **Support** and share the number shown with the person
+helping you. AllMyStuff makes the number reachable when you open Support.
+Their name and verification code appear under **Support access**.
 Approve the request there, or remove a saved approval with **Forget**.
 **Device information** shows your system, processor, graphics, memory, and
 storage in the same workspace.

@@ -1,12 +1,12 @@
 <script lang="ts">
-  // Files uses its own Navigator. Sites and Support use the resizable dock.
+  import type { Snippet } from "svelte";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
   import { swipeToClose } from "../swipe";
   import SitesTab from "./SitesTab.svelte";
   import HelpTab from "./HelpTab.svelte";
 
-  let { storageNotice = null }: { storageNotice?: string | null } = $props();
+  let { storageNotice = null, filesNavigator }: { storageNotice?: string | null; filesNavigator?: Snippet } = $props();
 
   const WIDTH_KEY = "allmystuff.sidebar.width.v1";
   const MIN_W = 180;
@@ -24,7 +24,8 @@
   let width = $state(loadWidth());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const rail = $derived(app.filesWorkspaceOpen || !app.sidebarOpen);
+  const rail = $derived(!app.sidebarOpen);
+  const activeTab = $derived(app.filesWorkspaceOpen ? "files" : app.workspaceFeature);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
   function collapsePanel() {
     app.sidebarOpen = false;
@@ -32,8 +33,7 @@
 
   function select(tab: "files" | "sites" | "support") {
     if (tab === "files") {
-      collapsePanel();
-      app.filesWorkspaceOpen = !app.filesWorkspaceOpen;
+      app.openFilesWorkspace();
       return;
     }
     app.openFeature(tab, true);
@@ -98,11 +98,11 @@
         <span aria-hidden="true">📁</span>
         {#if storageNotice}<span class="rail-attn" aria-label={storageNotice}></span>{/if}
       </button>
-      <button class="rail-btn" class:active={app.workspaceFeature === "sites"} title="Sites" aria-label="Sites" onclick={() => select("sites")}>
+      <button class="rail-btn" class:active={activeTab === "sites"} title="Sites" aria-label="Sites" onclick={() => select("sites")}>
         🌐
         {#if siteCount > 0}<span class="rail-count">{siteCount}</span>{/if}
       </button>
-      <button class="rail-btn" class:active={app.workspaceFeature === "support"} title="Support" aria-label="Support" onclick={() => select("support")}>
+      <button class="rail-btn" class:active={activeTab === "support"} title="Support" aria-label="Support" onclick={() => select("support")}>
         🛟
       </button>
       <button class="rail-btn" class:active={app.uiMode !== "features" && !app.filesWorkspaceOpen}
@@ -111,16 +111,16 @@
   {:else}
     <div class="head">
       <div class="tabs" role="tablist" aria-label="Workspace tools">
-        <button class="tab" role="tab" aria-selected="false" aria-label="Files" title={storageNotice || "Fleetfiles"}
+        <button class="tab" class:active={activeTab === "files"} role="tab" aria-selected={activeTab === "files"} aria-label="Files" title={storageNotice || "Fleetfiles"}
           onclick={() => select("files")}>
           <span aria-hidden="true">📁</span><span class="tab-label">Files</span>
           {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
         </button>
         <button
           class="tab"
-          class:active={app.workspaceFeature === "sites"}
+          class:active={activeTab === "sites"}
           role="tab"
-          aria-selected={app.workspaceFeature === "sites"}
+          aria-selected={activeTab === "sites"}
           aria-label="Sites"
           title="Sites"
           onclick={() => select("sites")}
@@ -130,9 +130,9 @@
         </button>
         <button
           class="tab"
-          class:active={app.workspaceFeature === "support"}
+          class:active={activeTab === "support"}
           role="tab"
-          aria-selected={app.workspaceFeature === "support"}
+          aria-selected={activeTab === "support"}
           aria-label="Support"
           title="Support"
           onclick={() => select("support")}
@@ -148,7 +148,9 @@
     </div>
 
     <div class="body" role="tabpanel">
-      {#if app.workspaceFeature === "support"}
+      {#if activeTab === "files"}
+        {@render filesNavigator?.()}
+      {:else if activeTab === "support"}
         <HelpTab />
       {:else}
         <SitesTab />

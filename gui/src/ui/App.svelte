@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
@@ -83,6 +83,7 @@
   let refreshSpin = $state(false);
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
+  let filesNavigator = $state<Snippet>();
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -359,14 +360,14 @@
   </header>
 
   <main class="stage">
-    <Sidebar storageNotice={filesStorageAttention?.message} />
+    <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">
       <div class="graph-surface" inert={app.filesWorkspaceOpen || app.uiMode === "features"}>
         <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
       </div>
-      {#if app.uiMode === "features"}
-        <div class="features-layer" inert={app.filesWorkspaceOpen}>
+      {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
+        <div class="features-layer">
           <FeatureWorkspace />
         </div>
       {/if}
@@ -374,12 +375,13 @@
         <section class="files-layer" aria-label="Fleetfiles workspace">
           <div class="files-layer-head">
             <strong>Fleetfiles</strong>
-            <button class="btn small" onclick={() => (app.filesWorkspaceOpen = false)}>
+            <button class="btn small" onclick={() => app.closeFilesWorkspace()}>
               {app.uiMode === "features" ? "Back to features" : "Back to graph"}
             </button>
           </div>
           <div class="files-surface">
-            <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention} />
+            <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+              onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
           </div>
         </section>
       {/if}

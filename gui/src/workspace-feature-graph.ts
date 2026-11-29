@@ -90,12 +90,6 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
           app.filesAllowed(node) ? "Browse eligible folders" : app.sharedFoldersFrom(node).length + " shared folders")),
           empty: "Available folders and devices appear when you have access." },
       ] };
-    case "files":
-      return { hub: "Fleetfiles", action: { label: "Open Fleetfiles", run: () => (app.filesWorkspaceOpen = true) }, branches: [
-        { name: "Shared workspace", nodes: [{ id: "fleetfiles", name: "Fleetfiles desktop", detail: "Shared files and version history", open: () => (app.filesWorkspaceOpen = true) }] },
-        { name: "Browse by device", nodes: devices.filter((node) => !app.isMe(node.id) && app.filesAllowed(node))
-          .map((node) => deviceNode(node, "Device files", () => app.openFiles(node.id))), empty: "Devices with file access appear here." },
-      ] };
     case "terminal":
       return { hub: me, branches: [
         { name: "Local shell", nodes: devices.filter((node) => app.isMe(node.id) && app.consoleAccess(node).terminal)
@@ -142,6 +136,7 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
         { name: "Your devices", nodes: devices.filter((node) => app.standingOf(node).mine).map((node) =>
           deviceNode(node, app.isMe(node.id) ? "This device" : "In your fleet")) },
       ] };
+    case "files":
     case "private-networking":
     case "always-on":
     case "support":

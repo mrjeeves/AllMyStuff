@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
@@ -88,10 +88,11 @@
   import type { FilesStorageAttention } from "../files-storage-attention";
   import FilesStorageNotice from "./FilesStorageNotice.svelte";
 
-  let { initialLocation = null, storageAttention = null, onDismissStorageAttention = () => {} }: {
+  let { initialLocation = null, storageAttention = null, onDismissStorageAttention = () => {}, onNavigatorChange }: {
     initialLocation?: string | null;
     storageAttention?: FilesStorageAttention | null;
     onDismissStorageAttention?: () => void;
+    onNavigatorChange?: (content: Snippet | undefined) => void;
   } = $props();
 
 
@@ -1030,6 +1031,7 @@
 
   function navigatorFolderCurrent(node: NavigatorFolderNode): boolean {
     if (localCopiesView || fleetHome) return false;
+    if (node.entry.logicalPath) return node.entry.logicalPath === logicalDirectory;
     if (node.entry.binding.kind === "remote") {
       return currentRemoteDirectory !== null
         && canonicalDeviceId(currentRemoteDirectory.deviceId) === canonicalDeviceId(node.entry.binding.deviceId)
@@ -1067,15 +1069,7 @@
       expandNavigatorAncestors(entry.id);
       return;
     }
-    const parent = findNavigatorNode((node) => {
-      if (currentRemoteDirectory && node.entry.binding.kind === "remote") {
-        return canonicalDeviceId(node.entry.binding.deviceId) === canonicalDeviceId(currentRemoteDirectory.deviceId)
-          && sameNativePath(node.entry.path, currentRemoteDirectory.path);
-      }
-      return !currentRemoteDirectory
-        && node.entry.binding.kind === "local"
-        && sameNativePath(node.entry.path, path);
-    });
+    const parent = findNavigatorNode(navigatorFolderCurrent);
     if (!parent) return;
     parent.children = mergeNavigatorFolders(parent.children, [entry]);
     parent.loaded = true;
@@ -1794,6 +1788,8 @@
   }
 
   onMount(() => {
+    // Both placements use the same directory, selection, and transfer state.
+    onNavigatorChange?.(navigatorContent);
     window.addEventListener("keydown", fileCommandKeydown);
     window.addEventListener("contextmenu", showWorkspaceContextMenu);
     let mounted = true;
@@ -1924,6 +1920,7 @@
       stopSaved = unlisten;
     });
     return () => {
+      onNavigatorChange?.(undefined);
       window.removeEventListener("keydown", fileCommandKeydown);
       window.removeEventListener("contextmenu", showWorkspaceContextMenu);
       mounted = false;
@@ -4198,9 +4195,152 @@ function newTransferId(): string {
   }
 </script>
 
+{#snippet navigatorContent()}
+  <div class="navigator-content" role="group" aria-label="Fleetfiles Navigator"
+    oncontextmenu={(event) => event.preventDefault()} onpointerdown={cancelPendingItemRename}>
+    <div class="tree-root-row">
+      <button
+        class="tree-expander-control"
+        aria-label={fleetTreeOpen ? "Collapse Fleetfiles tree" : "Expand Fleetfiles tree"}
+        aria-expanded={fleetTreeOpen}
+        onclick={() => { fleetTreeOpen = !fleetTreeOpen; }}
+      >{fleetTreeOpen ? "⌄" : "›"}</button>
+      <button
+        class="tree-root"
+        class:current={!localCopiesView && fleetHome && map === "files"}
+        class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, localRootPath)}
+        data-files-navigator-path={localRootPath}
+        data-files-navigator-device-id={app.localId}
+        data-files-navigator-device-label={app.localNode?.label || "This device"}
+        data-files-navigator-label="Fleetfiles"
+        aria-current={!localCopiesView && fleetHome && map === "files" ? "location" : undefined}
+        onclick={navigateFleetHome}
+      ><span aria-hidden="true">▱</span>Fleetfiles</button>
+    </div>
+    {#if fleetTreeOpen}
+      <div class="fleet-folder-tree" aria-label="Fleetfiles folders">
+        {#each navigatorTreeItems as item (item.kind + ":" + item.node.id)}
+          {#if item.kind === "folder"}
+            <div class="fleet-folder-row" style={`--tree-depth:${item.depth}`}>
+              <button
+                class="folder-expander"
+                aria-label={item.node.expanded ? `Collapse ${displayName(item.node.entry)}` : `Expand ${displayName(item.node.entry)}`}
+                aria-expanded={item.node.expanded}
+                disabled={item.node.loading}
+                onclick={() => { void toggleNavigatorFolder(item.node); }}
+              >{item.node.loading ? "…" : item.node.expanded ? "⌄" : "›"}</button>
+              <button
+                class="folder-label"
+                class:current={navigatorFolderCurrent(item.node)}
+                class:transfer-target={transferDropTargetId === item.node.entry.id}
+                data-files-entry-id={item.node.entry.id}
+                title={displayName(item.node.entry)}
+                aria-current={navigatorFolderCurrent(item.node) ? "location" : undefined}
+                onclick={() => { void openNavigatorFolder(item.node); }}
+              ><span aria-hidden="true">▱</span>{displayName(item.node.entry)}</button>
+            </div>
+          {:else}
+            <button
+              class="navigator-load-more"
+              style={`--tree-depth:${item.depth}`}
+              disabled={item.node.loading}
+              onclick={() => { void loadNavigatorFolderPage(item.node); }}
+            >{item.node.loading ? "Loading…" : "More folders…"}</button>
+          {/if}
+        {/each}
+        {#if navigatorRootHasMore}
+          <button class="navigator-load-more root-more" disabled={navigatorRootLoading} onclick={() => { void loadNavigatorRootPage(); }}>
+            {navigatorRootLoading ? "Loading…" : "More folders…"}
+          </button>
+        {/if}
+      </div>
+    {/if}
+    <button class="tree-section-toggle" aria-expanded={devicesRevealed} onclick={toggleDevices} title="Inspect files physically present on one device">
+      <span aria-hidden="true">{devicesRevealed ? "⌄" : "›"}</span>Local copies
+    </button>
+    {#if devicesRevealed}<div class="computer-tree" aria-label="Fleetfiles copies by device">
+      <button
+        data-files-device-id={app.localId}
+        class:active={computerBranchActive(app.localId)}
+        class:transfer-target={transferDropTargetId === computerEntryId(app.localId)}
+        onclick={() => { void navigateComputer(); }}
+        title={`Fleetfiles copies physically present on ${app.localNode?.label || nativeComputerName()}`}
+      ><span class="tree-expander" aria-hidden="true">{computerBranchActive(app.localId) ? "⌄" : "›"}</span><span aria-hidden="true">&#9635;</span>This PC</button>
+      {#if localCopiesView && localCopiesSource && canonicalDeviceId(localCopiesSource.deviceId) === canonicalDeviceId(app.localId) && !currentRemoteDirectory}
+        <div class="location-branch local" aria-label="Current location">
+          {#each navigatorTrail as crumb, index (crumb.path)}
+            <button
+              data-files-navigator-path={crumb.path}
+              data-files-navigator-device-id={app.localId}
+              data-files-navigator-device-label={app.localNode?.label || "This device"}
+              data-files-navigator-label={navigatorCrumbLabel(crumb.label, crumb.path)}
+              style={`--tree-depth:${index}`}
+              class:current={index === navigatorTrail.length - 1}
+              class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, crumb.path)}
+              aria-current={index === navigatorTrail.length - 1 ? "location" : undefined}
+              title={crumb.path}
+              onclick={() => openNavigatorCrumb(crumb.path, crumb.label)}
+            >
+              {navigatorCrumbLabel(crumb.label, crumb.path)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#each fleetFileNodes as node (node.id)}
+        <button
+          data-files-device-id={node.id}
+          class:active={computerBranchActive(node.id)}
+          class:offline={!node.online || !app.filesAllowed(node)}
+          class:transfer-target={transferDropTargetId === computerEntryId(node.id)}
+          onclick={() => { void navigateComputer(node.id, node.label); }}
+          title={!app.filesAllowed(node) ? node.label + " (Files unavailable)" : node.online ? `Fleetfiles copies physically present on ${node.label}` : node.label + " (offline)"}
+        >
+          <span class="tree-expander" aria-hidden="true">{computerBranchActive(node.id) ? "⌄" : "›"}</span><span aria-hidden="true">&#9635;</span>{node.label}
+        </button>
+        {#if localCopiesView && currentRemoteDirectory && canonicalDeviceId(currentRemoteDirectory.deviceId) === canonicalDeviceId(node.id)}
+          <div class="location-branch" aria-label={"Current location on " + node.label}>
+            {#each navigatorTrail as crumb, index (crumb.path)}
+              <button
+                data-files-navigator-path={crumb.path}
+                data-files-navigator-device-id={node.id}
+                data-files-navigator-device-label={node.label}
+                data-files-navigator-label={navigatorCrumbLabel(crumb.label, crumb.path)}
+                style={`--tree-depth:${index}`}
+                class:current={index === navigatorTrail.length - 1}
+                class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(node.id, crumb.path)}
+                aria-current={index === navigatorTrail.length - 1 ? "location" : undefined}
+                title={crumb.path}
+                onclick={() => openNavigatorCrumb(crumb.path, crumb.label)}
+              >
+                {navigatorCrumbLabel(crumb.label, crumb.path)}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      {/each}
+    </div>
+    {/if}
+    <h3>Recent</h3>
+    {#if recent.length === 0}<p>Opened files appear here.</p>{/if}
+    {#each recent as item}<button class="recent-item" onclick={() => open(item)} title={item.binding.deviceLabel}><span class="recent-icon" use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>{/each}
+    <h3>Sharing lens</h3>
+    <button class:active={map === "sharing"} onclick={() => changeMap("sharing")}><span>⇄</span>Shared with me / out</button>
+    {#if map === "sharing"}
+      <h3>Visible fleet objects</h3>
+      {#each visible.slice(0, 64) as item (item.id)}
+        <button draggable={true} ondragstart={(event) => dragLocalFile(event, item)} title={item.path}><span use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>
+      {/each}
+    {/if}
+    <div class="background-control">
+      <button onclick={chooseWallpaper}><span>▧</span>Background</button>
+      {#if wallpaperPath}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
+    </div>
+  </div>
+{/snippet}
+
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
-<section class="files-workspace" class:storage-attention={storageAttention !== null} class:places-hidden={!placesOpen} class:preview-hidden={!previewOpen || !app.filesSettings.showPreview} style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application" aria-label="Files workspace" oncontextmenu={(event) => event.preventDefault()} onpointerdown={() => {
+<section class="files-workspace" class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange} class:places-hidden={!placesOpen} class:preview-hidden={!previewOpen || !app.filesSettings.showPreview} style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application" aria-label="Files workspace" oncontextmenu={(event) => event.preventDefault()} onpointerdown={() => {
   cancelPendingItemRename();
 }}>
   <nav class="filebar" aria-label="File commands">
@@ -4266,155 +4406,21 @@ function newTransferId(): string {
     <FilesStorageNotice attention={storageAttention} ondismiss={onDismissStorageAttention} />
   {/if}
 
-  <aside class="places" class:collapsed={!placesOpen}>
-    <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
-      onpointerdown={(event) => resizeSidebar(event, "places")}></button>
-    <div class="sidebar-head">
-      <b>Navigator</b>
-      <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
-    </div>
-    {#if placesOpen}
-      <div class="sidebar-body">
-        <div class="tree-root-row">
-          <button
-            class="tree-expander-control"
-            aria-label={fleetTreeOpen ? "Collapse Fleetfiles tree" : "Expand Fleetfiles tree"}
-            aria-expanded={fleetTreeOpen}
-            onclick={() => { fleetTreeOpen = !fleetTreeOpen; }}
-          >{fleetTreeOpen ? "⌄" : "›"}</button>
-          <button
-            class="tree-root"
-            class:current={!localCopiesView && fleetHome && map === "files"}
-            class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, localRootPath)}
-            data-files-navigator-path={localRootPath}
-            data-files-navigator-device-id={app.localId}
-            data-files-navigator-device-label={app.localNode?.label || "This device"}
-            data-files-navigator-label="Fleetfiles"
-            aria-current={!localCopiesView && fleetHome && map === "files" ? "location" : undefined}
-            onclick={navigateFleetHome}
-          ><span aria-hidden="true">▱</span>Fleetfiles</button>
-        </div>
-        {#if fleetTreeOpen}
-          <div class="fleet-folder-tree" aria-label="Fleetfiles folders">
-            {#each navigatorTreeItems as item (item.kind + ":" + item.node.id)}
-              {#if item.kind === "folder"}
-                <div class="fleet-folder-row" style={`--tree-depth:${item.depth}`}>
-                  <button
-                    class="folder-expander"
-                    aria-label={item.node.expanded ? `Collapse ${displayName(item.node.entry)}` : `Expand ${displayName(item.node.entry)}`}
-                    aria-expanded={item.node.expanded}
-                    disabled={item.node.loading}
-                    onclick={() => { void toggleNavigatorFolder(item.node); }}
-                  >{item.node.loading ? "…" : item.node.expanded ? "⌄" : "›"}</button>
-                  <button
-                    class="folder-label"
-                    class:current={navigatorFolderCurrent(item.node)}
-                    class:transfer-target={transferDropTargetId === item.node.entry.id}
-                    data-files-entry-id={item.node.entry.id}
-                    title={displayName(item.node.entry)}
-                    aria-current={navigatorFolderCurrent(item.node) ? "location" : undefined}
-                    onclick={() => { void openNavigatorFolder(item.node); }}
-                  ><span aria-hidden="true">▱</span>{displayName(item.node.entry)}</button>
-                </div>
-              {:else}
-                <button
-                  class="navigator-load-more"
-                  style={`--tree-depth:${item.depth}`}
-                  disabled={item.node.loading}
-                  onclick={() => { void loadNavigatorFolderPage(item.node); }}
-                >{item.node.loading ? "Loading…" : "More folders…"}</button>
-              {/if}
-            {/each}
-            {#if navigatorRootHasMore}
-              <button class="navigator-load-more root-more" disabled={navigatorRootLoading} onclick={() => { void loadNavigatorRootPage(); }}>
-                {navigatorRootLoading ? "Loading…" : "More folders…"}
-              </button>
-            {/if}
-          </div>
-        {/if}
-        <button class="tree-section-toggle" aria-expanded={devicesRevealed} onclick={toggleDevices} title="Inspect files physically present on one device">
-          <span aria-hidden="true">{devicesRevealed ? "⌄" : "›"}</span>Local copies
-        </button>
-        {#if devicesRevealed}<div class="computer-tree" aria-label="Fleetfiles copies by device">
-          <button
-            data-files-device-id={app.localId}
-            class:active={computerBranchActive(app.localId)}
-            class:transfer-target={transferDropTargetId === computerEntryId(app.localId)}
-            onclick={() => { void navigateComputer(); }}
-            title={`Fleetfiles copies physically present on ${app.localNode?.label || nativeComputerName()}`}
-          ><span class="tree-expander" aria-hidden="true">{computerBranchActive(app.localId) ? "⌄" : "›"}</span><span aria-hidden="true">&#9635;</span>This PC</button>
-          {#if localCopiesView && localCopiesSource && canonicalDeviceId(localCopiesSource.deviceId) === canonicalDeviceId(app.localId) && !currentRemoteDirectory}
-            <div class="location-branch local" aria-label="Current location">
-              {#each navigatorTrail as crumb, index (crumb.path)}
-                <button
-                  data-files-navigator-path={crumb.path}
-                  data-files-navigator-device-id={app.localId}
-                  data-files-navigator-device-label={app.localNode?.label || "This device"}
-                  data-files-navigator-label={navigatorCrumbLabel(crumb.label, crumb.path)}
-                  style={`--tree-depth:${index}`}
-                  class:current={index === navigatorTrail.length - 1}
-                  class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, crumb.path)}
-                  aria-current={index === navigatorTrail.length - 1 ? "location" : undefined}
-                  title={crumb.path}
-                  onclick={() => openNavigatorCrumb(crumb.path, crumb.label)}
-                >
-                  {navigatorCrumbLabel(crumb.label, crumb.path)}
-                </button>
-              {/each}
-            </div>
-          {/if}
-          {#each fleetFileNodes as node (node.id)}
-            <button
-              data-files-device-id={node.id}
-              class:active={computerBranchActive(node.id)}
-              class:offline={!node.online || !app.filesAllowed(node)}
-              class:transfer-target={transferDropTargetId === computerEntryId(node.id)}
-              onclick={() => { void navigateComputer(node.id, node.label); }}
-              title={!app.filesAllowed(node) ? node.label + " (Files unavailable)" : node.online ? `Fleetfiles copies physically present on ${node.label}` : node.label + " (offline)"}
-            >
-              <span class="tree-expander" aria-hidden="true">{computerBranchActive(node.id) ? "⌄" : "›"}</span><span aria-hidden="true">&#9635;</span>{node.label}
-            </button>
-            {#if localCopiesView && currentRemoteDirectory && canonicalDeviceId(currentRemoteDirectory.deviceId) === canonicalDeviceId(node.id)}
-              <div class="location-branch" aria-label={"Current location on " + node.label}>
-                {#each navigatorTrail as crumb, index (crumb.path)}
-                  <button
-                    data-files-navigator-path={crumb.path}
-                    data-files-navigator-device-id={node.id}
-                    data-files-navigator-device-label={node.label}
-                    data-files-navigator-label={navigatorCrumbLabel(crumb.label, crumb.path)}
-                    style={`--tree-depth:${index}`}
-                    class:current={index === navigatorTrail.length - 1}
-                    class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(node.id, crumb.path)}
-                    aria-current={index === navigatorTrail.length - 1 ? "location" : undefined}
-                    title={crumb.path}
-                    onclick={() => openNavigatorCrumb(crumb.path, crumb.label)}
-                  >
-                    {navigatorCrumbLabel(crumb.label, crumb.path)}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          {/each}
-        </div>
-        {/if}
-        <h3>Recent</h3>
-        {#if recent.length === 0}<p>Opened files appear here.</p>{/if}
-        {#each recent as item}<button class="recent-item" onclick={() => open(item)} title={item.binding.deviceLabel}><span class="recent-icon" use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>{/each}
-        <h3>Sharing lens</h3>
-        <button class:active={map === "sharing"} onclick={() => changeMap("sharing")}><span>⇄</span>Shared with me / out</button>
-        {#if map === "sharing"}
-          <h3>Visible fleet objects</h3>
-          {#each visible.slice(0, 64) as item (item.id)}
-            <button draggable={true} ondragstart={(event) => dragLocalFile(event, item)} title={item.path}><span use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>
-          {/each}
-        {/if}
-        <div class="background-control">
-          <button onclick={chooseWallpaper}><span>▧</span>Background</button>
-          {#if wallpaperPath}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
-        </div>
+  {#if !onNavigatorChange}
+    <aside class="places" class:collapsed={!placesOpen}>
+      <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
+        onpointerdown={(event) => resizeSidebar(event, "places")}></button>
+      <div class="sidebar-head">
+        <b>Navigator</b>
+        <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
       </div>
-    {/if}
-  </aside>
+      {#if placesOpen}
+        <div class="sidebar-body">
+          {@render navigatorContent()}
+        </div>
+      {/if}
+    </aside>
+  {/if}
 
   <main class="browser" class:local-copies={localCopiesView} use:measureCanvas style={wallpaper ? `--files-wallpaper:url("${wallpaper.replaceAll('"', '%22')}")` : ""}>
     {#if nativeDropTargetLabel}<div class="native-drop-hint">Copy to <b>{nativeDropTargetLabel}</b></div>{/if}
@@ -4830,6 +4836,7 @@ function newTransferId(): string {
     container-type: inline-size;
   }
   .files-workspace.storage-attention { grid-template-rows: auto auto minmax(0, 1fr); }
+  .files-workspace.docked-navigator { grid-template-columns: minmax(0, 1fr) var(--preview-track); }
   .files-workspace.preview-hidden { --preview-track: 2.5rem; }
   .files-workspace.places-hidden { --navigator-track: 2.5rem; }
   button, input { font: inherit; }
@@ -4859,7 +4866,7 @@ function newTransferId(): string {
   .sidebar-toggle { flex: 0 0 1.65rem; width: 1.65rem; height: 1.65rem; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); color: var(--ink-soft); }
   .sidebar-toggle:hover { color: var(--ink); border-color: var(--line-strong); }
   .sidebar-body { flex: 1; min-height: 0; overflow: auto; padding: .8rem; }
-  .places .sidebar-body { display: flex; flex-direction: column; }
+  .navigator-content { display: flex; flex-direction: column; min-height: 100%; }
   .places.collapsed, .preview.collapsed { padding: 0; }
   .places.collapsed .sidebar-head, .preview.collapsed .sidebar-head { justify-content: center; padding-inline: .25rem; border-bottom: 0; }
   .places.collapsed .sidebar-head b, .preview.collapsed .sidebar-head b, .places.collapsed .resize-edge, .preview.collapsed .resize-edge { display: none; }
@@ -4868,11 +4875,10 @@ function newTransferId(): string {
   .resize-edge:hover { background: var(--accent-soft); }
   .places .places-edge { right: 0; width: 7px; }
   .preview .preview-edge { left: 0; width: 7px; }
-  .places h3 { margin: 1rem .5rem .35rem; color: var(--ink-faint); font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; }
-  .places h3:first-child { margin-top: .2rem; }
-  .places .sidebar-body > button, .computer-tree > button { width: 100%; display: flex; gap: .6rem; align-items: center; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .places .sidebar-body > button:hover, .places .sidebar-body > button.active, .computer-tree > button:hover, .computer-tree > button.active { background: var(--surface-2); color: var(--ink); }
-  .places .sidebar-body > button.recent-item { gap: .45rem; }
+  .navigator-content h3 { margin: 1rem .5rem .35rem; color: var(--ink-faint); font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; }
+  .navigator-content > button, .computer-tree > button { width: 100%; display: flex; gap: .6rem; align-items: center; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .navigator-content > button:hover, .navigator-content > button.active, .computer-tree > button:hover, .computer-tree > button.active { background: var(--surface-2); color: var(--ink); }
+  .navigator-content > button.recent-item { gap: .45rem; }
   .recent-icon { flex: 0 0 .85rem; width: .85rem; height: .85rem; display: grid; place-items: center; overflow: hidden; font-size: .72rem; line-height: 1; }
   .recent-icon .shell-icon { width: .85rem; height: .85rem; max-width: .85rem; max-height: .85rem; object-fit: contain; }
   .computer-tree { display: flex; flex-direction: column; margin: .1rem 0 .15rem .72rem; padding-left: .42rem; border-left: 1px solid var(--line); }
@@ -4903,9 +4909,9 @@ function newTransferId(): string {
   .location-branch button:hover, .location-branch button.current { background: var(--surface-2); color: var(--ink); }
   .location-branch button.current { color: var(--ink); font-weight: 600; }
   .computer-tree > button.active { color: var(--accent-ink); }
-  .places button.transfer-target { color: var(--accent-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .navigator-content button.transfer-target { color: var(--accent-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
   .computer-tree > button.offline, .file-tile.offline, .detail-row.offline { opacity: .52; }
-  .places p { color: var(--ink-faint); font-size: .72rem; padding: 0 .5rem; line-height: 1.4; }
+  .navigator-content p { color: var(--ink-faint); font-size: .72rem; padding: 0 .5rem; line-height: 1.4; }
   .background-control { display: flex; gap: .25rem; margin-top: auto; padding-top: .9rem; border-top: 1px solid var(--line); }.background-control button { display: flex; align-items: center; gap: .6rem; flex: 1; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; }.background-control button:hover { background: var(--surface-2); color: var(--ink); }.background-control .clear-background { flex: 0 0 auto; width: 2rem; justify-content: center; }
   .browser { min-width: 0; min-height: 0; position: relative; overflow: hidden; background-color: var(--bg); background-image: var(--files-wallpaper, none); background-position: center; background-repeat: no-repeat; background-size: cover; }
   .local-copies-banner { position: absolute; z-index: 105; inset: 0 0 auto 0; min-height: 3.7rem; box-sizing: border-box; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; padding: .62rem .85rem; border-bottom: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line)); background: color-mix(in oklab, var(--surface) 92%, var(--accent-soft)); box-shadow: var(--shadow-sm); }

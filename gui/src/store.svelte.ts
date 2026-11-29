@@ -2833,8 +2833,23 @@ class AppStore {
 
   openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
     if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
+    if (feature === "files") {
+      this.workspaceFeature = null;
+      this.openFilesWorkspace(openSidebar);
+      return;
+    }
     this.workspaceFeature = feature;
     this.sidebarOpen = openSidebar && (feature === "sites" || feature === "support");
+  }
+
+  openFilesWorkspace(openSidebar = true) {
+    this.filesWorkspaceOpen = true;
+    this.sidebarOpen = openSidebar;
+  }
+
+  closeFilesWorkspace() {
+    this.filesWorkspaceOpen = false;
+    this.sidebarOpen = false;
   }
 
   openDevices() {

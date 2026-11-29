@@ -62,7 +62,7 @@
   }
 </script>
 
-<section class="features" aria-label="Features" bind:this={viewport}>
+<section class="features" aria-label="Features">
   {#if selected}
     <nav class="feature-subnav" aria-label="All features">
       {#each workspaceFeatures as feature (feature.id)}
@@ -75,116 +75,120 @@
       {/each}
     </nav>
   {/if}
-  <div class="content">
-    {#if selected}
-      <header class="view-head">
-        <div>
-          <button class="back" onclick={() => choose(null)}>← All features</button>
-          <h1>{selected.title}</h1>
-          <p>{selected.description}</p>
-        </div>
-        {#if selected.id === "support" && isTauri() && !isMobile()}
-          <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
-        {:else if selected.id === "always-on" && !isMobile()}
-          <div class="feature-actions">
-            <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
-            <button class="btn small" onclick={() => app.openSettings("always_on")}>Always On settings</button>
+  <div class="feature-viewport" bind:this={viewport}>
+    <div class="content">
+      {#if selected}
+        <header class="view-head">
+          <div>
+            <button class="back" onclick={() => choose(null)}>← All features</button>
+            <h1>{selected.title}</h1>
+            <p>{selected.description}</p>
           </div>
-        {:else if selected.id === "rooms"}
-          <div class="feature-actions">
-            <button class="btn small" onclick={() => (app.roomsDialog = "join")}>Join with an ID</button>
-            <button class="btn primary small" onclick={() => (app.roomsDialog = "create")}>Create room</button>
-          </div>
-        {:else if graph?.action}
-          <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
-        {/if}
-      </header>
+          {#if selected.id === "support" && isTauri() && !isMobile()}
+            <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
+          {:else if selected.id === "always-on" && !isMobile()}
+            <div class="feature-actions">
+              <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
+              <button class="btn small" onclick={() => app.openSettings("always_on")}>Always On settings</button>
+            </div>
+          {:else if selected.id === "rooms"}
+            <div class="feature-actions">
+              <button class="btn small" onclick={() => (app.roomsDialog = "join")}>Join with an ID</button>
+              <button class="btn primary small" onclick={() => (app.roomsDialog = "create")}>Create room</button>
+            </div>
+          {:else if graph?.action}
+            <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
+          {/if}
+        </header>
 
-      {#if selected.id === "support"}
-        <SupportWorkspace />
-      {:else if selected.id === "always-on"}
-        {#if isMobile()}<p>Always On controls are available on desktop devices.</p>
-        {:else}<AlwaysOnSection featureView />{/if}
-      {:else if selected.id === "private-networking"}
-        <NetworkingWorkspace />
-      {:else if graph}
-      <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
-        <svg class="feature-wires" aria-hidden="true">
-          {#each wires as wire}<path d={wire} fill="none" />{/each}
-        </svg>
-        <div class="hub">
-          <span class="hub-icon" aria-hidden="true">{selected.icon}</span>
-          <div><small>{selected.title}</small><strong>{graph.hub}</strong></div>
-        </div>
-
-        {#if graph.branches.length}
-          <div class="branches">
-            {#each graph.branches as branch}
-              <section class="branch">
-                <h2>{branch.name}</h2>
-                {#if branch.nodes.length}
-                  <ul>
-                    {#each branch.nodes as node (node.id)}
-                      <li>
-                        {#snippet nodeContent()}
-                          <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
-                          {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
-                        {/snippet}
-                        {#if node.open}
-                          <button class="feature-node" onclick={node.open}>
-                            {@render nodeContent()}
-                            <span class="node-arrow" aria-hidden="true">→</span>
-                          </button>
-                        {:else}
-                          <div class="feature-node">{@render nodeContent()}</div>
-                        {/if}
-                      </li>
-                    {/each}
-                  </ul>
-                {:else}
-                  <p class="empty">{branch.empty || "Nothing to show here yet."}</p>
-                {/if}
-              </section>
-            {/each}
+        {#if selected.id === "support"}
+          <SupportWorkspace />
+        {:else if selected.id === "always-on"}
+          {#if isMobile()}<p>Always On controls are available on desktop devices.</p>
+          {:else}<AlwaysOnSection featureView />{/if}
+        {:else if selected.id === "private-networking"}
+          <NetworkingWorkspace />
+        {:else if graph}
+        <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
+          <svg class="feature-wires" aria-hidden="true">
+            {#each wires as wire}<path d={wire} fill="none" />{/each}
+          </svg>
+          <div class="hub">
+            <span class="hub-icon" aria-hidden="true">{selected.icon}</span>
+            <div><small>{selected.title}</small><strong>{graph.hub}</strong></div>
           </div>
-        {:else}
-          <p class="no-branches">Create a room or join one to see it here.</p>
+
+          {#if graph.branches.length}
+            <div class="branches">
+              {#each graph.branches as branch}
+                <section class="branch">
+                  <h2>{branch.name}</h2>
+                  {#if branch.nodes.length}
+                    <ul>
+                      {#each branch.nodes as node (node.id)}
+                        <li>
+                          {#snippet nodeContent()}
+                            <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
+                            {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
+                          {/snippet}
+                          {#if node.open}
+                            <button class="feature-node" onclick={node.open}>
+                              {@render nodeContent()}
+                              <span class="node-arrow" aria-hidden="true">→</span>
+                            </button>
+                          {:else}
+                            <div class="feature-node">{@render nodeContent()}</div>
+                          {/if}
+                        </li>
+                      {/each}
+                    </ul>
+                  {:else}
+                    <p class="empty">{branch.empty || "Nothing to show here yet."}</p>
+                  {/if}
+                </section>
+              {/each}
+            </div>
+          {:else}
+            <p class="no-branches">Create a room or join one to see it here.</p>
+          {/if}
+        </div>
         {/if}
-      </div>
+      {:else}
+        <header class="view-head">
+          <div>
+            <h1>Features</h1>
+            <p>Open a feature to see the devices, connections, and access you have.</p>
+          </div>
+        </header>
+        <div class="feature-grid">
+          {#each workspaceFeatures as feature (feature.id)}
+            <button class="tile" onclick={() => choose(feature)}>
+              <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
+                class:photo={feature.id === "hardware-kvm"}
+                class:closeup={isCloseup(feature)} />
+              <span class="tile-body">
+                <span class="tile-title">{feature.title}<span aria-hidden="true">→</span></span>
+                <span class="tile-description">{feature.description}</span>
+              </span>
+            </button>
+          {/each}
+        </div>
       {/if}
-    {:else}
-      <header class="view-head">
-        <div>
-          <h1>Features</h1>
-          <p>Open a feature to see the devices, connections, and access you have.</p>
-        </div>
-      </header>
-      <div class="feature-grid">
-        {#each workspaceFeatures as feature (feature.id)}
-          <button class="tile" onclick={() => choose(feature)}>
-            <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
-              class:photo={feature.id === "hardware-kvm"}
-              class:closeup={isCloseup(feature)} />
-            <span class="tile-body">
-              <span class="tile-title">{feature.title}<span aria-hidden="true">→</span></span>
-              <span class="tile-description">{feature.description}</span>
-            </span>
-          </button>
-        {/each}
-      </div>
-    {/if}
+    </div>
   </div>
 </section>
 
 <style>
   .features {
-    position: absolute; inset: 0; overflow: auto; background-color: var(--bg);
+    position: absolute; inset: 0; display: flex; flex-direction: column; overflow: clip;
+    background-color: var(--bg);
     background-image: radial-gradient(oklch(0.64 0.16 292 / 0.18) 1px, transparent 1px);
-    background-size: 24px 24px; scrollbar-gutter: stable;
+    background-size: 24px 24px;
   }
+  .feature-viewport { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
   .content { max-width: 1220px; margin: auto; padding: clamp(1rem, 3vw, 2.55rem); }
   .feature-subnav {
-    position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center;
+    position: relative; z-index: 2; flex: none; display: flex; flex-wrap: wrap; justify-content: center;
     gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);
   }
   .feature-jump {

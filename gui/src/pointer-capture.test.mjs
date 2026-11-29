@@ -164,6 +164,7 @@ function consoleCapture({ fullscreen = false, theater = false, browser = "succes
   document.pointerLockElement = null;
   document.hasFocus = () => true;
   const calls = { browser: 0, browserExit: 0, native: [], focus: 0 };
+  const preferences = new Map();
   const timers = new Map();
   let timerId = 0;
   const target = {
@@ -188,6 +189,11 @@ function consoleCapture({ fullscreen = false, theater = false, browser = "succes
   };
   const context = vm.createContext({
     fullscreen, theater, relativeMouse: false,
+    autoHideMouseKey: "ams.consoleAutoHideMouse",
+    localStorage: {
+      getItem: (key) => preferences.get(key) ?? null,
+      setItem: (key, value) => preferences.set(key, value),
+    },
     pointerLocked: false, nativePointerLocked: false,
     pointerLockPending: false, nativePointerLockPending: false,
     stageEl: target, stagePointerActive: true, kvmSource: false,
@@ -204,7 +210,8 @@ function consoleCapture({ fullscreen = false, theater = false, browser = "succes
     clearTimeout: (id) => timers.delete(id),
   });
   const names = ["maybePointerLock", "activateNativePointerLock", "releaseNativePointerLock", "lockChanged", "toggleRelativeMouse"];
-  vm.runInContext(transpile(functionCode(source, names)), context);
+  vm.runInContext(transpile(functionCode(source, [...names, "readAutoHideMouse", "toggleAutoHideMouse"])), context);
+  context.autoHideMouse = context.readAutoHideMouse();
   const wantsCapture = source.statements
     .filter(ts.isVariableStatement)
     .flatMap((statement) => [...statement.declarationList.declarations])
@@ -233,6 +240,49 @@ test("Console: actual fullscreen automatically captures a controlled desktop", a
   await surface.context.maybePointerLock();
   assert.equal(surface.calls.browser, 1);
   assert.equal(surface.context.pointerLocked, true);
+  surface.cleanup();
+});
+
+test("Console: turning off Auto-Hide Mouse releases fullscreen capture and preserves manual capture", async () => {
+  for (const browser of ["success", "reject"]) {
+    const surface = consoleCapture({ fullscreen: true, browser });
+    const { context, calls } = surface;
+    await context.maybePointerLock();
+    assert.ok(context.pointerLocked || context.nativePointerLocked);
+
+    context.toggleAutoHideMouse();
+    surface.releaseEffect();
+    assert.equal(context.readAutoHideMouse(), false);
+    assert.equal(context.pointerLocked || context.nativePointerLocked, false);
+    await context.maybePointerLock();
+    assert.equal(calls.browser, 1, "a fullscreen stage click must not recapture");
+
+    context.toggleRelativeMouse();
+    await flush();
+    assert.equal(calls.browser, 2);
+    assert.ok(context.pointerLocked || context.nativePointerLocked);
+    context.toggleAutoHideMouse();
+    context.toggleAutoHideMouse();
+    surface.releaseEffect();
+    assert.ok(context.pointerLocked || context.nativePointerLocked, "changing auto-hide leaves a manual lock active");
+    context.toggleRelativeMouse();
+    await flush();
+    surface.cleanup();
+  }
+});
+
+test("Console: disabling Auto-Hide Mouse releases a late capture", async () => {
+  const request = deferred();
+  const surface = consoleCapture({ fullscreen: true, browser: () => request.promise });
+  const pending = surface.context.maybePointerLock();
+  surface.context.toggleAutoHideMouse();
+  surface.releaseEffect();
+  surface.document.pointerLockElement = surface.target;
+  request.resolve();
+  await pending;
+  assert.equal(surface.calls.browserExit, 1);
+  assert.equal(surface.document.pointerLockElement, null);
+  assert.deepEqual(surface.calls.native, []);
   surface.cleanup();
 });
 

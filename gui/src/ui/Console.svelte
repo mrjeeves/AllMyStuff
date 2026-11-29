@@ -25,7 +25,7 @@
   // the control route. Touch input speaks the trackpad dialect instead of
   // the pen one (see console-touch.ts): drags glide the cursor,
   // tap-then-drag holds the button, and two fingers pinch-zoom the view.
-  import { flushSync, onMount, untrack } from "svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import { makeKeyForwarder } from "../input-keys";
   import { chordedMouseButtonDown } from "../input-mouse";
   import { VideoStageStats } from "../video-stage-stats";
@@ -440,7 +440,7 @@
   let consoleEl = $state<HTMLElement | null>(null);
   let barWrapEl = $state<HTMLElement | null>(null);
   let menuEl = $state<HTMLElement | null>(null);
-  type MenuKind = "session" | "screens" | "drives" | "kvm-media" | "power" | "video";
+  type MenuKind = "session" | "screens" | "drives" | "kvm-media" | "power" | "video" | "mouse";
   let openMenu = $state<MenuKind | null>(null);
   let openSub = $state<"res" | "fps" | "rate" | "codec" | "aspect" | null>(null);
   // The advanced rows' disclosure remembers the old slider/pills toggle:
@@ -463,6 +463,33 @@
     openSub = null;
   }
 
+  let mouseOptionsButton = $state<HTMLButtonElement | null>(null);
+  let mouseMenuPinned = false;
+
+  function previewMouseMenu(e: PointerEvent) {
+    if (e.pointerType !== "mouse" || openMenu) return;
+    mouseMenuPinned = false;
+    toggleMenu("mouse");
+  }
+
+  async function toggleMouseMenu(e: MouseEvent) {
+    const close = openMenu === "mouse" && mouseMenuPinned;
+    mouseMenuPinned = !close;
+    if (close || openMenu !== "mouse") toggleMenu("mouse");
+    if (close || e.detail !== 0) return;
+    await tick();
+    menuEl?.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')?.focus();
+  }
+
+  function onBarPointerLeave(e: PointerEvent) {
+    if (
+      e.pointerType === "mouse" && openMenu === "mouse" && !mouseMenuPinned &&
+      !menuEl?.contains(document.activeElement)
+    ) {
+      openMenu = null;
+    }
+  }
+
   // A press outside the bar (stage, backdrop, anywhere) closes the open
   // menu — pointerdown, not click, so a touch that becomes a drag still
   // dismisses it.
@@ -483,7 +510,7 @@
     void advOpen;
     // Sliding the bar with a menu open must re-clamp the menu too.
     void barPos;
-    if (!openMenu || !menuEl) {
+    if (!openMenu || openMenu === "mouse" || !menuEl) {
       menuShift = 0;
       return;
     }
@@ -1635,8 +1662,26 @@
   });
 
   // ---- pointer lock (automatic fullscreen or explicit mouse capture) --
-  // Actual OS/browser fullscreen enables capture on a stage click. The
-  // explicit Relative mouse button also works in any window mode.
+  // Auto-Hide Mouse captures on a fullscreen stage click. The explicit
+  // Relative mouse button also works in any window mode.
+  const autoHideMouseKey = "ams.consoleAutoHideMouse";
+  function readAutoHideMouse() {
+    try {
+      return localStorage.getItem(autoHideMouseKey) !== "off";
+    } catch {
+      return true;
+    }
+  }
+  let autoHideMouse = $state(readAutoHideMouse());
+  function toggleAutoHideMouse() {
+    autoHideMouse = !autoHideMouse;
+    try {
+      localStorage.setItem(autoHideMouseKey, autoHideMouse ? "on" : "off");
+    } catch {
+      // The preference still applies to this console if local storage is disabled.
+    }
+  }
+
   let pointerLocked = $state(false);
   let nativePointerLocked = $state(false);
   // Escape releases manual capture; expanding the stage alone never arms it.
@@ -1653,7 +1698,7 @@
   }
   /** Automatic capture requires real fullscreen. Manual capture remains
    *  available while windowed/maximized; ordinary mouse control is separate. */
-  const wantsCapture = $derived((fullscreen || relativeMouse) && stagePointerActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && autoHideMouse) || relativeMouse) && stagePointerActive && !kvmSource);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
@@ -1661,7 +1706,7 @@
     // gating this user-activation call only through `wantsCapture` could still
     // see the pre-click false value and silently spend the one valid gesture.
     const captureWanted =
-      (fullscreen || relativeIntent) &&
+      ((fullscreen && autoHideMouse) || relativeIntent) &&
       app.consoleControl &&
       selected?.media === "display" &&
       !kvmSource;
@@ -1773,8 +1818,8 @@
     };
   });
   $effect(() => {
-    // Leaving actual fullscreen releases automatic capture. A deliberate
-    // manual session may keep its lock while the window is restored.
+    // Leaving fullscreen or turning off auto-hide releases automatic capture.
+    // An explicit relative-mouse session can still keep its lock.
     if (!wantsCapture) {
       if (pointerLocked) document.exitPointerLock();
       if (nativePointerLocked) void releaseNativePointerLock();
@@ -2032,6 +2077,15 @@
       e.stopPropagation();
       nativeEscapeHeld = true;
       void releaseNativePointerLock();
+      return;
+    }
+    if (
+      e.key === "Escape" && openMenu === "mouse" && e.target instanceof Node &&
+      (e.target === mouseOptionsButton || menuEl?.contains(e.target))
+    ) {
+      e.preventDefault();
+      openMenu = null;
+      mouseOptionsButton?.focus();
       return;
     }
     if (!node || app.consoleControl) return;
@@ -2309,6 +2363,7 @@
         style:transform={vertical
           ? `translateY(calc(-50% + ${barPos}px))`
           : `translateX(calc(-50% + ${barPos}px))`}
+        onpointerleave={onBarPointerLeave}
         onpointerdowncapture={(e) => {
           // With the soft keyboard up, bar taps must not steal focus from
           // its hidden input (a blur drops the OS keyboard mid-word) —
@@ -2498,6 +2553,18 @@
               aria-pressed={pointerLocked || nativePointerLocked}
               onclick={toggleRelativeMouse}>🎯</button
             >
+            {#if !mobileShell}
+              <button
+                bind:this={mouseOptionsButton}
+                class="kbtn mouse-options"
+                class:open={openMenu === "mouse"}
+                aria-label="Fullscreen mouse settings"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === "mouse"}
+                onpointerenter={previewMouseMenu}
+                onclick={toggleMouseMenu}>▾</button
+              >
+            {/if}
           {/if}
           {#if !mobileShell}
             <!-- The phone shell IS full-screen — a fullscreen button
@@ -2522,12 +2589,17 @@
             bind:this={menuEl}
             class="kvmenu"
             class:drives-menu={openMenu === "drives" || openMenu === "kvm-media"}
-            style:transform={vertical
+            class:mouse-menu={openMenu === "mouse"}
+            style:transform={openMenu === "mouse" ? undefined : vertical
               ? `translateY(calc(-50% + ${menuShift}px))`
               : `translateX(calc(-50% + ${menuShift}px))`}
             role="menu"
           >
-            {#if openMenu === "session"}
+            {#if openMenu === "mouse"}
+              <button class="mrow mouse-option" role="menuitemcheckbox" aria-checked={autoHideMouse} onclick={toggleAutoHideMouse}>
+                Auto-Hide Mouse <span class="mouse-switch" class:enabled={autoHideMouse} aria-hidden="true"></span>
+              </button>
+            {:else if openMenu === "session"}
               <div class="mhead">
                 <span class="mavatar">🖥</span>
                 <div class="mid">
@@ -3297,6 +3369,7 @@
     background: oklch(0.8 0.17 150 / 0.16);
     box-shadow: inset 0 0 0 1px oklch(0.8 0.17 150 / 0.45);
   }
+  .kbtn.mouse-options { min-width: 1.4rem; flex-shrink: 0; font-size: 0.8rem; }
   .kbtn.end {
     /* A hair of extra distance from its neighbor — the one destructive
        button on the rail shouldn't share an edge under a thumb. */
@@ -3334,6 +3407,17 @@
     top: calc(100% + 8px);
     left: 50%;
   }
+  .bar-anchor.h .mouse-menu { top: 100%; left: auto; right: 0; min-width: 0; }
+  .mouse-option { white-space: nowrap; }
+  .mouse-switch {
+    display: inline-flex; align-items: center; flex: none; width: 1.8rem; height: 1rem; padding: 2px;
+    border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface);
+  }
+  .mouse-switch::before {
+    content: ""; width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--ink-soft);
+  }
+  .mouse-switch.enabled { justify-content: flex-end; border-color: var(--ok); background: var(--ok-soft); }
+  .mouse-switch.enabled::before { background: var(--ok); }
   .bar-anchor.v .kvmenu {
     right: calc(100% + 1.5rem);
     top: 50%;

@@ -3,6 +3,7 @@
 // browser, this repo's CI build — so the graph is always interactive even
 // without the Rust side or a running `myownmesh` daemon.
 
+import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
 import type {
   Capability,
   CheckOutcome,
@@ -2344,7 +2345,7 @@ export interface CecStatus {
   /** Public directory; actual sessions use a private room for the customer. */
   network_id: string;
   role: "client" | "technician";
-
+  active_sessions?: { session_id: string; peer: string }[];
 }
 
 /** One inbound technician connect-request awaiting the customer's 3-choice
@@ -2392,6 +2393,14 @@ export type CecScope = "once" | "three_hours" | "forever";
 /** This node's CEC status. Null in web mode. */
 export function cecStatus(): Promise<CecStatus | null> {
   return tryInvoke<CecStatus>("cec_status");
+}
+
+export function agentSkillIntegrations(): Promise<AgentSkillIntegration[]> {
+  return requiredInvoke("agent_skill_integrations");
+}
+
+export function installAgentSkill(harness: AgentHarnessId): Promise<AgentSkillIntegration> {
+  return requiredInvoke("agent_skill_install", { harness });
 }
 
 export function machineSpecs(): Promise<MachineSpecs | null> {
@@ -2522,14 +2531,20 @@ export async function onCecPeer(cb: (p: CecPeer) => void): Promise<() => void> {
 }
 
 /** A CEC session changed state (`cec://session`). No-op in web mode. */
+export interface CecSessionEvent {
+  session_id: string;
+  state: string;
+  peer?: string;
+  tech?: string;
+  agent_name?: string;
+}
+
 export async function onCecSession(
-  cb: (s: { session_id: string; state: string }) => void,
+  cb: (session: CecSessionEvent) => void,
 ): Promise<() => void> {
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
-  return listen<{ session_id: string; state: string }>("cec://session", (e) =>
-    cb(e.payload),
-  );
+  return listen<CecSessionEvent>("cec://session", (e) => cb(e.payload));
 }
 
 /** Customer: the grant list changed (`cec://grants`). No-op in web mode. */

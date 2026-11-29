@@ -8920,7 +8920,7 @@ impl Mesh {
         self.sink.emit("cec://peer", record.to_value());
         self.sink.emit(
             "cec://session",
-            json!({ "session_id": session_id, "state": "requested" }),
+            json!({ "session_id": session_id, "state": "requested", "peer": customer }),
         );
         self.emit_snapshot();
         Ok(json!({ "node": customer }))
@@ -9704,7 +9704,7 @@ impl Mesh {
                     }
                     self.sink.emit(
                         "cec://session",
-                        json!({ "session_id": session_id, "state": "active" }),
+                        json!({ "session_id": session_id, "state": "active", "peer": from }),
                     );
                 }
                 allmystuff_cec_protocol::ConnectControl::Deny { session_id, .. } => {

@@ -1,18 +1,35 @@
 <script lang="ts">
   import { app } from "../store.svelte";
-  import { fleetfilesLogicalList, isMobile, isTauri, type FleetfilesLogicalEntry } from "../tauri";
+  import type { AgentSkillIntegration } from "../agent-skills";
+  import { agentSkillIntegrations, cecStatus, fleetfilesLogicalList, isMobile, isTauri, type CecStatus, type FleetfilesLogicalEntry } from "../tauri";
   import { featurePreviewLimit, featurePreviewRows } from "../workspace-feature-previews";
   import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
 
   let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
-  const hasSupportContacts = $derived(app.cecCustomers.length > 0);
   const filesScope = $derived(app.backendConnected ? app.fleetNetworkId ?? app.localId : null);
+  let support = $state.raw<CecStatus | null>(null);
+  let agents = $state.raw<AgentSkillIntegration[]>([]);
   let filesPreview = $state.raw<{ scope: string; entries: FleetfilesLogicalEntry[] }>();
   const files = $derived(filesPreview && filesPreview.scope === filesScope ? filesPreview.entries : []);
 
   $effect(() => {
-    if (!app.backendConnected || !hasSupportContacts) return;
-    return app.watchCecPresence();
+    if (!app.backendConnected || !isTauri()) return;
+    // A session transition invalidates the active-session snapshot kept by the node.
+    const sessions = app.cecSessions;
+    let current = true;
+    void cecStatus().then((status) => {
+      if (current && app.cecSessions === sessions && status) support = status;
+    });
+    return () => { current = false; };
+  });
+
+  $effect(() => {
+    if (!isTauri() || isMobile()) return;
+    let current = true;
+    void agentSkillIntegrations().then((items) => {
+      if (current) agents = items;
+    }).catch(() => { /* an older desktop build can still show the preview image */ });
+    return () => { current = false; };
   });
 
   $effect(() => {
@@ -56,7 +73,9 @@
 
 <div class="feature-grid">
   {#each workspaceFeatures as feature (feature.id)}
-    {@const rows = featurePreviewRows(feature.id, feature.id === "files" ? files : []).slice(0, featurePreviewLimit)}
+    {@const data = feature.id === "files" ? { files }
+      : feature.id === "support" ? { support } : feature.id === "agents" ? { agents } : {}}
+    {@const rows = featurePreviewRows(feature.id, data).slice(0, featurePreviewLimit)}
     {@const labelId = "feature-tile-" + feature.id}
     {@const descriptionId = labelId + "-description"}
     {@const previewId = labelId + "-preview"}

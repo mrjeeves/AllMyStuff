@@ -129,15 +129,9 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
             app.consoleAccess(node).remote ? () => app.openConsole(node.id) : undefined);
         }), empty: "Claim a compatible KVM to see its connection here." },
       ] };
-    case "device-setup":
-      return { hub: me, action: settings("fleet", "Fleet settings"), branches: [
-        { name: "Ready to claim", nodes: app.claimables.map((node) =>
-          deviceNode(node, "Offering itself for adoption", () => app.openClaim())), empty: "Choose Make claimable on another device to find it here." },
-        { name: "Your devices", nodes: devices.filter((node) => app.standingOf(node).mine).map((node) =>
-          deviceNode(node, app.isMe(node.id) ? "This device" : "In your fleet")) },
-      ] };
     case "files":
     case "private-networking":
+    case "agents":
     case "always-on":
     case "support":
       return null;

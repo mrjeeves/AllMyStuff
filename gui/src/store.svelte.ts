@@ -752,7 +752,7 @@ class AppStore {
    *  inline "Connecting…" status to the row that was actually clicked. */
   cecDialingNode = $state<string | null>(null);
   /** Live CEC sessions this app is party to, newest first. */
-  cecSessions = $state<{ sessionId: string; state: string; node?: string }[]>([]);
+  cecSessions = $state<{ sessionId: string; state: string; node?: string; name?: string }[]>([]);
   /** The customer's live consent grants (populated when hosting). */
   cecGrantList = $state<CecGrant[]>([]);
   /** Inbound technician requests awaiting this customer's choice. */
@@ -1871,8 +1871,9 @@ class AppStore {
       void this.loadCec();
     });
     await onCecSession((s) => {
+      const previous = this.cecSessions.find((session) => session.sessionId === s.session_id);
       this.cecSessions = [
-        { sessionId: s.session_id, state: s.state },
+        { sessionId: s.session_id, state: s.state, node: s.peer ?? s.tech ?? previous?.node, name: s.agent_name ?? previous?.name },
         ...this.cecSessions.filter((x) => x.sessionId !== s.session_id),
       ];
       // The technician just got approval on a customer they dialed: open the

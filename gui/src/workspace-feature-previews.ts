@@ -1,5 +1,6 @@
+import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
-import type { FleetfilesLogicalEntry } from "./tauri";
+import type { CecStatus, FleetfilesLogicalEntry } from "./tauri";
 import { displayName, humanBytes, networkDisplayName } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
 import type { WorkspaceFeatureId } from "./workspace-features";
@@ -18,21 +19,30 @@ function graphRow(node: FeatureNode, status = node.state ?? ""): PreviewRow {
   return { id: node.id, name: node.name, detail: node.detail, status, tone: node.live ? "ready" : undefined };
 }
 
-export function featurePreviewRows(feature: WorkspaceFeatureId, files: readonly FleetfilesLogicalEntry[]): PreviewRow[] {
+function supportPeerName(peer?: string): string | undefined {
+  if (!peer) return;
+  const customer = app.cecPeerFor(peer);
+  if (customer) return app.cecCustomerName(customer);
+  return app.cecGrantList.find((grant) => grant.technician === peer)?.agent_name
+    || app.machineByAnyId(peer)?.label;
+}
+
+type PreviewData = {
+  files?: readonly FleetfilesLogicalEntry[];
+  support?: CecStatus | null;
+  agents?: readonly AgentSkillIntegration[];
+};
+
+export function featurePreviewRows(
+  feature: WorkspaceFeatureId,
+  { files = [], support, agents = [] }: PreviewData,
+): PreviewRow[] {
   switch (feature) {
     case "remote-control": {
       const branches = featureGraph(feature)?.branches ?? [];
       const streams = (branches[0]?.nodes ?? []).filter((node) => app.routeStates[node.id]?.state === "active");
       const available = (branches[1]?.nodes ?? []).filter((node) => !streams.some((stream) => stream.name === node.name));
       return [...streams.map((node) => graphRow(node)), ...available.map((node) => graphRow(node))];
-    }
-    case "device-setup": {
-      const branches = featureGraph(feature)?.branches ?? [];
-      const devices = branches[1]?.nodes ?? [];
-      return [
-        ...(branches[0]?.nodes ?? []).map((node): PreviewRow => ({ ...graphRow(node, "Ready to claim"), tone: "attention" })),
-        ...devices.map((node) => graphRow(node, app.isMe(node.id) ? "This device" : undefined)),
-      ];
     }
     case "always-on": {
       const rows: PreviewRow[] = [];
@@ -53,19 +63,34 @@ export function featurePreviewRows(feature: WorkspaceFeatureId, files: readonly 
       return rows;
     }
     case "support": {
-      const customers = app.cecCustomersByRecent.filter((customer) => customer.node);
+      const sessions = app.cecSessions;
+      const sessionById = new Map(sessions.map((session) => [session.sessionId, session]));
+      const active = support?.active_sessions ?? sessions.filter((session) => session.state === "active")
+        .map((session) => ({ session_id: session.sessionId, peer: session.node }));
+      const activeIds = new Set(active.map((session) => session.session_id));
+      const incoming = new Set(app.cecRequests.map((request) => request.session_id));
+      const number = support?.number.replace(/(\d{3})(?=\d)/g, "$1 ");
       return [
-        ...app.cecRequests.map((request): PreviewRow => ({
+        ...(number ? [{
+          id: "support-number", name: number, status: "Your number",
+          tone: support?.online ? "ready" as const : undefined,
+        }] : []),
+        ...app.cecRequests.filter((request) => {
+          const state = sessionById.get(request.session_id)?.state;
+          return !activeIds.has(request.session_id) && (!state || state === "requested");
+        }).map((request): PreviewRow => ({
           id: `request:${request.session_id}`, name: request.agent_name || "Support request",
           status: "Awaiting approval", tone: "attention",
         })),
-        ...[...customers.filter((customer) => customer.online), ...customers.filter((customer) => !customer.online)]
-          .map((customer): PreviewRow => ({
-            id: `device:${customer.number}`, name: app.cecCustomerName(customer),
-            status: customer.online ? "Online" : "Offline", tone: customer.online ? "ready" : undefined,
+        ...sessions.filter((session) => session.state === "requested" && !incoming.has(session.sessionId) && !activeIds.has(session.sessionId))
+          .map((session): PreviewRow => ({
+            id: `request:${session.sessionId}`, name: supportPeerName(session.node) || "Support request",
+            status: "Request sent", tone: "attention",
           })),
-        ...app.cecGrantList.map((grant): PreviewRow => ({
-          id: `grant:${grant.technician}`, name: grant.agent_name || "Support user", status: "Approved",
+        ...active.map((session): PreviewRow => ({
+          id: `session:${session.session_id}`,
+          name: sessionById.get(session.session_id)?.name || supportPeerName(session.peer) || "Support session",
+          status: "Active session", tone: "ready",
         })),
       ];
     }
@@ -133,6 +158,9 @@ export function featurePreviewRows(feature: WorkspaceFeatureId, files: readonly 
         });
     case "private-networking":
       return [
+        ...app.claimables.map((device): PreviewRow => ({
+          id: `claim:${device.id}`, name: displayName(device), status: "Ready to claim", tone: "attention",
+        })),
         ...(app.inFleet ? [{ id: "fleet", name: app.fleetName ? `${app.fleetName}’s fleet` : "Your fleet", status: "Joined", tone: "ready" as const }] : []),
         ...app.normalNetworks.filter((mesh) => !app.isFleetMesh(mesh)).map((mesh): PreviewRow => ({
           id: `mesh:${mesh.config_id}`, name: app.meshLabel(mesh), status: "Mesh on", tone: "ready",
@@ -144,6 +172,14 @@ export function featurePreviewRows(feature: WorkspaceFeatureId, files: readonly 
           id: `venue:${venue.id}`, name: venue.label, status: app.isVenueActive(venue.id) ? "Venue on" : "Venue off",
         })),
       ];
+    case "agents":
+      return agents.flatMap((agent): PreviewRow[] => {
+        const harness = agentHarnesses.find((candidate) => candidate.id === agent.id);
+        return harness && (agent.detected || agent.installed) ? [{
+          id: agent.id, name: harness.name, status: agent.installed ? "Skill installed" : "Detected",
+          tone: agent.installed ? "ready" : undefined,
+        }] : [];
+      });
     case "hardware-kvm":
       return (featureGraph(feature)?.branches[0]?.nodes ?? []).map((node) => graphRow(node));
   }

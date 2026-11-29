@@ -7,6 +7,7 @@
   import SupportWorkspace from "./SupportWorkspace.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
+  import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
 
   let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
@@ -67,7 +68,7 @@
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
               <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
-              <button class="btn small" onclick={() => app.openSettings("always_on")}>Always On settings</button>
+              <button class="btn small" onclick={() => app.openSettings("updates")}>Updates settings</button>
             </div>
           {:else if selected.id === "rooms"}
             <div class="feature-actions">
@@ -86,6 +87,8 @@
           {:else}<AlwaysOnSection featureView />{/if}
         {:else if selected.id === "private-networking"}
           <NetworkingWorkspace />
+        {:else if selected.id === "agents"}
+          <AgentsWorkspace />
         {:else if graph}
         <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
           <svg class="feature-wires" aria-hidden="true">

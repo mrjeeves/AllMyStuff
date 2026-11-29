@@ -52,6 +52,7 @@ use serde_json::{json, Value};
 use tauri::{Emitter, Manager, RunEvent, State};
 use tauri_plugin_autostart::ManagerExt;
 
+mod agent_skills;
 mod backend_recovery;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
@@ -5267,6 +5268,8 @@ fn main() {
         .manage(window_behavior::WindowBehavior::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
+            agent_skills::agent_skill_integrations,
+            agent_skills::agent_skill_install,
             scan_self,
             scan_full,
             connect_route,

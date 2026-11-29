@@ -2407,6 +2407,10 @@ export function machineSpecs(): Promise<MachineSpecs | null> {
   return tryInvoke<MachineSpecs>("machine_specs");
 }
 
+export function machineDisks(): Promise<MachineSpecs["disks"] | null> {
+  return tryInvoke<MachineSpecs["disks"]>("machine_disks");
+}
+
 /** Read or approve support on the selected device, including a remote PC. */
 export function deviceSupport(
   node: string,

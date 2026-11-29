@@ -2,6 +2,7 @@
   import { app } from "../store.svelte";
   import { cecStatus, clipboardWrite, isTauri, machineSpecs, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
+  import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import HelpTab from "./HelpTab.svelte";
   import SupportDial from "./SupportDial.svelte";
 
@@ -181,8 +182,9 @@
               <span class="disk-name" title={disk.name || name}>{name}{disk.removable ? " (removable)" : ""}</span>
               {#if disk.total_bytes > 0}
                 <span class="disk-size">{humanBytes(used)} / {humanBytes(disk.total_bytes)}</span>
-                <meter class="disk-usage" min={0} max={disk.total_bytes} value={Math.min(used, disk.total_bytes)}
-                  aria-label={`Storage used on ${name}`}></meter>
+                <span class="disk-usage">
+                  <DriveUsageMeter {name} used={Math.min(used, disk.total_bytes)} total={disk.total_bytes} />
+                </span>
               {:else}
                 <span class="disk-size">Unavailable</span>
               {/if}
@@ -241,13 +243,7 @@
   .disk { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.2rem 0.5rem; }
   .disk-name { font-size: 0.8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .disk-size { font-size: 0.75rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-  .disk-usage {
-    appearance: none; grid-column: 1 / -1; width: 100%; height: 0.35rem;
-    background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-pill); overflow: hidden;
-  }
-  .disk-usage::-webkit-meter-bar { background: transparent; border: 0; }
-  .disk-usage::-webkit-meter-optimum-value { background: var(--accent); border-radius: var(--r-pill); }
-  .disk-usage::-moz-meter-bar { background: var(--accent); border-radius: var(--r-pill); }
+  .disk-usage { grid-column: 1 / -1; }
   .device-footer { display: flex; flex-wrap: wrap; gap: 0.2rem 0.65rem; font-size: 0.72rem; color: var(--ink-faint); }
   .error { color: var(--danger); }
 </style>

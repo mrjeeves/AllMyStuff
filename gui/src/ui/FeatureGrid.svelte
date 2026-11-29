@@ -1,16 +1,16 @@
 <script lang="ts">
   import { app } from "../store.svelte";
   import type { AgentSkillIntegration } from "../agent-skills";
-  import { agentSkillIntegrations, cecStatus, fleetfilesLogicalList, isMobile, isTauri, type CecStatus, type FleetfilesLogicalEntry } from "../tauri";
+  import { agentSkillIntegrations, cecStatus, isMobile, isTauri, machineDisks, type CecStatus } from "../tauri";
+  import type { MachineSpecs } from "../types";
   import { featurePreviewLimit, featurePreviewRows } from "../workspace-feature-previews";
   import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import DriveUsageMeter from "./DriveUsageMeter.svelte";
 
   let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
-  const filesScope = $derived(app.backendConnected ? app.fleetNetworkId ?? app.localId : null);
   let support = $state.raw<CecStatus | null>(null);
   let agents = $state.raw<AgentSkillIntegration[]>([]);
-  let filesPreview = $state.raw<{ scope: string; entries: FleetfilesLogicalEntry[] }>();
-  const files = $derived(filesPreview && filesPreview.scope === filesScope ? filesPreview.entries : []);
+  let disks = $state.raw<MachineSpecs["disks"]>([]);
 
   $effect(() => {
     if (!app.backendConnected || !isTauri()) return;
@@ -39,26 +39,20 @@
   });
 
   $effect(() => {
-    const scope = filesScope;
-    if (!scope || !isTauri()) return;
+    if (!isTauri() || isMobile()) return;
     let current = true;
     let reading = false;
     let timer: number | undefined;
 
-    // Read one page of names from the local index. Never open or materialize a file.
     const refresh = async () => {
       if (document.hidden || reading) return;
       reading = true;
       window.clearTimeout(timer);
-      try {
-        const page = await fleetfilesLogicalList("Desktop", undefined, featurePreviewLimit);
-        if (current) filesPreview = { scope, entries: page.entries };
-      } catch {
-        // Keep the last preview for this workspace during a transient failure.
-      } finally {
-        reading = false;
-        if (current && !document.hidden) timer = window.setTimeout(refresh, 30_000);
-      }
+      const volumes = await machineDisks();
+      reading = false;
+      if (!current) return;
+      if (volumes) disks = volumes;
+      if (!document.hidden) timer = window.setTimeout(refresh, 30_000);
     };
 
     void refresh();
@@ -73,7 +67,7 @@
 
 <div class="feature-grid">
   {#each workspaceFeatures as feature (feature.id)}
-    {@const data = feature.id === "files" ? { files }
+    {@const data = feature.id === "files" ? { disks }
       : feature.id === "support" ? { support } : feature.id === "agents" ? { agents } : {}}
     {@const rows = featurePreviewRows(feature.id, data).slice(0, featurePreviewLimit)}
     {@const labelId = "feature-tile-" + feature.id}
@@ -85,9 +79,16 @@
         {#if rows.length}
           <span class="preview-content" id={previewId}>
             {#each rows as row (row.id)}
-              <span class="preview-row" data-tone={row.tone} title={[row.name, row.status, row.detail].filter(Boolean).join(" · ")}>
+              <span class="preview-row" class:drive-row={feature.id === "files"} data-tone={row.tone}
+                title={[row.name, row.status, row.detail].filter(Boolean).join(" · ")}>
                 <span class="row-name">{row.name}</span>
-                <span class="row-status" class:numeric={/^[\d:]/.test(row.status)}>{row.status}</span>
+                {#if row.usage}
+                  <DriveUsageMeter name={row.name} used={row.usage.used} total={row.usage.total} />
+                  <span class="row-status numeric drive-capacity">{row.status}</span>
+                  <span class="row-status numeric drive-percentage">{Math.round(row.usage.used / row.usage.total * 100)}%</span>
+                {:else}
+                  <span class="row-status" class:numeric={/^[\d:]/.test(row.status)}>{row.status}</span>
+                {/if}
               </span>
             {/each}
           </span>
@@ -139,6 +140,13 @@
   .row-name { min-width: 0; font-size: 0.75rem; font-weight: 620; }
   .row-status { flex: none; max-width: 52%; color: var(--ink-soft); font-size: 0.67rem; }
   .row-status.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .drive-row { display: grid; grid-template-columns: minmax(1.55rem, 0.75fr) minmax(0, 1fr) auto; }
+  .drive-row .row-status { grid-column: 3; grid-row: 1; max-width: none; }
+  .drive-percentage { display: none; }
+  @container tile-preview (width < 180px) {
+    .drive-capacity { display: none; }
+    .drive-percentage { display: block; }
+  }
   .preview-row:only-child { flex-basis: 28px; padding-inline: 0.48rem; }
   .preview-row:only-child .row-name { font-size: 0.84rem; }
   .preview-row:only-child .row-status { font-size: 0.72rem; }

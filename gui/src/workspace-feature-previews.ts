@@ -1,7 +1,7 @@
 import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
-import type { CecStatus, FleetfilesLogicalEntry } from "./tauri";
-import { displayName, humanBytes, networkDisplayName } from "./types";
+import type { CecStatus } from "./tauri";
+import { displayName, humanBytes, networkDisplayName, type MachineSpecs } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
 import type { WorkspaceFeatureId } from "./workspace-features";
 
@@ -13,6 +13,7 @@ type PreviewRow = {
   status: string;
   tone?: "ready" | "attention";
   detail?: string;
+  usage?: { used: number; total: number };
 };
 
 function graphRow(node: FeatureNode, status = node.state ?? ""): PreviewRow {
@@ -28,14 +29,14 @@ function supportPeerName(peer?: string): string | undefined {
 }
 
 type PreviewData = {
-  files?: readonly FleetfilesLogicalEntry[];
+  disks?: Readonly<MachineSpecs["disks"]>;
   support?: CecStatus | null;
   agents?: readonly AgentSkillIntegration[];
 };
 
 export function featurePreviewRows(
   feature: WorkspaceFeatureId,
-  { files = [], support, agents = [] }: PreviewData,
+  { disks = [], support, agents = [] }: PreviewData,
 ): PreviewRow[] {
   switch (feature) {
     case "remote-control": {
@@ -132,9 +133,17 @@ export function featurePreviewRows(
       ];
     }
     case "files":
-      return files.map((entry) => ({
-        id: entry.path, name: entry.name, status: entry.kind === "directory" ? "Folder" : humanBytes(entry.size),
-      }));
+      return [...disks].sort((a, b) => Number(a.removable) - Number(b.removable)).map((disk) => {
+        const mount = disk.mount || disk.name || "Drive";
+        const name = /^[a-z]:[\\/]$/i.test(mount) ? mount.slice(0, 2) : mount;
+        const total = disk.total_bytes;
+        const used = Math.max(0, Math.min(total, total - disk.available_bytes));
+        return {
+          id: mount, name, detail: disk.name !== mount ? disk.name : undefined,
+          status: total > 0 ? `${humanBytes(used)} / ${humanBytes(total)}` : "Unavailable",
+          usage: total > 0 ? { used, total } : undefined,
+        };
+      });
     case "terminal":
       return (featureGraph(feature)?.branches ?? [])
         .flatMap((branch, i) => branch.nodes.map((node) => graphRow(node, i === 0 ? "Local shell" : undefined)));

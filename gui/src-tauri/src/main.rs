@@ -3455,6 +3455,26 @@ async fn machine_specs(state: State<'_, AppState>) -> Result<Value, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Local volume usage for the Files tile, using the same scanner as Support.
+#[tauri::command]
+async fn machine_disks() -> Result<Vec<Value>, String> {
+    let disks = tokio::task::spawn_blocking(allmystuff_inventory::storage_volumes)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(disks
+        .into_iter()
+        .map(|disk| {
+            json!({
+                "name": disk.name,
+                "mount": disk.mount_point,
+                "total_bytes": disk.total_bytes,
+                "available_bytes": disk.available_bytes,
+                "removable": disk.removable,
+            })
+        })
+        .collect())
+}
+
 #[tauri::command]
 async fn cec_status(state: State<'_, AppState>) -> Result<Value, String> {
     state
@@ -5401,6 +5421,7 @@ fn main() {
             fleet_mfa_disable,
             device_support,
             machine_specs,
+            machine_disks,
             cec_status,
             cec_dial,
             cec_dial_node,

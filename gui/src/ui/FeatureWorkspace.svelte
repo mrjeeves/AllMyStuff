@@ -63,18 +63,16 @@
 </script>
 
 <section class="features" aria-label="Features">
-  {#if selected}
-    <nav class="feature-subnav" aria-label="All features">
-      {#each workspaceFeatures as feature (feature.id)}
-        <button class="feature-jump" aria-current={feature.id === selected.id ? "page" : undefined}
-          onclick={() => choose(feature)}>
-          {feature.title}
-          <img class="feature-preview" src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
-            class:photo={feature.id === "hardware-kvm"} class:closeup={isCloseup(feature)} />
-        </button>
-      {/each}
-    </nav>
-  {/if}
+  <nav class="feature-subnav" aria-label="All features">
+    {#each workspaceFeatures as feature (feature.id)}
+      <button class="feature-jump" aria-current={feature.id === selected?.id ? "page" : undefined}
+        onclick={() => choose(feature)}>
+        {feature.title}
+        <img class="feature-preview" src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
+          class:photo={feature.id === "hardware-kvm"} class:closeup={isCloseup(feature)} />
+      </button>
+    {/each}
+  </nav>
   <div class="feature-viewport" bind:this={viewport}>
     <div class="content">
       {#if selected}
@@ -155,10 +153,7 @@
         {/if}
       {:else}
         <header class="view-head">
-          <div>
-            <h1>Features</h1>
-            <p>Open a feature to see the devices, connections, and access you have.</p>
-          </div>
+          <h1>Features</h1>
         </header>
         <div class="feature-grid">
           {#each workspaceFeatures as feature (feature.id)}

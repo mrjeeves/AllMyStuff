@@ -5,8 +5,6 @@
   import type { CecPeer } from "../tauri";
   import SupportDial from "./SupportDial.svelte";
 
-  let { directoryOnly = false }: { directoryOnly?: boolean } = $props();
-
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
   onMount(() => {
@@ -85,8 +83,23 @@
 </script>
 
 <div class="help">
-  {#if !directoryOnly}<SupportDial inlineName />{/if}
+  <section class="offer-support" aria-labelledby="offer-support-heading">
+    <h2 id="offer-support-heading">Offer support</h2>
+    <SupportDial />
+    {#if app.cecDialingNumber}
+      <div class="dial-status">
+        <p class="notice" role="status">Finding that support number…</p>
+        <button class="btn small" onclick={() => void app.cancelCecDial()}>Cancel</button>
+      </div>
+    {/if}
+  </section>
 
+  <div class="directory-head">
+    <h2 id="support-devices-heading">Saved devices</h2>
+    {#if app.cecStaleCount > 0}
+      <button class="btn small" onclick={() => void app.removeStaleCec()}>Remove {app.cecStaleCount} stale</button>
+    {/if}
+  </div>
   {#if known.online.length > 0 || known.offline.length > 0}
     {#snippet machine(c: CecPeer)}
       {@const name = app.cecCustomerName(c)}
@@ -187,7 +200,7 @@
       </li>
     {/snippet}
 
-    <div class="known-wrap">
+    <div class="known-wrap" role="group" aria-labelledby="support-devices-heading">
       {#if known.online.length > 0}
         <div class="group-head">
           <span class="group-title">Online</span>
@@ -207,7 +220,7 @@
         </ul>
       {/if}
     </div>
-  {:else if directoryOnly}
+  {:else}
     <p class="notice">Devices you’ve helped appear here.</p>
   {/if}
 </div>
@@ -218,6 +231,10 @@
     flex-direction: column;
     gap: 0.6rem;
   }
+  .offer-support { display: grid; gap: 0.45rem; min-width: 0; }
+  .directory-head { border-top: 1px solid var(--line); margin-top: 0.2rem; padding-top: 0.65rem; }
+  h2 { margin: 0; font-size: 0.86rem; }
+  .directory-head, .dial-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
   .notice {
     margin: 0;
     font-size: 0.78rem;
@@ -333,9 +350,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    margin-top: 0.3rem;
-    padding-top: 0.6rem;
-    border-top: 1px solid var(--line);
   }
   .group-head {
     display: flex;

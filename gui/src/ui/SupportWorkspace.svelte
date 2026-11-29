@@ -1,10 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { cecStatus, clipboardWrite, isTauri, machineSpecs, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
-  import HelpTab from "./HelpTab.svelte";
-  import SupportDial from "./SupportDial.svelte";
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
@@ -20,6 +19,12 @@
   const scopeLabels: Record<CecScope, string> = {
     once: "This session only", three_hours: "Approved for 3 hours", forever: "Always approved",
   };
+
+  onMount(() => {
+    // The sidebar refreshes the directory when open. With it collapsed,
+    // refresh here so receiving support can still show current approvals.
+    if (!app.sidebarOpen) void app.loadCec();
+  });
 
   $effect(() => {
     // Re-read after the desktop finishes attaching to its node on a cold start.
@@ -73,33 +78,6 @@
 </script>
 
 <div class="support-workspace" aria-label="Support workspace">
-  <section class="column" aria-label="Offer support">
-    <div class="support-card">
-      <h2>Offer support</h2>
-      <label for="support-display-name">Support name</label>
-      <input id="support-display-name" type="text" autocomplete="name" placeholder="Your name"
-        value={app.cecAgentName} oninput={(event) => app.setCecAgentName(event.currentTarget.value)} />
-      <p>The other person sees this name on your request.</p>
-      <SupportDial />
-      <p>Enter the number shown on the other device or its KVM.</p>
-      {#if app.cecDialingNumber}
-        <div class="status-row" aria-live="polite">
-          <span>Finding that support number…</span>
-          <button class="btn small" onclick={() => void app.cancelCecDial()}>Cancel</button>
-        </div>
-      {/if}
-    </div>
-    <div class="support-card">
-      <div class="card-heading">
-        <h2>Saved devices</h2>
-        {#if app.cecStaleCount > 0}
-          <button class="btn small" onclick={() => void app.removeStaleCec()}>Remove {app.cecStaleCount} stale</button>
-        {/if}
-      </div>
-      <HelpTab directoryOnly />
-    </div>
-  </section>
-
   <section class="column" aria-label="Receive support">
     <div class="support-card">
       <div class="card-heading">
@@ -215,16 +193,10 @@
   }
   h2, h3, p, dl, dd { margin: 0; }
   h2 { font-size: 0.94rem; color: var(--ink); }
-  p, label, dd, .status-row { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+  p, dd { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
   p { color: var(--ink-soft); }
-  label { font-weight: 650; }
-  input {
-    width: 100%; min-width: 0; padding: 0.48rem 0.55rem; border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm); background: var(--bg); color: var(--ink); font: inherit; font-size: 0.85rem;
-  }
-  input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .card-heading, .status-row, .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
-  .card-heading, .status-row, .grant { justify-content: space-between; }
+  .card-heading, .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+  .card-heading, .grant { justify-content: space-between; }
   .support-card > .btn { justify-self: start; }
   .online { font-size: 0.72rem; color: var(--ok); }
   .support-number {

@@ -2,7 +2,6 @@
   import { tick } from "svelte";
   import { app } from "../store.svelte";
 
-  let { inlineName = false }: { inlineName?: boolean } = $props();
   let editing = $state(false);
   let draftName = $state("");
   let editor = $state<HTMLInputElement>();
@@ -29,20 +28,18 @@
   if (editing) void finishEditing(true);
   else void app.dialCec();
 }}>
-  {#if inlineName}
-    {#if editing}
-      <input class="name-input" aria-label="Support name" placeholder="Your name" bind:this={editor} bind:value={draftName}
-        onkeydown={(event) => {
-          if (event.key !== "Escape") return;
-          event.stopPropagation();
-          void finishEditing(false);
-        }} />
-    {:else}
-      <button type="button" class="inline-name" class:unset={!app.cecAgentName.trim()}
-        title="Edit support name" aria-label="Edit support name" bind:this={nameButton} onclick={() => void editName()}>
-        {app.cecAgentName.trim() || "Set your name"}
-      </button>
-    {/if}
+  {#if editing}
+    <input class="name-input" aria-label="Support name" autocomplete="name" placeholder="Your name" bind:this={editor} bind:value={draftName}
+      onkeydown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        void finishEditing(false);
+      }} />
+  {:else}
+    <button type="button" class="inline-name" class:unset={!app.cecAgentName.trim()}
+      title="Edit support name" aria-label="Edit support name" bind:this={nameButton} onclick={() => void editName()}>
+      {app.cecAgentName.trim() || "Set your name"}
+    </button>
   {/if}
   <input type="text" inputmode="numeric" autocomplete="off" spellcheck="false"
     placeholder="Support number" aria-label="Support number" bind:value={app.cecNumberDraft} disabled={editing} />
@@ -70,4 +67,8 @@
   }
   .inline-name.unset { color: var(--ink-faint); font-weight: normal; font-style: italic; }
   .inline-name:hover, .inline-name:focus-visible { border-color: var(--accent); color: var(--accent-ink); }
+  @container (width < 12.75rem) {
+    form { grid-template-columns: minmax(0, 1fr); }
+    button[type="submit"] { justify-self: end; }
+  }
 </style>

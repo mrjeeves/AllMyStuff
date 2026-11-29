@@ -49,8 +49,7 @@
   });
 
   function choose(feature: WorkspaceFeature | null) {
-    if (feature) app.openFeature(feature.id);
-    else app.workspaceFeature = null;
+    app.openFeature(feature?.id ?? null);
     viewport.scrollTop = 0;
     if (feature?.id === "always-on" && !isMobile()) {
       void app.loadUpdateStatus();

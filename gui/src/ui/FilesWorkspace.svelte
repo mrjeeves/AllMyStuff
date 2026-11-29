@@ -4268,7 +4268,7 @@ function newTransferId(): string {
 
   <aside class="places" class:collapsed={!placesOpen}>
     <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
-      onpointerdown={(event) => resizeSidebar(event, "places")}><span aria-hidden="true">↔</span></button>
+      onpointerdown={(event) => resizeSidebar(event, "places")}></button>
     <div class="sidebar-head">
       <b>Navigator</b>
       <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
@@ -4620,7 +4620,7 @@ function newTransferId(): string {
 
   <aside class="preview" class:collapsed={!previewOpen || !app.filesSettings.showPreview}>
     <button class="resize-edge preview-edge" aria-label="Resize Preview" title="Drag to resize"
-      onpointerdown={(event) => resizeSidebar(event, "preview")}><span aria-hidden="true">↔</span></button>
+      onpointerdown={(event) => resizeSidebar(event, "preview")}></button>
     <div class="sidebar-head preview-head">
       <b>Preview</b>
       <button class="sidebar-toggle" title="Show or hide Preview" aria-label="Show or hide Preview" onclick={togglePreview}>{previewOpen && app.filesSettings.showPreview ? "›" : "‹"}</button>
@@ -4866,16 +4866,8 @@ function newTransferId(): string {
   .places.collapsed .sidebar-toggle, .preview.collapsed .sidebar-toggle { flex-basis: 1.8rem; width: 1.8rem; }
   .resize-edge { position: absolute; top: 0; bottom: 0; z-index: 5; width: 7px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; }
   .resize-edge:hover { background: var(--accent-soft); }
-  .resize-edge span {
-    position: absolute; top: 3rem;
-    padding: 0.12rem 0.25rem; color: var(--ink-soft); font-size: 0.82rem; line-height: 1;
-    border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2);
-  }
-  .resize-edge:hover span { border-color: var(--accent); color: var(--accent-ink); }
   .places .places-edge { right: 0; width: 7px; }
-  .places-edge span { right: 0; }
   .preview .preview-edge { left: 0; width: 7px; }
-  .preview-edge span { left: 0; }
   .places h3 { margin: 1rem .5rem .35rem; color: var(--ink-faint); font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; }
   .places h3:first-child { margin-top: .2rem; }
   .places .sidebar-body > button, .computer-tree > button { width: 100%; display: flex; gap: .6rem; align-items: center; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

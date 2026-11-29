@@ -24,19 +24,19 @@
   let width = $state(loadWidth());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const rail = $derived(app.filesWorkspaceOpen || app.sidebarTab !== app.workspaceFeature);
+  const rail = $derived(app.filesWorkspaceOpen || !app.sidebarOpen);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
   function collapsePanel() {
-    app.sidebarTab = "files";
+    app.sidebarOpen = false;
   }
 
-  function select(tab: typeof app.sidebarTab) {
+  function select(tab: "files" | "sites" | "support") {
     if (tab === "files") {
-      app.sidebarTab = "files";
+      collapsePanel();
       app.filesWorkspaceOpen = !app.filesWorkspaceOpen;
       return;
     }
-    app.openFeature(tab);
+    app.openFeature(tab, true);
   }
 
   // The grab handle does double duty: drag to resize, click (no drag) to
@@ -93,12 +93,6 @@
 >
   {#if rail}
     <div class="rail">
-      <button
-        class="rail-open"
-        title="Expand workspace sidebar"
-        aria-label="Expand workspace sidebar"
-        onclick={() => select(app.workspaceFeature === "sites" || app.workspaceFeature === "support" ? app.workspaceFeature : "files")}
-      ></button>
       <button class="rail-btn files" class:active={app.filesWorkspaceOpen} title={storageNotice || "Fleetfiles"}
         aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => select("files")}>
         <span aria-hidden="true">📁</span>
@@ -124,9 +118,9 @@
         </button>
         <button
           class="tab"
-          class:active={app.sidebarTab === "sites"}
+          class:active={app.workspaceFeature === "sites"}
           role="tab"
-          aria-selected={app.sidebarTab === "sites"}
+          aria-selected={app.workspaceFeature === "sites"}
           aria-label="Sites"
           title="Sites"
           onclick={() => select("sites")}
@@ -136,9 +130,9 @@
         </button>
         <button
           class="tab"
-          class:active={app.sidebarTab === "support"}
+          class:active={app.workspaceFeature === "support"}
           role="tab"
-          aria-selected={app.sidebarTab === "support"}
+          aria-selected={app.workspaceFeature === "support"}
           aria-label="Support"
           title="Support"
           onclick={() => select("support")}
@@ -154,7 +148,7 @@
     </div>
 
     <div class="body" role="tabpanel">
-      {#if app.sidebarTab === "support"}
+      {#if app.workspaceFeature === "support"}
         <HelpTab />
       {:else}
         <SitesTab />
@@ -171,9 +165,7 @@
       onpointermove={onResizeMove}
       onpointerup={endResize}
       onpointercancel={endResize}
-    >
-      <span class="grip" aria-hidden="true">↔</span>
-    </div>
+    ></div>
   {/if}
 </aside>
 
@@ -327,32 +319,8 @@
   .sidebar.resizing .resizer::after {
     background: var(--accent);
   }
-  .grip {
-    position: absolute;
-    top: 1.1rem;
-    /* straddle the panel's outer (right) edge, leaning into the gap */
-    right: -7px;
-    /* sit above the hover resize line, not under it */
-    z-index: 1;
-    padding: 0.12rem 0.25rem;
-    font-size: 0.82rem;
-    line-height: 1;
-    color: var(--ink-soft);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-    border: 1px solid var(--line-strong);
-    box-shadow: var(--shadow-sm);
-  }
-  .resizer:hover .grip,
-  .sidebar.resizing .grip {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
   /* Collapsed rail */
   .rail {
-    position: relative;
-    /* Full height so the tap-to-open overlay below covers the whole collapsed
-       column, not just the icons — tapping anywhere on the rail opens it. */
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -360,20 +328,8 @@
     gap: 0.4rem;
     padding: 0.6rem 0;
   }
-  /* The rail background opens the current sidebar or falls back to Files. */
-  .rail-open {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    padding: 0;
-    z-index: 0;
-  }
   .rail-btn {
     position: relative;
-    z-index: 1;
     border: none;
     background: transparent;
     font-size: 1.15rem;

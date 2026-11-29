@@ -378,9 +378,7 @@
         onpointermove={onResizeMove}
         onpointerup={endResize}
         onpointercancel={endResize}
-      >
-        <span class="grip" aria-hidden="true">↔</span>
-      </div>
+      ></div>
       <div class="drawer-body">
         <header class="head">
       <span class="avatar">{!st || !st.app ? "📡" : st.shared ? "🧑" : st.self ? "💻" : "🖥"}</span>
@@ -1216,27 +1214,6 @@
   .resizer:hover::after,
   .drawer.resizing .resizer::after {
     background: var(--accent);
-  }
-  .grip {
-    position: absolute;
-    top: 1.1rem;
-    /* straddle the panel's outer (left) edge, leaning into the gap */
-    left: -7px;
-    /* sit above the hover resize line, not under it */
-    z-index: 1;
-    padding: 0.12rem 0.25rem;
-    color: var(--ink-soft);
-    font-size: 0.82rem;
-    line-height: 1;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-    border: 1px solid var(--line-strong);
-    box-shadow: var(--shadow-sm);
-  }
-  .resizer:hover .grip,
-  .drawer.resizing .grip {
-    border-color: var(--accent);
-    color: var(--accent-ink);
   }
   /* Collapsed: a thin rail with just the affordances to come back. */
   .rail {

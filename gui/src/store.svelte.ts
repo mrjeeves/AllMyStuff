@@ -712,6 +712,7 @@ class AppStore {
   uiMode = $state<UiMode>(loadUiMode());
   lastDeviceMode = $state<DeviceMode>(loadDeviceMode());
   workspaceFeature = $state<WorkspaceFeatureId | null>(null);
+  sidebarOpen = $state(false);
   filesWorkspaceOpen = $state(false);
   roomsDialog = $state<"directory" | "join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
@@ -1080,7 +1081,6 @@ class AppStore {
   private sharedReqSeq = 1;
 
   // ---- sites (the reverse-proxy plane) ------------------------------
-  sidebarTab = $state<"files" | "sites" | "support">("files");
   /** This machine's discovered listening TCP services (the full set), so
    *  the Sites tab can list them under "this machine" with expose toggles.
    *  Seeded with demo data in web mode, replaced by a real scan under the
@@ -2813,6 +2813,7 @@ class AppStore {
   setUiMode(mode: UiMode, persist = true) {
     this.uiMode = mode;
     this.workspaceFeature = null;
+    this.sidebarOpen = false;
     this.filesWorkspaceOpen = false;
     if (mode !== "advanced") {
       // Normal and Features have no device drawer or card drop-outs. Clear their
@@ -2830,10 +2831,10 @@ class AppStore {
     }
   }
 
-  openFeature(feature: WorkspaceFeatureId) {
+  openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
     if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     this.workspaceFeature = feature;
-    if (feature === "sites" || feature === "support") this.sidebarTab = feature;
+    this.sidebarOpen = openSidebar && (feature === "sites" || feature === "support");
   }
 
   openDevices() {

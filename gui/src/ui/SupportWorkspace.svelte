@@ -13,6 +13,8 @@
   let error = $state("");
   let discoveryVersion = 0;
   const local = $derived(app.localNode);
+  const disks = $derived([...(specs?.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)));
+  const os = $derived(specs?.os || local?.summary?.os);
   const number = $derived(supportNumber.replace(/(\d{3})(?=\d)/g, "$1 "));
   const scopeLabels: Record<CecScope, string> = {
     once: "This session only", three_hours: "Approved for 3 hours", forever: "Always approved",
@@ -152,13 +154,8 @@
 
   <section class="column" aria-label="Device information">
     <div class="support-card">
-      <h2>Device information</h2>
-      <p class="device-name">{local ? displayName(local) : specs?.hostname || "This device"}</p>
+      <h2 class="device-name">{local ? displayName(local) : specs?.hostname || "This device"}</h2>
       <dl class="specs">
-        {#if specs?.os || local?.summary?.os}<dt>System</dt><dd>{specs?.os || local?.summary?.os}</dd>{/if}
-        {#if specs?.product || local?.summary?.product}<dt>Model</dt><dd>{specs?.product || local?.summary?.product}</dd>{/if}
-        {#if specs?.board}<dt>Board</dt><dd>{specs.board}</dd>{/if}
-        {#if local?.version}<dt>AllMyStuff</dt><dd>{local.version}</dd>{/if}
         {#if specs?.cpu.brand || local?.summary?.cpu}
           <dt>CPU</dt><dd>{specs?.cpu.brand || local?.summary?.cpu}{specs?.cpu.cores ? ` · ${specs.cpu.cores} cores` : ""}</dd>
         {/if}
@@ -171,21 +168,36 @@
           <dt>{specs && specs.gpus.length > 1 ? `GPU ${index + 1}` : "GPU"}</dt>
           <dd>{gpu.name}{gpu.vram_bytes ? ` · ${humanBytes(gpu.vram_bytes)}` : ""}</dd>
         {/each}
+        {#if specs?.board}<dt>Board</dt><dd>{specs.board}</dd>{/if}
+        {#if specs?.product || local?.summary?.product}<dt>Model</dt><dd>{specs?.product || local?.summary?.product}</dd>{/if}
       </dl>
+      {#if disks.length}
+        <div class="storage">
+          <h3>Storage</h3>
+          {#each disks as disk}
+            {@const name = disk.mount || disk.name || "Drive"}
+            {@const used = Math.max(0, disk.total_bytes - disk.available_bytes)}
+            <div class="disk">
+              <span class="disk-name" title={disk.name || name}>{name}{disk.removable ? " (removable)" : ""}</span>
+              {#if disk.total_bytes > 0}
+                <span class="disk-size">{humanBytes(used)} / {humanBytes(disk.total_bytes)}</span>
+                <meter class="disk-usage" min={0} max={disk.total_bytes} value={Math.min(used, disk.total_bytes)}
+                  aria-label={`Storage used on ${name}`}></meter>
+              {:else}
+                <span class="disk-size">Unavailable</span>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if os || local?.version}
+        <div class="device-footer">
+          {#if os}<span>{os}</span>{/if}
+          {#if local?.version}<span>AllMyStuff {local.version}</span>{/if}
+        </div>
+      {/if}
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
-    {#if specs?.disks.length}
-      <div class="support-card">
-        <h2>Storage</h2>
-        {#each specs.disks as disk}
-          <div class="access-row">
-            <strong>{disk.name || disk.mount || "Storage"}</strong>
-            {#if disk.name && disk.mount}<p>{disk.mount}{disk.removable ? " · Removable" : ""}</p>{/if}
-            <p>{humanBytes(Math.max(0, disk.total_bytes - disk.available_bytes))} used / {humanBytes(disk.total_bytes)}</p>
-          </div>
-        {/each}
-      </div>
-    {/if}
   </section>
 </div>
 
@@ -199,10 +211,10 @@
     padding: 0.9rem; background: var(--surface); border: 1px solid var(--line);
     border-radius: var(--r-md); border-top-color: var(--accent);
   }
-  h2, p, dl, dd { margin: 0; }
+  h2, h3, p, dl, dd { margin: 0; }
   h2 { font-size: 0.94rem; color: var(--ink); }
-  p, label, dt, dd, .status-row { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
-  p, dt { color: var(--ink-soft); }
+  p, label, dd, .status-row { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+  p { color: var(--ink-soft); }
   label { font-weight: 650; }
   input {
     width: 100%; min-width: 0; padding: 0.48rem 0.55rem; border: 1px solid var(--line-strong);
@@ -213,7 +225,6 @@
   .card-heading, .status-row, .grant { justify-content: space-between; }
   .support-card > .btn { justify-self: start; }
   .online { font-size: 0.72rem; color: var(--ok); }
-  .device-name { font-weight: 700; color: var(--ink); }
   .support-number {
     display: grid; justify-items: center; gap: 0.25rem; padding: 0.7rem 0.4rem;
     background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--ink);
@@ -222,7 +233,21 @@
   .support-number span { font-size: 0.72rem; color: var(--ink-soft); }
   .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: 0.85rem; }
   .access-row p, .access-row .actions { margin-top: 0.25rem; }
-  .specs { display: grid; grid-template-columns: max-content 1fr; gap: 0.45rem 0.65rem; }
+  .device-name { font-size: 1rem; overflow-wrap: anywhere; }
+  .specs { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 0.32rem 0.8rem; }
+  dt, .storage h3 { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
   dd { min-width: 0; }
+  .storage { display: grid; gap: 0.45rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
+  .disk { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.2rem 0.5rem; }
+  .disk-name { font-size: 0.8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .disk-size { font-size: 0.75rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  .disk-usage {
+    appearance: none; grid-column: 1 / -1; width: 100%; height: 0.35rem;
+    background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-pill); overflow: hidden;
+  }
+  .disk-usage::-webkit-meter-bar { background: transparent; border: 0; }
+  .disk-usage::-webkit-meter-optimum-value { background: var(--accent); border-radius: var(--r-pill); }
+  .disk-usage::-moz-meter-bar { background: var(--accent); border-radius: var(--r-pill); }
+  .device-footer { display: flex; flex-wrap: wrap; gap: 0.2rem 0.65rem; font-size: 0.72rem; color: var(--ink-faint); }
   .error { color: var(--danger); }
 </style>

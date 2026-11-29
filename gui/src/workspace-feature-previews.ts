@@ -7,6 +7,14 @@ import type { WorkspaceFeatureId } from "./workspace-features";
 
 export const featurePreviewLimit = 5;
 
+export const featurePreviewEmptyLabels: Partial<Record<WorkspaceFeatureId, string>> = {
+  sites: "No Sites",
+  "mapped-drives": "No Drives",
+  terminal: "No Terminals",
+  sharing: "No Shares",
+  rooms: "No Rooms",
+};
+
 type PreviewRow = {
   id: string;
   name: string;
@@ -74,7 +82,7 @@ export function featurePreviewRows(
       return [
         ...(number ? [{
           id: "support-number", name: number, status: "Your number",
-          tone: support?.online ? "ready" as const : undefined,
+          tone: "ready" as const,
         }] : []),
         ...app.cecRequests.filter((request) => {
           const state = sessionById.get(request.session_id)?.state;
@@ -177,9 +185,13 @@ export function featurePreviewRows(
         ...app.normalDisabledNets.filter((mesh) => !app.isFleetMesh(mesh)).map((mesh): PreviewRow => ({
           id: `parked-mesh:${mesh.id}`, name: app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh), status: "Mesh off",
         })),
-        ...app.venues.map((venue): PreviewRow => ({
-          id: `venue:${venue.id}`, name: venue.label, status: app.isVenueActive(venue.id) ? "Venue on" : "Venue off",
-        })),
+        ...app.venues.map((venue): PreviewRow => {
+          const active = app.isVenueActive(venue.id);
+          return {
+            id: `venue:${venue.id}`, name: venue.label,
+            status: active ? "Venue on" : "Venue off", tone: active ? "ready" : undefined,
+          };
+        }),
       ];
     case "agents":
       return agents.flatMap((agent): PreviewRow[] => {

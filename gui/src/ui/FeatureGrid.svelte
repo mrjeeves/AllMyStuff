@@ -3,7 +3,7 @@
   import type { AgentSkillIntegration } from "../agent-skills";
   import { agentSkillIntegrations, cecStatus, isMobile, isTauri, machineDisks, type CecStatus } from "../tauri";
   import type { MachineSpecs } from "../types";
-  import { featurePreviewLimit, featurePreviewRows } from "../workspace-feature-previews";
+  import { featurePreviewEmptyLabels, featurePreviewLimit, featurePreviewRows } from "../workspace-feature-previews";
   import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
 
@@ -70,11 +70,12 @@
     {@const data = feature.id === "files" ? { disks }
       : feature.id === "support" ? { support } : feature.id === "agents" ? { agents } : {}}
     {@const rows = featurePreviewRows(feature.id, data).slice(0, featurePreviewLimit)}
+    {@const emptyLabel = rows.length === 0 ? featurePreviewEmptyLabels[feature.id] : undefined}
     {@const labelId = "feature-tile-" + feature.id}
     {@const descriptionId = labelId + "-description"}
     {@const previewId = labelId + "-preview"}
     <button class="tile" class:live={rows.length > 0} onclick={() => onSelect(feature.id)}
-      aria-labelledby={labelId} aria-describedby={rows.length ? `${descriptionId} ${previewId}` : descriptionId}>
+      aria-labelledby={labelId} aria-describedby={rows.length || emptyLabel ? `${descriptionId} ${previewId}` : descriptionId}>
       <span class="tile-thumbnail">
         {#if rows.length}
           <span class="preview-content" id={previewId}>
@@ -92,6 +93,8 @@
               </span>
             {/each}
           </span>
+        {:else if emptyLabel}
+          <span class="preview-content preview-empty" id={previewId}>{emptyLabel}</span>
         {:else}
           <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
             class:photo={feature.id === "hardware-kvm"} class:closeup={isFeaturePreviewCloseup(feature.id)} />
@@ -132,6 +135,7 @@
     box-shadow: inset 0 1px color-mix(in oklab, var(--ok) 40%, transparent);
   }
   .preview-content { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; padding: 6px 0.55rem; }
+  .preview-empty { align-items: center; color: var(--ink-soft); font-size: 0.8rem; font-weight: 600; text-align: center; }
   .preview-row {
     display: flex; align-items: center; flex: 0 0 18px; justify-content: space-between; gap: 0.4rem;
     min-width: 0; padding: 0 0.38rem; border-radius: 4px; background: color-mix(in oklab, var(--surface-2) 70%, transparent);

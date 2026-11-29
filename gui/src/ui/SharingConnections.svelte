@@ -20,12 +20,17 @@
     return `sharing-partner-${encodeURIComponent(personId)}`;
   }
 
-  export async function showPartner(personId: string) {
+  function outgoingGrantId(personId: string, grantId: string) {
+    return `${partnerHeadingId(personId)}-grant-${encodeURIComponent(grantId)}`;
+  }
+
+  export async function showPartner(personId: string, grantId?: string) {
     if (!open.includes(personId)) open = [...open, personId];
     await tick();
-    const heading = document.getElementById(partnerHeadingId(personId));
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView({ block: "start" });
+    const grant = grantId ? document.getElementById(outgoingGrantId(personId, grantId)) : null;
+    const destination = grant ?? document.getElementById(partnerHeadingId(personId));
+    destination?.focus({ preventScroll: true });
+    destination?.scrollIntoView({ block: "nearest" });
   }
 
   // Two-step confirm for "stop sharing" (the Fleet pattern).
@@ -56,7 +61,8 @@
         {@const sharedByYou = p.sharedByYou}
         {@const sharedWithYou = p.sharedWithYou}
         <li class="partner">
-          <button class="p-head" id={partnerHeadingId(p.person.id)} onclick={() => toggle(p.person.id)} aria-expanded={expanded}>
+          <button class="p-head" id={partnerHeadingId(p.person.id)} onclick={() => toggle(p.person.id)}
+            aria-expanded={expanded} aria-controls={expanded ? partnerHeadingId(p.person.id) + "-details" : undefined}>
             <span class="chev" class:open={expanded} aria-hidden="true">▸</span>
             <span class="p-avatar" aria-hidden="true">🧑</span>
             <span class="p-name">{p.person.name}</span>
@@ -72,7 +78,7 @@
           </button>
 
           {#if expanded}
-            <div class="p-body">
+            <div class="p-body" id={partnerHeadingId(p.person.id) + "-details"}>
               <div class="p-block">
                 <h3>Their devices</h3>
                 <ul class="nodes">
@@ -94,7 +100,7 @@
                 {:else}
                   <ul class="grants">
                     {#each sharedByYou as { node: holder, grant: g } (g.id)}
-                      <li>
+                      <li id={outgoingGrantId(p.person.id, g.id)} tabindex="-1">
                         <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
                         <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
                         <button
@@ -144,7 +150,6 @@
 </section>
 
 <style>
-  .connections { margin-top: 1rem; }
   .connections h2 { margin: 0 0 0.6rem; font-size: 1rem; }
   .empty {
     margin: 0;
@@ -177,6 +182,10 @@
   }
   .p-head:hover {
     background: var(--surface-2);
+  }
+  .p-head:focus-visible, .grants li:focus {
+    outline: 2px solid var(--c-share-ink);
+    outline-offset: -2px;
   }
   .chev {
     font-size: 0.72rem;

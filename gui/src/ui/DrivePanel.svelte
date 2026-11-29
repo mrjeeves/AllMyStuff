@@ -5,7 +5,7 @@
   import RemoteFolderPicker from "./RemoteFolderPicker.svelte";
   import KvmMediaPanel from "./KvmMediaPanel.svelte";
 
-  let { target, supportSession = false }: { target: string; supportSession?: boolean } = $props();
+  let { target, supportSession = false, sourceOnly = false }: { target: string; supportSession?: boolean; sourceOnly?: boolean } = $props();
   const panelId = $props.id();
   const driveLetterList = `${panelId}-drive-letters`;
   let pending = $state<{ root: string; label: string; mount: string; source?: string } | null>(null);
@@ -130,7 +130,7 @@
   <KvmMediaPanel kvm={target} />
 {:else}
 <div class="drive-panel">
-  {#if mappings.length}
+  {#if !sourceOnly && mappings.length}
     <div class="drive-list">
       {#each mappings as mapping (mapping.id)}
         {@const failure = app.routeStates[mapping.route.id]?.reason}
@@ -167,7 +167,7 @@
         </div>
       {/each}
     </div>
-  {:else}
+  {:else if !sourceOnly}
     <div class="empty">No drives mapped with this machine.</div>
   {/if}
 
@@ -218,7 +218,7 @@
         }}
       />
     {/if}
-  {:else if choosingDirection && !pending}
+  {:else if (choosingDirection || sourceOnly) && !pending}
     <div class="direction-list">
       {#each sharedFolders as folder (folder.id)}
         <button disabled={saving} onclick={() => chooseShared(target, folder)}>
@@ -232,7 +232,7 @@
           <span><strong>Use a folder from {targetLabel}</strong><small>It will appear as a drive on this computer</small></span>
         </button>
       {/if}
-      {#if app.isFleetMember(target) || supportSession}
+      {#if !sourceOnly && (app.isFleetMember(target) || supportSession)}
         <button onclick={() => void chooseLocalForTarget()}>
           <span aria-hidden="true">⇡</span>
           <span><strong>Map a folder onto {targetLabel}</strong><small>Choose a folder from this computer · {supportSession ? "live support session" : "fleet only"}</small></span>
@@ -241,7 +241,7 @@
       {#if sharedFolders.length === 0 && !app.filesAllowed(app.machineByAnyId(target) ?? undefined) && !app.isFleetMember(target) && !supportSession}
         <div class="empty">No folder or drive has been shared from {targetLabel}.</div>
       {/if}
-      <button class="source-cancel" onclick={() => (choosingDirection = false)}>Cancel</button>
+      {#if !sourceOnly}<button class="source-cancel" onclick={() => (choosingDirection = false)}>Cancel</button>{/if}
     </div>
   {:else if choosingSource && !pending}
     <div class="source-list">

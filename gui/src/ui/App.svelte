@@ -141,8 +141,7 @@
       void app.loadLatestRelease();
     }
   }
-  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID"
-    : app.roomsDialog === "create" ? "Create room" : "Manage rooms");
+  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -397,7 +396,7 @@
       {/if}
       {#if app.filesWorkspaceOpen}
         <section class="files-layer" aria-label="Fleetfiles workspace">
-          <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+          <FilesWorkspace initialDirectory={app.filesWorkspaceDirectory} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
             onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
         </section>
       {/if}

@@ -1,6 +1,5 @@
 <script lang="ts">
-  // The room manager opened from the graph — the calls between
-  // your machines (and the people you share with). Lists every room this
+  // The Rooms workspace lists every room this
   // device is entitled to (made here, or invited into — past invites stay
   // listed like roster slots until the host removes this device or closes
   // the room), makes new ones (open or invite-only), and pastes an id to
@@ -10,19 +9,20 @@
   import { app } from "../store.svelte";
   import type { RoomAccess } from "../types";
 
-  let { mode, onRoomOpen }: { mode: "directory" | "join" | "create"; onRoomOpen: () => void } = $props();
+  let { mode, onRoomOpen = () => {} }: { mode: "directory" | "join" | "create"; onRoomOpen?: () => void } = $props();
 
   let draftName = $state("");
   let draftMembers = $state<string[]>([]);
   let draftAccess = $state<RoomAccess>("invite");
 
   // The "paste an id you were given" affordance.
-  let joinOpen = $state(false);
   let joinCode = $state("");
 
   onMount(() => {
-    if (mode === "join") joinOpen = true;
-    if (mode === "create") openDraft();
+    if (mode === "create") {
+      draftName = app.defaultRoomName();
+      app.roomDraftOpen = true;
+    }
   });
 
   function toggleMember(id: string) {
@@ -39,21 +39,10 @@
     if (mode === "create") onRoomOpen();
   }
 
-  function openDraft() {
-    // Pre-fill the default so the maker sees what they'll get: a room
-    // named after the fleet's owner ("Casey's room"). Still editable.
-    draftName = app.defaultRoomName();
-    draftMembers = [];
-    draftAccess = "invite";
-    joinOpen = false;
-    app.roomDraftOpen = true;
-  }
-
   async function knock() {
     if (await app.knockRoom(joinCode)) {
       joinCode = "";
-      joinOpen = false;
-      if (mode === "join") onRoomOpen();
+      onRoomOpen();
     }
   }
 
@@ -78,26 +67,8 @@
   //
   // Each room's actions live behind one ⋯ button now (clearer than a bare
   // ✕, and room to grow): Copy Join ID, leave the call, and a red leave /
-  // close. The menu is fixed-positioned off the button so the rooms list's
-  // own scroll never clips it.
+  // close. The menu expands within the room row.
   let menuFor = $state<string | null>(null);
-  let menuPos = $state<{ right: number; bottom: number } | null>(null);
-
-  function openMenu(e: MouseEvent, roomId: string) {
-    e.stopPropagation();
-    if (menuFor === roomId) {
-      menuFor = null;
-      return;
-    }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    // Anchor the menu's bottom-right just above the button (the bar lives at
-    // the screen's bottom-left, so it opens up-and-left).
-    menuPos = {
-      right: Math.max(8, window.innerWidth - rect.right),
-      bottom: Math.max(8, window.innerHeight - rect.top + 6),
-    };
-    menuFor = roomId;
-  }
 
   // The room whose join id was just copied — its menu item flashes "Copied ✓"
   // for a beat before the menu closes, instead of firing a toast.
@@ -126,23 +97,7 @@
   });
 </script>
 
-{#if mode === "directory"}
-<div class="tab-actions">
-  {#if app.roomDraftOpen}
-    <button class="btn small" onclick={() => (app.roomDraftOpen = false)}>Close</button>
-  {:else}
-    <button
-      class="btn small ghost"
-      class:lit={joinOpen}
-      title="Paste a room id someone gave you and ask to join"
-      onclick={() => (joinOpen = !joinOpen)}>⌁ Join with an id</button
-    >
-    <button class="btn small primary" onclick={openDraft}>+ New room</button>
-  {/if}
-</div>
-{/if}
-
-{#if joinOpen && !app.roomDraftOpen}
+{#if mode === "join"}
   <div class="join-code">
     <input
       placeholder="room:…  (paste an id you were given)"
@@ -158,7 +113,7 @@
   </div>
 {/if}
 
-{#if app.roomDraftOpen}
+{#if mode === "create" && app.roomDraftOpen}
   <!-- Making a room: name it, choose how it admits, pick who's in it. -->
   <div class="draft">
     <p class="hint">
@@ -222,8 +177,8 @@
   </p>
 {/if}
 
-{#if mode === "directory" && app.rooms.length > 0 && !app.roomDraftOpen}
-  <ul class="rooms">
+{#if mode === "directory" && app.rooms.length > 0}
+  <ul class="rooms" aria-label="Rooms">
     {#each app.rooms as r (r.id)}
       <!-- A room being read in its own window owns its unread badge —
            this bar would otherwise count lines the user is looking at. -->
@@ -256,14 +211,10 @@
           aria-label="Room settings"
           aria-haspopup="menu"
           aria-expanded={menuFor === r.id}
-          onclick={(e) => openMenu(e, r.id)}>⋯</button
+          onclick={() => (menuFor = menuFor === r.id ? null : r.id)}>⋯</button
         >
-        {#if menuFor === r.id && menuPos}
-          <div
-            class="r-menu"
-            role="menu"
-            style="right: {menuPos.right}px; bottom: {menuPos.bottom}px;"
-          >
+        {#if menuFor === r.id}
+          <div class="r-menu" role="menu">
             <button class="r-menu-item" class:copied={copiedId === r.id} role="menuitem" onclick={() => copyId(r.id)}>
               <span class="rm-icon" aria-hidden="true">{copiedId === r.id ? "✓" : "📋"}</span>
               <span class="rm-text">
@@ -312,16 +263,6 @@
 {/if}
 
 <style>
-  .tab-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.3rem;
-    margin-bottom: 0.5rem;
-  }
-  .tab-actions .lit {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-  }
   .hint {
     font-size: 0.78rem;
     color: var(--ink-soft);
@@ -440,8 +381,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    max-height: 13rem;
-    overflow-y: auto;
   }
   .rooms li {
     display: flex;
@@ -514,13 +453,10 @@
     color: var(--ink);
   }
   .r-menu {
-    position: fixed;
-    z-index: 70;
-    min-width: 13rem;
+    flex: 1 0 100%;
     background: var(--surface);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-md);
-    box-shadow: var(--shadow-lg);
     padding: 0.35rem;
     animation: rmenu 0.12s ease;
   }

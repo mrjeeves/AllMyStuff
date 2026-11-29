@@ -1,22 +1,98 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { app } from "../store.svelte";
-  import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import { featurePreviewEmptyLabels, featurePreviewLimit, featurePreviewRows, type FeaturePreviewData } from "../workspace-feature-previews";
+  import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import FeaturePreviewContent from "./FeaturePreviewContent.svelte";
 
-  let { onSelect }: { onSelect: (feature: WorkspaceFeatureId | null) => void } = $props();
+  let { previewData, onPreviewChange, onSelect }: {
+    previewData: FeaturePreviewData;
+    onPreviewChange: (feature: WorkspaceFeatureId | null) => void;
+    onSelect: (feature: WorkspaceFeatureId | null) => void;
+  } = $props();
   const activeFeature = $derived(app.filesWorkspaceOpen ? "files" : app.workspaceFeature);
   const gridActive = $derived(app.uiMode === "features" && !activeFeature);
+  const previewId = "feature-nav-preview";
+  type PreviewAnchor = { feature: WorkspaceFeatureId; button: HTMLElement };
+  let bar = $state<HTMLElement>();
+  let hovered = $state.raw<PreviewAnchor | null>(null);
+  let focused = $state.raw<PreviewAnchor | null>(null);
+  let position = $state({ left: 8, width: 280 });
+  let closeTimer: ReturnType<typeof setTimeout>;
+  const anchor = $derived(hovered ?? focused);
+  const rows = $derived(anchor ? featurePreviewRows(anchor.feature, previewData).slice(0, featurePreviewLimit) : []);
+
+  $effect(() => {
+    onPreviewChange(anchor?.feature ?? null);
+  });
+
+  $effect(() => {
+    const nav = bar;
+    const button = anchor?.button;
+    if (!nav || !button) return;
+    const place = () => {
+      const navRect = nav.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      const width = Math.min(280, Math.max(0, navRect.width - 16));
+      const centered = (rect.left + rect.right) / 2 - navRect.left - width / 2;
+      position = { width, left: Math.max(8, Math.min(centered, navRect.width - width - 8)) };
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  });
+
+  function showHover(event: PointerEvent & { currentTarget: HTMLElement }, feature: WorkspaceFeatureId) {
+    if (event.pointerType === "touch") return;
+    clearTimeout(closeTimer);
+    hovered = { feature, button: event.currentTarget };
+  }
+
+  function scheduleClose() {
+    clearTimeout(closeTimer);
+    // Keep the preview available when the pointer crosses the gap below the bar.
+    closeTimer = setTimeout(() => (hovered = null), 140);
+  }
+
+  function closePreview() {
+    clearTimeout(closeTimer);
+    hovered = null;
+    focused = null;
+  }
+
+  function select(feature: WorkspaceFeatureId | null) {
+    closePreview();
+    onSelect(feature);
+  }
+
+  onDestroy(() => clearTimeout(closeTimer));
 </script>
 
-<nav class="feature-subnav" aria-label="All features">
-  <button class="features-home" aria-current={gridActive ? "page" : undefined} onclick={() => onSelect(null)}>Features</button>
+<svelte:window onkeydown={(event) => { if (event.key === "Escape" && anchor) closePreview(); }} />
+
+<nav class="feature-subnav" aria-label="All features" bind:this={bar}>
+  <button class="features-home" aria-current={gridActive ? "page" : undefined} onclick={() => select(null)}>Features</button>
   {#each workspaceFeatures as feature (feature.id)}
     <button class="feature-jump" aria-current={feature.id === activeFeature ? "page" : undefined}
-      onclick={() => onSelect(feature.id)}>
+      aria-describedby={anchor?.feature === feature.id ? previewId : undefined}
+      onpointerenter={(event) => showHover(event, feature.id)}
+      onpointerleave={scheduleClose}
+      onfocus={(event) => {
+        if (event.currentTarget.matches(":focus-visible")) focused = { feature: feature.id, button: event.currentTarget };
+      }}
+      onblur={() => (focused = null)}
+      onclick={() => select(feature.id)}>
       {feature.title}
-      <img class="feature-preview" src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
-        class:photo={feature.id === "hardware-kvm"} class:closeup={isFeaturePreviewCloseup(feature.id)} />
     </button>
   {/each}
+  {#if anchor}
+    <div class="feature-preview" class:live={rows.length > 0} id={previewId} role="tooltip"
+      style:left={position.left + "px"} style:width={position.width + "px"}
+      onpointerenter={() => clearTimeout(closeTimer)} onpointerleave={scheduleClose}>
+      <FeaturePreviewContent {rows} drives={anchor.feature === "files"}
+        emptyLabel={featurePreviewEmptyLabels[anchor.feature] ?? "No live data available"} />
+    </div>
+  {/if}
 </nav>
 
 <style>
@@ -34,19 +110,18 @@
     font: inherit; font-size: 0.8rem; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
   }
   .feature-jump[aria-current="page"] { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
-  .feature-jump:hover, .feature-jump:focus-visible { z-index: 1; color: var(--ink); background: var(--surface-2); }
+  .feature-jump:hover, .feature-jump:focus-visible { color: var(--ink); background: var(--surface-2); }
   .feature-preview {
-    position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-    width: clamp(94px, 14vw, 156px); aspect-ratio: 16 / 9; object-fit: cover; object-position: center 18%;
-    border: 1px solid var(--line-strong); border-radius: var(--r-sm); box-shadow: var(--shadow-lg);
-    background: var(--bg); pointer-events: none; opacity: 0; visibility: hidden;
-    transition: opacity 120ms ease-out, visibility 120ms;
+    position: absolute; top: calc(100% + 4px); padding: 0.15rem;
+    container: tile-preview / inline-size;
+    border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow-lg);
+    background: var(--surface); color: var(--ink); animation: reveal-preview 120ms ease-out;
   }
-  .feature-preview.closeup { object-position: top center; }
-  .feature-preview.photo { object-fit: contain; padding: 0.4rem; }
-  .feature-jump:focus-visible .feature-preview { opacity: 1; visibility: visible; }
-  @media (hover: hover) {
-    .feature-jump:hover .feature-preview { opacity: 1; visibility: visible; }
+  .feature-preview.live {
+    background: linear-gradient(140deg, color-mix(in oklab, var(--ok) 9%, var(--surface)), var(--surface) 72%);
   }
-  @media (prefers-reduced-motion: reduce) { .feature-preview { transition: none; } }
+  @keyframes reveal-preview { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .feature-preview { animation: none; }
+  }
 </style>

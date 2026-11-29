@@ -15,7 +15,7 @@ export const featurePreviewEmptyLabels: Partial<Record<WorkspaceFeatureId, strin
   rooms: "No Rooms",
 };
 
-type PreviewRow = {
+export type PreviewRow = {
   id: string;
   name: string;
   status: string;
@@ -36,7 +36,7 @@ function supportPeerName(peer?: string): string | undefined {
     || app.machineByAnyId(peer)?.label;
 }
 
-type PreviewData = {
+export type FeaturePreviewData = {
   disks?: Readonly<MachineSpecs["disks"]>;
   support?: CecStatus | null;
   agents?: readonly AgentSkillIntegration[];
@@ -44,7 +44,7 @@ type PreviewData = {
 
 export function featurePreviewRows(
   feature: WorkspaceFeatureId,
-  { disks = [], support, agents = [] }: PreviewData,
+  data: FeaturePreviewData,
 ): PreviewRow[] {
   switch (feature) {
     case "remote-control": {
@@ -72,6 +72,7 @@ export function featurePreviewRows(
       return rows;
     }
     case "support": {
+      const support = data.support;
       const sessions = app.cecSessions;
       const sessionById = new Map(sessions.map((session) => [session.sessionId, session]));
       const active = support?.active_sessions ?? sessions.filter((session) => session.state === "active")
@@ -141,7 +142,7 @@ export function featurePreviewRows(
       ];
     }
     case "files":
-      return [...disks].sort((a, b) => Number(a.removable) - Number(b.removable)).map((disk) => {
+      return [...(data.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)).map((disk) => {
         const mount = disk.mount || disk.name || "Drive";
         const name = /^[a-z]:[\\/]$/i.test(mount) ? mount.slice(0, 2) : mount;
         const total = disk.total_bytes;
@@ -194,7 +195,7 @@ export function featurePreviewRows(
         }),
       ];
     case "agents":
-      return agents.flatMap((agent): PreviewRow[] => {
+      return (data.agents ?? []).flatMap((agent): PreviewRow[] => {
         const harness = agentHarnesses.find((candidate) => candidate.id === agent.id);
         return harness && (agent.detected || agent.installed) ? [{
           id: agent.id, name: harness.name, status: agent.installed ? "Skill installed" : "Detected",

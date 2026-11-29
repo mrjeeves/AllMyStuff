@@ -4,6 +4,7 @@
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
   import type { WorkspaceFeatureId } from "../workspace-features";
+  import { useFeaturePreviewData } from "../feature-preview-data.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -70,6 +71,8 @@
   const videoTarget = videoWindowTarget();
   const cecTarget = isCecWindow();
   const chatTarget = chatWindowTarget();
+  const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
+    || roomTarget || videoTarget || cecTarget || chatTarget);
 
   // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
   // (kept in sync by scripts/bump-version.sh); empty in the in-browser
@@ -87,6 +90,9 @@
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
   let filesNavigator = $state<Snippet>();
   let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
+  let navigationPreview = $state<WorkspaceFeatureId | null>(null);
+  const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
+  const previewData = useFeaturePreviewData((feature) => gridVisible || navigationPreview === feature);
   const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
@@ -98,8 +104,7 @@
   const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
 
   $effect(() => {
-    if (tourConsidered || consoleTarget || terminalTarget || filesWorkspaceTarget || filesTarget
-      || videoTarget || roomTarget || cecTarget || chatTarget) return;
+    if (tourConsidered || !mainWindow) return;
     if (!previewTour && (!isTauri() || !app.backendConnected || !app.localNode || !app.ownedFleet)) return;
     tourConsidered = true;
     if (!previewTour && app.inFleet) return;
@@ -375,7 +380,7 @@
     </div>
   </header>
 
-  <FeatureNavigation onSelect={selectFeature} />
+  <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
 
   <main class="stage">
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
@@ -386,7 +391,7 @@
       </div>
       {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
         <div class="features-layer">
-          <FeatureWorkspace bind:this={featureWorkspace} onSelect={selectFeature} />
+          <FeatureWorkspace bind:this={featureWorkspace} {previewData} onSelect={selectFeature} />
         </div>
       {/if}
       {#if app.filesWorkspaceOpen}

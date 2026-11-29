@@ -2,6 +2,7 @@
   import { app } from "../store.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { featureGraph } from "../workspace-feature-graph";
+  import type { FeaturePreviewData } from "../workspace-feature-previews";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import { isMobile, isTauri, openCecWindow } from "../tauri";
   import { isOlderVersion } from "../types";
@@ -12,7 +13,10 @@
   import SharingConnections from "./SharingConnections.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
 
-  let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
+  let { onSelect, previewData }: {
+    onSelect: (feature: WorkspaceFeatureId) => void;
+    previewData: FeaturePreviewData;
+  } = $props();
   let sharingConnections = $state.raw<ReturnType<typeof SharingConnections>>();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
   const graph = $derived(selected
@@ -160,7 +164,7 @@
           <SharingConnections bind:this={sharingConnections} />
         {/if}
       {:else}
-        <FeatureGrid {onSelect} />
+        <FeatureGrid {onSelect} {previewData} />
       {/if}
     </div>
   </div>

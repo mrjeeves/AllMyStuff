@@ -5131,6 +5131,14 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
         while let Some(ev) = rx.recv().await {
             match ev {
                 NodeEvent::Emit { event, payload } => {
+                    #[cfg(windows)]
+                    if event == "allmystuff://drive-mount"
+                        && payload.get("error").is_none_or(Value::is_null)
+                    {
+                        if let Some(mount) = payload.get("mount").and_then(Value::as_str) {
+                            mapped_file_drives::announce_mounted_drive(mount);
+                        }
+                    }
                     let _ = app.emit(&event, payload);
                 }
                 NodeEvent::Upgrade => {

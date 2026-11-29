@@ -52,6 +52,7 @@ pub struct VersionStamp {
 #[derive(Clone, Debug)]
 pub struct LocalChange {
     pub path: PathBuf,
+    pub reconcile_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -317,6 +318,7 @@ pub struct FleetfilesReplica {
     local_device: Mutex<Option<String>>,
     history_retention_days: AtomicU64,
     ledger_digest_cache: Mutex<Option<(i64, FleetfilesLedgerDigest)>>,
+    logical_changes: tokio::sync::watch::Sender<()>,
     content_store_lock: Mutex<()>,
     inbound: Mutex<HashMap<(String, String), Inbound>>,
     watcher: Mutex<Option<RecommendedWatcher>>,
@@ -565,6 +567,7 @@ impl FleetfilesReplica {
             local_device: Mutex::new(None),
             history_retention_days: AtomicU64::new(30),
             ledger_digest_cache: Mutex::new(None),
+            logical_changes: tokio::sync::watch::channel(()).0,
             content_store_lock: Mutex::new(()),
             inbound: Mutex::new(HashMap::new()),
             watcher: Mutex::new(None),
@@ -603,7 +606,13 @@ impl FleetfilesReplica {
                     if is_internal(&root, &path) {
                         continue;
                     }
-                    if tx.try_send(LocalChange { path }).is_err() {
+                    if tx
+                        .try_send(LocalChange {
+                            path,
+                            reconcile_only: false,
+                        })
+                        .is_err()
+                    {
                         overflowed.store(true, Ordering::Relaxed);
                         break;
                     }
@@ -637,7 +646,13 @@ impl FleetfilesReplica {
                         let Ok(metadata) = child.metadata() else {
                             continue;
                         };
-                        if scan_tx.send(LocalChange { path: path.clone() }).is_err() {
+                        if scan_tx
+                            .send(LocalChange {
+                                path: path.clone(),
+                                reconcile_only: true,
+                            })
+                            .is_err()
+                        {
                             return;
                         }
                         if metadata.is_dir() {
@@ -651,6 +666,10 @@ impl FleetfilesReplica {
 
     pub fn take_overflow(&self) -> bool {
         self.overflowed.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn subscribe_logical_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.logical_changes.subscribe()
     }
 
     pub fn logical_used_bytes(&self) -> u64 {
@@ -1746,7 +1765,11 @@ impl FleetfilesReplica {
                 }
             }
         }
-        transaction.commit().map_err(|e| e.to_string())
+        transaction.commit().map_err(|e| e.to_string())?;
+        if !cursor.is_empty() {
+            self.logical_changes.send_replace(());
+        }
+        Ok(())
     }
 
     pub fn pending_metadata(
@@ -1845,6 +1868,7 @@ impl FleetfilesReplica {
             metadata.sha256.as_deref(),
             metadata.tombstone,
         )?;
+        self.logical_changes.send_replace(());
         Ok(true)
     }
 
@@ -1988,6 +2012,23 @@ impl FleetfilesReplica {
     }
 
     pub fn capture(&self, path: &Path, actor: &str) -> Result<Option<LocalMutation>, String> {
+        self.capture_local_path(path, actor, false)
+    }
+
+    pub fn reconcile_local_path(
+        &self,
+        path: &Path,
+        actor: &str,
+    ) -> Result<Option<LocalMutation>, String> {
+        self.capture_local_path(path, actor, true)
+    }
+
+    fn capture_local_path(
+        &self,
+        path: &Path,
+        actor: &str,
+        reconcile_only: bool,
+    ) -> Result<Option<LocalMutation>, String> {
         let relative = portable_relative(&self.root, path)?;
         if relative.is_empty() || relative.starts_with(".allmystuff-staging/") {
             return Ok(None);
@@ -2058,6 +2099,23 @@ impl FleetfilesReplica {
         {
             return Ok(None);
         }
+        // Another replica can remove a logical path while its unchanged bytes
+        // are still on this device. Startup inventory must not republish them.
+        if reconcile_only && kind == "file" && existing.is_some_and(|entry| entry.5) {
+            let unchanged = connection
+                .query_row(
+                    "SELECT size=?2 AND sha256=?3 FROM version_history
+                 WHERE path=?1 AND kind='file' AND tombstone=0
+                 ORDER BY counter DESC,actor DESC LIMIT 1",
+                    params![relative, size, sha256],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()
+                .map_err(|error| format!("read Fleetfiles file before deletion: {error}"))?;
+            if unchanged == Some(true) {
+                return Ok(None);
+            }
+        }
         let counter: u64 = connection
             .query_row(
                 "SELECT COALESCE(MAX(counter), 0) + 1 FROM path_versions",
@@ -2079,6 +2137,7 @@ impl FleetfilesReplica {
             tombstone,
         )?;
         drop(connection);
+        self.logical_changes.send_replace(());
         let operation = operation_id(&version, &relative);
         Ok(Some(match kind {
             "file" => LocalMutation::File {
@@ -2323,6 +2382,7 @@ impl FleetfilesReplica {
             Some(&transfer.sha256),
             false,
         )?;
+        self.logical_changes.send_replace(());
         Ok(transfer.path)
     }
 
@@ -2359,6 +2419,7 @@ impl FleetfilesReplica {
             None,
             false,
         )?;
+        self.logical_changes.send_replace(());
         Ok(true)
     }
 
@@ -2400,6 +2461,7 @@ impl FleetfilesReplica {
             None,
             true,
         )?;
+        self.logical_changes.send_replace(());
         Ok(true)
     }
 
@@ -3034,6 +3096,112 @@ mod bytes_b64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logical_changes_signal_committed_rows_and_ignore_duplicates() {
+        let root = std::env::temp_dir().join(format!(
+            "allmystuff-fleetfiles-logical-changes-{}-{}",
+            std::process::id(),
+            CONTENT_STAGE_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let replica = FleetfilesReplica::memory(root.clone());
+        let mut changes = replica.subscribe_logical_changes();
+        let mut metadata = FleetfilesMetadata {
+            operation: "create".into(),
+            version: VersionStamp {
+                counter: 1,
+                actor: "peer".into(),
+            },
+            path: "Desktop/Projects".into(),
+            kind: "directory".into(),
+            size: 0,
+            sha256: None,
+            tombstone: false,
+        };
+        assert!(replica.apply_metadata(&metadata).unwrap());
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        assert_eq!(
+            replica
+                .list_directory_metadata("Desktop", None, 10)
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
+        assert!(!replica.apply_metadata(&metadata).unwrap());
+        assert!(!changes.has_changed().unwrap());
+        metadata.operation = "delete".into();
+        metadata.version.counter += 1;
+        metadata.kind = "delete".into();
+        metadata.tombstone = true;
+        assert!(replica.apply_metadata(&metadata).unwrap());
+        assert!(changes.has_changed().unwrap());
+        assert!(replica
+            .list_directory_metadata("Desktop", None, 10)
+            .unwrap()
+            .entries
+            .is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn startup_keeps_peer_move_when_the_old_copy_is_still_on_disk() {
+        let root = std::env::temp_dir().join(format!(
+            "allmystuff-fleetfiles-startup-reconcile-{}-{}",
+            std::process::id(),
+            CONTENT_STAGE_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let replica = FleetfilesReplica::memory(root.clone());
+        let old_path = "Desktop/screenshot.png";
+        let new_path = "Desktop/Projects/screenshot.png";
+        let old_copy = root.join(old_path);
+        std::fs::create_dir_all(old_copy.parent().unwrap()).unwrap();
+        std::fs::write(&old_copy, b"original screenshot").unwrap();
+        let original = FleetfilesMetadata::from_mutation(
+            &replica.capture(&old_copy, "laptop").unwrap().unwrap(),
+        );
+        let moved = FleetfilesMetadata {
+            operation: "move-destination".into(),
+            version: VersionStamp {
+                counter: original.version.counter + 1,
+                actor: "desktop".into(),
+            },
+            path: new_path.into(),
+            ..original.clone()
+        };
+        let deleted = FleetfilesMetadata {
+            operation: "move-source".into(),
+            version: VersionStamp {
+                counter: original.version.counter + 2,
+                actor: "desktop".into(),
+            },
+            path: old_path.into(),
+            kind: "delete".into(),
+            size: 0,
+            sha256: None,
+            tombstone: true,
+        };
+        assert!(replica.apply_metadata(&moved).unwrap());
+        assert!(replica.apply_metadata(&deleted).unwrap());
+        assert!(replica
+            .reconcile_local_path(&old_copy, "laptop")
+            .unwrap()
+            .is_none());
+        assert!(replica.current_file_version(old_path).unwrap().is_none());
+        assert_eq!(
+            replica.current_file_version(new_path).unwrap().unwrap().2,
+            original.sha256.unwrap()
+        );
+        assert_eq!(std::fs::read(&old_copy).unwrap(), b"original screenshot");
+
+        std::fs::write(&old_copy, b"a genuine offline edit").unwrap();
+        assert!(replica
+            .reconcile_local_path(&old_copy, "laptop")
+            .unwrap()
+            .is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn materialized_file_without_a_cache_receipt_can_supply_its_verified_version() {
@@ -3764,6 +3932,7 @@ mod tests {
             replica.apply_metadata(&metadata).unwrap();
         }
         let targets = vec!["peer".to_string()];
+        let mut changes = replica.subscribe_logical_changes();
         replica
             .native_namespace_change(
                 "Desktop/Project",
@@ -3772,6 +3941,7 @@ mod tests {
                 &targets,
             )
             .unwrap();
+        assert!(changes.has_changed().unwrap());
         assert_eq!(
             replica
                 .list_directory("Desktop/Renamed", None, 512)
@@ -3833,14 +4003,17 @@ mod tests {
         replica
             .native_namespace_change("Desktop/Renamed", None, "local", &targets)
             .unwrap();
+        assert!(changes.has_changed().unwrap());
         assert!(replica
             .current_file_version("Desktop/Renamed/entry-0000.bin")
             .unwrap()
             .is_none());
         assert_eq!(queued(), 903);
+        changes.borrow_and_update();
         replica
             .native_namespace_change("Desktop/Renamed", None, "local", &targets)
             .unwrap();
+        assert!(!changes.has_changed().unwrap());
         assert_eq!(
             queued(),
             903,

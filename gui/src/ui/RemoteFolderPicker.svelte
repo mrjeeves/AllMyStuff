@@ -13,8 +13,8 @@
 
   let routeId = $state<string | null>(null);
   let stopWatch: (() => void) | null = null;
-  let watching = false;
   let disposed = false;
+  let attempt = 0;
   let nextReq = 1;
   let listReq = 0;
   let volumesReq = 0;
@@ -33,13 +33,56 @@
   const parent = $derived(nativeLocationTrail(path).at(-2)?.path);
   const currentVolume = $derived(volumes.find((volume) => volume.path === path));
 
-  onMount(() => {
-    routeId = app.filesConnect(source);
-    if (!routeId) {
+  onMount(() => { void connect(); });
+
+  function closeConnection() {
+    stopWatch?.();
+    stopWatch = null;
+    const route = routeId;
+    routeId = null;
+    if (route) void app.filesDisconnect(route).catch(() => {});
+  }
+
+  async function connect() {
+    const currentAttempt = ++attempt;
+    const current = () => !disposed && attempt === currentAttempt;
+    closeConnection();
+    path = "~";
+    home = "";
+    volumes = [];
+    entries = [];
+    nextCursor = null;
+    loading = true;
+    error = "";
+    try {
+      const route = await app.filesConnectConfirmed(source);
+      if (!route) throw new Error("Couldn't open a Files session with this machine");
+      if (!current()) {
+        void app.filesDisconnect(route).catch(() => {});
+        return;
+      }
+      routeId = route;
+      await app.waitForRouteActive(route);
+      if (!current()) return;
+      const stop = await watchFiles(route, (event) => {
+        if (current()) receive(event);
+      });
+      if (!current()) {
+        stop();
+        return;
+      }
+      stopWatch = stop;
+      volumesReq = nextReq++;
+      // Older sources can still browse home if the volume query is unavailable.
+      void fileSend(route, { kind: "volumes", req: volumesReq }).catch(() => {});
+      list("~");
+    } catch (reason) {
+      if (!current()) return;
+      closeConnection();
       loading = false;
-      error = "Couldn't open a Files session with this machine";
+      error = reason instanceof Error ? reason.message : String(reason);
     }
-  });
+  }
 
   function list(target: string, cursor?: string) {
     if (!routeId) return;
@@ -77,31 +120,12 @@
     if (state === "rejected" || state === "torn_down") {
       error = app.routeStates[route]?.reason || "The Files connection ended";
       loading = false;
-      return;
     }
-    if (state !== "active" || watching) return;
-    watching = true;
-    void watchFiles(route, receive).then((stop) => {
-      if (disposed) {
-        stop();
-        return;
-      }
-      stopWatch = stop;
-      volumesReq = nextReq++;
-      // Older sources can still browse home if the volume query is unavailable.
-      void fileSend(route, { kind: "volumes", req: volumesReq }).catch(() => {});
-      list("~");
-    }).catch((reason) => {
-      if (disposed) return;
-      loading = false;
-      error = String(reason);
-    });
   });
 
   onDestroy(() => {
     disposed = true;
-    stopWatch?.();
-    if (routeId) void app.filesDisconnect(routeId);
+    closeConnection();
   });
 </script>
 
@@ -125,6 +149,7 @@
   {/if}
   {#if error}
     <div class="picker-note bad">{error}</div>
+    <button class="retry" onclick={() => void connect()}>Try again</button>
   {:else if loading}
     <div class="picker-note">Opening remote folders…</div>
   {:else}
@@ -157,6 +182,7 @@
   .folder-list button b { color: #74798d; }
   .picker-note { padding: 14px 8px; color: #9297aa; font-size: 11px; text-align: center; }
   .picker-note.bad { color: #ff9caf; }
+  .retry { justify-self: center; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 10px; background: var(--surface-2); }
   .choose-here { width: 100%; padding: 9px 11px; border: 1px solid rgba(86,210,139,.4); border-radius: 9px; color: #eef0fa; background: rgba(58,178,108,.22); font-weight: 750; cursor: pointer; }
   button:disabled { opacity: .4; cursor: default; }
 </style>

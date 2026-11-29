@@ -1,19 +1,27 @@
 <script lang="ts">
-  // Sharing pane: every person/fleet you're connected with: which of
-  // their machines you can see, and exactly what you've allowed them
-  // (grants apply to the *person*, so anything you grant works to any of
-  // their devices). Each grant can be taken back one at a time, or the
-  // whole connection rescinded.
   import { onDestroy, tick } from "svelte";
-  import { app } from "../store.svelte";
+  import { fleetGroupForPerson, groupFleetRows } from "../fleet-groups";
+  import { app, type SharePartner } from "../store.svelte";
   import { displayName, mediaColor, MEDIA } from "../types";
 
-  const partners = $derived(app.sharePartners);
+  const fleets = $derived(groupFleetRows(app.sharePartners.map((partner) => {
+    const node = partner.person.id.startsWith("person:")
+      ? app.machineByAnyId(partner.person.id.slice("person:".length))
+      : undefined;
+    const owner = node ? app.personFor(node) : partner.person;
+    // Keep the original share identity for every action. The owner determines
+    // where a device's connection is displayed.
+    const device = owner.id !== partner.person.id ? node : undefined;
+    return { partner, device, fleet: fleetGroupForPerson(owner) };
+  }).sort((a, b) => Number(!!a.device) - Number(!!b.device)), (row) => row.fleet));
 
-  /** Which partners are expanded to show their grants/devices. */
   let open = $state<string[]>([]);
-  function toggle(personId: string) {
-    open = open.includes(personId) ? open.filter((id) => id !== personId) : [...open, personId];
+  function toggle(fleetKey: string) {
+    open = open.includes(fleetKey) ? open.filter((key) => key !== fleetKey) : [...open, fleetKey];
+  }
+
+  function fleetHeadingId(fleetKey: string) {
+    return `sharing-fleet-${encodeURIComponent(fleetKey)}`;
   }
 
   function partnerHeadingId(personId: string) {
@@ -25,12 +33,29 @@
   }
 
   export async function showPartner(personId: string, grantId?: string) {
-    if (!open.includes(personId)) open = [...open, personId];
+    const fleet = fleets.find((group) => group.rows.some(({ partner }) => partner.person.id === personId));
+    if (!fleet) return;
+    if (!open.includes(fleet.key)) open = [...open, fleet.key];
     await tick();
     const grant = grantId ? document.getElementById(outgoingGrantId(personId, grantId)) : null;
-    const destination = grant ?? document.getElementById(partnerHeadingId(personId));
+    const destination = grant ?? document.getElementById(partnerHeadingId(personId))
+      ?? document.getElementById(fleetHeadingId(fleet.key));
     destination?.focus({ preventScroll: true });
     destination?.scrollIntoView({ block: "nearest" });
+  }
+
+  function groupGrants(grants: SharePartner["grants"]) {
+    const groups = new Map<string, { key: string; label: string; rows: SharePartner["grants"] }>();
+    for (const row of grants) {
+      const sourceId = row.grant.capability?.split(":", 1)[0] ?? "";
+      const device = sourceId ? app.machineByAnyId(sourceId) : undefined;
+      const key = device?.id ?? sourceId;
+      const label = device ? displayName(device) : sourceId ? `Device ${sourceId.slice(0, 10)}` : "General grants";
+      const group = groups.get(key) ?? { key, label, rows: [] };
+      group.rows.push(row);
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label));
   }
 
   // Two-step confirm for "stop sharing" (the Fleet pattern).
@@ -50,97 +75,111 @@
   }
 </script>
 
+{#snippet grantList(partner: SharePartner, outgoing: boolean, partnerDeviceId?: string)}
+  {@const grants = outgoing ? partner.sharedByYou : partner.sharedWithYou}
+  {#if grants.length === 0}
+    <p class="muted">
+      {outgoing ? "Nothing from your devices is shared with them." : "They aren't sharing anything from their devices with you."}
+    </p>
+  {:else}
+    {#each groupGrants(grants) as group (group.key)}
+      <div class="grant-group">
+        {#if group.key !== partnerDeviceId}
+          <p class="grant-source">{group.label}</p>
+        {/if}
+        <ul class="grants" aria-label={group.label}>
+          {#each group.rows as { node: holder, grant: g } (g.id)}
+            <li id={outgoing ? outgoingGrantId(partner.person.id, g.id) : undefined} tabindex="-1">
+              <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
+              <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
+              {#if outgoing}
+                <button class="revoke" title="Take this back" onclick={() => app.revokeGrant(holder.id, g.id)}>✕</button>
+              {:else}
+                <span class="received">available to you</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </div>
+    {/each}
+  {/if}
+{/snippet}
+
 <section class="connections" aria-labelledby="sharing-connections-title">
   <h2 id="sharing-connections-title">Sharing connections</h2>
-  {#if partners.length === 0}
+  {#if fleets.length === 0}
     <p class="empty">No sharing connections yet.</p>
   {:else}
     <ul class="partners">
-      {#each partners as p (p.person.id)}
-        {@const expanded = open.includes(p.person.id)}
-        {@const sharedByYou = p.sharedByYou}
-        {@const sharedWithYou = p.sharedWithYou}
-        <li class="partner">
-          <button class="p-head" id={partnerHeadingId(p.person.id)} onclick={() => toggle(p.person.id)}
-            aria-expanded={expanded} aria-controls={expanded ? partnerHeadingId(p.person.id) + "-details" : undefined}>
+      {#each fleets as fleet (fleet.key)}
+        {@const expanded = open.includes(fleet.key)}
+        {@const devices = new Set(fleet.rows.flatMap(({ partner }) => partner.nodes.map((node) => node.id))).size}
+        {@const outgoing = fleet.rows.reduce((count, { partner }) => count + partner.sharedByYou.length, 0)}
+        {@const incoming = fleet.rows.reduce((count, { partner }) => count + partner.sharedWithYou.length, 0)}
+        {@const headingId = fleetHeadingId(fleet.key)}
+        <li class="partner" data-fleet={fleet.key}>
+          <button class="p-head" id={headingId} onclick={() => toggle(fleet.key)}
+            aria-expanded={expanded} aria-controls={expanded ? headingId + "-details" : undefined}>
             <span class="chev" class:open={expanded} aria-hidden="true">▸</span>
             <span class="p-avatar" aria-hidden="true">🧑</span>
-            <span class="p-name">{p.person.name}</span>
+            <span class="p-name">{fleet.label}</span>
             <span class="p-sums">
-              <span class="sum">{p.nodes.length} device{p.nodes.length === 1 ? "" : "s"}</span>
-              <span class="sum out" class:none={sharedByYou.length === 0}>
-                ↑ {sharedByYou.length} shared by you
+              <span class="sum">{devices} device{devices === 1 ? "" : "s"}</span>
+              <span class="sum out" class:none={outgoing === 0}>
+                ↑ {outgoing} shared by you
               </span>
-              <span class="sum in" class:none={sharedWithYou.length === 0}>
-                ↓ {sharedWithYou.length} shared with you
+              <span class="sum in" class:none={incoming === 0}>
+                ↓ {incoming} shared with you
               </span>
             </span>
           </button>
 
           {#if expanded}
-            <div class="p-body" id={partnerHeadingId(p.person.id) + "-details"}>
-              <div class="p-block">
-                <h3>Their devices</h3>
-                <ul class="nodes">
-                  {#each p.nodes as n (n.id)}
-                    <li>
-                      <span class="n-dot" class:on={n.online}></span>
-                      <span class="n-name">{displayName(n)}</span>
-                    </li>
-                  {/each}
-                </ul>
-              </div>
+            <div class="p-body" id={headingId + "-details"}>
+              {#each fleet.rows as { partner, device } (partner.person.id)}
+                {@const name = device ? displayName(device) : partner.person.name}
+                {@const showScope = !!device || fleet.rows.length > 1}
+                {@const headingLevel = showScope ? "h4" : "h3"}
+                <div class="share-scope">
+                  {#if showScope}
+                    <h3 class="scope-heading" id={partnerHeadingId(partner.person.id)} tabindex="-1">{device ? name : "Fleet sharing"}</h3>
+                  {/if}
+                  {#if !device || partner.nodes.length > 1}
+                    <div class="p-block">
+                      <svelte:element this={headingLevel} class="block-heading">Their devices</svelte:element>
+                      <ul class="nodes">
+                        {#each partner.nodes as node (node.id)}
+                          <li>
+                            <span class="n-dot" class:on={node.online}></span>
+                            <span class="n-name">{displayName(node)}</span>
+                          </li>
+                        {/each}
+                      </ul>
+                    </div>
+                  {/if}
 
-              <div class="p-block">
-                <h3><span class="direction out">↑</span> You share with them</h3>
-                {#if sharedByYou.length === 0}
-                  <p class="muted">
-                    Nothing from your devices is shared with them.
-                  </p>
-                {:else}
-                  <ul class="grants">
-                    {#each sharedByYou as { node: holder, grant: g } (g.id)}
-                      <li id={outgoingGrantId(p.person.id, g.id)} tabindex="-1">
-                        <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
-                        <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
-                        <button
-                          class="revoke"
-                          title="Take this back"
-                          onclick={() => app.revokeGrant(holder.id, g.id)}
-                        >✕</button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
+                  <div class="p-block">
+                    <svelte:element this={headingLevel} class="block-heading"><span class="direction out">↑</span> You share with them</svelte:element>
+                    {@render grantList(partner, true, device?.id)}
+                  </div>
 
-              <div class="p-block incoming">
-                <h3><span class="direction in">↓</span> They share with you</h3>
-                {#if sharedWithYou.length === 0}
-                  <p class="muted">They aren't sharing anything from their devices with you.</p>
-                {:else}
-                  <ul class="grants inbound">
-                    {#each sharedWithYou as { grant: g } (g.id)}
-                      <li>
-                        <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
-                        <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
-                        <span class="received">available to you</span>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </div>
+                  <div class="p-block">
+                    <svelte:element this={headingLevel} class="block-heading"><span class="direction in">↓</span> They share with you</svelte:element>
+                    {@render grantList(partner, false, device?.id)}
+                  </div>
 
-              <div class="p-actions">
-                <button
-                  class="btn small stop"
-                  class:armed={armed === p.person.id}
-                  title="Rescind the whole connection: every grant goes, and any connection riding one stops"
-                  onclick={() => stopSharing(p.person.id)}
-                >
-                  {armed === p.person.id ? "Stop sharing: sure?" : `Stop sharing with ${p.person.name}`}
-                </button>
-              </div>
+                  <div class="p-actions">
+                    <button
+                      class="btn small stop"
+                      class:armed={armed === partner.person.id}
+                      title="Rescind this sharing connection"
+                      onclick={() => stopSharing(partner.person.id)}
+                    >
+                      {armed === partner.person.id ? "Stop sharing: sure?" : `Stop sharing with ${name}`}
+                    </button>
+                  </div>
+                </div>
+              {/each}
             </div>
           {/if}
         </li>
@@ -183,7 +222,7 @@
   .p-head:hover {
     background: var(--surface-2);
   }
-  .p-head:focus-visible, .grants li:focus {
+  .p-head:focus-visible, .grants li:focus, .scope-heading:focus {
     outline: 2px solid var(--c-share-ink);
     outline-offset: -2px;
   }
@@ -236,13 +275,30 @@
   .p-block + .p-block {
     margin-top: 0.7rem;
   }
-  h3 {
+  .share-scope + .share-scope {
+    border-top: 1px solid var(--line);
+    margin-top: 0.8rem;
+    padding-top: 0.8rem;
+  }
+  .scope-heading {
+    margin: 0 0 0.55rem;
+    font-size: 0.88rem;
+  }
+  .block-heading {
     margin: 0 0 0.4rem;
     font-size: 0.74rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-faint);
     font-weight: 700;
+  }
+  .grant-group + .grant-group { margin-top: 0.4rem; }
+  .grant-source {
+    margin: 0 0 0.2rem;
+    color: var(--ink-soft);
+    font-size: 0.75rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
   }
   .direction {
     display: inline-grid;

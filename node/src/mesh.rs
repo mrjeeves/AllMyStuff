@@ -345,7 +345,7 @@ pub struct Mesh {
     /// in the wire protocol and the session is clock-free, so this is where
     /// "awaiting accept" gets its timer; entries leave when the route stops
     /// being an outbound `Offered`.
-    offer_first_seen: Mutex<HashMap<String, std::time::Instant>>,
+    delivered_route_offers: Mutex<HashMap<String, Instant>>,
     /// The daemon-link status as last emitted on `allmystuff://subscription`
     /// — answered back by [`Mesh::mesh_status`], because the emit itself is
     /// one-shot and a late-subscribing GUI misses it.
@@ -1282,6 +1282,7 @@ const MAX_TERM_DATA_BYTES: usize = 16 * 1024;
 /// this extends one bounded intent instead of generating duplicate offers.
 /// An unreachable peer still expires deterministically.
 const ROUTE_OFFER_TTL: Duration = Duration::from_secs(75);
+const ROUTE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Room windows refresh their membership lease every 10 seconds. Missing
 /// three beats expires the scope and tears down every route that used it.
@@ -2396,7 +2397,7 @@ impl Mesh {
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
             self_update_inflight: AtomicBool::new(false),
-            offer_first_seen: Mutex::new(HashMap::new()),
+            delivered_route_offers: Mutex::new(HashMap::new()),
             local_claim_repairs: Mutex::new(HashMap::new()),
             last_status: Mutex::new(("unknown".into(), None)),
             fleet_roster_cache: Mutex::new(Vec::new()),
@@ -3211,14 +3212,19 @@ impl Mesh {
         let Some(route_id) = control_route_id(message) else {
             return;
         };
-        let belongs = self
-            .state
-            .lock()
+        let state = self.state.lock();
+        let belongs = state
             .session
             .as_ref()
             .and_then(|session| session.route(route_id))
             .is_some_and(|route| pubkey_part(route.peer.as_str()) == pubkey_part(peer));
         if belongs {
+            if matches!(message, ControlMessage::Route(RouteControl::Offer { .. })) {
+                self.delivered_route_offers
+                    .lock()
+                    .insert(route_id.to_owned(), Instant::now());
+            }
+            drop(state);
             self.pin_route_network(route_id, peer, network);
         }
     }
@@ -3469,6 +3475,18 @@ impl Mesh {
             None
         };
         let native_startup = self.drive_mounts.begin_startup().await;
+        if self.fleetfiles_available {
+            let mut changes = self.fleetfiles.subscribe_logical_changes();
+            let sink = self.sink.clone();
+            crate::spawn(async move {
+                while changes.changed().await.is_ok() {
+                    // A folder move or ledger replay can commit many paths.
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    changes.borrow_and_update();
+                    sink.emit("allmystuff://fleetfiles-changed", json!({}));
+                }
+            });
+        }
         // A detached replica has no folder worth watching.
         let watcher = if self.fleetfiles_available {
             self.fleetfiles.start_watcher()
@@ -3483,12 +3501,16 @@ impl Mesh {
                     .spawn(move || {
                         const SETTLE: Duration = Duration::from_millis(750);
                         const MAX_PENDING: usize = 4096;
-                        let mut pending = HashMap::<PathBuf, Instant>::new();
+                        let mut pending = HashMap::<PathBuf, (Instant, bool)>::new();
                         loop {
                             match changes.recv_timeout(Duration::from_millis(100)) {
                                 Ok(change) => {
                                     if pending.len() < MAX_PENDING || pending.contains_key(&change.path) {
-                                        pending.insert(change.path, Instant::now() + SETTLE);
+                                        let deadline = Instant::now() + SETTLE;
+                                        pending.entry(change.path).and_modify(|pending| {
+                                            pending.0 = deadline;
+                                            pending.1 &= change.reconcile_only;
+                                        }).or_insert((deadline, change.reconcile_only));
                                     } else {
                                         tracing::warn!("Fleetfiles watcher coalescer reached its bounded path limit; reconciliation is required");
                                     }
@@ -3499,14 +3521,14 @@ impl Mesh {
                             let now = Instant::now();
                             let ready = pending
                                 .iter()
-                                .filter(|(_, deadline)| **deadline <= now)
-                                .map(|(path, _)| path.clone())
+                                .filter(|(_, (deadline, _))| *deadline <= now)
+                                .map(|(path, (_, reconcile_only))| (path.clone(), *reconcile_only))
                                 .collect::<Vec<_>>();
-                            for path in ready {
+                            for (path, reconcile_only) in ready {
                                 pending.remove(&path);
                                 let mesh = mesh.clone();
                                 crate::spawn(async move {
-                                    if let Err(error) = mesh.replicate_fleetfiles_change(path).await {
+                                    if let Err(error) = mesh.replicate_fleetfiles_change(path, reconcile_only).await {
                                         tracing::warn!("Fleetfiles change was not replicated: {error}");
                                     }
                                 });
@@ -3827,57 +3849,30 @@ impl Mesh {
     /// Sweep outbound route offers nobody has answered and expire them to
     /// `Rejected` with a reason the UI can show. The wire has no offer
     /// deadline and the session is deliberately clock-free, so the timer
-    /// lives here: the first sweep that sees an offer stamps it, and one
-    /// still `Offered` [`OFFER_TIMEOUT`] later flips to rejected — the
-    /// console then explains "no answer" instead of connecting forever. A
+    /// lives here. An offer still unanswered after dispatch flips to rejected.
+    /// A cold link has a separate delivery deadline before this clock starts. A
     /// late `Accept` after expiry is harmless (the route reads rejected
     /// here; re-connecting mints a fresh route id).
     fn spawn_offer_reaper(self: &Arc<Self>) {
         const SWEEP: std::time::Duration = std::time::Duration::from_secs(5);
-        const OFFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
         let mesh = Arc::downgrade(self);
         crate::spawn(async move {
             loop {
                 tokio::time::sleep(SWEEP).await;
                 let Some(mesh) = mesh.upgrade() else { break };
-                let mut expired: Vec<String> = Vec::new();
-                {
-                    let mut seen = mesh.offer_first_seen.lock();
+                let expired = {
                     let mut st = mesh.state.lock();
+                    let mut delivered = mesh.delivered_route_offers.lock();
                     let Some(session) = st.session.as_mut() else {
-                        seen.clear();
+                        delivered.clear();
                         continue;
                     };
-                    let offered: Vec<String> = session
-                        .routes()
-                        .filter(|r| {
-                            r.origin == allmystuff_session::Origin::Outbound
-                                && r.state == allmystuff_session::RouteState::Offered
-                        })
-                        .map(|r| r.route.id.clone())
-                        .collect();
-                    // Anything no longer an unanswered outbound offer stops
-                    // being timed (accepted, rejected, torn down, gone).
-                    seen.retain(|id, _| offered.contains(id));
-                    let now = std::time::Instant::now();
-                    for id in offered {
-                        let first = *seen.entry(id.clone()).or_insert(now);
-                        if now.duration_since(first) >= OFFER_TIMEOUT
-                            && session.expire_offer(
-                                &id,
-                                "no answer from the far side — its AllMyStuff app may not be \
-                                 running (its mesh daemon can still advertise it)",
-                            )
-                        {
-                            seen.remove(&id);
-                            expired.push(id);
-                        }
-                    }
-                }
+                    expire_delivered_offers(session, &mut delivered, Instant::now())
+                };
                 if !expired.is_empty() {
                     for id in &expired {
                         tracing::warn!(
-                            "route offer {id} went unanswered for {OFFER_TIMEOUT:?} — expired \
+                            "route offer {id} went unanswered for {ROUTE_REPLY_TIMEOUT:?} — expired \
                              (is the far side's AllMyStuff app running?)"
                         );
                     }
@@ -7948,6 +7943,7 @@ impl Mesh {
         let msg = {
             let mut st = self.state.lock();
             let s = st.session.as_mut().ok_or("mesh not ready")?;
+            self.delivered_route_offers.lock().remove(&route.id);
             if room.is_some() {
                 s.offer_room(route.clone(), peer.as_str(), video, audio, room)
             } else {
@@ -8024,7 +8020,10 @@ impl Mesh {
                 {
                     let mut st = mesh.state.lock();
                     if let Some(s) = st.session.as_mut() {
-                        let _ = s.teardown(&route_id);
+                        s.expire_offer(
+                            &route_id,
+                            format!("Couldn't deliver the connection request: {e}"),
+                        );
                     }
                 }
                 mesh.emit_snapshot();
@@ -16625,7 +16624,7 @@ impl Mesh {
         self: &Arc<Self>,
         path: PathBuf,
     ) -> Result<(), String> {
-        self.clone().replicate_fleetfiles_change(path).await
+        self.clone().replicate_fleetfiles_change(path, false).await
     }
 
     #[cfg(windows)]
@@ -20353,7 +20352,11 @@ impl Mesh {
             .await;
     }
 
-    async fn replicate_fleetfiles_change(self: Arc<Self>, path: PathBuf) -> Result<(), String> {
+    async fn replicate_fleetfiles_change(
+        self: Arc<Self>,
+        path: PathBuf,
+        reconcile_only: bool,
+    ) -> Result<(), String> {
         let _permit = self
             .fleetfiles_transfer_gate
             .acquire()
@@ -20366,9 +20369,15 @@ impl Mesh {
             .map(|id| pubkey_part(&id).to_string())
             .ok_or("Fleetfiles identity is not ready")?;
         let replica = self.fleetfiles.clone();
-        let mutation = tokio::task::spawn_blocking(move || replica.capture(&path, &actor))
-            .await
-            .map_err(|error| format!("Fleetfiles capture worker stopped: {error}"))??;
+        let mutation = tokio::task::spawn_blocking(move || {
+            if reconcile_only {
+                replica.reconcile_local_path(&path, &actor)
+            } else {
+                replica.capture(&path, &actor)
+            }
+        })
+        .await
+        .map_err(|error| format!("Fleetfiles capture worker stopped: {error}"))??;
         let Some(mutation) = mutation else {
             return Ok(());
         };
@@ -22677,6 +22686,30 @@ fn pubkey_part(id: &str) -> &str {
     id
 }
 
+fn expire_delivered_offers(
+    session: &mut Session,
+    delivered: &mut HashMap<String, Instant>,
+    now: Instant,
+) -> Vec<String> {
+    let mut expired = Vec::new();
+    delivered.retain(|id, sent| {
+        if now.duration_since(*sent) < ROUTE_REPLY_TIMEOUT {
+            return session.route(id).is_some_and(|route| {
+                route.origin == allmystuff_session::Origin::Outbound
+                    && route.state == RouteState::Offered
+            });
+        }
+        if session.expire_offer(
+            id,
+            "No answer from the other device after sending the connection request",
+        ) {
+            expired.push(id.clone());
+        }
+        false
+    });
+    expired
+}
+
 /// The route whose established transport a control message belongs to.
 /// Peer-wide controls and `DeadLane` (which intentionally has no route id)
 /// remain on ordinary discovery routing.
@@ -24964,6 +24997,36 @@ mod tests {
             ordered_send_candidates(None, None, &[]),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn cold_files_offer_gets_a_reply_window_after_delivery() {
+        let mut session = Session::new("viewer");
+        let route = term_route("server:files", "viewer:files-view:1", MediaKind::Generic);
+        let id = route.id.clone();
+        session.offer(route, "server", Vec::new(), Vec::new());
+        let started = Instant::now();
+        let mut delivered = HashMap::new();
+
+        let sent = started + Duration::from_secs(40);
+        assert!(expire_delivered_offers(&mut session, &mut delivered, sent).is_empty());
+        assert_eq!(session.route(&id).unwrap().state, RouteState::Offered);
+
+        delivered.insert(id.clone(), sent);
+        assert!(expire_delivered_offers(
+            &mut session,
+            &mut delivered,
+            sent + Duration::from_secs(14)
+        )
+        .is_empty());
+        assert_eq!(
+            expire_delivered_offers(&mut session, &mut delivered, sent + ROUTE_REPLY_TIMEOUT),
+            vec![id.clone()],
+        );
+        assert!(matches!(
+            session.route(&id).unwrap().state,
+            RouteState::Rejected { .. }
+        ));
     }
 
     #[test]

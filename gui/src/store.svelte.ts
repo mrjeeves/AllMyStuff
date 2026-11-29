@@ -56,6 +56,7 @@ import {
   shareStop,
   clientLog,
   closeThisWindow,
+  connectFilesRoute,
   connectRoute,
   labsSet,
   tuneRoute,
@@ -4979,8 +4980,7 @@ class AppStore {
     const from = `${hostNodeId}:files`;
     const n = ++this.filesViewSeq;
     const to = `${this.localId}:files-view:${Date.now().toString(36)}-${n}`;
-    await connectRoute(from, to, "generic");
-    return `route:${from}→${to}`;
+    return connectFilesRoute(from, to);
   }
   /** Wait for one route to become active without polling the daemon. Multiple
    * callers may wait on the same route; a session event settles all of them.

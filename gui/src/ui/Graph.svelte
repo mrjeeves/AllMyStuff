@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
   import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
@@ -71,13 +72,7 @@
   // offline members. Ownership reads the same roster-authoritative
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
-  const graphNodes = $derived.by((): MeshNode[] =>
-    app.catalog.nodes.filter(
-      (n) =>
-        !app.isCecOnlyNode(n) &&
-        (n.kind === "this" || n.online || app.standingOf(n).ownedByMe),
-    ),
-  );
+  const graphNodes = $derived(graphFleetDevices());
 
   // Power is the attached computer's physical LED input, not the KVM node's
   // mesh-online state. Watch every usable KVM represented on the graph once;
@@ -101,96 +96,9 @@
     return () => unwatch.forEach((stop) => stop());
   });
 
-  // ---- fleet grouping -------------------------------------------------
-  //
-  // Every node belongs to exactly one fleet: yours (this device, your
-  // owned-fleet co-members, anything you own), a named fleet per *other*
-  // owner (people bring fleets — their devices group under them), or
-  // "Unknown fleet" for devices that advertise no owner at all (including
-  // bare mesh endpoints not running AllMyStuff). Both views read this:
-  // the ring seats fleets together, the grid draws them as sections.
-
-  type FleetGroup = { key: string; label: string; nodes: MeshNode[] };
-
-  const mineLabel = (): string =>
-    app.fleetName
-      ? `${app.fleetName}'s fleet`
-      : app.inFleet
-        ? "Your fleet"
-        : "Your devices";
-
-  function fleetKeyOf(n: MeshNode): { key: string; label: string } {
-    // Group by the authoritative `standing()` — the same roster-driven verdict
-    // the drawer and every claim/fleet button read — NOT the node's stored
-    // `relationship.kind` or its self-advertised `owner`. Those are stale: an
-    // evicted/orphaned device keeps a "mine" relationship and keeps advertising
-    // "owner = you" for a while, which used to pin it inside your fleet group on
-    // the graph long after the signed roster dropped it (the graph-vs-settings
-    // divergence). `standing()` only honours the advert when you hold no fleet
-    // of your own, so once you do, an evicted device falls to "Unknown fleet"
-    // and an unclaimed one never enters your fleet. Because `standing()` reads
-    // the reactive fleet roster, a refresh (which reloads it) re-groups — and
-    // re-lays-out — these nodes automatically.
-    const st = app.standingOf(n);
-    if (n.kind === "this") {
-      // "This" anchors your group while it's genuinely in a fleet, owns other
-      // machines, or is the only device on the graph; otherwise a fleet-less
-      // local device drops to "Unknown fleet" rather than a group of one.
-      const ownsOthers = graphNodes.some(
-        (m) => m.id !== n.id && app.standingOf(m).ownedByMe,
-      );
-      // "Alone" means alone ON THE GRAPH — hidden offline strangers don't
-      // stop a fleet-less local device from anchoring its own group.
-      const aloneHere =
-        graphNodes.filter((m) => m.id !== n.id && isAppNode(m)).length === 0;
-      return st.inFleet || ownsOthers || aloneHere
-        ? { key: "mine", label: mineLabel() }
-        : { key: "unknown", label: "Unknown fleet" };
-    }
-    if (st.ownedByMe) {
-      return { key: "mine", label: mineLabel() };
-    }
-    if (st.shared) {
-      return { key: `fleet:${st.shared.id}`, label: `${st.shared.name}'s fleet` };
-    }
-    if (st.ownedByOther) {
-      const person = app.personFor(n);
-      return { key: `fleet:${person.id}`, label: `${person.name}'s fleet` };
-    }
-    return { key: "unknown", label: "Unknown fleet" };
-  }
-
-  // Bin every node into fleet groups: `keyOf` decides which group a node lands
-  // in (and how it's labelled), `groupRank` decides the group order. Within a
-  // group this device leads and the rest read alphabetically. Both the graph
-  // (grid bands + radial seating) and the list drive this, so their grouping
-  // and sort can't drift — only the two callbacks differ.
-  function buildFleetGroups(
-    keyOf: (n: MeshNode) => { key: string; label: string },
-    groupRank: (g: FleetGroup) => number,
-  ): FleetGroup[] {
-    const groups = new Map<string, FleetGroup>();
-    for (const n of graphNodes) {
-      const { key, label } = keyOf(n);
-      const g = groups.get(key) ?? { key, label, nodes: [] };
-      g.nodes.push(n);
-      groups.set(key, g);
-    }
-    for (const g of groups.values()) {
-      g.nodes.sort((a, b) => {
-        const rank = (n: MeshNode) => (n.kind === "this" ? 0 : 1);
-        return rank(a) - rank(b) || a.label.localeCompare(b.label);
-      });
-    }
-    return [...groups.values()].sort(
-      (a, b) => groupRank(a) - groupRank(b) || a.label.localeCompare(b.label),
-    );
-  }
-
-  // Your fleet first, named fleets alphabetically, the unknowns last.
-  const fleetGroups = $derived.by((): FleetGroup[] =>
-    buildFleetGroups(fleetKeyOf, (g) => (g.key === "mine" ? 0 : g.key === "unknown" ? 2 : 1)),
-  );
+  type DeviceFleet = FleetGroup<MeshNode>;
+  const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
+  const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
 
   // Both modes organize devices by fleet only. Mesh membership remains useful
   // networking detail, but never creates another visual hierarchy.
@@ -296,10 +204,10 @@
       for (const g of fleetGroups) {
         // The section keeps one column count for the whole fleet, so the mesh
         // sub-bands stay aligned instead of each re-fitting its own width.
-        const useCols = Math.min(cols, Math.max(1, g.nodes.length));
+        const useCols = Math.min(cols, Math.max(1, g.rows.length));
         const w = useCols * cellW + 2 * SECTION_PAD;
         const x0 = Math.max(GRID_MARGIN, (width - w) / 2);
-        const subs = displaySubsOf(g.nodes);
+        const subs = displaySubsOf(g.rows);
         const showSubs = subs.length > 1;
         let innerY = y + SECTION_HEAD;
         for (const sub of subs) {
@@ -325,7 +233,7 @@
           innerY += Math.ceil(sub.nodes.length / useCols) * cellH;
         }
         const h = innerY - y + SECTION_PAD;
-        sections.push({ key: g.key, label: g.label, x: x0, y, w, h, count: g.nodes.length });
+        sections.push({ key: g.key, label: g.label, x: x0, y, w, h, count: g.rows.length });
         y += h + SECTION_GAP;
       }
       // A closing margin so the last section isn't flush against the scroll end,
@@ -347,7 +255,7 @@
     const me =
       graphNodes.find((n) => n.kind === "this") ??
       graphNodes.find((n) => n.id === app.localId);
-    const others = fleetGroups.flatMap((g) => g.nodes).filter((n) => n.id !== me?.id);
+    const others = fleetGroups.flatMap((g) => g.rows).filter((n) => n.id !== me?.id);
     const placed: Placed[] = [];
     if (me) placed.push({ node: me, x: cx, y: cy });
     const radius = Math.max(105, Math.min(width, height - Math.min(roomBandHeight, height / 2)) / 2 - 95);
@@ -402,12 +310,13 @@
   // claimable device is hoisted into a single "Ready to claim" pseudo-fleet
   // that ranks right behind Your Fleet (claiming is the first thing you do with
   // a new box), ahead of the named fleets, with the unknowns last.
-  const listGroups = $derived.by((): FleetGroup[] =>
-    buildFleetGroups(
+  const listGroups = $derived.by((): DeviceFleet[] =>
+    groupFleetRows(
+      orderedDevices,
       (n) =>
         app.standingOf(n).claimable
           ? { key: CLAIMABLE_KEY, label: "Ready to claim" }
-          : fleetKeyOf(n),
+          : fleetGroupForDevice(n, graphNodes),
       (g) => (g.key === "mine" ? 0 : g.key === CLAIMABLE_KEY ? 1 : g.key === "unknown" ? 3 : 2),
     ),
   );
@@ -416,14 +325,14 @@
   // whose *label* matches keeps all its devices (search "Alex" → all of Alex's
   // fleet), otherwise only the matching devices survive, and empty groups drop
   // out entirely. An empty query passes everything through untouched.
-  const filteredListGroups = $derived.by((): FleetGroup[] => {
+  const filteredListGroups = $derived.by((): DeviceFleet[] => {
     const q = listQueryNorm;
     if (!q) return listGroups;
-    const out: FleetGroup[] = [];
+    const out: DeviceFleet[] = [];
     for (const g of listGroups) {
       const labelHit = g.label.toLowerCase().includes(q);
-      const nodes = labelHit ? g.nodes : g.nodes.filter((n) => nodeHaystack(n).includes(q));
-      if (nodes.length > 0) out.push({ ...g, nodes });
+      const nodes = labelHit ? g.rows : g.rows.filter((n) => nodeHaystack(n).includes(q));
+      if (nodes.length > 0) out.push({ ...g, rows: nodes });
     }
     return out;
   });
@@ -661,7 +570,7 @@
       // The list has no camera — scroll the device's row into view instead.
       // A cleared search could be hiding it, so drop the filter first, then
       // wait a tick for the row to mount before scrolling to it.
-      if (listQueryNorm && !filteredListGroups.some((g) => g.nodes.some((n) => n.id === req.id))) {
+      if (listQueryNorm && !filteredListGroups.some((g) => g.rows.some((n) => n.id === req.id))) {
         listQuery = "";
       }
       void tick().then(() => {
@@ -2019,7 +1928,7 @@
           </div>
         {:else}
           {#each filteredListGroups as g (g.key)}
-            {@const subs = displaySubsOf(g.nodes)}
+            {@const subs = displaySubsOf(g.rows)}
             <section
               class="list-group"
               class:mine={g.key === "mine"}
@@ -2029,7 +1938,7 @@
               <header class="list-group-head">
                 <span class="lg-icon" aria-hidden="true">{listGroupIcon(g.key)}</span>
                 <span class="lg-label">{g.label}</span>
-                <span class="lg-count">{g.nodes.length}</span>
+                <span class="lg-count">{g.rows.length}</span>
               </header>
               <!-- One run of rows per mesh combination; a fleet living on a
                    single mesh set keeps today's flat list (no sub-header). -->

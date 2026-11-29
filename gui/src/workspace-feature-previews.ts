@@ -49,8 +49,11 @@ export function featurePreviewRows(
   switch (feature) {
     case "remote-control": {
       const branches = featureGraph(feature)?.branches ?? [];
-      const streams = (branches[0]?.nodes ?? []).filter((node) => app.routeStates[node.id]?.state === "active");
-      const available = (branches[1]?.nodes ?? []).filter((node) => !streams.some((stream) => stream.name === node.name));
+      const streams = (branches.find((branch) => branch.id === "streams")?.nodes ?? [])
+        .filter((node) => app.routeStates[node.id]?.state === "active");
+      const streamingDevices = new Set(streams.map((node) => node.device.id));
+      const available = (branches.find((branch) => branch.id === "desktops")?.nodes ?? [])
+        .filter((node) => !streamingDevices.has(node.device.id));
       return [...streams.map((node) => graphRow(node)), ...available.map((node) => graphRow(node))];
     }
     case "always-on": {
@@ -159,7 +162,7 @@ export function featurePreviewRows(
       });
     case "terminal":
       return (featureGraph(feature)?.branches ?? [])
-        .flatMap((branch, i) => branch.nodes.map((node) => graphRow(node, i === 0 ? "Local shell" : undefined)));
+        .flatMap((branch) => branch.nodes.map((node) => graphRow(node, branch.id === "local" ? "Local shell" : undefined)));
     case "sharing":
       return app.sharePartners.flatMap(({ person, sharedWithYou, sharedByYou }): PreviewRow[] => {
         const counts = [

@@ -124,6 +124,38 @@ pub fn list() -> io::Result<Vec<SystemMappedDrive>> {
 }
 
 #[cfg(windows)]
+pub fn announce_mounted_drive(mount: &str) {
+    use windows_sys::Win32::UI::Shell::{
+        SHChangeNotify, SHCNE_DRIVEADD, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_PATHW,
+    };
+
+    let [letter, b':'] = mount.as_bytes() else {
+        return;
+    };
+    if !letter.is_ascii_alphabetic() {
+        return;
+    }
+    let root = [
+        u16::from(letter.to_ascii_uppercase()),
+        b':' as u16,
+        b'\\' as u16,
+        0,
+    ];
+    // Deliver this from the desktop process, in Explorer's session. A service
+    // thread can adopt the user's token and still be isolated in session 0.
+    for event in [SHCNE_DRIVEADD, SHCNE_UPDATEITEM] {
+        unsafe {
+            SHChangeNotify(
+                event as i32,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                root.as_ptr().cast(),
+                std::ptr::null(),
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
 pub fn list() -> io::Result<Vec<SystemMappedDrive>> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, QueryDosDeviceW};
     use windows_sys::Win32::System::WindowsProgramming::{

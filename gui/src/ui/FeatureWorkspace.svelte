@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { app } from "../store.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
+  import { fleetGroupForDevice, groupFleetRows } from "../fleet-groups";
   import { featureGraph } from "../workspace-feature-graph";
   import type { FeaturePreviewData } from "../workspace-feature-previews";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
@@ -17,6 +18,7 @@
   import KvmWorkspace from "./KvmWorkspace.svelte";
   import MappedDrivesWorkspace from "./MappedDrivesWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
+  import FleetRows from "./FleetRows.svelte";
 
   let { onSelect, previewData }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
@@ -133,24 +135,23 @@
         {:else if selected.id === "mapped-drives"}
           <MappedDrivesWorkspace onShare={showShare} />
         {:else if graph}
-        <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
-          <svg class="feature-wires" aria-hidden="true">
-            {#each wires as wire}<path d={wire} fill="none" />{/each}
-          </svg>
-          <div class="hub">
-            <span class="hub-icon" aria-hidden="true">{selected.icon}</span>
-            <div><small>{selected.title}</small><strong>{graph.hub}</strong></div>
-          </div>
+          <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
+            <svg class="feature-wires" aria-hidden="true">
+              {#each wires as wire}<path d={wire} fill="none" />{/each}
+            </svg>
+            <div class="hub">
+              <span class="hub-icon" aria-hidden="true">{selected.icon}</span>
+              <div><small>{selected.title}</small><strong>{graph.hub}</strong></div>
+            </div>
 
-          {#if graph.branches.length}
-            <div class="branches">
-              {#each graph.branches as branch}
-                <section class="branch">
-                  <h2>{branch.name}</h2>
-                  {#if branch.nodes.length}
-                    <ul>
-                      {#each branch.nodes as node (node.id)}
-                        <li>
+            {#if graph.branches.length}
+              <div class="branches">
+                {#each graph.branches as branch (branch.id)}
+                  <section class="branch">
+                    <h2>{branch.name}</h2>
+                    {#if branch.nodes.length}
+                      <FleetRows groups={groupFleetRows(branch.nodes, (row) => fleetGroupForDevice(row.device))}>
+                        {#snippet children(node)}
                           {#snippet nodeContent()}
                             <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
                             {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
@@ -163,17 +164,16 @@
                           {:else}
                             <div class="feature-node">{@render nodeContent()}</div>
                           {/if}
-                        </li>
-                      {/each}
-                    </ul>
-                  {:else}
-                    <p class="empty">{branch.empty || "Nothing to show here yet."}</p>
-                  {/if}
-                </section>
-              {/each}
-            </div>
-          {/if}
-        </div>
+                        {/snippet}
+                      </FleetRows>
+                    {:else}
+                      <p class="empty">{branch.empty || "Nothing to show here yet."}</p>
+                    {/if}
+                  </section>
+                {/each}
+              </div>
+            {/if}
+          </div>
         {/if}
       {:else}
         <FeatureGrid {onSelect} {previewData} />
@@ -230,11 +230,6 @@
     border-radius: var(--r-md); background: var(--surface); padding: 0.8rem;
   }
   .branch h2 { margin: 0 0 0.65rem; color: var(--ink-soft); font-size: 0.8rem; }
-  .branch ul { display: grid; gap: 0.45rem; margin: 0; padding: 0 0 0 0.55rem; border-left: 1px solid var(--line); list-style: none; }
-  .branch li { position: relative; min-width: 0; }
-  .branch li::before {
-    content: ""; position: absolute; width: 0.55rem; height: 1px; right: 100%; top: 50%; background: var(--line);
-  }
   .feature-node {
     display: flex; align-items: center; gap: 0.35rem; width: 100%; padding: 0.5rem 0.6rem;
     background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm);

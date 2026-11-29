@@ -644,6 +644,12 @@ export function fleetfilesLogicalSearch(
   return requiredInvoke("fleetfiles_logical_search", { query, cursor, limit });
 }
 
+export async function onFleetfilesChanged(cb: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen("allmystuff://fleetfiles-changed", cb));
+}
+
 export function fleetfilesVersionHistory(
   path: string,
   cursor?: string,
@@ -1796,6 +1802,10 @@ export function filesWorkspaceWindowTarget(): string | null {
   } catch {
     return null;
   }
+}
+
+export function connectFilesRoute(from: string, to: string): Promise<string> {
+  return requiredInvoke<string>("connect_route", { from, to, media: "generic" });
 }
 
 /** Send one file request down an active files route (this window is the

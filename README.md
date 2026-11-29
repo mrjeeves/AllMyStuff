@@ -142,6 +142,14 @@ On Windows, the installer also adds an AMSTerm launcher, shortcuts, and an
 **AMSTerm here** folder menu. If this machine's node is not running, `amst`
 starts the desktop app or the installed headless node as appropriate.
 
+### Use AllMyStuff from Codex
+
+Ask Codex to use `$skill-installer` with the [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
+You can install the skill first and ask `Use $allmystuff to set up this computer
+so I can access files on my studio PC`. The agent can install AllMyStuff, help
+connect the devices, and verify access. The skill also covers remote control,
+terminals, drive mapping, Sites, and Rooms.
+
 ## Headless machines
 
 Run a server, build machine, or other computer without the desktop interface:

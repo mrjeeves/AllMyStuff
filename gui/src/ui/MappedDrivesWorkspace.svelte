@@ -30,7 +30,7 @@
       {@const key = "incoming:" + drive.id}
       <div class="entry">
         {#if mount}
-          <button class="drive-row" onclick={() => app.openFilesWorkspace(true, mount)}>
+          <button class="drive-row" onclick={() => app.openFilesWorkspace(mount)}>
             {@render row(drive.drive, detail, "Open files", statuses[drive.status], true)}
           </button>
         {:else}

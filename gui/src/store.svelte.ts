@@ -2833,22 +2833,22 @@ class AppStore {
     }
   }
 
-  openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
-    if (feature === "files" && this.filesWorkspaceOpen) return;
-    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
+  openFeature(feature: WorkspaceFeatureId | null) {
     if (feature === "files") {
+      if (!this.filesWorkspaceOpen && this.uiMode !== "features") this.setUiMode("features");
       this.workspaceFeature = null;
-      this.openFilesWorkspace(openSidebar);
+      this.openFilesWorkspace();
       return;
     }
+    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     this.workspaceFeature = feature;
-    this.sidebarOpen = feature === "sites" || (openSidebar && feature === "support");
+    this.sidebarOpen = feature === "sites" || feature === "support";
   }
 
-  openFilesWorkspace(openSidebar = true, directory?: string) {
+  openFilesWorkspace(directory?: string) {
     if (!this.filesWorkspaceOpen) this.filesWorkspaceDirectory = directory ?? null;
     this.filesWorkspaceOpen = true;
-    this.sidebarOpen = openSidebar;
+    this.sidebarOpen = true;
   }
 
   openDevices() {

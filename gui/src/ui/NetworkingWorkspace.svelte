@@ -2,21 +2,27 @@
   import { app } from "../store.svelte";
   import { displayName, networkDisplayName } from "../types";
 
-  const meshes = $derived([
-    ...app.normalNetworks.filter((network) => !app.isFleetMesh(network)).map((mesh) => ({
-      id: mesh.config_id,
-      label: app.meshLabel(mesh),
-      detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming"
-        : app.venuesForNetwork(mesh.network_id).map((venue) => venue.label).join(", ") || "No venue assigned",
-      enabled: true,
-    })),
-    ...app.normalDisabledNets.filter((network) => !app.isFleetMesh(network)).map((mesh) => ({
-      id: mesh.id,
-      label: app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh),
-      detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming" : "Saved on this device",
-      enabled: false,
-    })),
-  ]);
+  const meshes = $derived.by(() => {
+    const joined = app.normalNetworks.filter((network) => !app.isFleetMesh(network));
+    const joinedIds = new Set(joined.map((network) => network.config_id));
+    // The node parks a mesh before leaving it, so a refresh can briefly see both.
+    const parked = app.normalDisabledNets.filter((network) => !joinedIds.has(network.id) && !app.isFleetMesh(network));
+    return [
+      ...joined.map((mesh) => ({
+        id: mesh.config_id,
+        label: app.meshLabel(mesh),
+        detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming"
+          : app.venuesForNetwork(mesh.network_id).map((venue) => venue.label).join(", ") || "No venue assigned",
+        enabled: true,
+      })),
+      ...parked.map((mesh) => ({
+        id: mesh.id,
+        label: app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh),
+        detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming" : "Saved on this device",
+        enabled: false,
+      })),
+    ];
+  });
   const fleet = $derived(app.ownedFleet);
   const fleetDevices = $derived.by(() => {
     const members = fleet?.members ?? [];

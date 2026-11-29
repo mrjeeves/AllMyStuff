@@ -694,6 +694,18 @@ pub async fn fleet_kick(
 }
 
 #[tauri::command]
+pub async fn fleet_start(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    name: String,
+) -> Result<(), String> {
+    state
+        .engine()?
+        .request("fleet_start", json!({ "name": name }))
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn fleet_set_name(
     state: tauri::State<'_, crate::engine::EngineState>,
     name: String,

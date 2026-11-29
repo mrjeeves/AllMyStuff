@@ -3298,6 +3298,16 @@ async fn fleet_kick(
     Ok(())
 }
 
+#[tauri::command]
+async fn fleet_start(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    state
+        .node
+        .request("fleet_start", json!({ "name": name }))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Name (or rename) the fleet this device belongs to. Members only; the
 /// renamed roster gossips out and converges like any membership change.
 #[tauri::command]
@@ -5370,6 +5380,7 @@ fn main() {
             factory_reset,
             fleet_kick,
             fleet_set_name,
+            fleet_start,
             fleet_grant_role,
             fleet_revoke_role,
             fleet_set_hubs,

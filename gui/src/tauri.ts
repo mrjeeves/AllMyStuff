@@ -2232,6 +2232,10 @@ export async function fleetKick(device: string, code?: string): Promise<void> {
   await invoke("fleet_kick", { device, code: code ?? null });
 }
 
+export function fleetStart(name: string): Promise<void> {
+  return requiredInvoke("fleet_start", { name });
+}
+
 /** Name (or rename) the fleet (members only). Throws with the reason when
  *  refused; the renamed roster arrives back via `allmystuff://owned`. */
 export async function fleetSetName(name: string): Promise<void> {

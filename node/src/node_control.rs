@@ -1611,6 +1611,10 @@ pub async fn dispatch(
             let code: Option<String> = try_arg!(opt(a, "code"));
             json_result(mesh.fleet_kick(device, code).await)
         }
+        "fleet_start" => {
+            let name: String = try_arg!(arg(a, "name"));
+            json_result(mesh.fleet_start(name).await)
+        }
         "fleet_set_name" => {
             let name: String = try_arg!(arg(a, "name"));
             json_result(mesh.fleet_set_name(name).await)

@@ -23,8 +23,22 @@ on each device.
 routing, and graph controls. Use it when you need to inspect hardware, active
 connections, shares, or less common device actions.
 
-The left sidebar is available in either mode for sites, rooms, and help. The
-detail sidebar belongs to Advanced mode.
+**Features** shows the same feature grid as the website. Open a tile to see
+the devices, connections, and permissions relevant to it. **Files** lives
+on the left beside **Sites** and opens the Fleetfiles desktop over the
+graph. The device-detail sidebar belongs to Advanced mode.
+
+## First time setup
+
+The app walks you through naming this device and starting or joining a
+fleet. If you start one, your name is the owner name shown for that fleet.
+The practice claim teaches both steps using a demo device.
+
+Choose **Make claimable** on the device being added. On the owning computer,
+look for the claim badge in the top bar, a device card marked **claim**, or
+**Ready to claim** in List view. Choose **Claim this device**. You can use
+**Skip tour** at any step or interact with another part of the app to leave
+the tour.
 
 ## Add a computer to your fleet
 
@@ -103,7 +117,7 @@ power menu, and install-media controls when your relationship permits them.
 
 ## Files and drives
 
-**Files** is the middle app mode and the normal home of **Fleetfiles**, your
+**Files** in the left sidebar opens **Fleetfiles**, your
 fleet-wide logical filesystem. Fleetfiles paths do not name a computer. The app
 keeps namespace and version knowledge on the fleet, places verified file bodies
 on allocated storage, and retrieves only the bodies you open when they are not
@@ -126,7 +140,7 @@ versions. **Restore as current** fetches the exact verified body from an online
 fleet member when necessary, then creates a new current version rather than
 destroying later history. History defaults to 30 days, keeps current files
 first, and uses available allocated space beyond the retention target when it
-can. A dot on the Files mode button warns when the fleet is low on protected
+can. A dot on the Files button warns when the fleet is low on protected
 usable Files space. Open **Files** to read the matching notice below its toolbar.
 Choose **Manage storage** to review contributions and copy settings, or
 **Dismiss** to hide both the notice and the navigation dot for that issue.
@@ -256,6 +270,10 @@ The join form is always available. A disabled mesh can still be left.
 ## Rooms
 
 Rooms are for collaboration, not permanent ownership.
+
+Rooms appear above the devices on the graph. Each room shows whether you're
+in it and connects to the devices currently present. Select a room to join
+or reopen it. Use **Manage rooms** to create a room or handle invitations.
 
 Create or join a room, then explicitly offer the screens, control, cameras,
 microphones, chat, or files needed for that session. Room access stays scoped

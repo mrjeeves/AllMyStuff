@@ -1,21 +1,15 @@
 <script lang="ts">
-  // The left-docked sidebar — one panel over the two planes that share this
-  // side: **Rooms** (zoom-like calls between machines) and **Sites** (the
-  // reverse-proxied services your fleet exposes). Like the device-details
-  // drawer it's a real docked panel, not a floating popup: resizeable from
-  // its right edge and collapsible to a thin rail, so it never blocks the
-  // graph. The tab strip carries live badges (room knocks, reachable sites).
+  // Files uses its own Navigator. Sites and Support use the resizable dock.
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
   import { swipeToClose } from "../swipe";
-  import RoomsTab from "./RoomsTab.svelte";
   import SitesTab from "./SitesTab.svelte";
   import HelpTab from "./HelpTab.svelte";
 
+  let { storageNotice = null }: { storageNotice?: string | null } = $props();
+
   const WIDTH_KEY = "allmystuff.sidebar.width.v1";
-  // v2 adopts the corrected product default once for existing installs: the
-  // left Rooms/Sites sidebar starts closed. After that first launch the user's
-  // own expand/collapse choice is persisted normally under this key.
+  // Start as a rail until the user chooses to expand the Sites panel.
   const COLLAPSED_KEY = "allmystuff.sidebar.collapsed.v2";
   const MIN_W = 232;
   const MAX_W = 520;
@@ -47,11 +41,7 @@
   let collapsed = $state(loadCollapsed());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const normalMode = $derived(app.uiMode === "normal");
-
-  const roomAttention = $derived(
-    Object.values(app.roomKnocks).reduce((n, ks) => n + ks.length, 0),
-  );
+  const rail = $derived(collapsed || app.filesWorkspaceOpen);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
   // If the CEC area is re-locked while the Help tab is showing, fall back to
   // Sites so the panel never renders a tab that no longer exists.
@@ -68,12 +58,10 @@
     }
   }
 
-  function select(tab: "rooms" | "sites" | "help") {
-    // Sites, Rooms, and Help are useful without the device-detail tooling.
-    // Opening this panel therefore never changes the workspace mode.
+  function select(tab: "sites" | "help") {
+    app.filesWorkspaceOpen = false;
     app.sidebarTab = tab;
     if (collapsed) setCollapsed(false);
-    if (tab !== "rooms") app.roomDraftOpen = false;
   }
 
   // The grab handle does double duty: drag to resize, click (no drag) to
@@ -118,35 +106,33 @@
 
 <aside
   class="sidebar"
-  class:collapsed
-  class:normal={normalMode}
+  class:collapsed={rail}
   class:resizing
   bind:this={el}
-  style={collapsed ? "" : `width: ${width}px`}
+  style={rail ? "" : `width: ${width}px`}
   use:swipeToClose={{
     toward: "left",
     onClose: () => setCollapsed(true),
-    enabled: () => isMobile() && !collapsed,
+    enabled: () => isMobile() && !rail,
   }}
 >
-  {#if collapsed}
-    <!-- The thin rail: tapping anywhere expands it (into the last-open tab);
-         the two icons expand straight into their own tab. -->
+  {#if rail}
+    <!-- The rail can expand the last-open sidebar panel or open Fleetfiles. -->
     <div class="rail">
       <button
         class="rail-open"
-        title="Open sites & rooms"
-        aria-label="Open sites and rooms"
-        onclick={() => setCollapsed(false)}
+        title="Expand workspace sidebar"
+        aria-label="Expand workspace sidebar"
+        onclick={() => select(app.sidebarTab)}
       ></button>
       <button class="rail-btn" title="Sites" aria-label="Sites" onclick={() => select("sites")}>
         🌐
         {#if siteCount > 0}<span class="rail-count">{siteCount}</span>{/if}
       </button>
-      <button class="rail-btn" title="Rooms" aria-label="Rooms" onclick={() => select("rooms")}>
-        🪩
-        {#if app.rooms.length > 0}<span class="rail-count">{app.rooms.length}</span>{/if}
-        {#if roomAttention > 0}<span class="rail-attn" aria-label="{roomAttention} asking to join"></span>{/if}
+      <button class="rail-btn files" class:active={app.filesWorkspaceOpen} title={storageNotice || "Fleetfiles"}
+        aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => (app.filesWorkspaceOpen = !app.filesWorkspaceOpen)}>
+        <span aria-hidden="true">📁</span>
+        {#if storageNotice}<span class="rail-attn" aria-label={storageNotice}></span>{/if}
       </button>
       {#if app.cecEnabled}
         <button class="rail-btn" title="Support numbers" aria-label="Support numbers" onclick={() => select("help")}>
@@ -156,7 +142,7 @@
     </div>
   {:else}
     <div class="head">
-      <div class="tabs" role="tablist" aria-label="Sites and Rooms">
+      <div class="tabs" role="tablist" aria-label="Workspace tools">
         <button
           class="tab"
           class:active={app.sidebarTab === "sites"}
@@ -167,16 +153,10 @@
           🌐 Sites
           {#if siteCount > 0}<span class="count">{siteCount}</span>{/if}
         </button>
-        <button
-          class="tab"
-          class:active={app.sidebarTab === "rooms"}
-          role="tab"
-          aria-selected={app.sidebarTab === "rooms"}
-          onclick={() => select("rooms")}
-        >
-          🪩 Rooms
-          {#if app.rooms.length > 0}<span class="count">{app.rooms.length}</span>{/if}
-          {#if roomAttention > 0 && app.sidebarTab !== "rooms"}<span class="attn" title="{roomAttention} asking to join"></span>{/if}
+        <button class="tab" role="tab" aria-selected="false" title={storageNotice || "Fleetfiles"}
+          onclick={() => (app.filesWorkspaceOpen = true)}>
+          📁 Files
+          {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
         </button>
         {#if app.cecEnabled}
           <button
@@ -194,9 +174,7 @@
     </div>
 
     <div class="body" role="tabpanel">
-      {#if app.sidebarTab === "rooms"}
-        <RoomsTab />
-      {:else if app.sidebarTab === "help" && app.cecEnabled}
+      {#if app.sidebarTab === "help" && app.cecEnabled}
         <HelpTab />
       {:else}
         <SitesTab />
@@ -238,38 +216,7 @@
   .sidebar.collapsed {
     width: 2.75rem;
   }
-  /* Normal mode gives the closed graph the entire stage. Its rail lives just
-     outside the viewport; opening it restores the regular docked panel without
-     enabling Advanced's device-detail tooling. */
-  .sidebar.normal.collapsed {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 0;
-    border: 0;
-    background: transparent;
-    overflow: visible;
-  }
-  .sidebar.normal.collapsed .rail {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 2.75rem;
-    background: var(--surface);
-    border-right: 1px solid var(--line);
-    opacity: 0.16;
-    transform: translateX(-2.3rem);
-    transition: transform 0.22s ease, opacity 0.22s ease, box-shadow 0.22s ease;
-  }
-  .sidebar.normal.collapsed .rail:has(.rail-count, .rail-attn) {
-    opacity: 0.7;
-    transform: translateX(-1.75rem);
-  }
-  .sidebar.normal.collapsed .rail:hover,
-  .sidebar.normal.collapsed .rail:focus-within {
-    opacity: 1;
-    transform: translateX(0);
-    box-shadow: var(--shadow-md);
-  }
+  .rail-btn.active { color: var(--accent); background: var(--accent-soft); }
   /* Phone-width stages: the open panel floats over the graph (see the
      device drawer's twin rule). */
   @media (max-width: 700px) {

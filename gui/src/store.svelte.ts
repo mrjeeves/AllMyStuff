@@ -76,6 +76,7 @@ import {
   resetNetworking,
   factoryReset,
   fleetSetName,
+  fleetStart,
   fleetGrantRole,
   fleetRevokeRole,
   fleetSetHubs,
@@ -656,7 +657,7 @@ function loadRememberedDevices(): string[] {
   }
 }
 
-type UiMode = "normal" | "files" | "advanced";
+type UiMode = "normal" | "features" | "advanced";
 const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
@@ -696,7 +697,7 @@ function loadFilesSettings(): FilesSettings {
 function loadUiMode(): UiMode {
   try {
     const mode = localStorage.getItem(UI_MODE_STORE_KEY);
-    return mode === "advanced" || mode === "files" ? mode : "normal";
+    return mode === "advanced" || mode === "features" ? mode : "normal";
   } catch {
     return "normal";
   }
@@ -714,6 +715,8 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   uiMode = $state<UiMode>(loadUiMode());
+  filesWorkspaceOpen = $state(false);
+  roomsManagerOpen = $state(false);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -1092,7 +1095,7 @@ class AppStore {
   // ---- sites (the reverse-proxy plane) ------------------------------
   /** Which sidebar tab is showing — the rooms/sites bar is one tabbed
    *  panel now. */
-  sidebarTab = $state<"rooms" | "sites" | "help">("sites");
+  sidebarTab = $state<"sites" | "help">("sites");
   /** This machine's discovered listening TCP services (the full set), so
    *  the Sites tab can list them under "this machine" with expose toggles.
    *  Seeded with demo data in web mode, replaced by a real scan under the
@@ -1487,6 +1490,15 @@ class AppStore {
       };
     }
     // No toast — the fleet name shows its new value in the pane immediately.
+  }
+
+  async startFleet(name: string): Promise<void> {
+    if (!isTauri()) {
+      if (this.ownedFleet) this.ownedFleet = { ...this.ownedFleet, name: name.trim() };
+      return;
+    }
+    await fleetStart(name.trim());
+    await this.loadOwnedFleet();
   }
 
   // ---- self-update -------------------------------------------------
@@ -2816,8 +2828,9 @@ class AppStore {
   // ---- selection ---------------------------------------------------
   setUiMode(mode: UiMode) {
     this.uiMode = mode;
+    this.filesWorkspaceOpen = false;
     if (mode !== "advanced") {
-      // Normal and Files have no device drawer or card drop-outs. Clear their
+      // Normal and Features have no device drawer or card drop-outs. Clear their
       // latent state so switching back never acts on a stale selection.
       this.selectedNodeId = null;
       this.kvmRevealed = null;
@@ -6779,6 +6792,7 @@ class AppStore {
       members: ["this", "desk", "tv"],
       owner: "this",
     });
+    this.roomPresence = { ...this.roomPresence, "room:this:demo": ["desk", "tv"] };
   }
 
   /** Demo/web only: stand in two networks with their server configs and spread
@@ -7396,6 +7410,21 @@ class AppStore {
   /** Whether this device is in `roomId` in *any* of this app's windows. */
   isJoinedAnywhere(roomId: string): boolean {
     return this.isJoined(roomId) || this.roomsJoinedElsewhere.includes(roomId);
+  }
+
+  /** Resolve present, authorized room members to the devices displayed on
+   * the graph. An invite alone never counts as presence. */
+  roomPresentDevices(room: VirtualRoom): MeshNode[] {
+    const present = this.roomPresence[room.id] ?? [];
+    const devices = new Map<string, MeshNode>();
+    for (const id of present) {
+      if (this.isMe(id) || !room.members.some((member) => sameMachine(member, id))) continue;
+      const device = this.machineByAnyId(id);
+      if (device?.online && !this.isCecOnlyNode(device)) devices.set(device.id, device);
+    }
+    const local = this.localNode;
+    if (local && this.isJoinedAnywhere(room.id)) devices.set(local.id, local);
+    return [...devices.values()];
   }
 
   /** Hang up no matter which window holds the call: this window leaves
@@ -8593,7 +8622,7 @@ class AppStore {
    *  button; only a failure toasts. */
   async setIdentityLabel(label: string): Promise<boolean> {
     try {
-      await meshIdentitySetLabel(label);
+      if (isTauri()) await meshIdentitySetLabel(label);
       this.identity = { device_id: this.identity?.device_id ?? "", label };
       this.applyLocalLabel();
       return true;

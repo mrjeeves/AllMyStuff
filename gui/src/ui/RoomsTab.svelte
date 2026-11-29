@@ -1,14 +1,15 @@
 <script lang="ts">
-  // The Rooms tab of the bottom-left sidebar — the zoom-like calls between
+  // The room manager opened from the graph — the calls between
   // your machines (and the people you share with). Lists every room this
   // device is entitled to (made here, or invited into — past invites stay
   // listed like roster slots until the host removes this device or closes
   // the room), makes new ones (open or invite-only), and pastes an id to
   // ask in. Joining opens the call: its own OS window on the desktop, the
-  // in-page panel (RoomPanel) in the web preview. (The outer panel shell +
-  // tab strip live in Sidebar.svelte.)
+  // in-page panel (RoomPanel) in the web preview.
   import { app } from "../store.svelte";
   import type { RoomAccess } from "../types";
+
+  let { onRoomOpen }: { onRoomOpen: () => void } = $props();
 
   let draftName = $state("");
   let draftMembers = $state<string[]>([]);
@@ -46,6 +47,11 @@
       joinCode = "";
       joinOpen = false;
     }
+  }
+
+  function openRoom(id: string) {
+    onRoomOpen();
+    app.joinRoom(id);
   }
 
   function memberSummary(ids: string[]): string {
@@ -228,9 +234,9 @@
           </div>
         </div>
         {#if joined && app.roomOpenId !== r.id}
-          <button class="btn small primary" onclick={() => app.joinRoom(r.id)}>Open</button>
+          <button class="btn small primary" onclick={() => openRoom(r.id)}>Open</button>
         {:else if !joined}
-          <button class="btn small primary" onclick={() => app.joinRoom(r.id)}>Join</button>
+          <button class="btn small primary" onclick={() => openRoom(r.id)}>Join</button>
         {/if}
         <button
           class="btn small ghost r-gear"

@@ -13261,12 +13261,21 @@ impl Mesh {
         self.emit_owned().await;
     }
 
-    /// Front-end command: name (or rename) the fleet. Owner-authoritative:
-    /// the name is set locally, pushed onto the closed network's label, and —
-    /// since the owner is the source of truth for the fleet name — re-handed
-    /// to every member so it propagates instead of having to be set on each
-    /// device. (Members got the name with their fleet key at claim time; a
-    /// rename re-sends it.) The UI refreshes from `allmystuff://owned`.
+    /// Found a fleet with this device as its first member.
+    pub async fn fleet_start(self: &Arc<Self>, name: String) -> Result<(), String> {
+        let me = self
+            .local_node_id()
+            .ok_or_else(|| "This device is still connecting".to_owned())?;
+        let label = self.profile_label().unwrap_or_else(|| me.clone());
+        self.ownership.start_fleet(&me, &label, &name)?;
+        self.ensure_fleet_network().await;
+        self.refresh_fleet_authorization().await;
+        self.emit_owned().await;
+        Ok(())
+    }
+
+    /// Name the fleet locally, update the closed network label, and publish
+    /// the owner's name to the other members.
     pub async fn fleet_set_name(self: &Arc<Self>, name: String) -> Result<(), String> {
         self.ownership.set_fleet_name(&name)?;
         tracing::info!("fleet named {:?}", self.ownership.fleet_name());

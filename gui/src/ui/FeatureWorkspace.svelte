@@ -1,0 +1,199 @@
+<script lang="ts">
+  import { app } from "../store.svelte";
+  import { featureGraph } from "../workspace-feature-graph";
+  import { featurePreview, workspaceFeatures, type WorkspaceFeature } from "../workspace-features";
+
+  let selected = $state<WorkspaceFeature | null>(null);
+  const graph = $derived(selected ? featureGraph(selected.id) : null);
+  let viewport: HTMLElement;
+  let network = $state<HTMLElement>();
+  let wires = $state<string[]>([]);
+
+  $effect(() => {
+    const stage = network;
+    const count = graph?.branches.length ?? 0;
+    if (!stage || !count) {
+      wires = [];
+      return;
+    }
+    function measure() {
+      const hub = stage!.querySelector(".hub")?.getBoundingClientRect();
+      if (!hub) return;
+      const box = stage!.getBoundingClientRect();
+      const x = hub.left + hub.width / 2 - box.left;
+      const y = hub.bottom - box.top;
+      wires = Array.from(stage!.querySelectorAll(".branch"), (branch) => {
+        const rect = branch.getBoundingClientRect();
+        const targetX = rect.left + rect.width / 2 - box.left;
+        const targetY = rect.top - box.top;
+        return `M ${x} ${y} V ${y + 10} H ${targetX} V ${targetY}`;
+      });
+    }
+    const resize = new ResizeObserver(measure);
+    resize.observe(stage);
+    measure();
+    return () => resize.disconnect();
+  });
+
+  function choose(feature: WorkspaceFeature | null) {
+    selected = feature;
+    viewport.scrollTop = 0;
+    if (feature?.id === "always-on") void app.loadServiceStatus();
+  }
+</script>
+
+<section class="features" aria-label="Features" bind:this={viewport}>
+  <div class="content">
+    {#if selected && graph}
+      <header class="view-head">
+        <div>
+          <button class="back" onclick={() => choose(null)}>← All features</button>
+          <h1>{selected.title}</h1>
+          <p>{selected.description}</p>
+        </div>
+        {#if graph.action}<button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>{/if}
+      </header>
+
+      <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
+        <svg class="feature-wires" aria-hidden="true">
+          {#each wires as wire}<path d={wire} fill="none" />{/each}
+        </svg>
+        <div class="hub">
+          <span class="hub-icon" aria-hidden="true">{selected.icon}</span>
+          <div><small>{selected.title}</small><strong>{graph.hub}</strong></div>
+        </div>
+
+        {#if graph.branches.length}
+          <div class="branches">
+            {#each graph.branches as branch}
+              <section class="branch">
+                <h2>{branch.name}</h2>
+                {#if branch.nodes.length}
+                  <ul>
+                    {#each branch.nodes as node (node.id)}
+                      <li>
+                        {#snippet nodeContent()}
+                          <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
+                          {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
+                        {/snippet}
+                        {#if node.open}
+                          <button class="feature-node" onclick={node.open}>
+                            {@render nodeContent()}
+                            <span class="node-arrow" aria-hidden="true">→</span>
+                          </button>
+                        {:else}
+                          <div class="feature-node">{@render nodeContent()}</div>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {:else}
+                  <p class="empty">{branch.empty || "Nothing to show here yet."}</p>
+                {/if}
+              </section>
+            {/each}
+          </div>
+        {:else}
+          <p class="no-branches">Create a room or join one to see it here.</p>
+        {/if}
+      </div>
+    {:else}
+      <header class="view-head">
+        <div>
+          <h1>Features</h1>
+          <p>Open a feature to see the devices, connections, and access you have.</p>
+        </div>
+      </header>
+      <div class="feature-grid">
+        {#each workspaceFeatures as feature (feature.id)}
+          <button class="tile" onclick={() => choose(feature)}>
+            <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
+              class:photo={feature.id === "hardware-kvm"}
+              class:closeup={["sites", "mapped-drives", "linux"].includes(feature.id)} />
+            <span class="tile-body">
+              <span class="tile-title">{feature.title}<span aria-hidden="true">→</span></span>
+              <span class="tile-description">{feature.description}</span>
+            </span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .features {
+    position: absolute; inset: 0; overflow: auto; background-color: var(--bg);
+    background-image: radial-gradient(oklch(0.64 0.16 292 / 0.18) 1px, transparent 1px);
+    background-size: 24px 24px; scrollbar-gutter: stable;
+  }
+  .content { max-width: 1220px; margin: auto; padding: clamp(1rem, 3vw, 2.55rem); }
+  .view-head {
+    display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap;
+    gap: 0.75rem; padding: 0 0 1rem;
+  }
+  h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2.35rem); letter-spacing: -0.03em; }
+  p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
+  .back { border: 0; padding: 0 0 0.45rem; color: var(--accent); background: none; font-size: 0.8rem; }
+  .feature-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem;
+  }
+  .tile {
+    display: flex; flex-direction: column; text-align: left; min-width: 0; color: var(--ink);
+    overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md);
+    background: var(--surface); transition: border-color 120ms ease, background 120ms ease;
+  }
+  .tile:hover, .tile:focus-visible { border-color: var(--accent); background: var(--surface-2); }
+  .tile img {
+    width: 100%; height: clamp(65px, 8.2vw, 116px); object-fit: cover; object-position: center 18%;
+    display: block; background: var(--bg); border-bottom: 1px solid var(--line);
+  }
+  .tile img.closeup { object-position: top center; }
+  .tile img.photo { object-fit: contain; padding: 0.4rem; }
+  .tile-body { display: grid; gap: 0.27rem; width: 100%; padding: 0.62rem 0.75rem 0.72rem; }
+  .tile-title { display: flex; justify-content: space-between; gap: 0.25rem; font-weight: 700; font-size: 0.93rem; }
+  .tile-title span, .node-arrow { color: var(--accent); }
+  .tile-description { color: var(--ink-soft); font-size: 0.77rem; line-height: 1.36; }
+
+  .feature-network { display: grid; gap: 1.2rem; padding: 1.1rem 0 0.5rem; position: relative; }
+  .feature-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .feature-wires path { stroke: var(--accent); opacity: 0.65; }
+  .hub {
+    display: flex; align-items: center; justify-self: center; gap: 0.8rem; position: relative;
+    border: 1px solid var(--accent); border-radius: var(--r-lg); background: var(--surface);
+    padding: 0.85rem 1.15rem; min-width: min(236px, 100%);
+    box-shadow: 0 0 25px var(--accent-soft);
+  }
+  .hub-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 6px; background: var(--accent-soft); }
+  .hub small, .hub strong { display: block; }
+  .hub small { color: var(--accent); font-size: 0.7rem; margin-bottom: 0.2rem; }
+  .branches { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(238px, 100%), 1fr)); gap: 0.8rem; }
+  .branch {
+    min-width: 0; border: 1px solid var(--line); border-top-color: var(--accent);
+    border-radius: var(--r-md); background: var(--surface); padding: 0.8rem;
+  }
+  .branch h2 { margin: 0 0 0.65rem; color: var(--ink-soft); font-size: 0.8rem; }
+  .branch ul { display: grid; gap: 0.45rem; margin: 0; padding: 0 0 0 0.55rem; border-left: 1px solid var(--line); list-style: none; }
+  .branch li { position: relative; min-width: 0; }
+  .branch li::before {
+    content: ""; position: absolute; width: 0.55rem; height: 1px; right: 100%; top: 50%; background: var(--line);
+  }
+  .feature-node {
+    display: flex; align-items: center; gap: 0.35rem; width: 100%; padding: 0.5rem 0.6rem;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm);
+    text-align: left;
+  }
+  button.feature-node:hover { border-color: var(--accent); }
+  .node-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .node-copy strong, .node-copy small { display: block; }
+  .node-copy strong { font-size: 0.82rem; }
+  .node-copy small { color: var(--ink-soft); font-size: 0.72rem; margin-top: 0.15rem; }
+  .state { color: var(--ink-soft); font-size: 0.68rem; text-align: right; text-transform: capitalize; }
+  .state.live { color: var(--ok); }
+  .empty { font-size: 0.8rem; padding: 0.1rem 0 0.45rem; }
+  .no-branches { text-align: center; }
+
+  @media (max-width: 950px) { .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
+</style>

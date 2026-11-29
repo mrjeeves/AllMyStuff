@@ -79,8 +79,6 @@
   // preview, where the badge below simply doesn't render.
   let version = $state("");
 
-  // The "how it works" sheet — the museum-story explainer that teaches venue /
-  // mesh / fleet / sharing. Local UI state; opened from the top bar.
   let infoOpen = $state(false);
 
   // The refresh button only spins briefly on click — the real progress lives in
@@ -372,7 +370,10 @@
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <button class="btn help" onclick={() => (infoOpen = true)} title="How it works: the layers of connection" aria-label="How it works">?</button>
+      <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
+        aria-label="How it works" aria-haspopup="dialog">
+        <span aria-hidden="true">?</span><span class="help-label">How it works</span>
+      </button>
       <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
       <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
         ⚙
@@ -433,7 +434,7 @@
     <FleetCodePrompt />
   {/if}
   {#if infoOpen}
-    <LayersSheet onclose={() => (infoOpen = false)} />
+    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => selectFeature("private-networking")} />
   {/if}
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
@@ -700,10 +701,8 @@
       box-shadow: 0 0 0 0 oklch(0.64 0.255 350 / 0);
     }
   }
-  /* Icon-only "how it works" — opens the museum-story explainer. Same tight
-     footprint as refresh/gear, with the glyph as a bold accent so it reads as
-     help, not another setting. */
   .help {
+    gap: 0.4rem;
     font-size: 0.95rem;
     font-weight: 800;
     padding: 0.5rem 0.72rem;
@@ -712,6 +711,13 @@
   .help:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+  .help-label {
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  @media (max-width: 1040px) {
+    .help-label { display: none; }
   }
   /* Icon-only refresh — same tighter footprint as the gear so the two
      trailing controls read as a pair. */

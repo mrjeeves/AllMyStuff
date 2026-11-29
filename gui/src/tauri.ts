@@ -644,6 +644,12 @@ export function fleetfilesLogicalSearch(
   return requiredInvoke("fleetfiles_logical_search", { query, cursor, limit });
 }
 
+export async function onFleetfilesChanged(cb: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen("allmystuff://fleetfiles-changed", cb));
+}
+
 export function fleetfilesVersionHistory(
   path: string,
   cursor?: string,

@@ -3469,6 +3469,18 @@ impl Mesh {
             None
         };
         let native_startup = self.drive_mounts.begin_startup().await;
+        if self.fleetfiles_available {
+            let mut changes = self.fleetfiles.subscribe_logical_changes();
+            let sink = self.sink.clone();
+            crate::spawn(async move {
+                while changes.changed().await.is_ok() {
+                    // A folder move or ledger replay can commit many paths.
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    changes.borrow_and_update();
+                    sink.emit("allmystuff://fleetfiles-changed", json!({}));
+                }
+            });
+        }
         // A detached replica has no folder worth watching.
         let watcher = if self.fleetfiles_available {
             self.fleetfiles.start_watcher()
@@ -3483,12 +3495,16 @@ impl Mesh {
                     .spawn(move || {
                         const SETTLE: Duration = Duration::from_millis(750);
                         const MAX_PENDING: usize = 4096;
-                        let mut pending = HashMap::<PathBuf, Instant>::new();
+                        let mut pending = HashMap::<PathBuf, (Instant, bool)>::new();
                         loop {
                             match changes.recv_timeout(Duration::from_millis(100)) {
                                 Ok(change) => {
                                     if pending.len() < MAX_PENDING || pending.contains_key(&change.path) {
-                                        pending.insert(change.path, Instant::now() + SETTLE);
+                                        let deadline = Instant::now() + SETTLE;
+                                        pending.entry(change.path).and_modify(|pending| {
+                                            pending.0 = deadline;
+                                            pending.1 &= change.reconcile_only;
+                                        }).or_insert((deadline, change.reconcile_only));
                                     } else {
                                         tracing::warn!("Fleetfiles watcher coalescer reached its bounded path limit; reconciliation is required");
                                     }
@@ -3499,14 +3515,14 @@ impl Mesh {
                             let now = Instant::now();
                             let ready = pending
                                 .iter()
-                                .filter(|(_, deadline)| **deadline <= now)
-                                .map(|(path, _)| path.clone())
+                                .filter(|(_, (deadline, _))| *deadline <= now)
+                                .map(|(path, (_, reconcile_only))| (path.clone(), *reconcile_only))
                                 .collect::<Vec<_>>();
-                            for path in ready {
+                            for (path, reconcile_only) in ready {
                                 pending.remove(&path);
                                 let mesh = mesh.clone();
                                 crate::spawn(async move {
-                                    if let Err(error) = mesh.replicate_fleetfiles_change(path).await {
+                                    if let Err(error) = mesh.replicate_fleetfiles_change(path, reconcile_only).await {
                                         tracing::warn!("Fleetfiles change was not replicated: {error}");
                                     }
                                 });
@@ -16625,7 +16641,7 @@ impl Mesh {
         self: &Arc<Self>,
         path: PathBuf,
     ) -> Result<(), String> {
-        self.clone().replicate_fleetfiles_change(path).await
+        self.clone().replicate_fleetfiles_change(path, false).await
     }
 
     #[cfg(windows)]
@@ -20353,7 +20369,11 @@ impl Mesh {
             .await;
     }
 
-    async fn replicate_fleetfiles_change(self: Arc<Self>, path: PathBuf) -> Result<(), String> {
+    async fn replicate_fleetfiles_change(
+        self: Arc<Self>,
+        path: PathBuf,
+        reconcile_only: bool,
+    ) -> Result<(), String> {
         let _permit = self
             .fleetfiles_transfer_gate
             .acquire()
@@ -20366,9 +20386,15 @@ impl Mesh {
             .map(|id| pubkey_part(&id).to_string())
             .ok_or("Fleetfiles identity is not ready")?;
         let replica = self.fleetfiles.clone();
-        let mutation = tokio::task::spawn_blocking(move || replica.capture(&path, &actor))
-            .await
-            .map_err(|error| format!("Fleetfiles capture worker stopped: {error}"))??;
+        let mutation = tokio::task::spawn_blocking(move || {
+            if reconcile_only {
+                replica.reconcile_local_path(&path, &actor)
+            } else {
+                replica.capture(&path, &actor)
+            }
+        })
+        .await
+        .map_err(|error| format!("Fleetfiles capture worker stopped: {error}"))??;
         let Some(mutation) = mutation else {
             return Ok(());
         };

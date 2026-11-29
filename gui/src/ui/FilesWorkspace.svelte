@@ -49,6 +49,7 @@
     onFileSaved,
     onNativeFileDrag,
     onFilesCanvas,
+    onFleetfilesChanged,
     type NativeFileDragEvent,
     type LocalFileEntry,
     type LocalFileLocation,
@@ -143,6 +144,8 @@
   let mappedDrivesReady = $state(false);
   let resolvedDriveRoots = $state<Record<string, string>>({});
   let refreshDriveList = () => {};
+  let refreshLogicalView = () => {};
+  let logicalListingRefresh: Promise<void> | null = null;
   const mappedDrives = $derived(groupFilesMappedDrives(app.driveMappings, mountedAmsDrives, systemMappedDrives));
   $effect(() => {
     // Drive-state notifications also invalidate the local mount snapshot.
@@ -921,6 +924,73 @@
         sensitivity: "base",
       })
     );
+  }
+
+  async function readRefreshedLogicalEntries(
+    read: (cursor?: string) => Promise<{ entries: FleetfilesLogicalEntry[]; nextCursor?: string }>,
+    loaded: number,
+    isCurrent: () => boolean,
+  ) {
+    const fresh: WorkspaceEntry[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await read(cursor);
+      if (!isCurrent()) return null;
+      fresh.push(...page.entries.map(logicalWorkspaceEntry));
+      cursor = page.nextCursor;
+    } while (cursor && fresh.length < loaded);
+    return { fresh, cursor: cursor ?? null };
+  }
+
+  async function refreshLogicalListings(mounted: () => boolean) {
+    const parent = logicalDirectory;
+    const generation = navigationGeneration;
+    const current = () => mounted() && generation === navigationGeneration;
+    if (parent) {
+      const previous = entries;
+      const result = await readRefreshedLogicalEntries(
+        (cursor) => fleetfilesLogicalList(parent, cursor), previous.length, current,
+      );
+      if (!result) return;
+      const { fresh, cursor } = result;
+      const ids = new Set(fresh.map((entry) => entry.id));
+      const removed = new Set(previous.filter((entry) => !ids.has(entry.id)).map((entry) => entry.id));
+      entries = fresh;
+      nextCursor = cursor;
+      complete = !cursor;
+      if (selectedId && removed.has(selectedId)) clearWorkspaceSelection();
+      else if (removed.size) {
+        selectedIds = new Set([...selectedIds].filter((id) => !removed.has(id)));
+        if (selectionAnchorId && removed.has(selectionAnchorId)) selectionAnchorId = selectedId;
+      }
+      if (fleetHome) {
+        navigatorFolders = mergeNavigatorFolders(navigatorFolders.filter((node) => !removed.has(node.id)), fresh);
+        upsertNavigatorRootSource({
+          kind: "logical", deviceId: app.localId, deviceLabel: "Fleetfiles",
+          path: parent, cursor, complete: !cursor,
+        });
+      } else {
+        const node = findNavigatorNode((candidate) => candidate.entry.logicalPath === parent);
+        if (node?.loaded) {
+          node.children = mergeNavigatorFolders(node.children.filter((child) => !removed.has(child.id)), fresh);
+          node.nextCursor = cursor;
+          node.complete = !cursor;
+        }
+      }
+    }
+    if (searchingFleet && current()) {
+      const term = query.trim();
+      const searchGeneration = fleetSearchGeneration;
+      const result = await readRefreshedLogicalEntries(
+        (cursor) => fleetfilesLogicalSearch(term, cursor),
+        fleetSearchEntries.length,
+        () => current() && searchGeneration === fleetSearchGeneration && term === query.trim(),
+      );
+      if (!result) return;
+      fleetSearchEntries = result.fresh;
+      fleetSearchNextCursor = result.cursor;
+      fleetSearchComplete = !result.cursor;
+    }
   }
 
   function flattenNavigatorFolders(
@@ -1814,6 +1884,28 @@
     let stopOperations = () => {};
     let stopSaved = () => {};
     let stopNativeFileDrag = () => {};
+    let stopFleetfiles = () => {};
+    let logicalRefreshTimer: number | null = null;
+    let logicalRefreshPending = false;
+    refreshLogicalView = () => {
+      logicalRefreshPending = true;
+      if (!mounted || logicalRefreshTimer !== null || logicalListingRefresh) return;
+      logicalRefreshTimer = window.setTimeout(() => {
+        logicalRefreshTimer = null;
+        if (!mounted) return;
+        if (loading || loadingPage || fleetSearchLoading) {
+          refreshLogicalView();
+          return;
+        }
+        logicalRefreshPending = false;
+        logicalListingRefresh = refreshLogicalListings(() => mounted).catch((reason) => {
+          if (mounted) console.warn("Could not refresh Fleetfiles:", reason);
+        }).finally(() => {
+          logicalListingRefresh = null;
+          if (logicalRefreshPending) refreshLogicalView();
+        });
+      }, 100);
+    };
     let canvasHydrated = false;
     let backendRefreshPending = false;
     let canvasEventRevision = 0;
@@ -1868,6 +1960,16 @@
       });
     } catch { /* private mode keeps these device-local for this session */ }
     void (async () => {
+      try {
+        const unlisten = await onFleetfilesChanged(refreshLogicalView);
+        if (!mounted) {
+          unlisten();
+          return;
+        }
+        stopFleetfiles = unlisten;
+      } catch (error) {
+        console.warn("Could not watch Fleetfiles listings:", error);
+      }
       // Subscribe before taking the launch snapshot. Otherwise a fleet patch
       // can be persisted after the pull but before the listener exists, leaving
       // this open window stale even though every machine has converged on disk.
@@ -1889,6 +1991,7 @@
         const unlisten = await onBackendReady(() => {
           if (!mounted) return;
           refreshDriveList();
+          refreshLogicalView();
           backendRefreshPending = true;
           if (canvasHydrated) void refreshCanvasAfterBackendReconnect();
         });
@@ -1962,6 +2065,8 @@
       document.removeEventListener("visibilitychange", refreshDriveList);
       window.removeEventListener("focus", refreshDriveList);
       window.clearInterval(driveTimer);
+      if (logicalRefreshTimer !== null) window.clearTimeout(logicalRefreshTimer);
+      stopFleetfiles();
       cancelPendingItemRename();
       pendingRemoteOpens.clear();
       stopSaved();
@@ -2129,9 +2234,10 @@
   }
 
   async function loadMore() {
-    const cursor = nextCursor;
-    if (!cursor || loadingPage) return;
     const generation = navigationGeneration;
+    if (logicalListingRefresh) await logicalListingRefresh;
+    const cursor = nextCursor;
+    if (!cursor || loadingPage || generation !== navigationGeneration) return;
     loadingPage = true;
     try {
       let additions: WorkspaceEntry[] = [];
@@ -2208,15 +2314,16 @@
         app.toast("warn", `Couldn't read the next folder page: ${String(error)}`);
       }
     } finally {
-      if (generation === navigationGeneration) loadingPage = false;
+      loadingPage = false;
     }
   }
 
   async function loadMoreFleetSearch() {
-    const cursor = fleetSearchNextCursor;
-    const term = query.trim();
-    if (!searchingFleet || !cursor || loadingPage) return;
     const generation = fleetSearchGeneration;
+    const term = query.trim();
+    if (logicalListingRefresh) await logicalListingRefresh;
+    const cursor = fleetSearchNextCursor;
+    if (!searchingFleet || !cursor || loadingPage || generation !== fleetSearchGeneration || term !== query.trim()) return;
     loadingPage = true;
     try {
       const listing = await fleetfilesLogicalSearch(term, cursor);
@@ -2234,7 +2341,7 @@
         app.toast("warn", `Couldn't read the next Fleetfiles search page: ${String(error)}`);
       }
     } finally {
-      if (generation === fleetSearchGeneration) loadingPage = false;
+      loadingPage = false;
     }
   }
 
@@ -2463,12 +2570,10 @@
 
   function refreshWorkspace() {
     refreshDriveList();
+    if (logicalDirectory || searchingFleet) refreshLogicalView();
+    if (logicalDirectory) return;
     if (fleetHome) {
       void navigateFleetHome();
-      return;
-    }
-    if (logicalDirectory) {
-      void navigateLogicalDirectory(logicalDirectory, false);
       return;
     }
     if (computerHome && currentComputer) {
@@ -4161,7 +4266,7 @@ function newTransferId(): string {
         entries = entries.filter((entry) => entry.id !== item.id);
       } else {
         await localFileTrash([item.path]);
-        if (fleetHome) await navigateFleetHome(); else await navigate(path);
+        refreshWorkspace();
       }
     } catch (error) {
       app.toast("warn", String(error));

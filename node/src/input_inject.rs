@@ -567,7 +567,7 @@ fn run_wayland_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) 
                     current.remove(route);
                 }
                 current.insert(route.clone(), *generation);
-                match injector.apply(route, peer, action.clone()) {
+                match injector.apply_if_active(route, peer, action.clone(), || lease.is_active()) {
                     Ok(()) => {}
                     Err(error)
                         if crate::wayland_input::is_pending(&error)

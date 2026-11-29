@@ -63,8 +63,8 @@
 </script>
 
 <section class="features" aria-label="Features">
-  <nav class="feature-subnav" class:grid-header={!selected} aria-label="All features">
-    {#if !selected}<h1 class="grid-title">Features</h1>{/if}
+  <nav class="feature-subnav" aria-label="All features">
+    <button class="features-home" aria-current={selected ? undefined : "page"} onclick={() => choose(null)}>Features</button>
     {#each workspaceFeatures as feature (feature.id)}
       <button class="feature-jump" aria-current={feature.id === selected?.id ? "page" : undefined}
         onclick={() => choose(feature)}>
@@ -75,14 +75,11 @@
     {/each}
   </nav>
   <div class="feature-viewport" bind:this={viewport}>
-    <div class="content" class:grid-content={!selected}>
+    <div class="content">
+      <h1 class="page-title">{selected?.title ?? "Features"}</h1>
       {#if selected}
         <header class="view-head">
-          <div>
-            <button class="back" onclick={() => choose(null)}>← All features</button>
-            <h1>{selected.title}</h1>
-            <p>{selected.description}</p>
-          </div>
+          <p>{selected.description}</p>
           {#if selected.id === "support" && isTauri() && !isMobile()}
             <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
           {:else if selected.id === "always-on" && !isMobile()}
@@ -179,14 +176,20 @@
     background-size: 24px 24px;
   }
   .feature-viewport { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
-  .content { max-width: 1220px; margin: auto; padding: clamp(1rem, 3vw, 2.55rem); }
-  .grid-content { padding-block-start: 0.9rem; }
+  .content { max-width: 1220px; margin: auto; padding: 0.9rem clamp(1rem, 3vw, 2.55rem) clamp(1rem, 3vw, 2.55rem); }
+  .page-title {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .feature-subnav {
-    position: relative; z-index: 2; flex: none; display: flex; flex-wrap: wrap; justify-content: center;
+    position: relative; z-index: 2; flex: none; display: flex; flex-wrap: wrap; align-items: center;
     gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);
   }
-  .feature-subnav.grid-header { justify-content: flex-start; align-items: center; }
-  .grid-title { flex: none; margin-inline: 0.4rem 0.65rem; font-size: 1.05rem; }
+  .features-home {
+    flex: none; padding: 0.35rem 0.4rem; margin-inline-end: 0.25rem; border: 0; border-radius: var(--r-sm);
+    background: transparent; color: var(--ink); font: inherit; font-size: 1.05rem; font-weight: 700;
+  }
+  .features-home:hover, .features-home:focus-visible { background: var(--surface-2); }
   .feature-jump {
     position: relative; padding: 0.38rem 0.56rem; white-space: nowrap; color: var(--ink-soft);
     font: inherit; font-size: 0.8rem; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
@@ -205,12 +208,11 @@
     .feature-jump:hover .feature-preview { opacity: 1; visibility: visible; }
   }
   .view-head {
-    display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap;
-    gap: 0.75rem; padding: 0 0 1rem;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 0.5rem 0.75rem; padding-bottom: 0.8rem;
   }
-  h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2.35rem); letter-spacing: -0.03em; }
   p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
-  .back { border: 0; padding: 0 0 0.45rem; color: var(--accent); background: none; font-size: 0.8rem; }
+  .view-head p { margin: 0; }
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
   .update-status { color: var(--ink-soft); font-size: 0.76rem; }
   .update-status.current { color: var(--ok); }
@@ -234,7 +236,7 @@
   .tile-title span, .node-arrow { color: var(--accent); }
   .tile-description { color: var(--ink-soft); font-size: 0.77rem; line-height: 1.36; }
 
-  .feature-network { display: grid; gap: 1.2rem; padding: 1.1rem 0 0.5rem; position: relative; }
+  .feature-network { display: grid; gap: 1.2rem; padding-bottom: 0.5rem; position: relative; }
   .feature-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   .feature-wires path { stroke: var(--accent); opacity: 0.65; }
   .hub {

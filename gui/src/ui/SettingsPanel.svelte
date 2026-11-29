@@ -10,7 +10,6 @@
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
-  import SharingSection from "./settings/SharingSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
@@ -20,7 +19,6 @@
     { id: "this_device", label: "This Device", icon: "💻" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
-    { id: "sharing", label: "Sharing", icon: "🤝" },
     { id: "networks", label: "Meshes", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
     // "Always On" is desktop-only: it manages an OS background service
@@ -79,8 +77,6 @@
         <FleetSection />
       {:else if app.settingsTab === "files" && !isMobile()}
         <FilesSection />
-      {:else if app.settingsTab === "sharing"}
-        <SharingSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}

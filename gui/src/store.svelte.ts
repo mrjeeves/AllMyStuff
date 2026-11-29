@@ -314,7 +314,6 @@ export type SettingsTab =
   | "devices"
   | "fleet"
   | "files"
-  | "sharing"
   | "always_on"
   | "updates"
   | "danger"
@@ -562,7 +561,7 @@ export interface PendingShare {
   requests: GrantRequest[];
 }
 
-/** One person/fleet you're sharing with, gathered for the Sharing settings
+/** One person/fleet you're sharing with, gathered for the Sharing workspace
  *  pane: who they are, which of their nodes you know, and every grant in both
  *  directions (with the node carrying it). */
 export interface SharePartner {

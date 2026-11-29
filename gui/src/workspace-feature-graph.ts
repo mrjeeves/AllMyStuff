@@ -34,11 +34,7 @@ function deviceNode(node: MeshNode, detail: string, open?: () => void): FeatureN
   };
 }
 
-function settings(tab: Parameters<typeof app.openSettings>[0], label: string) {
-  return { label, run: () => app.openSettings(tab) };
-}
-
-export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
+export function featureGraph(feature: WorkspaceFeatureId, openSharePartner?: (personId: string) => void): FeatureGraph | null {
   const devices = app.catalog.nodes.filter((node) => isAppNode(node) && !app.isCecOnlyNode(node));
   const me = app.localNode?.label || "This device";
   switch (feature) {
@@ -111,14 +107,14 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
         })),
       };
     case "sharing":
-      return { hub: me, action: settings("sharing", "Sharing settings"), branches: [
+      return { hub: me, branches: [
         { name: "Shared with you", nodes: app.sharePartners.filter((p) => p.sharedWithYou.length > 0).map((p) => ({
           id: p.person.id, name: p.person.name, detail: p.sharedWithYou.length + " incoming permissions",
-          open: () => app.openSettings("sharing"),
+          open: openSharePartner && (() => openSharePartner(p.person.id)),
         })), empty: "No incoming permissions." },
         { name: "Shared by you", nodes: app.sharePartners.filter((p) => p.sharedByYou.length > 0).map((p) => ({
           id: p.person.id, name: p.person.name, detail: p.sharedByYou.length + " outgoing permissions",
-          open: () => app.openSettings("sharing"),
+          open: openSharePartner && (() => openSharePartner(p.person.id)),
         })), empty: "No outgoing permissions." },
       ] };
     case "hardware-kvm":

@@ -8,11 +8,15 @@
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
+  import SharingConnections from "./SharingConnections.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
 
   let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
+  let sharingConnections = $state.raw<ReturnType<typeof SharingConnections>>();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
-  const graph = $derived(selected ? featureGraph(selected.id) : null);
+  const graph = $derived(selected
+    ? featureGraph(selected.id, (personId) => void sharingConnections?.showPartner(personId))
+    : null);
   const updateLabel = $derived.by(() => {
     const status = app.updateInfo;
     const latest = app.updateOutcome?.latest ?? app.latestRelease;
@@ -75,6 +79,10 @@
               <button class="btn small" onclick={() => (app.roomsDialog = "join")}>Join with an ID</button>
               <button class="btn primary small" onclick={() => (app.roomsDialog = "create")}>Create room</button>
             </div>
+          {:else if selected.id === "sharing"}
+            <button class="btn primary small new-share" onclick={() => app.openShareFlow()}>
+              <span aria-hidden="true">＋</span> New Share
+            </button>
           {:else if graph?.action}
             <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
           {/if}
@@ -134,6 +142,9 @@
           {/if}
         </div>
         {/if}
+        {#if selected.id === "sharing"}
+          <SharingConnections bind:this={sharingConnections} />
+        {/if}
       {:else}
         <FeatureGrid {onSelect} />
       {/if}
@@ -161,6 +172,11 @@
   p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
   .view-head p { margin: 0; }
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .new-share.primary {
+    background: linear-gradient(180deg, var(--c-share-ink), var(--c-share));
+    border-color: var(--c-share);
+    box-shadow: var(--shadow-sm), 0 4px 12px -4px var(--c-share), inset 0 1px 0 oklch(1 0 0 / 0.25);
+  }
   .update-status { color: var(--ink-soft); font-size: 0.76rem; }
   .update-status.current { color: var(--ok); }
 

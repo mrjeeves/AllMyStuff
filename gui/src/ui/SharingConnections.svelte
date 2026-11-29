@@ -4,8 +4,9 @@
   // (grants apply to the *person*, so anything you grant works to any of
   // their devices). Each grant can be taken back one at a time, or the
   // whole connection rescinded.
-  import { app } from "../../store.svelte";
-  import { displayName, mediaColor, MEDIA } from "../../types";
+  import { onDestroy, tick } from "svelte";
+  import { app } from "../store.svelte";
+  import { displayName, mediaColor, MEDIA } from "../types";
 
   const partners = $derived(app.sharePartners);
 
@@ -15,40 +16,39 @@
     open = open.includes(personId) ? open.filter((id) => id !== personId) : [...open, personId];
   }
 
+  function partnerHeadingId(personId: string) {
+    return `sharing-partner-${encodeURIComponent(personId)}`;
+  }
+
+  export async function showPartner(personId: string) {
+    if (!open.includes(personId)) open = [...open, personId];
+    await tick();
+    const heading = document.getElementById(partnerHeadingId(personId));
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+  }
+
   // Two-step confirm for "stop sharing" (the Fleet pattern).
   let armed = $state<string | null>(null);
+  let armTimer: ReturnType<typeof setTimeout>;
+  onDestroy(() => clearTimeout(armTimer));
+
   function stopSharing(personId: string) {
+    clearTimeout(armTimer);
     if (armed === personId) {
       armed = null;
       app.stopSharingWith(personId);
     } else {
       armed = personId;
-      setTimeout(() => {
-        if (armed === personId) armed = null;
-      }, 3500);
+      armTimer = setTimeout(() => (armed = null), 3500);
     }
   }
 </script>
 
-<div class="section">
-  <h3>Sharing</h3>
-  <p class="lead">
-    Review what <b>you share with them</b> and what <b>they share with you</b>.
-  </p>
-
-  <div class="new-share-row">
-    <button class="btn primary new-share" onclick={() => app.openShareFlow()}>
-      <span aria-hidden="true">＋</span> New Share
-    </button>
-  </div>
-
+<section class="connections" aria-labelledby="sharing-connections-title">
+  <h2 id="sharing-connections-title">Sharing connections</h2>
   {#if partners.length === 0}
-    <div class="empty">
-      <div class="glyph">🤝</div>
-      <p>
-        You aren't sharing with anyone yet. Select a device on the graph to start.
-      </p>
-    </div>
+    <p class="empty">No sharing connections yet.</p>
   {:else}
     <ul class="partners">
       {#each partners as p (p.person.id)}
@@ -56,7 +56,7 @@
         {@const sharedByYou = p.sharedByYou}
         {@const sharedWithYou = p.sharedWithYou}
         <li class="partner">
-          <button class="p-head" onclick={() => toggle(p.person.id)} aria-expanded={expanded}>
+          <button class="p-head" id={partnerHeadingId(p.person.id)} onclick={() => toggle(p.person.id)} aria-expanded={expanded}>
             <span class="chev" class:open={expanded} aria-hidden="true">▸</span>
             <span class="p-avatar" aria-hidden="true">🧑</span>
             <span class="p-name">{p.person.name}</span>
@@ -74,7 +74,7 @@
           {#if expanded}
             <div class="p-body">
               <div class="p-block">
-                <h4>Their devices</h4>
+                <h3>Their devices</h3>
                 <ul class="nodes">
                   {#each p.nodes as n (n.id)}
                     <li>
@@ -86,7 +86,7 @@
               </div>
 
               <div class="p-block">
-                <h4><span class="direction out">↑</span> You share with them</h4>
+                <h3><span class="direction out">↑</span> You share with them</h3>
                 {#if sharedByYou.length === 0}
                   <p class="muted">
                     Nothing from your devices is shared with them.
@@ -109,7 +109,7 @@
               </div>
 
               <div class="p-block incoming">
-                <h4><span class="direction in">↓</span> They share with you</h4>
+                <h3><span class="direction in">↓</span> They share with you</h3>
                 {#if sharedWithYou.length === 0}
                   <p class="muted">They aren't sharing anything from their devices with you.</p>
                 {:else}
@@ -141,44 +141,15 @@
       {/each}
     </ul>
   {/if}
-</div>
+</section>
 
 <style>
-  .section h3 {
-    margin: 0 0 0.4rem;
-    font-size: 1.15rem;
-  }
-  .lead {
-    color: var(--ink-soft);
-    font-size: 0.84rem;
-    line-height: 1.5;
-    margin: 0 0 0.9rem;
-  }
-  .new-share-row {
-    margin: 0 0 1.1rem;
-  }
-  /* The builder's entry point: the sharing concept's violet, matching the
-     Start Share button inside the flow. */
-  .new-share.primary {
-    background: linear-gradient(180deg, var(--c-share-ink), var(--c-share));
-    border-color: var(--c-share);
-    box-shadow: var(--shadow-sm), 0 4px 12px -4px var(--c-share),
-      inset 0 1px 0 oklch(1 0 0 / 0.25);
-  }
+  .connections { margin-top: 1rem; }
+  .connections h2 { margin: 0 0 0.6rem; font-size: 1rem; }
   .empty {
-    text-align: center;
-    color: var(--ink-faint);
-    padding: 2.5rem 1rem;
-  }
-  .empty .glyph {
-    font-size: 2.4rem;
-    margin-bottom: 0.4rem;
-  }
-  .empty p {
-    max-width: 24rem;
-    margin: 0 auto;
+    margin: 0;
+    color: var(--ink-soft);
     font-size: 0.86rem;
-    line-height: 1.5;
   }
   .partners {
     list-style: none;
@@ -256,7 +227,7 @@
   .p-block + .p-block {
     margin-top: 0.7rem;
   }
-  h4 {
+  h3 {
     margin: 0 0 0.4rem;
     font-size: 0.74rem;
     text-transform: uppercase;

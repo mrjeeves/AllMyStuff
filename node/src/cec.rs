@@ -432,7 +432,7 @@ impl Cec {
                     .is_some_and(|state| state == "active")
             })
             .collect();
-        active_sessions.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        active_sessions.sort_unstable_by_key(|(session_id, _)| *session_id);
         let active_sessions: Vec<_> = active_sessions
             .into_iter()
             .map(|(session_id, peer)| json!({ "session_id": session_id, "peer": peer }))

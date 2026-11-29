@@ -3,10 +3,14 @@
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import type { CecPeer } from "../tauri";
+  import SupportDial from "./SupportDial.svelte";
 
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
-  onMount(() => app.watchCecPresence());
+  onMount(() => {
+    void app.loadCec();
+    return app.watchCecPresence();
+  });
 
   /** "123 456 789" — the spaced support number a customer reads out. */
   function groupNumber(n: string): string {
@@ -79,35 +83,23 @@
 </script>
 
 <div class="help">
-  <form
-    class="dial"
-    aria-label="Connect to a customer by number"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void app.dialCec();
-    }}
-  >
-    <input
-      class="dial-input"
-      type="text"
-      inputmode="numeric"
-      autocomplete="off"
-      spellcheck="false"
-      placeholder="Support number"
-      aria-label="Support number"
-      bind:value={app.cecNumberDraft}
-    />
-    <button
-      class="dial-btn"
-      type="submit"
-      disabled={app.cecDialing || !app.cecNumberDraft.trim()}
-    >
-      {app.cecDialing ? "Connecting…" : "Connect"}
-    </button>
-  </form>
+  <section class="offer-support" aria-labelledby="offer-support-heading">
+    <h2 id="offer-support-heading">Offer support</h2>
+    <SupportDial />
+    {#if app.cecDialingNumber}
+      <div class="dial-status">
+        <p class="notice" role="status">Finding that support number…</p>
+        <button class="btn small" onclick={() => void app.cancelCecDial()}>Cancel</button>
+      </div>
+    {/if}
+  </section>
 
-  <p class="notice">Enter the support number shown on the customer’s app or KVM. They approve your request before you connect.</p>
-
+  <div class="directory-head">
+    <h2 id="support-devices-heading">Saved devices</h2>
+    {#if app.cecStaleCount > 0}
+      <button class="btn small" onclick={() => void app.removeStaleCec()}>Remove {app.cecStaleCount} stale</button>
+    {/if}
+  </div>
   {#if known.online.length > 0 || known.offline.length > 0}
     {#snippet machine(c: CecPeer)}
       {@const name = app.cecCustomerName(c)}
@@ -122,7 +114,7 @@
                 class="rename"
                 type="text"
                 autofocus
-                placeholder={c.label || "Customer name"}
+                placeholder={c.label || "Device name"}
                 bind:value={aliasDraft}
                 onblur={() => saveRename(c.number)}
                 onkeydown={(e) => {
@@ -185,7 +177,7 @@
                 <button
                   class="chat-btn"
                   disabled={app.cecDialing}
-                  title="Chat: connect and message this customer (without taking their screen)"
+                  title="Connect and open a chat"
                   onclick={() => void app.chatWithCustomer(c.node)}
                 >
                   💬 Chat{#if app.chatUnread[c.node]}<span class="chat-badge">{app.chatUnread[c.node]}</span>{/if}
@@ -208,7 +200,7 @@
       </li>
     {/snippet}
 
-    <div class="known-wrap">
+    <div class="known-wrap" role="group" aria-labelledby="support-devices-heading">
       {#if known.online.length > 0}
         <div class="group-head">
           <span class="group-title">Online</span>
@@ -228,6 +220,8 @@
         </ul>
       {/if}
     </div>
+  {:else}
+    <p class="notice">Devices you’ve helped appear here.</p>
   {/if}
 </div>
 
@@ -237,44 +231,10 @@
     flex-direction: column;
     gap: 0.6rem;
   }
-  .dial {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.4rem;
-  }
-  .dial-input {
-    min-width: 0;
-    padding: 0.48rem 0.55rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 0.8rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .dial-input:focus {
-    outline: 2px solid var(--accent-soft);
-    border-color: var(--accent);
-  }
-  .dial-btn {
-    border: none;
-    border-radius: var(--r-sm);
-    padding: 0.45rem 0.65rem;
-    background: var(--accent);
-    color: #fff;
-    font: inherit;
-    font-size: 0.76rem;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .dial-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-
-
+  .offer-support { display: grid; gap: 0.45rem; min-width: 0; }
+  .directory-head { border-top: 1px solid var(--line); margin-top: 0.2rem; padding-top: 0.65rem; }
+  h2 { margin: 0; font-size: 0.86rem; }
+  .directory-head, .dial-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
   .notice {
     margin: 0;
     font-size: 0.78rem;
@@ -390,9 +350,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    margin-top: 0.3rem;
-    padding-top: 0.6rem;
-    border-top: 1px solid var(--line);
   }
   .group-head {
     display: flex;

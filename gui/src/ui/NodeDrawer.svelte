@@ -378,11 +378,7 @@
         onpointermove={onResizeMove}
         onpointerup={endResize}
         onpointercancel={endResize}
-      >
-        <span class="grip" aria-hidden="true">
-          <i></i><i></i><i></i><i></i><i></i><i></i>
-        </span>
-      </div>
+      ></div>
       <div class="drawer-body">
         <header class="head">
       <span class="avatar">{!st || !st.app ? "📡" : st.shared ? "🧑" : st.self ? "💻" : "🖥"}</span>
@@ -504,7 +500,7 @@
       <button
         class="btn console-open"
         disabled={app.cecDialing}
-        title="Connect and open a chat with this customer (dials them like Remote Control, opens chat only)"
+        title="Connect and open a chat with this device"
         onclick={() => cecPeer && void app.chatWithCustomer(cecPeer.node)}
       >
         💬 Chat{#if app.chatUnread[cecPeer.node]}<span class="chat-unread">{app.chatUnread[cecPeer.node]}</span>{/if}
@@ -512,7 +508,7 @@
     {/if}
 
     {#if app.supportAllowed(node)}
-      <button class="btn console-open" onclick={() => app.openSupport(node.id)}># Support</button>
+      <button class="btn console-open" onclick={() => app.openSupport(node.id)}>Support</button>
     {/if}
 
     <!-- Open the file manager: a finder-like view of that machine's disk,
@@ -1194,20 +1190,16 @@
     overflow-x: hidden;
     padding: 1rem 1.1rem 2rem;
   }
-  /* The grab handle — a hair-line edge plus a 6-dot grip; drag to resize,
-     click to collapse. Mirrors the left panel's handle. */
+  /* Drag the edge to resize, or click to collapse. */
   .resizer {
     position: absolute;
     left: 0;
     top: 0;
     height: 100%;
     width: 10px;
-    cursor: grab;
+    cursor: ew-resize;
     z-index: 5;
     touch-action: none;
-  }
-  .drawer.resizing .resizer {
-    cursor: grabbing;
   }
   .resizer::after {
     content: "";
@@ -1222,38 +1214,6 @@
   .resizer:hover::after,
   .drawer.resizing .resizer::after {
     background: var(--accent);
-  }
-  .grip {
-    position: absolute;
-    top: 1.1rem;
-    /* straddle the panel's outer (left) edge, leaning into the gap */
-    left: -7px;
-    /* sit above the hover resize line, not under it */
-    z-index: 1;
-    display: grid;
-    grid-template-columns: repeat(2, 3px);
-    grid-auto-rows: 3px;
-    gap: 3px;
-    padding: 4px 2px;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-    border: 1px solid var(--line-strong);
-    box-shadow: var(--shadow-sm);
-  }
-  .grip i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    transition: background 0.12s ease;
-  }
-  .resizer:hover .grip,
-  .drawer.resizing .grip {
-    border-color: var(--accent);
-  }
-  .resizer:hover .grip i,
-  .drawer.resizing .grip i {
-    background: var(--accent-ink);
   }
   /* Collapsed: a thin rail with just the affordances to come back. */
   .rail {

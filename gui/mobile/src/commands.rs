@@ -694,6 +694,18 @@ pub async fn fleet_kick(
 }
 
 #[tauri::command]
+pub async fn fleet_start(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    name: String,
+) -> Result<(), String> {
+    state
+        .engine()?
+        .request("fleet_start", json!({ "name": name }))
+        .await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn fleet_set_name(
     state: tauri::State<'_, crate::engine::EngineState>,
     name: String,
@@ -894,7 +906,14 @@ pub async fn device_support(
         .await
 }
 
-/// This node's CEC snapshot: its support number, role, hosting.
+#[tauri::command]
+pub async fn machine_specs(
+    state: tauri::State<'_, crate::engine::EngineState>,
+) -> Result<Value, String> {
+    state.engine()?.request("machine_specs", json!({})).await
+}
+
+/// This node's support number and discovery status.
 #[tauri::command]
 pub async fn cec_status(
     state: tauri::State<'_, crate::engine::EngineState>,

@@ -70,6 +70,7 @@ tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 dirs = "5"
 fs2 = "0.4"
+tempfile = "3"
 
 # Compact transport encoding for audio frames over the mesh channel.
 base64 = "0.22"
@@ -79,9 +80,6 @@ base64 = "0.22"
 # mode / terminal size for driving the user's own terminal.
 interprocess = { version = "2", features = ["tokio"] }
 crossterm = "0.28"
-
-# Test-only.
-tempfile = "3"
 
 [profile.release]
 # Match the MyOwnMesh release profile: small, fast-starting binaries that

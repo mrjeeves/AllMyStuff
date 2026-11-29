@@ -411,7 +411,7 @@ impl Cec {
 
     // ---- status ---------------------------------------------------------
 
-    /// The `cec_status` result: `{ number, network_id, role, asking_help }`.
+    /// The `cec_status` result includes the number and currently active sessions.
     /// When `me` is known and this node has no number yet, derive its own from
     /// it so a customer can read its code straight away. `network_id` names
     /// the public directory for compatibility with existing clients.
@@ -422,11 +422,27 @@ impl Cec {
                 inner.number = support_id_from_device(me);
             }
         }
+        let mut active_sessions: Vec<_> = inner
+            .session_tech
+            .iter()
+            .filter(|(session_id, _)| {
+                inner
+                    .sessions
+                    .get(*session_id)
+                    .is_some_and(|state| state == "active")
+            })
+            .collect();
+        active_sessions.sort_unstable_by_key(|(session_id, _)| *session_id);
+        let active_sessions: Vec<_> = active_sessions
+            .into_iter()
+            .map(|(session_id, peer)| json!({ "session_id": session_id, "peer": peer }))
+            .collect();
         json!({
             "number": inner.number,
             "network_id": allmystuff_cec_protocol::HELP_NETWORK_ID,
             "role": role_str(inner.role),
             "asking_help": false,
+            "active_sessions": active_sessions,
         })
     }
 
@@ -1303,7 +1319,7 @@ pub fn help_network_config() -> (String, Value) {
     let config = json!({
         "id": network_id,
         "network_id": network_id,
-        "label": "CEC Support",
+        "label": "Support",
         "kind": "silent",
         // This room is a directory, never a data network. Even a stale or
         // hostile one-sided dial must not become an admitted mesh link.
@@ -1333,7 +1349,7 @@ pub fn session_network_config(number: &str) -> (String, Value) {
     let config = json!({
         "id": network_id,
         "network_id": network_id,
-        "label": format!("CEC Support {}", grouped_number(number)),
+        "label": format!("Support {}", grouped_number(number)),
         "kind": "silent",
         // The technician's deliberate dial opens the transport. Human access
         // is still gated by the CEC consent request on every privileged path.
@@ -1763,10 +1779,18 @@ mod tests {
         assert!(cec.mark_kvm_support_ready("active-b"));
         assert!(!cec.mark_kvm_support_ready("waiting"));
         assert_eq!(cec.active_session_technicians(), vec![TECH.to_string()]);
+        assert_eq!(
+            cec.status(Some(ME))["active_sessions"],
+            json!([
+                { "session_id": "active-a", "peer": TECH },
+                { "session_id": "active-b", "peer": TECH },
+            ])
+        );
 
         cec.set_session("active-a", "ended");
         cec.set_session("active-b", "ended");
         assert!(cec.active_session_technicians().is_empty());
+        assert_eq!(cec.status(Some(ME))["active_sessions"], json!([]));
 
         // A reused id cannot inherit an old delivery acknowledgement.
         cec.set_session("active-a", "active");

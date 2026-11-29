@@ -19,6 +19,7 @@ import {
   type GrantRequest,
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
+import type { WorkspaceFeatureId } from "./workspace-features";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { ActiveStreamTune } from "./stream-tune";
@@ -76,6 +77,7 @@ import {
   resetNetworking,
   factoryReset,
   fleetSetName,
+  fleetStart,
   fleetGrantRole,
   fleetRevokeRole,
   fleetSetHubs,
@@ -202,7 +204,6 @@ import {
   onUpgradeStatus,
   windowBehaviorGet,
   windowBehaviorSet,
-  cecStatus,
   deviceSupport,
   cecDial,
   cecDialNode,
@@ -223,7 +224,6 @@ import {
   onCecPeer,
   onCecSession,
   onCecGrants,
-  type CecStatus,
   type CecPending,
   type CecGrant,
   type CecPeer,
@@ -314,14 +314,10 @@ export type SettingsTab =
   | "devices"
   | "fleet"
   | "files"
-  | "sharing"
   | "always_on"
   | "updates"
   | "danger"
-  | "dev_tools"
-  // The secret CEC Support tab — shown only when a technician reveals it with
-  // the hidden keyboard gesture (see `App.cecRevealed`).
-  | "cec";
+  | "dev_tools";
 
 /** Sub-pane within the Networks settings tab. The all-devices roster used to
  *  live here as a third "Devices" sub-tab; it's now a top-level Devices tab of
@@ -565,7 +561,7 @@ export interface PendingShare {
   requests: GrantRequest[];
 }
 
-/** One person/fleet you're sharing with, gathered for the Sharing settings
+/** One person/fleet you're sharing with, gathered for the Sharing workspace
  *  pane: who they are, which of their nodes you know, and every grant in both
  *  directions (with the node carrying it). */
 export interface SharePartner {
@@ -592,16 +588,6 @@ function loadConsoleControlMode(): "slider" | "pills" {
     return localStorage.getItem("ams.consoleControlMode") === "pills" ? "pills" : "slider";
   } catch {
     return "slider";
-  }
-}
-
-/** Whether the secret CEC Support tab has been unlocked on this device
- *  (persisted, toggled by the secret gesture in App.svelte). */
-function loadCecEnabled(): boolean {
-  try {
-    return localStorage.getItem("ams.cec.enabled") === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -656,8 +642,10 @@ function loadRememberedDevices(): string[] {
   }
 }
 
-type UiMode = "normal" | "files" | "advanced";
+type UiMode = "normal" | "features" | "advanced";
+type DeviceMode = Exclude<UiMode, "features">;
 const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
+const DEVICE_MODE_STORE_KEY = "allmystuff.deviceMode.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
 export interface FilesSettings {
@@ -691,15 +679,22 @@ function loadFilesSettings(): FilesSettings {
   }
 }
 
-/** The native app opens in the deliberately quiet, graph-first experience.
- *  Once someone opts into Advanced we remember that choice on this machine. */
+/** Features is the first-launch view. Keep the user's explicit mode choice. */
 function loadUiMode(): UiMode {
   try {
     const mode = localStorage.getItem(UI_MODE_STORE_KEY);
-    return mode === "advanced" || mode === "files" ? mode : "normal";
+    return mode === "normal" || mode === "advanced" ? mode : "features";
   } catch {
-    return "normal";
+    return "features";
   }
+}
+
+function loadDeviceMode(): DeviceMode {
+  try {
+    const mode = localStorage.getItem(DEVICE_MODE_STORE_KEY);
+    if (mode === "normal" || mode === "advanced") return mode;
+  } catch { /* Fall back to the existing mode preference. */ }
+  return loadUiMode() === "advanced" ? "advanced" : "normal";
 }
 
 class AppStore {
@@ -714,6 +709,11 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   uiMode = $state<UiMode>(loadUiMode());
+  lastDeviceMode = $state<DeviceMode>(loadDeviceMode());
+  workspaceFeature = $state<WorkspaceFeatureId | null>(null);
+  sidebarOpen = $state(false);
+  filesWorkspaceOpen = $state(false);
+  roomsDialog = $state<"directory" | "join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -734,12 +734,6 @@ class AppStore {
   settingsTab = $state<SettingsTab>("this_device");
   // ---- CEC Support (technician-side remote help desk) --------------
   //
-  // The secret CEC tab and its state. The tab is a purely manual show/hide,
-  // toggled by the hidden keyboard gesture (Ctrl+Alt+Shift+C in App.svelte) and
-  // persisted — the node's CEC role/number never auto-reveals it. The Agent Name
-  // persists locally so it survives a restart and is sent with every dial.
-  cecEnabled = $state(loadCecEnabled());
-  cecStatusInfo = $state<CecStatus | null>(null);
   /** The technician's Agent Name — what a customer sees in the connect prompt.
    *  Persisted in localStorage. */
   cecAgentName = $state(loadCecAgentName());
@@ -757,7 +751,7 @@ class AppStore {
    *  inline "Connecting…" status to the row that was actually clicked. */
   cecDialingNode = $state<string | null>(null);
   /** Live CEC sessions this app is party to, newest first. */
-  cecSessions = $state<{ sessionId: string; state: string; node?: string }[]>([]);
+  cecSessions = $state<{ sessionId: string; state: string; node?: string; name?: string }[]>([]);
   /** The customer's live consent grants (populated when hosting). */
   cecGrantList = $state<CecGrant[]>([]);
   /** Inbound technician requests awaiting this customer's choice. */
@@ -800,10 +794,6 @@ class AppStore {
    *  read — the little badge on the drawer's Chat affordance. Cleared by
    *  {@link markChatRead} when the chat window takes focus. */
   chatUnread = $state<Record<string, number>>({});
-  /** Whether the secret CEC tab shows in Settings. Purely the manual reveal —
-   *  the persisted keyboard-gesture toggle (Ctrl+Alt+Shift+C in App.svelte).
-   *  Node CEC status/role deliberately does *not* auto-reveal it. */
-  cecRevealed = $derived(this.cecEnabled);
   /** The "a new device wants to join" approval popup (the code-grid nudge). */
   approvalsOpen = $state(false);
   /** The "claim a device" sheet — the forefront adoption surface, opened from
@@ -1090,9 +1080,6 @@ class AppStore {
   private sharedReqSeq = 1;
 
   // ---- sites (the reverse-proxy plane) ------------------------------
-  /** Which sidebar tab is showing — the rooms/sites bar is one tabbed
-   *  panel now. */
-  sidebarTab = $state<"rooms" | "sites" | "help">("sites");
   /** This machine's discovered listening TCP services (the full set), so
    *  the Sites tab can list them under "this machine" with expose toggles.
    *  Seeded with demo data in web mode, replaced by a real scan under the
@@ -1244,8 +1231,7 @@ class AppStore {
     return this.cecOnlyNodeCanons.includes(canonicalNodeId(node.id));
   }
 
-  /** Your meshes minus the CEC Support area — what the Meshes list actually
-   *  shows. Client support lives in the (secret) CEC tab instead. */
+  /** User meshes. Support connections have their own section. */
   normalNetworks = $derived.by(() =>
     this.networks.filter((n) => !this.isManagedCecMesh(n)),
   );
@@ -1487,6 +1473,15 @@ class AppStore {
       };
     }
     // No toast — the fleet name shows its new value in the pane immediately.
+  }
+
+  async startFleet(name: string): Promise<void> {
+    if (!isTauri()) {
+      if (this.ownedFleet) this.ownedFleet = { ...this.ownedFleet, name: name.trim() };
+      return;
+    }
+    await fleetStart(name.trim());
+    await this.loadOwnedFleet();
   }
 
   // ---- self-update -------------------------------------------------
@@ -1875,8 +1870,9 @@ class AppStore {
       void this.loadCec();
     });
     await onCecSession((s) => {
+      const previous = this.cecSessions.find((session) => session.sessionId === s.session_id);
       this.cecSessions = [
-        { sessionId: s.session_id, state: s.state },
+        { sessionId: s.session_id, state: s.state, node: s.peer ?? s.tech ?? previous?.node, name: s.agent_name ?? previous?.name },
         ...this.cecSessions.filter((x) => x.sessionId !== s.session_id),
       ];
       // The technician just got approval on a customer they dialed: open the
@@ -1904,7 +1900,7 @@ class AppStore {
         this.cecAutoOpenNode = null;
         this.cecAutoOpenChatOnly = false;
         if (s.state === "denied") {
-          this.toast("warn", "The customer declined the connection");
+          this.toast("warn", "Your support request was declined");
         }
       }
     });
@@ -2814,19 +2810,46 @@ class AppStore {
   }
 
   // ---- selection ---------------------------------------------------
-  setUiMode(mode: UiMode) {
+  setUiMode(mode: UiMode, persist = true) {
     this.uiMode = mode;
+    this.workspaceFeature = null;
+    this.sidebarOpen = false;
+    this.filesWorkspaceOpen = false;
     if (mode !== "advanced") {
-      // Normal and Files have no device drawer or card drop-outs. Clear their
+      // Normal and Features have no device drawer or card drop-outs. Clear their
       // latent state so switching back never acts on a stale selection.
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
+    if (!persist) return;
+    if (mode !== "features") this.lastDeviceMode = mode;
     try {
       localStorage.setItem(UI_MODE_STORE_KEY, mode);
+      if (mode !== "features") localStorage.setItem(DEVICE_MODE_STORE_KEY, mode);
     } catch {
       /* private mode — keep the choice for this session */
     }
+  }
+
+  openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
+    if (feature === "files" && this.filesWorkspaceOpen) return;
+    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
+    if (feature === "files") {
+      this.workspaceFeature = null;
+      this.openFilesWorkspace(openSidebar);
+      return;
+    }
+    this.workspaceFeature = feature;
+    this.sidebarOpen = openSidebar && (feature === "sites" || feature === "support");
+  }
+
+  openFilesWorkspace(openSidebar = true) {
+    this.filesWorkspaceOpen = true;
+    this.sidebarOpen = openSidebar;
+  }
+
+  openDevices() {
+    this.setUiMode(this.lastDeviceMode);
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {
@@ -3661,11 +3684,9 @@ class AppStore {
     this.openConsoleResolved(nodeId, node);
   }
 
-  /** Route a CEC customer's console ask through the Support tab: open the
-   *  tab (where the dial / waiting-for-approval system lives) and re-open the
-   *  session with that device on the support area. */
+  /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
-    this.openSettings("cec");
+    this.openFeature("support");
     const c = this.cecCustomers.find((x) => x.node && sameMachine(x.node, nodeId));
     if (c?.node && !this.cecDialing) void this.reconnectCec(c.node);
   }
@@ -6415,7 +6436,7 @@ class AppStore {
       // Demo/web: clear the binding and revert the KVM-<label> rename back to
       // the appliance's own name, matching the device's detach behavior.
       node.kvm = { ...node.kvm, attachedTo: undefined };
-      if (node.label.startsWith("KVM-")) node.label = "CEC-KVM";
+      if (node.label.startsWith("KVM-")) node.label = "KVM";
     }
   }
 
@@ -6779,6 +6800,7 @@ class AppStore {
       members: ["this", "desk", "tv"],
       owner: "this",
     });
+    this.roomPresence = { ...this.roomPresence, "room:this:demo": ["desk", "tv"] };
   }
 
   /** Demo/web only: stand in two networks with their server configs and spread
@@ -7115,7 +7137,7 @@ class AppStore {
     const node = this.machineByAnyId(peerId);
     if (!node || !isAppNode(node) || this.isKvm(node) || this.isMe(node.id)) return;
     if (this.isCecCustomer(node.id)) {
-      this.toast("warn", "CEC Support sessions stay separate from your personal rooms");
+      this.toast("warn", "Support sessions stay separate from your personal rooms");
       return;
     }
     if (!this.roomsSupported(node)) {
@@ -7396,6 +7418,21 @@ class AppStore {
   /** Whether this device is in `roomId` in *any* of this app's windows. */
   isJoinedAnywhere(roomId: string): boolean {
     return this.isJoined(roomId) || this.roomsJoinedElsewhere.includes(roomId);
+  }
+
+  /** Resolve present, authorized room members to the devices displayed on
+   * the graph. An invite alone never counts as presence. */
+  roomPresentDevices(room: VirtualRoom): MeshNode[] {
+    const present = this.roomPresence[room.id] ?? [];
+    const devices = new Map<string, MeshNode>();
+    for (const id of present) {
+      if (this.isMe(id) || !room.members.some((member) => sameMachine(member, id))) continue;
+      const device = this.machineByAnyId(id);
+      if (device?.online && !this.isCecOnlyNode(device)) devices.set(device.id, device);
+    }
+    const local = this.localNode;
+    if (local && this.isJoinedAnywhere(room.id)) devices.set(local.id, local);
+    return [...devices.values()];
   }
 
   /** Hang up no matter which window holds the call: this window leaves
@@ -8593,7 +8630,7 @@ class AppStore {
    *  button; only a failure toasts. */
   async setIdentityLabel(label: string): Promise<boolean> {
     try {
-      await meshIdentitySetLabel(label);
+      if (isTauri()) await meshIdentitySetLabel(label);
       this.identity = { device_id: this.identity?.device_id ?? "", label };
       this.applyLocalLabel();
       return true;
@@ -9325,7 +9362,6 @@ class AppStore {
       void this.loadAutostart();
       void this.loadDebugLogging();
     }
-    if (tab === "cec") void this.loadCec();
   }
 
   // ---- CEC Support -------------------------------------------------
@@ -9335,21 +9371,6 @@ class AppStore {
   // approve/deny/revoke flow is wired too so a build hosting can answer the
   // 3-choice prompt. All degrade to no-ops in web mode (the tauri helpers
   // guard on `isTauri`), so the tab stays interactive in the browser preview.
-
-  /** Unlock (or re-lock) the secret CEC tab — the reveal gesture. Persists. */
-  toggleCecTab() {
-    this.cecEnabled = !this.cecEnabled;
-    try {
-      localStorage.setItem("ams.cec.enabled", this.cecEnabled ? "1" : "0");
-    } catch {
-      /* private mode — the unlock just doesn't persist */
-    }
-    if (this.cecEnabled) {
-      this.settingsTab = "cec";
-      this.settingsOpen = true;
-      void this.loadCec();
-    }
-  }
 
   /** Persist the technician's Agent Name (sent with every dial). */
   setCecAgentName(name: string) {
@@ -9499,15 +9520,13 @@ class AppStore {
     await this.dialCecTarget({ node }, shortId(node), { chatOnly: true });
   }
 
-  /** Pull the node's CEC status + grants + pending requests + dialed customers. */
+  /** Refresh support grants, pending requests, and saved devices. */
   async loadCec() {
     // Each fetch can transiently fail while the node socket is busy (mid-dial,
     // console bring-up) — and loadCec re-runs on every cec://* event, exactly
     // those moments. A failed refresh keeps the last known snapshot: it must
     // never read as "everything's gone" and wipe the rendered lists (that's
     // what made a dialed customer's row vanish from the CEC tab mid-approval).
-    const status = await cecStatus();
-    if (status) this.cecStatusInfo = status;
     const grants = await cecGrants();
     if (grants) this.cecGrantList = grants;
     const pending = await cecPending();
@@ -9550,7 +9569,7 @@ class AppStore {
   async dialCec() {
     const number = this.cecNumberDraft.trim();
     if (!number) {
-      this.toast("warn", "Enter the customer's number first");
+      this.toast("warn", "Enter the device's support number");
       return;
     }
     if (await this.dialCecTarget({ number }, number)) this.cecNumberDraft = "";
@@ -9575,7 +9594,7 @@ class AppStore {
     opts?: { chatOnly?: boolean },
   ): Promise<boolean> {
     if (!this.cecAgentName.trim()) {
-      this.toast("warn", "Set your Agent Name first: the customer sees it");
+      this.toast("warn", "Enter the name you want the other person to see");
       return false;
     }
     const byNode = "node" in target;

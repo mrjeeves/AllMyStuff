@@ -8313,6 +8313,11 @@ impl Mesh {
     pub async fn cec_status(&self) -> Result<Value, String> {
         let me = self.resolve_local_id().await;
         let mut status = self.cec.status(me.as_deref());
+        status["online"] = Value::Bool(
+            self.cec_customer_online
+                .try_lock()
+                .is_ok_and(|online| *online),
+        );
         // Old frontends may still inspect this retired field.
         status["help_watching"] = Value::Bool(false);
         Ok(status)
@@ -8673,7 +8678,7 @@ impl Mesh {
     pub async fn cec_help_watch(self: &Arc<Self>, on: bool) -> Result<Value, String> {
         self.cec_stop_asking_help().await;
         if on {
-            return Err("Connect using the customer's support number instead.".into());
+            return Err("Connect using the device's support number.".into());
         }
         Ok(json!({ "watching": false }))
     }
@@ -8703,7 +8708,7 @@ impl Mesh {
         let (_, watcher_config) = crate::cec::help_watch_network_config();
         self.cec_join_silent(&area, watcher_config).await?;
         let node = self.cec_member_by_number(&area, &digits).await.ok_or_else(|| {
-            format!("No customer with support number {} is online. Have them open CEC Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
+            format!("No device with support number {} is online. Ask them to show their number in Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
         })?;
         self.cec_dial_node(node, agent_name).await
     }
@@ -8915,7 +8920,7 @@ impl Mesh {
         self.sink.emit("cec://peer", record.to_value());
         self.sink.emit(
             "cec://session",
-            json!({ "session_id": session_id, "state": "requested" }),
+            json!({ "session_id": session_id, "state": "requested", "peer": customer }),
         );
         self.emit_snapshot();
         Ok(json!({ "node": customer }))
@@ -9018,7 +9023,7 @@ impl Mesh {
         let canonical = crate::cec::pubkey_part(&peer).to_string();
         let network = self
             .network_for_peer(&peer)
-            .ok_or_else(|| "no live CEC session with this peer to carry chat".to_string())?;
+            .ok_or_else(|| "No active support session with this device".to_string())?;
         // `from` is THIS node's own side of the session, which is what the far
         // GUI aligns the bubble from. We are the technician exactly when we
         // dialed this peer (they sit in our dialed-customer directory);
@@ -9223,8 +9228,9 @@ impl Mesh {
                 self.sync_networks().await;
                 return Ok(());
             }
+            tracing::debug!(network_id, "couldn't join the support network");
             return Err(if err.is_empty() {
-                format!("couldn't join the CEC mesh {network_id}")
+                "Couldn't connect to the support network".to_owned()
             } else {
                 err
             });
@@ -9698,7 +9704,7 @@ impl Mesh {
                     }
                     self.sink.emit(
                         "cec://session",
-                        json!({ "session_id": session_id, "state": "active" }),
+                        json!({ "session_id": session_id, "state": "active", "peer": from }),
                     );
                 }
                 allmystuff_cec_protocol::ConnectControl::Deny { session_id, .. } => {
@@ -13261,12 +13267,21 @@ impl Mesh {
         self.emit_owned().await;
     }
 
-    /// Front-end command: name (or rename) the fleet. Owner-authoritative:
-    /// the name is set locally, pushed onto the closed network's label, and —
-    /// since the owner is the source of truth for the fleet name — re-handed
-    /// to every member so it propagates instead of having to be set on each
-    /// device. (Members got the name with their fleet key at claim time; a
-    /// rename re-sends it.) The UI refreshes from `allmystuff://owned`.
+    /// Found a fleet with this device as its first member.
+    pub async fn fleet_start(self: &Arc<Self>, name: String) -> Result<(), String> {
+        let me = self
+            .local_node_id()
+            .ok_or_else(|| "This device is still connecting".to_owned())?;
+        let label = self.profile_label().unwrap_or_else(|| me.clone());
+        self.ownership.start_fleet(&me, &label, &name)?;
+        self.ensure_fleet_network().await;
+        self.refresh_fleet_authorization().await;
+        self.emit_owned().await;
+        Ok(())
+    }
+
+    /// Name the fleet locally, update the closed network label, and publish
+    /// the owner's name to the other members.
     pub async fn fleet_set_name(self: &Arc<Self>, name: String) -> Result<(), String> {
         self.ownership.set_fleet_name(&name)?;
         tracing::info!("fleet named {:?}", self.ownership.fleet_name());

@@ -9,6 +9,7 @@
   import { app } from "../../store.svelte";
   import { isTauri } from "../../tauri";
 
+  let { featureView = false }: { featureView?: boolean } = $props();
   const web = !isTauri();
   const svc = $derived(app.serviceInfo);
   const wb = $derived(app.windowBehavior);
@@ -67,11 +68,11 @@
   });
 </script>
 
-<div class="section">
-  <h3>Always On</h3>
-  <p class="lead">
-    Keep this machine available when the window is closed.
-  </p>
+<div class="section" class:feature-view={featureView}>
+  {#if !featureView}
+    <h3>Always On</h3>
+    <p class="lead">Keep this machine available when the window is closed.</p>
+  {/if}
 
   {#if web}
     <section class="block">
@@ -194,6 +195,18 @@
   .section {
     display: flex;
     flex-direction: column;
+  }
+  .feature-view {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 0.8rem;
+  }
+  .section.feature-view .block {
+    border: 1px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    padding: 0.9rem;
   }
   h3 {
     margin: 0 0 0.4rem;

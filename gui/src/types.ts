@@ -988,6 +988,17 @@ export function humanBytes(bytes: number): string {
 }
 
 /** Device-owned support consent; durations work before its clock is set. */
+export interface MachineSpecs {
+  hostname: string;
+  os: string;
+  board?: string | null;
+  product?: string | null;
+  cpu: { brand: string; cores: number | null; threads: number };
+  memory: { total_bytes: number; available_bytes: number };
+  gpus: Array<{ name: string; vram_bytes: number | null }>;
+  disks: Array<{ name: string; mount: string | null; total_bytes: number; available_bytes: number; removable: boolean }>;
+}
+
 export interface DeviceSupportStatus {
   enabled: boolean;
   supportId: string;

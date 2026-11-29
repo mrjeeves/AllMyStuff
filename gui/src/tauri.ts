@@ -3,6 +3,7 @@
 // browser, this repo's CI build — so the graph is always interactive even
 // without the Rust side or a running `myownmesh` daemon.
 
+import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
 import type {
   Capability,
   CheckOutcome,
@@ -17,6 +18,7 @@ import type {
   HostWifi,
   KvmApiCallResult,
   ListeningService,
+  MachineSpecs,
   MediaKind,
   Person,
   Share,
@@ -163,6 +165,16 @@ export interface LocalFileLocation {
   label: string;
   path: string;
   kind: "favorite" | "volume";
+}
+
+export interface SystemMappedDrive {
+  path: string;
+  label: string;
+  available: boolean;
+}
+
+export function localFileMappedDrives(): Promise<SystemMappedDrive[]> {
+  return isTauri() ? requiredInvoke<SystemMappedDrive[]>("local_file_mapped_drives") : Promise.resolve([]);
 }
 
 export interface LocalFileEntry {
@@ -2232,6 +2244,10 @@ export async function fleetKick(device: string, code?: string): Promise<void> {
   await invoke("fleet_kick", { device, code: code ?? null });
 }
 
+export function fleetStart(name: string): Promise<void> {
+  return requiredInvoke("fleet_start", { name });
+}
+
 /** Name (or rename) the fleet (members only). Throws with the reason when
  *  refused; the renamed roster arrives back via `allmystuff://owned`. */
 export async function fleetSetName(name: string): Promise<void> {
@@ -2335,10 +2351,11 @@ export async function fleetMfaDisable(code: string): Promise<void> {
  *  the device key), its role, and the support area it's on. Null in web mode. */
 export interface CecStatus {
   number: string;
+  online?: boolean;
   /** Public directory; actual sessions use a private room for the customer. */
   network_id: string;
   role: "client" | "technician";
-
+  active_sessions?: { session_id: string; peer: string }[];
 }
 
 /** One inbound technician connect-request awaiting the customer's 3-choice
@@ -2386,6 +2403,22 @@ export type CecScope = "once" | "three_hours" | "forever";
 /** This node's CEC status. Null in web mode. */
 export function cecStatus(): Promise<CecStatus | null> {
   return tryInvoke<CecStatus>("cec_status");
+}
+
+export function agentSkillIntegrations(): Promise<AgentSkillIntegration[]> {
+  return requiredInvoke("agent_skill_integrations");
+}
+
+export function installAgentSkill(harness: AgentHarnessId): Promise<AgentSkillIntegration> {
+  return requiredInvoke("agent_skill_install", { harness });
+}
+
+export function machineSpecs(): Promise<MachineSpecs | null> {
+  return tryInvoke<MachineSpecs>("machine_specs");
+}
+
+export function machineDisks(): Promise<MachineSpecs["disks"] | null> {
+  return tryInvoke<MachineSpecs["disks"]>("machine_disks");
 }
 
 /** Read or approve support on the selected device, including a remote PC. */
@@ -2512,14 +2545,20 @@ export async function onCecPeer(cb: (p: CecPeer) => void): Promise<() => void> {
 }
 
 /** A CEC session changed state (`cec://session`). No-op in web mode. */
+export interface CecSessionEvent {
+  session_id: string;
+  state: string;
+  peer?: string;
+  tech?: string;
+  agent_name?: string;
+}
+
 export async function onCecSession(
-  cb: (s: { session_id: string; state: string }) => void,
+  cb: (session: CecSessionEvent) => void,
 ): Promise<() => void> {
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
-  return listen<{ session_id: string; state: string }>("cec://session", (e) =>
-    cb(e.payload),
-  );
+  return listen<CecSessionEvent>("cec://session", (e) => cb(e.payload));
 }
 
 /** Customer: the grant list changed (`cec://grants`). No-op in web mode. */
@@ -2808,7 +2847,7 @@ export async function openCecWindow(): Promise<void> {
 }
 
 /** True when THIS webview is the CEC console popout (`?cec=1`), so the main
- *  App renders just the console and CecSection hides its own pop-out button. */
+ *  App renders the standalone Support workspace. */
 export function isCecWindow(): boolean {
   if (typeof window === "undefined") return false;
   return new URLSearchParams(window.location.search).get("cec") === "1";
@@ -3131,6 +3170,15 @@ export function windowBehaviorSet(
     minimizeToTray: b.minimize_to_tray,
     startMinimized: b.start_minimized,
   });
+}
+
+export function autoHideMousePreference(enabled?: boolean, previousBrowserChoice?: boolean): Promise<boolean> {
+  return requiredInvoke("auto_hide_mouse_preference", { enabled, previousBrowserChoice });
+}
+
+export async function onAutoHideMouseChanged(cb: () => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen("allmystuff://auto-hide-mouse-changed", cb));
 }
 
 /** Whether "Start with computer" (the OS login item) is registered. Null in

@@ -20,7 +20,7 @@
   // (for Rename) and node id (for Connect / Remove). Absent for a beat until
   // loadCec lands — everything degrades to the bare peer id meanwhile.
   const cust = $derived(app.cecPeerFor(peer));
-  const title = $derived(cust ? app.cecCustomerName(cust) : "Customer");
+  const title = $derived(cust ? app.cecCustomerName(cust) : "Device");
   const online = $derived(cust?.online === true);
   const thread = $derived(app.chatThread(peer));
 
@@ -46,10 +46,6 @@
 
   onMount(() => {
     void app.init();
-    // This window IS a CEC surface by construction — unlock it and load the
-    // dialed directory (so cecPeerFor resolves) even though no reveal gesture
-    // happened in this fresh window, mirroring CecHost.
-    app.cecEnabled = true;
     void app.loadCec();
     void app.loadChatHistory(peer).then(scrollToEnd);
     app.markChatRead(peer);
@@ -94,7 +90,7 @@
   function rename() {
     if (!cust) return;
     const next = window.prompt(
-      "Private name for this customer (only you see it)",
+      "Private name for this device (only you see it)",
       app.cecAliases[cust.number] ?? "",
     );
     if (next != null) app.setCecAlias(cust.number, next);
@@ -156,20 +152,20 @@
           class="act"
           disabled={app.cecDialing}
           onclick={answer}
-          title="Reconnect: dial the customer; their screen opens on approval"
+          title="Reconnect and open the screen after approval"
         >
           {app.cecDialing ? "Dialing…" : "Connect"}
         </button>
       {/if}
       {#if cust}
-        <button class="act" onclick={rename} title="Set your private name for this customer">
+        <button class="act" onclick={rename} title="Set your private name for this device">
           Rename
         </button>
         <button
           class="act danger"
           class:armed={removeArmed}
           onclick={remove}
-          title="Forget this customer and end the session"
+          title="Forget this device and end the session"
         >
           {removeArmed ? "Confirm?" : "Remove"}
         </button>
@@ -182,8 +178,7 @@
       <div class="empty">
         <p>No messages yet.</p>
         <p class="hint">
-          Send the customer a note: “close the browser and reopen it”, a code
-          to read back, or just let them know what you’re doing.
+          Send instructions or let the other person know what you’re doing.
         </p>
       </div>
     {:else}
@@ -202,7 +197,7 @@
     <textarea
       class="input"
       rows="1"
-      placeholder="Message the customer…  (Enter to send)"
+      placeholder="Write a message… (Enter to send)"
       bind:value={draft}
       onkeydown={onKey}
     ></textarea>

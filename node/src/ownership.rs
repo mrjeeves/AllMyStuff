@@ -81,7 +81,7 @@ struct Persisted {
 }
 
 /// Live state behind one lock, so a claim's check-and-set is atomic.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Inner {
     owner: Option<String>,
     claim_mode: bool,
@@ -412,6 +412,34 @@ impl Ownership {
     /// transient signed-roster read failure. Empty for a non-owner member.
     pub fn fleet_members(&self) -> Vec<OwnedMember> {
         self.inner.lock().fleet_members.clone()
+    }
+
+    /// Found a single-device fleet. Keep the membership check and durable
+    /// write under the same lock as inbound claims.
+    pub fn start_fleet(&self, device: &str, label: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 120 {
+            return Err("Enter an owner name between 1 and 120 characters".into());
+        }
+        let mut current = self.inner.lock();
+        if current.owner.is_some() || current.fleet_key.is_some() {
+            return Err("This device is already in a fleet".into());
+        }
+        if current.claim_mode {
+            return Err("Turn off claim mode before starting a fleet".into());
+        }
+        let mut next = current.clone();
+        next.fleet_key = Some(new_fleet_key());
+        next.minted = true;
+        next.fleet_name = name.to_owned();
+        next.fleet_version = current.fleet_version.saturating_add(1);
+        next.fleet_members.clear();
+        upsert_member_into(&mut next.fleet_members, device, label);
+        if !persist(&self.path, &next) {
+            return Err("Couldn't save the fleet on this device".into());
+        }
+        *current = next;
+        Ok(())
     }
 
     /// Make sure this device has a fleet key, minting a fresh one the first
@@ -975,6 +1003,25 @@ mod tests {
         // The new owner hands down a fresh key — adopted cleanly.
         assert!(dev.adopt_fleet_key("fresh-key", ""));
         assert_eq!(dev.fleet_key().as_deref(), Some("fresh-key"));
+    }
+
+    #[test]
+    fn starting_a_fleet_names_its_founder_and_refuses_a_second_start() {
+        let device = Ownership::memory();
+        assert!(device.start_fleet("local", "Desk", " ").is_err());
+        assert!(!device.in_fleet());
+        device.set_claim_mode(true);
+        assert!(device.start_fleet("local", "Desk", "Taylor").is_err());
+        assert!(device.claimable());
+        device.set_claim_mode(false);
+        device.start_fleet("local", "Desk", " Taylor ").unwrap();
+        assert!(device.is_fleet_founder());
+        assert_eq!(device.fleet_name(), "Taylor");
+        assert_eq!(device.fleet_member_ids(), ["local"]);
+        let key = device.fleet_key();
+        assert!(device.start_fleet("local", "Desk", "Other").is_err());
+        assert_eq!(device.fleet_key(), key);
+        assert_eq!(device.fleet_name(), "Taylor");
     }
 
     #[test]

@@ -17,20 +17,22 @@ runs:
       run: |
         set -euo pipefail
         . /etc/os-release
+        apt_retries=5
+        apt_timeout=30
         if [[ "$VERSION_ID" == "22.04" ]]; then
-          # Preserve the release workaround for the unhealthy Azure mirror.
-          if [[ -f /etc/apt/apt-mirrors.txt ]] && \
-             grep -q 'azure\.archive\.ubuntu\.com' /etc/apt/apt-mirrors.txt; then
-            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+          if [[ "$(dpkg --print-architecture)" == "amd64" && -s /etc/apt/apt-mirrors.txt ]]; then
+            # Let the runner's cloud mirror and Ubuntu archive fail over promptly.
+            apt_retries=1
+            apt_timeout=15
           fi
           # Jammy's stock PipeWire headers predate libspa's required fields.
           # Use builds for Jammy to retain the release's glibc 2.35 floor.
           sudo add-apt-repository -y --no-update ppa:pipewire-debian/pipewire-upstream
         fi
         apt_options=(
-          -o Acquire::Retries=5
-          -o Acquire::http::Timeout=30
-          -o Acquire::https::Timeout=30
+          -o "Acquire::Retries=$apt_retries"
+          -o "Acquire::http::Timeout=$apt_timeout"
+          -o "Acquire::https::Timeout=$apt_timeout"
         )
         packages=(
           libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libgbm-dev

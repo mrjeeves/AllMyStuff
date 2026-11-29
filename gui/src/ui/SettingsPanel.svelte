@@ -10,10 +10,8 @@
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
-  import SharingSection from "./settings/SharingSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
-  import CecSection from "./settings/CecSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
@@ -21,13 +19,8 @@
     { id: "this_device", label: "This Device", icon: "💻" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
-    { id: "sharing", label: "Sharing", icon: "🤝" },
     { id: "networks", label: "Meshes", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
-    // The secret CEC Support tab - only present once this install is in the
-    // technician context (unlocked, or the node reports a CEC role). Placed
-    // near the end so it never crowds the everyday tabs.
-    ...(app.cecRevealed ? [{ id: "cec" as SettingsTab, label: "CEC Support", icon: "🛟" }] : []),
     // "Always On" is desktop-only: it manages an OS background service
     // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
     // which exist on the phone/tablet - where the backend doesn't even register
@@ -50,7 +43,6 @@
     app.settingsTab = tab;
     if (tab === "updates") void app.loadUpdateStatus();
     if (tab === "fleet") void app.loadOwnedFleet();
-    if (tab === "cec") void app.loadCec();
     if (tab === "always_on") {
       void app.loadServiceStatus();
       void app.loadWindowBehavior();
@@ -85,12 +77,8 @@
         <FleetSection />
       {:else if app.settingsTab === "files" && !isMobile()}
         <FilesSection />
-      {:else if app.settingsTab === "sharing"}
-        <SharingSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />
-      {:else if app.settingsTab === "cec"}
-        <CecSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}
         <AlwaysOnSection />
       {:else if app.settingsTab === "updates"}

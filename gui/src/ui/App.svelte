@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
-  import { isMobile } from "../tauri";
+  import { isMobile, isTauri } from "../tauri";
+  import type { WorkspaceFeatureId } from "../workspace-features";
+  import { useFeaturePreviewData } from "../feature-preview-data.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -29,6 +31,7 @@
   import Sidebar from "./Sidebar.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
+  import RoomsTab from "./RoomsTab.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ClaimSheet from "./ClaimSheet.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
@@ -44,6 +47,9 @@
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
+  import FeatureNavigation from "./FeatureNavigation.svelte";
+  import FeatureWorkspace from "./FeatureWorkspace.svelte";
+  import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
@@ -65,14 +71,14 @@
   const videoTarget = videoWindowTarget();
   const cecTarget = isCecWindow();
   const chatTarget = chatWindowTarget();
+  const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
+    || roomTarget || videoTarget || cecTarget || chatTarget);
 
   // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
   // (kept in sync by scripts/bump-version.sh); empty in the in-browser
   // preview, where the badge below simply doesn't render.
   let version = $state("");
 
-  // The "how it works" sheet — the museum-story explainer that teaches venue /
-  // mesh / fleet / sharing. Local UI state; opened from the top bar.
   let infoOpen = $state(false);
 
   // The refresh button only spins briefly on click — the real progress lives in
@@ -80,8 +86,63 @@
   let refreshSpin = $state(false);
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
+  let filesNavigator = $state<Snippet>();
+  let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
+  let navigationPreview = $state<WorkspaceFeatureId | null>(null);
+  const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
+  const previewData = useFeaturePreviewData((feature) => gridVisible || navigationPreview === feature);
+  const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
+  let tourStep = $state<FirstRunStep | null>(null);
+  let tourConsidered = $state(false);
+  let practiceOpen = $state(false);
+  let practiceComplete = $state(false);
+  let modeBeforeTour: typeof app.uiMode;
+  const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
+
+  $effect(() => {
+    if (tourConsidered || !mainWindow) return;
+    if (!previewTour && (!isTauri() || !app.backendConnected || !app.localNode || !app.ownedFleet)) return;
+    tourConsidered = true;
+    if (!previewTour && app.inFleet) return;
+    try {
+      if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
+    } catch { /* the tour can still be dismissed for this session */ }
+    modeBeforeTour = app.uiMode;
+    app.setUiMode("normal", false);
+    tourStep = "name";
+  });
+
+  $effect(() => {
+    if (app.filesWorkspaceOpen) void refreshFleetStorageHealth();
+  });
+
+  function closeTour(restoreMode: boolean) {
+    if (restoreMode) app.setUiMode(modeBeforeTour, false);
+    tourStep = null;
+    practiceOpen = false;
+    practiceComplete = false;
+    if (previewTour) return;
+    try { localStorage.setItem(FIRST_RUN_KEY, "seen"); }
+    catch { /* the tour can still be dismissed for this session */ }
+  }
+
+  function closeRoomManager() {
+    app.roomsDialog = null;
+    app.roomDraftOpen = false;
+  }
+
+  function selectFeature(feature: WorkspaceFeatureId | null) {
+    featureWorkspace?.resetScroll();
+    app.openFeature(feature);
+    if (feature === "always-on" && !isMobile()) {
+      void app.loadUpdateStatus();
+      void app.loadLatestRelease();
+    }
+  }
+  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID"
+    : app.roomsDialog === "create" ? "Create room" : "Manage rooms");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -181,18 +242,15 @@
     };
   });
 
-  // The secret handshake that reveals the CEC Support technician tab:
-  // Ctrl+Alt+Shift+C. A hidden gesture keeps the help-desk surface out of an
-  // ordinary user's way while a technician can always summon it.
-  function secretUnlock(e: KeyboardEvent) {
-    if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === "C" || e.key === "c")) {
-      e.preventDefault();
-      app.toggleCecTab();
-    }
-  }
 </script>
 
-<svelte:window onkeydown={secretUnlock} />
+<svelte:window onkeydown={(event) => {
+  if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
+    event.preventDefault();
+    selectFeature("support");
+  }
+  if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
+}} />
 
 {#if videoTarget}
   <VideoPopoutHost target={videoTarget} />
@@ -263,19 +321,18 @@
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
       {#each [
         ["normal", "Normal", "A quiet view of your devices"],
-        ["files", "Files", "Organize files and sharing on a fleet-wide canvas"],
+        ["features", "Features", "Explore AllMyStuff by feature"],
         ["advanced", "Advanced", "Every connection tool and device panel"],
       ] as choice}
         <button
-          class:lit={app.uiMode === choice[0]}
-          class:fleet-low={choice[0] === "files" && filesStorageAttention !== null}
-          aria-pressed={app.uiMode === choice[0]}
-          title={choice[0] === "files" && filesStorageAttention ? filesStorageAttention.message : choice[2]}
+          class:lit={activeWorkspaceMode === choice[0]}
+          aria-pressed={activeWorkspaceMode === choice[0]}
+          title={choice[2]}
           onclick={() => {
-            app.setUiMode(choice[0] as "normal" | "files" | "advanced");
-            if (choice[0] === "files") void refreshFleetStorageHealth();
+            featureWorkspace?.resetScroll();
+            app.setUiMode(choice[0] as "normal" | "features" | "advanced");
           }}
-        >{choice[1]}{#if choice[0] === "files" && filesStorageAttention}<span class="fleet-low-dot" aria-label={filesStorageAttention.message}></span>{/if}</button>
+        >{choice[1]}</button>
       {/each}
     </div>
 
@@ -297,7 +354,12 @@
       <!-- A device offering itself for adoption: the brand-accent claim nudge.
            (Meshes are fully open now — any node that joins is admitted
            automatically — so there's no "device wants in" approval nudge.) -->
-      {#if app.claimables.length > 0}
+      {#if tourStep === "claim" && !practiceComplete}
+        <button class="nudge claim" data-tour-action data-tour-target="claim-nudge"
+          onclick={() => (practiceOpen = true)}>
+          <span class="nudge-mark claim-mark" aria-hidden="true">＋</span> 1 device to claim · demo
+        </button>
+      {:else if app.claimables.length > 0}
         <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
           {app.claimables.length}
@@ -308,7 +370,10 @@
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <button class="btn help" onclick={() => (infoOpen = true)} title="How it works: the layers of connection" aria-label="How it works">?</button>
+      <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
+        aria-label="How it works" aria-haspopup="dialog">
+        <span aria-hidden="true">?</span><span class="help-label">How it works</span>
+      </button>
       <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
       <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
         ⚙
@@ -316,16 +381,48 @@
     </div>
   </header>
 
+  <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
+
   <main class="stage">
-    {#if app.uiMode === "files"}
-      <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention} />
-    {:else}
-      <Sidebar />
-      <Graph />
-      {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
-      <RoomPanel />
-    {/if}
+    <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
+    <div class="workspace">
+      <div class="graph-surface" inert={app.filesWorkspaceOpen || app.uiMode === "features"}>
+        <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
+          onPracticeClaim={() => (practiceOpen = true)} />
+      </div>
+      {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
+        <div class="features-layer">
+          <FeatureWorkspace bind:this={featureWorkspace} {previewData} onSelect={selectFeature} />
+        </div>
+      {/if}
+      {#if app.filesWorkspaceOpen}
+        <section class="files-layer" aria-label="Fleetfiles workspace">
+          <FilesWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+            onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
+        </section>
+      {/if}
+    </div>
+    {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
+    <RoomPanel />
   </main>
+
+  {#if app.roomsDialog}
+    <div class="scrim room-manager">
+      <button class="room-backdrop" aria-label="Close room dialog" onclick={closeRoomManager}></button>
+      <div class="room-manager-panel" role="dialog" aria-modal="true" aria-label={roomsDialogTitle}>
+        <header><strong>{roomsDialogTitle}</strong><button class="btn small" onclick={closeRoomManager}>Close</button></header>
+        {#key app.roomsDialog}
+          <RoomsTab mode={app.roomsDialog} onRoomOpen={closeRoomManager} />
+        {/key}
+      </div>
+    </div>
+  {/if}
+
+  {#if tourStep}
+    <FirstRunTour step={tourStep} preview={previewTour} {practiceOpen}
+      onPracticeComplete={() => (practiceComplete = true)}
+      onPracticeOpen={() => (practiceOpen = true)} onStep={(next) => { if (tourStep) tourStep = next; }} onClose={closeTour} />
+  {/if}
 
   {#if app.settingsOpen}
     <SettingsPanel />
@@ -337,7 +434,7 @@
     <FleetCodePrompt />
   {/if}
   {#if infoOpen}
-    <LayersSheet onclose={() => (infoOpen = false)} />
+    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => selectFeature("private-networking")} />
   {/if}
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
@@ -391,7 +488,9 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  <CecApprovalPrompt />
+  {#if app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen || app.settingsOpen}
+    <CecApprovalPrompt />
+  {/if}
   <Toasts />
 </div>
 {/if}
@@ -443,7 +542,7 @@
     font-size: 0.72rem;
     color: var(--ink-faint);
   }
-  /* Files is the middle workspace between the quiet graph and workbench. */
+  /* Features sits between the quiet graph and the connection workbench. */
   .experience-toggle {
     margin-left: auto;
     display: inline-grid;
@@ -478,9 +577,6 @@
     background: var(--accent-soft);
     box-shadow: inset 0 1px 4px oklch(0 0 0 / 0.28);
   }
-  .experience-toggle button.fleet-low { opacity: .9; }
-  .experience-toggle button.fleet-low.lit { box-shadow: inset 0 1px 4px oklch(0 0 0 / 0.28), 0 0 0 1px color-mix(in oklab, var(--danger) 55%, transparent); }
-  .fleet-low-dot { position: absolute; top: .24rem; right: .24rem; width: .38rem; height: .38rem; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--surface), 0 0 7px color-mix(in oklab, var(--danger) 70%, transparent); }
   .net-anchor {
     position: relative;
     display: inline-flex;
@@ -605,10 +701,8 @@
       box-shadow: 0 0 0 0 oklch(0.64 0.255 350 / 0);
     }
   }
-  /* Icon-only "how it works" — opens the museum-story explainer. Same tight
-     footprint as refresh/gear, with the glyph as a bold accent so it reads as
-     help, not another setting. */
   .help {
+    gap: 0.4rem;
     font-size: 0.95rem;
     font-weight: 800;
     padding: 0.5rem 0.72rem;
@@ -617,6 +711,13 @@
   .help:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+  .help-label {
+    font-size: 0.75rem;
+    white-space: nowrap;
+  }
+  @media (max-width: 1040px) {
+    .help-label { display: none; }
   }
   /* Icon-only refresh — same tighter footprint as the gear so the two
      trailing controls read as a pair. */
@@ -642,6 +743,19 @@
     min-height: 0;
     display: flex;
   }
+  .workspace { position: relative; flex: 1; min-width: 0; min-height: 0; }
+  .graph-surface { display: flex; height: 100%; }
+  .features-layer, .files-layer { position: absolute; inset: 0; background: var(--bg); }
+  .features-layer { z-index: 9; }
+  .files-layer { z-index: 10; display: flex; flex-direction: column; }
+  .room-backdrop { position: absolute; inset: 0; background: transparent; border: none; }
+  .room-manager { z-index: 76; }
+  .room-manager-panel {
+    position: relative; width: min(560px, 92vw); max-height: 84vh; overflow: auto;
+    border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1rem;
+    background: var(--surface); box-shadow: var(--shadow-lg);
+  }
+  .room-manager-panel header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.65rem; }
   .update-curtain {
     position: fixed;
     inset: 0;

@@ -1,27 +1,17 @@
 <script lang="ts">
-  // The left-docked sidebar — one panel over the two planes that share this
-  // side: **Rooms** (zoom-like calls between machines) and **Sites** (the
-  // reverse-proxied services your fleet exposes). Like the device-details
-  // drawer it's a real docked panel, not a floating popup: resizeable from
-  // its right edge and collapsible to a thin rail, so it never blocks the
-  // graph. The tab strip carries live badges (room knocks, reachable sites).
+  import type { Snippet } from "svelte";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
   import { swipeToClose } from "../swipe";
-  import RoomsTab from "./RoomsTab.svelte";
   import SitesTab from "./SitesTab.svelte";
   import HelpTab from "./HelpTab.svelte";
 
+  let { storageNotice = null, filesNavigator }: { storageNotice?: string | null; filesNavigator?: Snippet } = $props();
+
   const WIDTH_KEY = "allmystuff.sidebar.width.v1";
-  // v2 adopts the corrected product default once for existing installs: the
-  // left Rooms/Sites sidebar starts closed. After that first launch the user's
-  // own expand/collapse choice is persisted normally under this key.
-  const COLLAPSED_KEY = "allmystuff.sidebar.collapsed.v2";
-  const MIN_W = 232;
+  const MIN_W = 180;
   const MAX_W = 520;
-  // Default to the narrow (min) width, expanded — the panel stays out of the
-  // graph's way but its content is laid out to wrap multi-line when narrow.
-  const DEFAULT_W = MIN_W;
+  const DEFAULT_W = 288;
 
   function loadWidth(): number {
     try {
@@ -31,49 +21,22 @@
       return DEFAULT_W;
     }
   }
-  function loadCollapsed(): boolean {
-    // Start as a rail on every viewport. The user's own toggle (persisted)
-    // still wins after the corrected default has been applied once.
-    try {
-      const stored = localStorage.getItem(COLLAPSED_KEY);
-      if (stored !== null) return stored === "1";
-      return true;
-    } catch {
-      return true;
-    }
-  }
-
   let width = $state(loadWidth());
-  let collapsed = $state(loadCollapsed());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const normalMode = $derived(app.uiMode === "normal");
-
-  const roomAttention = $derived(
-    Object.values(app.roomKnocks).reduce((n, ks) => n + ks.length, 0),
-  );
+  const rail = $derived(!app.sidebarOpen);
+  const activeTab = $derived(app.filesWorkspaceOpen ? "files" : app.workspaceFeature);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
-  // If the CEC area is re-locked while the Help tab is showing, fall back to
-  // Sites so the panel never renders a tab that no longer exists.
-  $effect(() => {
-    if (!app.cecEnabled && app.sidebarTab === "help") app.sidebarTab = "sites";
-  });
-
-  function setCollapsed(v: boolean) {
-    collapsed = v;
-    try {
-      localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
-    } catch {
-      /* private mode — just don't persist */
-    }
+  function collapsePanel() {
+    app.sidebarOpen = false;
   }
 
-  function select(tab: "rooms" | "sites" | "help") {
-    // Sites, Rooms, and Help are useful without the device-detail tooling.
-    // Opening this panel therefore never changes the workspace mode.
-    app.sidebarTab = tab;
-    if (collapsed) setCollapsed(false);
-    if (tab !== "rooms") app.roomDraftOpen = false;
+  function select(tab: "files" | "sites" | "support") {
+    if (tab === "files") {
+      app.openFilesWorkspace();
+      return;
+    }
+    app.openFeature(tab, true);
   }
 
   // The grab handle does double duty: drag to resize, click (no drag) to
@@ -111,100 +74,89 @@
       }
     } else {
       // A click, not a drag → collapse.
-      setCollapsed(true);
+      collapsePanel();
     }
   }
 </script>
 
 <aside
   class="sidebar"
-  class:collapsed
-  class:normal={normalMode}
+  class:collapsed={rail}
   class:resizing
   bind:this={el}
-  style={collapsed ? "" : `width: ${width}px`}
+  style={rail ? "" : `width: ${width}px`}
   use:swipeToClose={{
     toward: "left",
-    onClose: () => setCollapsed(true),
-    enabled: () => isMobile() && !collapsed,
+    onClose: collapsePanel,
+    enabled: () => isMobile() && !rail,
   }}
 >
-  {#if collapsed}
-    <!-- The thin rail: tapping anywhere expands it (into the last-open tab);
-         the two icons expand straight into their own tab. -->
+  {#if rail}
     <div class="rail">
-      <button
-        class="rail-open"
-        title="Open sites & rooms"
-        aria-label="Open sites and rooms"
-        onclick={() => setCollapsed(false)}
-      ></button>
-      <button class="rail-btn" title="Sites" aria-label="Sites" onclick={() => select("sites")}>
+      <button class="rail-btn files" class:active={app.filesWorkspaceOpen} title={storageNotice || "Fleetfiles"}
+        aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => select("files")}>
+        <span aria-hidden="true">📁</span>
+        {#if storageNotice}<span class="rail-attn" aria-label={storageNotice}></span>{/if}
+      </button>
+      <button class="rail-btn" class:active={activeTab === "sites"} title="Sites" aria-label="Sites" onclick={() => select("sites")}>
         🌐
         {#if siteCount > 0}<span class="rail-count">{siteCount}</span>{/if}
       </button>
-      <button class="rail-btn" title="Rooms" aria-label="Rooms" onclick={() => select("rooms")}>
-        🪩
-        {#if app.rooms.length > 0}<span class="rail-count">{app.rooms.length}</span>{/if}
-        {#if roomAttention > 0}<span class="rail-attn" aria-label="{roomAttention} asking to join"></span>{/if}
+      <button class="rail-btn" class:active={activeTab === "support"} title="Support" aria-label="Support" onclick={() => select("support")}>
+        🛟
       </button>
-      {#if app.cecEnabled}
-        <button class="rail-btn" title="Support numbers" aria-label="Support numbers" onclick={() => select("help")}>
-          #
-        </button>
-      {/if}
+      <button class="rail-btn" class:active={app.uiMode !== "features" && !app.filesWorkspaceOpen}
+        title="Devices" aria-label="Devices" onclick={() => app.openDevices()}>🖥</button>
     </div>
   {:else}
     <div class="head">
-      <div class="tabs" role="tablist" aria-label="Sites and Rooms">
+      <div class="tabs" role="tablist" aria-label="Workspace tools">
+        <button class="tab" class:active={activeTab === "files"} role="tab" aria-selected={activeTab === "files"} aria-label="Files" title={storageNotice || "Fleetfiles"}
+          onclick={() => select("files")}>
+          <span aria-hidden="true">📁</span><span class="tab-label">Files</span>
+          {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
+        </button>
         <button
           class="tab"
-          class:active={app.sidebarTab === "sites"}
+          class:active={activeTab === "sites"}
           role="tab"
-          aria-selected={app.sidebarTab === "sites"}
+          aria-selected={activeTab === "sites"}
+          aria-label="Sites"
+          title="Sites"
           onclick={() => select("sites")}
         >
-          🌐 Sites
+          <span aria-hidden="true">🌐</span><span class="tab-label">Sites</span>
           {#if siteCount > 0}<span class="count">{siteCount}</span>{/if}
         </button>
         <button
           class="tab"
-          class:active={app.sidebarTab === "rooms"}
+          class:active={activeTab === "support"}
           role="tab"
-          aria-selected={app.sidebarTab === "rooms"}
-          onclick={() => select("rooms")}
+          aria-selected={activeTab === "support"}
+          aria-label="Support"
+          title="Support"
+          onclick={() => select("support")}
         >
-          🪩 Rooms
-          {#if app.rooms.length > 0}<span class="count">{app.rooms.length}</span>{/if}
-          {#if roomAttention > 0 && app.sidebarTab !== "rooms"}<span class="attn" title="{roomAttention} asking to join"></span>{/if}
+          <span aria-hidden="true">🛟</span><span class="tab-label">Support</span>
         </button>
-        {#if app.cecEnabled}
-          <button
-            class="tab"
-            class:active={app.sidebarTab === "help"}
-            role="tab"
-            aria-selected={app.sidebarTab === "help"}
-            onclick={() => select("help")}
-          >
-            # Support
-          </button>
-        {/if}
+        <button class="tab" role="tab" aria-selected="false" aria-label="Devices" title="Devices"
+          onclick={() => app.openDevices()}>
+          <span aria-hidden="true">🖥</span><span class="tab-label">Devices</span>
+        </button>
       </div>
-      <button class="collapse" title="Collapse" aria-label="Collapse sidebar" onclick={() => setCollapsed(true)}>‹</button>
+      <button class="collapse" title="Collapse" aria-label="Collapse sidebar" onclick={collapsePanel}>‹</button>
     </div>
 
     <div class="body" role="tabpanel">
-      {#if app.sidebarTab === "rooms"}
-        <RoomsTab />
-      {:else if app.sidebarTab === "help" && app.cecEnabled}
+      {#if activeTab === "files"}
+        {@render filesNavigator?.()}
+      {:else if activeTab === "support"}
         <HelpTab />
       {:else}
         <SitesTab />
       {/if}
     </div>
 
-    <!-- The grab handle: drag to resize, click to collapse. Snapped to the
-         panel's edge, with a 6-dot grip near the top. -->
     <div
       class="resizer"
       role="separator"
@@ -215,11 +167,7 @@
       onpointermove={onResizeMove}
       onpointerup={endResize}
       onpointercancel={endResize}
-    >
-      <span class="grip" aria-hidden="true">
-        <i></i><i></i><i></i><i></i><i></i><i></i>
-      </span>
-    </div>
+    ></div>
   {/if}
 </aside>
 
@@ -234,42 +182,12 @@
     background: var(--surface);
     border-right: 1px solid var(--line);
     z-index: 12;
+    container-type: inline-size;
   }
   .sidebar.collapsed {
     width: 2.75rem;
   }
-  /* Normal mode gives the closed graph the entire stage. Its rail lives just
-     outside the viewport; opening it restores the regular docked panel without
-     enabling Advanced's device-detail tooling. */
-  .sidebar.normal.collapsed {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 0;
-    border: 0;
-    background: transparent;
-    overflow: visible;
-  }
-  .sidebar.normal.collapsed .rail {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 2.75rem;
-    background: var(--surface);
-    border-right: 1px solid var(--line);
-    opacity: 0.16;
-    transform: translateX(-2.3rem);
-    transition: transform 0.22s ease, opacity 0.22s ease, box-shadow 0.22s ease;
-  }
-  .sidebar.normal.collapsed .rail:has(.rail-count, .rail-attn) {
-    opacity: 0.7;
-    transform: translateX(-1.75rem);
-  }
-  .sidebar.normal.collapsed .rail:hover,
-  .sidebar.normal.collapsed .rail:focus-within {
-    opacity: 1;
-    transform: translateX(0);
-    box-shadow: var(--shadow-md);
-  }
+  .rail-btn.active { color: var(--accent); background: var(--accent-soft); }
   /* Phone-width stages: the open panel floats over the graph (see the
      device drawer's twin rule). */
   @media (max-width: 700px) {
@@ -302,9 +220,13 @@
     min-width: 0;
   }
   .tab {
-    display: inline-flex;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
     align-items: center;
-    gap: 0.3rem;
+    justify-content: center;
+    gap: 0.12rem;
+    min-width: 0;
     border: none;
     background: transparent;
     color: var(--ink-soft);
@@ -316,6 +238,11 @@
     cursor: pointer;
     position: relative;
   }
+  .tab-label { white-space: nowrap; }
+  @container (max-width: 16rem) {
+    .tab-label { display: none; }
+    .tab { padding-inline: 0.25rem; }
+  }
   .tab:hover {
     background: var(--surface-2);
     color: var(--ink);
@@ -325,6 +252,9 @@
     color: var(--accent-ink);
   }
   .count {
+    position: absolute;
+    top: 0;
+    right: 0;
     font-size: 0.64rem;
     font-weight: 700;
     background: var(--surface-2);
@@ -373,11 +303,8 @@
     top: 0;
     bottom: 0;
     width: 10px;
-    cursor: grab;
+    cursor: ew-resize;
     touch-action: none;
-  }
-  .sidebar.resizing .resizer {
-    cursor: grabbing;
   }
   /* The hairline that lights up the whole edge on hover/resize. */
   .resizer::after {
@@ -394,44 +321,8 @@
   .sidebar.resizing .resizer::after {
     background: var(--accent);
   }
-  /* The 6-dot grip, near the top of the edge, snapped to the panel. */
-  .grip {
-    position: absolute;
-    top: 1.1rem;
-    /* straddle the panel's outer (right) edge, leaning into the gap */
-    right: -7px;
-    /* sit above the hover resize line, not under it */
-    z-index: 1;
-    display: grid;
-    grid-template-columns: repeat(2, 3px);
-    grid-auto-rows: 3px;
-    gap: 3px;
-    padding: 4px 2px;
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-    border: 1px solid var(--line-strong);
-    box-shadow: var(--shadow-sm);
-  }
-  .grip i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    transition: background 0.12s ease;
-  }
-  .resizer:hover .grip,
-  .sidebar.resizing .grip {
-    border-color: var(--accent);
-  }
-  .resizer:hover .grip i,
-  .sidebar.resizing .grip i {
-    background: var(--accent-ink);
-  }
   /* Collapsed rail */
   .rail {
-    position: relative;
-    /* Full height so the tap-to-open overlay below covers the whole collapsed
-       column, not just the icons — tapping anywhere on the rail opens it. */
     height: 100%;
     display: flex;
     flex-direction: column;
@@ -439,22 +330,8 @@
     gap: 0.4rem;
     padding: 0.6rem 0;
   }
-  /* A transparent, full-rail button under the icons: tapping anywhere on the
-     collapsed rail expands it. The two icon buttons sit above and expand
-     straight into their own tab. */
-  .rail-open {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    padding: 0;
-    z-index: 0;
-  }
   .rail-btn {
     position: relative;
-    z-index: 1;
     border: none;
     background: transparent;
     font-size: 1.15rem;

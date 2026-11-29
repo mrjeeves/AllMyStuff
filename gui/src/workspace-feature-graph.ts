@@ -1,0 +1,135 @@
+import { app } from "./store.svelte";
+import { displayName, isAppNode, type MeshNode } from "./types";
+import type { WorkspaceFeatureId } from "./workspace-features";
+
+export type FeatureNode = {
+  id: string;
+  name: string;
+  detail: string;
+  state?: string;
+  live?: boolean;
+  open?: () => void;
+};
+
+type FeatureBranch = { name: string; nodes: FeatureNode[]; empty?: string };
+type FeatureGraph = {
+  hub: string;
+  branches: FeatureBranch[];
+  action?: { label: string; run: () => void };
+};
+
+function nodeLabel(id: string): string {
+  const node = app.machineByAnyId(id);
+  return node ? displayName(node) : id.split("-")[0].slice(0, 10);
+}
+
+function deviceNode(node: MeshNode, detail: string, open?: () => void): FeatureNode {
+  return {
+    id: node.id,
+    name: displayName(node),
+    detail,
+    state: node.online ? "Online" : "Offline",
+    live: node.online,
+    open: node.online ? open : undefined,
+  };
+}
+
+export function featureGraph(feature: WorkspaceFeatureId, openSharePartner?: (personId: string) => void): FeatureGraph | null {
+  const devices = app.catalog.nodes.filter((node) => isAppNode(node) && !app.isCecOnlyNode(node));
+  const me = app.localNode?.label || "This device";
+  switch (feature) {
+    case "remote-control": {
+      const reachable = devices.filter((node) => app.consoleAccess(node).remote);
+      const streams = app.catalog.routes.flatMap((route) => {
+        const from = app.capabilityForDisplay(route.from);
+        const to = app.capabilityForDisplay(route.to);
+        if (!from || !to || route.media !== "display" || !app.isMe(to.node)) return [];
+        const device = reachable.find((node) => app.machineByAnyId(from.node)?.id === node.id);
+        return device ? [{ ...deviceNode(device, from.label, () => app.openConsole(device.id)), id: route.id, state: "Streaming", live: true }] : [];
+      });
+      return { hub: me, branches: [
+        { name: "Screen streams", nodes: streams, empty: "No screens are streaming here." },
+        { name: "Available desktops", nodes: reachable.map((node) =>
+          deviceNode(node, app.consoleAccess(node).control ? "View and control" : "View screen", () => app.openConsole(node.id)),
+        ), empty: "Claim a device or get a screen share to open it here." },
+      ] };
+    }
+    case "sites":
+      return { hub: me, branches: [
+        { name: "Local mappings", nodes: app.siteMappings.map((mapping) => ({
+          id: mapping.node + ":" + mapping.site,
+          name: mapping.label,
+          detail: nodeLabel(mapping.node) + " → " + app.siteUrl(mapping),
+          state: mapping.active === false ? "Reconnecting" : "Mapped",
+          live: mapping.active !== false,
+        })), empty: "Map a service to see its local address." },
+        { name: "Reachable services", nodes: app.sitesByMachine.flatMap(({ node, sites }) =>
+          sites.filter((site) => !app.siteMappingFor(node.id, site.id)).map((site) => ({
+            id: node.id + ":" + site.id, name: site.label, detail: displayName(node) + " · port " + site.port,
+            state: node.online ? "Map Site" : "Offline", open: node.online ? () => void app.mapSite(node.id, site) : undefined,
+          })),
+        ) },
+        { name: "Exposed from this device", nodes: app.myExposedSites.map((site) => ({
+          id: site.id, name: site.name, detail: "TCP port " + site.port, state: site.online ? "Listening" : "Offline", live: site.online,
+        })), empty: "Expose a listening port in Sites to share it." },
+      ] };
+    case "mapped-drives":
+      return { hub: me, action: { label: "Show devices", run: () => app.openDevices() }, branches: [
+        { name: "Mounted here", nodes: app.driveMappings.filter((drive) => drive.direction === "in").map((drive) => ({
+          id: drive.id, name: drive.drive, detail: drive.machine + (drive.mount ? " → " + drive.mount : ""),
+          state: drive.status, live: drive.status === "mounted",
+        })), empty: "No drives mapped here." },
+        { name: "Shared from here", nodes: app.driveMappings.filter((drive) => drive.direction === "out").map((drive) => ({
+          id: drive.id, name: drive.drive, detail: drive.machine, state: drive.status, live: drive.status === "shared" || drive.status === "mounted",
+        })) },
+        { name: "Available sources", nodes: app.driveSources.map((node) => deviceNode(node,
+          app.filesAllowed(node) ? "Browse eligible folders" : app.sharedFoldersFrom(node).length + " shared folders")),
+          empty: "Available folders and devices appear when you have access." },
+      ] };
+    case "terminal":
+      return { hub: me, branches: [
+        { name: "Local shell", nodes: devices.filter((node) => app.isMe(node.id) && app.consoleAccess(node).terminal)
+          .map((node) => deviceNode(node, "Terminal on this device", () => app.openTerminal(node.id))) },
+        { name: "Authorized hosts", nodes: devices.filter((node) => !app.isMe(node.id) && app.consoleAccess(node).terminal)
+          .map((node) => deviceNode(node, "Open or join a shell", () => app.openTerminal(node.id))), empty: "Host consoles appear when you have terminal access." },
+      ] };
+    case "rooms":
+      return { hub: me,
+        branches: app.rooms.map((room) => ({
+          name: room.name,
+          nodes: [
+            { id: room.id, name: room.name, detail: app.isJoinedAnywhere(room.id) ? "Open room" : "Join room",
+              state: app.isJoinedAnywhere(room.id) ? "Joined" : "Not joined", live: app.isJoinedAnywhere(room.id),
+              open: () => app.joinRoom(room.id) },
+            ...app.roomPresentDevices(room).filter((device) => !app.isMe(device.id))
+              .map((device) => deviceNode(device, "Present in " + room.name)),
+          ],
+        })),
+      };
+    case "sharing":
+      return { hub: me, branches: [
+        { name: "Shared with you", nodes: app.sharePartners.filter((p) => p.sharedWithYou.length > 0).map((p) => ({
+          id: p.person.id, name: p.person.name, detail: p.sharedWithYou.length + " incoming permissions",
+          open: openSharePartner && (() => openSharePartner(p.person.id)),
+        })), empty: "No incoming permissions." },
+        { name: "Shared by you", nodes: app.sharePartners.filter((p) => p.sharedByYou.length > 0).map((p) => ({
+          id: p.person.id, name: p.person.name, detail: p.sharedByYou.length + " outgoing permissions",
+          open: openSharePartner && (() => openSharePartner(p.person.id)),
+        })), empty: "No outgoing permissions." },
+      ] };
+    case "hardware-kvm":
+      return { hub: me, branches: [
+        { name: "Hardware and attached computers", nodes: devices.filter((node) => app.isKvm(node) && app.kvmDoors(node)).map((node) => {
+          const computer = app.kvmTargetNode(node);
+          return deviceNode(node, computer ? "Attached to " + displayName(computer) : "No computer attached",
+            app.consoleAccess(node).remote ? () => app.openConsole(node.id) : undefined);
+        }), empty: "Claim a compatible KVM to see its connection here." },
+      ] };
+    case "files":
+    case "private-networking":
+    case "agents":
+    case "always-on":
+    case "support":
+      return null;
+  }
+}

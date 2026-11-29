@@ -1,6 +1,5 @@
-//! "Always On" window/startup behaviour — whether closing or minimizing the
-//! main window keeps AllMyStuff alive in the tray / menu bar, and whether a
-//! login-item launch starts hidden.
+//! App-wide window preferences: Always On startup and tray behavior, and
+//! whether fullscreen remote viewers capture the mouse on click.
 //!
 //! The backend owns these preferences, not the front-end: the close / minimize
 //! decision is made in a native window-event handler, and the start-hidden
@@ -34,6 +33,10 @@ pub struct Behavior {
     /// tray instead of showing the window. Default off — offered as a toggle.
     #[serde(default)]
     pub start_minimized: bool,
+    /// A saved choice for all fullscreen remote windows. None lets a
+    /// webview carry over its earlier preference once.
+    #[serde(default)]
+    pub auto_hide_mouse: Option<bool>,
     /// Internal: whether the startup policy has been initialized. The stored
     /// name is retained for compatibility with releases that enabled the login
     /// item by default. New releases only mark initialization; they never
@@ -48,6 +51,7 @@ impl Default for Behavior {
             close_to_tray: false,
             minimize_to_tray: false,
             start_minimized: false,
+            auto_hide_mouse: None,
             autostart_defaulted: false,
         }
     }
@@ -62,7 +66,10 @@ pub struct WindowBehavior {
 impl WindowBehavior {
     /// Load the saved preference from disk (or start at the defaults).
     pub fn load() -> Self {
-        let path = store_path();
+        Self::load_from(store_path())
+    }
+
+    fn load_from(path: Option<PathBuf>) -> Self {
         let inner = path
             .as_ref()
             .and_then(|p| std::fs::read_to_string(p).ok())
@@ -101,30 +108,57 @@ impl WindowBehavior {
     pub fn mark_autostart_policy_initialized(&self) {
         let mut inner = self.inner.lock();
         inner.autostart_defaulted = true;
-        persist(&self.path, &inner);
+        let _ = persist(self.path.as_deref(), &inner);
     }
 
-    /// Update the preference and persist it. Returns the stored value (which
-    /// equals the input when the write succeeded).
-    pub fn set(&self, next: Behavior) -> Behavior {
+    /// Update only the Always On fields, leaving other preferences intact.
+    pub fn set_startup_behavior(
+        &self,
+        close_to_tray: bool,
+        minimize_to_tray: bool,
+        start_minimized: bool,
+    ) -> Behavior {
         let mut inner = self.inner.lock();
-        *inner = next;
-        persist(&self.path, &inner);
+        inner.close_to_tray = close_to_tray;
+        inner.minimize_to_tray = minimize_to_tray;
+        inner.start_minimized = start_minimized;
+        let _ = persist(self.path.as_deref(), &inner);
         *inner
+    }
+
+    pub fn auto_hide_mouse(
+        &self,
+        enabled: Option<bool>,
+        previous_browser_choice: Option<bool>,
+    ) -> std::io::Result<(bool, bool)> {
+        let mut inner = self.inner.lock();
+        let next = enabled
+            .or(inner.auto_hide_mouse)
+            .or(previous_browser_choice);
+        let changed = next != inner.auto_hide_mouse;
+        if changed {
+            let saved = Behavior {
+                auto_hide_mouse: next,
+                ..*inner
+            };
+            persist(self.path.as_deref(), &saved)?;
+            *inner = saved;
+        }
+        Ok((next.unwrap_or(false), changed))
     }
 }
 
-fn persist(path: &Option<PathBuf>, value: &Behavior) -> bool {
-    let Some(path) = path else {
-        return false;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    match serde_json::to_string_pretty(value) {
-        Ok(s) => std::fs::write(path, s).is_ok(),
-        Err(_) => false,
-    }
+fn persist(path: Option<&std::path::Path>, value: &Behavior) -> std::io::Result<()> {
+    let missing_dir =
+        || std::io::Error::new(std::io::ErrorKind::NotFound, "no preferences directory");
+    let path = path.ok_or_else(missing_dir)?;
+    let dir = path.parent().ok_or_else(missing_dir)?;
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(tmp.as_file_mut(), value)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// `~/.myownmesh/allmystuff-window.json` (MYOWNMESH_HOME-overridable), beside
@@ -135,7 +169,7 @@ fn store_path() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::Behavior;
+    use super::{Behavior, WindowBehavior};
 
     #[test]
     fn background_behavior_is_opt_in_by_default() {
@@ -143,6 +177,7 @@ mod tests {
         assert!(!behavior.close_to_tray);
         assert!(!behavior.minimize_to_tray);
         assert!(!behavior.start_minimized);
+        assert_eq!(behavior.auto_hide_mouse, None);
         assert!(!behavior.autostart_defaulted);
     }
 
@@ -152,5 +187,36 @@ mod tests {
         assert!(!behavior.close_to_tray);
         assert!(!behavior.minimize_to_tray);
         assert!(!behavior.start_minimized);
+        assert_eq!(behavior.auto_hide_mouse, None);
+    }
+
+    #[test]
+    fn auto_hide_mouse_migrates_once_and_survives_restarts_and_startup_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("allmystuff-window.json");
+        let prefs = WindowBehavior::load_from(Some(path.clone()));
+        assert_eq!(prefs.auto_hide_mouse(None, None).unwrap(), (false, false));
+        assert!(!path.exists());
+        assert_eq!(
+            prefs.auto_hide_mouse(None, Some(true)).unwrap(),
+            (true, true)
+        );
+        prefs.set_startup_behavior(true, true, false);
+        let reopened = WindowBehavior::load_from(Some(path.clone()));
+        assert_eq!(
+            reopened.auto_hide_mouse(None, Some(false)).unwrap(),
+            (true, false)
+        );
+        assert_eq!(
+            reopened.auto_hide_mouse(Some(false), None).unwrap(),
+            (false, true)
+        );
+        let reopened = WindowBehavior::load_from(Some(path));
+        assert_eq!(
+            reopened.auto_hide_mouse(None, Some(true)).unwrap(),
+            (false, false)
+        );
+        assert!(reopened.close_to_tray());
+        assert!(reopened.minimize_to_tray());
     }
 }

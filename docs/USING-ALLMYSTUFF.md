@@ -6,25 +6,40 @@ AllMyStuff becomes much simpler once you choose the relationship first:
 - **Share** for giving another person specific access.
 - **Mesh** for private reachability without granting access.
 - **Room** for a shared session with several participants.
-- **CEC Support** for a temporary customer and technician relationship.
+- **Support** for a temporary remote help session.
 
 Seeing a device is not the same as being allowed to use it. Every control in
 the app follows one of these relationships.
 
 ## The main view
 
-The graph is the home screen.
+**Features** is the default view. It shows the same grid as the website.
+Open a tile to see its devices, connections, and permissions. Use the feature
+bar to switch between views. AllMyStuff remembers the mode you choose.
 
-**Normal mode** is the everyday view. It keeps both sidebars out of the way,
-groups your devices by fleet, and puts the most useful labeled actions directly
-on each device.
+**Normal mode** groups your devices by fleet and puts common actions directly
+on each device card.
 
 **Advanced mode** keeps the same fleet grouping and adds the fuller device,
 routing, and graph controls. Use it when you need to inspect hardware, active
 connections, shares, or less common device actions.
 
-The left sidebar is available in either mode for sites, rooms, and help. The
-detail sidebar belongs to Advanced mode.
+The left sidebar starts with **Files**, which opens the Fleetfiles desktop.
+**Sites** and **Support** show their sidebar controls when opened from the
+sidebar or from Features. **Devices** returns to the last graph mode you
+used, Normal or Advanced.
+
+## First time setup
+
+On a device without a fleet, the app walks you through naming it and starting
+or joining a fleet. If you start one, your name is the owner name shown for
+that fleet. The practice claim teaches both steps using a demo device.
+
+Choose **Make claimable** on the device being added. On the owning computer,
+look for the claim badge in the top bar, a device card marked **claim**, or
+**Ready to claim** in List view. Choose **Claim this device**. You can use
+**Skip tour** at any step or interact with another part of the app to leave
+the tour.
 
 ## Add a computer to your fleet
 
@@ -103,7 +118,7 @@ power menu, and install-media controls when your relationship permits them.
 
 ## Files and drives
 
-**Files** is the middle app mode and the normal home of **Fleetfiles**, your
+**Files** in the left sidebar opens **Fleetfiles**, your
 fleet-wide logical filesystem. Fleetfiles paths do not name a computer. The app
 keeps namespace and version knowledge on the fleet, places verified file bodies
 on allocated storage, and retrieves only the bodies you open when they are not
@@ -126,7 +141,7 @@ versions. **Restore as current** fetches the exact verified body from an online
 fleet member when necessary, then creates a new current version rather than
 destroying later history. History defaults to 30 days, keeps current files
 first, and uses available allocated space beyond the retention target when it
-can. A dot on the Files mode button warns when the fleet is low on protected
+can. A dot on the Files button warns when the fleet is low on protected
 usable Files space. Open **Files** to read the matching notice below its toolbar.
 Choose **Manage storage** to review contributions and copy settings, or
 **Dismiss** to hide both the notice and the navigation dot for that issue.
@@ -257,6 +272,10 @@ The join form is always available. A disabled mesh can still be left.
 
 Rooms are for collaboration, not permanent ownership.
 
+Rooms appear above the devices on the graph. Each room shows whether you're
+in it and connects to the devices currently present. Select a room to join
+or reopen it. Use **Manage rooms** to create a room or handle invitations.
+
 Create or join a room, then explicitly offer the screens, control, cameras,
 microphones, chat, or files needed for that session. Room access stays scoped
 to the room.
@@ -278,17 +297,19 @@ Install media comes from an authorized fleet, shared, or support machine. The
 attached computer cannot also be the source because it is the destination that
 will reboot into the media.
 
-## CEC Support
+## Support
 
-CEC Support is deliberately separate from the ordinary device graph.
+Open **Support** in the sidebar or select **Features > Support**. To help
+another person, set your support name and enter the
+nine-digit support number displayed on their device. They review your request
+before a connection opens. Reconnect to a device from **Saved devices** or
+remove its saved entry when you no longer need it.
 
-Customers use the CEC Support app or a CEC KVM to ask for help. Technicians use
-the CEC Support directory and customer session rooms. A support session grants only the approved
-capabilities and should not turn either computer into a permanent fleet member
-or graph fixture.
-
-Use the customer number field to open a known customer directly. Remove stale
-support relationships from the row action when they are no longer needed.
+To receive help, go online for support and share your number with the person
+helping you. Their name and verification code appear under **Support access**.
+Approve the request there, or remove a saved approval with **Forget**.
+**Device information** shows your system, processor, graphics, memory, and
+storage in the same workspace.
 
 ## This device and settings
 
@@ -302,7 +323,7 @@ Settings opens to **This Device**, where you can:
 - Restart AllMyStuff or the device.
 
 The remaining tabs separate fleet management, sharing, meshes, remembered
-devices, CEC Support, Always On, updates, and destructive recovery actions.
+devices, Always On, updates, and destructive recovery actions.
 
 ## Headless machines
 
@@ -339,14 +360,9 @@ session.
 
 ### Support-number approval
 
-Connect to a new support customer by entering their nine-digit support number.
-Incoming requests on this computer appear in the main window with the technician's
-name and verification code. Approve once, approve for three hours, or decline.
-Existing standing-grant controls remain in CEC settings.
-
-Choose **# Support** on this computer or a PC or KVM in your fleet, in Normal
+Choose **Support** on this computer or a PC or KVM in your fleet, in Normal
 or Advanced mode (also available in the device details drawer). The dialog
-shows **that device's number**. Read it to your technician, approve or decline
+shows **that device's number**. Share it with the person helping you, approve or decline
 a pending request, or choose **Approve current or next request**. With no
 request pending this opens a five-minute wait for one request. Pressing again
 refreshes that wait; one request consumes it and receives three hours of
@@ -355,6 +371,6 @@ access. Older PCs need an AllMyStuff update to manage their approvals remotely.
 Support runs in the AllMyStuff node. The standalone support app is a thin
 client of that same service: discovery, requests, consent, and sessions do not
 require its window to be open. Managing another PC's approvals requires owner
-or fleet authority; a technician's support grant or an ordinary share does not
+or fleet authority; a support grant or an ordinary share does not
 give permission to approve further access. The KVM web UI, support card, and
 physical KVM button continue to use the appliance's shared approval window.

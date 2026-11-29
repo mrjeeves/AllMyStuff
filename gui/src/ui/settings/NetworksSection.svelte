@@ -129,9 +129,6 @@
       </div>
 
       <ul class="nets">
-        <!-- CEC Support customer rooms (`cec-…`) are filtered out here: they're
-             not ordinary meshes and are managed from the secret CEC tab, so a
-             technician keeps client connections separate from their own meshes. -->
         {#each app.normalNetworks as n (n.config_id)}
           {#if app.isFleetMesh(n)}
             <!-- The fleet IS a closed mesh, but this program treats it as its

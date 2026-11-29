@@ -63,6 +63,7 @@ notify = "8.2"
 # Resolves the user's home for the persisted "Always On" window preference
 # (window_behavior.rs), mirroring the node's networks store.
 dirs = "5"
+tempfile = "3"
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -147,6 +148,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Win32_Storage_FileSystem",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

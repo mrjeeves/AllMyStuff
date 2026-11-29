@@ -3,8 +3,13 @@
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
   import { displayName, mediaColor, humanBytes, isAppNode, MEDIA, type MediaKind } from "../types";
-  import type { MeshNode } from "../types";
+  import type { MeshNode, VirtualRoom } from "../types";
   import DrivePanel from "./DrivePanel.svelte";
+
+  let { practiceClaim = false, onPracticeClaim = () => {} }: {
+    practiceClaim?: boolean;
+    onPracticeClaim?: () => void;
+  } = $props();
 
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
   // never marquees and never starts the drag-to-share gesture. Taps still
@@ -260,6 +265,22 @@
   const SECTION_SUBHEAD = 24; // one mesh sub-band label inside a section
   const SECTION_GAP = 26;
   const SECTION_PAD = 14;
+  const ROOM_CARD_W = 202;
+  const ROOM_CELL_W = ROOM_CARD_W + 14;
+  const ROOM_CELL_H = 98;
+  const roomColumns = $derived(Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / ROOM_CELL_W)));
+  const roomRows = $derived(Math.ceil(app.rooms.length / roomColumns));
+  const roomBandHeight = $derived(46 + roomRows * ROOM_CELL_H + (practiceClaim ? 108 : 0));
+  const roomLayout = $derived.by(() => app.rooms.map((room, i) => {
+    const col = i % roomColumns;
+    const first = i - col;
+    const count = Math.min(roomColumns, app.rooms.length - first);
+    return {
+      room,
+      x: (width - count * ROOM_CELL_W) / 2 + ROOM_CELL_W * (col + 0.5),
+      y: GRID_MARGIN + 77 + Math.floor(i / roomColumns) * ROOM_CELL_H,
+    };
+  }));
 
   type Section = { key: string; label: string; x: number; y: number; w: number; h: number; count: number };
   type SubHead = { key: string; label: string; x: number; y: number; w: number };
@@ -270,7 +291,7 @@
       const sections: Section[] = [];
       const subheads: SubHead[] = [];
       const cols = Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / cellW));
-      let y = GRID_MARGIN;
+      let y = GRID_MARGIN + roomBandHeight;
       for (const g of fleetGroups) {
         // The section keeps one column count for the whole fleet, so the mesh
         // sub-bands stay aligned instead of each re-fitting its own width.
@@ -317,7 +338,7 @@
   // so the eye reads "my fleet, then everyone else's."
   const radialLayout = $derived.by((): Placed[] => {
     const cx = width / 2;
-    const cy = height / 2;
+    const cy = (height + Math.min(roomBandHeight, height / 2)) / 2;
     // Centre the local machine by its definitive marker (`kind === "this"`),
     // not by id: a presence snapshot can move `localId` to the real session id
     // before a scan re-homes the node off its first-scan placeholder, and we
@@ -328,7 +349,7 @@
     const others = fleetGroups.flatMap((g) => g.nodes).filter((n) => n.id !== me?.id);
     const placed: Placed[] = [];
     if (me) placed.push({ node: me, x: cx, y: cy });
-    const radius = Math.max(180, Math.min(width, height) / 2 - 130);
+    const radius = Math.max(105, Math.min(width, height - Math.min(roomBandHeight, height / 2)) / 2 - 95);
     others.forEach((n, i) => {
       const a = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, others.length);
       placed.push({ node: n, x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
@@ -461,6 +482,14 @@
   // there's nothing flowing to color or animate — just the physical wiring
   // made visible, so the graph reads "this KVM is plugged into that box".
   type Tether = { id: string; x1: number; y1: number; x2: number; y2: number };
+  const roomEdges = $derived.by((): Tether[] =>
+    roomLayout.flatMap(({ room, x, y }) =>
+      app.roomPresentDevices(room).flatMap((device) => {
+        const placed = posOf.get(device.id);
+        return placed ? [{ id: `${room.id}:${device.id}`, x1: x, y1: y, x2: placed.x, y2: placed.y }] : [];
+      }),
+    ),
+  );
   const kvmTethers = $derived.by((): Tether[] => {
     const out: Tether[] = [];
     for (const n of graphNodes) {
@@ -1349,6 +1378,36 @@
   });
 </script>
 
+{#snippet roomCard(room: VirtualRoom)}
+  {@const joined = app.isJoinedAnywhere(room.id)}
+  {@const present = app.roomPresentDevices(room)}
+  <button class="room-node" class:joined data-room-node={room.id}
+    onclick={() => app.joinRoom(room.id)} onpointerdown={(event) => event.stopPropagation()}>
+    <span class="room-icon" aria-hidden="true">◉</span>
+    <span class="room-copy">
+      <strong>{room.name}</strong>
+      <small>{joined ? "You're in this room" : "Not joined"} · {present.length} present</small>
+    </span>
+    {#if (app.roomKnocks[room.id]?.length ?? 0) > 0}<span class="room-knocks">Requests</span>{/if}
+  </button>
+{/snippet}
+
+{#snippet roomHeader()}
+  <div class="rooms-heading">
+    <strong>Rooms</strong>
+    <button onclick={() => (app.roomsDialog = "directory")} onpointerdown={(event) => event.stopPropagation()}>Manage rooms</button>
+  </div>
+{/snippet}
+
+{#snippet practiceDevice()}
+  <button class="practice-node" data-tour-action onclick={onPracticeClaim}
+    onpointerdown={(event) => event.stopPropagation()}>
+    <span aria-hidden="true">🖥</span>
+    <span><strong>Studio PC</strong><small>Demo device · ready to claim</small></span>
+    <span class="practice-label">＋ claim</span>
+  </button>
+{/snippet}
+
 <!-- The small console glyphs for the card buttons: remote desktop, files,
      terminal, sites, updates, plus the KVM set (Wi-Fi, firmware update, the
      attach link, and the attached machine's power/reset). Stroke uses
@@ -1460,6 +1519,7 @@
     class:grabbable={app.isMyDevice(n.id) && !isList}
     class:offline={!n.online}
     data-node-id={n.id}
+    data-tour-target={st.self ? "this-device" : undefined}
     style={placed
       ? `left: ${placed.x - nodeW / 2}px; top: ${placed.y - nodeH / 2}px; width: ${nodeW}px; min-height: ${nodeH}px;`
       : null}
@@ -1647,7 +1707,7 @@
       {/if}
       {#if app.supportAllowed(n)}
         <button class="cbtn" data-tip="Support number and approvals" aria-label="Support for {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">#</span><span class="action-label">Support</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">🛟</span><span class="action-label">Support</span></button>
       {/if}
       {#if app.kvmAllowed(n)}
         <!-- Advanced-only appliance controls. Sites lives in the settings gear
@@ -1818,6 +1878,11 @@
       <!-- edge layer -->
       <svg class="edges" width={stageW} height={stageH} aria-hidden="true">
         <g transform={layerTransformSvg}>
+      {#each roomEdges as tth (tth.id)}
+        <path class="wire-room" data-room-edge
+          d="M {tth.x1} {tth.y1} C {tth.x1} {(tth.y1 + tth.y2) / 2} {tth.x2} {(tth.y1 + tth.y2) / 2} {tth.x2} {tth.y2}"
+          fill="none" />
+      {/each}
       {#each kvmTethers as tth (tth.id)}
         <!-- The physical KVM↔machine wiring: a quiet dashed tether under the
              live media wires, with a plug dot at the KVM end. -->
@@ -1867,6 +1932,19 @@
 
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
+    <div class="room-band" style="top: {GRID_MARGIN}px; left: {GRID_MARGIN}px; width: {width - 2 * GRID_MARGIN}px;">
+      {@render roomHeader()}
+    </div>
+    {#each roomLayout as placed (placed.room.id)}
+      <div class="placed-room" style="width: {ROOM_CARD_W}px; left: {placed.x - ROOM_CARD_W / 2}px; top: {placed.y - 35}px;">
+        {@render roomCard(placed.room)}
+      </div>
+    {/each}
+    {#if practiceClaim}
+      <div class="placed-practice" style="left: {Math.max(GRID_MARGIN, width / 2 - 135)}px; top: {GRID_MARGIN + 40 + roomRows * ROOM_CELL_H}px;">
+        {@render practiceDevice()}
+      </div>
+    {/if}
     {#each sections as s (s.key)}
       <!-- grid view only: one labelled band per fleet -->
       <div
@@ -1923,6 +2001,18 @@
         </div>
       </div>
       <div class="list-scroll" bind:this={listScroll}>
+        <div class="room-list">
+          {@render roomHeader()}
+          {#each app.rooms as room (room.id)}
+            {@render roomCard(room)}
+          {/each}
+        </div>
+        {#if practiceClaim}
+          <div class="room-list">
+            <strong>Ready to claim</strong>
+            {@render practiceDevice()}
+          </div>
+        {/if}
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
             {#if graphNodes.length === 0}
@@ -2041,6 +2131,7 @@
         class:active={view === "grid"}
         title="Grid view: grouped by fleet"
         aria-label="Grid view, grouped by fleet"
+        data-tour-action={practiceClaim ? "" : undefined}
         onclick={() => setView("grid")}>⊞</button
       >
       <button
@@ -2048,6 +2139,8 @@
         class:active={view === "list"}
         title="List view: a searchable, fleet-grouped roster"
         aria-label="List view, grouped by fleet"
+        data-tour-action={practiceClaim ? "" : undefined}
+        data-tour-target={practiceClaim ? "claim-list" : undefined}
         onclick={() => setView("list")}>☰</button
       >
       {#if !normalMode && !isList}
@@ -2445,6 +2538,30 @@
 {/if}
 
 <style>
+  .room-band, .placed-room, .placed-practice { position: absolute; pointer-events: auto; }
+  .rooms-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; }
+  .rooms-heading strong { color: var(--ink-soft); font-size: 0.78rem; }
+  .rooms-heading button {
+    border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.32rem 0.6rem;
+    background: var(--surface); color: var(--ink-soft); font-size: 0.75rem;
+  }
+  .rooms-heading button:hover { color: var(--ink); border-color: var(--line-strong); }
+  .room-node, .practice-node {
+    display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 70px;
+    text-align: left; color: var(--ink); padding: 0.63rem 0.72rem;
+    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  }
+  .room-node:hover, .practice-node:hover { border-color: var(--accent); }
+  .room-node.joined { border-color: var(--ok); }
+  .room-node.joined small { color: var(--ok); }
+  .room-icon { color: var(--accent); font-size: 1.35rem; }
+  .room-copy { min-width: 0; }
+  .room-node strong, .practice-node strong { display: block; font-size: 0.88rem; overflow-wrap: anywhere; }
+  .room-node small, .practice-node small { display: block; color: var(--ink-soft); font-size: 0.72rem; margin-top: 0.16rem; }
+  .room-knocks, .practice-label { color: var(--accent); font-size: 0.68rem; white-space: nowrap; margin-left: auto; }
+  .practice-node { width: min(270px, 78vw); border-color: var(--accent); }
+  .wire-room { stroke: oklch(0.76 0.15 320 / 0.64); stroke-width: 2; stroke-dasharray: 5 5; pointer-events: none; }
+  .room-list { display: grid; gap: 0.55rem; padding: 0.7rem; }
   .canvas {
     position: relative;
     flex: 1;

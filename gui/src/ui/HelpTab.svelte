@@ -1,17 +1,11 @@
 <script lang="ts">
   // Connect by support number and revisit previously approved customers.
-  import { onMount, tick } from "svelte";
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import type { CecPeer } from "../tauri";
   import SupportDial from "./SupportDial.svelte";
 
   let { directoryOnly = false }: { directoryOnly?: boolean } = $props();
-
-  async function setSupportName() {
-    app.openFeature("support");
-    await tick();
-    document.getElementById("support-display-name")?.focus();
-  }
 
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
@@ -91,18 +85,7 @@
 </script>
 
 <div class="help">
-  {#if !directoryOnly}
-    <div class="support-head">
-      <strong>Offer support</strong>
-      <button class="btn small" onclick={() => app.openSupport(app.localId)}
-        disabled={!app.supportAllowed(app.localNode)}>Show your number</button>
-    </div>
-    {#if !app.cecAgentName.trim()}
-      <button class="btn small set-name" onclick={() => void setSupportName()}>Set a support name</button>
-    {/if}
-    <SupportDial />
-    <p class="notice">Enter the number shown on the other device or its KVM. They approve your request before you connect.</p>
-  {/if}
+  {#if !directoryOnly}<SupportDial inlineName />{/if}
 
   {#if known.online.length > 0 || known.offline.length > 0}
     {#snippet machine(c: CecPeer)}
@@ -230,11 +213,6 @@
 </div>
 
 <style>
-  .support-head {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem;
-    font-size: 0.8rem;
-  }
-  .set-name { align-self: start; }
   .help {
     display: flex;
     flex-direction: column;

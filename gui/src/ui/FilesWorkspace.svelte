@@ -4267,7 +4267,8 @@ function newTransferId(): string {
   {/if}
 
   <aside class="places" class:collapsed={!placesOpen}>
-    <button class="resize-edge places-edge" aria-label="Resize Navigator" onpointerdown={(event) => resizeSidebar(event, "places")}></button>
+    <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
+      onpointerdown={(event) => resizeSidebar(event, "places")}><span aria-hidden="true">↔</span></button>
     <div class="sidebar-head">
       <b>Navigator</b>
       <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
@@ -4618,7 +4619,8 @@ function newTransferId(): string {
   </main>
 
   <aside class="preview" class:collapsed={!previewOpen || !app.filesSettings.showPreview}>
-    <button class="resize-edge preview-edge" aria-label="Resize Preview" onpointerdown={(event) => resizeSidebar(event, "preview")}></button>
+    <button class="resize-edge preview-edge" aria-label="Resize Preview" title="Drag to resize"
+      onpointerdown={(event) => resizeSidebar(event, "preview")}><span aria-hidden="true">↔</span></button>
     <div class="sidebar-head preview-head">
       <b>Preview</b>
       <button class="sidebar-toggle" title="Show or hide Preview" aria-label="Show or hide Preview" onclick={togglePreview}>{previewOpen && app.filesSettings.showPreview ? "›" : "‹"}</button>
@@ -4814,11 +4816,22 @@ function newTransferId(): string {
 </section>
 
 <style>
-  .files-workspace { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template: auto 1fr / var(--places-width, 14rem) minmax(20rem, 1fr) var(--preview-width, 18rem); background: var(--bg); overflow: hidden; }
+  .files-workspace {
+    --sidebar-cap: max(2.5rem, calc((100% - 9rem) / 2));
+    --navigator-track: min(var(--places-width, 14rem), var(--sidebar-cap));
+    --preview-track: min(var(--preview-width, 18rem), var(--sidebar-cap));
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / var(--navigator-track) minmax(0, 1fr) var(--preview-track);
+    background: var(--bg);
+    overflow: hidden;
+    container-type: inline-size;
+  }
   .files-workspace.storage-attention { grid-template-rows: auto auto minmax(0, 1fr); }
-  .files-workspace.preview-hidden { grid-template-columns: var(--places-width, 14rem) minmax(20rem, 1fr) 2.5rem; }
-  .files-workspace.places-hidden { grid-template-columns: 2.5rem minmax(20rem, 1fr) var(--preview-width, 18rem); }
-  .files-workspace.places-hidden.preview-hidden { grid-template-columns: 2.5rem minmax(20rem, 1fr) 2.5rem; }
+  .files-workspace.preview-hidden { --preview-track: 2.5rem; }
+  .files-workspace.places-hidden { --navigator-track: 2.5rem; }
   button, input { font: inherit; }
   .filebar { grid-column: 1 / -1; display: flex; align-items: center; gap: .35rem; padding: .45rem .6rem; border-bottom: 1px solid var(--line); background: var(--surface); z-index: 4; }
   .opening-status { color: var(--ink-soft); font-size: .76rem; white-space: nowrap; }
@@ -4853,8 +4866,16 @@ function newTransferId(): string {
   .places.collapsed .sidebar-toggle, .preview.collapsed .sidebar-toggle { flex-basis: 1.8rem; width: 1.8rem; }
   .resize-edge { position: absolute; top: 0; bottom: 0; z-index: 5; width: 7px; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: ew-resize; }
   .resize-edge:hover { background: var(--accent-soft); }
+  .resize-edge span {
+    position: absolute; top: 3rem;
+    padding: 0.12rem 0.25rem; color: var(--ink-soft); font-size: 0.82rem; line-height: 1;
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-2);
+  }
+  .resize-edge:hover span { border-color: var(--accent); color: var(--accent-ink); }
   .places .places-edge { right: 0; width: 7px; }
+  .places-edge span { right: 0; }
   .preview .preview-edge { left: 0; width: 7px; }
+  .preview-edge span { left: 0; }
   .places h3 { margin: 1rem .5rem .35rem; color: var(--ink-faint); font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; }
   .places h3:first-child { margin-top: .2rem; }
   .places .sidebar-body > button, .computer-tree > button { width: 100%; display: flex; gap: .6rem; align-items: center; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -4946,8 +4967,8 @@ function newTransferId(): string {
   .version-history-meta button { margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; padding: .25rem .45rem; background: var(--surface-2); color: var(--ink); font-size: .78rem; }
   .version-history-empty { padding: 2rem; color: var(--muted); text-align: center; }.version-history-dialog footer { padding: .8rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
   .sharing-canvas { position: absolute; inset: 0; overflow: auto; padding: 2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.2rem; align-items: start; touch-action: none; }.share-map-help { grid-column: 1 / -1; margin: 0; color: var(--ink-faint); font-size: .74rem; }.share-frame { position: relative; z-index: 2; min-width: 0; min-height: 12rem; overflow: hidden; padding: 1rem; border: 1px solid var(--line-strong); border-radius: 16px; background: oklch(0.18 .025 285 / .92); }.share-frame h2 { margin: 0 0 .35rem; overflow-wrap: anywhere; font-size: 1rem; }.share-frame > p { color: var(--ink-faint); overflow-wrap: anywhere; font-size: .75rem; line-height: 1.45; }.canvas-frame.user { pointer-events: auto; z-index: 1; }
-  @media (max-width: 1050px) { .search-control { display: none; } }
-  @media (max-width: 760px) { .filebar { overflow-x: auto; }.sharing-canvas { grid-template-columns: 1fr; }.switch:first-of-type { display: none; } }
+  @container (max-width: 65rem) { .search-control { display: none; } }
+  @container (max-width: 47rem) { .filebar { overflow-x: auto; }.sharing-canvas { grid-template-columns: 1fr; }.switch:first-of-type { display: none; } }
   .share-frame.partner { border-color: var(--c-share); }.share-frame h3 { margin: 1rem 0 .45rem; color: var(--ink-faint); font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; }.share-items { min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: .5rem; }.share-file { min-width: 0; min-height: 5.75rem; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .45rem; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ink); text-align: center; }.share-file:hover { border-color: var(--line-strong); background: var(--surface-2); }.share-file i { font-style: normal; font-size: 2rem; }.share-file span { max-width: 100%; min-height: 2.4em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: .68rem; line-height: 1.2; }
   .file-tile.transfer-target { border-color: var(--accent); background: color-mix(in oklab, var(--accent-soft) 82%, transparent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 28%, transparent); }
   .operations-panel { position: fixed; right: 1rem; bottom: 1rem; z-index: 120; width: min(25rem, calc(100vw - 2rem)); max-height: min(32rem, calc(100vh - 7rem)); overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: .65rem; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow-lg); color: var(--ink); }

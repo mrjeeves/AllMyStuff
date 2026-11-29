@@ -9,13 +9,9 @@
   let { storageNotice = null }: { storageNotice?: string | null } = $props();
 
   const WIDTH_KEY = "allmystuff.sidebar.width.v1";
-  // Start as a rail until the user chooses to expand the Sites panel.
-  const COLLAPSED_KEY = "allmystuff.sidebar.collapsed.v2";
-  const MIN_W = 232;
+  const MIN_W = 180;
   const MAX_W = 520;
-  // Default to the narrow (min) width, expanded — the panel stays out of the
-  // graph's way but its content is laid out to wrap multi-line when narrow.
-  const DEFAULT_W = MIN_W;
+  const DEFAULT_W = 288;
 
   function loadWidth(): number {
     try {
@@ -25,42 +21,22 @@
       return DEFAULT_W;
     }
   }
-  function loadCollapsed(): boolean {
-    // Start as a rail on every viewport. The user's own toggle (persisted)
-    // still wins after the corrected default has been applied once.
-    try {
-      const stored = localStorage.getItem(COLLAPSED_KEY);
-      if (stored !== null) return stored === "1";
-      return true;
-    } catch {
-      return true;
-    }
-  }
-
   let width = $state(loadWidth());
-  let collapsed = $state(loadCollapsed());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const rail = $derived(collapsed || app.filesWorkspaceOpen || app.sidebarTab === "files"
-    || app.sidebarTab !== app.workspaceFeature);
+  const rail = $derived(app.filesWorkspaceOpen || app.sidebarTab !== app.workspaceFeature);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
-  function setCollapsed(v: boolean) {
-    collapsed = v;
-    try {
-      localStorage.setItem(COLLAPSED_KEY, v ? "1" : "0");
-    } catch {
-      /* private mode — just don't persist */
-    }
+  function collapsePanel() {
+    app.sidebarTab = "files";
   }
 
   function select(tab: typeof app.sidebarTab) {
-    app.sidebarTab = tab;
     if (tab === "files") {
+      app.sidebarTab = "files";
       app.filesWorkspaceOpen = !app.filesWorkspaceOpen;
       return;
     }
     app.openFeature(tab);
-    if (collapsed) setCollapsed(false);
   }
 
   // The grab handle does double duty: drag to resize, click (no drag) to
@@ -98,7 +74,7 @@
       }
     } else {
       // A click, not a drag → collapse.
-      setCollapsed(true);
+      collapsePanel();
     }
   }
 </script>
@@ -111,18 +87,17 @@
   style={rail ? "" : `width: ${width}px`}
   use:swipeToClose={{
     toward: "left",
-    onClose: () => setCollapsed(true),
+    onClose: collapsePanel,
     enabled: () => isMobile() && !rail,
   }}
 >
   {#if rail}
-    <!-- The rail can expand the last-open sidebar panel or open Fleetfiles. -->
     <div class="rail">
       <button
         class="rail-open"
         title="Expand workspace sidebar"
         aria-label="Expand workspace sidebar"
-        onclick={() => select(app.sidebarTab)}
+        onclick={() => select(app.workspaceFeature === "sites" || app.workspaceFeature === "support" ? app.workspaceFeature : "files")}
       ></button>
       <button class="rail-btn files" class:active={app.filesWorkspaceOpen} title={storageNotice || "Fleetfiles"}
         aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => select("files")}>
@@ -136,13 +111,15 @@
       <button class="rail-btn" class:active={app.workspaceFeature === "support"} title="Support" aria-label="Support" onclick={() => select("support")}>
         🛟
       </button>
+      <button class="rail-btn" class:active={app.uiMode !== "features" && !app.filesWorkspaceOpen}
+        title="Devices" aria-label="Devices" onclick={() => app.openDevices()}>🖥</button>
     </div>
   {:else}
     <div class="head">
       <div class="tabs" role="tablist" aria-label="Workspace tools">
-        <button class="tab" role="tab" aria-selected="false" title={storageNotice || "Fleetfiles"}
+        <button class="tab" role="tab" aria-selected="false" aria-label="Files" title={storageNotice || "Fleetfiles"}
           onclick={() => select("files")}>
-          📁 Files
+          <span aria-hidden="true">📁</span><span class="tab-label">Files</span>
           {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
         </button>
         <button
@@ -150,9 +127,11 @@
           class:active={app.sidebarTab === "sites"}
           role="tab"
           aria-selected={app.sidebarTab === "sites"}
+          aria-label="Sites"
+          title="Sites"
           onclick={() => select("sites")}
         >
-          🌐 Sites
+          <span aria-hidden="true">🌐</span><span class="tab-label">Sites</span>
           {#if siteCount > 0}<span class="count">{siteCount}</span>{/if}
         </button>
         <button
@@ -160,12 +139,18 @@
           class:active={app.sidebarTab === "support"}
           role="tab"
           aria-selected={app.sidebarTab === "support"}
+          aria-label="Support"
+          title="Support"
           onclick={() => select("support")}
         >
-          🛟 Support
+          <span aria-hidden="true">🛟</span><span class="tab-label">Support</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" aria-label="Devices" title="Devices"
+          onclick={() => app.openDevices()}>
+          <span aria-hidden="true">🖥</span><span class="tab-label">Devices</span>
         </button>
       </div>
-      <button class="collapse" title="Collapse" aria-label="Collapse sidebar" onclick={() => setCollapsed(true)}>‹</button>
+      <button class="collapse" title="Collapse" aria-label="Collapse sidebar" onclick={collapsePanel}>‹</button>
     </div>
 
     <div class="body" role="tabpanel">
@@ -176,8 +161,6 @@
       {/if}
     </div>
 
-    <!-- The grab handle: drag to resize, click to collapse. Snapped to the
-         panel's edge, with a 6-dot grip near the top. -->
     <div
       class="resizer"
       role="separator"
@@ -189,9 +172,7 @@
       onpointerup={endResize}
       onpointercancel={endResize}
     >
-      <span class="grip" aria-hidden="true">
-        <i></i><i></i><i></i><i></i><i></i><i></i>
-      </span>
+      <span class="grip" aria-hidden="true">↔</span>
     </div>
   {/if}
 </aside>
@@ -207,6 +188,7 @@
     background: var(--surface);
     border-right: 1px solid var(--line);
     z-index: 12;
+    container-type: inline-size;
   }
   .sidebar.collapsed {
     width: 2.75rem;
@@ -244,9 +226,13 @@
     min-width: 0;
   }
   .tab {
-    display: inline-flex;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
     align-items: center;
-    gap: 0.3rem;
+    justify-content: center;
+    gap: 0.12rem;
+    min-width: 0;
     border: none;
     background: transparent;
     color: var(--ink-soft);
@@ -258,6 +244,11 @@
     cursor: pointer;
     position: relative;
   }
+  .tab-label { white-space: nowrap; }
+  @container (max-width: 16rem) {
+    .tab-label { display: none; }
+    .tab { padding-inline: 0.25rem; }
+  }
   .tab:hover {
     background: var(--surface-2);
     color: var(--ink);
@@ -267,6 +258,9 @@
     color: var(--accent-ink);
   }
   .count {
+    position: absolute;
+    top: 0;
+    right: 0;
     font-size: 0.64rem;
     font-weight: 700;
     background: var(--surface-2);
@@ -315,11 +309,8 @@
     top: 0;
     bottom: 0;
     width: 10px;
-    cursor: grab;
+    cursor: ew-resize;
     touch-action: none;
-  }
-  .sidebar.resizing .resizer {
-    cursor: grabbing;
   }
   /* The hairline that lights up the whole edge on hover/resize. */
   .resizer::after {
@@ -336,7 +327,6 @@
   .sidebar.resizing .resizer::after {
     background: var(--accent);
   }
-  /* The 6-dot grip, near the top of the edge, snapped to the panel. */
   .grip {
     position: absolute;
     top: 1.1rem;
@@ -344,30 +334,19 @@
     right: -7px;
     /* sit above the hover resize line, not under it */
     z-index: 1;
-    display: grid;
-    grid-template-columns: repeat(2, 3px);
-    grid-auto-rows: 3px;
-    gap: 3px;
-    padding: 4px 2px;
+    padding: 0.12rem 0.25rem;
+    font-size: 0.82rem;
+    line-height: 1;
+    color: var(--ink-soft);
     border-radius: var(--r-sm);
     background: var(--surface-2);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-sm);
   }
-  .grip i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    transition: background 0.12s ease;
-  }
   .resizer:hover .grip,
   .sidebar.resizing .grip {
     border-color: var(--accent);
-  }
-  .resizer:hover .grip i,
-  .sidebar.resizing .grip i {
-    background: var(--accent-ink);
+    color: var(--accent-ink);
   }
   /* Collapsed rail */
   .rail {
@@ -381,9 +360,7 @@
     gap: 0.4rem;
     padding: 0.6rem 0;
   }
-  /* A transparent, full-rail button under the icons: tapping anywhere on the
-     collapsed rail expands it. The two icon buttons sit above and expand
-     straight into their own tab. */
+  /* The rail background opens the current sidebar or falls back to Files. */
   .rail-open {
     position: absolute;
     inset: 0;

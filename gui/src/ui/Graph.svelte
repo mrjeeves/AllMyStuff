@@ -1395,7 +1395,7 @@
 {#snippet roomHeader()}
   <div class="rooms-heading">
     <strong>Rooms</strong>
-    <button onclick={() => (app.roomsManagerOpen = true)} onpointerdown={(event) => event.stopPropagation()}>Manage rooms</button>
+    <button onclick={() => (app.roomsDialog = "directory")} onpointerdown={(event) => event.stopPropagation()}>Manage rooms</button>
   </div>
 {/snippet}
 

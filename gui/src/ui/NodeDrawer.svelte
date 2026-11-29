@@ -379,9 +379,7 @@
         onpointerup={endResize}
         onpointercancel={endResize}
       >
-        <span class="grip" aria-hidden="true">
-          <i></i><i></i><i></i><i></i><i></i><i></i>
-        </span>
+        <span class="grip" aria-hidden="true">↔</span>
       </div>
       <div class="drawer-body">
         <header class="head">
@@ -1194,20 +1192,16 @@
     overflow-x: hidden;
     padding: 1rem 1.1rem 2rem;
   }
-  /* The grab handle — a hair-line edge plus a 6-dot grip; drag to resize,
-     click to collapse. Mirrors the left panel's handle. */
+  /* Drag the edge to resize, or click to collapse. */
   .resizer {
     position: absolute;
     left: 0;
     top: 0;
     height: 100%;
     width: 10px;
-    cursor: grab;
+    cursor: ew-resize;
     z-index: 5;
     touch-action: none;
-  }
-  .drawer.resizing .resizer {
-    cursor: grabbing;
   }
   .resizer::after {
     content: "";
@@ -1230,30 +1224,19 @@
     left: -7px;
     /* sit above the hover resize line, not under it */
     z-index: 1;
-    display: grid;
-    grid-template-columns: repeat(2, 3px);
-    grid-auto-rows: 3px;
-    gap: 3px;
-    padding: 4px 2px;
+    padding: 0.12rem 0.25rem;
+    color: var(--ink-soft);
+    font-size: 0.82rem;
+    line-height: 1;
     border-radius: var(--r-sm);
     background: var(--surface-2);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-sm);
   }
-  .grip i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--ink-faint);
-    transition: background 0.12s ease;
-  }
   .resizer:hover .grip,
   .drawer.resizing .grip {
     border-color: var(--accent);
-  }
-  .resizer:hover .grip i,
-  .drawer.resizing .grip i {
-    background: var(--accent-ink);
+    color: var(--accent-ink);
   }
   /* Collapsed: a thin rail with just the affordances to come back. */
   .rail {

@@ -25,7 +25,9 @@ routing, and graph controls. Use it when you need to inspect hardware, active
 connections, shares, or less common device actions.
 
 The left sidebar starts with **Files**, which opens the Fleetfiles desktop.
-**Sites** and **Support** open their feature views alongside their controls.
+**Sites** and **Support** show their sidebar controls when opened from the
+sidebar or from Features. **Devices** returns to the last graph mode you
+used, Normal or Advanced.
 
 ## First time setup
 

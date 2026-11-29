@@ -644,7 +644,9 @@ function loadRememberedDevices(): string[] {
 }
 
 type UiMode = "normal" | "features" | "advanced";
+type DeviceMode = Exclude<UiMode, "features">;
 const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
+const DEVICE_MODE_STORE_KEY = "allmystuff.deviceMode.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
 export interface FilesSettings {
@@ -688,6 +690,14 @@ function loadUiMode(): UiMode {
   }
 }
 
+function loadDeviceMode(): DeviceMode {
+  try {
+    const mode = localStorage.getItem(DEVICE_MODE_STORE_KEY);
+    if (mode === "normal" || mode === "advanced") return mode;
+  } catch { /* Fall back to the existing mode preference. */ }
+  return loadUiMode() === "advanced" ? "advanced" : "normal";
+}
+
 class AppStore {
   // Under the real app the graph is built entirely from the live scan + mesh
   // presence, so it starts empty and fills with *your* stuff. The demo
@@ -700,9 +710,10 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   uiMode = $state<UiMode>(loadUiMode());
+  lastDeviceMode = $state<DeviceMode>(loadDeviceMode());
   workspaceFeature = $state<WorkspaceFeatureId | null>(null);
   filesWorkspaceOpen = $state(false);
-  roomsManagerOpen = $state(false);
+  roomsDialog = $state<"directory" | "join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -2810,8 +2821,10 @@ class AppStore {
       this.kvmRevealed = null;
     }
     if (!persist) return;
+    if (mode !== "features") this.lastDeviceMode = mode;
     try {
       localStorage.setItem(UI_MODE_STORE_KEY, mode);
+      if (mode !== "features") localStorage.setItem(DEVICE_MODE_STORE_KEY, mode);
     } catch {
       /* private mode — keep the choice for this session */
     }
@@ -2820,6 +2833,11 @@ class AppStore {
   openFeature(feature: WorkspaceFeatureId) {
     if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     this.workspaceFeature = feature;
+    if (feature === "sites" || feature === "support") this.sidebarTab = feature;
+  }
+
+  openDevices() {
+    this.setUiMode(this.lastDeviceMode);
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {

@@ -6,10 +6,11 @@
   // the room), makes new ones (open or invite-only), and pastes an id to
   // ask in. Joining opens the call: its own OS window on the desktop, the
   // in-page panel (RoomPanel) in the web preview.
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import type { RoomAccess } from "../types";
 
-  let { onRoomOpen }: { onRoomOpen: () => void } = $props();
+  let { mode, onRoomOpen }: { mode: "directory" | "join" | "create"; onRoomOpen: () => void } = $props();
 
   let draftName = $state("");
   let draftMembers = $state<string[]>([]);
@@ -18,6 +19,11 @@
   // The "paste an id you were given" affordance.
   let joinOpen = $state(false);
   let joinCode = $state("");
+
+  onMount(() => {
+    if (mode === "join") joinOpen = true;
+    if (mode === "create") openDraft();
+  });
 
   function toggleMember(id: string) {
     draftMembers = draftMembers.includes(id)
@@ -30,6 +36,7 @@
     draftName = "";
     draftMembers = [];
     draftAccess = "invite";
+    if (mode === "create") onRoomOpen();
   }
 
   function openDraft() {
@@ -46,6 +53,7 @@
     if (await app.knockRoom(joinCode)) {
       joinCode = "";
       joinOpen = false;
+      if (mode === "join") onRoomOpen();
     }
   }
 
@@ -118,6 +126,7 @@
   });
 </script>
 
+{#if mode === "directory"}
 <div class="tab-actions">
   {#if app.roomDraftOpen}
     <button class="btn small" onclick={() => (app.roomDraftOpen = false)}>Close</button>
@@ -131,11 +140,13 @@
     <button class="btn small primary" onclick={openDraft}>+ New room</button>
   {/if}
 </div>
+{/if}
 
 {#if joinOpen && !app.roomDraftOpen}
   <div class="join-code">
     <input
       placeholder="room:…  (paste an id you were given)"
+      aria-label="Room ID"
       bind:value={joinCode}
       onkeydown={(e) => e.key === "Enter" && knock()}
     />
@@ -158,6 +169,7 @@
     <input
       class="name-input"
       placeholder={app.defaultRoomName()}
+      aria-label="Room name"
       bind:value={draftName}
       onkeydown={(e) => e.key === "Enter" && create()}
     />
@@ -204,13 +216,13 @@
       {draftMembers.length === 0 ? "Create room (just this node)" : "Create room"}
     </button>
   </div>
-{:else if app.rooms.length === 0}
+{:else if mode === "directory" && app.rooms.length === 0}
   <p class="hint">
     No rooms yet. Make one to share your screen, sound or files with several machines at once.
   </p>
 {/if}
 
-{#if app.rooms.length > 0 && !app.roomDraftOpen}
+{#if mode === "directory" && app.rooms.length > 0 && !app.roomDraftOpen}
   <ul class="rooms">
     {#each app.rooms as r (r.id)}
       <!-- A room being read in its own window owns its unread badge —

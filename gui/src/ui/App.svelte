@@ -121,9 +121,11 @@
   }
 
   function closeRoomManager() {
-    app.roomsManagerOpen = false;
+    app.roomsDialog = null;
     app.roomDraftOpen = false;
   }
+  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID"
+    : app.roomsDialog === "create" ? "Create room" : "Manage rooms");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -230,7 +232,7 @@
     event.preventDefault();
     app.openFeature("support");
   }
-  if (event.key === "Escape" && app.roomsManagerOpen) closeRoomManager();
+  if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
 
 {#if videoTarget}
@@ -362,7 +364,6 @@
       <div class="graph-surface" inert={app.filesWorkspaceOpen || app.uiMode === "features"}>
         <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
-        {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
       </div>
       {#if app.uiMode === "features"}
         <div class="features-layer" inert={app.filesWorkspaceOpen}>
@@ -383,15 +384,18 @@
         </section>
       {/if}
     </div>
+    {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
     <RoomPanel />
   </main>
 
-  {#if app.roomsManagerOpen}
+  {#if app.roomsDialog}
     <div class="scrim room-manager">
-      <button class="room-backdrop" aria-label="Close room manager" onclick={closeRoomManager}></button>
-      <div class="room-manager-panel" role="dialog" aria-modal="true" aria-label="Manage rooms">
-        <header><strong>Rooms</strong><button class="btn small" onclick={closeRoomManager}>Close</button></header>
-        <RoomsTab onRoomOpen={closeRoomManager} />
+      <button class="room-backdrop" aria-label="Close room dialog" onclick={closeRoomManager}></button>
+      <div class="room-manager-panel" role="dialog" aria-modal="true" aria-label={roomsDialogTitle}>
+        <header><strong>{roomsDialogTitle}</strong><button class="btn small" onclick={closeRoomManager}>Close</button></header>
+        {#key app.roomsDialog}
+          <RoomsTab mode={app.roomsDialog} onRoomOpen={closeRoomManager} />
+        {/key}
       </div>
     </div>
   {/if}

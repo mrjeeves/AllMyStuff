@@ -3,10 +3,21 @@
   import { featureGraph } from "../workspace-feature-graph";
   import { featurePreview, workspaceFeatures, type WorkspaceFeature } from "../workspace-features";
   import { isMobile, isTauri, openCecWindow } from "../tauri";
+  import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
+  import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
+  import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
 
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
-  const graph = $derived(selected && selected.id !== "support" ? featureGraph(selected.id) : null);
+  const graph = $derived(selected ? featureGraph(selected.id) : null);
+  const updateLabel = $derived.by(() => {
+    const status = app.updateInfo;
+    const latest = app.updateOutcome?.latest ?? app.latestRelease;
+    const current = status?.current_version ?? app.localNode?.version;
+    if (status?.staged_version || app.updateApplied) return "Update ready";
+    if (current && latest) return isOlderVersion(current, latest) ? "Update available" : "Up to date";
+    return app.updateOutcome?.outcome === "up_to_date" ? "Up to date" : "Update status unavailable";
+  });
   let viewport: HTMLElement;
   let network = $state<HTMLElement>();
   let wires = $state<string[]>([]);
@@ -38,9 +49,13 @@
   });
 
   function choose(feature: WorkspaceFeature | null) {
-    app.workspaceFeature = feature?.id ?? null;
+    if (feature) app.openFeature(feature.id);
+    else app.workspaceFeature = null;
     viewport.scrollTop = 0;
-    if (feature?.id === "always-on") void app.loadServiceStatus();
+    if (feature?.id === "always-on" && !isMobile()) {
+      void app.loadUpdateStatus();
+      void app.loadLatestRelease();
+    }
   }
 
   function isCloseup(feature: WorkspaceFeature) {
@@ -71,6 +86,16 @@
         </div>
         {#if selected.id === "support" && isTauri() && !isMobile()}
           <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
+        {:else if selected.id === "always-on" && !isMobile()}
+          <div class="feature-actions">
+            <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
+            <button class="btn small" onclick={() => app.openSettings("always_on")}>Always On settings</button>
+          </div>
+        {:else if selected.id === "rooms"}
+          <div class="feature-actions">
+            <button class="btn small" onclick={() => (app.roomsDialog = "join")}>Join with an ID</button>
+            <button class="btn primary small" onclick={() => (app.roomsDialog = "create")}>Create room</button>
+          </div>
         {:else if graph?.action}
           <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
         {/if}
@@ -78,6 +103,11 @@
 
       {#if selected.id === "support"}
         <SupportWorkspace />
+      {:else if selected.id === "always-on"}
+        {#if isMobile()}<p>Always On controls are available on desktop devices.</p>
+        {:else}<AlwaysOnSection featureView />{/if}
+      {:else if selected.id === "private-networking"}
+        <NetworkingWorkspace />
       {:else if graph}
       <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
         <svg class="feature-wires" aria-hidden="true">
@@ -182,6 +212,9 @@
   h1 { margin: 0; font-size: clamp(1.65rem, 3vw, 2.35rem); letter-spacing: -0.03em; }
   p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
   .back { border: 0; padding: 0 0 0.45rem; color: var(--accent); background: none; font-size: 0.8rem; }
+  .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .update-status { color: var(--ink-soft); font-size: 0.76rem; }
+  .update-status.current { color: var(--ok); }
   .feature-grid {
     display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem;
   }

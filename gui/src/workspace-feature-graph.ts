@@ -38,7 +38,7 @@ function settings(tab: Parameters<typeof app.openSettings>[0], label: string) {
   return { label, run: () => app.openSettings(tab) };
 }
 
-export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): FeatureGraph {
+export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
   const devices = app.catalog.nodes.filter((node) => isAppNode(node) && !app.isCecOnlyNode(node));
   const me = app.localNode?.label || "This device";
   switch (feature) {
@@ -78,7 +78,7 @@ export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): F
         })), empty: "Expose a listening port in Sites to share it." },
       ] };
     case "mapped-drives":
-      return { hub: me, action: { label: "Show devices", run: () => app.setUiMode("normal") }, branches: [
+      return { hub: me, action: { label: "Show devices", run: () => app.openDevices() }, branches: [
         { name: "Mounted here", nodes: app.driveMappings.filter((drive) => drive.direction === "in").map((drive) => ({
           id: drive.id, name: drive.drive, detail: drive.machine + (drive.mount ? " → " + drive.mount : ""),
           state: drive.status, live: drive.status === "mounted",
@@ -104,7 +104,7 @@ export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): F
           .map((node) => deviceNode(node, "Open or join a shell", () => app.openTerminal(node.id))), empty: "Host consoles appear when you have terminal access." },
       ] };
     case "rooms":
-      return { hub: me, action: { label: "Manage rooms", run: () => (app.roomsManagerOpen = true) },
+      return { hub: me,
         branches: app.rooms.map((room) => ({
           name: room.name,
           nodes: [
@@ -135,17 +135,6 @@ export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): F
             app.consoleAccess(node).remote ? () => app.openConsole(node.id) : undefined);
         }), empty: "Claim a compatible KVM to see its connection here." },
       ] };
-    case "always-on": {
-      const service = app.serviceInfo;
-      const state = app.backendConnected ? service ? service.running ? "Running" : service.installed ? "Stopped" : "Off" : "Checking" : "Preview";
-      return { hub: me, action: settings("always_on", "Always On settings"), branches: [
-        { name: "Local service", nodes: [{
-          id: "service", name: "AllMyStuff background service",
-          detail: service?.enabled ? "Starts at " + (service.scope === "system" ? "boot" : "login") : "Keep this device available",
-          state, live: service?.running === true, open: () => app.openSettings("always_on"),
-        }] },
-      ] };
-    }
     case "device-setup":
       return { hub: me, action: settings("fleet", "Fleet settings"), branches: [
         { name: "Ready to claim", nodes: app.claimables.map((node) =>
@@ -154,17 +143,8 @@ export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): F
           deviceNode(node, app.isMe(node.id) ? "This device" : "In your fleet")) },
       ] };
     case "private-networking":
-      return { hub: me, action: settings("networks", "Mesh settings"), branches: [
-        ...app.normalNetworks.map((network) => ({
-          name: app.meshLabel(network),
-          nodes: devices.filter((node) => !app.isMe(node.id) && node.networks?.includes(network.network_id))
-            .map((node) => deviceNode(node, "On this mesh")),
-          empty: "No peers visible on this mesh.",
-        })),
-        { name: "Disabled meshes", nodes: app.normalDisabledNets.map((network) => ({
-          id: network.network_id, name: network.network_id, detail: "Membership retained", state: "Disabled",
-          open: () => app.openSettings("networks"),
-        })) },
-      ] };
+    case "always-on":
+    case "support":
+      return null;
   }
 }

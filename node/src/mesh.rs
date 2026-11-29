@@ -8313,6 +8313,11 @@ impl Mesh {
     pub async fn cec_status(&self) -> Result<Value, String> {
         let me = self.resolve_local_id().await;
         let mut status = self.cec.status(me.as_deref());
+        status["online"] = Value::Bool(
+            self.cec_customer_online
+                .try_lock()
+                .is_ok_and(|online| *online),
+        );
         // Old frontends may still inspect this retired field.
         status["help_watching"] = Value::Bool(false);
         Ok(status)

@@ -17,6 +17,7 @@ import type {
   HostWifi,
   KvmApiCallResult,
   ListeningService,
+  MachineSpecs,
   MediaKind,
   Person,
   Share,
@@ -2339,6 +2340,7 @@ export async function fleetMfaDisable(code: string): Promise<void> {
  *  the device key), its role, and the support area it's on. Null in web mode. */
 export interface CecStatus {
   number: string;
+  online?: boolean;
   /** Public directory; actual sessions use a private room for the customer. */
   network_id: string;
   role: "client" | "technician";
@@ -2390,6 +2392,10 @@ export type CecScope = "once" | "three_hours" | "forever";
 /** This node's CEC status. Null in web mode. */
 export function cecStatus(): Promise<CecStatus | null> {
   return tryInvoke<CecStatus>("cec_status");
+}
+
+export function machineSpecs(): Promise<MachineSpecs | null> {
+  return tryInvoke<MachineSpecs>("machine_specs");
 }
 
 /** Read or approve support on the selected device, including a remote PC. */
@@ -2812,7 +2818,7 @@ export async function openCecWindow(): Promise<void> {
 }
 
 /** True when THIS webview is the CEC console popout (`?cec=1`), so the main
- *  App renders just the console and CecSection hides its own pop-out button. */
+ *  App renders the standalone Support workspace. */
 export function isCecWindow(): boolean {
   if (typeof window === "undefined") return false;
   return new URLSearchParams(window.location.search).get("cec") === "1";

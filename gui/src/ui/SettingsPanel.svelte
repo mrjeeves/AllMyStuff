@@ -13,7 +13,6 @@
   import SharingSection from "./settings/SharingSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
-  import CecSection from "./settings/CecSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
@@ -24,7 +23,6 @@
     { id: "sharing", label: "Sharing", icon: "🤝" },
     { id: "networks", label: "Meshes", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
-    { id: "cec", label: "Support", icon: "🛟" },
     // "Always On" is desktop-only: it manages an OS background service
     // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
     // which exist on the phone/tablet - where the backend doesn't even register
@@ -47,7 +45,6 @@
     app.settingsTab = tab;
     if (tab === "updates") void app.loadUpdateStatus();
     if (tab === "fleet") void app.loadOwnedFleet();
-    if (tab === "cec") void app.loadCec();
     if (tab === "always_on") {
       void app.loadServiceStatus();
       void app.loadWindowBehavior();
@@ -86,8 +83,6 @@
         <SharingSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />
-      {:else if app.settingsTab === "cec"}
-        <CecSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}
         <AlwaysOnSection />
       {:else if app.settingsTab === "updates"}

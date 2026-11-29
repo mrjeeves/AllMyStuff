@@ -3446,6 +3446,15 @@ async fn device_support(
 
 /// This node's CEC snapshot: its support number, Silent room, role, hosting.
 #[tauri::command]
+async fn machine_specs(state: State<'_, AppState>) -> Result<Value, String> {
+    state
+        .node
+        .request("machine_specs", json!({}))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn cec_status(state: State<'_, AppState>) -> Result<Value, String> {
     state
         .node
@@ -5388,6 +5397,7 @@ fn main() {
             fleet_mfa_enroll,
             fleet_mfa_disable,
             device_support,
+            machine_specs,
             cec_status,
             cec_dial,
             cec_dial_node,

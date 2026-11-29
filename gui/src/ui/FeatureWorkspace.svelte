@@ -2,18 +2,14 @@
   import { app } from "../store.svelte";
   import { featureGraph } from "../workspace-feature-graph";
   import { featurePreview, workspaceFeatures, type WorkspaceFeature } from "../workspace-features";
+  import { isMobile, isTauri, openCecWindow } from "../tauri";
+  import SupportWorkspace from "./SupportWorkspace.svelte";
 
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
-  const graph = $derived(selected ? featureGraph(selected.id) : null);
+  const graph = $derived(selected && selected.id !== "support" ? featureGraph(selected.id) : null);
   let viewport: HTMLElement;
   let network = $state<HTMLElement>();
   let wires = $state<string[]>([]);
-
-  $effect(() => {
-    if (selected?.id !== "support") return;
-    void app.loadCec();
-    return app.watchCecPresence();
-  });
 
   $effect(() => {
     const stage = network;
@@ -66,16 +62,23 @@
     </nav>
   {/if}
   <div class="content">
-    {#if selected && graph}
+    {#if selected}
       <header class="view-head">
         <div>
           <button class="back" onclick={() => choose(null)}>← All features</button>
           <h1>{selected.title}</h1>
           <p>{selected.description}</p>
         </div>
-        {#if graph.action}<button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>{/if}
+        {#if selected.id === "support" && isTauri() && !isMobile()}
+          <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
+        {:else if graph?.action}
+          <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
+        {/if}
       </header>
 
+      {#if selected.id === "support"}
+        <SupportWorkspace />
+      {:else if graph}
       <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
         <svg class="feature-wires" aria-hidden="true">
           {#each wires as wire}<path d={wire} fill="none" />{/each}
@@ -119,6 +122,7 @@
           <p class="no-branches">Create a room or join one to see it here.</p>
         {/if}
       </div>
+      {/if}
     {:else}
       <header class="view-head">
         <div>

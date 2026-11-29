@@ -318,9 +318,7 @@ export type SettingsTab =
   | "always_on"
   | "updates"
   | "danger"
-  | "dev_tools"
-  // Support keeps its existing settings route and persisted preference keys.
-  | "cec";
+  | "dev_tools";
 
 /** Sub-pane within the Networks settings tab. The all-devices roster used to
  *  live here as a third "Devices" sub-tab; it's now a top-level Devices tab of
@@ -2819,6 +2817,11 @@ class AppStore {
     }
   }
 
+  openFeature(feature: WorkspaceFeatureId) {
+    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
+    this.workspaceFeature = feature;
+  }
+
   updateFilesSettings(patch: Partial<FilesSettings>) {
     this.filesSettings = {
       ...this.filesSettings,
@@ -3651,11 +3654,9 @@ class AppStore {
     this.openConsoleResolved(nodeId, node);
   }
 
-  /** Route a CEC customer's console ask through the Support tab: open the
-   *  tab (where the dial / waiting-for-approval system lives) and re-open the
-   *  session with that device on the support area. */
+  /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
-    this.openSettings("cec");
+    this.openFeature("support");
     const c = this.cecCustomers.find((x) => x.node && sameMachine(x.node, nodeId));
     if (c?.node && !this.cecDialing) void this.reconnectCec(c.node);
   }
@@ -9331,7 +9332,6 @@ class AppStore {
       void this.loadAutostart();
       void this.loadDebugLogging();
     }
-    if (tab === "cec") void this.loadCec();
   }
 
   // ---- CEC Support -------------------------------------------------

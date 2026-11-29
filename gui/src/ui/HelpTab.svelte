@@ -1,8 +1,17 @@
 <script lang="ts">
   // Connect by support number and revisit previously approved customers.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "../store.svelte";
   import type { CecPeer } from "../tauri";
+  import SupportDial from "./SupportDial.svelte";
+
+  let { directoryOnly = false }: { directoryOnly?: boolean } = $props();
+
+  async function setSupportName() {
+    app.openFeature("support");
+    await tick();
+    document.getElementById("support-display-name")?.focus();
+  }
 
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
@@ -82,42 +91,18 @@
 </script>
 
 <div class="help">
-  <div class="support-head">
-    <strong>Offer support</strong>
-    <button class="btn small" onclick={() => app.openSupport(app.localId)}
-      disabled={!app.supportAllowed(app.localNode)}>Show your number</button>
-  </div>
-  {#if !app.cecAgentName.trim()}
-    <button class="btn small set-name" onclick={() => app.openSettings("cec")}>Set your name to connect</button>
+  {#if !directoryOnly}
+    <div class="support-head">
+      <strong>Offer support</strong>
+      <button class="btn small" onclick={() => app.openSupport(app.localId)}
+        disabled={!app.supportAllowed(app.localNode)}>Show your number</button>
+    </div>
+    {#if !app.cecAgentName.trim()}
+      <button class="btn small set-name" onclick={() => void setSupportName()}>Set a support name</button>
+    {/if}
+    <SupportDial />
+    <p class="notice">Enter the number shown on the other device or its KVM. They approve your request before you connect.</p>
   {/if}
-  <form
-    class="dial"
-    aria-label="Connect to a device by support number"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void app.dialCec();
-    }}
-  >
-    <input
-      class="dial-input"
-      type="text"
-      inputmode="numeric"
-      autocomplete="off"
-      spellcheck="false"
-      placeholder="Support number"
-      aria-label="Support number"
-      bind:value={app.cecNumberDraft}
-    />
-    <button
-      class="dial-btn"
-      type="submit"
-      disabled={app.cecDialing || !app.cecNumberDraft.trim() || !app.cecAgentName.trim()}
-    >
-      {app.cecDialing ? "Connecting…" : "Connect"}
-    </button>
-  </form>
-
-  <p class="notice">Enter the number shown on the other device or its KVM. They approve your request before you connect.</p>
 
   {#if known.online.length > 0 || known.offline.length > 0}
     {#snippet machine(c: CecPeer)}
@@ -239,6 +224,8 @@
         </ul>
       {/if}
     </div>
+  {:else if directoryOnly}
+    <p class="notice">Devices you’ve helped appear here.</p>
   {/if}
 </div>
 
@@ -253,44 +240,6 @@
     flex-direction: column;
     gap: 0.6rem;
   }
-  .dial {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.4rem;
-  }
-  .dial-input {
-    min-width: 0;
-    padding: 0.48rem 0.55rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    color: var(--ink);
-    font: inherit;
-    font-size: 0.8rem;
-    font-variant-numeric: tabular-nums;
-  }
-  .dial-input:focus {
-    outline: 2px solid var(--accent-soft);
-    border-color: var(--accent);
-  }
-  .dial-btn {
-    border: none;
-    border-radius: var(--r-sm);
-    padding: 0.45rem 0.65rem;
-    background: var(--accent);
-    color: #fff;
-    font: inherit;
-    font-size: 0.76rem;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .dial-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-
-
   .notice {
     margin: 0;
     font-size: 0.78rem;

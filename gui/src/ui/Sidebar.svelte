@@ -59,8 +59,7 @@
       app.filesWorkspaceOpen = !app.filesWorkspaceOpen;
       return;
     }
-    app.setUiMode("features");
-    app.workspaceFeature = tab;
+    app.openFeature(tab);
     if (collapsed) setCollapsed(false);
   }
 

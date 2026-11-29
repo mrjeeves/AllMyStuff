@@ -297,16 +297,17 @@ will reboot into the media.
 
 ## Support
 
-Open **Support** in the sidebar, select **Features > Support**, or open
-**Settings > Support**. To help another person, enter your name and the
+Open **Support** in the sidebar or select **Features > Support**. To help
+another person, set your support name and enter the
 nine-digit support number displayed on their device. They review your request
 before a connection opens. Reconnect to a device from **Saved devices** or
 remove its saved entry when you no longer need it.
 
-To receive help, select **Show your support number** in Support and share it
-with the person helping you. The incoming request lists their name and
-verification code. You can approve it once, allow three hours of access, or
-decline. Manage saved approvals under **Settings > Support**.
+To receive help, go online for support and share your number with the person
+helping you. Their name and verification code appear under **Support access**.
+Approve the request there, or remove a saved approval with **Forget**.
+**Device information** shows your system, processor, graphics, memory, and
+storage in the same workspace.
 
 ## This device and settings
 
@@ -320,7 +321,7 @@ Settings opens to **This Device**, where you can:
 - Restart AllMyStuff or the device.
 
 The remaining tabs separate fleet management, sharing, meshes, remembered
-devices, Support, Always On, updates, and destructive recovery actions.
+devices, Always On, updates, and destructive recovery actions.
 
 ## Headless machines
 

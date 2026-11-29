@@ -228,7 +228,7 @@
 <svelte:window onkeydown={(event) => {
   if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
-    app.openSettings("cec");
+    app.openFeature("support");
   }
   if (event.key === "Escape" && app.roomsManagerOpen) closeRoomManager();
 }} />
@@ -466,7 +466,9 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  <CecApprovalPrompt />
+  {#if app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen || app.settingsOpen}
+    <CecApprovalPrompt />
+  {/if}
   <Toasts />
 </div>
 {/if}

@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { setWindowTitle } from "../tauri";
-  import CecSection from "./settings/CecSection.svelte";
+  import SupportWorkspace from "./SupportWorkspace.svelte";
   import SupportModal from "./SupportModal.svelte";
   import Toasts from "./Toasts.svelte";
 
@@ -14,7 +14,7 @@
 </script>
 
 <div class="cec-host">
-  <CecSection windowed={true} />
+  <SupportWorkspace />
   {#if app.supportFor}
     <SupportModal node={app.supportFor} />
   {/if}

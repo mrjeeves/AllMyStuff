@@ -38,7 +38,7 @@ function settings(tab: Parameters<typeof app.openSettings>[0], label: string) {
   return { label, run: () => app.openSettings(tab) };
 }
 
-export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph {
+export function featureGraph(feature: Exclude<WorkspaceFeatureId, "support">): FeatureGraph {
   const devices = app.catalog.nodes.filter((node) => isAppNode(node) && !app.isCecOnlyNode(node));
   const me = app.localNode?.label || "This device";
   switch (feature) {
@@ -144,34 +144,6 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph {
           detail: service?.enabled ? "Starts at " + (service.scope === "system" ? "boot" : "login") : "Keep this device available",
           state, live: service?.running === true, open: () => app.openSettings("always_on"),
         }] },
-      ] };
-    }
-    case "support": {
-      const supportSettings = () => app.openSettings("cec");
-      const local = app.localNode;
-      return { hub: me, branches: [
-        { name: "Offer support", nodes: [{
-          id: "connect", name: "Connect by support number",
-          detail: "Request access to another device and wait for approval.",
-          open: supportSettings,
-        }] },
-        { name: "Receive support", nodes: [
-          ...(local ? [{
-            id: "get-support", name: "Get support on this device",
-            detail: "Show your number and review connection requests.",
-            open: () => app.openSupport(local.id),
-          }] : []),
-          { id: "access", name: "Review support access",
-            detail: app.cecGrantList.length ? `${app.cecGrantList.length} saved approvals` : "Manage who can connect to you.",
-            open: supportSettings },
-        ] },
-        { name: "Saved devices", nodes: app.cecCustomersByRecent.map((device) => {
-          const waiting = app.cecWaitPhase(device.node);
-          return { id: device.number, name: app.cecCustomerName(device), detail: device.hostname || "Support connection",
-            state: waiting === "approval" ? "Waiting for approval" : waiting ? "Connecting" : device.online ? "Online" : "Offline",
-            live: device.online && !waiting,
-            open: () => void app.reconnectCec(device.node) };
-        }), empty: "Devices you support appear here after you connect." },
       ] };
     }
     case "device-setup":

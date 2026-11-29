@@ -906,7 +906,14 @@ pub async fn device_support(
         .await
 }
 
-/// This node's CEC snapshot: its support number, role, hosting.
+#[tauri::command]
+pub async fn machine_specs(
+    state: tauri::State<'_, crate::engine::EngineState>,
+) -> Result<Value, String> {
+    state.engine()?.request("machine_specs", json!({})).await
+}
+
+/// This node's support number and discovery status.
 #[tauri::command]
 pub async fn cec_status(
     state: tauri::State<'_, crate::engine::EngineState>,

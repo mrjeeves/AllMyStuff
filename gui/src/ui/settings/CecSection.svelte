@@ -1,25 +1,15 @@
 <script lang="ts">
-  // CEC Support: the technician's help-desk tab. Secret: it only appears once
-  // this install is in the CEC context (see SettingsPanel + App.cecRevealed).
-  //
-  // The technician fills in their Agent Name (the name a customer sees in the
-  // "*so-and-so* is trying to connect" prompt), types the number the customer
-  // read out, and connects: the customer then appears on the device graph as
-  // an ordinary peer with the normal screen/control features, gated by the
-  // customer approving this technician. The dialed customers are listed below
-  // from CEC state (not a graph group: the CEC mesh is Silent, no roster). The
-  // customer-side flow (answering the 3-choice prompt, the standing grant list)
-  // is shown too, so a build that hosts can drive it from here.
+  // The full Support view handles both outgoing connections and approval
+  // requests for this device.
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
-  import { isTauri, openCecWindow, type CecPeer, type CecScope } from "../../tauri";
+  import { isMobile, isTauri, openCecWindow, type CecPeer, type CecScope } from "../../tauri";
 
   // `windowed` = this is the popped-out CEC Console window (rendered by
   // CecHost), so the pop-out button hides itself.
   let { windowed = false }: { windowed?: boolean } = $props();
 
   const web = !isTauri();
-  const status = $derived(app.cecStatusInfo);
 
   // Keep the dialed customers' online state live only while the console is open
   //: refcounted in the store, so nothing polls once every CEC surface is gone.
@@ -115,9 +105,9 @@
 </script>
 
 <div class="section">
-  <h3>CEC Support</h3>
+  <h3>Support</h3>
   <p class="lead">
-    Connect to customers by support number.
+    Offer remote help by support number or manage access to this device.
   </p>
 
   {#if web}
@@ -126,16 +116,15 @@
     </section>
   {/if}
 
-  <!-- Agent name: the identity the customer sees -->
   <section class="block">
-    <div class="title">Agent name</div>
-    <p class="hint">
-      Customers see this name when you connect.
-    </p>
+    <div class="title"><label for="support-display-name">Your name</label></div>
+    <p class="hint">This appears on your connection request.</p>
     <input
       class="field"
+      id="support-display-name"
       type="text"
-      placeholder="e.g. Alex at CEC"
+      autocomplete="name"
+      placeholder="e.g. Alex"
       value={app.cecAgentName}
       oninput={(e) => app.setCecAgentName(e.currentTarget.value)}
     />
@@ -144,22 +133,23 @@
   <!-- Pop the console out into its own window: the technician's whole
        help-desk surface on its own screen while the main window keeps the
        device graph. Hidden inside the popout itself (nothing to pop). -->
-  {#if !windowed && !web}
+  {#if !windowed && !web && !isMobile()}
     <button class="popout" onclick={() => void openCecWindow()}>
       <span class="popout-ico" aria-hidden="true">⤢</span>
-      <span>Open the CEC Console in its own window</span>
+      <span>Open Support in its own window</span>
     </button>
   {/if}
 
-  <!-- Connect to a customer -->
   <section class="block">
-    <div class="title">Connect to a customer</div>
-    <p class="hint">Type the number the customer read out (e.g. <code>123 456 789</code>).</p>
+    <div class="title">Offer support</div>
+    <p class="hint">Enter the support number shown on the other device or its KVM.</p>
     <form class="dial" onsubmit={connect}>
       <input
         class="field mono"
         type="text"
-        placeholder="Customer number"
+        placeholder="Support number"
+        aria-label="Support number"
+        inputmode="numeric"
         autocomplete="off"
         spellcheck="false"
         bind:value={app.cecNumberDraft}
@@ -181,7 +171,7 @@
        given a private label you'll recognise. -->
   <section class="block">
     <div class="head">
-      <div class="title">Client meshes</div>
+      <div class="title">Saved devices</div>
       {#if app.cecStaleCount > 0}
         <button class="btn small danger" onclick={() => void app.removeStaleCec()}>
           Remove {app.cecStaleCount} stale
@@ -203,12 +193,12 @@
     {#if customers.length === 0}
       {#if !app.cecDialingNumber}
         <p class="notice">
-          No saved customers. Connect with a support number above.
+          No saved devices. Connect with a support number above.
         </p>
       {/if}
     {:else}
       <p class="hint">
-        Saved customers appear with the most recently used first.
+        Most recently connected devices appear first.
       </p>
       <ul class="rows">
         {#each customers as c (c.number)}
@@ -223,7 +213,7 @@
                     class="field rename"
                     type="text"
                     autofocus
-                    placeholder={c.label || "Customer name"}
+                    placeholder={c.label || "Device name"}
                     bind:value={aliasDraft}
                     onkeydown={(e) => {
                       if (e.key === "Enter") saveRename(c.number);
@@ -263,7 +253,7 @@
                   <button
                     class="btn small primary"
                     disabled={app.cecDialing}
-                    title="Connect and open their screen: the customer approves unless their standing access still covers you"
+                    title="Open their screen after approval"
                     onclick={() => void app.reconnectCec(c.node)}
                   >
                     Control
@@ -304,17 +294,11 @@
     {/if}
   </section>
 
-  <!-- Customer side: your number + inbound requests + standing grants. Shown
-       for a customer (never dialed anyone) or whenever there's live consent
-       state to manage. -->
-  {#if status?.role === "client" || requests.length > 0 || grants.length > 0}
     <section class="block">
-      <div class="title">Your support number</div>
-      {#if status?.number}
-        <p class="hint">
-          Your number is <code>{groupNumber(status.number)}</code>. Read it to your technician, then approve their incoming request.
-        </p>
-      {/if}
+      <div class="title">Receive support</div>
+      <p class="hint">Share your support number with the person helping you. Review their request before they connect.</p>
+      <button class="btn small" disabled={!app.supportAllowed(app.localNode)}
+        onclick={() => app.openSupport(app.localId)}>Show your support number</button>
 
       {#if requests.length > 0}
         <div class="subtitle">Trying to connect</div>
@@ -322,7 +306,7 @@
           {#each requests as r (r.session_id)}
             <li class="row col">
               <div class="who">
-                <b>{r.agent_name || "A technician"}</b>
+                <b>{r.agent_name || "Someone requesting access"}</b>
                 <span class="sub">
                   {r.want_control ? "wants to view + control" : "wants to view"} · code
                   <code>{r.verification_code}</code>
@@ -366,7 +350,6 @@
         </ul>
       {/if}
     </section>
-  {/if}
 </div>
 
 <style>

@@ -504,7 +504,7 @@
       <button
         class="btn console-open"
         disabled={app.cecDialing}
-        title="Connect and open a chat with this customer (dials them like Remote Control, opens chat only)"
+        title="Connect and open a chat with this device"
         onclick={() => cecPeer && void app.chatWithCustomer(cecPeer.node)}
       >
         💬 Chat{#if app.chatUnread[cecPeer.node]}<span class="chat-unread">{app.chatUnread[cecPeer.node]}</span>{/if}
@@ -512,7 +512,7 @@
     {/if}
 
     {#if app.supportAllowed(node)}
-      <button class="btn console-open" onclick={() => app.openSupport(node.id)}># Support</button>
+      <button class="btn console-open" onclick={() => app.openSupport(node.id)}>Support</button>
     {/if}
 
     <!-- Open the file manager: a finder-like view of that machine's disk,

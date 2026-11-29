@@ -8673,7 +8673,7 @@ impl Mesh {
     pub async fn cec_help_watch(self: &Arc<Self>, on: bool) -> Result<Value, String> {
         self.cec_stop_asking_help().await;
         if on {
-            return Err("Connect using the customer's support number instead.".into());
+            return Err("Connect using the device's support number.".into());
         }
         Ok(json!({ "watching": false }))
     }
@@ -8703,7 +8703,7 @@ impl Mesh {
         let (_, watcher_config) = crate::cec::help_watch_network_config();
         self.cec_join_silent(&area, watcher_config).await?;
         let node = self.cec_member_by_number(&area, &digits).await.ok_or_else(|| {
-            format!("No customer with support number {} is online. Have them open CEC Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
+            format!("No device with support number {} is online. Ask them to show their number in Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
         })?;
         self.cec_dial_node(node, agent_name).await
     }
@@ -9018,7 +9018,7 @@ impl Mesh {
         let canonical = crate::cec::pubkey_part(&peer).to_string();
         let network = self
             .network_for_peer(&peer)
-            .ok_or_else(|| "no live CEC session with this peer to carry chat".to_string())?;
+            .ok_or_else(|| "No active support session with this device".to_string())?;
         // `from` is THIS node's own side of the session, which is what the far
         // GUI aligns the bubble from. We are the technician exactly when we
         // dialed this peer (they sit in our dialed-customer directory);
@@ -9223,8 +9223,9 @@ impl Mesh {
                 self.sync_networks().await;
                 return Ok(());
             }
+            tracing::debug!(network_id, "couldn't join the support network");
             return Err(if err.is_empty() {
-                format!("couldn't join the CEC mesh {network_id}")
+                "Couldn't connect to the support network".to_owned()
             } else {
                 err
             });

@@ -14,7 +14,7 @@
     onPracticeOpen: () => void;
     onPracticeComplete: () => void;
     onStep: (next: FirstRunStep) => void;
-    onClose: () => void;
+    onClose: (restoreMode: boolean) => void;
   } = $props();
 
   let deviceName = $state("");
@@ -87,9 +87,9 @@
         if (event.type === "click") void tick().then(measure);
         return;
       }
-      onClose();
+      onClose(false);
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(true); };
     // The spotlight is paint-only. An outside interaction dismisses the tour
     // and the original event still reaches the control the user picked.
     window.addEventListener("pointerdown", outside, true);
@@ -180,7 +180,7 @@
       <label>Device name <input bind:value={deviceName} required maxlength="120" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" class="skip" onclick={onClose}>Skip tour</button>
+        <button type="button" class="skip" onclick={() => onClose(true)}>Skip tour</button>
         <button class="btn primary" disabled={busy || !deviceName.trim()}>Next · Set up a fleet</button>
       </div>
     </form>
@@ -204,7 +204,7 @@
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="button" class="skip" onclick={onClose}>Skip tour</button>
+        <button type="button" class="skip" onclick={() => onClose(true)}>Skip tour</button>
         <button class="btn primary" disabled={busy || (!existingFleet && !join && !ownerName.trim())
           || (join && !existingFleet && !app.localNode?.claimable)}>Next · Practice claiming</button>
       </div>
@@ -216,7 +216,7 @@
       <button class="btn small" disabled={armed} onclick={() => (armed = true)}>{armed ? "Ready to claim" : "Make claimable"}</button>
     </div>
     <div class="actions">
-      <button class="skip" onclick={onClose}>Skip tour</button>
+      <button class="skip" onclick={() => onClose(true)}>Skip tour</button>
       <button class="btn primary" disabled={!armed} onclick={() => onStep("claim")}>Next · Find and claim Studio PC</button>
     </div>
   {:else}
@@ -239,8 +239,8 @@
       {/if}
     {/if}
     <div class="actions">
-      <button class="skip" onclick={onClose}>Skip tour</button>
-      <button class="btn primary" disabled={!done} onclick={onClose}>Start using AllMyStuff</button>
+      <button class="skip" onclick={() => onClose(true)}>Skip tour</button>
+      <button class="btn primary" disabled={!done} onclick={() => onClose(true)}>Start using AllMyStuff</button>
     </div>
   {/if}
 </div>

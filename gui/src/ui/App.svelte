@@ -89,6 +89,7 @@
   let tourConsidered = $state(false);
   let practiceOpen = $state(false);
   let practiceComplete = $state(false);
+  let modeBeforeTour: typeof app.uiMode;
   const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
 
   $effect(() => {
@@ -100,7 +101,8 @@
     try {
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
-    app.setUiMode("normal");
+    modeBeforeTour = app.uiMode;
+    app.setUiMode("normal", false);
     tourStep = "name";
   });
 
@@ -108,7 +110,8 @@
     if (app.filesWorkspaceOpen) void refreshFleetStorageHealth();
   });
 
-  function closeTour() {
+  function closeTour(restoreMode: boolean) {
+    if (restoreMode) app.setUiMode(modeBeforeTour, false);
     tourStep = null;
     practiceOpen = false;
     practiceComplete = false;
@@ -220,19 +223,13 @@
     };
   });
 
-  // The secret handshake that reveals the CEC Support technician tab:
-  // Ctrl+Alt+Shift+C. A hidden gesture keeps the help-desk surface out of an
-  // ordinary user's way while a technician can always summon it.
-  function secretUnlock(e: KeyboardEvent) {
-    if (e.ctrlKey && e.altKey && e.shiftKey && (e.key === "C" || e.key === "c")) {
-      e.preventDefault();
-      app.toggleCecTab();
-    }
-  }
 </script>
 
 <svelte:window onkeydown={(event) => {
-  secretUnlock(event);
+  if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
+    event.preventDefault();
+    app.openSettings("cec");
+  }
   if (event.key === "Escape" && app.roomsManagerOpen) closeRoomManager();
 }} />
 

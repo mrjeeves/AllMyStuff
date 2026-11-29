@@ -41,14 +41,9 @@
   let collapsed = $state(loadCollapsed());
   let resizing = $state(false);
   let el = $state<HTMLElement | null>(null);
-  const rail = $derived(collapsed || app.filesWorkspaceOpen);
+  const rail = $derived(collapsed || app.filesWorkspaceOpen || app.sidebarTab === "files"
+    || app.sidebarTab !== app.workspaceFeature);
   const siteCount = $derived(app.sitesByMachine.reduce((n, g) => n + g.sites.length, 0));
-  // If the CEC area is re-locked while the Help tab is showing, fall back to
-  // Sites so the panel never renders a tab that no longer exists.
-  $effect(() => {
-    if (!app.cecEnabled && app.sidebarTab === "help") app.sidebarTab = "sites";
-  });
-
   function setCollapsed(v: boolean) {
     collapsed = v;
     try {
@@ -58,9 +53,14 @@
     }
   }
 
-  function select(tab: "sites" | "help") {
-    app.filesWorkspaceOpen = false;
+  function select(tab: typeof app.sidebarTab) {
     app.sidebarTab = tab;
+    if (tab === "files") {
+      app.filesWorkspaceOpen = !app.filesWorkspaceOpen;
+      return;
+    }
+    app.setUiMode("features");
+    app.workspaceFeature = tab;
     if (collapsed) setCollapsed(false);
   }
 
@@ -125,24 +125,27 @@
         aria-label="Expand workspace sidebar"
         onclick={() => select(app.sidebarTab)}
       ></button>
-      <button class="rail-btn" title="Sites" aria-label="Sites" onclick={() => select("sites")}>
-        🌐
-        {#if siteCount > 0}<span class="rail-count">{siteCount}</span>{/if}
-      </button>
       <button class="rail-btn files" class:active={app.filesWorkspaceOpen} title={storageNotice || "Fleetfiles"}
-        aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => (app.filesWorkspaceOpen = !app.filesWorkspaceOpen)}>
+        aria-label="Files" aria-pressed={app.filesWorkspaceOpen} onclick={() => select("files")}>
         <span aria-hidden="true">📁</span>
         {#if storageNotice}<span class="rail-attn" aria-label={storageNotice}></span>{/if}
       </button>
-      {#if app.cecEnabled}
-        <button class="rail-btn" title="Support numbers" aria-label="Support numbers" onclick={() => select("help")}>
-          #
-        </button>
-      {/if}
+      <button class="rail-btn" class:active={app.workspaceFeature === "sites"} title="Sites" aria-label="Sites" onclick={() => select("sites")}>
+        🌐
+        {#if siteCount > 0}<span class="rail-count">{siteCount}</span>{/if}
+      </button>
+      <button class="rail-btn" class:active={app.workspaceFeature === "support"} title="Support" aria-label="Support" onclick={() => select("support")}>
+        🛟
+      </button>
     </div>
   {:else}
     <div class="head">
       <div class="tabs" role="tablist" aria-label="Workspace tools">
+        <button class="tab" role="tab" aria-selected="false" title={storageNotice || "Fleetfiles"}
+          onclick={() => select("files")}>
+          📁 Files
+          {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
+        </button>
         <button
           class="tab"
           class:active={app.sidebarTab === "sites"}
@@ -153,28 +156,21 @@
           🌐 Sites
           {#if siteCount > 0}<span class="count">{siteCount}</span>{/if}
         </button>
-        <button class="tab" role="tab" aria-selected="false" title={storageNotice || "Fleetfiles"}
-          onclick={() => (app.filesWorkspaceOpen = true)}>
-          📁 Files
-          {#if storageNotice}<span class="attn" title={storageNotice}></span>{/if}
+        <button
+          class="tab"
+          class:active={app.sidebarTab === "support"}
+          role="tab"
+          aria-selected={app.sidebarTab === "support"}
+          onclick={() => select("support")}
+        >
+          🛟 Support
         </button>
-        {#if app.cecEnabled}
-          <button
-            class="tab"
-            class:active={app.sidebarTab === "help"}
-            role="tab"
-            aria-selected={app.sidebarTab === "help"}
-            onclick={() => select("help")}
-          >
-            # Support
-          </button>
-        {/if}
       </div>
       <button class="collapse" title="Collapse" aria-label="Collapse sidebar" onclick={() => setCollapsed(true)}>‹</button>
     </div>
 
     <div class="body" role="tabpanel">
-      {#if app.sidebarTab === "help" && app.cecEnabled}
+      {#if app.sidebarTab === "support"}
         <HelpTab />
       {:else}
         <SitesTab />

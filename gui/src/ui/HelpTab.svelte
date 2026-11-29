@@ -6,7 +6,10 @@
 
   // Keep the dialed customers' online dots live only while this sidebar is on
   // screen — refcounted in the store, so the poll stops the moment it's hidden.
-  onMount(() => app.watchCecPresence());
+  onMount(() => {
+    void app.loadCec();
+    return app.watchCecPresence();
+  });
 
   /** "123 456 789" — the spaced support number a customer reads out. */
   function groupNumber(n: string): string {
@@ -79,9 +82,17 @@
 </script>
 
 <div class="help">
+  <div class="support-head">
+    <strong>Offer support</strong>
+    <button class="btn small" onclick={() => app.openSupport(app.localId)}
+      disabled={!app.supportAllowed(app.localNode)}>Show your number</button>
+  </div>
+  {#if !app.cecAgentName.trim()}
+    <button class="btn small set-name" onclick={() => app.openSettings("cec")}>Set your name to connect</button>
+  {/if}
   <form
     class="dial"
-    aria-label="Connect to a customer by number"
+    aria-label="Connect to a device by support number"
     onsubmit={(e) => {
       e.preventDefault();
       void app.dialCec();
@@ -100,13 +111,13 @@
     <button
       class="dial-btn"
       type="submit"
-      disabled={app.cecDialing || !app.cecNumberDraft.trim()}
+      disabled={app.cecDialing || !app.cecNumberDraft.trim() || !app.cecAgentName.trim()}
     >
       {app.cecDialing ? "Connecting…" : "Connect"}
     </button>
   </form>
 
-  <p class="notice">Enter the support number shown on the customer’s app or KVM. They approve your request before you connect.</p>
+  <p class="notice">Enter the number shown on the other device or its KVM. They approve your request before you connect.</p>
 
   {#if known.online.length > 0 || known.offline.length > 0}
     {#snippet machine(c: CecPeer)}
@@ -122,7 +133,7 @@
                 class="rename"
                 type="text"
                 autofocus
-                placeholder={c.label || "Customer name"}
+                placeholder={c.label || "Device name"}
                 bind:value={aliasDraft}
                 onblur={() => saveRename(c.number)}
                 onkeydown={(e) => {
@@ -185,7 +196,7 @@
                 <button
                   class="chat-btn"
                   disabled={app.cecDialing}
-                  title="Chat: connect and message this customer (without taking their screen)"
+                  title="Connect and open a chat"
                   onclick={() => void app.chatWithCustomer(c.node)}
                 >
                   💬 Chat{#if app.chatUnread[c.node]}<span class="chat-badge">{app.chatUnread[c.node]}</span>{/if}
@@ -232,6 +243,11 @@
 </div>
 
 <style>
+  .support-head {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.4rem;
+    font-size: 0.8rem;
+  }
+  .set-name { align-self: start; }
   .help {
     display: flex;
     flex-direction: column;

@@ -3,11 +3,17 @@
   import { featureGraph } from "../workspace-feature-graph";
   import { featurePreview, workspaceFeatures, type WorkspaceFeature } from "../workspace-features";
 
-  let selected = $state<WorkspaceFeature | null>(null);
+  const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
   const graph = $derived(selected ? featureGraph(selected.id) : null);
   let viewport: HTMLElement;
   let network = $state<HTMLElement>();
   let wires = $state<string[]>([]);
+
+  $effect(() => {
+    if (selected?.id !== "support") return;
+    void app.loadCec();
+    return app.watchCecPresence();
+  });
 
   $effect(() => {
     const stage = network;
@@ -36,13 +42,29 @@
   });
 
   function choose(feature: WorkspaceFeature | null) {
-    selected = feature;
+    app.workspaceFeature = feature?.id ?? null;
     viewport.scrollTop = 0;
     if (feature?.id === "always-on") void app.loadServiceStatus();
+  }
+
+  function isCloseup(feature: WorkspaceFeature) {
+    return ["sites", "mapped-drives", "support"].includes(feature.id);
   }
 </script>
 
 <section class="features" aria-label="Features" bind:this={viewport}>
+  {#if selected}
+    <nav class="feature-subnav" aria-label="All features">
+      {#each workspaceFeatures as feature (feature.id)}
+        <button class="feature-jump" aria-current={feature.id === selected.id ? "page" : undefined}
+          onclick={() => choose(feature)}>
+          {feature.title}
+          <img class="feature-preview" src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
+            class:photo={feature.id === "hardware-kvm"} class:closeup={isCloseup(feature)} />
+        </button>
+      {/each}
+    </nav>
+  {/if}
   <div class="content">
     {#if selected && graph}
       <header class="view-head">
@@ -109,7 +131,7 @@
           <button class="tile" onclick={() => choose(feature)}>
             <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
               class:photo={feature.id === "hardware-kvm"}
-              class:closeup={["sites", "mapped-drives", "linux"].includes(feature.id)} />
+              class:closeup={isCloseup(feature)} />
             <span class="tile-body">
               <span class="tile-title">{feature.title}<span aria-hidden="true">→</span></span>
               <span class="tile-description">{feature.description}</span>
@@ -128,6 +150,27 @@
     background-size: 24px 24px; scrollbar-gutter: stable;
   }
   .content { max-width: 1220px; margin: auto; padding: clamp(1rem, 3vw, 2.55rem); }
+  .feature-subnav {
+    position: relative; z-index: 2; display: flex; flex-wrap: wrap; justify-content: center;
+    gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);
+  }
+  .feature-jump {
+    position: relative; padding: 0.38rem 0.56rem; white-space: nowrap; color: var(--ink-soft);
+    font: inherit; font-size: 0.8rem; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
+  }
+  .feature-jump[aria-current="page"] { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
+  .feature-jump:hover, .feature-jump:focus-visible { z-index: 1; color: var(--ink); background: var(--surface-2); }
+  .feature-preview {
+    position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+    width: clamp(94px, 14vw, 156px); aspect-ratio: 16 / 9; object-fit: cover; object-position: center 18%;
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm); box-shadow: var(--shadow-lg);
+    background: var(--bg); pointer-events: none; opacity: 0; visibility: hidden;
+    transition: opacity 120ms ease-out, visibility 120ms;
+  }
+  .feature-jump:focus-visible .feature-preview { opacity: 1; visibility: visible; }
+  @media (hover: hover) {
+    .feature-jump:hover .feature-preview { opacity: 1; visibility: visible; }
+  }
   .view-head {
     display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap;
     gap: 0.75rem; padding: 0 0 1rem;
@@ -148,8 +191,8 @@
     width: 100%; height: clamp(65px, 8.2vw, 116px); object-fit: cover; object-position: center 18%;
     display: block; background: var(--bg); border-bottom: 1px solid var(--line);
   }
-  .tile img.closeup { object-position: top center; }
-  .tile img.photo { object-fit: contain; padding: 0.4rem; }
+  img.closeup { object-position: top center; }
+  img.photo { object-fit: contain; padding: 0.4rem; }
   .tile-body { display: grid; gap: 0.27rem; width: 100%; padding: 0.62rem 0.75rem 0.72rem; }
   .tile-title { display: flex; justify-content: space-between; gap: 0.25rem; font-weight: 700; font-size: 0.93rem; }
   .tile-title span, .node-arrow { color: var(--accent); }
@@ -195,5 +238,5 @@
 
   @media (max-width: 950px) { .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 640px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .tile, .feature-preview { transition: none; } }
 </style>

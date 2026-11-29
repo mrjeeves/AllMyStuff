@@ -146,14 +146,34 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph {
         }] },
       ] };
     }
-    case "linux":
+    case "support": {
+      const supportSettings = () => app.openSettings("cec");
+      const local = app.localNode;
       return { hub: me, branches: [
-        { name: "Linux devices", nodes: devices.filter((node) => /linux|ubuntu|debian|fedora|arch|nixos/i.test(node.summary?.os || "") &&
-          (app.isMe(node.id) || app.standingOf(node).mine || app.consoleAccess(node).remote || app.consoleAccess(node).terminal))
-          .map((node) => deviceNode(node, node.summary?.os || "Linux",
-            app.consoleAccess(node).remote ? () => app.openConsole(node.id) : app.consoleAccess(node).terminal ? () => app.openTerminal(node.id) : undefined)),
-          empty: "No Linux devices you can access." },
+        { name: "Offer support", nodes: [{
+          id: "connect", name: "Connect by support number",
+          detail: "Request access to another device and wait for approval.",
+          open: supportSettings,
+        }] },
+        { name: "Receive support", nodes: [
+          ...(local ? [{
+            id: "get-support", name: "Get support on this device",
+            detail: "Show your number and review connection requests.",
+            open: () => app.openSupport(local.id),
+          }] : []),
+          { id: "access", name: "Review support access",
+            detail: app.cecGrantList.length ? `${app.cecGrantList.length} saved approvals` : "Manage who can connect to you.",
+            open: supportSettings },
+        ] },
+        { name: "Saved devices", nodes: app.cecCustomersByRecent.map((device) => {
+          const waiting = app.cecWaitPhase(device.node);
+          return { id: device.number, name: app.cecCustomerName(device), detail: device.hostname || "Support connection",
+            state: waiting === "approval" ? "Waiting for approval" : waiting ? "Connecting" : device.online ? "Online" : "Offline",
+            live: device.online && !waiting,
+            open: () => void app.reconnectCec(device.node) };
+        }), empty: "Devices you support appear here after you connect." },
       ] };
+    }
     case "device-setup":
       return { hub: me, action: settings("fleet", "Fleet settings"), branches: [
         { name: "Ready to claim", nodes: app.claimables.map((node) =>

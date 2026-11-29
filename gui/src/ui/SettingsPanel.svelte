@@ -24,10 +24,7 @@
     { id: "sharing", label: "Sharing", icon: "🤝" },
     { id: "networks", label: "Meshes", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
-    // The secret CEC Support tab - only present once this install is in the
-    // technician context (unlocked, or the node reports a CEC role). Placed
-    // near the end so it never crowds the everyday tabs.
-    ...(app.cecRevealed ? [{ id: "cec" as SettingsTab, label: "CEC Support", icon: "🛟" }] : []),
+    { id: "cec", label: "Support", icon: "🛟" },
     // "Always On" is desktop-only: it manages an OS background service
     // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
     // which exist on the phone/tablet - where the backend doesn't even register

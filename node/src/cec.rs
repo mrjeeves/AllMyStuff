@@ -1303,7 +1303,7 @@ pub fn help_network_config() -> (String, Value) {
     let config = json!({
         "id": network_id,
         "network_id": network_id,
-        "label": "CEC Support",
+        "label": "Support",
         "kind": "silent",
         // This room is a directory, never a data network. Even a stale or
         // hostile one-sided dial must not become an admitted mesh link.
@@ -1333,7 +1333,7 @@ pub fn session_network_config(number: &str) -> (String, Value) {
     let config = json!({
         "id": network_id,
         "network_id": network_id,
-        "label": format!("CEC Support {}", grouped_number(number)),
+        "label": format!("Support {}", grouped_number(number)),
         "kind": "silent",
         // The technician's deliberate dial opens the transport. Human access
         // is still gated by the CEC consent request on every privileged path.

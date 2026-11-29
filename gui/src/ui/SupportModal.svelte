@@ -56,7 +56,7 @@
       <button class="btn" disabled={busy} onclick={() => void refresh(false)}>Try again</button>
     {:else}
       <div><p>Support number</p><strong class="number">{number || "Starting…"}</strong></div>
-      <p>Share this number with your technician, then approve their request below.</p>
+      <p>Share this number with the person helping you, then approve their request below.</p>
       {#if status.approvalRemainingSeconds !== undefined}
         <p>{seconds > 0 ? `Waiting for one request · ${countdown} left` : "Approval window closed"}</p>
         <button class="btn primary" disabled={busy} onclick={() => void decide("arm")}>
@@ -66,10 +66,10 @@
       {:else}
         <p>Update this device to enable support-request approvals here.</p>
       {/if}
-      {#if status.authorised}<p>A technician has an active access grant.</p>{/if}
+      {#if status.authorised}<p>Someone currently has approved support access.</p>{/if}
       {#each status.pending ?? [] as request (request.technician + request.sessionId)}
         <div class="request">
-          <p><strong>{request.agentName || "A technician"}</strong> wants to connect. Verify code <strong>{request.verificationCode}</strong> with your technician.</p>
+          <p><strong>{request.agentName || "Someone"}</strong> wants to connect. Confirm code <strong>{request.verificationCode}</strong> with them.</p>
           <div class="actions">
             <button class="btn primary" disabled={busy} onclick={() => void decide("approve", request.technician, request.sessionId)}>Approve for 3 hours</button>
             <button class="btn" disabled={busy} onclick={() => void decide("deny", request.technician, request.sessionId)}>Decline</button>

@@ -1707,7 +1707,7 @@
       {/if}
       {#if app.supportAllowed(n)}
         <button class="cbtn" data-tip="Support number and approvals" aria-label="Support for {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">#</span><span class="action-label">Support</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">🛟</span><span class="action-label">Support</span></button>
       {/if}
       {#if app.kvmAllowed(n)}
         <!-- Advanced-only appliance controls. Sites lives in the settings gear

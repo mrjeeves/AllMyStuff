@@ -34,7 +34,7 @@
     {:else}
       Startup and sign-out behavior depend on the operating system.
     {/if}
-    Remote screen access depends on the OS and desktop session.
+    Remote screen access still requires signing in to the OS.
   </p>
 </figure>
 

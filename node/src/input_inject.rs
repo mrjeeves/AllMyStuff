@@ -288,8 +288,8 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
     let mut buttons: HashMap<(String, u64), Vec<Button>> = HashMap::new();
     // Windows only: keeps this thread attached to whichever desktop is taking
     // input. Without it every synthesized event goes to the desktop the thread
-    // started on, so the moment Windows switches to the secure desktop (a UAC
-    // prompt) the technician is typing into a desktop nobody is looking at.
+    // started on, so when Windows switches to sign-in or UAC the input goes
+    // to the desktop that was active before the switch.
     // Inert off Windows.
     let mut desktop = crate::win_privilege::DesktopFollower::new();
     // A desktop switch is a human opening a UAC prompt, not something that can
@@ -329,7 +329,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                             "input: following desktop switch to {:?}{}",
                             desktop.desktop_name(),
                             if desktop.on_secure_desktop() {
-                                " (secure desktop — UAC prompt)"
+                                " (secure desktop)"
                             } else {
                                 ""
                             }

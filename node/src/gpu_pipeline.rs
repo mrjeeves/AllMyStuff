@@ -167,8 +167,7 @@ impl Drop for ClockKeeper {
     }
 }
 
-/// The per-route GPU conversion stage: BGRA texture in, NV12 texture out,
-/// plus the device manager the encoder MFT opens with.
+/// The per-route GPU conversion stage: BGRA texture in, NV12 texture out.
 pub struct GpuConvert {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -176,7 +175,6 @@ pub struct GpuConvert {
     video_context: ID3D11VideoContext,
     processor: ID3D11VideoProcessor,
     enumerator: ID3D11VideoProcessorEnumerator,
-    manager: IMFDXGIDeviceManager,
     in_size: (u32, u32),
     out_size: (u32, u32),
     ring: Vec<(ID3D11Texture2D, ID3D11VideoProcessorOutputView)>,
@@ -223,6 +221,20 @@ pub(crate) fn create_video_device() -> Result<(ID3D11Device, ID3D11DeviceContext
         let _ = mt.SetMultithreadProtected(true);
         Ok((device, context))
     }
+}
+
+/// Bind the shared device to a Media Foundation manager on the encoder thread.
+pub(crate) fn encoder_device_manager(
+    device: &ID3D11Device,
+) -> Result<IMFDXGIDeviceManager, String> {
+    let mut reset_token = 0u32;
+    let mut manager = None;
+    unsafe { MFCreateDXGIDeviceManager(&mut reset_token, &mut manager) }
+        .map_err(|e| format!("MFCreateDXGIDeviceManager: {e}"))?;
+    let manager = manager.ok_or("MFCreateDXGIDeviceManager returned nothing")?;
+    unsafe { manager.ResetDevice(device, reset_token) }
+        .map_err(|e| format!("DXGI device manager ResetDevice: {e}"))?;
+    Ok(manager)
 }
 
 impl GpuConvert {
@@ -286,15 +298,6 @@ impl GpuConvert {
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &stream_cs);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &output_cs);
 
-            let mut reset_token = 0u32;
-            let mut manager: Option<IMFDXGIDeviceManager> = None;
-            MFCreateDXGIDeviceManager(&mut reset_token, &mut manager)
-                .map_err(|e| format!("MFCreateDXGIDeviceManager: {e}"))?;
-            let manager = manager.ok_or("MFCreateDXGIDeviceManager returned nothing")?;
-            manager
-                .ResetDevice(&device, reset_token)
-                .map_err(|e| format!("DXGI device manager ResetDevice: {e}"))?;
-
             Ok(GpuConvert {
                 device,
                 context,
@@ -302,7 +305,6 @@ impl GpuConvert {
                 video_context,
                 processor,
                 enumerator,
-                manager,
                 in_size: (in_w, in_h),
                 out_size: (out_w, out_h),
                 ring: Vec::new(),
@@ -310,12 +312,6 @@ impl GpuConvert {
                 busy: [false; NV12_RING],
             })
         }
-    }
-
-    /// The device manager the encoder MFT must be opened with for this lane
-    /// (via `MFT_MESSAGE_SET_D3D_MANAGER`).
-    pub fn manager(&self) -> IMFDXGIDeviceManager {
-        self.manager.clone()
     }
 
     /// The device the capture side should create its duplication on so the
@@ -529,7 +525,14 @@ mod tests {
             eprintln!("SKIP: no hardware H.264 MFT");
             return;
         };
-        let mut enc = match first.open_with_manager(w, h, 30, 4_000_000, Some(&gpu.manager())) {
+        let manager = match encoder_device_manager(&gpu.device()) {
+            Ok(manager) => manager,
+            Err(error) => {
+                eprintln!("SKIP: DXGI device manager unavailable: {error}");
+                return;
+            }
+        };
+        let mut enc = match first.open_with_manager(w, h, 30, 4_000_000, Some(&manager)) {
             Ok(e) => e,
             Err(e) => {
                 eprintln!("SKIP: MFT open with device manager failed: {e}");

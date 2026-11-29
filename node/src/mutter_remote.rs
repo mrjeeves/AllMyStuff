@@ -278,13 +278,29 @@ pub fn open(monitor_id: Option<u32>) -> Result<NativeCapture, String> {
     open_on(connection()?, monitor_id)
 }
 
+fn remote_desktop_error(stage: &str, error: zbus::Error) -> String {
+    let detail = error.to_string();
+    let reason = detail.to_ascii_lowercase();
+    if [
+        "session creation inhibited",
+        "session inhibited",
+        "session is locked",
+    ]
+    .into_iter()
+    .any(|message| reason.contains(message))
+    {
+        return format!("GNOME paused desktop sharing. Use a hardware KVM or sign in at the computer, then reconnect. ({detail})");
+    }
+    format!("GNOME remote desktop {stage}: {detail}")
+}
+
 fn open_on(conn: Connection, monitor_id: Option<u32>) -> Result<NativeCapture, String> {
     let monitors = read_monitors(&conn)?;
     let monitor = select_monitor(&monitors, monitor_id)?;
     let manager = Proxy::new(&conn, REMOTE, REMOTE_PATH, REMOTE).map_err(|e| e.to_string())?;
     let remote: OwnedObjectPath = manager
         .call_method("CreateSession", &())
-        .map_err(|e| format!("GNOME remote desktop unavailable (the session may be locked): {e}"))?
+        .map_err(|error| remote_desktop_error("unavailable", error))?
         .body()
         .deserialize()
         .map_err(|e| format!("GNOME remote desktop session: {e}"))?;
@@ -390,7 +406,7 @@ fn open_on(conn: Connection, monitor_id: Option<u32>) -> Result<NativeCapture, S
     active.store(true, Ordering::Release);
     input
         .call_method("Start", &())
-        .map_err(|e| format!("GNOME remote desktop start: {e}"))?;
+        .map_err(|error| remote_desktop_error("start", error))?;
     let node_id = node_rx
         .recv_timeout(STREAM_TIMEOUT)
         .map_err(|_| "GNOME did not expose a PipeWire node within 10 seconds".to_string())??;
@@ -906,6 +922,7 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.contains("session inhibited"));
+        assert!(error.contains("Use a hardware KVM"));
         assert_eq!(
             *state.events.lock().unwrap(),
             ["CreateRemote", "CreateCast", "Record:DP-1", "Start", "Stop"]

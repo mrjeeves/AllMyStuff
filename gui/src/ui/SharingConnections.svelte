@@ -5,9 +5,12 @@
   // their devices). Each grant can be taken back one at a time, or the
   // whole connection rescinded.
   import { onDestroy, tick } from "svelte";
+  import { fleetGroupForPerson } from "../fleet-groups";
   import { app } from "../store.svelte";
   import { displayName, mediaColor, MEDIA } from "../types";
 
+  // The store already combines permissions and devices by sharing partner,
+  // so each expandable row serves as that fleet's heading.
   const partners = $derived(app.sharePartners);
 
   /** Which partners are expanded to show their grants/devices. */
@@ -57,15 +60,16 @@
   {:else}
     <ul class="partners">
       {#each partners as p (p.person.id)}
+        {@const fleet = fleetGroupForPerson(p.person)}
         {@const expanded = open.includes(p.person.id)}
         {@const sharedByYou = p.sharedByYou}
         {@const sharedWithYou = p.sharedWithYou}
-        <li class="partner">
+        <li class="partner" data-fleet={fleet.key}>
           <button class="p-head" id={partnerHeadingId(p.person.id)} onclick={() => toggle(p.person.id)}
             aria-expanded={expanded} aria-controls={expanded ? partnerHeadingId(p.person.id) + "-details" : undefined}>
             <span class="chev" class:open={expanded} aria-hidden="true">▸</span>
             <span class="p-avatar" aria-hidden="true">🧑</span>
-            <span class="p-name">{p.person.name}</span>
+            <span class="p-name">{fleet.label}</span>
             <span class="p-sums">
               <span class="sum">{p.nodes.length} device{p.nodes.length === 1 ? "" : "s"}</span>
               <span class="sum out" class:none={sharedByYou.length === 0}>

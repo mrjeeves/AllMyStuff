@@ -2,8 +2,27 @@
   import { app } from "../store.svelte";
   import { displayName, networkDisplayName } from "../types";
 
-  const joined = $derived(app.normalNetworks.filter((network) => !app.isFleetMesh(network)));
-  const disabled = $derived(app.normalDisabledNets.filter((network) => !app.isFleetMesh(network)));
+  const meshes = $derived.by(() => {
+    const joined = app.normalNetworks.filter((network) => !app.isFleetMesh(network));
+    const joinedIds = new Set(joined.map((network) => network.config_id));
+    // The node parks a mesh before leaving it, so a refresh can briefly see both.
+    const parked = app.normalDisabledNets.filter((network) => !joinedIds.has(network.id) && !app.isFleetMesh(network));
+    return [
+      ...joined.map((mesh) => ({
+        id: mesh.config_id,
+        label: app.meshLabel(mesh),
+        detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming"
+          : app.venuesForNetwork(mesh.network_id).map((venue) => venue.label).join(", ") || "No venue assigned",
+        enabled: true,
+      })),
+      ...parked.map((mesh) => ({
+        id: mesh.id,
+        label: app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh),
+        detail: app.isLocalClaimMesh(mesh) ? "Local discovery and claiming" : "Saved on this device",
+        enabled: false,
+      })),
+    ];
+  });
   const fleet = $derived(app.ownedFleet);
   const fleetDevices = $derived.by(() => {
     const members = fleet?.members ?? [];
@@ -40,10 +59,20 @@
   }
 </script>
 
+{#snippet switchControl(label: string, enabled: boolean, busy: boolean, change: () => void)}
+  <button class="switch-control" role="switch" aria-label={label} aria-checked={enabled}
+    aria-disabled={busy} onclick={() => { if (!busy) change(); }}>
+    <span class:on={enabled}>{enabled ? "On" : "Off"}</span>
+    <span class="track" aria-hidden="true"></span>
+  </button>
+{/snippet}
+
 <section class="fleet-setup" aria-label="Fleet setup">
   <header>
     <h2>Fleet setup</h2>
-    <button class="btn small" onclick={() => app.openSettings("fleet")}>{app.inFleet ? "Manage fleet" : "Start or join a fleet"}</button>
+    {#if !app.inFleet}
+      <button class="btn small" onclick={() => app.openSettings("fleet")}>Start or join a fleet</button>
+    {/if}
   </header>
   <div class="setup-columns">
     <div class="card">
@@ -87,14 +116,12 @@
     <p>Signaling and relays help devices find each other.</p>
     {#each app.venues as venue (venue.id)}
       {@const enabled = app.isVenueActive(venue.id)}
-      {@const meshes = app.normalNetworks.filter((network) => !app.isLocalClaimMesh(network)
+      {@const venueMeshes = app.normalNetworks.filter((network) => !app.isLocalClaimMesh(network)
         && app.venuesForNetwork(network.network_id).some((candidate) => candidate.id === venue.id))}
-      <div class="card">
-        <div class="row"><strong>{venue.label}</strong><span class:on={enabled}>{enabled ? "On" : "Off"}</span></div>
-        <p>{meshes.length ? meshes.map((network) => app.meshLabel(network)).join(", ") : "No joined meshes use this venue."}</p>
-        <button class="btn small" disabled={changingVenue} onclick={() => void switchVenue(venue.id, !enabled)}>
-          {enabled ? "Turn off" : "Turn on"}
-        </button>
+      {@const detail = venueMeshes.map((network) => app.meshLabel(network)).join(", ") || "No joined meshes use this venue."}
+      <div class="card compact">
+        <div class="card-copy"><strong title={venue.label}>{venue.label}</strong><p title={detail}>{detail}</p></div>
+        {@render switchControl(venue.label + " venue", enabled, changingVenue, () => void switchVenue(venue.id, !enabled))}
       </div>
     {/each}
   </section>
@@ -102,32 +129,26 @@
   <section aria-label="Mesh">
     <header><h2>Mesh</h2><button class="btn small" onclick={() => meshSettings("status")}>Manage meshes</button></header>
     <p>Devices on the same mesh can find and reach each other.</p>
-    {#each joined as mesh (mesh.config_id)}
-      {@const local = app.isLocalClaimMesh(mesh)}
-      <div class="card">
-        <div class="row"><strong>{app.meshLabel(mesh)}</strong><span class="on">On</span></div>
-        <p>{local ? "Local discovery and claiming" : app.venuesForNetwork(mesh.network_id).map((venue) => venue.label).join(", ") || "No venue assigned"}</p>
-        <button class="btn small" disabled={changingMesh} onclick={() => void switchMesh(mesh.config_id, false)}>Turn off</button>
+    {#each meshes as mesh (mesh.id)}
+      <div class="card compact">
+        <div class="card-copy"><strong title={mesh.label}>{mesh.label}</strong><p title={mesh.detail}>{mesh.detail}</p></div>
+        {@render switchControl(mesh.label + " mesh", mesh.enabled, changingMesh, () => void switchMesh(mesh.id, !mesh.enabled))}
       </div>
     {/each}
-    {#each disabled as mesh (mesh.id)}
-      <div class="card">
-        <div class="row"><strong>{app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh)}</strong><span>Off</span></div>
-        <button class="btn small" disabled={changingMesh} onclick={() => void switchMesh(mesh.id, true)}>Turn on</button>
-      </div>
-    {/each}
-    {#if !joined.length && !disabled.length}<p>No meshes are configured on this device.</p>{/if}
+    {#if !meshes.length}<p>No meshes are configured on this device.</p>{/if}
   </section>
 
   <section aria-label="Fleet">
     <header><h2>Fleet</h2></header>
     <p>Devices you own and manage together.</p>
-    <div class="card">
+    <div class="card compact">
       {#if app.inFleet}
-        <div class="row"><strong>{app.fleetName ? app.fleetName + "’s fleet" : "Your fleet"}</strong><span class="on">Joined</span></div>
-        <p>{fleetDevices.length} {fleetDevices.length === 1 ? "device" : "devices"}</p>
+        {@const label = app.fleetName ? app.fleetName + "’s fleet" : "Your fleet"}
+        <div class="card-copy"><strong title={label}>{label}</strong><p>{fleetDevices.length} {fleetDevices.length === 1 ? "device" : "devices"}</p></div>
+        <div class="fleet-status"><span class="on">Joined</span><button class="btn small" onclick={() => app.openSettings("fleet")}>Manage</button></div>
       {:else}
-        <strong>{fleet ? "This device is outside a fleet" : "Reading fleet status…"}</strong>
+        <div class="card-copy"><strong>This device</strong><p>{fleet ? "Outside a fleet" : "Reading fleet status…"}</p></div>
+        {#if fleet}<span class="fleet-status">Not joined</span>{/if}
       {/if}
     </div>
   </section>
@@ -146,8 +167,18 @@
   h3 { font-size: 0.83rem; }
   p { color: var(--ink-soft); font-size: 0.8rem; line-height: 1.45; overflow-wrap: anywhere; }
   .card { display: grid; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: 0.83rem; overflow-wrap: anywhere; }
-  .card .btn { justify-self: start; }
   .row span:last-child { color: var(--ink-soft); font-size: 0.73rem; }
-  .row span.on { color: var(--ok); }
+  .row span.on, .switch-control .on, .fleet-status .on { color: var(--ok); }
+  .compact { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0.45rem; }
+  .card-copy { min-width: 0; }
+  .card-copy strong, .card-copy p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-copy p { font-size: 0.72rem; }
+  .fleet-status, .switch-control { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--ink-soft); font-size: 0.73rem; }
+  .switch-control { border: 0; border-radius: var(--r-sm); background: transparent; padding: 0.3rem 0.15rem 0.3rem 0.3rem; }
+  .switch-control[aria-disabled="true"] { cursor: wait; opacity: 0.65; }
+  .track { position: relative; width: 1.85rem; height: 1rem; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: var(--r-pill); }
+  .track::before { content: ""; position: absolute; top: 0.125rem; left: 0.15rem; width: 0.62rem; height: 0.62rem; background: var(--ink-soft); border-radius: 50%; }
+  .switch-control[aria-checked="true"] .track { background: var(--ok-soft); border-color: var(--ok); }
+  .switch-control[aria-checked="true"] .track::before { left: auto; right: 0.15rem; background: var(--ok); }
   .member { border-top: 1px solid var(--line); padding-top: 0.32rem; }
 </style>

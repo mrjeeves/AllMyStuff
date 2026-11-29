@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { app } from "../store.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { featureGraph } from "../workspace-feature-graph";
@@ -11,6 +12,10 @@
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import SharingConnections from "./SharingConnections.svelte";
+  import RoomsTab from "./RoomsTab.svelte";
+  import SitesTab from "./SitesTab.svelte";
+  import KvmWorkspace from "./KvmWorkspace.svelte";
+  import MappedDrivesWorkspace from "./MappedDrivesWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
 
   let { onSelect, previewData }: {
@@ -19,9 +24,7 @@
   } = $props();
   let sharingConnections = $state.raw<ReturnType<typeof SharingConnections>>();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
-  const graph = $derived(selected
-    ? featureGraph(selected.id, (personId) => void sharingConnections?.showPartner(personId))
-    : null);
+  const graph = $derived(selected ? featureGraph(selected.id) : null);
   const updateLabel = $derived.by(() => {
     const status = app.updateInfo;
     const latest = app.updateOutcome?.latest ?? app.latestRelease;
@@ -64,6 +67,12 @@
     viewport.scrollTop = 0;
   }
 
+  async function showShare(personId: string, grantId: string) {
+    onSelect("sharing");
+    await tick();
+    await sharingConnections?.showPartner(personId, grantId);
+  }
+
   function changeAutoHideMouse(input: HTMLInputElement) {
     void saveAutoHideMouse(input.checked).catch(() => {
       input.checked = $autoHideMouse === true;
@@ -101,8 +110,6 @@
             <button class="btn primary small new-share" onclick={() => app.openShareFlow()}>
               <span aria-hidden="true">＋</span> New Share
             </button>
-          {:else if graph?.action}
-            <button class="btn small" onclick={graph.action.run}>{graph.action.label}</button>
           {/if}
         </header>
 
@@ -115,6 +122,16 @@
           <NetworkingWorkspace />
         {:else if selected.id === "agents"}
           <AgentsWorkspace />
+        {:else if selected.id === "sites"}
+          <SitesTab workspace />
+        {:else if selected.id === "sharing"}
+          <SharingConnections bind:this={sharingConnections} />
+        {:else if selected.id === "rooms"}
+          <RoomsTab mode="directory" />
+        {:else if selected.id === "hardware-kvm"}
+          <KvmWorkspace />
+        {:else if selected.id === "mapped-drives"}
+          <MappedDrivesWorkspace onShare={showShare} />
         {:else if graph}
         <div class="feature-network" aria-label={selected.title + " graph"} bind:this={network}>
           <svg class="feature-wires" aria-hidden="true">
@@ -155,13 +172,8 @@
                 </section>
               {/each}
             </div>
-          {:else}
-            <p class="no-branches">Create a room or join one to see it here.</p>
           {/if}
         </div>
-        {/if}
-        {#if selected.id === "sharing"}
-          <SharingConnections bind:this={sharingConnections} />
         {/if}
       {:else}
         <FeatureGrid {onSelect} {previewData} />
@@ -237,6 +249,5 @@
   .state { color: var(--ink-soft); font-size: 0.68rem; text-align: right; text-transform: capitalize; }
   .state.live { color: var(--ok); }
   .empty { font-size: 0.8rem; padding: 0.1rem 0 0.45rem; }
-  .no-branches { text-align: center; }
 
 </style>

@@ -713,7 +713,8 @@ class AppStore {
   workspaceFeature = $state<WorkspaceFeatureId | null>(null);
   sidebarOpen = $state(false);
   filesWorkspaceOpen = $state(false);
-  roomsDialog = $state<"directory" | "join" | "create" | null>(null);
+  filesWorkspaceDirectory = $state<string | null>(null);
+  roomsDialog = $state<"join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -1092,6 +1093,7 @@ class AppStore {
   /** Sites this device has mapped to a local port — the live reverse-proxy
    *  bindings, keyed for lookup by `"<node>::<site>"`. */
   siteMappings = $state<SiteMapping[]>([]);
+  private siteExposureWrite = Promise.resolve();
   private siteStateRevision = 0;
   /** A fleet machine's full site list + exposed map, fetched on demand when
    *  you open its drawer to manage exposure remotely. Keyed by canonical
@@ -2831,21 +2833,22 @@ class AppStore {
     }
   }
 
-  openFeature(feature: WorkspaceFeatureId | null, openSidebar = this.sidebarOpen) {
-    if (feature === "files" && this.filesWorkspaceOpen) return;
-    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
+  openFeature(feature: WorkspaceFeatureId | null) {
     if (feature === "files") {
+      if (!this.filesWorkspaceOpen && this.uiMode !== "features") this.setUiMode("features");
       this.workspaceFeature = null;
-      this.openFilesWorkspace(openSidebar);
+      this.openFilesWorkspace();
       return;
     }
+    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     this.workspaceFeature = feature;
-    this.sidebarOpen = openSidebar && (feature === "sites" || feature === "support");
+    this.sidebarOpen = feature === "sites" || feature === "support";
   }
 
-  openFilesWorkspace(openSidebar = true) {
+  openFilesWorkspace(directory?: string) {
+    if (!this.filesWorkspaceOpen) this.filesWorkspaceDirectory = directory ?? null;
     this.filesWorkspaceOpen = true;
-    this.sidebarOpen = openSidebar;
+    this.sidebarOpen = true;
   }
 
   openDevices() {
@@ -4729,6 +4732,10 @@ class AppStore {
     );
   }
 
+  sharedDriveGrants = $derived.by(() => this.sharePartners.flatMap(({ person, sharedByYou }) => sharedByYou
+    .filter(({ grant }) => grant.media === "storage" && grant.capability?.includes(":folder:"))
+    .map(({ grant }) => ({ person, grant }))));
+
   get driveMappings(): Array<{
     id: string;
     route: Route;
@@ -5480,23 +5487,29 @@ class AppStore {
    *  again with a new name just updates it. Pushes to the backend, which
    *  re-broadcasts presence so peers' Sites lists update. */
   async expose(siteId: string, name: string) {
-    await this.pushExposed({ ...this.exposedSites, [siteId]: name });
+    await this.updateExposed(siteId, name);
   }
 
   /** Stop advertising a service. */
   async unexpose(siteId: string) {
-    const next = { ...this.exposedSites };
-    delete next[siteId];
-    await this.pushExposed(next);
+    await this.updateExposed(siteId, null);
   }
 
-  private async pushExposed(next: Record<string, string>) {
-    try {
-      this.exposedSites = await siteSetExposed(next);
-      this.syncLocalSites();
-    } catch (error) {
-      this.toast("warn", `Couldn't save Sites exposure: ${errMsg(error)}`);
-    }
+  private updateExposed(siteId: string, name: string | null): Promise<void> {
+    // Both Sites surfaces edit the same snapshot. Apply each edit to the
+    // latest confirmed state so a later edit can't drop a different port.
+    this.siteExposureWrite = this.siteExposureWrite.then(async () => {
+      const next = { ...this.exposedSites };
+      if (name === null) delete next[siteId];
+      else next[siteId] = name;
+      try {
+        this.exposedSites = await siteSetExposed(next);
+        this.syncLocalSites();
+      } catch (error) {
+        this.toast("warn", `Couldn't save Sites exposure: ${errMsg(error)}`);
+      }
+    });
+    return this.siteExposureWrite;
   }
 
   /** Map a peer's site to a local port — sets up the reverse-proxy and binds
@@ -5756,6 +5769,10 @@ class AppStore {
     if (!this.isKvm(node)) return false;
     return this.kvmAllowed(node) || this.cecStanding(node!.id);
   }
+
+  hardwareKvms = $derived(this.catalog.nodes.filter((node) =>
+    isAppNode(node) && !this.isCecOnlyNode(node) && this.kvmDoors(node),
+  ));
 
   /** Session doors for a KVM reached *through* the ordinary customer computer
    *  it controls. Owners/fleet use their normal KVM authority; a support tech

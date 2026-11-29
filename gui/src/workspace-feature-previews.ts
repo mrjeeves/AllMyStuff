@@ -136,6 +136,10 @@ export function featurePreviewRows(
           tone: drive.status === "mounted" || drive.status === "shared" ? "ready" : "attention",
           detail: [drive.machine, drive.mount].filter(Boolean).join(" · "),
         })),
+        ...app.sharedDriveGrants.map(({ person, grant }): PreviewRow => ({
+          id: JSON.stringify([person.id, grant.id]), name: grant.label || "Shared folder",
+          detail: person.name, status: "Granted", tone: "ready",
+        })),
         ...app.driveSources.filter((node) => !hosts.has(node.id)).map((node): PreviewRow => ({
           id: `source:${node.id}`, name: displayName(node), status: "Available",
         })),
@@ -203,6 +207,13 @@ export function featurePreviewRows(
         }] : [];
       });
     case "hardware-kvm":
-      return (featureGraph(feature)?.branches[0]?.nodes ?? []).map((node) => graphRow(node));
+      return app.hardwareKvms.map((node) => {
+        const attached = app.kvmTargetNode(node);
+        return {
+          id: node.id, name: displayName(node), status: node.online ? "Online" : "Offline",
+          tone: node.online ? "ready" : undefined,
+          detail: attached ? "Attached to " + displayName(attached) : "No computer attached",
+        };
+      });
   }
 }

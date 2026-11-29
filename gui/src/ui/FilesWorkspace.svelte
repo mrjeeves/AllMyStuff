@@ -93,8 +93,9 @@
   import type { FilesStorageAttention } from "../files-storage-attention";
   import FilesStorageNotice from "./FilesStorageNotice.svelte";
 
-  let { initialLocation = null, storageAttention = null, onDismissStorageAttention = () => {}, onNavigatorChange }: {
+  let { initialLocation = null, initialDirectory = null, storageAttention = null, onDismissStorageAttention = () => {}, onNavigatorChange }: {
     initialLocation?: string | null;
+    initialDirectory?: string | null;
     storageAttention?: FilesStorageAttention | null;
     onDismissStorageAttention?: () => void;
     onNavigatorChange?: (content: Snippet | undefined) => void;
@@ -1907,7 +1908,8 @@
       records = hydrateCanvasRecords(saved, records);
       canvasHydrated = true;
       if (backendRefreshPending) await refreshCanvasAfterBackendReconnect();
-      if (initialLocation) await navigateInitialWorkspaceLocation(initialLocation);
+      if (initialDirectory) await openMappedDrive(initialDirectory);
+      else if (initialLocation) await navigateInitialWorkspaceLocation(initialLocation);
       else await navigateFleetHome();
     })().catch((error) => {
       if (!mounted) return;
@@ -2937,11 +2939,11 @@
         || sameOrDescendantNativePath(path, resolvedDriveRoots[drive.path] ?? ""));
   }
 
-  async function openMappedDrive(drive: FilesMappedDrive) {
+  async function openMappedDrive(mountPath: string) {
     query = "";
     searchScope = "folder";
-    const resolved = await navigate(drive.path);
-    if (resolved) resolvedDriveRoots[drive.path] = resolved;
+    const resolved = await navigate(mountPath);
+    if (resolved) resolvedDriveRoots[mountPath] = resolved;
   }
 
   function openNavigatorCrumb(nativePath: string, label: string) {
@@ -4261,7 +4263,7 @@ function newTransferId(): string {
           data-files-navigator-label={drive.label}
           disabled={!drive.available} aria-current={current ? "location" : undefined}
           title={[drive.label, drive.path, drive.status].filter(Boolean).join(" · ")}
-          onclick={() => void openMappedDrive(drive)}>
+          onclick={() => void openMappedDrive(drive.path)}>
           <span aria-hidden="true">💽</span>
           <span class="mapped-drive-copy">
             <span>{drive.label}</span>

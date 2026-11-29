@@ -9,7 +9,7 @@ type AmsMapping = {
 
 export type FilesMappedDrive = SystemMappedDrive & { location: string; status?: string };
 
-function mountPath(value: string): string | undefined {
+export function mappedDrivePath(value: string): string | undefined {
   if (/^[a-z]:[\\/]?$/i.test(value)) return value.slice(0, 2).toUpperCase() + "\\";
   if (value.startsWith("/") && value !== "/") return value.replace(/\/+$/, "");
   return undefined;
@@ -28,7 +28,7 @@ export function groupFilesMappedDrives(
 ): { ams: FilesMappedDrive[]; native: FilesMappedDrive[] } {
   const ams = new Map<string, FilesMappedDrive>();
   for (const mapping of mappings) {
-    const path = mountPath(mapping.mount);
+    const path = mappedDrivePath(mapping.mount);
     if (mapping.direction !== "in" || !path) continue;
     const available = mapping.status === "mounted";
     if (!available && ams.get(path)?.available) continue;
@@ -38,7 +38,7 @@ export function groupFilesMappedDrives(
     });
   }
   for (const mount of mountedAms) {
-    const path = mountPath(mount.mount);
+    const path = mappedDrivePath(mount.mount);
     if (!path) continue;
     ams.set(path, {
       path, label: ams.get(path)?.label || mount.label || driveLocation(path),
@@ -47,7 +47,7 @@ export function groupFilesMappedDrives(
   }
   const native = new Map<string, FilesMappedDrive>();
   for (const drive of system) {
-    const path = mountPath(drive.path);
+    const path = mappedDrivePath(drive.path);
     if (!path) continue;
     const amsDrive = ams.get(path);
     if (amsDrive && (amsDrive.available || !drive.available)) continue;

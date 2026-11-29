@@ -8,10 +8,9 @@
   import { app } from "../store.svelte";
   import { displayName, siteIcon, type ListeningService, type SiteAdvert } from "../types";
 
-  // Whether the "Your ports" section is expanded — collapsed at first so the
-  // fleet's sites lead.
+  let { workspace = false }: { workspace?: boolean } = $props();
   let portsOpen = $state(false);
-  onMount(() => { void app.loadSites(); });
+  onMount(() => { if (!workspace) void app.loadSites(); });
   const unlistedMappings = $derived(app.siteMappings.filter((mapping) =>
     mapping.remembered && !app.sitesByMachine.some((group) =>
       app.isSameMachine(group.node.id, mapping.node) && group.sites.some((site) => site.id === mapping.site)),
@@ -36,9 +35,18 @@
   function nameFor(svc: ListeningService): string {
     return names[svc.id] ?? (app.exposeName(svc.id) || app.defaultSiteName(svc));
   }
+
+  function saveName(svc: ListeningService, existing: boolean) {
+    const draft = names[svc.id];
+    if (existing && draft === undefined) return;
+    delete names[svc.id];
+    if (existing && draft === app.exposeName(svc.id)) return;
+    void app.expose(svc.id, draft ?? nameFor(svc));
+  }
 </script>
 
-<div class="sites">
+<div class="sites" class:workspace>
+  <div class="side">
   <!-- Sites exposed by your other machines. -->
   <section class="block">
     <h5 class="block-head">Around your fleet</h5>
@@ -127,7 +135,9 @@
       </ul>
     </section>
   {/if}
+  </div>
 
+  <div class="side">
   <!-- This machine's own exposed sites — always listed, even when their
        server has gone offline, so an exposed port is never just a count
        with nothing behind it. Open reaches the local service; Stop stops
@@ -175,14 +185,18 @@
 
   <!-- This machine's services — collapsed by default. -->
   <section class="block ports">
-    <button class="ports-head" aria-expanded={portsOpen} onclick={() => (portsOpen = !portsOpen)}>
-      <span class="ports-chevron" class:open={portsOpen} aria-hidden="true">▸</span>
-      Your ports
-      {#if Object.keys(app.exposedSites).length > 0}
-        <span class="count">{Object.keys(app.exposedSites).length} exposed</span>
-      {/if}
-    </button>
-    {#if portsOpen}
+    {#if workspace}
+      <h5 class="block-head">Your ports</h5>
+    {:else}
+      <button class="ports-head" aria-expanded={portsOpen} onclick={() => (portsOpen = !portsOpen)}>
+        <span class="ports-chevron" class:open={portsOpen} aria-hidden="true">▸</span>
+        Your ports
+        {#if Object.keys(app.exposedSites).length > 0}
+          <span class="count">{Object.keys(app.exposedSites).length} exposed</span>
+        {/if}
+      </button>
+    {/if}
+    {#if workspace || portsOpen}
       {#if app.myListening.length === 0}
         <p class="hint faint">
           No listening services found{app.backendConnected ? "" : " (demo)"}: start a local
@@ -206,12 +220,13 @@
                   class="name-in"
                   placeholder={app.defaultSiteName(svc)}
                   value={nameFor(svc)}
+                  aria-label="Name for {svc.name} on port {svc.port}"
                   title="Name your fleet sees this site under"
                   oninput={(e) => (names[svc.id] = (e.currentTarget as HTMLInputElement).value)}
                   onkeydown={(e) => {
-                    if (e.key === "Enter" && exposed) app.expose(svc.id, nameFor(svc));
+                    if (e.key === "Enter") saveName(svc, exposed);
                   }}
-                  onblur={() => exposed && app.expose(svc.id, nameFor(svc))}
+                  onblur={() => { if (exposed) saveName(svc, true); }}
                 />
                 {#if exposed}
                   <button
@@ -223,7 +238,7 @@
                   <button
                     class="btn small primary"
                     title="Advertise this service to your fleet under this name"
-                    onclick={() => app.expose(svc.id, nameFor(svc))}>Expose</button
+                    onclick={() => saveName(svc, false)}>Expose</button
                   >
                 {/if}
               </div>
@@ -233,14 +248,30 @@
       {/if}
     {/if}
   </section>
+  </div>
 </div>
 
 <style>
-  .sites {
+  .sites, .side {
     display: flex;
     flex-direction: column;
     gap: 0.7rem;
   }
+  .sites.workspace {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    align-items: start;
+  }
+  .workspace .block {
+    min-width: 0;
+    padding: 0.8rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+  }
+  .workspace .block-head { color: var(--ink); font-size: 0.83rem; text-transform: none; letter-spacing: 0; }
+  .workspace .row-actions { flex: 0 1 auto; }
+  .workspace .ports .row-actions { flex: 1 1 10rem; }
   /* The transient "✓ Copied" state on a row's Copy button. */
   .btn.copied {
     color: var(--ok);

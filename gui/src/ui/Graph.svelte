@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
   import { displayName, mediaColor, humanBytes, isAppNode, MEDIA, type MediaKind } from "../types";
@@ -270,7 +271,7 @@
   const ROOM_CELL_H = 98;
   const roomColumns = $derived(Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / ROOM_CELL_W)));
   const roomRows = $derived(Math.ceil(app.rooms.length / roomColumns));
-  const roomBandHeight = $derived(46 + roomRows * ROOM_CELL_H + (practiceClaim ? 108 : 0));
+  const roomBandHeight = $derived(roomRows * ROOM_CELL_H + (practiceClaim ? 108 : 0));
   const roomLayout = $derived.by(() => app.rooms.map((room, i) => {
     const col = i % roomColumns;
     const first = i - col;
@@ -278,7 +279,7 @@
     return {
       room,
       x: (width - count * ROOM_CELL_W) / 2 + ROOM_CELL_W * (col + 0.5),
-      y: GRID_MARGIN + 77 + Math.floor(i / roomColumns) * ROOM_CELL_H,
+      y: GRID_MARGIN + 42 + Math.floor(i / roomColumns) * ROOM_CELL_H,
     };
   }));
 
@@ -1392,13 +1393,6 @@
   </button>
 {/snippet}
 
-{#snippet roomHeader()}
-  <div class="rooms-heading">
-    <strong>Rooms</strong>
-    <button onclick={() => (app.roomsDialog = "directory")} onpointerdown={(event) => event.stopPropagation()}>Manage rooms</button>
-  </div>
-{/snippet}
-
 {#snippet practiceDevice()}
   <button class="practice-node" data-tour-action onclick={onPracticeClaim}
     onpointerdown={(event) => event.stopPropagation()}>
@@ -1932,16 +1926,13 @@
 
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
-    <div class="room-band" style="top: {GRID_MARGIN}px; left: {GRID_MARGIN}px; width: {width - 2 * GRID_MARGIN}px;">
-      {@render roomHeader()}
-    </div>
     {#each roomLayout as placed (placed.room.id)}
       <div class="placed-room" style="width: {ROOM_CARD_W}px; left: {placed.x - ROOM_CARD_W / 2}px; top: {placed.y - 35}px;">
         {@render roomCard(placed.room)}
       </div>
     {/each}
     {#if practiceClaim}
-      <div class="placed-practice" style="left: {Math.max(GRID_MARGIN, width / 2 - 135)}px; top: {GRID_MARGIN + 40 + roomRows * ROOM_CELL_H}px;">
+      <div class="placed-practice" style="left: {Math.max(GRID_MARGIN, width / 2 - 135)}px; top: {GRID_MARGIN + roomRows * ROOM_CELL_H}px;">
         {@render practiceDevice()}
       </div>
     {/if}
@@ -2001,12 +1992,13 @@
         </div>
       </div>
       <div class="list-scroll" bind:this={listScroll}>
-        <div class="room-list">
-          {@render roomHeader()}
-          {#each app.rooms as room (room.id)}
-            {@render roomCard(room)}
-          {/each}
-        </div>
+        {#if app.rooms.length}
+          <section class="room-list" aria-label="Rooms">
+            {#each app.rooms as room (room.id)}
+              {@render roomCard(room)}
+            {/each}
+          </section>
+        {/if}
         {#if practiceClaim}
           <div class="room-list">
             <strong>Ready to claim</strong>
@@ -2293,17 +2285,12 @@
     aria-label="Power (via KVM)"
     style="left: {kvmPowerMenu.left}px; top: {kvmPowerMenu.top}px;"
   >
-    {#each [
-      { action: "wake", label: "Wake", detail: "send a Shift key press" },
-      { action: "short", label: "Short press", detail: "pulse the power button" },
-      { action: "long", label: "Long press", detail: "hold power for 12 seconds" },
-      { action: "reset", label: "Reset", detail: "pulse the reset line" },
-    ] as item (item.action)}
+    {#each kvmPowerActions as item (item.action)}
       <button
         class="nm-item"
         role="menuitem"
         onclick={() => {
-          void app.kvmFeature(kvmId, item.action as "wake" | "short" | "long" | "reset");
+          void app.kvmFeature(kvmId, item.action);
           kvmPowerMenu = null;
         }}
       >
@@ -2538,14 +2525,7 @@
 {/if}
 
 <style>
-  .room-band, .placed-room, .placed-practice { position: absolute; pointer-events: auto; }
-  .rooms-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; }
-  .rooms-heading strong { color: var(--ink-soft); font-size: 0.78rem; }
-  .rooms-heading button {
-    border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.32rem 0.6rem;
-    background: var(--surface); color: var(--ink-soft); font-size: 0.75rem;
-  }
-  .rooms-heading button:hover { color: var(--ink); border-color: var(--line-strong); }
+  .placed-room, .placed-practice { position: absolute; pointer-events: auto; }
   .room-node, .practice-node {
     display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 70px;
     text-align: left; color: var(--ink); padding: 0.63rem 0.72rem;

@@ -7,7 +7,7 @@ import ts from "typescript";
 function createStore(boundaries) {
   const source = ts.createSourceFile("store.svelte.ts", readFileSync(new URL("./store.svelte.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
   const store = source.statements.find((node) => ts.isClassDeclaration(node) && node.name?.text === "AppStore");
-  const names = ["deviceServices", "deviceExposed", "applySiteState", "loadSites", "mappingFromInfo"];
+  const names = ["deviceServices", "deviceExposed", "applySiteState", "loadSites", "mappingFromInfo", "expose", "unexpose", "updateExposed"];
   const methods = names.map((name) => store.members.find((node) => ts.isMethodDeclaration(node) && node.name.getText(source) === name).getText(source));
   const script = ts.transpileModule(`new class { ${methods.join("\n")} }()`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -18,6 +18,7 @@ function createStore(boundaries) {
     ...boundaries,
   }), {
     siteStateRevision: 0,
+    siteExposureWrite: Promise.resolve(),
     myListening: [],
     exposedSites: {},
     siteMappings: [],
@@ -58,4 +59,24 @@ test("Sites keeps a newer node snapshot when an earlier settings read completes"
   finishExposure({});
   await loading;
   assert.equal(store.deviceServices("host")[0]?.name, "DaVinci Resolve Project Server");
+});
+
+test("Sites preserves edits submitted from both surfaces while an exposure write is pending", async () => {
+  let finishFirstWrite;
+  const writes = [];
+  const store = createStore({
+    siteSetExposed: (next) => {
+      writes.push({ ...next });
+      if (writes.length === 1) return new Promise((resolve) => { finishFirstWrite = () => resolve(next); });
+      return Promise.resolve(next);
+    },
+  });
+  store.exposedSites = { "tcp:5432": "PostgreSQL" };
+  const expose = store.expose("http:8080", "Dashboard");
+  const unexpose = store.unexpose("tcp:5432");
+  await new Promise(setImmediate);
+  assert.deepEqual(writes, [{ "tcp:5432": "PostgreSQL", "http:8080": "Dashboard" }]);
+  finishFirstWrite();
+  await Promise.all([expose, unexpose]);
+  assert.deepEqual({ ...store.exposedSites }, { "http:8080": "Dashboard" });
 });

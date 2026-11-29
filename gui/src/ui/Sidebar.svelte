@@ -36,7 +36,7 @@
       app.openFilesWorkspace();
       return;
     }
-    app.openFeature(tab, true);
+    app.openFeature(tab);
   }
 
   // The grab handle does double duty: drag to resize, click (no drag) to

@@ -64,7 +64,12 @@
   </section>
 
   <section>
-    <h2>Shared by you</h2>
+    <header class="section-heading">
+      <h2>Shared by you</h2>
+      <button type="button" class="btn primary small" onclick={() => app.openShareFlow(null, null)}>
+        Share <span aria-hidden="true">+</span>
+      </button>
+    </header>
     {#if shared.length}
       <FleetRows groups={shared}>
         {#snippet children(item)}
@@ -121,6 +126,7 @@
 <style>
   .drives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); align-items: start; gap: 0.8rem; }
   section { display: grid; gap: 0.45rem; min-width: 0; padding: 0.8rem; border: 1px solid var(--line); border-top-color: var(--accent); border-radius: var(--r-md); background: var(--surface); }
+  .section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
   h2 { margin: 0 0 0.12rem; font-size: 0.86rem; }
   p { color: var(--ink-soft); font-size: 0.78rem; margin: 0; }
   .entry { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }

@@ -1,0 +1,140 @@
+<script lang="ts">
+  import { app } from "../store.svelte";
+  import { fleetfilesLogicalList, isMobile, isTauri, type FleetfilesLogicalEntry } from "../tauri";
+  import { featurePreviewLimit, featurePreviewRows } from "../workspace-feature-previews";
+  import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+
+  let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
+  const hasSupportContacts = $derived(app.cecCustomers.length > 0);
+  const filesScope = $derived(app.backendConnected ? app.fleetNetworkId ?? app.localId : null);
+  let filesPreview = $state.raw<{ scope: string; entries: FleetfilesLogicalEntry[] }>();
+  const files = $derived(filesPreview && filesPreview.scope === filesScope ? filesPreview.entries : []);
+
+  $effect(() => {
+    if (!app.backendConnected || !hasSupportContacts) return;
+    return app.watchCecPresence();
+  });
+
+  $effect(() => {
+    if (!app.backendConnected || !isTauri() || isMobile()) return;
+    void app.loadServiceStatus();
+    void app.loadAutostart();
+  });
+
+  $effect(() => {
+    const scope = filesScope;
+    if (!scope || !isTauri()) return;
+    let current = true;
+    let reading = false;
+    let timer: number | undefined;
+
+    // Read one page of names from the local index. Never open or materialize a file.
+    const refresh = async () => {
+      if (document.hidden || reading) return;
+      reading = true;
+      window.clearTimeout(timer);
+      try {
+        const page = await fleetfilesLogicalList("Desktop", undefined, featurePreviewLimit);
+        if (current) filesPreview = { scope, entries: page.entries };
+      } catch {
+        // Keep the last preview for this workspace during a transient failure.
+      } finally {
+        reading = false;
+        if (current && !document.hidden) timer = window.setTimeout(refresh, 30_000);
+      }
+    };
+
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  });
+</script>
+
+<div class="feature-grid">
+  {#each workspaceFeatures as feature (feature.id)}
+    {@const rows = featurePreviewRows(feature.id, feature.id === "files" ? files : []).slice(0, featurePreviewLimit)}
+    {@const labelId = "feature-tile-" + feature.id}
+    {@const descriptionId = labelId + "-description"}
+    {@const previewId = labelId + "-preview"}
+    <button class="tile" class:live={rows.length > 0} onclick={() => onSelect(feature.id)}
+      aria-labelledby={labelId} aria-describedby={rows.length ? `${descriptionId} ${previewId}` : descriptionId}>
+      <span class="tile-thumbnail">
+        {#if rows.length}
+          <span class="preview-content" id={previewId}>
+            {#each rows as row (row.id)}
+              <span class="preview-row" data-tone={row.tone} title={[row.name, row.status, row.detail].filter(Boolean).join(" · ")}>
+                <span class="row-name">{row.name}</span>
+                <span class="row-status" class:numeric={/^[\d:]/.test(row.status)}>{row.status}</span>
+              </span>
+            {/each}
+          </span>
+        {:else}
+          <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
+            class:photo={feature.id === "hardware-kvm"} class:closeup={isFeaturePreviewCloseup(feature.id)} />
+        {/if}
+      </span>
+      <span class="tile-body">
+        <span class="tile-title">
+          <span id={labelId}>{feature.title}</span>
+          <span class="tile-meta" aria-hidden="true">
+            {#if rows.length}<span class="live-mark" title="Live data"></span>{/if}
+            <span class="tile-arrow">→</span>
+          </span>
+        </span>
+        <span class="tile-description" id={descriptionId}>{feature.description}</span>
+      </span>
+    </button>
+  {/each}
+</div>
+
+<style>
+  .feature-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; }
+  .tile {
+    display: flex; flex-direction: column; text-align: left; min-width: 0; color: var(--ink);
+    overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md);
+    background: var(--surface); transition: border-color 120ms ease, background 120ms ease;
+  }
+  .tile:hover, .tile:focus-visible { border-color: var(--accent); background: var(--surface-2); }
+  .tile-thumbnail {
+    display: block; flex: none; width: 100%; height: clamp(65px, 8.2vw, 116px);
+    container: tile-preview / size;
+    background: var(--bg); border-bottom: 1px solid var(--line); overflow: hidden;
+  }
+  .tile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 18%; }
+  img.closeup { object-position: top center; }
+  img.photo { object-fit: contain; padding: 0.4rem; }
+  .tile.live .tile-thumbnail {
+    background: linear-gradient(140deg, color-mix(in oklab, var(--ok) 10%, var(--surface)), var(--bg) 72%);
+    box-shadow: inset 0 1px color-mix(in oklab, var(--ok) 40%, transparent);
+  }
+  .preview-content { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; padding: 6px 0.55rem; }
+  .preview-row {
+    display: flex; align-items: center; flex: 0 0 18px; justify-content: space-between; gap: 0.4rem;
+    min-width: 0; padding: 0 0.38rem; border-radius: 4px; background: color-mix(in oklab, var(--surface-2) 70%, transparent);
+  }
+  .row-name, .row-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row-name { min-width: 0; font-size: 0.75rem; font-weight: 620; }
+  .row-status { flex: none; max-width: 52%; color: var(--ink-soft); font-size: 0.67rem; }
+  .row-status.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .preview-row:only-child { flex-basis: 28px; padding-inline: 0.48rem; }
+  .preview-row:only-child .row-name { font-size: 0.84rem; }
+  .preview-row:only-child .row-status { font-size: 0.72rem; }
+  .preview-row[data-tone="ready"] .row-status { color: var(--ok); }
+  .preview-row[data-tone="attention"] .row-status { color: var(--warn); }
+  @container tile-preview (height < 110px) { .preview-row:nth-child(n+5) { display: none; } }
+  @container tile-preview (height < 90px) { .preview-row:nth-child(n+4) { display: none; } }
+  @container tile-preview (height < 70px) { .preview-row:nth-child(n+3) { display: none; } }
+  .tile-body { display: grid; gap: 0.32rem; width: 100%; padding: 0.66rem 0.75rem 0.76rem; }
+  .tile-title { display: flex; justify-content: space-between; gap: 0.4rem; font-size: 1.03rem; font-weight: 740; line-height: 1.18; }
+  .tile-meta { display: inline-flex; align-items: center; gap: 0.45rem; align-self: start; }
+  .live-mark { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--ok-soft); }
+  .tile-arrow { color: var(--accent); font-size: 0.9rem; }
+  .tile-description { color: var(--ink-soft); font-size: 0.77rem; line-height: 1.43; }
+  @media (max-width: 950px) { .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
+</style>

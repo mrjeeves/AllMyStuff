@@ -1,12 +1,13 @@
 <script lang="ts">
   import { app } from "../store.svelte";
   import { featureGraph } from "../workspace-feature-graph";
-  import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import { isMobile, isTauri, openCecWindow } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
+  import FeatureGrid from "./FeatureGrid.svelte";
 
   let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
@@ -131,19 +132,7 @@
         </div>
         {/if}
       {:else}
-        <div class="feature-grid">
-          {#each workspaceFeatures as feature (feature.id)}
-            <button class="tile" onclick={() => onSelect(feature.id)}>
-              <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
-                class:photo={feature.id === "hardware-kvm"}
-                class:closeup={isFeaturePreviewCloseup(feature.id)} />
-              <span class="tile-body">
-                <span class="tile-title">{feature.title}<span aria-hidden="true">→</span></span>
-                <span class="tile-description">{feature.description}</span>
-              </span>
-            </button>
-          {/each}
-        </div>
+        <FeatureGrid {onSelect} />
       {/if}
     </div>
   </div>
@@ -171,25 +160,6 @@
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
   .update-status { color: var(--ink-soft); font-size: 0.76rem; }
   .update-status.current { color: var(--ok); }
-  .feature-grid {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem;
-  }
-  .tile {
-    display: flex; flex-direction: column; text-align: left; min-width: 0; color: var(--ink);
-    overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--r-md);
-    background: var(--surface); transition: border-color 120ms ease, background 120ms ease;
-  }
-  .tile:hover, .tile:focus-visible { border-color: var(--accent); background: var(--surface-2); }
-  .tile img {
-    width: 100%; height: clamp(65px, 8.2vw, 116px); object-fit: cover; object-position: center 18%;
-    display: block; background: var(--bg); border-bottom: 1px solid var(--line);
-  }
-  img.closeup { object-position: top center; }
-  img.photo { object-fit: contain; padding: 0.4rem; }
-  .tile-body { display: grid; gap: 0.27rem; width: 100%; padding: 0.62rem 0.75rem 0.72rem; }
-  .tile-title { display: flex; justify-content: space-between; gap: 0.25rem; font-weight: 700; font-size: 0.93rem; }
-  .tile-title span, .node-arrow { color: var(--accent); }
-  .tile-description { color: var(--ink-soft); font-size: 0.77rem; line-height: 1.36; }
 
   .feature-network { display: grid; gap: 1.2rem; padding-bottom: 0.5rem; position: relative; }
   .feature-wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
@@ -220,6 +190,7 @@
     text-align: left;
   }
   button.feature-node:hover { border-color: var(--accent); }
+  .node-arrow { color: var(--accent); }
   .node-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .node-copy strong, .node-copy small { display: block; }
   .node-copy strong { font-size: 0.82rem; }
@@ -229,7 +200,4 @@
   .empty { font-size: 0.8rem; padding: 0.1rem 0 0.45rem; }
   .no-branches { text-align: center; }
 
-  @media (max-width: 950px) { .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  @media (max-width: 640px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }
 </style>

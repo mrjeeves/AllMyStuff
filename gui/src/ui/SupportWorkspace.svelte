@@ -1,17 +1,16 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { cecStatus, clipboardWrite, isTauri, machineSpecs, type CecScope } from "../tauri";
+  import { clipboardWrite, deviceSupport, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
   let supportNumber = $state("");
-  let available = $state(false);
-  let connecting = $state(false);
   let error = $state("");
-  let discoveryVersion = 0;
+  let discoveryAttempt = $state(0);
+  const desktop = isTauri();
   const local = $derived(app.localNode);
   const disks = $derived([...(specs?.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)));
   const os = $derived(specs?.os || local?.summary?.os);
@@ -24,49 +23,51 @@
     // The sidebar refreshes the directory when open. With it collapsed,
     // refresh here so receiving support can still show current approvals.
     if (!app.sidebarOpen) void app.loadCec();
+    if (!desktop) return;
+    let mounted = true;
+    let stopWatching = () => {};
+    void onBackendReady(() => { discoveryAttempt += 1; }).then((stop) => {
+      if (mounted) stopWatching = stop;
+      else stop();
+    }).catch((reason) => console.warn("Could not watch the Support backend:", reason));
+    return () => {
+      mounted = false;
+      stopWatching();
+    };
   });
 
   $effect(() => {
     // Re-read after the desktop finishes attaching to its node on a cold start.
     const ready = app.backendConnected;
-    if (!isTauri() || (!ready && !local)) return;
+    if (!desktop || (!ready && !local)) return;
     let current = true;
-    const version = discoveryVersion;
     readingSpecs = true;
     void machineSpecs().then((value) => {
       if (!current) return;
       specs = value;
       readingSpecs = false;
     });
-    void cecStatus().then((status) => {
-      if (!current || !status || discoveryVersion !== version || connecting) return;
-      supportNumber = status.number;
-      available = status.online === true;
+    return () => { current = false; };
+  });
+
+  $effect(() => {
+    void discoveryAttempt;
+    supportNumber = "";
+    error = "";
+    if (!desktop || !app.backendConnected) return;
+    let current = true;
+    // The node makes the number reachable as part of reading device support.
+    void deviceSupport("this").then((status) => {
+      if (!current) return;
+      if (status.enabled && status.supportId) supportNumber = status.supportId;
+      else error = "Support couldn’t get a number for this device.";
+    }).catch((reason) => {
+      if (current) error = reason instanceof Error ? reason.message : String(reason);
     });
     return () => { current = false; };
   });
 
-  async function goOnline() {
-    if (!local || connecting) return false;
-    connecting = true;
-    discoveryVersion += 1;
-    error = "";
-    try {
-      const status = await app.readSupport(local.id, false);
-      if (!status?.enabled) throw new Error("Support did not come online. Try again.");
-      supportNumber = status.supportId;
-      available = true;
-      return true;
-    } catch (reason) {
-      error = reason instanceof Error ? reason.message : String(reason);
-      return false;
-    } finally {
-      connecting = false;
-    }
-  }
-
   async function copyNumber() {
-    if (!available && !await goOnline()) return;
     if (!supportNumber) return;
     try {
       await clipboardWrite(supportNumber);
@@ -82,24 +83,23 @@
     <div class="support-card">
       <div class="card-heading">
         <h2>Your support number</h2>
-        {#if available}<span class="online">Online for support</span>{/if}
+        {#if number}<span class="online">Ready for requests</span>{/if}
       </div>
       <p>Share this number with the person helping you.</p>
       {#if number}
-        <button class="support-number" disabled={connecting || !local} onclick={() => void copyNumber()}
+        <button class="support-number" onclick={() => void copyNumber()}
           aria-label={`Copy your support number ${number}`}>
           <strong>{number}</strong>
-          <span>{available ? "Copy number" : "Go online and copy"}</span>
+          <span>Copy number</span>
         </button>
-      {:else if connecting}
-        <p role="status">Getting your support number…</p>
+      {:else if error}
+        <p class="error" role="alert">{error}</p>
+        <button class="btn small" onclick={() => { discoveryAttempt += 1; }}>Try again</button>
+      {:else if desktop}
+        <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
+      {:else}
+        <p>Open Support in the AllMyStuff app to get your number.</p>
       {/if}
-      {#if !available}
-        <button class="btn small" disabled={connecting || !local || !isTauri()} onclick={() => void goOnline()}>
-          {connecting ? "Going online…" : "Go online for support"}
-        </button>
-      {/if}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
       <p>Review their name and approve the request when it arrives.</p>
     </div>
     <div class="support-card">

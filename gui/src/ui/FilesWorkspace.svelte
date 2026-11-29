@@ -3,6 +3,7 @@
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
+  import { groupFilesMappedDrives, type FilesMappedDrive } from "../files-mapped-drives";
   import {
     filesCanvasApply,
     fleetfilesLocalDesktop,
@@ -23,6 +24,8 @@
     localFileIcon,
     localFileList,
     localFileLocations,
+    localFileMappedDrives,
+    nativeDriveMounts,
     watchLocalDirectory,
     localFileTransferScan,
     localFileTransferOperations,
@@ -49,6 +52,8 @@
     type NativeFileDragEvent,
     type LocalFileEntry,
     type LocalFileLocation,
+    type SystemMappedDrive,
+    type NativeDriveInfo,
     type LocalFileTransferOperation,
     type LocalFilePreview,
     type LocalFileTransferImpact,
@@ -132,6 +137,17 @@
     directoryChanges: Map<number, (event: DirectoryChangedEvent) => void>;
   };
   let locations = $state<LocalFileLocation[]>([]);
+  let mountedAmsDrives = $state.raw<NativeDriveInfo[]>([]);
+  let systemMappedDrives = $state.raw<SystemMappedDrive[]>([]);
+  let mappedDrivesReady = $state(false);
+  let resolvedDriveRoots = $state<Record<string, string>>({});
+  let refreshDriveList = () => {};
+  const mappedDrives = $derived(groupFilesMappedDrives(app.driveMappings, mountedAmsDrives, systemMappedDrives));
+  $effect(() => {
+    // Drive-state notifications also invalidate the local mount snapshot.
+    void app.driveRelationships;
+    refreshDriveList();
+  });
   let locationsRequest: Promise<LocalFileLocation[]> | null = null;
   function requestLocalFileLocations(): Promise<LocalFileLocation[]> {
     if (!locationsRequest) {
@@ -180,7 +196,6 @@
   let canUndoFileOperation = $state(false);
   let canRedoFileOperation = $state(false);
   let fileOperationBusy = $state(false);
-  let recent = $state<WorkspaceEntry[]>([]);
   let thumbnails = $state<Record<string, string>>({});
   let nativeIcons = $state<Record<string, string>>({});
   let history = $state<string[]>([]);
@@ -1802,6 +1817,22 @@
     let backendRefreshPending = false;
     let canvasEventRevision = 0;
     let canvasSnapshotRequest = 0;
+    let scanningDrives = false;
+    refreshDriveList = () => {
+      if (!mounted || document.hidden || scanningDrives) return;
+      scanningDrives = true;
+      void Promise.allSettled([localFileMappedDrives(), nativeDriveMounts()]).then(([system, ams]) => {
+        scanningDrives = false;
+        if (!mounted) return;
+        if (system.status === "fulfilled") systemMappedDrives = system.value ?? [];
+        if (ams.status === "fulfilled") mountedAmsDrives = ams.value ?? [];
+        mappedDrivesReady = true;
+      });
+    };
+    refreshDriveList();
+    const driveTimer = window.setInterval(refreshDriveList, 30_000);
+    window.addEventListener("focus", refreshDriveList);
+    document.addEventListener("visibilitychange", refreshDriveList);
 
     void onNativeFileDrag(handleNativeFileDrag).then((unlisten) => {
       if (!mounted) unlisten();
@@ -1856,6 +1887,7 @@
       try {
         const unlisten = await onBackendReady(() => {
           if (!mounted) return;
+          refreshDriveList();
           backendRefreshPending = true;
           if (canvasHydrated) void refreshCanvasAfterBackendReconnect();
         });
@@ -1925,6 +1957,9 @@
       window.removeEventListener("contextmenu", showWorkspaceContextMenu);
       mounted = false;
       document.removeEventListener("visibilitychange", remoteDirectoryVisibilityChanged);
+      document.removeEventListener("visibilitychange", refreshDriveList);
+      window.removeEventListener("focus", refreshDriveList);
+      window.clearInterval(driveTimer);
       cancelPendingItemRename();
       pendingRemoteOpens.clear();
       stopSaved();
@@ -1940,7 +1975,7 @@
     };
   });
 
-  async function navigate(next: string, remember = true) {
+  async function navigate(next: string, remember = true): Promise<string | undefined> {
     stopDirectorySubscriptions();
     const generation = ++navigationGeneration;
     loading = true;
@@ -1953,6 +1988,9 @@
       computerHome = false;
       currentComputer = null;
       currentRemoteDirectory = null;
+      if (localCopiesSource && !sameOrDescendantNativePath(listing.path, localCopiesSource.rootPath)) {
+        localCopiesSource = null;
+      }
       fleetHome = false;
       logicalDirectory = null;
       localRootPath = listing.path;
@@ -1974,12 +2012,14 @@
       complete = listing.complete;
       thumbnails = {};
       void startLocalDirectorySubscription(listing.path, generation, "directory");
+      if (generation === navigationGeneration) return listing.path;
     } catch (error) {
       if (generation !== navigationGeneration) return;
       app.toast("warn", `Couldn't open that folder: ${String(error)}`);
     } finally {
       if (generation === navigationGeneration) loading = false;
     }
+    return undefined;
   }
 
 
@@ -2420,6 +2460,7 @@
   }
 
   function refreshWorkspace() {
+    refreshDriveList();
     if (fleetHome) {
       void navigateFleetHome();
       return;
@@ -2684,7 +2725,6 @@
       await navigateComputer(item.binding.deviceId, item.binding.deviceLabel);
       return;
     }
-    recent = [item, ...recent.filter((entry) => entry.id !== item.id)].slice(0, 8);
     revealLogicalNavigatorEntry(item);
     if (item.logicalPath) {
       if (item.dir) {
@@ -2889,6 +2929,19 @@
       if (place) return place.label;
     }
     return label;
+  }
+
+  function mappedDriveCurrent(drive: FilesMappedDrive): boolean {
+    return drive.available && !fleetHome && !logicalDirectory && !currentRemoteDirectory && map === "files"
+      && (sameOrDescendantNativePath(path, drive.path)
+        || sameOrDescendantNativePath(path, resolvedDriveRoots[drive.path] ?? ""));
+  }
+
+  async function openMappedDrive(drive: FilesMappedDrive) {
+    query = "";
+    searchScope = "folder";
+    const resolved = await navigate(drive.path);
+    if (resolved) resolvedDriveRoots[drive.path] = resolved;
   }
 
   function openNavigatorCrumb(nativePath: string, label: string) {
@@ -3254,7 +3307,6 @@
     const index = entries.findIndex((entry) => entry.id === previous.id);
     if (index < 0) return;
     entries = entries.map((entry, entryIndex) => entryIndex === index ? renamed : entry);
-    recent = recent.map((entry) => entry.id === previous.id ? renamed : entry);
     if (previous.id === renamed.id) return;
 
     selectedIds = new Set(Array.from(selectedIds, (id) => id === previous.id ? renamed.id : id));
@@ -4195,6 +4247,34 @@ function newTransferId(): string {
   }
 </script>
 
+{#snippet mappedDriveGroup(label: string, drives: FilesMappedDrive[])}
+  {#if drives.length}
+    <div class="mapped-drive-group" role="group" aria-label={label}>
+      <h4>{label}</h4>
+      {#each drives as drive (drive.path)}
+        {@const current = mappedDriveCurrent(drive)}
+        <button class="mapped-drive" class:current
+          class:transfer-target={drive.available && transferDropTargetId === navigatorDirectoryEntryId(app.localId, drive.path)}
+          data-files-navigator-path={drive.available ? drive.path : undefined}
+          data-files-navigator-device-id={app.localId}
+          data-files-navigator-device-label={app.localNode?.label || "This device"}
+          data-files-navigator-label={drive.label}
+          disabled={!drive.available} aria-current={current ? "location" : undefined}
+          title={[drive.label, drive.path, drive.status].filter(Boolean).join(" · ")}
+          onclick={() => void openMappedDrive(drive)}>
+          <span aria-hidden="true">💽</span>
+          <span class="mapped-drive-copy">
+            <span>{drive.label}</span>
+            {#if drive.label !== drive.location || drive.status}
+              <small>{[drive.label !== drive.location ? drive.location : "", drive.status].filter(Boolean).join(" · ")}</small>
+            {/if}
+          </span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 {#snippet navigatorContent()}
   <div class="navigator-content" role="group" aria-label="Fleetfiles Navigator"
     oncontextmenu={(event) => event.preventDefault()} onpointerdown={cancelPendingItemRename}>
@@ -4320,17 +4400,14 @@ function newTransferId(): string {
       {/each}
     </div>
     {/if}
-    <h3>Recent</h3>
-    {#if recent.length === 0}<p>Opened files appear here.</p>{/if}
-    {#each recent as item}<button class="recent-item" onclick={() => open(item)} title={item.binding.deviceLabel}><span class="recent-icon" use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>{/each}
-    <h3>Sharing lens</h3>
-    <button class:active={map === "sharing"} onclick={() => changeMap("sharing")}><span>⇄</span>Shared with me / out</button>
-    {#if map === "sharing"}
-      <h3>Visible fleet objects</h3>
-      {#each visible.slice(0, 64) as item (item.id)}
-        <button draggable={true} ondragstart={(event) => dragLocalFile(event, item)} title={item.path}><span use:loadNativeIcon={item}>{#if nativeIconFor(item)}<img class="shell-icon" src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}</span>{displayName(item)}</button>
-      {/each}
-    {/if}
+    <section class="mapped-drives" aria-labelledby="files-mapped-drives">
+      <h3 id="files-mapped-drives">Mapped drives</h3>
+      {@render mappedDriveGroup("AllMyStuff", mappedDrives.ams)}
+      {@render mappedDriveGroup("Native mappings", mappedDrives.native)}
+      {#if !mappedDrives.ams.length && !mappedDrives.native.length}
+        <p>{mappedDrivesReady ? "No mapped drives" : "Checking for mapped drives…"}</p>
+      {/if}
+    </section>
     <div class="background-control">
       <button onclick={chooseWallpaper}><span>▧</span>Background</button>
       {#if wallpaperPath}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
@@ -4388,6 +4465,8 @@ function newTransferId(): string {
     </div>
     <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}>↗</button>
     <button class:active={operationsOpen} onclick={() => { operationsOpen = !operationsOpen; }} title="Show file operations">⇅{activeOperationCount ? " " + activeOperationCount : ""}</button>
+    <button class:active={map === "sharing"} aria-pressed={map === "sharing"} aria-label="Sharing lens" title="Sharing lens"
+      onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}>⇄</button>
     {#if map === "files"}
       <div class="switch" role="group" aria-label="View">
         <button class:active={view === "canvas"} onclick={() => changeView("canvas")} title="Thumbnails">▦</button>
@@ -4437,6 +4516,18 @@ function newTransferId(): string {
     {#if map === "sharing"}
       <div class="sharing-canvas" role="presentation" onpointerdown={panCanvas} ondragover={(event) => event.preventDefault()} ondrop={retractDrop}>
         <p class="share-map-help">Drag files into a person’s frame to share. Drag them out to stop sharing.</p>
+        {#if visible.length}
+          <section class="share-frame" aria-label="Current folder">
+            <h2>Current folder</h2>
+            <div class="share-items">
+              {#each visible.slice(0, 64) as item (item.id)}
+                <button class="share-file" draggable={true} ondragstart={(event) => dragLocalFile(event, item)} title={item.path}>
+                  <i aria-hidden="true">{icon(item)}</i><span>{displayName(item)}</span>
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
         {#each filesystemPartners as relation (relation.partner.person.id)}
           <section class="share-frame partner" role="group" aria-label={`Files shared with ${relation.partner.person.name}`} ondragover={(event) => event.preventDefault()} ondrop={(event) => shareDrop(event, relation.partner)}>
             <h2>{relation.partner.person.name}</h2>
@@ -4877,10 +4968,20 @@ function newTransferId(): string {
   .preview .preview-edge { left: 0; width: 7px; }
   .navigator-content h3 { margin: 1rem .5rem .35rem; color: var(--ink-faint); font-size: .66rem; text-transform: uppercase; letter-spacing: .09em; }
   .navigator-content > button, .computer-tree > button { width: 100%; display: flex; gap: .6rem; align-items: center; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .navigator-content > button:hover, .navigator-content > button.active, .computer-tree > button:hover, .computer-tree > button.active { background: var(--surface-2); color: var(--ink); }
-  .navigator-content > button.recent-item { gap: .45rem; }
-  .recent-icon { flex: 0 0 .85rem; width: .85rem; height: .85rem; display: grid; place-items: center; overflow: hidden; font-size: .72rem; line-height: 1; }
-  .recent-icon .shell-icon { width: .85rem; height: .85rem; max-width: .85rem; max-height: .85rem; object-fit: contain; }
+  .navigator-content > button:hover, .computer-tree > button:hover, .computer-tree > button.active { background: var(--surface-2); color: var(--ink); }
+  .mapped-drives { min-width: 0; padding-bottom: .65rem; }
+  .mapped-drive-group h4 { margin: .45rem .55rem .15rem; color: var(--ink-soft); font-size: .72rem; }
+  .mapped-drive {
+    width: 100%; min-width: 0; display: flex; align-items: center; gap: .5rem;
+    padding: .36rem .55rem; border: 0; border-radius: 7px; background: transparent;
+    color: var(--ink); text-align: left; font-size: .8rem;
+  }
+  .mapped-drive:hover:not(:disabled), .mapped-drive.current { background: var(--surface-2); }
+  .mapped-drive.current { color: var(--accent-ink); }
+  .mapped-drive:disabled { color: var(--ink-faint); }
+  .mapped-drive-copy { min-width: 0; display: grid; gap: .12rem; }
+  .mapped-drive-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mapped-drive-copy small { color: var(--ink-faint); font-size: .67rem; }
   .computer-tree { display: flex; flex-direction: column; margin: .1rem 0 .15rem .72rem; padding-left: .42rem; border-left: 1px solid var(--line); }
   .computer-tree > button { position: relative; }
   .computer-tree > button::before { content: ""; position: absolute; left: -.43rem; width: .43rem; border-top: 1px solid var(--line); }

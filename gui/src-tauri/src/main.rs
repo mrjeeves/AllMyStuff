@@ -57,6 +57,7 @@ mod backend_recovery;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
 mod local_file_operations;
+mod mapped_file_drives;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
@@ -1553,6 +1554,14 @@ async fn allmystuff_adapter_mounts(state: &AppState) -> Vec<String> {
         .into_iter()
         .filter_map(|mount| mount.get("mount")?.as_str().map(str::to_string))
         .collect()
+}
+
+#[tauri::command]
+async fn local_file_mapped_drives() -> Result<Vec<mapped_file_drives::SystemMappedDrive>, String> {
+    tokio::task::spawn_blocking(mapped_file_drives::list)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 /// Native places for the Files sidebar. Reading these paths is local-only and
@@ -5385,6 +5394,7 @@ fn main() {
             files_canvas_apply,
             files_canvas_purge_tombstones,
             local_file_locations,
+            local_file_mapped_drives,
             local_file_list,
             local_directory_watch,
             local_directory_unwatch,

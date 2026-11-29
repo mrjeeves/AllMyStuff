@@ -167,6 +167,16 @@ export interface LocalFileLocation {
   kind: "favorite" | "volume";
 }
 
+export interface SystemMappedDrive {
+  path: string;
+  label: string;
+  available: boolean;
+}
+
+export function localFileMappedDrives(): Promise<SystemMappedDrive[]> {
+  return isTauri() ? requiredInvoke<SystemMappedDrive[]>("local_file_mapped_drives") : Promise.resolve([]);
+}
+
 export interface LocalFileEntry {
   id: string;
   name: string;

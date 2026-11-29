@@ -802,6 +802,7 @@ class AppStore {
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
   claimOpen = $state(false);
+  private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
    *  (opened from the link button in its card's button bar) — the same
@@ -6718,6 +6719,10 @@ class AppStore {
 
   // ---- ownership / claiming ---------------------------------------
 
+  isSendingClaim(nodeId: string): boolean {
+    return this.sendingClaims.includes(canonicalNodeId(nodeId));
+  }
+
   /** Adopt a device as one of yours. Honours Task 4: this only works when
    *  the device is *claimable* (booted in claim mode, still unowned) or
    *  already says you own it — you can't flat-out take a box that has an
@@ -6740,12 +6745,17 @@ class AppStore {
       return;
     }
     if (this.backendConnected) {
+      const claimId = canonicalNodeId(nodeId);
+      if (this.sendingClaims.includes(claimId)) return;
+      this.sendingClaims = [...this.sendingClaims, claimId];
       // The device confirms by re-advertising presence with owner = us (the
       // `claimed` ownership event toasts the success); a delivery failure
       // rejects, so the ask never silently goes nowhere.
-      claimNode(nodeId).catch((e) => {
-        this.toast("warn", `Couldn't ask ${n.label} to join: ${String(e)}`);
-      });
+      void claimNode(nodeId)
+        .catch((e) => this.toast("warn", `Couldn't ask ${n.label} to join: ${String(e)}`))
+        .finally(() => {
+          this.sendingClaims = this.sendingClaims.filter((id) => id !== claimId);
+        });
       this.toast("info", `Asking ${n.label} to join your fleet…`);
     } else {
       // Demo/web: the claimable device accepts and joins the fleet, so the

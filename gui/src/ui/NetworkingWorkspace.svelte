@@ -137,16 +137,23 @@
   </div>
   <div class="setup-columns">
     <div class="card">
-      <div class="row">
-        <h3>Ready to claim</h3>
-        {#if app.claimables.length}
-          <button class="btn small primary" onclick={() => app.openClaim()}>Review devices</button>
-        {/if}
-      </div>
+      <h3>Ready to claim</h3>
       {#if app.claimables.length}
         <div class="setup-devices">
           {#each app.claimables as device (device.id)}
-            <div class="member row"><span>{displayName(device)}</span><span class="on">Ready</span></div>
+            {@const name = displayName(device)}
+            {@const detail = [device.summary?.os, ...(device.networks ?? [])].filter(Boolean).join(" · ")}
+            {@const sending = app.isSendingClaim(device.id)}
+            <div class="member row">
+              <div class="card-copy">
+                <strong title={name}>{name}</strong>
+                {#if detail}<p title={detail}>{detail}</p>{/if}
+              </div>
+              <button class="btn small primary claim-button" aria-label={sending ? "Sending claim for " + name : "Claim " + name}
+                disabled={!nodeReady || sending} onclick={() => app.claim(device.id)}>
+                {sending ? "Sending…" : "Claim"}
+              </button>
+            </div>
           {/each}
         </div>
       {:else}
@@ -241,6 +248,7 @@
   }
   .owner-row span { color: var(--ink-soft); }
   .owner-card .owner-error { color: var(--danger); }
+  .claim-button { flex-shrink: 0; }
   .row span:last-child { color: var(--ink-soft); font-size: 0.73rem; }
   .row span.on, .switch-control .on, .fleet-status .on { color: var(--ok); }
   .compact { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0.45rem; }

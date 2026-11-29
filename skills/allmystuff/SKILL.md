@@ -1,11 +1,11 @@
 ---
 name: allmystuff
-description: Use AllMyStuff (AMS) when asked to connect to or control a computer, access files or services on another device, run a remote command, use a KVM, share or map a drive, host or reach a service through Sites (including services that use mapped storage), or share in a Room. Applies to devices and services accessible through AllMyStuff.
+description: Use AllMyStuff (AMS) when asked to install or set it up, connect to or control a computer, access files or services on another device, run a remote command, use a KVM, share or map a drive, host or reach a service through Sites (including services that use mapped storage), or share in a Room. Applies to devices and services accessible through AllMyStuff.
 ---
 
 # AllMyStuff
 
-Use the operator's existing AllMyStuff session. Verify the device, account, and requested access before changing anything. The receiving device enforces its AMS permissions. Choose the interface that fits the task.
+Reuse the operator's AllMyStuff installation and session when available. If the user wants to set up or use AllMyStuff and it is missing, follow the first-time setup below. Verify the device, account, and requested access before changing anything. The receiving device enforces its AMS permissions. Choose the interface that fits the task.
 
 | User wants to | Use |
 | --- | --- |
@@ -18,6 +18,31 @@ Use the operator's existing AllMyStuff session. Verify the device, account, and 
 | Share a file or screen during a call | Use **Rooms** and the corresponding sharing controls in the joined room. |
 
 Use the desktop app for its visual controls when the agent has a GUI tool available. See the [AllMyStuff user guide](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md) for product setup and UI details.
+
+## First-time setup
+
+The user can install this skill first and ask for their goal. Carry out the setup with the tools available to you and continue with the requested task once connected.
+
+1. Identify the machine the user will work from and any other devices the task needs. Check for the installed app or run `allmystuff --version` on each machine you need to set up. Run the installer under the intended OS account on the actual host. If the agent runs in a container or on another computer, use an existing authorized shell or desktop session to reach the host. Ask the user for a local action if you have no way to reach a machine or if an OS prompt requires them.
+2. Choose the official [AllMyStuff installer](https://allmystuff.works/download/) for the machine's OS and architecture, or run its terminal installer.
+
+   **macOS and Linux**
+
+   ```sh
+   curl -fsSL https://allmystuff.works/install.sh | sh
+   ```
+
+   **Windows PowerShell**
+
+   ```powershell
+   irm https://allmystuff.works/install.ps1 | iex
+   ```
+
+   For a server with no desktop, use `sh -s -- --no-gui` at the end of the macOS/Linux command or use `& ([scriptblock]::Create((irm https://allmystuff.works/install.ps1))) -NoGui` in PowerShell.
+
+3. Open AllMyStuff from the desktop or run `allmystuff`. On a headless machine, start the node with `allmystuff serve`, using claim mode below if you are adding it to another computer's owned devices. If a CLI command is missing after installation, open a new shell or use the installed path.
+4. Reuse any existing device access. To add a computer the user owns on the same network, choose **Make claimable** on its **This Device** card, then **Claim this device** from the intended owning computer. For a headless host, set `ALLMYSTUFF_CLAIMABLE=1` in the environment of the foreground `allmystuff serve` process for that claim only. For different networks, use the [remote claim flow](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/USING-ALLMYSTUFF.md#claim-a-remote-computer). Use **Settings** → **Meshes** if the user provides an invitation, and use **Sharing** for specific access to someone else's device. Mesh membership supplies reachability. Ownership and shares determine which actions are allowed.
+5. For a machine that needs to stay reachable, configure **Settings** → **Always On** or `allmystuff service install` once devices are connected. On macOS and Linux the service defaults to running at user login, with `--system` for a boot service. On Windows it runs at boot and installation requires elevation. Find the expected device in the graph or with `amst --list` and verify the capability the user needs, such as opening the requested shared folder or running a read-only hostname check.
 
 ## Host and connect to a service through Sites
 

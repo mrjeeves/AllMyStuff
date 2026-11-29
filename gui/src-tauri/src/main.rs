@@ -4648,14 +4648,23 @@ fn window_behavior_set(
     minimize_to_tray: bool,
     start_minimized: bool,
 ) -> Value {
-    // Preserve the internal autostart-default marker — it isn't a user field.
-    let autostart_defaulted = wb.get().autostart_defaulted;
-    behavior_json(wb.set(window_behavior::Behavior {
-        close_to_tray,
-        minimize_to_tray,
-        start_minimized,
-        autostart_defaulted,
-    }))
+    behavior_json(wb.set_startup_behavior(close_to_tray, minimize_to_tray, start_minimized))
+}
+
+#[tauri::command]
+fn auto_hide_mouse_preference(
+    app: tauri::AppHandle,
+    wb: State<'_, window_behavior::WindowBehavior>,
+    enabled: Option<bool>,
+    previous_browser_choice: Option<bool>,
+) -> Result<bool, String> {
+    let (saved, changed) = wb
+        .auto_hide_mouse(enabled, previous_browser_choice)
+        .map_err(|error| error.to_string())?;
+    if changed {
+        let _ = app.emit("allmystuff://auto-hide-mouse-changed", ());
+    }
+    Ok(saved)
 }
 
 fn behavior_json(b: window_behavior::Behavior) -> Value {
@@ -5475,6 +5484,7 @@ fn main() {
             debug_logging_set,
             window_behavior_get,
             window_behavior_set,
+            auto_hide_mouse_preference,
             autostart_get,
             autostart_set,
         ])

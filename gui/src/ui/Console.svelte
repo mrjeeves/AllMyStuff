@@ -26,7 +26,7 @@
   // the pen one (see console-touch.ts): drags glide the cursor,
   // tap-then-drag holds the button, and two fingers pinch-zoom the view.
   import { flushSync, onMount, tick, untrack } from "svelte";
-  import { observeAutoHideMouse, readAutoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
+  import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { makeKeyForwarder } from "../input-keys";
   import { chordedMouseButtonDown } from "../input-mouse";
   import { VideoStageStats } from "../video-stage-stats";
@@ -1665,12 +1665,9 @@
   // ---- pointer lock (automatic fullscreen or explicit mouse capture) --
   // Auto-Hide Mouse captures on a fullscreen stage click. The explicit
   // Relative mouse button also works in any window mode.
-  let autoHideMouse = $state(readAutoHideMouse());
-  $effect(() => observeAutoHideMouse((enabled) => { autoHideMouse = enabled; }));
-
   function toggleAutoHideMouse() {
-    autoHideMouse = !autoHideMouse;
-    saveAutoHideMouse(autoHideMouse);
+    if ($autoHideMouse === null) return;
+    void saveAutoHideMouse(!$autoHideMouse).catch(() => app.toast("warn", "Couldn’t save Auto-Hide Mouse"));
   }
 
   let pointerLocked = $state(false);
@@ -1689,7 +1686,7 @@
   }
   /** Automatic capture requires real fullscreen. Manual capture remains
    *  available while windowed/maximized; ordinary mouse control is separate. */
-  const wantsCapture = $derived(((fullscreen && autoHideMouse) || relativeMouse) && stagePointerActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && stagePointerActive && !kvmSource);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
@@ -1697,7 +1694,7 @@
     // gating this user-activation call only through `wantsCapture` could still
     // see the pre-click false value and silently spend the one valid gesture.
     const captureWanted =
-      ((fullscreen && autoHideMouse) || relativeIntent) &&
+      ((fullscreen && $autoHideMouse === true) || relativeIntent) &&
       app.consoleControl &&
       selected?.media === "display" &&
       !kvmSource;
@@ -2587,8 +2584,9 @@
             role="menu"
           >
             {#if openMenu === "mouse"}
-              <button class="mrow mouse-option" role="menuitemcheckbox" aria-checked={autoHideMouse} onclick={toggleAutoHideMouse}>
-                Auto-Hide Mouse <span class="mouse-switch" class:enabled={autoHideMouse} aria-hidden="true"></span>
+              <button class="mrow mouse-option" role="menuitemcheckbox" aria-checked={$autoHideMouse === true}
+                disabled={$autoHideMouse === null} onclick={toggleAutoHideMouse}>
+                Auto-Hide Mouse <span class="mouse-switch" class:enabled={$autoHideMouse === true} aria-hidden="true"></span>
               </button>
             {:else if openMenu === "session"}
               <div class="mhead">

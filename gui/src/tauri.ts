@@ -3162,6 +3162,15 @@ export function windowBehaviorSet(
   });
 }
 
+export function autoHideMousePreference(enabled?: boolean, previousBrowserChoice?: boolean): Promise<boolean> {
+  return requiredInvoke("auto_hide_mouse_preference", { enabled, previousBrowserChoice });
+}
+
+export async function onAutoHideMouseChanged(cb: () => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen("allmystuff://auto-hide-mouse-changed", cb));
+}
+
 /** Whether "Start with computer" (the OS login item) is registered. Null in
  *  web mode. */
 export function autostartGet(): Promise<boolean | null> {

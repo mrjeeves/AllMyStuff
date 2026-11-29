@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from "../store.svelte";
+  import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { featureGraph } from "../workspace-feature-graph";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import { isMobile, isTauri, openCecWindow } from "../tauri";
@@ -58,6 +59,13 @@
   export function resetScroll() {
     viewport.scrollTop = 0;
   }
+
+  function changeAutoHideMouse(input: HTMLInputElement) {
+    void saveAutoHideMouse(input.checked).catch(() => {
+      input.checked = $autoHideMouse === true;
+      app.toast("warn", "Couldn’t save Auto-Hide Mouse");
+    });
+  }
 </script>
 
 <section class="features" aria-label="Features">
@@ -67,7 +75,13 @@
       {#if selected}
         <header class="view-head">
           <p>{selected.description}</p>
-          {#if selected.id === "support" && isTauri() && !isMobile()}
+          {#if selected.id === "remote-control" && !isMobile()}
+            <label class="feature-setting" title="Capture the mouse on click in any fullscreen remote display">
+              <input type="checkbox" checked={$autoHideMouse === true} disabled={$autoHideMouse === null}
+                onchange={(event) => changeAutoHideMouse(event.currentTarget)} />
+              Auto-Hide Mouse
+            </label>
+          {:else if selected.id === "support" && isTauri() && !isMobile()}
             <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
@@ -172,6 +186,8 @@
   p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
   .view-head p { margin: 0; }
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+  .feature-setting { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ink); font-size: 0.83rem; }
+  .feature-setting input { accent-color: var(--accent); }
   .new-share.primary {
     background: linear-gradient(180deg, var(--c-share-ink), var(--c-share));
     border-color: var(--c-share);

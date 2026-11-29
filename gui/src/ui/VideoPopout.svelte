@@ -19,7 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
-  import { observeAutoHideMouse, readAutoHideMouse } from "../auto-hide-mouse";
+  import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import ModePill from "./ModePill.svelte";
   import { ActiveStreamTune } from "../stream-tune";
@@ -443,9 +443,6 @@
   // camera control instead of a cursor pinned to the window edge. Esc
   // (the browser's own gesture) releases it. Automatic capture follows
   // fullscreen; an explicit relative-mouse session can also run windowed.
-  let autoHideMouse = $state(readAutoHideMouse());
-  $effect(() => observeAutoHideMouse((enabled) => { autoHideMouse = enabled; }));
-
   let pointerLocked = $state(false);
   let nativePointerLocked = $state(false);
   // Relative mouse — the console's switch, in the popped-out window. See the
@@ -464,12 +461,12 @@
     if (pointerLocked && nativePointerLocked) void releaseNativePointerLock(false);
     if (!pointerLocked && !nativePointerLocked) relativeMouse = false;
   }
-  const wantsCapture = $derived(((fullscreen && autoHideMouse) || relativeMouse) && controlActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && controlActive && !kvmSource);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
     const captureWanted =
-      ((fullscreen && autoHideMouse) || relativeIntent) && controlActive && !kvmSource;
+      ((fullscreen && $autoHideMouse === true) || relativeIntent) && controlActive && !kvmSource;
     if (!captureWanted || pointerLocked || nativePointerLocked || pointerLockPending || !target) return;
 
     pointerLockPending = true;

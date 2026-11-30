@@ -109,7 +109,8 @@ struct LocalDirectoryWatch {
 
 struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
-    performance_foreground: tokio::sync::watch::Sender<Option<bool>>,
+    performance_activity: tokio::sync::watch::Sender<Option<performance_monitor::Activity>>,
+    performance_history: performance_monitor::History,
     upgrade_notify: Arc<tokio::sync::Notify>,
     node: Arc<NodeClient>,
     /// The node we spawned, if Always-On wasn't already running one. Held so
@@ -145,14 +146,85 @@ fn scan_full() -> Result<Value, String> {
 #[tauri::command]
 fn set_performance_foreground(window: tauri::Window, state: State<'_, AppState>, foreground: bool) {
     if window.label() == "main" {
-        state.performance_foreground.send_if_modified(|current| {
-            if *current == Some(foreground) {
-                return false;
-            }
-            *current = Some(foreground);
-            true
-        });
+        update_performance_activity(&state, |activity| activity.main = foreground);
     }
+}
+
+fn update_performance_activity(
+    state: &AppState,
+    update: impl FnOnce(&mut performance_monitor::Activity),
+) {
+    state.performance_activity.send_if_modified(|current| {
+        let mut activity = current.unwrap_or_default();
+        update(&mut activity);
+        if *current == Some(activity) {
+            return false;
+        }
+        *current = Some(activity);
+        true
+    });
+}
+
+#[tauri::command]
+fn performance_history(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Vec<performance_monitor::Observation> {
+    if matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return state.performance_history.lock().iter().cloned().collect();
+    }
+    Vec::new()
+}
+
+#[tauri::command]
+async fn open_performance_window(app: tauri::AppHandle) -> Result<(), String> {
+    let label = performance_monitor::WINDOW_LABEL;
+    open_secondary_window(
+        &app,
+        label,
+        "index.html?performance".to_string(),
+        "AllMyStuff Performance",
+        (920.0, 680.0),
+        (300.0, 148.0),
+        "works.allmystuff.performance",
+    )
+    .await?;
+    update_performance_activity(&app.state::<AppState>(), |activity| {
+        activity.popout = app.get_webview_window(label).is_some();
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn resize_performance_window(window: tauri::Window, compact: bool) -> Result<(), String> {
+    if window.label() != performance_monitor::WINDOW_LABEL {
+        return Err("Only the Performance window can use widget sizing.".into());
+    }
+    let (width, height) = if compact {
+        (354.0, 180.0)
+    } else {
+        (920.0, 680.0)
+    };
+    if window.is_maximized().map_err(|error| error.to_string())? {
+        window.unmaximize().map_err(|error| error.to_string())?;
+    }
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_performance_destination(
+    window: tauri::Window,
+    destination: performance_monitor::Destination,
+) -> Result<(), String> {
+    if window.label() != performance_monitor::WINDOW_LABEL {
+        return Err("This action requires the Performance window.".into());
+    }
+    let app = window.app_handle();
+    reveal_main_window(app);
+    app.emit_to("main", "allmystuff://performance-destination", destination)
+        .map_err(|error| error.to_string())
 }
 
 // ---- live mesh (presence + routing + audio) ---------------------------
@@ -5263,6 +5335,13 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         let Some(state) = window.try_state::<AppState>() else {
             return;
         };
+        match window.label() {
+            "main" => update_performance_activity(&state, |activity| activity.main = false),
+            performance_monitor::WINDOW_LABEL => {
+                update_performance_activity(&state, |activity| activity.popout = false)
+            }
+            _ => {}
+        }
         let routes = state.window_routes.lock().close(window.label());
         for route in routes {
             let node = state.node.clone();
@@ -5441,6 +5520,10 @@ fn main() {
             share_grant,
             fleet_storage_status,
             set_performance_foreground,
+            performance_history,
+            open_performance_window,
+            resize_performance_window,
+            open_performance_destination,
             fleetfiles_logical_list,
             fleetfiles_logical_search,
             fleetfiles_version_history,
@@ -5622,10 +5705,12 @@ fn main() {
                     return Err(e.into());
                 }
             };
-            let (performance_foreground, performance_mode) = tokio::sync::watch::channel(None);
+            let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
+            let performance_history = performance_monitor::History::default();
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
-                performance_foreground,
+                performance_activity,
+                performance_history: performance_history.clone(),
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
                 node: node.clone(),
                 node_child: Mutex::new(OwnedNode::default()),
@@ -5639,6 +5724,7 @@ fn main() {
             tauri::async_runtime::spawn(performance_monitor::run(
                 handle.clone(),
                 node.clone(),
+                performance_history,
                 performance_mode,
             ));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));

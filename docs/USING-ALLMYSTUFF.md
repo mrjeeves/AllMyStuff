@@ -369,20 +369,21 @@ will reboot into the media.
 
 ## Performance
 
-Open **Features → Performance** on a desktop to see local CPU, resident
-memory, and I/O for AllMyStuff and MyOwnMesh, along with this device's
-Fleetfiles storage budget. The desktop app keeps five minutes of readings in
-memory, sampling every 30 seconds in the background and every two seconds
-while the dashboard is visible. Choose CPU, Memory, I/O, or Network to compare
-the last minute for both apps. Rates appear after the second reading. Choose
-**Pause** to hold the dashboard while background sampling continues. On
-Windows the OS I/O counters include disk, network, and device operations.
+Open **Features → Performance** on a desktop to see the CPU, resident memory,
+and traffic used by AllMyStuff and MyOwnMesh. The dashboard compares both apps
+over the last minute. The tile, hover preview, and compact window show their
+combined usage. Fleetfiles shows a capacity bar across local writable storage,
+with a marker for the allocated amount and a fill for the local file bodies
+and cache in use. An asterisk marks the last recorded usage when the Fleetfiles
+mount is unavailable.
 
-The Performance tile and hover preview use the same history. They show the
-device's overall CPU and memory, local Fleetfiles file bodies and cache, and
-combined mesh and live media traffic. Fleetfiles usage is checked at most
-every 30 seconds. An asterisk marks the last recorded local usage when the
-Fleetfiles mount is unavailable.
+Choose **Pop out** to open a second Performance window. Shrink it or choose
+**Compact** to show the four-metric widget. **Expand** restores the dashboard.
+Both windows and the previews share five minutes of history. The desktop app
+samples every 30 seconds in the background and every two seconds while the
+dashboard is visible or the popout is open. **Pause** holds the current
+dashboard. Fleetfiles storage and combined process I/O refresh about once per
+minute. On Windows, process I/O also includes network and device operations.
 
 The network panel shows encoded AllMyStuff screen and audio traffic separately
 from MyOwnMesh application and background mesh frames. Expand **Traffic by

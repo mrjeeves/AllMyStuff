@@ -5,10 +5,11 @@ export const performanceHistoryWindow = 60_000;
 export const performancePreviewInterval = 30_000;
 export const performancePreviewWindow = 5 * 60_000;
 
-export const performanceMetrics = ["cpu", "memory", "io", "network"] as const;
+export const performanceMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
+type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
-type ResourceValues = Record<PerformanceMetric, number | null>;
+type ResourceValues = Record<TrendMetric, number | null>;
 export type PerformanceReading = PerformancePreviewReading & { ams: ResourceValues; mesh: ResourceValues };
 export type ChartPoint = { time: number; value: number | null };
 
@@ -30,6 +31,25 @@ export function transferTotal(transfer: TransferRate): number | null {
   return sumReadings([transfer.received, transfer.sent]);
 }
 
+export function performancePercent(value: number | null): string {
+  if (value === null) return "—";
+  if (value > 0 && value < 0.01) return "<0.01%";
+  return `${Number(value.toFixed(2))}%`;
+}
+
+export interface FleetfilesCapacity {
+  total_bytes: number | null;
+  allocated_bytes: number | null;
+  used_bytes: number | null;
+  recorded_only: boolean;
+}
+
+export function fleetfilesBarPercentages(storage: FleetfilesCapacity | null) {
+  const share = (bytes: number | null) => bytes === null || !storage?.total_bytes
+    ? null : Math.min(100, Math.max(0, bytes * 100 / storage.total_bytes));
+  return { allocated: share(storage?.allocated_bytes ?? null), used: share(storage?.used_bytes ?? null) };
+}
+
 export const processRoles = {
   ams_desktop: "Desktop and webview",
   ams_node: "Node and service",
@@ -46,21 +66,18 @@ interface ProcessCounters {
   role: ProcessRole;
   cpu_ms: number;
   memory_bytes: number;
-  read_bytes: number;
-  written_bytes: number;
 }
 
 export interface PerformanceSample {
   elapsed_ms: number;
   node_pid: number;
   logical_cpus: number;
-  host_cpu_percent?: number | null;
-  total_memory_bytes: number;
-  available_memory_bytes: number;
-  fleetfiles_budget_bytes: number | null;
-  fleetfiles_local_bytes?: number | null;
-  fleetfiles_recorded_only?: boolean;
+  fleetfiles_storage?: FleetfilesCapacity;
   process_io_includes_network: boolean;
+  process_io?: {
+    read_bytes_per_second: number | null;
+    write_bytes_per_second: number | null;
+  };
   processes: ProcessCounters[];
   media_sent_bytes: number;
   media_received_bytes: number;
@@ -77,9 +94,7 @@ export interface PerformancePreviewReading {
   time: number;
   cpu: number | null;
   memory: number | null;
-  memoryTotal: number;
-  fleetfiles: number | null;
-  fleetfilesRecordedOnly: boolean;
+  fleetfiles: FleetfilesCapacity | null;
   network: number | null;
 }
 
@@ -96,8 +111,6 @@ export interface ProcessUsage {
   count: number;
   cpu: number | null;
   memory: number | null;
-  read: number | null;
-  write: number | null;
 }
 
 function perSecond(current: number | undefined, previous: number | undefined, seconds: number): number | null {
@@ -110,13 +123,11 @@ export function sumReadings(values: readonly (number | null)[]): number | null {
   return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
 }
 
-export function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
+function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
   return {
     count: rows.reduce((total, row) => total + row.count, 0),
     cpu: sumReadings(rows.map((row) => row.cpu)),
     memory: sumReadings(rows.map((row) => row.memory)),
-    read: sumReadings(rows.map((row) => row.read)),
-    write: sumReadings(rows.map((row) => row.write)),
   };
 }
 
@@ -139,17 +150,11 @@ export function processUsage(current: PerformanceSample, previous?: PerformanceS
   for (const process of current.processes) {
     const old = before.get(processKey(process));
     const cpu = perSecond(process.cpu_ms, old?.cpu_ms, seconds);
-    // Some OS accounts cannot read another process's I/O counters. sysinfo
-    // reports zero for both totals in that case, so show a missing reading.
-    const io = old && (old.read_bytes > 0 || old.written_bytes > 0)
-      && (process.read_bytes > 0 || process.written_bytes > 0);
     const group = rows.get(process.role) ?? [];
     group.push({
       count: 1,
       cpu: cpu === null ? null : cpu / (10 * Math.max(1, current.logical_cpus)),
       memory: process.memory_bytes || null,
-      read: io ? perSecond(process.read_bytes, old?.read_bytes, seconds) : null,
-      write: io ? perSecond(process.written_bytes, old?.written_bytes, seconds) : null,
     });
     rows.set(process.role, group);
   }
@@ -209,16 +214,13 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const meshTraffic = sumReadings([transferTotal(applications), transferTotal(background)]);
   const ams = sumUsage(allMyStuff);
   const mesh = sumUsage(myOwnMesh);
-  const memoryTotal = sample?.total_memory_bytes ?? 0;
   const point: PerformanceReading = {
     time: current.time,
-    ams: { cpu: ams.cpu, memory: ams.memory, io: sumReadings([ams.read, ams.write]), network: amsTraffic },
-    mesh: { cpu: mesh.cpu, memory: mesh.memory, io: sumReadings([mesh.read, mesh.write]), network: meshTraffic },
-    cpu: sample?.host_cpu_percent ?? null,
-    memory: sample && memoryTotal ? Math.max(0, memoryTotal - sample.available_memory_bytes) : null,
-    memoryTotal,
-    fleetfiles: sample?.fleetfiles_local_bytes ?? null,
-    fleetfilesRecordedOnly: sample?.fleetfiles_recorded_only === true,
+    ams: { cpu: ams.cpu, memory: ams.memory, network: amsTraffic },
+    mesh: { cpu: mesh.cpu, memory: mesh.memory, network: meshTraffic },
+    cpu: sumReadings([ams.cpu, mesh.cpu]),
+    memory: sumReadings([ams.memory, mesh.memory]),
+    fleetfiles: sample?.fleetfiles_storage ?? null,
     network: sumReadings([amsTraffic, meshTraffic]),
   };
   return {

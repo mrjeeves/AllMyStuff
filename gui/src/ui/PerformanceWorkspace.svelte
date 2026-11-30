@@ -1,30 +1,33 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    performanceChartCeiling, performanceHistoryWindow, performanceMetrics, processRoles, sumReadings,
+    performanceChartCeiling, performanceHistoryWindow, performanceMetrics, performancePercent, processRoles,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri } from "../tauri";
+  import { isMobile, isTauri, openPerformanceWindow } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
+  import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
 
-  let { onSelect, monitor }: {
+  let { onSelect, monitor, onCompact, onStorage = () => app.openSettings("files"), activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
     monitor: PerformanceMonitor;
+    onCompact?: () => void;
+    onStorage?: () => void;
+    activeMetric?: PerformanceMetric;
   } = $props();
 
   const desktop = isTauri() && !isMobile();
-  let activeMetric = $state<PerformanceMetric>("cpu");
 
   const amsColor = "#ef8cce";
   const meshColor = "#65d7c2";
   const metrics = {
     cpu: { name: "CPU", detail: "Share of device capacity", minimum: 0.2, ink: "#94a9ff" },
     memory: { name: "Memory", detail: "Resident memory", minimum: 8 * 1024 ** 2, ink: "#bf9dfb" },
-    io: { name: "I/O", detail: "Process reads and writes", minimum: 1024, ink: "#e9be81" },
+    fleetfiles: { name: "Fleetfiles", detail: "Local storage and Fleetfiles allocation", minimum: 1, ink: "#e9be81" },
     network: { name: "Network", detail: "Mesh frames and live media", minimum: 64, ink: "#65d7c2" },
   };
 
@@ -44,15 +47,18 @@
   const latest = $derived(reading?.point);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
-  const metricsTitle = $derived(activeMetric === "io" && sample && !sample.process_io_includes_network
-    ? "Disk I/O" : metrics[activeMetric].name);
-  const activeSeries = $derived([
-    { color: amsColor, points: history.map((reading) => ({ time: reading.time, value: reading.ams[activeMetric] })) },
-    { color: meshColor, points: history.map((reading) => ({ time: reading.time, value: reading.mesh[activeMetric] })) },
-  ]);
+  const activeSeries = $derived.by(() => {
+    const metric = activeMetric;
+    if (metric === "fleetfiles") return [];
+    return [
+      { color: amsColor, points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
+      { color: meshColor, points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
+    ];
+  });
   const activeCeiling = $derived(performanceChartCeiling(activeSeries.flatMap(({ points }) => points), metrics[activeMetric].minimum));
   const sparklines = $derived(performanceMetrics.map((id) => {
-    const points = history.map((reading) => ({ time: reading.time, value: sumReadings([reading.ams[id], reading.mesh[id]]) }));
+    if (id === "fleetfiles") return { id };
+    const points = history.map((reading) => ({ time: reading.time, value: reading[id] }));
     return { id, series: [{ points, color: metrics[id].ink }], ceiling: performanceChartCeiling(points, metrics[id].minimum) };
   }));
   const serviceLabel = $derived(!app.serviceInfo ? "Checking Always On"
@@ -66,10 +72,8 @@
     if (desktop) void app.loadServiceStatus();
   });
 
-  function percent(value: number | null): string {
-    if (value === null) return "—";
-    if (value > 0 && value < 0.01) return "<0.01%";
-    return `${Number(value.toFixed(2))}%`;
+  function popOut() {
+    void openPerformanceWindow().catch((error) => app.toast("warn", `Couldn't open Performance window: ${String(error)}`));
   }
 
   function size(value: number | null): string {
@@ -82,8 +86,8 @@
   }
 
   function metricValue(id: PerformanceMetric, value: number | null): string {
-    if (id === "cpu") return percent(value);
-    if (id === "memory") return size(value);
+    if (id === "cpu") return performancePercent(value);
+    if (id === "memory" || id === "fleetfiles") return size(value);
     return rate(value);
   }
 
@@ -107,6 +111,11 @@
           <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
+        {#if onCompact}
+          <button class="btn small" onclick={onCompact}>Compact</button>
+        {:else}
+          <button class="btn small" onclick={popOut}>Pop out</button>
+        {/if}
       </div>
     </header>
 
@@ -116,26 +125,38 @@
 
     <div class="overview">
       <div class="metric-list" role="group" aria-label="Performance metrics">
-        {#each sparklines as { id, series, ceiling } (id)}
+        {#each sparklines as spark (spark.id)}
+          {@const id = spark.id}
           <button class="metric" class:active={activeMetric === id} aria-pressed={activeMetric === id}
             style:--metric-ink={metrics[id].ink} onclick={() => (activeMetric = id)}>
             <span class="metric-copy">
               <span>{metrics[id].name}</span>
-              <strong>{metricValue(id, latest ? sumReadings([latest.ams[id], latest.mesh[id]]) : null)}</strong>
+              <strong>{metricValue(id, (id === "fleetfiles" ? latest?.fleetfiles?.used_bytes : latest?.[id]) ?? null)}</strong>
             </span>
-            <span class="sparkline" aria-hidden="true"><PerformanceChart {series} end={chartEnd} {ceiling} compact /></span>
+            <span class="sparkline" class:storage-track={id === "fleetfiles"} aria-hidden="true">
+              {#if spark.id === "fleetfiles"}
+                <FleetfilesCapacityBar storage={latest?.fleetfiles} />
+              {:else}
+                <PerformanceChart series={spark.series} end={chartEnd} ceiling={spark.ceiling} compact />
+              {/if}
+            </span>
           </button>
         {/each}
       </div>
 
-      <section class="panel trend" aria-label={metricsTitle + " history"}>
+      <section class="panel trend" aria-label={activeMetric === "fleetfiles" ? "Fleetfiles capacity" : metrics[activeMetric].name + " history"}>
         <header class="trend-head">
-          <div><h2>{metricsTitle}</h2><p>{metrics[activeMetric].detail}</p></div>
+          <div><h2>{metrics[activeMetric].name}</h2><p>{metrics[activeMetric].detail}</p></div>
+          {#if activeMetric !== "fleetfiles"}
           <dl class="legend">
             <div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>
             <div style:--series={meshColor}><dt>MyOwnMesh</dt><dd>{metricValue(activeMetric, latest?.mesh[activeMetric] ?? null)}</dd></div>
           </dl>
+          {/if}
         </header>
+        {#if activeMetric === "fleetfiles"}
+          <FleetfilesCapacityBar storage={latest?.fleetfiles} details />
+        {:else}
         <div class="plot-layout">
           <div class="plot">
             <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
@@ -146,45 +167,47 @@
           <div class="y-axis" aria-hidden="true"><span>{metricValue(activeMetric, activeCeiling)}</span><span>{metricValue(activeMetric, 0)}</span></div>
           <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
         </div>
+        {/if}
       </section>
     </div>
 
     <div class="breakdown">
       <section class="panel breakdown-panel">
-        <header><h2>Processes</h2>
-          {#if sample?.total_memory_bytes}
-            <p>{size(sample.available_memory_bytes)} of {size(sample.total_memory_bytes)} RAM available</p>
-          {/if}
-        </header>
+        <header><h2>Processes</h2></header>
         <div class="table-wrap">
           <table aria-label="Process group usage">
-            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">Read</th><th scope="col">Write</th></tr></thead>
+            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th></tr></thead>
             {#each [{ name: "AllMyStuff", status: serviceLabel, rows: allMyStuff, color: amsColor },
               { name: "MyOwnMesh", status: meshLabel, rows: myOwnMesh, color: meshColor }] as product (product.name)}
               <tbody>
                 <tr class="group-row" style:--series={product.color}>
-                  <th scope="rowgroup" colspan="5"><span>{product.name}</span><small>{product.status}</small></th>
+                  <th scope="rowgroup" colspan="3"><span>{product.name}</span><small>{product.status}</small></th>
                 </tr>
                 {#each product.rows as row (row.role)}
                   <tr>
                     <th scope="row">{processRoles[row.role]} <small>· {row.count}</small></th>
-                    <td>{percent(row.cpu)}</td><td>{size(row.memory)}</td><td>{rate(row.read)}</td><td>{rate(row.write)}</td>
+                    <td>{performancePercent(row.cpu)}</td><td>{size(row.memory)}</td>
                   </tr>
                 {:else}
-                  <tr><td colspan="5" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
+                  <tr><td colspan="3" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
                 {/each}
               </tbody>
             {/each}
           </table>
         </div>
+        <details class="process-io">
+          <summary>{sample?.process_io_includes_network ? "Combined process I/O" : "Combined drive I/O"}</summary>
+          <dl>
+            <div><dt>Read</dt><dd>{rate(sample?.process_io?.read_bytes_per_second ?? null)}</dd></div>
+            <div><dt>Write</dt><dd>{rate(sample?.process_io?.write_bytes_per_second ?? null)}</dd></div>
+          </dl>
+          <p>Updated about once a minute.{#if sample?.process_io_includes_network} Windows also counts network and device operations.{/if}</p>
+        </details>
         <footer class="panel-footer">
-          {#if sample?.fleetfiles_budget_bytes != null}
-            <p>Fleetfiles budget <strong>{size(sample.fleetfiles_budget_bytes)}</strong></p>
-          {/if}
           <div class="actions">
             <button class="btn small" onclick={() => onSelect("remote-control")} title="Change resolution or frame rate in the Remote Control quality menu">Remote control</button>
             <button class="btn small" onclick={() => onSelect("always-on")}>Always On</button>
-            <button class="btn small" onclick={() => app.openSettings("files")} title="Adjust storage contributions and maintenance on metered networks">Fleetfiles storage</button>
+            <button class="btn small" onclick={onStorage} title="Adjust storage contributions and maintenance on metered networks">Fleetfiles storage</button>
           </div>
         </footer>
       </section>
@@ -223,8 +246,7 @@
         {/if}
         <details class="reading-notes">
           <summary>What these readings measure</summary>
-          <p>CPU is a share of device capacity. RAM sums resident memory, including shared pages.
-            {#if sample?.process_io_includes_network}Windows process I/O includes disk, network, and device operations.{/if}</p>
+          <p>CPU is a share of device capacity. RAM sums resident memory, including shared pages.</p>
           <p>AllMyStuff counts encoded screen and audio payloads. MyOwnMesh reports application and background traffic for the daemon AllMyStuff uses. Network rates measure frames and payloads before transport overhead.</p>
         </details>
       </section>
@@ -255,6 +277,7 @@
   .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
   .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
+  .storage-track { display: grid; align-items: center; }
   .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
@@ -287,14 +310,16 @@
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
   .panel-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.38rem; padding: 0.45rem 0.64rem; }
-  .panel-footer p { align-self: center; }
-  .panel-footer strong { color: var(--ink); margin-left: 0.15rem; }
   details { padding: 0.4rem 0.65rem; }
   details + details { border-top: 1px solid var(--line); }
   summary { width: fit-content; cursor: pointer; font-size: 0.74rem; color: var(--ink-soft); }
   summary:hover { color: var(--ink); }
   details .table-wrap, details p { margin-top: 0.3rem; }
   details p { line-height: 1.4; }
+  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.38rem; font-size: 0.75rem; }
+  .process-io dl div { display: flex; align-items: baseline; gap: 0.38rem; }
+  .process-io dt { color: var(--ink-soft); }
+  .process-io dd { font-weight: 650; }
   @media (max-width: 950px) { .breakdown { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 680px) {
     .overview { grid-template-columns: minmax(0, 1fr); }

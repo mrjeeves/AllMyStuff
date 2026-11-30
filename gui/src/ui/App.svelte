@@ -22,6 +22,7 @@
     fleetStorageStatus,
     isCecWindow,
     onFleetStorage,
+    onPerformanceDestination,
     roomWindowTarget,
     setWindowTitle,
     terminalWindowTarget,
@@ -50,6 +51,7 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import FeatureNavigation from "./FeatureNavigation.svelte";
   import FeatureWorkspace from "./FeatureWorkspace.svelte";
+  import PerformancePopout from "./PerformancePopout.svelte";
   import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
@@ -72,8 +74,9 @@
   const videoTarget = videoWindowTarget();
   const cecTarget = isCecWindow();
   const chatTarget = chatWindowTarget();
+  const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
-    || roomTarget || videoTarget || cecTarget || chatTarget);
+    || roomTarget || videoTarget || cecTarget || chatTarget || performanceTarget);
 
   // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
   // (kept in sync by scripts/bump-version.sh); empty in the in-browser
@@ -203,7 +206,8 @@
       roomTarget ||
       videoTarget ||
       cecTarget ||
-      chatTarget
+      chatTarget ||
+      performanceTarget
     )
       return;
     // Wire up live backend data (scan + presence + routes) if the Tauri
@@ -213,6 +217,7 @@
     let mounted = true;
     filesStorageReady = true;
     let stopFleetStorage = () => {};
+    let stopPerformanceDestination = () => {};
     const refreshStorageOnFocus = () => { void refreshFleetStorageHealth(); };
     const syncStorageDismissal = (event: StorageEvent) => {
       if (event.key === null || event.key === filesStorageNotices.storageKey) {
@@ -228,6 +233,15 @@
       if (!mounted) unlisten();
       else stopFleetStorage = unlisten;
     });
+    if (mainWindow && isTauri() && !isMobile()) {
+      void onPerformanceDestination((destination) => {
+        if (destination === "storage") app.openSettings("files");
+        else selectFeature(destination);
+      }).then((stop) => {
+        if (mounted) stopPerformanceDestination = stop;
+        else stop();
+      }).catch((error) => console.warn("Can't listen for Performance navigation", error));
+    }
 
     // Surface the running version like MyOwnMesh / MyOwnLLM — in the brand
     // and stamped into the window title.
@@ -242,6 +256,7 @@
       filesStorageReady = false;
       storageRefreshVersion++;
       stopFleetStorage();
+      stopPerformanceDestination();
       window.removeEventListener("focus", refreshStorageOnFocus);
       window.removeEventListener("storage", syncStorageDismissal);
     };
@@ -257,7 +272,9 @@
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
 
-{#if videoTarget}
+{#if performanceTarget}
+  <PerformancePopout />
+{:else if videoTarget}
   <VideoPopoutHost target={videoTarget} />
 {:else if terminalTarget}
   <TerminalHost target={terminalTarget} />

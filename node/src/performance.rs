@@ -16,34 +16,47 @@ pub(crate) fn media_received(bytes: usize) {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod desktop {
     use std::collections::HashMap;
+    use std::ffi::OsString;
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
     use parking_lot::Mutex;
     use serde::Serialize;
-    use sysinfo::{MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    use sysinfo::{
+        Disk, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
+    };
 
     use super::{Ordering, MEDIA_RECEIVED, MEDIA_SENT};
 
     const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(1500);
     const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
-    const FLEETFILES_INTERVAL: Duration = Duration::from_secs(30);
+    const STORAGE_INTERVAL: Duration = Duration::from_secs(60);
     static SAMPLER: OnceLock<Mutex<Sampler>> = OnceLock::new();
     static FLEETFILES_USAGE: OnceLock<Mutex<Option<FleetfilesUsage>>> = OnceLock::new();
+    static STORAGE_SCAN: Mutex<()> = parking_lot::const_mutex(());
     static CLOCK: OnceLock<Instant> = OnceLock::new();
 
     #[derive(Default)]
     struct Sampler {
         system: System,
-        host: System,
         targets: HashMap<Pid, (Role, u64)>,
         discovered_at: Option<Instant>,
         sample: Option<(Instant, Sample)>,
+        io: Option<IoReading>,
     }
 
+    #[derive(Clone, Copy)]
     struct FleetfilesUsage {
         at: Instant,
-        usage: (Option<u64>, bool),
+        usage: FleetfilesStorage,
+    }
+
+    #[derive(Clone, Copy, Default, Serialize)]
+    pub(crate) struct FleetfilesStorage {
+        total_bytes: Option<u64>,
+        allocated_bytes: Option<u64>,
+        used_bytes: Option<u64>,
+        recorded_only: bool,
     }
 
     fn elapsed_ms() -> u64 {
@@ -51,18 +64,102 @@ mod desktop {
     }
 
     pub(crate) fn fleetfiles_usage(
-        read: impl FnOnce() -> (Option<u64>, bool),
-    ) -> (Option<u64>, bool) {
-        let mut cached = FLEETFILES_USAGE.get_or_init(|| Mutex::new(None)).lock();
-        if let Some(sample) = &*cached {
-            if sample.at.elapsed() < FLEETFILES_INTERVAL {
-                return sample.usage;
-            }
+        read: impl FnOnce() -> (Option<u64>, Option<u64>, bool),
+    ) -> FleetfilesStorage {
+        let scan = STORAGE_SCAN.try_lock();
+        let cache = FLEETFILES_USAGE.get_or_init(|| Mutex::new(None));
+        let cached = *cache.lock();
+        if scan.is_none() || cached.is_some_and(|sample| sample.at.elapsed() < STORAGE_INTERVAL) {
+            return cached.map(|sample| sample.usage).unwrap_or_default();
         }
         let at = Instant::now();
-        let usage = read();
-        *cached = Some(FleetfilesUsage { at, usage });
+        let (allocated_bytes, used_bytes, recorded_only) = read();
+        let usage = FleetfilesStorage {
+            total_bytes: local_storage_capacity(),
+            allocated_bytes,
+            used_bytes,
+            recorded_only,
+        };
+        *cache.lock() = Some(FleetfilesUsage { at, usage });
         usage
+    }
+
+    fn local_storage_capacity() -> Option<u64> {
+        let mut disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing());
+        let mut capacities: HashMap<OsString, u64> = HashMap::new();
+        for disk in disks.list_mut() {
+            if disk.is_read_only()
+                || !crate::fleetfiles_storage::local_filesystem(
+                    &disk.file_system().to_string_lossy(),
+                )
+            {
+                continue;
+            }
+            disk.refresh_specifics(DiskRefreshKind::nothing().with_storage());
+            let capacity = capacities.entry(storage_capacity_key(disk)).or_default();
+            *capacity = (*capacity).max(disk.total_space());
+        }
+        let total = capacities.into_values().fold(0_u64, u64::saturating_add);
+        (total > 0).then_some(total)
+    }
+
+    #[cfg(windows)]
+    fn storage_capacity_key(disk: &Disk) -> OsString {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
+
+        // A volume can be exposed under a drive letter and one or more mount directories.
+        let mut mount: Vec<_> = disk.mount_point().as_os_str().encode_wide().collect();
+        if mount.last() != Some(&(b'\\' as u16)) {
+            mount.push(b'\\' as u16);
+        }
+        mount.push(0);
+        let mut guid = [0; 64];
+        // Both buffers remain valid for the duration of the call. The input is NUL-terminated.
+        let ok = unsafe {
+            GetVolumeNameForVolumeMountPointW(mount.as_ptr(), guid.as_mut_ptr(), guid.len() as u32)
+        };
+        if ok != 0 {
+            let len = guid
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(guid.len());
+            return OsString::from_wide(&guid[..len]);
+        }
+        disk.mount_point().as_os_str().to_owned()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn storage_capacity_key(disk: &Disk) -> OsString {
+        // sysinfo reports the source device, shared by bind mounts and subvolumes.
+        disk.name().to_owned()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn storage_capacity_key(disk: &Disk) -> OsString {
+        use std::ffi::CStr;
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+        if disk.file_system() == "apfs" {
+            let path = std::ffi::CString::new(disk.mount_point().as_os_str().as_bytes());
+            if let Ok(path) = path {
+                let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+                // On success statfs initializes the output including the NUL-terminated mount source.
+                if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } == 0 {
+                    let stat = unsafe { stat.assume_init() };
+                    let source = unsafe { CStr::from_ptr(stat.f_mntfromname.as_ptr()) }.to_bytes();
+                    // APFS volumes diskNsM share container diskN's space.
+                    if let Some(device) = source.strip_prefix(b"/dev/disk") {
+                        if let Some(slice) = device.iter().position(|&byte| byte == b's') {
+                            return OsString::from_vec(
+                                source[..b"/dev/disk".len() + slice].to_vec(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        disk.mount_point().as_os_str().to_owned()
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -82,8 +179,56 @@ mod desktop {
         role: Role,
         cpu_ms: u64,
         memory_bytes: u64,
-        read_bytes: u64,
-        written_bytes: u64,
+    }
+
+    #[derive(Clone, Copy, Default, Serialize)]
+    struct ProcessIo {
+        read_bytes_per_second: Option<f64>,
+        write_bytes_per_second: Option<f64>,
+    }
+
+    struct IoReading {
+        at: Instant,
+        counters: HashMap<(u32, u64), sysinfo::DiskUsage>,
+        rates: ProcessIo,
+    }
+
+    impl IoReading {
+        fn new(
+            at: Instant,
+            counters: HashMap<(u32, u64), sysinfo::DiskUsage>,
+            previous: Option<&Self>,
+        ) -> Self {
+            let mut rates = ProcessIo::default();
+            if let Some(previous) = previous {
+                let seconds = at.duration_since(previous.at).as_secs_f64();
+                for (key, after) in &counters {
+                    let Some(before) = previous.counters.get(key) else {
+                        continue;
+                    };
+                    if (after.total_read_bytes == 0 && after.total_written_bytes == 0)
+                        || (before.total_read_bytes == 0 && before.total_written_bytes == 0)
+                    {
+                        continue;
+                    }
+                    if let Some(bytes) = after.total_read_bytes.checked_sub(before.total_read_bytes)
+                    {
+                        *rates.read_bytes_per_second.get_or_insert(0.0) += bytes as f64 / seconds;
+                    }
+                    if let Some(bytes) = after
+                        .total_written_bytes
+                        .checked_sub(before.total_written_bytes)
+                    {
+                        *rates.write_bytes_per_second.get_or_insert(0.0) += bytes as f64 / seconds;
+                    }
+                }
+            }
+            Self {
+                at,
+                counters,
+                rates,
+            }
+        }
     }
 
     #[derive(Clone, Serialize)]
@@ -91,10 +236,8 @@ mod desktop {
         elapsed_ms: u64,
         node_pid: u32,
         logical_cpus: usize,
-        host_cpu_percent: Option<f32>,
-        total_memory_bytes: u64,
-        available_memory_bytes: u64,
         process_io_includes_network: bool,
+        process_io: ProcessIo,
         processes: Vec<ProcessCounters>,
         media_sent_bytes: u64,
         media_received_bytes: u64,
@@ -185,17 +328,18 @@ mod desktop {
             sampler.discovered_at = Some(now);
         }
         let pids: Vec<_> = sampler.targets.keys().copied().collect();
-        sampler.system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&pids),
-            true,
-            discovery.with_cpu().with_memory().with_disk_usage(),
-        );
-        // Keep the device-wide CPU baseline across process rediscovery.
-        let has_cpu_baseline = sampler.sample.is_some();
-        sampler.host.refresh_cpu_usage();
+        let refresh_io = sampler
+            .io
+            .as_ref()
+            .is_none_or(|io| now.duration_since(io.at) >= STORAGE_INTERVAL);
+        let mut refresh = discovery.with_cpu().with_memory();
+        if refresh_io {
+            refresh = refresh.with_disk_usage();
+        }
         sampler
-            .host
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+            .system
+            .refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, refresh);
+        let mut io_counters = HashMap::new();
         let mut processes: Vec<_> = sampler
             .targets
             .iter()
@@ -204,27 +348,28 @@ mod desktop {
                 if process.start_time() != started_at {
                     return None;
                 }
-                let disk = process.disk_usage();
+                if refresh_io {
+                    io_counters.insert((pid.as_u32(), started_at), process.disk_usage());
+                }
                 Some(ProcessCounters {
                     pid: pid.as_u32(),
                     started_at,
                     role,
                     cpu_ms: process.accumulated_cpu_time(),
                     memory_bytes: process.memory(),
-                    read_bytes: disk.total_read_bytes,
-                    written_bytes: disk.total_written_bytes,
                 })
             })
             .collect();
         processes.sort_unstable_by_key(|process| process.pid);
+        if refresh_io {
+            sampler.io = Some(IoReading::new(now, io_counters, sampler.io.as_ref()));
+        }
         let sample = Sample {
             elapsed_ms: elapsed_ms(),
             node_pid,
             logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
-            host_cpu_percent: has_cpu_baseline.then(|| sampler.host.global_cpu_usage()),
-            total_memory_bytes: sampler.host.total_memory(),
-            available_memory_bytes: sampler.host.available_memory(),
             process_io_includes_network: cfg!(windows),
+            process_io: sampler.io.as_ref().map(|io| io.rates).unwrap_or_default(),
             processes,
             media_sent_bytes: MEDIA_SENT.load(Ordering::Relaxed),
             media_received_bytes: MEDIA_RECEIVED.load(Ordering::Relaxed),
@@ -250,6 +395,29 @@ mod desktop {
             assert!(own.memory_bytes > 0);
             assert!(first.logical_cpus > 0);
             assert_eq!(second.elapsed_ms, first.elapsed_ms);
+        }
+
+        #[test]
+        fn io_rates_compare_matching_processes_over_the_storage_interval() {
+            let counts = |read, written| sysinfo::DiskUsage {
+                total_read_bytes: read,
+                total_written_bytes: written,
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let first = IoReading::new(
+                start,
+                HashMap::from([((10, 1), counts(500, 1000)), ((11, 1), counts(100, 400))]),
+                None,
+            );
+            let next = IoReading::new(
+                start + STORAGE_INTERVAL,
+                HashMap::from([((10, 1), counts(1100, 4000)), ((11, 2), counts(6000, 9000))]),
+                Some(&first),
+            );
+            assert_eq!(first.rates.read_bytes_per_second, None);
+            assert_eq!(next.rates.read_bytes_per_second, Some(10.0));
+            assert_eq!(next.rates.write_bytes_per_second, Some(50.0));
         }
     }
 }

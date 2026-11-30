@@ -1,39 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
+  fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
   performancePreviewInterval, performancePreviewWindow, performanceSampleInterval, processUsage, summarizePerformance,
 } from "./performance.ts";
 
 function sample(elapsed, counters = {}) {
   return {
     elapsed_ms: elapsed, node_pid: 10, logical_cpus: 4,
-    total_memory_bytes: 2048, available_memory_bytes: 1024, process_io_includes_network: false,
-    media_sent_bytes: 500, media_received_bytes: 200, fleetfiles_budget_bytes: null,
+    process_io_includes_network: false, media_sent_bytes: 500, media_received_bytes: 200,
     processes: [{
       pid: 10, started_at: 1, role: "ams_node", cpu_ms: 1000,
-      memory_bytes: 200, read_bytes: 5000, written_bytes: 2000, ...counters,
+      memory_bytes: 200, ...counters,
     }],
   };
 }
 
 test("process rates use elapsed sample time and total CPU capacity", () => {
   const before = sample(0);
-  const after = sample(30_000, { cpu_ms: 31_000, read_bytes: 8000, written_bytes: 2060 });
+  const after = sample(30_000, { cpu_ms: 31_000 });
   assert.deepEqual(processUsage(after, before), [
-    { role: "ams_node", count: 1, cpu: 25, memory: 200, read: 100, write: 2 },
+    { role: "ams_node", count: 1, cpu: 25, memory: 200 },
   ]);
   assert.equal(processUsage(after)[0].cpu, null);
-  assert.equal(processUsage(after, after)[0].read, null);
+  assert.equal(processUsage(after, after)[0].cpu, null);
 });
 
-test("a restarted process or an unreadable counter has no misleading rate", () => {
+test("a restarted process has no misleading rate", () => {
   const before = sample(0);
   const restarted = sample(30_000, { started_at: 2, cpu_ms: 42_000 });
   assert.equal(processUsage(restarted, before)[0].cpu, null);
   assert.deepEqual(mediaRate(restarted, before), { received: null, sent: null });
-  const unreadable = sample(0, { read_bytes: 0, written_bytes: 0 });
-  assert.equal(processUsage(sample(30_000), unreadable)[0].read, null);
 });
 
 test("mesh app and background rates stay distinct and reset independently", () => {
@@ -68,35 +65,49 @@ test("chart scales retain headroom for small values and grow with traffic", () =
   assert.equal(performanceChartCeiling([{ time: 2, value: 7500 }], 1024), 10_000);
 });
 
-test("both performance views retain slow and fast readings on the same timeline", () => {
-  const read = (time, cpu) => ({
+test("both performance views use combined app resource readings on the same timeline", () => {
+  const storage = { total_bytes: 5000, allocated_bytes: 1200, used_bytes: 900, recorded_only: false };
+  const read = (time) => ({
     time, sampledAt: time,
     sample: {
       ...sample(time, { cpu_ms: 1000 + time }),
-      host_cpu_percent: cpu, fleetfiles_local_bytes: 900, media_sent_bytes: time / 25,
+      fleetfiles_storage: storage, media_sent_bytes: time / 25,
+      processes: [
+        ...sample(time, { cpu_ms: 1000 + time }).processes,
+        { pid: 20, started_at: 1, role: "mesh_daemon", cpu_ms: time / 5, memory_bytes: 300 },
+      ],
     },
     networks: [{ config_id: "local", traffic: { app_rx: { bytes: time / 50 } } }],
   });
   const times = [0, performancePreviewInterval, 32_000, 34_000, 64_000];
   let history = [];
   let previous;
-  for (const [index, time] of times.entries()) {
-    const current = read(time, 10 + index);
+  for (const time of times) {
+    const current = read(time);
     const { point } = summarizePerformance(current, previous);
     history = keepPerformanceReading(history, point, performancePreviewWindow);
     previous = current;
   }
   assert.deepEqual(history.map(({ time }) => time), times);
-  assert.deepEqual(history.map(({ cpu }) => cpu), [10, 11, 12, 13, 14]);
+  assert.deepEqual(history.map(({ cpu }) => cpu), [null, 30, 30, 30, 30]);
   assert.deepEqual(history.map(({ ams }) => ams.cpu), [null, 25, 25, 25, 25]);
   assert.deepEqual(history.map(({ network }) => network), [null, 60, 60, 60, 60]);
-  assert.equal(history.at(-1).memory, 1024);
-  assert.equal(history.at(-1).fleetfiles, 900);
+  assert.equal(history.at(-1).memory, 500);
+  assert.deepEqual(history.at(-1).fleetfiles, storage);
 
   for (let time = 66_000; time <= 380_000; time += performanceSampleInterval) {
-    history = keepPerformanceReading(history, summarizePerformance(read(time, 14)).point, performancePreviewWindow);
+    history = keepPerformanceReading(history, summarizePerformance(read(time)).point, performancePreviewWindow);
   }
   assert.equal(history.length, 151);
   assert.equal(history[0].time, 80_000);
   assert.equal(history.at(-1).time, 380_000);
+});
+
+test("Fleetfiles markers and fill are measured against total local capacity", () => {
+  const storage = { total_bytes: 2000, allocated_bytes: 400, used_bytes: 100, recorded_only: false };
+  assert.deepEqual(fleetfilesBarPercentages(storage), { allocated: 20, used: 5 });
+  assert.deepEqual(fleetfilesBarPercentages({ ...storage, used_bytes: 600 }), { allocated: 20, used: 30 });
+  assert.deepEqual(fleetfilesBarPercentages({ ...storage, allocated_bytes: 3000 }), { allocated: 100, used: 5 });
+  assert.deepEqual(fleetfilesBarPercentages({ ...storage, allocated_bytes: 0, used_bytes: 0 }), { allocated: 0, used: 0 });
+  assert.deepEqual(fleetfilesBarPercentages({ ...storage, total_bytes: null }), { allocated: null, used: null });
 });

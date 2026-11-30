@@ -1,41 +1,49 @@
 <script lang="ts">
   import {
-    performanceChartCeiling, performancePreviewWindow, type PerformancePreviewReading,
+    performanceChartCeiling, performanceMetrics, performancePercent, performancePreviewWindow, type PerformancePreviewReading,
   } from "../performance";
   import { humanBytes } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
+  import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
 
   let { history = [], id }: { history?: readonly PerformancePreviewReading[]; id?: string } = $props();
-  const metrics = [
-    { key: "cpu", label: "CPU", title: "Overall device CPU", color: "#94a9ff" },
-    { key: "memory", label: "RAM", title: "Overall device memory in use", color: "#bf9dfb" },
-    { key: "fleetfiles", label: "Fleetfiles", title: "Fleetfiles file bodies and cache on this device", color: "#e9be81" },
-    { key: "network", label: "Traffic", title: "MyOwnMesh frames and AllMyStuff live media sent and received", color: "#65d7c2" },
-  ] as const;
+  const metrics = {
+    cpu: { label: "CPU", title: "AllMyStuff and MyOwnMesh CPU", color: "#94a9ff", minimum: 0.2 },
+    memory: { label: "RAM", title: "AllMyStuff and MyOwnMesh resident memory", color: "#bf9dfb", minimum: 8 * 1024 ** 2 },
+    network: { label: "Traffic", title: "MyOwnMesh frames and AllMyStuff live media sent and received", color: "#65d7c2", minimum: 64 },
+  };
 
   const latest = $derived(history.at(-1));
-  const tiles = $derived(metrics.map(({ key, label, title, color }) => {
+  const tiles = $derived(performanceMetrics.map((key) => {
+    if (key === "fleetfiles") return { key };
+    const { label, title, color, minimum } = metrics[key];
     const value = latest?.[key] ?? null;
     const points = history.map((reading) => ({ time: reading.time, value: reading[key] }));
-    const text = value === null ? "—" : key === "cpu" ? `${Math.round(value)}%`
+    const text = value === null ? "—" : key === "cpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
-    const ceiling = key === "cpu" ? 100 : key === "memory" ? latest?.memoryTotal || 1
-      : performanceChartCeiling(points, key === "fleetfiles" ? 8 * 1024 ** 2 : 64);
-    const recordedOnly = key === "fleetfiles" && value !== null && latest?.fleetfilesRecordedOnly;
-    return { key, label, title, color, text, recordedOnly, series: [{ points, color }], ceiling };
+    return { key, label, title, color, text, series: [{ points, color }], ceiling: performanceChartCeiling(points, minimum) };
   }));
 </script>
 
 <span class="performance-preview" {id} aria-label="Local performance history">
   {#each tiles as tile (tile.key)}
-    <span class="mini" title={tile.title + " · " + tile.text + (tile.recordedOnly ? " · Last recorded while Fleetfiles is unavailable" : "")}
+    {#if tile.key === "fleetfiles"}
+      <span class="mini" style:--metric-ink="#e9be81">
+        <span class="readout">
+          <span>Fleetfiles</span><strong>{latest?.fleetfiles?.used_bytes == null ? "—" : humanBytes(latest.fleetfiles.used_bytes)}{latest?.fleetfiles?.used_bytes != null && latest.fleetfiles.recorded_only ? "*" : ""}</strong>
+        </span>
+        <span class="mini-capacity"><FleetfilesCapacityBar storage={latest?.fleetfiles} labels /></span>
+      </span>
+    {:else}
+    <span class="mini" title={tile.title + " · " + tile.text}
       style:--metric-ink={tile.color}>
-      <span class="readout"><span>{tile.label}</span><strong>{tile.text}{tile.recordedOnly ? "*" : ""}</strong></span>
+      <span class="readout"><span>{tile.label}</span><strong>{tile.text}</strong></span>
       <span class="mini-chart">
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
           span={performancePreviewWindow} compact />
       </span>
     </span>
+    {/if}
   {/each}
 </span>
 
@@ -73,4 +81,5 @@
   .readout strong { color: var(--ink); font-size: 0.65rem; }
   .readout > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
+  .mini-capacity { display: grid; align-items: center; min-height: 0; padding-inline: 0.25rem; }
 </style>

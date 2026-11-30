@@ -4,7 +4,7 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformanceSample } from "./performance";
+import type { PerformancePreviewSample, PerformanceSample } from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3283,6 +3283,7 @@ export async function meshNetworks(): Promise<NetworkSummary[]> {
 }
 
 export const performanceSample = () => requiredInvoke<PerformanceSample>("performance_sample");
+export const performancePreview = () => requiredInvoke<PerformancePreviewSample>("performance_preview");
 
 export async function meshNetworkIdGenerate(): Promise<string> {
   const r = await invokeReq<{ network_id: string }>("mesh_network_id_generate");

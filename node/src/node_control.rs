@@ -892,6 +892,18 @@ pub async fn dispatch(
             response["fleetfiles_budget_bytes"] = json!(mesh.local_fleetfiles_budget());
             DispatchOut::Json(response)
         }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_preview" => {
+            let mesh = mesh.clone();
+            let response = try_arg!(tokio::task::spawn_blocking(move || {
+                let mut response = json!(crate::performance::host_preview());
+                response["fleetfiles_local_bytes"] = json!(mesh.local_fleetfiles_content_bytes());
+                response
+            })
+            .await
+            .map_err(|error| format!("Couldn't read local usage: {error}")));
+            DispatchOut::Json(response)
+        }
         "yield_runtime" => {
             let requested: RuntimeOwner = try_arg!(arg(a, "requested_owner"));
             DispatchOut::Json(runtime.request_takeover(requested))

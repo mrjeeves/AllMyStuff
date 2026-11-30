@@ -4,6 +4,7 @@
   import { featurePreviewEmptyLabels, featurePreviewLimit, featurePreviewRows, type FeaturePreviewData } from "../workspace-feature-previews";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import FeaturePreviewContent from "./FeaturePreviewContent.svelte";
+  import PerformancePreview from "./PerformancePreview.svelte";
 
   let { previewData, onPreviewChange, onSelect }: {
     previewData: FeaturePreviewData;
@@ -86,16 +87,21 @@
     </button>
   {/each}
   {#if anchor}
-    <div class="feature-preview" class:live={rows.length > 0} id={previewId} role="tooltip"
+    <div class="feature-preview" class:live={rows.length > 0 || (anchor.feature === "performance" && !!previewData.performance?.length)} id={previewId} role="tooltip"
       style:left={position.left + "px"} style:width={position.width + "px"}
       onpointerenter={() => clearTimeout(closeTimer)} onpointerleave={scheduleClose}>
-      <FeaturePreviewContent {rows} drives={anchor.feature === "files"}
-        emptyLabel={featurePreviewEmptyLabels[anchor.feature] ?? "No live data available"} />
+      {#if anchor.feature === "performance"}
+        <div class="performance-preview-height"><PerformancePreview history={previewData.performance} /></div>
+      {:else}
+        <FeaturePreviewContent {rows} drives={anchor.feature === "files"}
+          emptyLabel={featurePreviewEmptyLabels[anchor.feature] ?? "No live data available"} />
+      {/if}
     </div>
   {/if}
 </nav>
 
 <style>
+  .performance-preview-height { height: 5rem; }
   .feature-subnav {
     position: relative; z-index: 27; flex: none; display: flex; flex-wrap: wrap; align-items: center;
     gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);

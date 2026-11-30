@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling, performanceSampleInterval, processUsage } from "./performance.ts";
+import {
+  keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
+  performancePreviewInterval, performancePreviewReading, performancePreviewWindow, performanceSampleInterval, processUsage,
+} from "./performance.ts";
 
 function sample(elapsed, counters = {}) {
   return {
@@ -63,4 +66,31 @@ test("chart scales retain headroom for small values and grow with traffic", () =
   assert.equal(performanceChartCeiling([{ time: 0, value: null }], 0.2), 0.2);
   assert.equal(performanceChartCeiling([{ time: 1, value: 0.12 }], 0.2), 0.2);
   assert.equal(performanceChartCeiling([{ time: 2, value: 7500 }], 1024), 10_000);
+});
+
+test("the preview combines local host usage with measured traffic over the slower interval", () => {
+  const before = {
+    time: 0,
+    host: {
+      cpu_percent: 14, memory_used: 2100, memory_total: 8192, fleetfiles_local_bytes: 900,
+      node_pid: 2, elapsed_ms: 0, media_sent_bytes: 0, media_received_bytes: 0,
+    },
+    networks: [{ config_id: "local", traffic: { app_rx: { bytes: 300 } } }],
+  };
+  const after = {
+    time: performancePreviewInterval,
+    host: { ...before.host, elapsed_ms: performancePreviewInterval, media_sent_bytes: 1200 },
+    networks: [{ config_id: "local", traffic: { app_rx: { bytes: 900 } } }],
+  };
+  assert.equal(performancePreviewReading(before).network, null);
+  assert.deepEqual(performancePreviewReading(after, before), {
+    time: 30_000, cpu: 14, memory: 2100, memoryTotal: 8192, fleetfiles: 900, network: 60,
+  });
+  let history = [];
+  for (let index = 0; index < 20; index++) {
+    const reading = performancePreviewReading({ ...after, time: index * performancePreviewInterval });
+    history = keepPerformanceReading(history, reading, performancePreviewWindow, performancePreviewInterval);
+  }
+  assert.equal(history.length, 11);
+  assert.equal(history.at(-1).time - history[0].time, 300_000);
 });

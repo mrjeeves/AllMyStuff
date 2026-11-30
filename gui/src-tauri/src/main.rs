@@ -149,6 +149,15 @@ async fn performance_sample(state: State<'_, AppState>) -> Result<Value, String>
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+async fn performance_preview(state: State<'_, AppState>) -> Result<Value, String> {
+    state
+        .node
+        .request("performance_preview", json!({}))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 // ---- live mesh (presence + routing + audio) ---------------------------
 
 /// Offer a connection from one capability to another. Returns the route id.
@@ -5435,6 +5444,7 @@ fn main() {
             share_grant,
             fleet_storage_status,
             performance_sample,
+            performance_preview,
             fleetfiles_logical_list,
             fleetfiles_logical_search,
             fleetfiles_version_history,

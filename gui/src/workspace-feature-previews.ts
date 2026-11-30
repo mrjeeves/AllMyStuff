@@ -1,5 +1,6 @@
 import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
+import type { PerformancePreviewReading } from "./performance";
 import type { CecStatus } from "./tauri";
 import { displayName, humanBytes, networkDisplayName, type MachineSpecs } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
@@ -13,7 +14,6 @@ export const featurePreviewEmptyLabels: Partial<Record<WorkspaceFeatureId, strin
   terminal: "No Terminals",
   sharing: "No Shares",
   rooms: "No Rooms",
-  performance: "On-demand desktop monitor",
 };
 
 export type PreviewRow = {
@@ -41,6 +41,7 @@ export type FeaturePreviewData = {
   disks?: Readonly<MachineSpecs["disks"]>;
   support?: CecStatus | null;
   agents?: readonly AgentSkillIntegration[];
+  performance?: readonly PerformancePreviewReading[];
 };
 
 export function featurePreviewRows(

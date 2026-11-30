@@ -687,6 +687,19 @@ impl FleetfilesReplica {
             .unwrap_or(0)
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn local_content_bytes(&self) -> Option<u64> {
+        self.connection
+            .try_lock()?
+            .query_row(
+                "SELECT (SELECT COALESCE(SUM(size), 0) FROM content_replicas),
+                    (SELECT COALESCE(SUM(size), 0) FROM content_cache)",
+                [],
+                |row| Ok(row.get::<_, u64>(0)?.saturating_add(row.get::<_, u64>(1)?)),
+            )
+            .ok()
+    }
+
     /// Read a bounded page from the authoritative logical namespace. This is
     /// independent of whether any body is currently materialized on this
     /// computer; the cursor is the last portable path returned.

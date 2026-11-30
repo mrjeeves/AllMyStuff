@@ -377,6 +377,10 @@ both apps. Rates appear after the second reading. Choose **Pause** to hold
 the current readings. On Windows the OS I/O counters
 include disk, network, and device operations.
 
+The Performance tile and hover preview sample every 30 seconds while visible.
+They show the device's overall CPU and memory, local Fleetfiles file bodies
+and cache, and combined mesh and live media traffic.
+
 The network panel shows encoded AllMyStuff screen and audio traffic separately
 from MyOwnMesh application and background mesh frames. Expand **Traffic by
 mesh** to see where channel traffic is concentrated. These readings exclude

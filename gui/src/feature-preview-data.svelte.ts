@@ -1,5 +1,9 @@
 import { app } from "./store.svelte";
-import { agentSkillIntegrations, cecStatus, isMobile, isTauri, machineDisks } from "./tauri";
+import {
+  keepPerformanceReading, performancePreviewInterval, performancePreviewReading, performancePreviewWindow,
+  type PerformancePreviewCounters,
+} from "./performance";
+import { agentSkillIntegrations, cecStatus, isMobile, isTauri, machineDisks, meshNetworks, performancePreview } from "./tauri";
 import type { FeaturePreviewData } from "./workspace-feature-previews";
 import type { WorkspaceFeatureId } from "./workspace-features";
 
@@ -56,6 +60,53 @@ export function useFeaturePreviewData(needed: (feature: WorkspaceFeatureId) => b
     document.addEventListener("visibilitychange", refresh);
     return () => {
       current = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  });
+
+  let nextPerformanceRead = 0;
+  let previousPerformance: PerformancePreviewCounters | undefined;
+  let performanceRequest: Promise<void> | undefined;
+
+  async function readPerformancePreview() {
+    nextPerformanceRead = performance.now() + performancePreviewInterval;
+    const [host, networks] = await Promise.allSettled([performancePreview(), meshNetworks()]);
+    if (host.status === "rejected" && networks.status === "rejected") return;
+    const reading = {
+      time: performance.now(),
+      host: host.status === "fulfilled" ? host.value : undefined,
+      networks: networks.status === "fulfilled" ? networks.value : undefined,
+    };
+    data.performance = keepPerformanceReading(
+      data.performance ?? [], performancePreviewReading(reading, previousPerformance),
+      performancePreviewWindow, performancePreviewInterval,
+    );
+    previousPerformance = reading;
+  }
+
+  $effect(() => {
+    if (!needed("performance") || !isTauri() || isMobile() || !app.backendConnected) return;
+    let visible = true;
+    let timer: number | undefined;
+
+    const refresh = async () => {
+      window.clearTimeout(timer);
+      if (!visible || document.hidden) return;
+      if (performance.now() >= nextPerformanceRead) {
+        performanceRequest ??= readPerformancePreview().finally(() => { performanceRequest = undefined; });
+        await performanceRequest;
+      }
+      if (visible && !document.hidden) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(refresh, Math.max(0, nextPerformanceRead - performance.now()));
+      }
+    };
+
+    void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      visible = false;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
     };

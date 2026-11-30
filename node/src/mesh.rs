@@ -16433,6 +16433,13 @@ impl Mesh {
         )
     }
 
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn local_fleetfiles_content_bytes(&self) -> Option<u64> {
+        self.fleetfiles_available
+            .then(|| self.fleetfiles.local_content_bytes())
+            .flatten()
+    }
+
     pub fn fleet_storage_status(&self) -> Value {
         let mount = self
             .drive_mounts

@@ -2,6 +2,7 @@
   import { featurePreviewEmptyLabels, featurePreviewLimit, featurePreviewRows, type FeaturePreviewData } from "../workspace-feature-previews";
   import { featurePreview, isFeaturePreviewCloseup, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import FeaturePreviewContent from "./FeaturePreviewContent.svelte";
+  import PerformancePreview from "./PerformancePreview.svelte";
 
   let { onSelect, previewData }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
@@ -13,13 +14,17 @@
   {#each workspaceFeatures as feature (feature.id)}
     {@const rows = featurePreviewRows(feature.id, previewData).slice(0, featurePreviewLimit)}
     {@const emptyLabel = rows.length === 0 ? featurePreviewEmptyLabels[feature.id] : undefined}
+    {@const performance = feature.id === "performance"}
+    {@const live = rows.length > 0 || (performance && !!previewData.performance?.length)}
     {@const labelId = "feature-tile-" + feature.id}
     {@const descriptionId = labelId + "-description"}
     {@const previewId = labelId + "-preview"}
-    <button class="tile" class:live={rows.length > 0} onclick={() => onSelect(feature.id)}
-      aria-labelledby={labelId} aria-describedby={rows.length || emptyLabel ? `${descriptionId} ${previewId}` : descriptionId}>
+    <button class="tile" class:live onclick={() => onSelect(feature.id)}
+      aria-labelledby={labelId} aria-describedby={rows.length || emptyLabel || performance ? `${descriptionId} ${previewId}` : descriptionId}>
       <span class="tile-thumbnail">
-        {#if rows.length || emptyLabel}
+        {#if performance}
+          <PerformancePreview history={previewData.performance} id={previewId} />
+        {:else if rows.length || emptyLabel}
           <FeaturePreviewContent {rows} {emptyLabel} id={previewId} drives={feature.id === "files"} />
         {:else}
           <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
@@ -30,7 +35,7 @@
         <span class="tile-title">
           <span id={labelId}>{feature.title}</span>
           <span class="tile-meta" aria-hidden="true">
-            {#if rows.length}<span class="live-mark" title="Live data"></span>{/if}
+            {#if live}<span class="live-mark" title="Live data"></span>{/if}
             <span class="tile-arrow">→</span>
           </span>
         </span>

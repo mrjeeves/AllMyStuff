@@ -1,11 +1,15 @@
 <script lang="ts">
   import { performanceHistoryWindow, performanceSampleInterval, type ChartPoint } from "../performance";
 
-  let { series, end, ceiling, compact = false }: {
+  let {
+    series, end, ceiling, compact = false, span = performanceHistoryWindow, interval = performanceSampleInterval,
+  }: {
     series: readonly { points: readonly ChartPoint[]; color: string }[];
     end: number;
     ceiling: number;
     compact?: boolean;
+    span?: number;
+    interval?: number;
   } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
@@ -46,7 +50,7 @@
     }
     ctx.stroke();
 
-    const start = end - performanceHistoryWindow;
+    const start = end - span;
     for (const { points, color } of series) {
       ctx.strokeStyle = ctx.fillStyle = color;
       ctx.lineWidth = compact ? 1.15 : 1.65;
@@ -77,10 +81,10 @@
       };
       for (const { time, value } of points) {
         if (time < start || time > end) continue;
-        if (value === null || time - previousTime > performanceSampleInterval * 2) drawSegment();
+        if (value === null || time - previousTime > interval * 2) drawSegment();
         if (value !== null) {
           segment.push({
-            x: padding + innerWidth * (time - start) / performanceHistoryWindow,
+            x: padding + innerWidth * (time - start) / span,
             y: floor - innerHeight * Math.min(1, Math.max(0, value) / ceiling),
           });
         }

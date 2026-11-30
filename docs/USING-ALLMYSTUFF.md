@@ -1,6 +1,6 @@
 # Using AllMyStuff
 
-AllMyStuff becomes much simpler once you choose the relationship first:
+Start with the relationship that fits what you want to do.
 
 - **Fleet** for devices you own together.
 - **Share** for giving another person specific access.
@@ -8,8 +8,10 @@ AllMyStuff becomes much simpler once you choose the relationship first:
 - **Room** for a shared session with several participants.
 - **Support** for a temporary remote help session.
 
-Seeing a device is not the same as being allowed to use it. Every control in
-the app follows one of these relationships.
+The relationship determines which actions you can take on a device you see.
+This guide follows the current app on the main branch. Older releases may
+show different controls. See the [download page](https://allmystuff.works/download/)
+for installers.
 
 ## The main view
 
@@ -33,13 +35,13 @@ used, Normal or Advanced.
 
 On a device without a fleet, the app walks you through naming it and starting
 or joining a fleet. If you start one, your name is the owner name shown for
-that fleet. The practice claim teaches both steps using a demo device.
+that fleet. The tour teaches claiming with a demo device.
 
-Choose **Make claimable** on the device being added. On the owning computer,
-look for the claim badge in the top bar, a device card marked **claim**, or
-**Ready to claim** in List view. Choose **Claim this device**. You can use
-**Skip tour** at any step or interact with another part of the app to leave
-the tour.
+Choose **Skip tour** at any step or interact with another part of the app to
+leave the tour. To set up later, open **Features → Private networking**. Enter
+a **Fleet Owner Name** and choose **Start fleet** to create a fleet with just
+this device. Choose **Join a fleet** if you already have an invitation. Fleet
+owners can edit the owner name here later.
 
 ## Add a computer to your fleet
 
@@ -53,11 +55,14 @@ include their C/C++ runtime, including in portable downloads and self-updates.
 
 1. On the computer being added, find its **This Device** card.
 2. Choose **Make claimable**.
-3. On a computer already in your fleet, select the device under **Ready to
-   claim**.
-4. Choose **Claim this device**.
-5. Give it a useful name by editing its label or opening **Settings > This
+3. On a computer already in your fleet, open **Features → Private networking**.
+   Find the device under **Ready to claim** and choose **Claim** beside it.
+4. Check that it appears under **Your devices**.
+5. Give it a useful name by editing its label or opening **Settings → This
    Device**.
+
+In the device graph, you can also use the claim badge in the top bar, a
+device card marked **claim**, or **Ready to claim** in List view.
 
 Claim mode is temporary. A device does not remain silently claimable after it
 restarts.
@@ -83,7 +88,8 @@ on one computer does not silently enable it anywhere else.
 
 ## Remote control
 
-Choose **Remote** on a device card. A durable **Screens** share covers all
+Open **Features → Remote control**, or choose **Remote** on a device card.
+A durable **Screens** share covers all
 current and future monitors on that machine. Changing a monitor, restarting,
 or moving between monitors does not require another share.
 
@@ -95,14 +101,18 @@ the same machine again restores its existing window or replaces an unresponsive
 one. If startup fails, the main window shows the error; choose Remote Control
 again to retry.
 
-- Use the screen list to move between monitors.
+- Use the screen list to move between monitors. The default fit scales the
+  whole monitor to the available space and preserves its aspect ratio.
 - Pop a monitor into its own native window. You can pop out several monitors
   and arrange those windows across your local displays to match the remote
   desk, while the main console remains open.
 - Clipboard synchronization carries text, images, and files.
 - Drop a local file onto the remote desktop to transfer it.
-- Use Relative Mouse for games and other programs that capture raw movement.
-- Press Esc to release pointer capture.
+- Use **Relative Mouse** for games and other programs that capture relative
+  movement. Hover over the mouse option beside the target icon and turn on
+  **Auto-Hide Mouse** if you want a click in fullscreen to capture the pointer.
+  The setting is off by default and applies across remote consoles. Press
+  **Esc** to release the pointer.
 - Hide the toolbar when you need the full remote surface.
 
 Camera access is separate from screen sharing. Sharing remote control does not
@@ -115,6 +125,51 @@ for session requirements and unattended-access limits.
 
 If the computer has an attached KVM, the console can also expose its screen,
 power menu, and install-media controls when your relationship permits them.
+
+## Always On
+
+Open **Features → Always On** or **Settings → Always On**. Choose **Install as
+a service** to keep the AllMyStuff node available after you close the app.
+The same screen shows its status and offers **Start**, **Stop**, **Restart**,
+and **Uninstall**. Manage app updates under **Settings → Updates**.
+
+| Host | When the service starts |
+| --- | --- |
+| Windows | The system service can start at boot. Installing it requires administrator approval. |
+| macOS | The desktop installation starts a per-user LaunchAgent at sign-in. |
+| Linux | The desktop installation uses a per-user systemd service. With user lingering enabled, it can start at boot and keep running after sign-out. |
+
+**Remote screen access still requires signing in to the OS.** On Windows,
+an authorized console can interact with the lock screen of an existing
+session and return to the desktop after you sign in. GNOME Wayland requires
+an unlocked graphical session. See [Linux remote desktop access](linux-remote-desktop.md)
+for Linux capture and input requirements or [KVMs](#kvms) for access through
+firmware or a machine's sign-in screen.
+
+## Sites
+
+Use **Features → Sites** or the **Sites** sidebar to reach a service running on
+another computer. Sites maps TCP services such as web dashboards and PostgreSQL.
+
+1. On the host, start the service and find it under **Your ports**.
+2. Give it a name and choose **Expose**. Check **Exposed from this machine**
+   to confirm it was saved and see whether the service is responding.
+3. On an authorized computer, find the service under **Around your fleet**
+   and choose **Map**.
+4. On the receiving computer, use the address shown on that row. Choose
+   **Open** for a website or **Copy** to paste the address into an application.
+   A local port can differ from the service's port on the host.
+
+For example, if a PostgreSQL mapping shows `localhost:5432`, point Resolve
+or another PostgreSQL client at `127.0.0.1` on port `5432` and use the server's
+credentials. If the host service depends on a mapped drive, the drive needs
+to be mounted on the host and accessible to the account running the service.
+
+AllMyStuff saves exposures and local mappings across node restarts. A saved
+mapping reuses its local port and reconnects when the authorized host and
+service are available. **Waiting to reconnect** can also mean another local
+program is using the saved port. Choose **Unmap** to remove the local mapping
+or **Stop** on the host to withdraw the exposure.
 
 ## Files and drives
 
@@ -132,11 +187,28 @@ fleet.
 
 The search chevron switches between **Search this Folder** and **Search
 Fleetfiles**. Fleetfiles search queries the indexed logical namespace across
-folders without reading file bodies. Search results and large folders load
-bounded pages as you scroll, with no result-count cutoff, and the main view
-virtualizes what it renders. Recent items remain compact in the sidebar.
+folders without reading file bodies. Results and large folders load as you
+scroll. The sidebar's **Mapped drives** section opens connected folders and
+groups **AllMyStuff** mappings separately from **Native mappings** added
+through the operating system. See [Map a drive or folder](#map-a-drive-or-folder).
 
-Right-click a logical file and choose **Version History** to see retained
+### Work with files
+
+- Use **Ctrl+C**, **Ctrl+X**, and **Ctrl+V** to copy, cut, and paste. On macOS,
+  use **Command** in place of **Ctrl**. Use **Delete** (or **Command+Delete**
+  on macOS) to remove selected files. Local copies go to the system Trash or
+  Recycle Bin after confirmation. Deleting directly from another device can
+  be permanent, as the confirmation explains.
+- If a paste or move encounters an item with the same name, choose **Replace**
+  or **Keep both**. Keep both adds a number to the incoming name. **Do this
+  for the remaining files** applies that choice to the rest of that batch.
+  Use **Undo** from the file menu to undo a completed local operation.
+- To open a file with a different installed app on macOS, right-click and
+  choose **Open With…**.
+
+### File history and storage
+
+Right-click a logical file and choose **Version history** to see retained
 versions. **Restore as current** fetches the exact verified body from an online
 fleet member when necessary, then creates a new current version rather than
 destroying later history. History defaults to 30 days, keeps current files
@@ -159,21 +231,10 @@ later from an offline device. Devices without room can become eligible after
 space is freed. Automatic contributions are shared with upgraded fleet members;
 older app versions continue to use explicit storage allocations.
 
-On macOS, an allocation on the startup Data volume can use the app's writable
-state directory on that same volume when the volume root is protected. A
-failed allocation retries on later file operations with a delay that grows
-from 5 seconds to at most 5 minutes. The log reports the first failure, a
-changed error, and recovery rather than repeating the same warning for every
-file chunk. Changing the allocation lets it try again immediately.
-An older transfer finishing late cannot replace a newer committed version;
-its verified content remains available as history.
-
-The implementation and traffic budgets are documented in
+Storage, retries, and traffic budgets are documented in
 [Fleetfiles current implementation](FLEETFILES-IMPLEMENTATION.md).
 
-On macOS, disk discovery skips capacity probes on network mounts, including
-the Fleetfiles Finder mount. Manual inventory scans run in the background so
-other control requests can continue while hardware discovery completes.
+### Browse a device directly
 
 Files also browses explicit remote-machine grants. Use those device/local-copy
 surfaces to inspect, preview, upload, download, rename, or remove files on a
@@ -194,38 +255,40 @@ They require enough free space there; previews in the window have a separate
 10 MB limit. Fleetfiles transfers also require sufficient allocated Fleetfiles
 storage on the receiving fleet device.
 
-**Drives** creates an operating-system mount. The result is a real drive letter
-in Windows, a mounted volume on macOS, or a filesystem mount point on Linux.
-Native applications use it like other storage on that computer.
+### Map a drive or folder
 
-Mapped and shared folders use native SMB over AMS on Windows, macOS and Linux.
-Windows uses its built-in redirector, macOS uses NetFS, and Linux uses the
-kernel CIFS client. On Windows they appear as network drives, support files
-larger than 4 GB, and report the
-source volume's capacity. Reads and writes go to the source over the mesh;
-keep the source online while using its drive. No additional filesystem driver,
-WinFsp, or rclone is required. The receiving computer needs Windows 11 24H2 or
-Windows Server 2025 or later and the installed AMS service (or an elevated node).
-Linux mounts need OS authorization through polkit/pkexec and must run in the
-desktop user session. No rclone or FUSE mount helper is used. Both endpoints
-must run an AMS version with SMB drive support. Fleetfiles
-continues to use Cloud Files for its separate on-demand synchronized namespace.
+A mapped drive lets native applications work directly with a folder or drive
+on another computer. On Windows, it appears as a drive letter under **This PC**
+in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
 
-Auto selects the next available drive letter, searching from Z: through A:.
-AMS reserves no letters. Existing assignments, including disconnected and
-remembered network drives, are occupied even when their server is unreachable.
-An occupied requested letter is also preserved. Previous Cloud Files mapped-drive
-caches are retained; unsent edits block migration until they are recovered.
+1. On the receiving computer, open **Features → Mapped drives**.
+2. Under **Available sources**, choose an online device with an authorized
+   folder or drive. Browse to the folder or drive you want.
+3. On Windows, type an available drive letter such as `D`, `d`, or `D:`.
+   Leave the field blank for **Auto**. On macOS and Linux, keep the suggested
+   mount point or choose another one.
+4. Confirm with **Map drive** or **Mount drive**, depending on the source.
+   The result appears under **Mounted here**. Select the row to browse it in
+   Fleetfiles.
 
-To map something from another device:
+From the source computer, use **Shared by you → Share +** to pick a folder or
+drive and choose who gets access. You can also start a mapping from **This
+Device → Drives → Map new Drive** on the receiving computer.
 
-1. Choose **Drives** on the receiving device.
-2. Choose **Map new Drive**.
-3. Select an authorized source device.
-4. Browse to the shared folder or drive.
-5. Keep the suggested drive letter or mount point, or choose another available
-   destination.
-6. Confirm the mapping.
+Mapped folders use native SMB. Reads and writes go to the source over the mesh,
+so keep the source online. On Windows, mounts appear as network drives,
+support files larger than 4 GB, and report the source volume's capacity. Both
+devices need an AMS version with SMB drive support.
+
+| Receiving computer | Requirements |
+| --- | --- |
+| Windows | Windows 11 24H2 or Windows Server 2025 or later, a signed-in user, and the installed AMS service or an elevated node. |
+| macOS | A desktop user session and OS authorization to mount the folder. |
+| Linux | A desktop user session, kernel CIFS support, and mount authorization. The desktop packages provide the polkit dependency. Portable installs need the host's polkit/pkexec facility. |
+
+Auto searches for a free letter from Z: through A:. Windows considers
+disconnected and remembered network drives occupied too. A letter you
+explicitly choose is used again on reconnect.
 
 A drive mapping is one-way. Both affected devices show the same relationship,
 name, native destination, and availability, but a reverse mapping is a
@@ -235,17 +298,15 @@ If the source sleeps or changes networks, the mapping becomes unavailable and
 reconnects when the source returns. Removing a mapping removes the relationship
 from both devices and clears the native mount. See
 [Native drive mapping](DRIVE-MAPPING.md) for implementation and compatibility
-details. Linux packages provide polkit/pkexec mount authorization; portable
-installations need that host facility too. Desktop mappings run in your user
-session, without `/etc/fstab` entries. A restricted system service must hand
-desktop work to a user node; its sandbox is not relaxed to allow mounting.
+details.
 
 ## Share with another person
 
 Sharing is directional. **Shared by you** and **Shared with you** are different
 lists.
 
-1. Open **Settings > Sharing**, or choose **Share** on an eligible device.
+1. Open **Features → Sharing → New Share**, or choose **Share** on an eligible
+   device.
 2. Select the person or fleet.
 3. Choose only the capabilities they should receive.
 4. Add the folders, drives, screens, cameras, microphones, or sites that belong
@@ -255,26 +316,32 @@ lists.
 Sharing your screen or files does not grant you access to theirs. If both sides
 want access, each side creates its own share.
 
-The recipient sees the shared mount or capability, not an unrestricted view of
-the source machine.
+The recipient can use the capabilities you granted. Select a row in **Sharing**
+to see and manage that relationship. Device-specific grants are grouped under
+their fleet when the device belongs to one.
 
 ## Meshes
 
-A mesh answers one question: can these peers reach each other privately?
+Open **Features → Private networking** to see how your devices discover one
+another and manage their connections.
 
-It does not answer who owns a device or what anyone may do with it. Those
-decisions come from fleet membership, shares, rooms, and support consent.
+- **Venue** is a virtual place for devices to gather and signal to each other.
+- **Mesh** is a signal name that devices gather under at a venue. Mesh peers
+  can find one another. Access comes from fleet membership, a share, a room,
+  or support consent.
+- **Fleet** is the private mesh for your personal devices to find each other
+  across venues. Claim devices in **Fleet setup** at the top of the workspace.
 
-Open **Settings > Meshes** to join, enable, disable, leave, or inspect a mesh.
-The join form is always available. A disabled mesh can still be left.
+Use **Manage venues**, **Manage meshes**, or **Manage** in the Fleet card for
+the full settings. You can leave a mesh from **Settings → Meshes**, even while
+it is disabled.
 
 ## Rooms
 
-Rooms are for collaboration, not permanent ownership.
-
-Rooms appear above the devices on the graph. Each room shows whether you're
-in it and connects to the devices currently present. Select a room to join
-or reopen it. Use **Manage rooms** to create a room or handle invitations.
+Open **Features → Rooms** and choose **Create room** or **Join with an ID**.
+Known rooms also appear on the device graph. Each shows whether you are in
+it and connects to the devices currently present. Select the room to join or
+reopen it.
 
 Create or join a room, then explicitly offer the screens, control, cameras,
 microphones, chat, or files needed for that session. Room access stays scoped
@@ -285,8 +352,10 @@ card. AllMyStuff reuses the existing private room for that pair when possible.
 
 ## KVMs
 
-A KVM remains useful when the attached computer is off, rebooting, in firmware,
-or unable to run AllMyStuff.
+Open **Features → Hardware KVM** for the KVMs you can use, grouped by fleet.
+You can also use the controls on a KVM's graph card. A KVM remains useful
+when the attached computer is off, rebooting, in firmware, or unable to run
+AllMyStuff.
 
 - **Remote** opens KVM video and input.
 - **Power** offers wake, short press, long press, and reset actions.
@@ -312,6 +381,23 @@ Approve the request there, or remove a saved approval with **Forget**.
 **Device information** shows your system, processor, graphics, memory, and
 storage in the same workspace.
 
+### Support-number approval
+
+Choose **Support** on this computer or a PC or KVM in your fleet, in Normal
+or Advanced mode (also available in the device details drawer). The dialog
+shows **that device's number**. Share it with the person helping you, approve
+or decline a pending request, or choose **Approve current or next request**.
+With no request pending this opens a five-minute wait for one request.
+Pressing again refreshes that wait. One request consumes it and receives
+three hours of access. Older PCs need an AllMyStuff update to manage their
+approvals remotely.
+
+Support runs in the AllMyStuff node. The standalone support app is a thin
+client of the same service. Discovery, requests, consent, and sessions work
+with its window closed. Managing another PC's approvals requires owner or
+fleet authority. The KVM web UI, support card, and physical KVM button use
+the appliance's shared approval window.
+
 ## This device and settings
 
 Settings opens to **This Device**, where you can:
@@ -323,24 +409,64 @@ Settings opens to **This Device**, where you can:
 - Open a terminal.
 - Restart AllMyStuff or the device.
 
-The remaining tabs separate fleet management, sharing, meshes, remembered
-devices, Always On, updates, and destructive recovery actions.
+The remaining tabs cover items such as fleet management, meshes, remembered
+devices, Always On, updates, and recovery. Manage sharing and support from
+their workspaces in **Features**.
 
 ## Headless machines
 
-Run a machine without the desktop interface:
+To install only the command-line tools, node, and mesh runtime:
+
+**macOS and Linux**
+
+```sh
+curl -fsSL https://allmystuff.works/install.sh | sh -s -- --no-gui
+```
+
+**Windows**
+
+```powershell
+& ([scriptblock]::Create((irm https://allmystuff.works/install.ps1))) -NoGui
+```
+
+Run the node in the foreground:
 
 ```sh
 allmystuff serve
 ```
 
-Keep it running across logins and reboots:
+Install the service for background operation and check its status:
 
 ```sh
 allmystuff service install
+allmystuff service status
 ```
 
-Use `amst <machine>` from another fleet device to open a terminal on it.
+The default service scope depends on the OS. See [Always On](#always-on) for
+desktop installs and startup behavior. For a boot-time system installation on
+macOS or Linux, use `allmystuff service --system install` with administrator
+privileges. Run the Windows service installer from an elevated terminal.
+
+Use `amst <machine>` from another authorized device to open a terminal on it.
+In the app, open **Features → Terminal** and choose the device. In the terminal
+window, you can start a new shell or attach to an existing session.
+
+## Agents
+
+If you already have AllMyStuff, open **Features → Agents** and choose **Install
+skill** for a detected agent. **View skill** opens the source and **Copy setup
+prompt** gives you a message you can paste into your agent.
+
+To start from an agent before installing the app, paste this prompt:
+
+```text
+Install the AllMyStuff skill from https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md in this agent environment. Then use it to help me access my devices.
+```
+
+The [AllMyStuff skill](../skills/allmystuff/SKILL.md) explains initial setup and
+how to use the app and its command-line tools for screen control, terminals,
+files, mapped drives, and Sites. The agent uses the device permissions and
+approvals available to you.
 
 ## When something looks stale
 
@@ -358,20 +484,3 @@ Start with the smallest relevant refresh:
 Do not solve an authorization problem by adding more meshes. First identify
 whether the device should be fleet-owned, shared, in a room, or in a support
 session.
-
-### Support-number approval
-
-Choose **Support** on this computer or a PC or KVM in your fleet, in Normal
-or Advanced mode (also available in the device details drawer). The dialog
-shows **that device's number**. Share it with the person helping you, approve or decline
-a pending request, or choose **Approve current or next request**. With no
-request pending this opens a five-minute wait for one request. Pressing again
-refreshes that wait; one request consumes it and receives three hours of
-access. Older PCs need an AllMyStuff update to manage their approvals remotely.
-
-Support runs in the AllMyStuff node. The standalone support app is a thin
-client of that same service: discovery, requests, consent, and sessions do not
-require its window to be open. Managing another PC's approvals requires owner
-or fleet authority; a support grant or an ordinary share does not
-give permission to approve further access. The KVM web UI, support card, and
-physical KVM button continue to use the appliance's shared approval window.

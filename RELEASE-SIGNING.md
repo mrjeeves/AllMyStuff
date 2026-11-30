@@ -64,9 +64,9 @@ signing isn't configured. This mirrors the scheme already used by the bundled
 
 The three portable archives the updater consumes — `allmystuff`,
 `allmystuff-gui`, and `allmystuff-serve` — as `allmystuff-*.{tar.gz,zip}`. The
-OS installer bundles (`.deb` / `.dmg` / `.msi`) are signed/notarized by their
-own platform toolchains and are out of scope for this key. The bundled
-`myownmesh` sidecar is pinned via `.myownmesh-rev` and built here, so it ships
+Platform signing and notarization for installers, such as Windows `.exe`,
+macOS `.dmg`, and Linux `.deb` and `.rpm` packages, use separate tooling. The
+bundled `myownmesh` sidecar is pinned via `.myownmesh-rev` and built here, so it ships
 inside these signed archives rather than carrying a separate signature.
 
 ## Rotation

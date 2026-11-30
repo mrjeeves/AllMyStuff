@@ -1,6 +1,8 @@
 # Fleet Filesystem and Canvas Architecture
 
-Status: canonical product and implementation direction for the Files mode.
+Status: canonical product and implementation direction for Fleetfiles.
+See [Fleetfiles current implementation](FLEETFILES-IMPLEMENTATION.md) for the
+behavior available in the Files workspace today.
 
 This architecture implements the higher-level [Fleet Computer Operation Promise](OPERATION-PROMISE.md). Where a local-filesystem prototype or implementation shortcut conflicts with that promise, the promise wins.
 

@@ -1,7 +1,8 @@
 # Native drive mapping over the mesh
 
 This is the implementation specification. For ordinary mapping steps, start
-with [Files and drives](USING-ALLMYSTUFF.md#files-and-drives).
+with [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) or go directly to
+[Map a drive or folder](USING-ALLMYSTUFF.md#map-a-drive-or-folder).
 
 ## Decision
 
@@ -73,6 +74,9 @@ The node and desktop shell also embed the notices; `allmystuff-serve
 
 ## User contract
 
+- **Features → Mapped drives** lists mountable devices in **Available sources**.
+  **Mounted here** opens an active mount in the Files workspace. **Shared by
+  you → Share +** starts the share flow with a source and a recipient.
 - From another machine's card or remote-control console, **Drives → Map new
   Drive** opens the local OS folder picker. The user may choose a whole drive
   or one folder.

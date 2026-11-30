@@ -922,10 +922,25 @@ fn prepare_fleetfiles_root() -> Result<PathBuf, String> {
     let desktop = root.join("Desktop");
     let marker = root.join(ROOT_MARKER);
     let legacy = legacy_fleetfiles_desktop();
+    let marker_visible = marker.try_exists().ok();
+
+    // A disconnected Cloud Files root can hide its existing children from
+    // ordinary opens. Recognize an already prepared layout without creating
+    // those children or requiring the provider that this startup launches.
+    // Leave the normal migration path in charge if a legacy Desktop exists.
+    #[cfg(windows)]
+    if marker_visible != Some(true)
+        && legacy
+            .as_ref()
+            .is_none_or(|path| matches!(path.try_exists(), Ok(false)))
+        && crate::windows_cloud_files::fleetfiles_layout_on_disk(&marker, &desktop)
+        && is_registered_fleetfiles_sync_root(&root)
+    {
+        return Ok(root);
+    }
 
     let mut registered = None;
     if root.exists() {
-        let marker_visible = marker.try_exists().ok();
         let ours = unmarked_root_is_ours(
             marker_visible,
             || {
@@ -16371,8 +16386,6 @@ impl Mesh {
 
     pub fn fleetfiles_local_desktop(&self) -> Result<Value, String> {
         let desktop = prepare_fleetfiles_root()?.join("Desktop");
-        std::fs::create_dir_all(&desktop)
-            .map_err(|error| format!("create the virtual Fleetfiles Desktop: {error}"))?;
         // A Fleetfiles path is one logical directory entry whose materialized
         // inode/file-id differs on every replica. Give every fleet member the
         // same non-secret namespace instead of keying layout to a replica.

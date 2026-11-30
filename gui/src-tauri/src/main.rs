@@ -5293,6 +5293,28 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
         // every later delivery closes that owner-handoff gap without polling a
         // hardware scan every three seconds.
         let _ = app.emit("allmystuff://backend-ready", json!({}));
+        #[cfg(windows)]
+        {
+            let node = node.clone();
+            tauri::async_runtime::spawn(async move {
+                // The node can finish restoring drives before the desktop
+                // subscribes. Replay their arrival once in Explorer's session.
+                if let Ok(Ok(mounts)) = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    node.request("native_drives", json!({})),
+                )
+                .await
+                {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Some(mounts) = mounts.as_array() {
+                            allmystuff_node::win_privilege::announce_network_volume_arrival(
+                                mounts.iter().filter_map(|drive| drive["mount"].as_str()),
+                            );
+                        }
+                    });
+                }
+            });
+        }
         while let Some(ev) = rx.recv().await {
             match ev {
                 NodeEvent::Emit { event, payload } => {
@@ -5301,7 +5323,13 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
                         && payload.get("error").is_none_or(Value::is_null)
                     {
                         if let Some(mount) = payload.get("mount").and_then(Value::as_str) {
-                            mapped_file_drives::announce_mounted_drive(mount);
+                            let mount = mount.to_owned();
+                            tauri::async_runtime::spawn_blocking(move || {
+                                mapped_file_drives::announce_mounted_drive(&mount);
+                                allmystuff_node::win_privilege::announce_network_volume_arrival([
+                                    mount.as_str(),
+                                ]);
+                            });
                         }
                     }
                     let _ = app.emit(&event, payload);

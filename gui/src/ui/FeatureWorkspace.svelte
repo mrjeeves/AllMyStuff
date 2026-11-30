@@ -5,6 +5,7 @@
   import { fleetGroupForDevice, groupFleetRows } from "../fleet-groups";
   import { featureGraph } from "../workspace-feature-graph";
   import type { FeaturePreviewData } from "../workspace-feature-previews";
+  import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import { isMobile, isTauri, openCecWindow } from "../tauri";
   import { isOlderVersion } from "../types";
@@ -21,9 +22,10 @@
   import FeatureGrid from "./FeatureGrid.svelte";
   import FleetRows from "./FleetRows.svelte";
 
-  let { onSelect, previewData }: {
+  let { onSelect, previewData, performanceMonitor }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
     previewData: FeaturePreviewData;
+    performanceMonitor: PerformanceMonitor;
   } = $props();
   let sharingConnections = $state.raw<ReturnType<typeof SharingConnections>>();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
@@ -134,7 +136,7 @@
         {:else if selected.id === "rooms"}
           <RoomsTab mode="directory" />
         {:else if selected.id === "performance"}
-          <PerformanceWorkspace {onSelect} />
+          <PerformanceWorkspace {onSelect} monitor={performanceMonitor} />
         {:else if selected.id === "mapped-drives"}
           <MappedDrivesWorkspace onShare={showShare} />
         {:else if graph}

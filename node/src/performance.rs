@@ -1,4 +1,4 @@
-//! Cumulative local counters for the on-demand Performance view.
+//! Cumulative local counters for the Performance views.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,70 +27,42 @@ mod desktop {
 
     const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(1500);
     const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
+    const FLEETFILES_INTERVAL: Duration = Duration::from_secs(30);
     static SAMPLER: OnceLock<Mutex<Sampler>> = OnceLock::new();
-    static HOST_PREVIEW: OnceLock<Mutex<HostSampler>> = OnceLock::new();
+    static FLEETFILES_USAGE: OnceLock<Mutex<Option<FleetfilesUsage>>> = OnceLock::new();
     static CLOCK: OnceLock<Instant> = OnceLock::new();
 
     #[derive(Default)]
     struct Sampler {
         system: System,
+        host: System,
         targets: HashMap<Pid, (Role, u64)>,
         discovered_at: Option<Instant>,
         sample: Option<(Instant, Sample)>,
     }
 
-    #[derive(Default)]
-    struct HostSampler {
-        system: System,
-        cached: Option<(Instant, HostPreview)>,
-    }
-
-    #[derive(Clone, Copy, Serialize)]
-    pub(crate) struct HostPreview {
-        cpu_percent: f32,
-        memory_used: u64,
-        memory_total: u64,
-        node_pid: u32,
-        elapsed_ms: u64,
-        media_sent_bytes: u64,
-        media_received_bytes: u64,
+    struct FleetfilesUsage {
+        at: Instant,
+        usage: (Option<u64>, bool),
     }
 
     fn elapsed_ms() -> u64 {
         CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64
     }
 
-    pub(crate) fn host_preview() -> HostPreview {
-        let mut cache = HOST_PREVIEW
-            .get_or_init(|| Mutex::new(HostSampler::default()))
-            .lock();
-        let HostSampler { system, cached } = &mut *cache;
-        let now = Instant::now();
-        if let Some((at, result)) = cached {
-            if now.duration_since(*at) < Duration::from_secs(25) {
-                return *result;
+    pub(crate) fn fleetfiles_usage(
+        read: impl FnOnce() -> (Option<u64>, bool),
+    ) -> (Option<u64>, bool) {
+        let mut cached = FLEETFILES_USAGE.get_or_init(|| Mutex::new(None)).lock();
+        if let Some(sample) = &*cached {
+            if sample.at.elapsed() < FLEETFILES_INTERVAL {
+                return sample.usage;
             }
-        } else {
-            // Global CPU percent needs two counter reads. Seed the first
-            // thumbnail on the blocking worker without a second UI request.
-            system.refresh_cpu_usage();
-            std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
         }
-        system.refresh_cpu_usage();
-        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        let result = HostPreview {
-            cpu_percent: system.global_cpu_usage(),
-            memory_used: system
-                .total_memory()
-                .saturating_sub(system.available_memory()),
-            memory_total: system.total_memory(),
-            node_pid: std::process::id(),
-            elapsed_ms: elapsed_ms(),
-            media_sent_bytes: MEDIA_SENT.load(Ordering::Relaxed),
-            media_received_bytes: MEDIA_RECEIVED.load(Ordering::Relaxed),
-        };
-        *cached = Some((now, result));
-        result
+        let at = Instant::now();
+        let usage = read();
+        *cached = Some(FleetfilesUsage { at, usage });
+        usage
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -119,6 +91,7 @@ mod desktop {
         elapsed_ms: u64,
         node_pid: u32,
         logical_cpus: usize,
+        host_cpu_percent: Option<f32>,
         total_memory_bytes: u64,
         available_memory_bytes: u64,
         process_io_includes_network: bool,
@@ -217,8 +190,11 @@ mod desktop {
             true,
             discovery.with_cpu().with_memory().with_disk_usage(),
         );
+        // Keep the device-wide CPU baseline across process rediscovery.
+        let has_cpu_baseline = sampler.sample.is_some();
+        sampler.host.refresh_cpu_usage();
         sampler
-            .system
+            .host
             .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
         let mut processes: Vec<_> = sampler
             .targets
@@ -245,8 +221,9 @@ mod desktop {
             elapsed_ms: elapsed_ms(),
             node_pid,
             logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
-            total_memory_bytes: sampler.system.total_memory(),
-            available_memory_bytes: sampler.system.available_memory(),
+            host_cpu_percent: has_cpu_baseline.then(|| sampler.host.global_cpu_usage()),
+            total_memory_bytes: sampler.host.total_memory(),
+            available_memory_bytes: sampler.host.available_memory(),
             process_io_includes_network: cfg!(windows),
             processes,
             media_sent_bytes: MEDIA_SENT.load(Ordering::Relaxed),
@@ -278,4 +255,4 @@ mod desktop {
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub(crate) use desktop::{host_preview, sample};
+pub(crate) use desktop::{fleetfiles_usage, sample};

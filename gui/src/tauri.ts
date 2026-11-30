@@ -4,7 +4,7 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformancePreviewSample, PerformanceSample } from "./performance";
+import type { PerformanceObservation } from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3282,8 +3282,15 @@ export async function meshNetworks(): Promise<NetworkSummary[]> {
   return Array.isArray(r?.networks) ? r.networks : [];
 }
 
-export const performanceSample = () => requiredInvoke<PerformanceSample>("performance_sample");
-export const performancePreview = () => requiredInvoke<PerformancePreviewSample>("performance_preview");
+export const setPerformanceForeground = (foreground: boolean) =>
+  requiredInvoke<void>("set_performance_foreground", { foreground });
+
+export async function onPerformance(callback: (reading: PerformanceObservation) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<PerformanceObservation>(
+    "allmystuff://performance", ({ payload }) => callback(payload), { target: "main" },
+  );
+}
 
 export async function meshNetworkIdGenerate(): Promise<string> {
   const r = await invokeReq<{ network_id: string }>("mesh_network_id_generate");

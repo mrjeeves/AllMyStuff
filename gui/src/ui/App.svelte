@@ -5,6 +5,7 @@
   import { isMobile, isTauri } from "../tauri";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import { useFeaturePreviewData } from "../feature-preview-data.svelte";
+  import { usePerformanceMonitor } from "../performance-monitor.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -90,7 +91,12 @@
   let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
   let navigationPreview = $state<WorkspaceFeatureId | null>(null);
   const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
-  const previewData = useFeaturePreviewData((feature) => gridVisible || navigationPreview === feature);
+  const performanceMonitor = usePerformanceMonitor(mainWindow, () =>
+    app.uiMode === "features" && !app.filesWorkspaceOpen && app.workspaceFeature === "performance");
+  const previewData = useFeaturePreviewData(
+    (feature) => gridVisible || navigationPreview === feature,
+    () => performanceMonitor.history,
+  );
   const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
@@ -391,7 +397,7 @@
       </div>
       {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
         <div class="features-layer">
-          <FeatureWorkspace bind:this={featureWorkspace} {previewData} onSelect={selectFeature} />
+          <FeatureWorkspace bind:this={featureWorkspace} {previewData} {performanceMonitor} onSelect={selectFeature} />
         </div>
       {/if}
       {#if app.filesWorkspaceOpen}

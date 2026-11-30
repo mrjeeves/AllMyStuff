@@ -58,6 +58,7 @@ mod backend_recovery;
 mod host_wifi;
 mod local_file_operations;
 mod mapped_file_drives;
+mod performance_monitor;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
@@ -108,6 +109,7 @@ struct LocalDirectoryWatch {
 
 struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
+    performance_foreground: tokio::sync::watch::Sender<Option<bool>>,
     upgrade_notify: Arc<tokio::sync::Notify>,
     node: Arc<NodeClient>,
     /// The node we spawned, if Always-On wasn't already running one. Held so
@@ -141,21 +143,16 @@ fn scan_full() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn performance_sample(state: State<'_, AppState>) -> Result<Value, String> {
-    state
-        .node
-        .request("performance_sample", json!({}))
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn performance_preview(state: State<'_, AppState>) -> Result<Value, String> {
-    state
-        .node
-        .request("performance_preview", json!({}))
-        .await
-        .map_err(|error| error.to_string())
+fn set_performance_foreground(window: tauri::Window, state: State<'_, AppState>, foreground: bool) {
+    if window.label() == "main" {
+        state.performance_foreground.send_if_modified(|current| {
+            if *current == Some(foreground) {
+                return false;
+            }
+            *current = Some(foreground);
+            true
+        });
+    }
 }
 
 // ---- live mesh (presence + routing + audio) ---------------------------
@@ -5443,8 +5440,7 @@ fn main() {
             kvm_mesh_remove,
             share_grant,
             fleet_storage_status,
-            performance_sample,
-            performance_preview,
+            set_performance_foreground,
             fleetfiles_logical_list,
             fleetfiles_logical_search,
             fleetfiles_version_history,
@@ -5626,8 +5622,10 @@ fn main() {
                     return Err(e.into());
                 }
             };
+            let (performance_foreground, performance_mode) = tokio::sync::watch::channel(None);
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
+                performance_foreground,
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
                 node: node.clone(),
                 node_child: Mutex::new(OwnedNode::default()),
@@ -5638,6 +5636,11 @@ fn main() {
                     local_file_operations::LocalFileOperations::default(),
                 )),
             });
+            tauri::async_runtime::spawn(performance_monitor::run(
+                handle.clone(),
+                node.clone(),
+                performance_mode,
+            ));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
             // Repair only services the user already installed. A missing
             // service is an intentional opt-out, never a migration signal.

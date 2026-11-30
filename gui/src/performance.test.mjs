@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
-  performancePreviewInterval, performancePreviewReading, performancePreviewWindow, performanceSampleInterval, processUsage,
+  performancePreviewInterval, performancePreviewWindow, performanceSampleInterval, processUsage, summarizePerformance,
 } from "./performance.ts";
 
 function sample(elapsed, counters = {}) {
@@ -68,29 +68,35 @@ test("chart scales retain headroom for small values and grow with traffic", () =
   assert.equal(performanceChartCeiling([{ time: 2, value: 7500 }], 1024), 10_000);
 });
 
-test("the preview combines local host usage with measured traffic over the slower interval", () => {
-  const before = {
-    time: 0,
-    host: {
-      cpu_percent: 14, memory_used: 2100, memory_total: 8192, fleetfiles_local_bytes: 900,
-      node_pid: 2, elapsed_ms: 0, media_sent_bytes: 0, media_received_bytes: 0,
+test("both performance views retain slow and fast readings on the same timeline", () => {
+  const read = (time, cpu) => ({
+    time, sampledAt: time,
+    sample: {
+      ...sample(time, { cpu_ms: 1000 + time }),
+      host_cpu_percent: cpu, fleetfiles_local_bytes: 900, media_sent_bytes: time / 25,
     },
-    networks: [{ config_id: "local", traffic: { app_rx: { bytes: 300 } } }],
-  };
-  const after = {
-    time: performancePreviewInterval,
-    host: { ...before.host, elapsed_ms: performancePreviewInterval, media_sent_bytes: 1200 },
-    networks: [{ config_id: "local", traffic: { app_rx: { bytes: 900 } } }],
-  };
-  assert.equal(performancePreviewReading(before).network, null);
-  assert.deepEqual(performancePreviewReading(after, before), {
-    time: 30_000, cpu: 14, memory: 2100, memoryTotal: 8192, fleetfiles: 900, fleetfilesRecordedOnly: false, network: 60,
+    networks: [{ config_id: "local", traffic: { app_rx: { bytes: time / 50 } } }],
   });
+  const times = [0, performancePreviewInterval, 32_000, 34_000, 64_000];
   let history = [];
-  for (let index = 0; index < 20; index++) {
-    const reading = performancePreviewReading({ ...after, time: index * performancePreviewInterval });
-    history = keepPerformanceReading(history, reading, performancePreviewWindow, performancePreviewInterval);
+  let previous;
+  for (const [index, time] of times.entries()) {
+    const current = read(time, 10 + index);
+    const { point } = summarizePerformance(current, previous);
+    history = keepPerformanceReading(history, point, performancePreviewWindow);
+    previous = current;
   }
-  assert.equal(history.length, 11);
-  assert.equal(history.at(-1).time - history[0].time, 300_000);
+  assert.deepEqual(history.map(({ time }) => time), times);
+  assert.deepEqual(history.map(({ cpu }) => cpu), [10, 11, 12, 13, 14]);
+  assert.deepEqual(history.map(({ ams }) => ams.cpu), [null, 25, 25, 25, 25]);
+  assert.deepEqual(history.map(({ network }) => network), [null, 60, 60, 60, 60]);
+  assert.equal(history.at(-1).memory, 1024);
+  assert.equal(history.at(-1).fleetfiles, 900);
+
+  for (let time = 66_000; time <= 380_000; time += performanceSampleInterval) {
+    history = keepPerformanceReading(history, summarizePerformance(read(time, 14)).point, performancePreviewWindow);
+  }
+  assert.equal(history.length, 151);
+  assert.equal(history[0].time, 80_000);
+  assert.equal(history.at(-1).time, 380_000);
 });

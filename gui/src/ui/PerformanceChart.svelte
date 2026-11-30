@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { performanceHistoryWindow, performanceSampleInterval, type ChartPoint } from "../performance";
+  import { performanceHistoryWindow, performancePreviewInterval, type ChartPoint } from "../performance";
 
   let {
-    series, end, ceiling, compact = false, span = performanceHistoryWindow, interval = performanceSampleInterval,
+    series, end, ceiling, compact = false, span = performanceHistoryWindow,
   }: {
     series: readonly { points: readonly ChartPoint[]; color: string }[];
     end: number;
     ceiling: number;
     compact?: boolean;
     span?: number;
-    interval?: number;
   } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
@@ -81,7 +80,8 @@
       };
       for (const { time, value } of points) {
         if (time < start || time > end) continue;
-        if (value === null || time - previousTime > interval * 2) drawSegment();
+        // Connect across normal background samples, but leave missed reads visible as gaps.
+        if (value === null || time - previousTime > performancePreviewInterval * 1.5) drawSegment();
         if (value !== null) {
           segment.push({
             x: padding + innerWidth * (time - start) / span,

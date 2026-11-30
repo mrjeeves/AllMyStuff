@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    performanceChartCeiling, performancePreviewInterval, performancePreviewWindow, type PerformancePreviewReading,
+    performanceChartCeiling, performancePreviewWindow, type PerformancePreviewReading,
   } from "../performance";
   import { humanBytes } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
@@ -26,14 +26,14 @@
   }));
 </script>
 
-<span class="performance-preview" {id} aria-label="Local Performance preview, updated every 30 seconds">
+<span class="performance-preview" {id} aria-label="Local performance history">
   {#each tiles as tile (tile.key)}
     <span class="mini" title={tile.title + " · " + tile.text + (tile.recordedOnly ? " · Last recorded while Fleetfiles is unavailable" : "")}
       style:--metric-ink={tile.color}>
       <span class="readout"><span>{tile.label}</span><strong>{tile.text}{tile.recordedOnly ? "*" : ""}</strong></span>
       <span class="mini-chart">
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
-          span={performancePreviewWindow} interval={performancePreviewInterval} compact />
+          span={performancePreviewWindow} compact />
       </span>
     </span>
   {/each}

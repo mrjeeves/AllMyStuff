@@ -1,29 +1,23 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling, performanceMetrics,
-    performanceSampleInterval, processRoles, processUsage, sumReadings, transferTotal,
-    sumUsage, type PerformanceMetric, type PerformanceReading, type PerformanceSample, type TransferRate,
+    performanceChartCeiling, performanceHistoryWindow, performanceMetrics, processRoles, sumReadings,
+    type PerformanceMetric, type TransferRate,
   } from "../performance";
+  import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri, meshNetworks, performanceSample } from "../tauri";
-  import { humanBytes, type NetworkSummary } from "../types";
+  import { isMobile, isTauri } from "../tauri";
+  import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
 
-  let { onSelect }: { onSelect: (feature: WorkspaceFeatureId) => void } = $props();
+  let { onSelect, monitor }: {
+    onSelect: (feature: WorkspaceFeatureId) => void;
+    monitor: PerformanceMonitor;
+  } = $props();
 
   const desktop = isTauri() && !isMobile();
-  let visible = $state(false);
-  let paused = $state(false);
-  let sample = $state.raw<PerformanceSample>();
-  let previous = $state.raw<PerformanceSample>();
-  let networkRates = $state.raw<{ network: NetworkSummary; app: TransferRate; background: TransferRate }[]>([]);
-  let sampleTime = $state<Date>();
-  let processUnavailable = $state(false);
-  let meshUnavailable = $state(false);
   let activeMetric = $state<PerformanceMetric>("cpu");
-  let history = $state.raw<PerformanceReading[]>([]);
 
   const amsColor = "#ef8cce";
   const meshColor = "#65d7c2";
@@ -34,14 +28,22 @@
     network: { name: "Network", detail: "Mesh frames and live media", minimum: 64, ink: "#65d7c2" },
   };
 
-  const processes = $derived(sample ? processUsage(sample, previous) : []);
-  const allMyStuff = $derived(processes.filter((process) => process.role.startsWith("ams_")));
-  const myOwnMesh = $derived(processes.filter((process) => process.role.startsWith("mesh_")));
-  const liveMedia = $derived(sample ? mediaRate(sample, previous) : { received: null, sent: null });
-  const applications = $derived(sumTraffic(networkRates.map((row) => row.app)));
-  const background = $derived(sumTraffic(networkRates.map((row) => row.background)));
-  const latest = $derived(history.at(-1));
+  const unavailable: TransferRate = { received: null, sent: null };
+  const reading = $derived(monitor.dashboardLatest);
+  const paused = $derived(monitor.paused);
+  const sample = $derived(reading?.sample);
+  const allMyStuff = $derived(reading?.allMyStuff ?? []);
+  const myOwnMesh = $derived(reading?.myOwnMesh ?? []);
+  const liveMedia = $derived(reading?.liveMedia ?? unavailable);
+  const applications = $derived(reading?.applications ?? unavailable);
+  const background = $derived(reading?.background ?? unavailable);
+  const networkRates = $derived(reading?.networkRates ?? []);
+  const processUnavailable = $derived(reading?.processUnavailable ?? false);
+  const meshUnavailable = $derived(reading?.meshUnavailable ?? false);
+  const sampleTime = $derived(reading?.sampledAt);
+  const latest = $derived(reading?.point);
   const chartEnd = $derived(latest?.time ?? 0);
+  const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
   const metricsTitle = $derived(activeMetric === "io" && sample && !sample.process_io_includes_network
     ? "Disk I/O" : metrics[activeMetric].name);
   const activeSeries = $derived([
@@ -61,72 +63,7 @@
     : sampleTime ? `${networkRates.length} joined mesh${networkRates.length === 1 ? "" : "es"}` : "Checking daemon");
 
   onMount(() => {
-    if (!desktop) return;
-    const visibility = () => { visible = !document.hidden; };
-    visibility();
-    document.addEventListener("visibilitychange", visibility);
-    void app.loadServiceStatus();
-    return () => document.removeEventListener("visibilitychange", visibility);
-  });
-
-  function readSample() {
-    return Promise.allSettled([
-      performanceSample(),
-      meshNetworks().then((networks) => ({ networks, time: performance.now() })),
-    ]);
-  }
-
-  let pending: ReturnType<typeof readSample> | undefined;
-  $effect(() => {
-    if (!desktop || !visible || paused || app.settingsOpen) return;
-    let active = true;
-    let timer: number | undefined;
-    let lastProcess: PerformanceSample | undefined;
-    let lastMeshes: { networks: NetworkSummary[]; time: number } | undefined;
-
-    async function refresh() {
-      const started = performance.now();
-      pending ??= readSample().finally(() => { pending = undefined; });
-      const [native, mesh] = await pending;
-      if (!active) return;
-
-      processUnavailable = native.status === "rejected";
-      meshUnavailable = mesh.status === "rejected";
-      if (native.status === "fulfilled") {
-        previous = lastProcess;
-        sample = lastProcess = native.value;
-      } else {
-        sample = previous = lastProcess = undefined;
-      }
-      if (mesh.status === "fulfilled") {
-        const seconds = lastMeshes ? (mesh.value.time - lastMeshes.time) / 1000 : 0;
-        const prior = new Map(lastMeshes?.networks.map((network) => [network.config_id, network.traffic]));
-        networkRates = mesh.value.networks.map((network) => ({
-          network, ...meshTrafficRate(network.traffic, prior.get(network.config_id), seconds),
-        }));
-        lastMeshes = mesh.value;
-      } else {
-        lastMeshes = undefined;
-        networkRates = [];
-      }
-      const time = performance.now();
-      if (!processUnavailable || !meshUnavailable) sampleTime = new Date();
-      const ams = sumUsage(allMyStuff);
-      const meshProcess = sumUsage(myOwnMesh);
-      history = keepPerformanceReading(history, {
-        time,
-        ams: { cpu: ams.cpu, memory: ams.memory, io: sumReadings([ams.read, ams.write]), network: transferTotal(liveMedia) },
-        mesh: { cpu: meshProcess.cpu, memory: meshProcess.memory, io: sumReadings([meshProcess.read, meshProcess.write]),
-          network: sumReadings([transferTotal(applications), transferTotal(background)]) },
-      });
-      timer = window.setTimeout(refresh, Math.max(0, performanceSampleInterval - (time - started)));
-    }
-
-    void refresh();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
+    if (desktop) void app.loadServiceStatus();
   });
 
   function percent(value: number | null): string {
@@ -150,9 +87,6 @@
     return rate(value);
   }
 
-  function sumTraffic(rows: readonly TransferRate[]): TransferRate {
-    return { received: sumReadings(rows.map((row) => row.received)), sent: sumReadings(rows.map((row) => row.sent)) };
-  }
 </script>
 
 {#snippet trafficRow(label: string, traffic: TransferRate)}
@@ -164,15 +98,15 @@
     <header class="toolbar">
       <div class="device-heading">
         <h2>This device</h2>
-        <span class="sample-state" class:live={visible && !paused && !app.settingsOpen} aria-label={paused ? "Sampling paused" : "Samples every two seconds"}>
-          <span aria-hidden="true"></span>{paused ? "Paused" : "2 s refresh"}
+        <span class="sample-state" class:live={monitor.foreground}>
+          <span aria-hidden="true"></span>{paused ? "Paused" : monitor.foreground ? "2 s refresh" : "30 s refresh"}
         </span>
       </div>
       <div class="toolbar-actions">
         {#if sampleTime}
           <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
-        <button class="btn small" onclick={() => (paused = !paused)}>{paused ? "Resume" : "Pause"}</button>
+        <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
       </div>
     </header>
 

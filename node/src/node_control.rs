@@ -885,25 +885,18 @@ pub async fn dispatch(
         "runtime_owner" => DispatchOut::Json(runtime.status()),
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "performance_sample" => {
-            let sample = try_arg!(tokio::task::spawn_blocking(crate::performance::sample)
-                .await
-                .map_err(|error| format!("Couldn't sample device resources: {error}")));
-            let mut response = json!(sample);
-            response["fleetfiles_budget_bytes"] = json!(mesh.local_fleetfiles_budget());
-            DispatchOut::Json(response)
-        }
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        "performance_preview" => {
             let mesh = mesh.clone();
             let response = try_arg!(tokio::task::spawn_blocking(move || {
-                let mut response = json!(crate::performance::host_preview());
-                let (bytes, recorded_only) = mesh.local_fleetfiles_content_bytes();
+                let mut response = json!(crate::performance::sample());
+                let (bytes, recorded_only) =
+                    crate::performance::fleetfiles_usage(|| mesh.local_fleetfiles_content_bytes());
+                response["fleetfiles_budget_bytes"] = json!(mesh.local_fleetfiles_budget());
                 response["fleetfiles_local_bytes"] = json!(bytes);
                 response["fleetfiles_recorded_only"] = json!(recorded_only);
                 response
             })
             .await
-            .map_err(|error| format!("Couldn't read local usage: {error}")));
+            .map_err(|error| format!("Couldn't sample device resources: {error}")));
             DispatchOut::Json(response)
         }
         "yield_runtime" => {

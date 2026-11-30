@@ -897,7 +897,9 @@ pub async fn dispatch(
             let mesh = mesh.clone();
             let response = try_arg!(tokio::task::spawn_blocking(move || {
                 let mut response = json!(crate::performance::host_preview());
-                response["fleetfiles_local_bytes"] = json!(mesh.local_fleetfiles_content_bytes());
+                let (bytes, recorded_only) = mesh.local_fleetfiles_content_bytes();
+                response["fleetfiles_local_bytes"] = json!(bytes);
+                response["fleetfiles_recorded_only"] = json!(recorded_only);
                 response
             })
             .await

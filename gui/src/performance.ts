@@ -66,6 +66,7 @@ export interface PerformancePreviewSample {
   memory_used: number;
   memory_total: number;
   fleetfiles_local_bytes: number | null;
+  fleetfiles_recorded_only?: boolean;
   node_pid: number;
   elapsed_ms: number;
   media_sent_bytes: number;
@@ -84,6 +85,7 @@ export interface PerformancePreviewReading {
   memory: number | null;
   memoryTotal: number;
   fleetfiles: number | null;
+  fleetfilesRecordedOnly: boolean;
   network: number | null;
 }
 
@@ -209,6 +211,7 @@ export function performancePreviewReading(
     memory: host?.memory_total ? host.memory_used : null,
     memoryTotal: host?.memory_total ?? 0,
     fleetfiles: host?.fleetfiles_local_bytes ?? null,
+    fleetfilesRecordedOnly: host?.fleetfiles_recorded_only === true,
     network: sumReadings([
       perSecond(host?.media_sent_bytes, oldHost?.media_sent_bytes, mediaSeconds),
       perSecond(host?.media_received_bytes, oldHost?.media_received_bytes, mediaSeconds),

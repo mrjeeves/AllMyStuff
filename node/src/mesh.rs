@@ -16434,10 +16434,14 @@ impl Mesh {
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(crate) fn local_fleetfiles_content_bytes(&self) -> Option<u64> {
-        self.fleetfiles_available
-            .then(|| self.fleetfiles.local_content_bytes())
-            .flatten()
+    pub(crate) fn local_fleetfiles_content_bytes(&self) -> (Option<u64>, bool) {
+        if self.fleetfiles_available {
+            (self.fleetfiles.local_content_bytes(), false)
+        } else {
+            // The registered root can be temporarily unavailable. Its
+            // existing ledger still has the last recorded local body sizes.
+            (FleetfilesReplica::recorded_local_content_bytes(), true)
+        }
     }
 
     pub fn fleet_storage_status(&self) -> Value {

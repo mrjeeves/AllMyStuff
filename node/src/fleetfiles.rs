@@ -326,10 +326,14 @@ pub struct FleetfilesReplica {
 }
 
 impl FleetfilesReplica {
+    fn database_path() -> Option<PathBuf> {
+        allmystuff_protocol::myownmesh_state_dir()
+            .map(|dir| dir.join("allmystuff-fleetfiles.sqlite3"))
+    }
+
     pub fn load(root: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&root);
-        let database = allmystuff_protocol::myownmesh_state_dir()
-            .map(|dir| dir.join("allmystuff-fleetfiles.sqlite3"));
+        let database = Self::database_path();
         let connection = database
             .as_ref()
             .and_then(|path| {
@@ -689,8 +693,23 @@ impl FleetfilesReplica {
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     pub(crate) fn local_content_bytes(&self) -> Option<u64> {
-        self.connection
-            .try_lock()?
+        let connection = self.connection.try_lock()?;
+        Self::count_local_content_bytes(&connection)
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn recorded_local_content_bytes() -> Option<u64> {
+        let connection = Connection::open_with_flags(
+            Self::database_path()?,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()?;
+        Self::count_local_content_bytes(&connection)
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn count_local_content_bytes(connection: &Connection) -> Option<u64> {
+        connection
             .query_row(
                 "SELECT (SELECT COALESCE(SUM(size), 0) FROM content_replicas),
                     (SELECT COALESCE(SUM(size), 0) FROM content_cache)",

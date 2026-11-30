@@ -21,14 +21,16 @@
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
     const ceiling = key === "cpu" ? 100 : key === "memory" ? latest?.memoryTotal || 1
       : performanceChartCeiling(points, key === "fleetfiles" ? 8 * 1024 ** 2 : 64);
-    return { key, label, title, color, text, series: [{ points, color }], ceiling };
+    const recordedOnly = key === "fleetfiles" && value !== null && latest?.fleetfilesRecordedOnly;
+    return { key, label, title, color, text, recordedOnly, series: [{ points, color }], ceiling };
   }));
 </script>
 
 <span class="performance-preview" {id} aria-label="Local Performance preview, updated every 30 seconds">
   {#each tiles as tile (tile.key)}
-    <span class="mini" title={tile.title + " · " + tile.text} style:--metric-ink={tile.color}>
-      <span class="readout"><span>{tile.label}</span><strong>{tile.text}</strong></span>
+    <span class="mini" title={tile.title + " · " + tile.text + (tile.recordedOnly ? " · Last recorded while Fleetfiles is unavailable" : "")}
+      style:--metric-ink={tile.color}>
+      <span class="readout"><span>{tile.label}</span><strong>{tile.text}{tile.recordedOnly ? "*" : ""}</strong></span>
       <span class="mini-chart">
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
           span={performancePreviewWindow} interval={performancePreviewInterval} compact />

@@ -379,7 +379,8 @@ include disk, network, and device operations.
 
 The Performance tile and hover preview sample every 30 seconds while visible.
 They show the device's overall CPU and memory, local Fleetfiles file bodies
-and cache, and combined mesh and live media traffic.
+and cache, and combined mesh and live media traffic. An asterisk marks the
+last recorded local usage when the Fleetfiles mount is unavailable.
 
 The network panel shows encoded AllMyStuff screen and audio traffic separately
 from MyOwnMesh application and background mesh frames. Expand **Traffic by

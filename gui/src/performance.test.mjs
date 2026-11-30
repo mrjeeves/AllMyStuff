@@ -84,7 +84,7 @@ test("the preview combines local host usage with measured traffic over the slowe
   };
   assert.equal(performancePreviewReading(before).network, null);
   assert.deepEqual(performancePreviewReading(after, before), {
-    time: 30_000, cpu: 14, memory: 2100, memoryTotal: 8192, fleetfiles: 900, network: 60,
+    time: 30_000, cpu: 14, memory: 2100, memoryTotal: 8192, fleetfiles: 900, fleetfilesRecordedOnly: false, network: 60,
   });
   let history = [];
   for (let index = 0; index < 20; index++) {

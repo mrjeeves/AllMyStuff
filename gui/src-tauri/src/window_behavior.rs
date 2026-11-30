@@ -108,7 +108,7 @@ impl WindowBehavior {
     pub fn mark_autostart_policy_initialized(&self) {
         let mut inner = self.inner.lock();
         inner.autostart_defaulted = true;
-        let _ = persist(self.path.as_deref(), &inner);
+        let _ = persist(self.path.as_deref(), &*inner);
     }
 
     /// Update only the Always On fields, leaving other preferences intact.
@@ -122,7 +122,7 @@ impl WindowBehavior {
         inner.close_to_tray = close_to_tray;
         inner.minimize_to_tray = minimize_to_tray;
         inner.start_minimized = start_minimized;
-        let _ = persist(self.path.as_deref(), &inner);
+        let _ = persist(self.path.as_deref(), &*inner);
         *inner
     }
 
@@ -148,7 +148,10 @@ impl WindowBehavior {
     }
 }
 
-fn persist(path: Option<&std::path::Path>, value: &Behavior) -> std::io::Result<()> {
+pub(crate) fn persist<T: Serialize>(
+    path: Option<&std::path::Path>,
+    value: &T,
+) -> std::io::Result<()> {
     let missing_dir =
         || std::io::Error::new(std::io::ErrorKind::NotFound, "no preferences directory");
     let path = path.ok_or_else(missing_dir)?;

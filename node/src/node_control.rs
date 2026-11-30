@@ -888,11 +888,12 @@ pub async fn dispatch(
             let mesh = mesh.clone();
             let response = try_arg!(tokio::task::spawn_blocking(move || {
                 let mut response = json!(crate::performance::sample());
-                response["fleetfiles_storage"] =
-                    json!(crate::performance::fleetfiles_usage(|| {
-                        let (used, recorded_only) = mesh.local_fleetfiles_content_bytes();
-                        (mesh.local_fleetfiles_budget(), used, recorded_only)
-                    }));
+                let mut storage =
+                    crate::performance::fleetfiles_usage(|| mesh.local_fleetfiles_content_bytes());
+                // The allocation is already in memory. Show it as soon as the
+                // device identity is ready, even on a fresh usage cache hit.
+                storage.allocated_bytes = mesh.local_fleetfiles_budget();
+                response["fleetfiles_storage"] = json!(storage);
                 response
             })
             .await

@@ -54,7 +54,7 @@ mod desktop {
     #[derive(Clone, Copy, Default, Serialize)]
     pub(crate) struct FleetfilesStorage {
         total_bytes: Option<u64>,
-        allocated_bytes: Option<u64>,
+        pub(crate) allocated_bytes: Option<u64>,
         used_bytes: Option<u64>,
         recorded_only: bool,
     }
@@ -64,7 +64,7 @@ mod desktop {
     }
 
     pub(crate) fn fleetfiles_usage(
-        read: impl FnOnce() -> (Option<u64>, Option<u64>, bool),
+        read: impl FnOnce() -> (Option<u64>, bool),
     ) -> FleetfilesStorage {
         let scan = STORAGE_SCAN.try_lock();
         let cache = FLEETFILES_USAGE.get_or_init(|| Mutex::new(None));
@@ -73,10 +73,10 @@ mod desktop {
             return cached.map(|sample| sample.usage).unwrap_or_default();
         }
         let at = Instant::now();
-        let (allocated_bytes, used_bytes, recorded_only) = read();
+        let (used_bytes, recorded_only) = read();
         let usage = FleetfilesStorage {
             total_bytes: local_storage_capacity(),
-            allocated_bytes,
+            allocated_bytes: None,
             used_bytes,
             recorded_only,
         };

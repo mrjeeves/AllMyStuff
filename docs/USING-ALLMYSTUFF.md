@@ -382,8 +382,9 @@ Choose **Pop out** to open a second Performance window. Shrink it or choose
 Both windows and the previews share five minutes of history. The desktop app
 samples every 30 seconds in the background and every two seconds while the
 dashboard is visible or the popout is open. **Pause** holds the current
-dashboard. Fleetfiles storage and combined process I/O refresh about once per
-minute. On Windows, process I/O also includes network and device operations.
+dashboard. Fleetfiles usage, local capacity, and combined process I/O refresh
+about once per minute. On Windows, process I/O also includes network and
+device operations.
 
 The network panel shows encoded AllMyStuff screen and audio traffic separately
 from MyOwnMesh application and background mesh frames. Expand **Traffic by

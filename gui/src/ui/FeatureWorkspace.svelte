@@ -16,6 +16,7 @@
   import RoomsTab from "./RoomsTab.svelte";
   import SitesTab from "./SitesTab.svelte";
   import KvmWorkspace from "./KvmWorkspace.svelte";
+  import PerformanceWorkspace from "./PerformanceWorkspace.svelte";
   import MappedDrivesWorkspace from "./MappedDrivesWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
   import FleetRows from "./FleetRows.svelte";
@@ -26,7 +27,7 @@
   } = $props();
   let sharingConnections = $state.raw<ReturnType<typeof SharingConnections>>();
   const selected = $derived(workspaceFeatures.find((feature) => feature.id === app.workspaceFeature));
-  const graph = $derived(selected ? featureGraph(selected.id) : null);
+  const graph = $derived(selected?.id === "remote-control" || selected?.id === "terminal" ? featureGraph(selected.id) : null);
   const updateLabel = $derived.by(() => {
     const status = app.updateInfo;
     const latest = app.updateOutcome?.latest ?? app.latestRelease;
@@ -130,8 +131,8 @@
           <SharingConnections bind:this={sharingConnections} />
         {:else if selected.id === "rooms"}
           <RoomsTab mode="directory" />
-        {:else if selected.id === "hardware-kvm"}
-          <KvmWorkspace />
+        {:else if selected.id === "performance"}
+          <PerformanceWorkspace {onSelect} />
         {:else if selected.id === "mapped-drives"}
           <MappedDrivesWorkspace onShare={showShare} />
         {:else if graph}
@@ -174,6 +175,7 @@
               </div>
             {/if}
           </div>
+          {#if selected.id === "remote-control"}<KvmWorkspace />{/if}
         {/if}
       {:else}
         <FeatureGrid {onSelect} {previewData} />

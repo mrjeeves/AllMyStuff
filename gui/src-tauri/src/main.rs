@@ -140,6 +140,15 @@ fn scan_full() -> Result<Value, String> {
     serde_json::to_value(allmystuff_inventory::scan()).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn performance_sample(state: State<'_, AppState>) -> Result<Value, String> {
+    state
+        .node
+        .request("performance_sample", json!({}))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 // ---- live mesh (presence + routing + audio) ---------------------------
 
 /// Offer a connection from one capability to another. Returns the route id.
@@ -5425,6 +5434,7 @@ fn main() {
             kvm_mesh_remove,
             share_grant,
             fleet_storage_status,
+            performance_sample,
             fleetfiles_logical_list,
             fleetfiles_logical_search,
             fleetfiles_version_history,

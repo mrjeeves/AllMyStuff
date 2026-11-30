@@ -36,7 +36,7 @@
     <div class="overview">
       <span class="icon" aria-hidden="true">▣</span>
       <div class="copy">
-        <h3>{name}</h3>
+        <h4>{name}</h4>
         <p>{attached ? "Attached to " + displayName(attached) : node.kvm?.attachedTo ? "Attached device unavailable" : "No computer attached"}</p>
       </div>
       <div class="state">
@@ -111,23 +111,24 @@
   </article>
 {/snippet}
 
-<section class="kvm-list" aria-label="Hardware KVM controls">
+<section class="kvm-list" aria-labelledby="hardware-kvm">
+  <h2 id="hardware-kvm">Hardware KVM</h2>
   {#if fleets.length}
-    <FleetRows groups={fleets} heading="h2" children={kvmRow} />
+    <FleetRows groups={fleets} heading="h3" children={kvmRow} />
   {:else}
     <p class="empty">Claim a compatible KVM to see its controls here.</p>
   {/if}
 </section>
 
 <style>
-  .kvm-list { display: grid; gap: 0.65rem; }
+  .kvm-list { display: grid; gap: 0.65rem; margin-top: 0.9rem; }
   .kvm { min-width: 0; border: 1px solid var(--line); border-top-color: var(--accent); border-radius: var(--r-md); background: var(--surface); padding: 0.75rem; }
   .overview, .actions, .controls { display: flex; align-items: center; gap: 0.4rem 0.55rem; }
   .actions, .controls { flex-wrap: wrap; }
   .actions { margin-top: 0.55rem; }
   .icon { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; color: var(--accent-ink); background: var(--accent-soft); border-radius: var(--r-sm); }
   .copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  h3 { margin: 0; font-size: 0.9rem; }
+  h2, h4 { margin: 0; font-size: 0.9rem; }
   p { margin: 0.16rem 0 0; color: var(--ink-soft); font-size: 0.77rem; }
   .state { display: grid; gap: 0.1rem; color: var(--ink-soft); font-size: 0.74rem; text-align: right; }
   .state .on { color: var(--ok); }

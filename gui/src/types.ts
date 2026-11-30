@@ -3,6 +3,8 @@
 // shows up as a decode error when the Tauri backend hands real data over.
 // (Same discipline as the MyOwnMesh GUI's `types.ts`.)
 
+import type { MeshTrafficCounters } from "./performance";
+
 export type MediaKind =
   | "audio"
   | "video"
@@ -427,6 +429,7 @@ export interface NetworkSummary {
   network_id: string;
   label: string;
   phase?: string;
+  traffic?: MeshTrafficCounters;
 }
 
 /** The node-owned local claiming network (mirror of the Rust

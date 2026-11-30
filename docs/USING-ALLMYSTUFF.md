@@ -352,7 +352,8 @@ card. AllMyStuff reuses the existing private room for that pair when possible.
 
 ## KVMs
 
-Open **Features → Hardware KVM** for the KVMs you can use, grouped by fleet.
+Open **Features → Remote control** and scroll to **Hardware KVM** for the
+KVMs you can use, grouped by fleet.
 You can also use the controls on a KVM's graph card. A KVM remains useful
 when the attached computer is off, rebooting, in firmware, or unable to run
 AllMyStuff.
@@ -365,6 +366,25 @@ AllMyStuff.
 Install media comes from an authorized fleet, shared, or support machine. The
 attached computer cannot also be the source because it is the destination that
 will reboot into the media.
+
+## Performance
+
+Open **Features → Performance** on a desktop to see local CPU, resident
+memory, and I/O for AllMyStuff and MyOwnMesh, along with this device's
+Fleetfiles storage budget. The dashboard samples every 30 seconds while
+visible and shows rates after the second reading. Choose
+**Pause** to hold the current readings. On Windows the OS I/O counters
+include disk, network, and device operations.
+
+The network panel shows encoded AllMyStuff screen and audio traffic separately
+from MyOwnMesh application and background mesh frames. Expand **Break down by
+mesh** to see where channel traffic is concentrated. These readings exclude
+transport overhead.
+
+Use the Remote Control quality menu to change stream resolution and frame rate.
+**Always On** manages the background service. **Fleetfiles storage** opens
+storage contributions and the option to pause maintenance on metered networks.
+Use **Manage meshes** to review the networks this device has joined.
 
 ## Support
 

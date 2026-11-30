@@ -1,0 +1,137 @@
+export const performanceSampleInterval = 30_000;
+
+export const processRoles = {
+  ams_desktop: "Desktop and webview",
+  ams_node: "Node and service",
+  ams_tools: "Command-line tools",
+  mesh_desktop: "Desktop and webview",
+  mesh_daemon: "Daemon and tools",
+} as const;
+
+export type ProcessRole = keyof typeof processRoles;
+
+interface ProcessCounters {
+  pid: number;
+  started_at: number;
+  role: ProcessRole;
+  cpu_ms: number;
+  memory_bytes: number;
+  read_bytes: number;
+  written_bytes: number;
+}
+
+export interface PerformanceSample {
+  elapsed_ms: number;
+  node_pid: number;
+  logical_cpus: number;
+  total_memory_bytes: number;
+  available_memory_bytes: number;
+  fleetfiles_budget_bytes: number | null;
+  process_io_includes_network: boolean;
+  processes: ProcessCounters[];
+  media_sent_bytes: number;
+  media_received_bytes: number;
+}
+
+type TrafficClass = "keepalive" | "control" | "gossip" | "app" | "other";
+type Direction = "tx" | "rx";
+export type MeshTrafficCounters = Partial<Record<`${TrafficClass}_${Direction}`, { bytes: number }>>;
+
+export interface TransferRate {
+  received: number | null;
+  sent: number | null;
+}
+
+export interface ProcessUsage {
+  count: number;
+  cpu: number | null;
+  memory: number | null;
+  read: number | null;
+  write: number | null;
+}
+
+function perSecond(current: number | undefined, previous: number | undefined, seconds: number): number | null {
+  if (current === undefined || previous === undefined || current < previous || seconds <= 0) return null;
+  return (current - previous) / seconds;
+}
+
+export function sumReadings(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value) => value !== null);
+  return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+}
+
+export function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
+  return {
+    count: rows.reduce((total, row) => total + row.count, 0),
+    cpu: sumReadings(rows.map((row) => row.cpu)),
+    memory: sumReadings(rows.map((row) => row.memory)),
+    read: sumReadings(rows.map((row) => row.read)),
+    write: sumReadings(rows.map((row) => row.write)),
+  };
+}
+
+function processKey(process: ProcessCounters): string {
+  return `${process.pid}:${process.started_at}`;
+}
+
+function sampleSeconds(current: PerformanceSample, previous?: PerformanceSample): number {
+  if (!previous || current.node_pid !== previous.node_pid) return 0;
+  const node = current.processes.find((process) => process.pid === current.node_pid);
+  const oldNode = previous.processes.find((process) => process.pid === previous.node_pid);
+  if (!node || !oldNode || processKey(node) !== processKey(oldNode)) return 0;
+  return (current.elapsed_ms - previous.elapsed_ms) / 1000;
+}
+
+export function processUsage(current: PerformanceSample, previous?: PerformanceSample) {
+  const seconds = sampleSeconds(current, previous);
+  const before = new Map(previous?.processes.map((process) => [processKey(process), process]));
+  const rows = new Map<ProcessRole, ProcessUsage[]>();
+  for (const process of current.processes) {
+    const old = before.get(processKey(process));
+    const cpu = perSecond(process.cpu_ms, old?.cpu_ms, seconds);
+    // Some OS accounts cannot read another process's I/O counters. sysinfo
+    // reports zero for both totals in that case, so show a missing reading.
+    const io = old && (old.read_bytes > 0 || old.written_bytes > 0)
+      && (process.read_bytes > 0 || process.written_bytes > 0);
+    const group = rows.get(process.role) ?? [];
+    group.push({
+      count: 1,
+      cpu: cpu === null ? null : cpu / (10 * Math.max(1, current.logical_cpus)),
+      memory: process.memory_bytes || null,
+      read: io ? perSecond(process.read_bytes, old?.read_bytes, seconds) : null,
+      write: io ? perSecond(process.written_bytes, old?.written_bytes, seconds) : null,
+    });
+    rows.set(process.role, group);
+  }
+  return (Object.keys(processRoles) as ProcessRole[]).flatMap((role) => {
+    const group = rows.get(role);
+    return group ? [{ role, ...sumUsage(group) }] : [];
+  });
+}
+
+export function mediaRate(current: PerformanceSample, previous?: PerformanceSample): TransferRate {
+  const seconds = sampleSeconds(current, previous);
+  return {
+    received: perSecond(current.media_received_bytes, previous?.media_received_bytes, seconds),
+    sent: perSecond(current.media_sent_bytes, previous?.media_sent_bytes, seconds),
+  };
+}
+
+export function meshTrafficRate(
+  current: MeshTrafficCounters | undefined,
+  previous: MeshTrafficCounters | undefined,
+  seconds: number,
+) {
+  const read = (classes: TrafficClass[], direction: Direction): number | null => {
+    const rates = classes.map((trafficClass) => {
+      const key = `${trafficClass}_${direction}` as const;
+      return perSecond(current?.[key]?.bytes, previous?.[key]?.bytes, seconds);
+    });
+    return rates.includes(null) ? null : sumReadings(rates);
+  };
+  const background: TrafficClass[] = ["keepalive", "control", "gossip", "other"];
+  return {
+    app: { received: read(["app"], "rx"), sent: read(["app"], "tx") },
+    background: { received: read(background, "rx"), sent: read(background, "tx") },
+  };
+}

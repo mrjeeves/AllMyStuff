@@ -83,7 +83,7 @@ architecture, and maintainer material.
 
 | Feature | What you can do |
 | --- | --- |
-| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop monitors into separate windows, and send clipboard contents or files. |
+| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop out monitors, and manage [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) video, power, and install media. |
 | [Private networking](docs/USING-ALLMYSTUFF.md#meshes) | Claim devices and manage venues, meshes, and your fleet. |
 | [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
 | [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a support number and the recipient's approval. |
@@ -94,7 +94,7 @@ architecture, and maintainer material.
 | [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Grant a person or fleet access to specific files, displays, or other capabilities. |
 | [Rooms](docs/USING-ALLMYSTUFF.md#rooms) | Collaborate in a shared session with chat, screens, cameras, audio, and files. |
 | [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
-| [Hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) | Use NanoKVM or NanoKVM-Pro for video, input, power, BIOS, and remote boot media. |
+| [Performance](docs/USING-ALLMYSTUFF.md#performance) | See CPU, memory, I/O, and mesh traffic for AllMyStuff and MyOwnMesh on this device. |
 
 The detailed native-drive and KVM media behavior is documented in
 [Native drive mapping over the mesh](docs/DRIVE-MAPPING.md).

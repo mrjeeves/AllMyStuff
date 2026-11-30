@@ -1,6 +1,6 @@
 // The main app grid and its navigation share this order and these previews.
 export const workspaceFeatures = [
-  { id: "remote-control", title: "Remote control", description: "Control a desktop and pop out its monitors.", icon: "🖥" },
+  { id: "remote-control", title: "Remote control", description: "Control desktops, pop out monitors, and manage hardware KVMs.", icon: "🖥" },
   { id: "private-networking", title: "Private networking", description: "Claim devices and manage your fleet, meshes, and venues.", icon: "⌘" },
   { id: "always-on", title: "Always On", description: "Keep this device reachable in the background.", icon: "∞" },
   { id: "support", title: "Support", description: "Give or receive remote help with a support number.", icon: "🛟" },
@@ -11,14 +11,14 @@ export const workspaceFeatures = [
   { id: "sharing", title: "Sharing", description: "Grant access to specific resources.", icon: "⇄" },
   { id: "rooms", title: "Rooms", description: "Share screens, cameras, sound, or files.", icon: "◉" },
   { id: "agents", title: "Agents", description: "Set up the AllMyStuff skill for your agents.", icon: "✦" },
-  { id: "hardware-kvm", title: "Hardware KVM", description: "Control power and BIOS. Boot from remote media.", icon: "▣" },
+  { id: "performance", title: "Performance", description: "See how AllMyStuff and MyOwnMesh use this device.", icon: "▥" },
 ] as const;
 
 export type WorkspaceFeature = typeof workspaceFeatures[number];
 export type WorkspaceFeatureId = WorkspaceFeature["id"];
 
 export function featurePreview(id: WorkspaceFeatureId): string {
-  return `${import.meta.env.BASE_URL}feature-previews/${id === "hardware-kvm" ? "kvm-angled.png" : id + ".webp"}`;
+  return `${import.meta.env.BASE_URL}feature-previews/${id}.webp`;
 }
 
 export function isFeaturePreviewCloseup(id: WorkspaceFeatureId): boolean {

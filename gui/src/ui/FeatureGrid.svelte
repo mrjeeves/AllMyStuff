@@ -23,7 +23,7 @@
           <FeaturePreviewContent {rows} {emptyLabel} id={previewId} drives={feature.id === "files"} />
         {:else}
           <img src={featurePreview(feature.id)} alt="" loading="lazy" decoding="async"
-            class:photo={feature.id === "hardware-kvm"} class:closeup={isFeaturePreviewCloseup(feature.id)} />
+            class:closeup={isFeaturePreviewCloseup(feature.id)} />
         {/if}
       </span>
       <span class="tile-body">
@@ -55,7 +55,6 @@
   }
   .tile img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center 18%; }
   img.closeup { object-position: top center; }
-  img.photo { object-fit: contain; padding: 0.4rem; }
   .tile.live .tile-thumbnail {
     background: linear-gradient(140deg, color-mix(in oklab, var(--ok) 10%, var(--surface)), var(--bg) 72%);
     box-shadow: inset 0 1px color-mix(in oklab, var(--ok) 40%, transparent);

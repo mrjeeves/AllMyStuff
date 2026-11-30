@@ -883,6 +883,15 @@ pub async fn dispatch(
         }
         // ---- this machine ------------------------------------------------
         "runtime_owner" => DispatchOut::Json(runtime.status()),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_sample" => {
+            let sample = try_arg!(tokio::task::spawn_blocking(crate::performance::sample)
+                .await
+                .map_err(|error| format!("Couldn't sample device resources: {error}")));
+            let mut response = json!(sample);
+            response["fleetfiles_budget_bytes"] = json!(mesh.local_fleetfiles_budget());
+            DispatchOut::Json(response)
+        }
         "yield_runtime" => {
             let requested: RuntimeOwner = try_arg!(arg(a, "requested_owner"));
             DispatchOut::Json(runtime.request_takeover(requested))

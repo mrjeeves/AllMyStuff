@@ -305,6 +305,7 @@ async fn refresh_network_drive_label(mount: &str) {
         use windows_sys::Win32::UI::Shell::{SHCNE_DRIVEADD, SHCNE_UPDATEITEM};
         notify_network_drive(&mount, SHCNE_DRIVEADD);
         notify_network_drive(&mount, SHCNE_UPDATEITEM);
+        crate::win_privilege::announce_network_volume_arrival([mount.as_str()]);
     })
     .await;
 }

@@ -115,7 +115,7 @@ fn metadata_file(path: &Path, access: u32) -> std::io::Result<File> {
         .open(path)
 }
 
-fn on_disk_exists(path: &Path) -> bool {
+fn on_disk_attributes(path: &Path) -> Option<u32> {
     let mut data = WIN32_FIND_DATAW::default();
     let handle = unsafe {
         FindFirstFileExW(
@@ -128,12 +128,22 @@ fn on_disk_exists(path: &Path) -> bool {
         )
     };
     if handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-        return false;
+        return None;
     }
     unsafe {
         FindClose(handle);
     }
-    true
+    Some(data.dwFileAttributes)
+}
+
+fn on_disk_exists(path: &Path) -> bool {
+    on_disk_attributes(path).is_some()
+}
+
+pub(crate) fn fleetfiles_layout_on_disk(marker: &Path, desktop: &Path) -> bool {
+    on_disk_attributes(marker).is_some_and(|attributes| attributes & FILE_ATTRIBUTE_DIRECTORY == 0)
+        && on_disk_attributes(desktop)
+            .is_some_and(|attributes| attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
 }
 
 pub(crate) fn is_in_sync(path: &Path) -> bool {
@@ -1795,6 +1805,8 @@ mod tests {
             .unwrap();
         let desktop = PathBuf::from(replica.materialize("Desktop").unwrap().unwrap());
         let root = desktop.parent().unwrap().to_path_buf();
+        let marker = root.join(".allmystuff-fleetfiles-root");
+        std::fs::write(&marker, b"Fleetfiles root v1\n").unwrap();
         let journal = allmystuff_protocol::myownmesh_state_dir()
             .unwrap()
             .join("cloud-provider")
@@ -1872,7 +1884,7 @@ mod tests {
                 mesh.clone(),
                 root.clone(),
                 None,
-                account,
+                account.clone(),
                 "AllMyStuff Fleetfiles native test".into(),
             )
             .await
@@ -1902,7 +1914,28 @@ mod tests {
             std::str::from_utf8(text).unwrap(),
         )
         .await;
+        // A registered root must recognize the same physical layout even
+        // during the interval when there is no connected provider.
         cleanup.connection.take();
+        assert!(fleetfiles_layout_on_disk(&marker, &desktop));
+        assert!(!fleetfiles_layout_on_disk(&marker, &marker));
+        cleanup.connection = Some(
+            CloudConnection::connect(
+                mesh.clone(),
+                root.clone(),
+                None,
+                account,
+                "AllMyStuff Fleetfiles native test".into(),
+            )
+            .await
+            .unwrap(),
+        );
+        assert_external_directory(&root, &["Desktop"]).await;
+        assert_external_text(
+            &desktop.join("report.txt"),
+            std::str::from_utf8(text).unwrap(),
+        )
+        .await;
         drop(replica);
         drop(cleanup);
         assert!(

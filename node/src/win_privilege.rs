@@ -1285,6 +1285,49 @@ pub(crate) use imp::{
 /// sprinkle `cfg!`.
 pub const IS_WINDOWS: bool = cfg!(windows);
 
+/// Notify the current desktop of connected drive letters. Explorer can cache
+/// a missing global SMB letter even after the redirector can already open it.
+/// Call from a blocking worker because the notification is synchronous.
+#[cfg(windows)]
+pub fn announce_network_volume_arrival<'a>(mounts: impl IntoIterator<Item = &'a str>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SendMessageTimeoutW, DBTF_NET, DBT_DEVICEARRIVAL, DBT_DEVTYP_VOLUME, DEV_BROADCAST_VOLUME,
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_DEVICECHANGE,
+    };
+
+    let mask = mounts
+        .into_iter()
+        .fold(0, |mask, mount| match mount.as_bytes() {
+            [letter, b':'] if letter.is_ascii_alphabetic() => {
+                mask | (1 << (letter.to_ascii_uppercase() - b'A'))
+            }
+            _ => mask,
+        });
+    if mask == 0 {
+        return;
+    }
+    let volume = DEV_BROADCAST_VOLUME {
+        dbcv_size: std::mem::size_of::<DEV_BROADCAST_VOLUME>() as u32,
+        dbcv_devicetype: DBT_DEVTYP_VOLUME,
+        dbcv_reserved: 0,
+        dbcv_unitmask: mask,
+        dbcv_flags: DBTF_NET,
+    };
+    // The synchronous send uses a system message and a live volume descriptor.
+    let mut result = 0;
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_DEVICECHANGE,
+            DBT_DEVICEARRIVAL as usize,
+            (&volume as *const DEV_BROADCAST_VOLUME) as isize,
+            SMTO_ABORTIFHUNG,
+            250,
+            &mut result,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

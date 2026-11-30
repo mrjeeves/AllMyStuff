@@ -7,6 +7,25 @@ use std::{
 
 type LaunchLock = tokio::sync::Mutex<()>;
 
+#[derive(Clone, Copy)]
+pub(crate) struct InitialPlacement {
+    pub(crate) inner_size: (f64, f64),
+    pub(crate) bounds: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
+    pub(crate) maximized: bool,
+    pub(crate) focus: bool,
+}
+
+impl From<(f64, f64)> for InitialPlacement {
+    fn from(inner_size: (f64, f64)) -> Self {
+        Self {
+            inner_size,
+            bounds: None,
+            maximized: false,
+            focus: true,
+        }
+    }
+}
+
 /// WKWebView queues scripts while a new page is loading, but Wry drops their
 /// evaluation callbacks in that path. A dropped sender means the renderer is
 /// not ready yet; the launcher's existing deadline still bounds every retry.

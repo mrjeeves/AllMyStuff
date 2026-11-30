@@ -59,6 +59,7 @@ mod host_wifi;
 mod local_file_operations;
 mod mapped_file_drives;
 mod performance_monitor;
+mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
@@ -178,21 +179,55 @@ fn performance_history(
 
 #[tauri::command]
 async fn open_performance_window(app: tauri::AppHandle) -> Result<(), String> {
+    show_performance_window(&app, false).await
+}
+
+async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
     let label = performance_monitor::WINDOW_LABEL;
+    let store = app.state::<performance_window::PerformanceWindow>();
+    let _launch = store.launch.lock().await;
+    if restore && app.get_webview_window(label).is_some() {
+        return Ok(());
+    }
+    let Some((generation, placement)) = store.begin_launch(app, restore) else {
+        return Ok(());
+    };
     open_secondary_window(
-        &app,
+        app,
         label,
         "index.html?performance".to_string(),
         "AllMyStuff Performance",
-        performance_monitor::WIDGET_SIZE,
+        placement,
         (300.0, 148.0),
         "works.allmystuff.performance",
     )
     .await?;
-    update_performance_activity(&app.state::<AppState>(), |activity| {
-        activity.popout = app.get_webview_window(label).is_some();
-    });
+    if let Some(window) = app.get_webview_window(label) {
+        store.launched(generation, &window.as_ref().window());
+        update_performance_activity(&app.state::<AppState>(), |activity| {
+            activity.popout = app.get_webview_window(label).is_some();
+        });
+    }
     Ok(())
+}
+
+fn restore_performance_window(app: &tauri::AppHandle) {
+    if app.try_state::<AppState>().is_none()
+        || app
+            .get_webview_window(performance_monitor::WINDOW_LABEL)
+            .is_some()
+        || !app
+            .state::<performance_window::PerformanceWindow>()
+            .should_restore()
+    {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = show_performance_window(&app, true).await {
+            tracing::warn!(%error, "couldn't restore the Performance window");
+        }
+    });
 }
 
 #[tauri::command]
@@ -1054,10 +1089,11 @@ async fn open_secondary_window(
     label: &str,
     url: String,
     title: &str,
-    inner_size: (f64, f64),
+    placement: impl Into<secondary_window::InitialPlacement>,
     min_inner_size: (f64, f64),
     aumid: &'static str,
 ) -> Result<(), String> {
+    let placement = placement.into();
     // Repeated clicks must not build two webviews with the same stable label.
     // A failed launch for one machine must not block a different machine.
     let launch = secondary_window::launch_lock(label);
@@ -1071,7 +1107,9 @@ async fn open_secondary_window(
             && existing.unminimize().is_ok()
             && existing.show().is_ok()
         {
-            let _ = existing.set_focus();
+            if placement.focus {
+                let _ = existing.set_focus();
+            }
             return Ok(());
         }
         tracing::warn!(
@@ -1087,17 +1125,23 @@ async fn open_secondary_window(
     let build_label = label.to_string();
     let build_title = title.to_string();
     let window = tauri::async_runtime::spawn_blocking(move || {
-        tauri::WebviewWindowBuilder::new(
+        let window = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
             tauri::WebviewUrl::App(url.into()),
         )
         .title(build_title)
-        .inner_size(inner_size.0, inner_size.1)
+        .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
+        .focused(placement.focus)
         // Do not flash a native window that has no working app inside it.
         .visible(false)
-        .build()
+        .build()?;
+        if let Some((position, size)) = placement.bounds {
+            let _ = window.set_position(position);
+            let _ = window.set_size(size);
+        }
+        Ok::<_, tauri::Error>(window)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1109,12 +1153,19 @@ async fn open_secondary_window(
     let ready =
         secondary_window::wait_until_ready(|| webview_ready(&window), Duration::from_secs(15))
             .await;
-    if let Err(error) = ready.and_then(|()| window.show().map_err(|e| e.to_string())) {
+    if let Err(error) = ready.and_then(|()| {
+        if placement.maximized {
+            let _ = window.maximize();
+        }
+        window.show().map_err(|e| e.to_string())
+    }) {
         tracing::warn!(window = label, %error, "secondary window startup failed");
         destroy_secondary_window(app, &window).await?;
         return Err(error);
     }
-    let _ = window.set_focus();
+    if placement.focus {
+        let _ = window.set_focus();
+    }
     set_taskbar_identity(app, label, aumid);
     Ok(())
 }
@@ -5082,6 +5133,7 @@ fn reveal_main_window(app: &tauri::AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    restore_performance_window(app);
 }
 
 /// Bring the per-machine node back up if it has gone away, storing the child we
@@ -5293,6 +5345,7 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
         // every later delivery closes that owner-handoff gap without polling a
         // hardware scan every three seconds.
         let _ = app.emit("allmystuff://backend-ready", json!({}));
+        restore_performance_window(&app);
         #[cfg(windows)]
         {
             let node = node.clone();
@@ -5359,6 +5412,11 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
 /// persisted "Always On" preference by hiding to the tray instead of closing
 /// or minimizing to the taskbar.
 fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == performance_monitor::WINDOW_LABEL {
+        window
+            .state::<performance_window::PerformanceWindow>()
+            .on_window_event(window, event);
+    }
     if matches!(event, tauri::WindowEvent::Destroyed) {
         let Some(state) = window.try_state::<AppState>() else {
             return;
@@ -5387,6 +5445,7 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     }
     match event {
+        tauri::WindowEvent::Focused(true) => restore_performance_window(window.app_handle()),
         tauri::WindowEvent::CloseRequested { api, .. }
             if window
                 .state::<window_behavior::WindowBehavior>()
@@ -5512,6 +5571,7 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(window_behavior::WindowBehavior::load())
+        .manage(performance_window::PerformanceWindow::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
             agent_skills::agent_skill_integrations,
@@ -5755,6 +5815,7 @@ fn main() {
                 performance_history,
                 performance_mode,
             ));
+            tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
             // Repair only services the user already installed. A missing
             // service is an intentional opt-out, never a migration signal.
@@ -5913,13 +5974,21 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building the AllMyStuff GUI")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                // Kill the node we spawned (if any). A reused Always-On service
-                // node has no child here and keeps running, so the machine
-                // stays reachable.
-                app.state::<AppState>().node_child.lock().take();
+        .run(|app, event| match event {
+            RunEvent::Ready | RunEvent::Resumed => restore_performance_window(app),
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => restore_performance_window(app),
+            RunEvent::ExitRequested { .. } => {
+                app.state::<performance_window::PerformanceWindow>().begin_exit();
             }
+            RunEvent::Exit => {
+                // Flush any last move before shutdown and release the GUI-owned node.
+                app.state::<performance_window::PerformanceWindow>().begin_exit();
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.node_child.lock().take();
+                }
+            }
+            _ => {}
         });
 }
 

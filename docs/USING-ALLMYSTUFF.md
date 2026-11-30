@@ -381,9 +381,11 @@ Use **System** in the dashboard or popout to see total device CPU, RAM,
 network traffic, and storage usage. **AllMyStuff** is the default and shows
 the impact of AllMyStuff and MyOwnMesh.
 
-Choose **Pop out** to open the compact four-metric widget. Choose **Expand**
-for the full dashboard. Shrink the window or choose **Compact** to return
-to the widget.
+The first time you choose **Pop out**, it opens the compact four-metric widget.
+Choose **Expand** for the full dashboard. Shrink the window or choose **Compact**
+to return to the widget. The desktop remembers the popout's size and position
+and restores it if it was open when AMS quit. If the previous display is
+disconnected, the popout opens on the primary display.
 Both windows and the previews share five minutes of history. The desktop app
 samples every 30 seconds in the background and every two seconds while the
 dashboard is visible or the popout is open. **Pause** holds the current

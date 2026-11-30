@@ -8,16 +8,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::UNIX_EPOCH,
 };
 
 const HISTORY_LIMIT: usize = 50;
-static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -32,11 +30,58 @@ struct Pair {
     to: PathBuf,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct JournalEntry {
     kind: LocalFileOperationKind,
     pairs: Vec<Pair>,
     copied_signatures: Vec<u64>,
+    replacements: Option<Replacements>,
+}
+
+#[derive(Debug)]
+struct Replacements {
+    directory: tempfile::TempDir,
+    files: Vec<(Pair, String)>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictChoice {
+    Replace,
+    KeepBoth,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conflict {
+    source: String,
+    target: String,
+    name: String,
+    // Only an existing regular file can be replaced by another regular file.
+    replacement_version: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resolution {
+    source: String,
+    target: String,
+    replacement_version: Option<String>,
+    choice: ConflictChoice,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum FileOperationAttempt {
+    Completed(LocalFileOperationResult),
+    Conflicts { conflicts: Vec<Conflict> },
+}
+
+#[derive(Default)]
+struct FileOperationPlan {
+    pairs: Vec<Pair>,
+    replacements: Vec<(PathBuf, String)>,
+    conflicts: Vec<Conflict>,
 }
 
 #[derive(Debug, Serialize)]
@@ -71,9 +116,17 @@ impl LocalFileOperations {
         paths: Vec<String>,
         destination: String,
         kind: LocalFileOperationKind,
-    ) -> Result<LocalFileOperationResult, String> {
-        let pairs = plan_pairs(paths, &destination, kind)?;
-        let copied_signatures = execute(kind, &pairs)?;
+        resolutions: Vec<Resolution>,
+    ) -> Result<FileOperationAttempt, String> {
+        let plan = plan_pairs(paths, &destination, kind, &resolutions)?;
+        if !plan.conflicts.is_empty() {
+            return Ok(FileOperationAttempt::Conflicts {
+                conflicts: plan.conflicts,
+            });
+        }
+        let pairs = plan.pairs;
+        let mut replacements = Replacements::prepare(&pairs, plan.replacements)?;
+        let copied_signatures = execute(kind, &pairs, replacements.as_mut())?;
         let result_paths = pairs
             .iter()
             .map(|pair| pair.to.to_string_lossy().into_owned())
@@ -83,12 +136,13 @@ impl LocalFileOperations {
             kind,
             pairs,
             copied_signatures,
+            replacements,
         });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
         }
         self.redo.clear();
-        Ok(LocalFileOperationResult {
+        Ok(FileOperationAttempt::Completed(LocalFileOperationResult {
             operation: match kind {
                 LocalFileOperationKind::Copy => "Copied",
                 LocalFileOperationKind::Move => "Moved",
@@ -98,11 +152,11 @@ impl LocalFileOperations {
             affected,
             can_undo: true,
             can_redo: false,
-        })
+        }))
     }
 
     pub fn undo(&mut self) -> Result<LocalFileOperationResult, String> {
-        let entry = self.undo.last().cloned().ok_or("nothing to undo")?;
+        let entry = self.undo.last_mut().ok_or("nothing to undo")?;
         match entry.kind {
             LocalFileOperationKind::Move => {
                 let inverse: Vec<Pair> = entry
@@ -113,7 +167,11 @@ impl LocalFileOperations {
                         to: pair.from.clone(),
                     })
                     .collect();
-                execute_move(&inverse)?;
+                let mut steps = inverse;
+                if let Some(replacements) = entry.replacements.as_mut() {
+                    steps.extend(replacements.restore_steps());
+                }
+                rename_steps(&steps)?;
             }
             LocalFileOperationKind::Copy => {
                 for (pair, expected) in entry.pairs.iter().zip(&entry.copied_signatures) {
@@ -130,14 +188,26 @@ impl LocalFileOperations {
                         ));
                     }
                 }
-                for pair in entry.pairs.iter().rev() {
-                    remove_tree(&pair.to)?;
+                let mut discarded = operation_directory(&entry.pairs)?;
+                let mut steps: Vec<_> = entry
+                    .pairs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, pair)| Pair {
+                        from: pair.to.clone(),
+                        to: discarded.path().join(index.to_string()),
+                    })
+                    .collect();
+                if let Some(replacements) = entry.replacements.as_mut() {
+                    steps.extend(replacements.restore_steps());
+                }
+                if let Err(error) = rename_steps(&steps) {
+                    return Err(retain_recovery_files(&mut discarded, error));
                 }
             }
         }
-        self.undo.pop();
-        self.redo.push(entry.clone());
-        Ok(LocalFileOperationResult {
+        let entry = self.undo.pop().expect("entry still exists");
+        let result = LocalFileOperationResult {
             operation: format!(
                 "Undid {}",
                 match entry.kind {
@@ -153,15 +223,16 @@ impl LocalFileOperations {
             affected: entry.pairs.len(),
             can_undo: !self.undo.is_empty(),
             can_redo: true,
-        })
+        };
+        self.redo.push(entry);
+        Ok(result)
     }
 
     pub fn redo(&mut self) -> Result<LocalFileOperationResult, String> {
-        let mut entry = self.redo.last().cloned().ok_or("nothing to redo")?;
-        entry.copied_signatures = execute(entry.kind, &entry.pairs)?;
-        self.redo.pop();
-        self.undo.push(entry.clone());
-        Ok(LocalFileOperationResult {
+        let entry = self.redo.last_mut().ok_or("nothing to redo")?;
+        entry.copied_signatures = execute(entry.kind, &entry.pairs, entry.replacements.as_mut())?;
+        let entry = self.redo.pop().expect("entry still exists");
+        let result = LocalFileOperationResult {
             operation: format!(
                 "Redid {}",
                 match entry.kind {
@@ -177,7 +248,9 @@ impl LocalFileOperations {
             affected: entry.pairs.len(),
             can_undo: true,
             can_redo: !self.redo.is_empty(),
-        })
+        };
+        self.undo.push(entry);
+        Ok(result)
     }
 }
 
@@ -185,7 +258,8 @@ fn plan_pairs(
     paths: Vec<String>,
     destination: &str,
     kind: LocalFileOperationKind,
-) -> Result<Vec<Pair>, String> {
+    resolutions: &[Resolution],
+) -> Result<FileOperationPlan, String> {
     if paths.is_empty() {
         return Err("select at least one file or folder".into());
     }
@@ -198,7 +272,16 @@ fn plan_pairs(
         .map_err(|error| format!("can't open destination: {error}"))?;
     let mut seen_sources = HashSet::new();
     let mut seen_names = HashSet::new();
-    let mut pairs = Vec::with_capacity(paths.len());
+    let mut plan = FileOperationPlan::default();
+    let resolutions: HashMap<_, _> = resolutions
+        .iter()
+        .map(|decision| {
+            (
+                (decision.source.as_str(), decision.target.as_str()),
+                decision,
+            )
+        })
+        .collect();
     for raw in paths {
         let source = PathBuf::from(raw);
         let source = source
@@ -211,22 +294,6 @@ fn plan_pairs(
             .file_name()
             .ok_or_else(|| format!("{} has no file name", source.to_string_lossy()))?;
         let same_folder = source.parent() == Some(destination.as_path());
-        let target = if same_folder && kind == LocalFileOperationKind::Copy {
-            duplicate_path(&source, &destination, &seen_names)?
-        } else {
-            destination.join(name)
-        };
-        let folded = target
-            .file_name()
-            .unwrap_or(name)
-            .to_string_lossy()
-            .to_lowercase();
-        if !seen_names.insert(folded) {
-            return Err(format!(
-                "more than one selected item is named {}",
-                name.to_string_lossy()
-            ));
-        }
         if same_folder && kind == LocalFileOperationKind::Move {
             return Err(format!(
                 "{} is already in that folder",
@@ -239,28 +306,69 @@ fn plan_pairs(
                 source.to_string_lossy()
             ));
         }
-        if target.exists() {
-            return Err(format!(
-                "{} already contains {}",
-                destination.to_string_lossy(),
-                name.to_string_lossy()
-            ));
+        let mut target = destination.join(name);
+        if same_folder {
+            target = duplicate_path(&source, &destination, &seen_names, true)?;
+        } else {
+            let target_metadata = entry_metadata(&target)?;
+            let reserved = seen_names.contains(&name.to_string_lossy().to_lowercase());
+            if target_metadata.is_some() || reserved {
+                let replacement_version = match target_metadata {
+                    Some(metadata) if !reserved && metadata.is_file() && source.is_file() => {
+                        Some(replacement_version(&target)?)
+                    }
+                    _ => None,
+                };
+                let conflict = Conflict {
+                    source: source.to_string_lossy().into_owned(),
+                    target: target.to_string_lossy().into_owned(),
+                    name: name.to_string_lossy().into_owned(),
+                    replacement_version,
+                };
+                match resolutions.get(&(conflict.source.as_str(), conflict.target.as_str())) {
+                    Some(decision) if decision.choice == ConflictChoice::KeepBoth => {
+                        target = duplicate_path(&source, &destination, &seen_names, false)?;
+                    }
+                    Some(decision)
+                        if conflict.replacement_version.is_some()
+                            && decision.replacement_version == conflict.replacement_version =>
+                    {
+                        plan.replacements.push((
+                            target.clone(),
+                            conflict.replacement_version.expect("checked"),
+                        ));
+                    }
+                    _ => {
+                        seen_names.insert(name.to_string_lossy().to_lowercase());
+                        plan.conflicts.push(conflict);
+                        continue;
+                    }
+                }
+            }
         }
-        pairs.push(Pair {
+        seen_names.insert(
+            target
+                .file_name()
+                .unwrap_or(name)
+                .to_string_lossy()
+                .to_lowercase(),
+        );
+        plan.pairs.push(Pair {
             from: source,
             to: target,
         });
     }
-    if pairs.is_empty() {
+    if plan.pairs.is_empty() && plan.conflicts.is_empty() {
         return Err("select at least one file or folder".into());
     }
-    Ok(pairs)
+    Ok(plan)
 }
 
 fn duplicate_path(
     source: &Path,
     destination: &Path,
     reserved: &HashSet<String>,
+    copy_label: bool,
 ) -> Result<PathBuf, String> {
     let (stem, extension) = if source.is_dir() {
         (source.file_name(), None)
@@ -268,9 +376,11 @@ fn duplicate_path(
         (source.file_stem(), source.extension())
     };
     let stem = stem.ok_or("the source has no file name")?;
-    for number in 1..=10_000 {
+    for number in (if copy_label { 1 } else { 2 })..=10_000 {
         let mut name = stem.to_os_string();
-        name.push(" - Copy");
+        if copy_label {
+            name.push(" - Copy");
+        }
         if number > 1 {
             name.push(format!(" ({number})"));
         }
@@ -279,7 +389,9 @@ fn duplicate_path(
             name.push(extension);
         }
         let target = destination.join(&name);
-        if !reserved.contains(&name.to_string_lossy().to_lowercase()) && !target.exists() {
+        if !reserved.contains(&name.to_string_lossy().to_lowercase())
+            && entry_metadata(&target)?.is_none()
+        {
             return Ok(target);
         }
     }
@@ -289,13 +401,147 @@ fn duplicate_path(
     ))
 }
 
-fn execute(kind: LocalFileOperationKind, pairs: &[Pair]) -> Result<Vec<u64>, String> {
-    match kind {
-        LocalFileOperationKind::Move => {
+fn entry_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("can't inspect {}: {error}", path.display())),
+    }
+}
+
+fn replacement_version(path: &Path) -> Result<String, String> {
+    let metadata = entry_metadata(path)?
+        .filter(fs::Metadata::is_file)
+        .ok_or_else(|| format!("{} is no longer a regular file", path.display()))?;
+    let mut identity = std::collections::hash_map::DefaultHasher::new();
+    metadata.created().ok().hash(&mut identity);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        metadata.dev().hash(&mut identity);
+        metadata.ino().hash(&mut identity);
+    }
+    Ok(format!(
+        "{:016x}-{:016x}",
+        identity.finish(),
+        tree_signature(path)?
+    ))
+}
+
+fn operation_directory(pairs: &[Pair]) -> Result<tempfile::TempDir, String> {
+    let parent = pairs[0]
+        .to
+        .parent()
+        .ok_or("the destination has no parent folder")?;
+    tempfile::Builder::new()
+        .prefix(".allmystuff-operation-")
+        .tempdir_in(parent)
+        .map_err(|error| format!("can't prepare the file operation: {error}"))
+}
+
+fn retain_recovery_files(directory: &mut tempfile::TempDir, error: String) -> String {
+    if directory
+        .path()
+        .read_dir()
+        .is_ok_and(|mut entries| entries.next().is_none())
+    {
+        return error;
+    }
+    directory.disable_cleanup(true);
+    format!(
+        "{error}. Recovery files were kept in {}",
+        directory.path().display()
+    )
+}
+
+impl Replacements {
+    fn prepare(
+        pairs: &[Pair],
+        replacements: Vec<(PathBuf, String)>,
+    ) -> Result<Option<Self>, String> {
+        if replacements.is_empty() {
+            return Ok(None);
+        }
+        let directory = operation_directory(pairs)?;
+        let files = replacements
+            .into_iter()
+            .enumerate()
+            .map(|(index, (from, version))| {
+                let to = directory.path().join(index.to_string());
+                (Pair { from, to }, version)
+            })
+            .collect();
+        Ok(Some(Self { directory, files }))
+    }
+
+    fn take(&mut self) -> Result<(), String> {
+        for (pair, version) in &self.files {
+            if replacement_version(&pair.from).as_ref() != Ok(version) {
+                return Err(format!(
+                    "{} changed after it was reviewed. Try the operation again.",
+                    pair.from.display()
+                ));
+            }
+        }
+        let steps: Vec<_> = self.files.iter().map(|(pair, _)| pair.clone()).collect();
+        if let Err(error) = rename_steps(&steps) {
+            return Err(retain_recovery_files(&mut self.directory, error));
+        }
+        for (pair, version) in &self.files {
+            if replacement_version(&pair.to).as_ref() != Ok(version) {
+                return Err(self.restore_after_failure(format!(
+                    "{} changed while preparing the replacement",
+                    pair.from.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn restore_steps(&self) -> Vec<Pair> {
+        self.files
+            .iter()
+            .map(|(pair, _)| Pair {
+                from: pair.to.clone(),
+                to: pair.from.clone(),
+            })
+            .collect()
+    }
+
+    fn restore_after_failure(&mut self, error: String) -> String {
+        match rename_steps(&self.restore_steps()) {
+            Ok(()) => error,
+            Err(restore) => {
+                retain_recovery_files(&mut self.directory, format!("{error}. {restore}"))
+            }
+        }
+    }
+}
+
+fn execute(
+    kind: LocalFileOperationKind,
+    pairs: &[Pair],
+    replacements: Option<&mut Replacements>,
+) -> Result<Vec<u64>, String> {
+    // Finish staging the new data before moving any previous version aside.
+    let staged = match kind {
+        LocalFileOperationKind::Copy => Some(stage_copy(pairs)?),
+        LocalFileOperationKind::Move => None,
+    };
+    let execute_files = || {
+        if let Some((_stage, steps, signatures)) = staged {
+            rename_steps(&steps)?;
+            Ok(signatures)
+        } else {
             execute_move(pairs)?;
             Ok(Vec::new())
         }
-        LocalFileOperationKind::Copy => execute_copy(pairs),
+    };
+    if let Some(replacements) = replacements {
+        replacements.take()?;
+        execute_files().map_err(|error| replacements.restore_after_failure(error))
+    } else {
+        execute_files()
     }
 }
 
@@ -304,16 +550,19 @@ fn execute_move(pairs: &[Pair]) -> Result<(), String> {
         if !pair.from.exists() {
             return Err(format!("{} no longer exists", pair.from.to_string_lossy()));
         }
-        if pair.to.exists() {
+        if entry_metadata(&pair.to)?.is_some() {
             return Err(format!("{} already exists", pair.to.to_string_lossy()));
         }
     }
-    let mut completed: Vec<Pair> = Vec::new();
-    for pair in pairs {
-        if let Err(error) = fs::rename(&pair.from, &pair.to) {
+    rename_steps(pairs)
+}
+
+fn rename_steps(pairs: &[Pair]) -> Result<(), String> {
+    for (index, pair) in pairs.iter().enumerate() {
+        if let Err(error) = rename_without_overwrite(&pair.from, &pair.to) {
             let mut rollback_errors = Vec::new();
-            for done in completed.iter().rev() {
-                if let Err(rollback) = fs::rename(&done.to, &done.from) {
+            for done in pairs[..index].iter().rev() {
+                if let Err(rollback) = rename_without_overwrite(&done.to, &done.from) {
                     rollback_errors.push(rollback.to_string());
                 }
             }
@@ -327,67 +576,48 @@ fn execute_move(pairs: &[Pair]) -> Result<(), String> {
                 pair.from.to_string_lossy()
             ));
         }
-        completed.push(pair.clone());
     }
     Ok(())
 }
 
-fn execute_copy(pairs: &[Pair]) -> Result<Vec<u64>, String> {
+fn stage_copy(pairs: &[Pair]) -> Result<(tempfile::TempDir, Vec<Pair>, Vec<u64>), String> {
     for pair in pairs {
         if !pair.from.exists() {
             return Err(format!("{} no longer exists", pair.from.to_string_lossy()));
         }
-        if pair.to.exists() {
-            return Err(format!("{} already exists", pair.to.to_string_lossy()));
-        }
     }
-    let destination = pairs[0]
-        .to
-        .parent()
-        .ok_or("the destination has no parent folder")?;
-    let stage = destination.join(format!(
-        ".allmystuff-operation-{}-{}",
-        std::process::id(),
-        NEXT_OPERATION.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&stage).map_err(|error| format!("can't stage copy: {error}"))?;
+    let stage = operation_directory(pairs)?;
     let staged: Vec<Pair> = pairs
         .iter()
         .map(|pair| Pair {
             from: pair.from.clone(),
-            to: stage.join(pair.to.file_name().expect("planned target has a name")),
+            to: stage
+                .path()
+                .join(pair.to.file_name().expect("planned target has a name")),
         })
         .collect();
-    let copy_result = staged
+    let signatures = staged
         .iter()
-        .try_for_each(|pair| copy_tree(&pair.from, &pair.to));
-    if let Err(error) = copy_result {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(error);
-    }
-    let mut committed: Vec<Pair> = Vec::new();
-    for (staged_pair, final_pair) in staged.iter().zip(pairs) {
-        if let Err(error) = publish_copy(&staged_pair.to, &final_pair.to) {
-            for done in committed.iter().rev() {
-                let staged_back = stage.join(done.to.file_name().expect("target has a name"));
-                let _ = fs::rename(&done.to, staged_back);
-            }
-            let _ = fs::remove_dir_all(&stage);
-            return Err(format!(
-                "couldn't commit {}: {error}",
-                final_pair.to.to_string_lossy()
-            ));
-        }
-        committed.push(final_pair.clone());
-    }
-    let _ = fs::remove_dir(&stage);
-    pairs.iter().map(|pair| tree_signature(&pair.to)).collect()
+        .map(|pair| {
+            copy_tree(&pair.from, &pair.to)?;
+            tree_signature(&pair.to)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let commit = staged
+        .into_iter()
+        .zip(pairs)
+        .map(|(staged, final_pair)| Pair {
+            from: staged.to,
+            to: final_pair.to.clone(),
+        })
+        .collect();
+    Ok((stage, commit, signatures))
 }
 
 // A different window or the Fleetfiles watcher can create the chosen name
 // while a copy is being staged. Publish without replacing that entry.
 #[cfg(windows)]
-fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_without_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
@@ -405,7 +635,7 @@ fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_without_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
 
@@ -461,15 +691,6 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-fn remove_tree(path: &Path) -> Result<(), String> {
-    if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
-    }
-    .map_err(|error| format!("can't undo {}: {error}", path.to_string_lossy()))
-}
-
 fn tree_signature(path: &Path) -> Result<u64, String> {
     fn visit(path: &Path, root: &Path) -> Result<u64, String> {
         let metadata = fs::symlink_metadata(path)
@@ -511,6 +732,8 @@ fn tree_signature(path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 
     fn temp(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -540,6 +763,7 @@ mod tests {
                 ],
                 destination.to_string_lossy().into_owned(),
                 LocalFileOperationKind::Move,
+                vec![],
             )
             .unwrap();
         assert!(destination.join("one.txt").exists());
@@ -564,6 +788,7 @@ mod tests {
                 vec![source.join("one.txt").to_string_lossy().into_owned()],
                 destination.to_string_lossy().into_owned(),
                 LocalFileOperationKind::Copy,
+                vec![],
             )
             .unwrap();
         fs::write(destination.join("one.txt"), b"changed").unwrap();
@@ -586,6 +811,7 @@ mod tests {
                 vec![source.to_string_lossy().into_owned()],
                 root.to_string_lossy().into_owned(),
                 LocalFileOperationKind::Copy,
+                vec![],
             )
             .unwrap();
         assert_eq!(fs::read(&duplicate).unwrap(), b"original");
@@ -603,7 +829,7 @@ mod tests {
         let target = root.join("target");
         fs::write(&staged, b"staged copy").unwrap();
         fs::write(&target, b"new target").unwrap();
-        assert!(publish_copy(&staged, &target).is_err());
+        assert!(rename_without_overwrite(&staged, &target).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"new target");
         fs::remove_dir_all(root).unwrap();
     }
@@ -618,15 +844,126 @@ mod tests {
         fs::write(source.join("one.txt"), b"source").unwrap();
         fs::write(destination.join("one.txt"), b"destination").unwrap();
         let mut history = LocalFileOperations::default();
-        assert!(history
+        let attempt = history
             .apply(
                 vec![source.join("one.txt").to_string_lossy().into_owned()],
                 destination.to_string_lossy().into_owned(),
                 LocalFileOperationKind::Move,
+                vec![],
             )
-            .unwrap_err()
-            .contains("already contains"));
+            .unwrap();
+        assert!(
+            matches!(attempt, FileOperationAttempt::Conflicts { conflicts } if conflicts.len() == 1)
+        );
         assert!(source.join("one.txt").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mixed_replacement_and_keep_both_are_one_reversible_operation() {
+        for kind in [LocalFileOperationKind::Copy, LocalFileOperationKind::Move] {
+            let root = temp("resolved");
+            let source = root.join("source");
+            let destination = root.join("destination");
+            fs::create_dir(&source).unwrap();
+            fs::create_dir(&destination).unwrap();
+            for name in ["one.txt", "two.txt"] {
+                fs::write(source.join(name), b"incoming").unwrap();
+                fs::write(destination.join(name), b"existing").unwrap();
+            }
+            let paths = ["one.txt", "two.txt"]
+                .map(|name| source.join(name).to_string_lossy().into_owned())
+                .to_vec();
+            let dest = destination.to_string_lossy().into_owned();
+            let mut history = LocalFileOperations::default();
+            let FileOperationAttempt::Conflicts { conflicts } = history
+                .apply(paths.clone(), dest.clone(), kind, vec![])
+                .unwrap()
+            else {
+                panic!("expected the conflict prompt");
+            };
+            let resolutions = conflicts
+                .into_iter()
+                .map(|file| Resolution {
+                    source: file.source,
+                    target: file.target,
+                    replacement_version: file.replacement_version,
+                    choice: if file.name == "one.txt" {
+                        ConflictChoice::Replace
+                    } else {
+                        ConflictChoice::KeepBoth
+                    },
+                })
+                .collect();
+            assert!(matches!(
+                history.apply(paths, dest, kind, resolutions).unwrap(),
+                FileOperationAttempt::Completed(_)
+            ));
+            assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"incoming");
+            assert_eq!(fs::read(destination.join("two.txt")).unwrap(), b"existing");
+            assert_eq!(
+                fs::read(destination.join("two (2).txt")).unwrap(),
+                b"incoming"
+            );
+            history.undo().unwrap();
+            assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"existing");
+            assert!(!destination.join("two (2).txt").exists());
+            assert!(source.join("one.txt").exists());
+            history.redo().unwrap();
+            assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"incoming");
+            assert_eq!(
+                fs::read(destination.join("two (2).txt")).unwrap(),
+                b"incoming"
+            );
+            drop(history);
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn changed_destination_is_reported_again_before_any_replacement() {
+        let root = temp("changed-target");
+        let source = root.join("source");
+        let destination = root.join("destination");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&destination).unwrap();
+        fs::write(source.join("one.txt"), b"incoming").unwrap();
+        fs::write(destination.join("one.txt"), b"existing").unwrap();
+        let paths = vec![source.join("one.txt").to_string_lossy().into_owned()];
+        let dest = destination.to_string_lossy().into_owned();
+        let mut history = LocalFileOperations::default();
+        let FileOperationAttempt::Conflicts { mut conflicts } = history
+            .apply(
+                paths.clone(),
+                dest.clone(),
+                LocalFileOperationKind::Move,
+                vec![],
+            )
+            .unwrap()
+        else {
+            panic!("expected the conflict prompt");
+        };
+        let file = conflicts.pop().unwrap();
+        fs::write(destination.join("one.txt"), b"changed since confirmation").unwrap();
+        let result = history
+            .apply(
+                paths,
+                dest,
+                LocalFileOperationKind::Move,
+                vec![Resolution {
+                    source: file.source,
+                    target: file.target,
+                    replacement_version: file.replacement_version,
+                    choice: ConflictChoice::Replace,
+                }],
+            )
+            .unwrap();
+        assert!(matches!(result, FileOperationAttempt::Conflicts { .. }));
+        assert_eq!(
+            fs::read(destination.join("one.txt")).unwrap(),
+            b"changed since confirmation"
+        );
+        assert!(source.join("one.txt").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 }

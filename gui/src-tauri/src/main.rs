@@ -2315,11 +2315,16 @@ async fn local_file_operation_apply(
     paths: Vec<String>,
     destination: String,
     kind: local_file_operations::LocalFileOperationKind,
-) -> Result<local_file_operations::LocalFileOperationResult, String> {
+    resolutions: Option<Vec<local_file_operations::Resolution>>,
+) -> Result<local_file_operations::FileOperationAttempt, String> {
     let operations = state.local_file_operations.clone();
-    tokio::task::spawn_blocking(move || operations.lock().apply(paths, destination, kind))
-        .await
-        .map_err(|error| error.to_string())?
+    tokio::task::spawn_blocking(move || {
+        operations
+            .lock()
+            .apply(paths, destination, kind, resolutions.unwrap_or_default())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

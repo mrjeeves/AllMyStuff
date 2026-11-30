@@ -379,12 +379,26 @@ export interface LocalFileOperationResult {
   canRedo: boolean;
 }
 
+export type LocalFileConflictChoice = "replace" | "keepBoth";
+
+export interface LocalFileConflict {
+  source: string;
+  target: string;
+  name: string;
+  replacementVersion: string | null;
+}
+
+export type LocalFileConflictResolution = Omit<LocalFileConflict, "name"> & {
+  choice: LocalFileConflictChoice;
+};
+
 export function localFileOperationApply(
   paths: string[],
   destination: string,
   kind: LocalFileOperationKind,
-): Promise<LocalFileOperationResult> {
-  return requiredInvoke("local_file_operation_apply", { paths, destination, kind });
+  resolutions: LocalFileConflictResolution[] = [],
+): Promise<LocalFileOperationResult | { conflicts: LocalFileConflict[] }> {
+  return requiredInvoke("local_file_operation_apply", { paths, destination, kind, resolutions });
 }
 
 export function localFileOperationUndo(): Promise<LocalFileOperationResult> {

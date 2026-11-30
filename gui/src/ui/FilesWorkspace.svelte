@@ -53,6 +53,9 @@
     onFleetfilesChanged,
     type NativeFileDragEvent,
     type LocalFileEntry,
+    type LocalFileConflict,
+    type LocalFileConflictChoice,
+    type LocalFileConflictResolution,
     type LocalFileLocation,
     type SystemMappedDrive,
     type NativeDriveInfo,
@@ -202,6 +205,10 @@
   let canUndoFileOperation = $state(false);
   let canRedoFileOperation = $state(false);
   let fileOperationBusy = $state(false);
+  let conflictPrompt = $state<{ file: LocalFileConflict; remaining: number } | null>(null);
+  let repeatConflictChoice = $state(false);
+  let resolveConflict: ((choice: { action: LocalFileConflictChoice; repeat: boolean } | null) => void) | null = null;
+  let workspaceClosed = false;
   let thumbnails = $state<Record<string, string>>({});
   let nativeIcons = $state<Record<string, string>>({});
   let history = $state<string[]>([]);
@@ -2063,6 +2070,8 @@
       window.removeEventListener("keydown", fileCommandKeydown);
       window.removeEventListener("contextmenu", showWorkspaceContextMenu);
       mounted = false;
+      workspaceClosed = true;
+      finishConflict(null);
       document.removeEventListener("visibilitychange", remoteDirectoryVisibilityChanged);
       document.removeEventListener("visibilitychange", refreshDriveList);
       window.removeEventListener("focus", refreshDriveList);
@@ -3130,11 +3139,49 @@
     return (fleetHome ? localRootPath : path) || null;
   }
 
+  function finishConflict(action: LocalFileConflictChoice | null) {
+    const resolve = resolveConflict;
+    resolveConflict = null;
+    conflictPrompt = null;
+    resolve?.(action ? { action, repeat: repeatConflictChoice } : null);
+  }
+
+  function showConflictDialog(dialog: HTMLDialogElement) {
+    dialog.showModal();
+  }
+
+  async function commitLocalFileOperation(paths: string[], destination: string, kind: "copy" | "move") {
+    const resolutions = new Map<string, LocalFileConflictResolution>();
+    while (!workspaceClosed) {
+      const result = await localFileOperationApply(paths, destination, kind, [...resolutions.values()]);
+      if (!("conflicts" in result)) return result;
+      if (workspaceClosed) break;
+      let repeat: LocalFileConflictChoice | null = null;
+      for (const [index, file] of result.conflicts.entries()) {
+        let choice: LocalFileConflictChoice | null = repeat && (repeat === "keepBoth" || file.replacementVersion) ? repeat : null;
+        if (!choice) {
+          const selection = await new Promise<{ action: LocalFileConflictChoice; repeat: boolean } | null>((resolve) => {
+            resolveConflict = resolve;
+            repeatConflictChoice = false;
+            conflictPrompt = { file, remaining: result.conflicts.length - index - 1 };
+          });
+          if (!selection || workspaceClosed) return null;
+          choice = selection.action;
+          if (selection.repeat) repeat = choice;
+        }
+        const { source, target, replacementVersion } = file;
+        resolutions.set(source, { source, target, replacementVersion, choice });
+      }
+    }
+    return null;
+  }
+
   async function applyLocalFileOperation(paths: string[], destination: string, kind: "copy" | "move"): Promise<boolean> {
     if (fileOperationBusy) return false;
     fileOperationBusy = true;
     try {
-      const result = await localFileOperationApply(paths, destination, kind);
+      const result = await commitLocalFileOperation(paths, destination, kind);
+      if (!result) return false;
       canUndoFileOperation = result.canUndo;
       canRedoFileOperation = result.canRedo;
       if (kind === "move") clearWorkspaceSelection();
@@ -3577,6 +3624,7 @@ function newTransferId(): string {
 
   async function beginReviewedTransfer(dialog: TransferDialog) {
     if (!dialog.impact || dialog.impact.symlinks > 0 || dialog.impact.unreadable > 0) return;
+    if (dialog.localCopy && fileOperationBusy) return;
     const operation: TransferOperation = {
       id: dialog.id,
       phase: dialog.localCopy ? "committing" : "staging",
@@ -3597,7 +3645,11 @@ function newTransferId(): string {
     if (dialog.localCopy) {
       fileOperationBusy = true;
       try {
-        const result = await localFileOperationApply(dialog.paths, dialog.destination, "copy");
+        const result = await commitLocalFileOperation(dialog.paths, dialog.destination, "copy");
+        if (!result) {
+          updateTransferOperation(dialog.id, { phase: "cancelled" });
+          return;
+        }
         canUndoFileOperation = result.canUndo;
         canRedoFileOperation = result.canRedo;
         updateTransferOperation(dialog.id, {
@@ -4998,6 +5050,27 @@ function newTransferId(): string {
   {/if}
   </aside>
 
+  {#if conflictPrompt}
+    <dialog class="transfer-dialog conflict-dialog" use:showConflictDialog aria-labelledby="file-conflict-title"
+      oncancel={(event) => { event.preventDefault(); finishConflict(null); }}>
+      <h2 id="file-conflict-title">An item with this name already exists</h2>
+      <p><strong>{conflictPrompt.file.name}</strong></p>
+      <p>{conflictPrompt.file.replacementVersion
+        ? "Replace the existing file or keep both by adding a number to the incoming file’s name."
+        : "Keep both by adding a number to the incoming item’s name."}</p>
+      {#if conflictPrompt.remaining > 0}
+        <label class="conflict-repeat"><input type="checkbox" bind:checked={repeatConflictChoice} /> Do this for the remaining files</label>
+      {/if}
+      <div class="transfer-actions">
+        <button onclick={() => finishConflict(null)}>Cancel</button>
+        {#if conflictPrompt.file.replacementVersion}
+          <button onclick={() => finishConflict("replace")}>Replace</button>
+        {/if}
+        <button class="primary" onclick={() => finishConflict("keepBoth")}>Keep both</button>
+      </div>
+    </dialog>
+  {/if}
+
   {#if workspaceContext}
     <div class="context-menu" style={`left:${workspaceContext.x}px;top:${workspaceContext.y}px`} role="menu">
       <button disabled={map !== "files" || computerHome} onclick={() => { workspaceContext = null; void createFolder(); }}>New folder</button>
@@ -5256,6 +5329,10 @@ function newTransferId(): string {
   .transfer-shade { position: fixed; inset: 0; z-index: 160; display: grid; place-items: center; padding: 1rem; background: oklch(0 0 0 / .48); backdrop-filter: blur(2px); }
   .transfer-dialog { box-sizing: border-box; width: min(34rem, 100%); padding: 1.1rem; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
   .transfer-dialog h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
+  .conflict-dialog { width: min(32rem, calc(100vw - 2rem)); margin: auto; }
+  .conflict-dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .conflict-dialog p { overflow-wrap: anywhere; }
+  .conflict-repeat { display: flex; align-items: center; gap: .4rem; color: var(--ink-soft); font-size: .8rem; }
   .transfer-dialog > p { color: var(--ink-soft); font-size: .78rem; line-height: 1.45; }
   .impact-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .55rem; margin: .65rem 0; }.impact-grid span { display: grid; gap: .12rem; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; color: var(--ink-faint); font-size: .7rem; }.impact-grid b { color: var(--ink); font-size: .9rem; }
   .transfer-dialog .transfer-warning { padding: .6rem .7rem; border: 1px solid color-mix(in oklab, var(--danger) 45%, var(--line)); border-radius: 8px; background: color-mix(in oklab, var(--danger) 9%, transparent); color: var(--danger); }

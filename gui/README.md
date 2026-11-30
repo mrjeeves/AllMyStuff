@@ -1,11 +1,10 @@
 # AllMyStuff GUI
 
-Tauri 2 + Svelte 5. The friendly graph that scans your machine and wires
-your stuff together. On desktop it is a **client** of the per-machine node
-(`allmystuff-serve`) over its control socket. It never runs the engine
-itself. The one exception is the phone, where no separate process is
-allowed: `mobile/` embeds the same engine in-process (see
-[docs/MOBILE.md](../docs/MOBILE.md)).
+Tauri 2 + Svelte 5. The desktop interface presents the Features workspaces,
+the device graph, and the Files, Sites, Support, and Devices sidebar. It
+connects to the per-machine node (`allmystuff-serve`) over its control socket.
+The mobile shell embeds the same engine in-process. See
+[docs/MOBILE.md](../docs/MOBILE.md) for the mobile constraints.
 
 ## Layout
 
@@ -16,16 +15,20 @@ gui/
 │   ├── ui/
 │   │   ├── App.svelte        # shell: top bar + stage + sheets; ?console=/?terminal=/
 │   │   │                     #   ?files=/?room=/?video=/?cec=/?chat= render a popout host
-│   │   ├── Graph.svelte      # the node graph (radial/grid/list; pan/pinch/tap on touch)
+│   │   ├── FeatureNavigation.svelte / FeatureWorkspace.svelte # feature bar and workspaces
+│   │   ├── FirstRunTour.svelte         # device naming, fleet setup, practice claim
+│   │   ├── Graph.svelte      # the device and room graph (radial/grid/list)
 │   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
 │   │   ├── Console.svelte    # remote screen (+ console-touch.ts trackpad model,
 │   │   │                     #   ConsoleKeys.svelte soft keyboard on mobile)
 │   │   ├── Terminal.svelte   # xterm.js shells (+ TerminalKeys.svelte strip on mobile)
-│   │   ├── Files.svelte      # remote file browser
+│   │   ├── FilesWorkspace.svelte     # Fleetfiles desktop and navigator
+│   │   ├── Files.svelte              # direct remote file browser
 │   │   ├── RoomsTab/RoomPanel/RoomTile/RoomHost   # virtual rooms
-│   │   ├── HelpTab.svelte / CecChatWindow.svelte  # CEC Support (technician side)
+│   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support workspace and sidebar
+│   │   ├── NetworkingWorkspace.svelte            # claim devices and manage connectivity
 │   │   ├── SitesTab / LayersSheet / ClaimSheet / ShareSheet / ShareFlow
-│   │   ├── SettingsPanel.svelte + settings/       # device, fleet, sharing, meshes, support
+│   │   ├── SettingsPanel.svelte + settings/       # device, service, and app settings
 │   │   └── Toasts.svelte
 │   ├── types.ts              # TS mirror of the graph model + visual helpers
 │   ├── catalog.ts            # routing + authorization rules (port of allmystuff-graph)
@@ -91,7 +94,7 @@ themselves on the phone.
 ## Backend events
 
 The backend pumps the engine's event stream out as `allmystuff://…` Tauri
-events (and `cec://…` for CEC Support) and tracks connection state under
+events (and `cec://…` for Support) and tracks connection state under
 `allmystuff://subscription` (query `mesh_subscription_state` after
 registering the listener to avoid the fire-and-forget race, following the MyOwnMesh
 GUI pattern). On desktop that pump crosses the node socket; on mobile the

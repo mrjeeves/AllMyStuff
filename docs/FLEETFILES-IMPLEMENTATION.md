@@ -1,16 +1,16 @@
 # Fleetfiles current implementation
 
-Fleetfiles is the logical filesystem presented by Files mode. A path such as
-**Desktop/Projects/plan.md** belongs to the fleet namespace; it does not
-identify the computer or disk currently holding the bytes. The Navigator
+Fleetfiles is the logical filesystem presented by the Files workspace. A path
+such as **Desktop/Projects/plan.md** identifies an entry in the fleet namespace
+regardless of which computer or disk currently holds the bytes. The Navigator
 starts at **Fleetfiles**, while **Local copies** is the explicit diagnostic
 view for physical device paths.
 
-This document describes behavior implemented in the current release. The
-[Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md) remains
-the product contract, and the
-[Fleetfiles completion plan](FLEETFILES-COMPLETION-PLAN.md) tracks the later
-identity, quorum, conflict, mount, and failure-injection gates.
+For walkthroughs, see [Files and drives](USING-ALLMYSTUFF.md#files-and-drives).
+The [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md)
+defines the product contract. The
+[Fleetfiles completion plan](FLEETFILES-COMPLETION-PLAN.md) records the original
+implementation milestones and their verification criteria.
 
 ## User behavior
 
@@ -28,17 +28,18 @@ identity, quorum, conflict, mount, and failure-injection gates.
 - Navigator folders are cursor-paged. The main list continues loading bounded
   pages and virtualizes rendered rows/items, so a large folder is not truncated
   to one UI page or rendered into one enormous DOM.
-- Recent items always use the smallest sidebar icon treatment.
+- **Mapped drives** shows AllMyStuff and native mappings in separate groups.
+  They are entry points to their source folders and drives.
 - Opening a logical file uses a verified local allocation/cache body when
   possible. If necessary, the node requests that exact immutable version from
   an online fleet member, verifies its size and SHA-256 hash, caches it, and
   materializes the working copy. Browsing metadata alone does not download file
   bodies.
-- **Version History** shows the append-only version ledger. Restoring an older
+- **Version history** shows the append-only version ledger. Restoring an older
   file retrieves its body from the fleet when it is not local and writes it
   back through the working adapter as a new current version; clocks are never
   rewound and the replaced version remains in history.
-- The Files mode button gains a storage-attention indicator when logical use
+- The Files sidebar button gains a storage-attention indicator when logical use
   approaches or exceeds protected usable fleet capacity.
 
 ## Data planes
@@ -49,8 +50,8 @@ Opening a file retrieves its verified immutable body through the existing
 foreground cache, then supplies aligned native byte ranges. Provider hydration
 and clean placeholder creation do not create new logical versions; local edits
 continue through the existing capture and version ledger. Explicit shared-drive
-roots use this same Windows provider with their scoped file route and a separate
-durable write journal, rather than joining the Fleetfiles namespace.
+roots use the [native SMB drive-mapping path](DRIVE-MAPPING.md) and have their
+own scoped routes outside the Fleetfiles namespace.
 Native Fleetfiles renames and deletions update the logical subtree and outbound
 metadata together, including descendants whose bodies are online-only.
 
@@ -92,6 +93,11 @@ this does not start an additional hardware scan or probe network adapters.
 Enrollment runs on fleet startup/adoption and is reconsidered on the existing
 inventory cadence when a constrained device later has space. The root must be
 writable before the contribution is persisted or advertised.
+
+On macOS, an allocation on the startup Data volume can use the app's writable
+state directory when the volume root is protected. Allocation setup failures
+retry with backoff, from 5 seconds to at most 5 minutes. Changing the allocation
+allows an immediate retry.
 
 Starter records carry an automatic origin. Any explicit allocation for the
 device, including a disabled allocation on another volume learned after startup,
@@ -214,8 +220,8 @@ paths remain in the Local copies and remote-files adapters.
 
 ## Beyond this release
 
-This release establishes a database-backed logical path/version system and
-managed content plane. The completion tracker still requires stable
+The database-backed logical path/version system and managed content plane
+cover part of the Operation Promise. Remaining requirements include stable
 object/entry identities for rename and hard-link semantics, quorum-committed
 namespace operations, visible concurrent-edit conflicts, acknowledged
 tombstone horizons, deterministic repair/rebalance placement, canonical-object

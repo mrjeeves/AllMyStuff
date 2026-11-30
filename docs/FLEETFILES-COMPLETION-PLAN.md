@@ -1,8 +1,11 @@
 # Fleetfiles PR completion plan
 
-Status: active tracker for the current Files canvas pull request.
+Status: historical tracker for the original Files canvas implementation.
 
-This is not a roadmap or a limitations report. Every open item is implementation work for this pull request. The [Operation Promise](OPERATION-PROMISE.md) defines completion; the [architecture](fleet-filesystem-design.md) defines data structures and boundaries.
+Read [Fleetfiles current implementation](FLEETFILES-IMPLEMENTATION.md) for
+shipped behavior and current limits. The [Operation Promise](OPERATION-PROMISE.md)
+defines completion, and the [architecture](fleet-filesystem-design.md) defines
+data structures and boundaries.
 
 ## Rules
 

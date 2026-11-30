@@ -6,34 +6,37 @@
 
 **Everything you own, wired together.**
 
-Your computers, KVMs, files, terminals, and local sites in one place.
+Remote control, files, terminals, local services, and hardware KVMs in one app.
+
+[Download AllMyStuff](https://allmystuff.works/download/) · [User guide](docs/USING-ALLMYSTUFF.md) · [Use the agent skill](#use-allmystuff-from-codex)
 
 [![Release](https://img.shields.io/github/v/release/mrjeeves/AllMyStuff?label=release&color=success)](https://github.com/mrjeeves/AllMyStuff/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-informational.svg)](#install)
 [![Built on MyOwnMesh](https://img.shields.io/badge/mesh-MyOwnMesh-6c5ce7.svg)](https://github.com/mrjeeves/MyOwnMesh)
 
-<img src="docs/design/allmystuff-app.svg" width="720" alt="AllMyStuff showing a fleet of computers and KVMs, with controls for remote access, files, drives, and power" />
+<img src="docs/design/allmystuff-app.svg" width="720" alt="AllMyStuff device graph showing computers and KVMs with controls for remote access, files, drives, and power" />
 
 </div>
 
-AllMyStuff is a desktop app for reaching the machines that are yours and the
-things other people have shared with you. Remote control a screen, open a real
-terminal, move files, map a folder into the native filesystem, reach a local
-web service, or work through a KVM when the operating system is not available.
+AllMyStuff connects the computers you own and the resources people share with
+you. Control a remote screen, open a shell, work with a mapped folder in your
+native file manager, or connect to a local service from another device.
 
-The graph is the home screen. Your fleet stays together, while devices visible
-through a mesh or share remain separate and expose only the actions that
-relationship allows.
+**Features** is the default view. Its tiles show the devices, connections, and
+permissions available for each task. Switch to **Normal** or **Advanced** to
+see your fleet and its connections on the device graph.
 
-There is no cloud copy of your stuff and no VPN to configure. Connections use
-an end-to-end encrypted [MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh)
-route. Peers connect directly when they can and use an authenticated relay when
-NAT or a firewall leaves no direct path.
+Your data stays on your devices. Connections use end-to-end encrypted
+[MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly
+when possible and use an authenticated relay when a firewall or network blocks
+the direct path.
 
 AllMyStuff is free, open source, and runs on macOS, Linux, and Windows.
 
 ## Install
+
+Download the installer for your operating system or install from a terminal.
 
 **macOS and Linux**
 
@@ -48,9 +51,10 @@ irm https://allmystuff.works/install.ps1 | iex
 ```
 
 The installer verifies the release, installs the desktop app and command-line
-tools, and brings the pinned MyOwnMesh runtime with it. Prebuilt `.dmg`, `.msi`,
-`.deb`, and `.AppImage` bundles, plus portable archives, are available on the
-[releases page](https://github.com/mrjeeves/AllMyStuff/releases).
+tools, and brings the pinned MyOwnMesh runtime with it. The
+[releases page](https://github.com/mrjeeves/AllMyStuff/releases) has Windows
+`.exe` installers, macOS `.dmg` images, Linux `.deb`, `.rpm`, and
+`.AppImage` packages, and portable archives.
 
 On Windows, both the PowerShell script and native `.exe` installer initially
 default to `%LOCALAPPDATA%\AllMyStuff`. Pass `-Prefix` to the script or choose
@@ -58,16 +62,18 @@ another folder in the native installer for a separate installation.
 
 ## Your first fleet
 
-Install AllMyStuff on each computer you want to own as a group. On the local
-network, choose **Make claimable** under that computer's **This Device** card,
-then select it from another AllMyStuff machine and choose **Claim this device**.
-Claiming adds it to your fleet and gives it the fleet relationship used for
-remote control, terminals, files, drives, sites, updates, and device management.
+1. Install and open AllMyStuff on both computers. On the first one, use the
+   first-run tour or open **Features → Private networking**, enter your
+   **Fleet Owner Name**, and choose **Start fleet**.
+2. On the computer you want to add, choose **Make claimable** on its
+   **This Device** card. Keep both computers on the same local network.
+3. Back on the first computer, open **Private networking** and choose **Claim**
+   beside the device under **Ready to claim**. The device moves to **Your devices**
+   once the claim is confirmed.
 
-Once the machines are in your fleet, they do not need to remain on the same
-LAN. Open AllMyStuff and choose **Remote**, **Files**, **Drives**, or
-**Settings** on a device card. Normal mode keeps the graph and its common
-actions up front. Advanced mode exposes the fuller routing and device surfaces.
+Once claimed, a device can connect to the fleet from another network. Start
+with the **Remote control**, **Terminal**, or **Files** tile. Devices on
+different networks can also be added with a remote claim ID.
 
 For task-by-task walkthroughs, see [Using AllMyStuff](docs/USING-ALLMYSTUFF.md).
 The [documentation map](docs/README.md) separates user help from contributor,
@@ -75,57 +81,36 @@ architecture, and maintainer material.
 
 ## What it does
 
-- **Remote control.** View and control every shared display, switch between
-  screens, carry text, images, and files through the synchronized clipboard,
-  and drop local files onto the remote desktop. Relative mouse capture supports
-  games and other applications that consume raw movement. Pop any monitor into
-  its own native window, then arrange several remote monitors across your local
-  displays so the whole remote desk stays visible at once.
-- **Terminals.** Open a real shell without configuring SSH, keys, or forwarded
-  ports. Terminal sessions can be attached from more than one machine when you
-  want to follow the same shell together.
-- **Fleetfiles, Files, and native drives.** Browse the fleet-wide logical
-  Fleetfiles tree without choosing which device holds each body. Large folders
-  are paged and virtualized; opens hydrate verified content on demand; retained
-  versions can be restored from an online replica. Use Local copies only to
-  inspect a physical device path. You can also browse explicit remote-machine
-  grants or map an authorized folder/drive into the operating system: a drive
-  letter in Windows, a mounted volume on macOS, or a mount point on Linux. A
-  mapping is one-way, but both affected machines show the same relationship.
-- **Sites.** Publish only the local web services you mean to expose, then open
-  them from another authorized machine even when the service itself listens on
-  loopback.
-- **KVMs.** Use NanoKVM and NanoKVM-Pro devices for video, keyboard, mouse,
-  power control, Wi-Fi, updates, and BIOS access. Authorized ISO, IMG, and
-  removable USB media can be presented to the attached computer for operating
-  system installation or firmware work.
-- **Sharing.** Share a capability with a person without adding their computer
-  to your fleet. Screen, control, files, cameras, microphones, and sites keep
-  their own permissions. A share from you does not silently create a share back
-  to you.
-- **Rooms.** Bring several people and machines into a temporary collaboration
-  surface with chat, screens, control, cameras, microphones, and shared files.
-- **Always On.** Run the node as a system service so a machine stays reachable
-  before login and after reboot. The app also checks and repairs its pinned
-  runtime components during updates.
+| Feature | What you can do |
+| --- | --- |
+| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop monitors into separate windows, and send clipboard contents or files. |
+| [Private networking](docs/USING-ALLMYSTUFF.md#meshes) | Claim devices and manage venues, meshes, and your fleet. |
+| [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
+| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a support number and the recipient's approval. |
+| [Sites](docs/USING-ALLMYSTUFF.md#sites) | Reach an authorized web service or other TCP service through a saved local address. |
+| [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
+| [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
+| [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
+| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Grant a person or fleet access to specific files, displays, or other capabilities. |
+| [Rooms](docs/USING-ALLMYSTUFF.md#rooms) | Collaborate in a shared session with chat, screens, cameras, audio, and files. |
+| [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
+| [Hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) | Use NanoKVM or NanoKVM-Pro for video, input, power, BIOS, and remote boot media. |
 
 The detailed native-drive and KVM media behavior is documented in
 [Native drive mapping over the mesh](docs/DRIVE-MAPPING.md).
 
 ## Fleets, meshes, shares, and rooms
 
-These ideas are intentionally separate:
-
 | Concept | What it means |
 |---|---|
-| **Fleet** | The devices you own together. Membership is signed and carries an owner, manager, or member role. |
-| **Mesh** | A private reachability space. Being visible on a mesh does not grant access to a device. |
+| **Venue** | Virtual places for devices to gather and signal to each other. |
+| **Mesh** | Signal names that devices gather under at venues. |
+| **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. |
 | **Share** | A one-way permission from one person to another for specific capabilities. |
 | **Room** | A shared session where invited members can use only the capabilities offered to that room. |
 
-That separation matters. Seeing a computer is not permission to control it,
-sharing your files does not expose theirs, and joining a room does not make its
-members part of your fleet.
+Fleet membership, sharing, room permissions, and support consent determine
+what you can do with the devices you discover.
 
 ## AMSTerm
 
@@ -144,11 +129,15 @@ starts the desktop app or the installed headless node as appropriate.
 
 ### Use AllMyStuff from Codex
 
-Ask Codex to use `$skill-installer` with the [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
-You can install the skill first and ask `Use $allmystuff to set up this computer
-so I can access files on my studio PC`. The agent can install AllMyStuff, help
-connect the devices, and verify access. The skill also covers remote control,
-terminals, drive mapping, Sites, and Rooms.
+Open **Features → Agents** to install the skill for an agent on this device
+or copy its setup prompt. If AllMyStuff is new to you, you can start with the
+skill. Ask Codex to use `$skill-installer` with the
+[AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
+
+> Use $allmystuff to set up this computer so I can access files on my studio PC.
+
+The skill also covers remote control, terminals, drive mapping, Sites, and
+Rooms. See the [Agents guide](docs/USING-ALLMYSTUFF.md#agents) for both setup paths.
 
 ## Headless machines
 
@@ -158,14 +147,16 @@ Run a server, build machine, or other computer without the desktop interface:
 allmystuff serve
 ```
 
-Keep it available across logins and reboots:
+Install the service to keep the node running in the background:
 
 ```sh
 allmystuff service install
 ```
 
-The desktop app and `allmystuff serve` run the same node engine and speak the
-same protocol.
+The desktop app and `allmystuff serve` use the same node engine. See
+[Headless machines](docs/USING-ALLMYSTUFF.md#headless-machines) for terminal-only
+installation and [Always On](docs/USING-ALLMYSTUFF.md#always-on) for startup
+behavior on each operating system.
 
 ## How it works
 

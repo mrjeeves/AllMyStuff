@@ -5,9 +5,10 @@ A terminal needs the running node and an authorized mesh connection. Desktop
 sharing also needs a graphical session, a working screen-capture backend, and
 an input backend that can control that session.
 
-Always On keeps the node reachable across reboots and logouts. It does not
-create a graphical login session or make every Linux display server support
-unattended desktop access.
+[Always On](USING-ALLMYSTUFF.md#always-on) keeps the node running after the
+app closes. A per-user service with user lingering enabled can also stay
+reachable across reboots and logouts. Screen access still depends on an
+existing graphical session and the desktop's capture and input policy.
 
 ## Supported desktop sessions
 

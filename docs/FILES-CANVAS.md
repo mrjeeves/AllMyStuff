@@ -1,9 +1,9 @@
 # Files canvas
-> **Historical implementation note:** this document describes the first local-filesystem canvas prototype. Its local-data-plane model is superseded by [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md), which defines one authoritative fleet namespace. Keep this document only for interaction behavior that the canonical design has not replaced.
+> **Historical implementation note:** this document describes the first local-filesystem canvas prototype. Start with [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) for the current workflow, or [Fleet Filesystem and Canvas Architecture](fleet-filesystem-design.md) for the authoritative namespace design.
 
 
-Files is the middle AllMyStuff mode: Normal remains the relationship-first view,
-Files is an OS-familiar file workspace, and Advanced remains the full graph.
+In this prototype, Files sat between Normal and Advanced in the AllMyStuff
+mode switcher.
 
 The feature deliberately separates two planes:
 

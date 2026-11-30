@@ -1,7 +1,7 @@
 # AllMyStuff documentation
 
-You do not need to understand the whole system to use one part of it. Start
-with the job in front of you.
+Find instructions for a task, or use the engineering references to trace how
+AllMyStuff implements it.
 
 ## Use AllMyStuff
 
@@ -9,7 +9,13 @@ with the job in front of you.
 |---|---|
 | Install the app and understand what it is | [Project README](../README.md) |
 | Add computers, connect, share, or use a KVM | [Using AllMyStuff](USING-ALLMYSTUFF.md) |
+| Set up a fleet and claim devices | [Add a computer to your fleet](USING-ALLMYSTUFF.md#add-a-computer-to-your-fleet) |
+| Control another computer or keep it reachable | [Remote control](USING-ALLMYSTUFF.md#remote-control) · [Always On](USING-ALLMYSTUFF.md#always-on) |
+| Expose a service or reconnect to a saved local port | [Sites](USING-ALLMYSTUFF.md#sites) |
+| Work in Fleetfiles or mount a shared folder | [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) · [Map a drive or folder](USING-ALLMYSTUFF.md#map-a-drive-or-folder) |
 | Understand native drive mapping or KVM install media | [Native drive mapping](DRIVE-MAPPING.md) |
+| Give or get help using a support number | [Support](USING-ALLMYSTUFF.md#support) |
+| Install the skill or start from an agent | [Agents](USING-ALLMYSTUFF.md#agents) |
 | Run a machine without the desktop app | [Headless machines](USING-ALLMYSTUFF.md#headless-machines) |
 | Understand Linux screen control and unattended-access limits | [Linux remote desktop access](linux-remote-desktop.md) |
 
@@ -23,20 +29,16 @@ with the job in front of you.
 | Understand the Fleet Computer product and release contract | [Fleet Computer Operation Promise](OPERATION-PROMISE.md) |
 | Review Fleetfiles reliability findings and remaining work | [Fleetfiles reliability review](FLEETFILES-RELIABILITY-REVIEW.md) |
 | Understand what Fleetfiles implements today | [Fleetfiles current implementation](FLEETFILES-IMPLEMENTATION.md) |
-| Finish the Fleetfiles implementation in the current PR | [Fleetfiles PR completion plan](FLEETFILES-COMPLETION-PLAN.md) |
-| Understand Files mode, identity, and fleet canvas convergence | [Files canvas](FILES-CANVAS.md) |
 | Understand the mobile client | [Mobile architecture and status](MOBILE.md) |
 | Work on video performance | [Performance roadmap](../PERFORMANCE-ROADMAP.md) |
 | Configure release signing | [Release signing](../RELEASE-SIGNING.md) |
 
 ## Historical engineering records
 
-These documents capture a specific handoff and test campaign. They are useful
-for provenance, but they are not current product instructions:
+These documents record original design and validation work. Use the guides
+above for current behavior.
 
+- [Fleetfiles PR completion plan](FLEETFILES-COMPLETION-PLAN.md) records the original implementation milestones.
+- [Files canvas](FILES-CANVAS.md) records the first canvas prototype and its interaction design.
 - [Encoder integration report, July 2026](INTEGRATION-REPORT-2026-07.md)
 - [Encoder tester kit, July 2026](TESTER-KIT-2026-07.md)
-
-Current behavior belongs in the README or user guide. Current implementation
-belongs in the architecture or feature specification. Dated reports should not
-be used to infer what a current release supports.

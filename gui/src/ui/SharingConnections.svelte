@@ -1,19 +1,12 @@
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { fleetGroupForPerson, groupFleetRows } from "../fleet-groups";
+  import { groupFleetRows, sharingConnectionGroup } from "../fleet-groups";
   import { app, type SharePartner } from "../store.svelte";
   import { displayName, mediaColor, MEDIA } from "../types";
 
-  const fleets = $derived(groupFleetRows(app.sharePartners.map((partner) => {
-    const node = partner.person.id.startsWith("person:")
-      ? app.machineByAnyId(partner.person.id.slice("person:".length))
-      : undefined;
-    const owner = node ? app.personFor(node) : partner.person;
-    // Keep the original share identity for every action. The owner determines
-    // where a device's connection is displayed.
-    const device = owner.id !== partner.person.id ? node : undefined;
-    return { partner, device, fleet: fleetGroupForPerson(owner) };
-  }).sort((a, b) => Number(!!a.device) - Number(!!b.device)), (row) => row.fleet));
+  const fleets = $derived(groupFleetRows(app.sharePartners
+    .map((partner) => ({ partner, ...sharingConnectionGroup(partner.person) }))
+    .sort((a, b) => Number(a.deviceScoped) - Number(b.deviceScoped)), (row) => row.group));
 
   let open = $state<string[]>([]);
   function toggle(fleetKey: string) {
@@ -113,6 +106,7 @@
     <ul class="partners">
       {#each fleets as fleet (fleet.key)}
         {@const expanded = open.includes(fleet.key)}
+        {@const standalone = fleet.key.startsWith("device:")}
         {@const devices = new Set(fleet.rows.flatMap(({ partner }) => partner.nodes.map((node) => node.id))).size}
         {@const outgoing = fleet.rows.reduce((count, { partner }) => count + partner.sharedByYou.length, 0)}
         {@const incoming = fleet.rows.reduce((count, { partner }) => count + partner.sharedWithYou.length, 0)}
@@ -121,7 +115,7 @@
           <button class="p-head" id={headingId} onclick={() => toggle(fleet.key)}
             aria-expanded={expanded} aria-controls={expanded ? headingId + "-details" : undefined}>
             <span class="chev" class:open={expanded} aria-hidden="true">▸</span>
-            <span class="p-avatar" aria-hidden="true">🧑</span>
+            <span class="p-avatar" aria-hidden="true">{standalone ? "💻" : "🧑"}</span>
             <span class="p-name">{fleet.label}</span>
             <span class="p-sums">
               <span class="sum">{devices} device{devices === 1 ? "" : "s"}</span>
@@ -136,15 +130,16 @@
 
           {#if expanded}
             <div class="p-body" id={headingId + "-details"}>
-              {#each fleet.rows as { partner, device } (partner.person.id)}
-                {@const name = device ? displayName(device) : partner.person.name}
-                {@const showScope = !!device || fleet.rows.length > 1}
+              {#each fleet.rows as { partner, device, deviceScoped } (partner.person.id)}
+                {@const scopeDevice = deviceScoped ? device : undefined}
+                {@const name = scopeDevice ? displayName(scopeDevice) : partner.person.name}
+                {@const showScope = (deviceScoped && !standalone) || fleet.rows.length > 1}
                 {@const headingLevel = showScope ? "h4" : "h3"}
                 <div class="share-scope">
                   {#if showScope}
-                    <h3 class="scope-heading" id={partnerHeadingId(partner.person.id)} tabindex="-1">{device ? name : "Fleet sharing"}</h3>
+                    <h3 class="scope-heading" id={partnerHeadingId(partner.person.id)} tabindex="-1">{deviceScoped ? name : "Fleet sharing"}</h3>
                   {/if}
-                  {#if !device || partner.nodes.length > 1}
+                  {#if !scopeDevice || partner.nodes.length > 1}
                     <div class="p-block">
                       <svelte:element this={headingLevel} class="block-heading">Their devices</svelte:element>
                       <ul class="nodes">
@@ -160,12 +155,12 @@
 
                   <div class="p-block">
                     <svelte:element this={headingLevel} class="block-heading"><span class="direction out">↑</span> You share with them</svelte:element>
-                    {@render grantList(partner, true, device?.id)}
+                    {@render grantList(partner, true, scopeDevice?.id)}
                   </div>
 
                   <div class="p-block">
                     <svelte:element this={headingLevel} class="block-heading"><span class="direction in">↓</span> They share with you</svelte:element>
-                    {@render grantList(partner, false, device?.id)}
+                    {@render grantList(partner, false, scopeDevice?.id)}
                   </div>
 
                   <div class="p-actions">

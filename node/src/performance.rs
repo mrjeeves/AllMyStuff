@@ -23,7 +23,8 @@ mod desktop {
     use parking_lot::Mutex;
     use serde::Serialize;
     use sysinfo::{
-        Disk, DiskRefreshKind, Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
+        Disk, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, Pid, ProcessRefreshKind,
+        ProcessesToUpdate, System,
     };
 
     use super::{Ordering, MEDIA_RECEIVED, MEDIA_SENT};
@@ -39,10 +40,55 @@ mod desktop {
     #[derive(Default)]
     struct Sampler {
         system: System,
+        host: HostSampler,
         targets: HashMap<Pid, (Role, u64)>,
         discovered_at: Option<Instant>,
         sample: Option<(Instant, Sample)>,
         io: Option<IoReading>,
+    }
+
+    #[derive(Default)]
+    struct HostSampler {
+        system: System,
+        networks: Networks,
+        sampled_at: Option<Instant>,
+    }
+
+    #[derive(Clone, Serialize)]
+    struct HostUsage {
+        cpu_percent: Option<f32>,
+        memory_used_bytes: Option<u64>,
+        memory_total_bytes: u64,
+        network_bytes_per_second: Option<f64>,
+    }
+
+    impl HostSampler {
+        fn sample(&mut self) -> HostUsage {
+            let now = Instant::now();
+            let previous = self.sampled_at.replace(now);
+            // Keep these counters separate from the per-process system, which
+            // is rebuilt during process discovery.
+            self.system.refresh_cpu_usage();
+            self.system
+                .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+            self.networks.refresh(true);
+            let total = self.system.total_memory();
+            let traffic = previous.map(|at| {
+                let seconds = now.duration_since(at).as_secs_f64();
+                self.networks
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "lo" && name.as_str() != "lo0")
+                    .map(|(_, data)| (data.received() as f64 + data.transmitted() as f64) / seconds)
+                    .sum()
+            });
+            HostUsage {
+                cpu_percent: previous.map(|_| self.system.global_cpu_usage()),
+                memory_used_bytes: (total > 0)
+                    .then(|| total.saturating_sub(self.system.available_memory())),
+                memory_total_bytes: total,
+                network_bytes_per_second: traffic,
+            }
+        }
     }
 
     #[derive(Clone, Copy)]
@@ -56,6 +102,7 @@ mod desktop {
         total_bytes: Option<u64>,
         pub(crate) allocated_bytes: Option<u64>,
         used_bytes: Option<u64>,
+        system_used_bytes: Option<u64>,
         recorded_only: bool,
     }
 
@@ -74,19 +121,21 @@ mod desktop {
         }
         let at = Instant::now();
         let (used_bytes, recorded_only) = read();
+        let (total_bytes, system_used_bytes) = local_storage_usage();
         let usage = FleetfilesStorage {
-            total_bytes: local_storage_capacity(),
+            total_bytes,
             allocated_bytes: None,
             used_bytes,
+            system_used_bytes,
             recorded_only,
         };
         *cache.lock() = Some(FleetfilesUsage { at, usage });
         usage
     }
 
-    fn local_storage_capacity() -> Option<u64> {
+    fn local_storage_usage() -> (Option<u64>, Option<u64>) {
         let mut disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing());
-        let mut capacities: HashMap<OsString, u64> = HashMap::new();
+        let mut capacities: HashMap<OsString, (u64, u64)> = HashMap::new();
         for disk in disks.list_mut() {
             if disk.is_read_only()
                 || !crate::fleetfiles_storage::local_filesystem(
@@ -95,12 +144,21 @@ mod desktop {
             {
                 continue;
             }
-            disk.refresh_specifics(DiskRefreshKind::nothing().with_storage());
-            let capacity = capacities.entry(storage_capacity_key(disk)).or_default();
-            *capacity = (*capacity).max(disk.total_space());
+            if disk.refresh_specifics(DiskRefreshKind::nothing().with_storage()) {
+                let capacity = capacities.entry(storage_capacity_key(disk)).or_default();
+                *capacity = (*capacity).max((disk.total_space(), disk.available_space()));
+            }
         }
-        let total = capacities.into_values().fold(0_u64, u64::saturating_add);
-        (total > 0).then_some(total)
+        let (total, used) =
+            capacities
+                .into_values()
+                .fold((0_u64, 0_u64), |(total, used), (size, available)| {
+                    (
+                        total.saturating_add(size),
+                        used.saturating_add(size.saturating_sub(available)),
+                    )
+                });
+        ((total > 0).then_some(total), (total > 0).then_some(used))
     }
 
     #[cfg(windows)]
@@ -236,6 +294,7 @@ mod desktop {
         elapsed_ms: u64,
         node_pid: u32,
         logical_cpus: usize,
+        host: HostUsage,
         process_io_includes_network: bool,
         process_io: ProcessIo,
         processes: Vec<ProcessCounters>,
@@ -364,10 +423,12 @@ mod desktop {
         if refresh_io {
             sampler.io = Some(IoReading::new(now, io_counters, sampler.io.as_ref()));
         }
+        let host = sampler.host.sample();
         let sample = Sample {
             elapsed_ms: elapsed_ms(),
             node_pid,
             logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
+            host,
             process_io_includes_network: cfg!(windows),
             process_io: sampler.io.as_ref().map(|io| io.rates).unwrap_or_default(),
             processes,
@@ -394,6 +455,8 @@ mod desktop {
             assert!(own.role == Role::AmsNode);
             assert!(own.memory_bytes > 0);
             assert!(first.logical_cpus > 0);
+            assert!(first.host.memory_total_bytes > 0);
+            assert!(first.host.memory_used_bytes.is_some());
             assert_eq!(second.elapsed_ms, first.elapsed_ms);
         }
 

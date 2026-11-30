@@ -7,6 +7,7 @@ export const performancePreviewWindow = 5 * 60_000;
 
 export const performanceMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
+export type PerformanceScope = "allmystuff" | "system";
 type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
 type ResourceValues = Record<TrendMetric, number | null>;
@@ -27,6 +28,21 @@ export function performanceChartCeiling(points: readonly ChartPoint[], minimum: 
   return ([1, 2, 5, 10].find((step) => step * magnitude >= peak) ?? 10) * magnitude;
 }
 
+export function performanceTrendValue(reading: PerformancePreviewReading | undefined, metric: TrendMetric, scope: PerformanceScope): number | null {
+  return (scope === "system" ? reading?.system[metric] : reading?.[metric]) ?? null;
+}
+
+export function performanceTrendCeiling(
+  reading: PerformancePreviewReading | undefined, metric: TrendMetric, scope: PerformanceScope,
+  points: readonly ChartPoint[], minimum: number,
+): number {
+  if (scope === "system") {
+    if (metric === "cpu") return 100;
+    if (metric === "memory" && reading?.systemMemoryTotal) return reading.systemMemoryTotal;
+  }
+  return performanceChartCeiling(points, minimum);
+}
+
 export function transferTotal(transfer: TransferRate): number | null {
   return sumReadings([transfer.received, transfer.sent]);
 }
@@ -41,13 +57,21 @@ export interface FleetfilesCapacity {
   total_bytes: number | null;
   allocated_bytes: number | null;
   used_bytes: number | null;
+  system_used_bytes?: number | null;
   recorded_only: boolean;
 }
 
-export function fleetfilesBarPercentages(storage: FleetfilesCapacity | null) {
+export function performanceStorageUsed(storage: FleetfilesCapacity | null | undefined, scope: PerformanceScope): number | null {
+  return (scope === "system" ? storage?.system_used_bytes : storage?.used_bytes) ?? null;
+}
+
+export function fleetfilesBarPercentages(storage: FleetfilesCapacity | null, scope: PerformanceScope = "allmystuff") {
   const share = (bytes: number | null) => bytes === null || !storage?.total_bytes
     ? null : Math.min(100, Math.max(0, bytes * 100 / storage.total_bytes));
-  return { allocated: share(storage?.allocated_bytes ?? null), used: share(storage?.used_bytes ?? null) };
+  return {
+    allocated: scope === "system" ? null : share(storage?.allocated_bytes ?? null),
+    used: share(performanceStorageUsed(storage, scope)),
+  };
 }
 
 export const processRoles = {
@@ -72,6 +96,12 @@ export interface PerformanceSample {
   elapsed_ms: number;
   node_pid: number;
   logical_cpus: number;
+  host?: {
+    cpu_percent: number | null;
+    memory_used_bytes: number | null;
+    memory_total_bytes: number;
+    network_bytes_per_second: number | null;
+  };
   fleetfiles_storage?: FleetfilesCapacity;
   process_io_includes_network: boolean;
   process_io?: {
@@ -96,6 +126,8 @@ export interface PerformancePreviewReading {
   memory: number | null;
   fleetfiles: FleetfilesCapacity | null;
   network: number | null;
+  system: ResourceValues;
+  systemMemoryTotal: number;
 }
 
 type TrafficClass = "keepalive" | "control" | "gossip" | "app" | "other";
@@ -222,6 +254,12 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
     memory: sumReadings([ams.memory, mesh.memory]),
     fleetfiles: sample?.fleetfiles_storage ?? null,
     network: sumReadings([amsTraffic, meshTraffic]),
+    system: {
+      cpu: sample?.host?.cpu_percent ?? null,
+      memory: sample?.host?.memory_used_bytes ?? null,
+      network: sample?.host?.network_bytes_per_second ?? null,
+    },
+    systemMemoryTotal: sample?.host?.memory_total_bytes ?? 0,
   };
   return {
     point, sample, allMyStuff, myOwnMesh, liveMedia, networkRates, applications, background,

@@ -1,6 +1,6 @@
 import {
   keepPerformanceReading, performancePreviewWindow, summarizePerformance,
-  type PerformanceObservation, type PerformanceReading,
+  type PerformanceObservation, type PerformanceReading, type PerformanceScope,
 } from "./performance";
 import { app } from "./store.svelte";
 import { isMobile, isTauri, onPerformance, performanceHistory, setPerformanceForeground } from "./tauri";
@@ -11,6 +11,7 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   const enabled = (mainWindow || popout) && isTauri() && !isMobile();
   let listening = $state(false);
   let visible = $state(false);
+  let scope = $state<PerformanceScope>("allmystuff");
   let history = $state.raw<PerformanceReading[]>([]);
   let latest = $state.raw<ReturnType<typeof summarizePerformance>>();
   let frozen = $state.raw<{ history: readonly PerformanceReading[]; latest: typeof latest }>();
@@ -79,6 +80,8 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
     get dashboardLatest() { return frozen ? frozen.latest : latest; },
     get foreground() { return foreground; },
     get paused() { return !!frozen; },
+    get scope() { return scope; },
+    setScope(value: PerformanceScope) { scope = value; },
     togglePause() { frozen = frozen ? undefined : { history, latest }; },
   };
 }

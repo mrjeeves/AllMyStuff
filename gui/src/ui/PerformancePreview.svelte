@@ -1,12 +1,17 @@
 <script lang="ts">
   import {
-    performanceChartCeiling, performanceMetrics, performancePercent, performancePreviewWindow, type PerformancePreviewReading,
+    performanceMetrics, performancePercent, performancePreviewWindow, performanceStorageUsed,
+    performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope,
   } from "../performance";
   import { humanBytes } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
 
-  let { history = [], id }: { history?: readonly PerformancePreviewReading[]; id?: string } = $props();
+  let { history = [], id, scope = "allmystuff" }: {
+    history?: readonly PerformancePreviewReading[];
+    id?: string;
+    scope?: PerformanceScope;
+  } = $props();
   const metrics = {
     cpu: { label: "CPU", title: "AllMyStuff and MyOwnMesh CPU", color: "#94a9ff", minimum: 0.2 },
     memory: { label: "RAM", title: "AllMyStuff and MyOwnMesh resident memory", color: "#bf9dfb", minimum: 8 * 1024 ** 2 },
@@ -14,25 +19,31 @@
   };
 
   const latest = $derived(history.at(-1));
+  const system = $derived(scope === "system");
+  const storageUsed = $derived(performanceStorageUsed(latest?.fleetfiles, scope));
   const tiles = $derived(performanceMetrics.map((key) => {
     if (key === "fleetfiles") return { key };
     const { label, title, color, minimum } = metrics[key];
-    const value = latest?.[key] ?? null;
-    const points = history.map((reading) => ({ time: reading.time, value: reading[key] }));
+    const value = performanceTrendValue(latest, key, scope);
+    const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, key, scope) }));
     const text = value === null ? "—" : key === "cpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
-    return { key, label, title, color, text, series: [{ points, color }], ceiling: performanceChartCeiling(points, minimum) };
+    return {
+      key, label, title: system ? `System ${label}` : title, color, text, series: [{ points, color }],
+      ceiling: performanceTrendCeiling(latest, key, scope, points, minimum),
+    };
   }));
 </script>
 
-<span class="performance-preview" {id} aria-label="Local performance history">
+<span class="performance-preview" {id} aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
   {#each tiles as tile (tile.key)}
     {#if tile.key === "fleetfiles"}
       <span class="mini" style:--metric-ink="#e9be81">
         <span class="readout">
-          <span>Fleetfiles</span><strong>{latest?.fleetfiles?.used_bytes == null ? "—" : humanBytes(latest.fleetfiles.used_bytes)}{latest?.fleetfiles?.used_bytes != null && latest.fleetfiles.recorded_only ? "*" : ""}</strong>
+          <span>{system ? "Storage" : "Fleetfiles"}</span>
+          <strong>{storageUsed === null ? "—" : humanBytes(storageUsed)}{!system && storageUsed !== null && latest?.fleetfiles?.recorded_only ? "*" : ""}</strong>
         </span>
-        <span class="mini-capacity"><FleetfilesCapacityBar storage={latest?.fleetfiles} labels /></span>
+        <span class="mini-capacity"><FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} labels /></span>
       </span>
     {:else}
     <span class="mini" title={tile.title + " · " + tile.text}

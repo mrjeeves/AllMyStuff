@@ -377,6 +377,10 @@ with a marker for the allocated amount and a fill for the local file bodies
 and cache in use. An asterisk marks the last recorded usage when the Fleetfiles
 mount is unavailable.
 
+Use **System** in the dashboard or popout to see total device CPU, RAM,
+network traffic, and storage usage. **AllMyStuff** is the default and shows
+the impact of AllMyStuff and MyOwnMesh.
+
 Choose **Pop out** to open the compact four-metric widget. Choose **Expand**
 for the full dashboard. Shrink the window or choose **Compact** to return
 to the widget.

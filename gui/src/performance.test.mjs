@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
-  performancePreviewInterval, performancePreviewWindow, performanceSampleInterval, processUsage, summarizePerformance,
+  performancePreviewInterval, performancePreviewWindow, performanceSampleInterval,
+  performanceTrendCeiling, performanceTrendValue, processUsage, summarizePerformance,
 } from "./performance.ts";
 
 function sample(elapsed, counters = {}) {
@@ -110,4 +111,24 @@ test("Fleetfiles markers and fill are measured against total local capacity", ()
   assert.deepEqual(fleetfilesBarPercentages({ ...storage, allocated_bytes: 3000 }), { allocated: 100, used: 5 });
   assert.deepEqual(fleetfilesBarPercentages({ ...storage, allocated_bytes: 0, used_bytes: 0 }), { allocated: 0, used: 0 });
   assert.deepEqual(fleetfilesBarPercentages({ ...storage, total_bytes: null }), { allocated: null, used: null });
+});
+
+test("system and app modes read distinct measurements from the same sample", () => {
+  const { point } = summarizePerformance({
+    time: 30_000,
+    sampledAt: 30_000,
+    sample: {
+      ...sample(30_000),
+      host: { cpu_percent: 27, memory_used_bytes: 1500, memory_total_bytes: 2000, network_bytes_per_second: 750 },
+      fleetfiles_storage: { total_bytes: 4000, allocated_bytes: 500, used_bytes: 100, system_used_bytes: 2400, recorded_only: false },
+    },
+    networks: [],
+  });
+  assert.equal(performanceTrendValue(point, "memory", "allmystuff"), 200);
+  assert.equal(performanceTrendValue(point, "cpu", "system"), 27);
+  assert.equal(performanceTrendValue(point, "memory", "system"), 1500);
+  assert.equal(performanceTrendValue(point, "network", "system"), 750);
+  assert.equal(performanceTrendCeiling(point, "cpu", "system", [], 1), 100);
+  assert.equal(performanceTrendCeiling(point, "memory", "system", [], 1), 2000);
+  assert.deepEqual(fleetfilesBarPercentages(point.fleetfiles, "system"), { allocated: null, used: 60 });
 });

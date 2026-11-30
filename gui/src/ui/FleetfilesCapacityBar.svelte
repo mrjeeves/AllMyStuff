@@ -1,27 +1,30 @@
 <script lang="ts">
-  import { fleetfilesBarPercentages, type FleetfilesCapacity } from "../performance";
+  import { fleetfilesBarPercentages, performanceStorageUsed, type FleetfilesCapacity, type PerformanceScope } from "../performance";
   import { humanBytes } from "../types";
 
-  let { storage = null, details = false, labels = false }: {
+  let { storage = null, details = false, labels = false, scope = "allmystuff" }: {
     storage?: FleetfilesCapacity | null;
     details?: boolean;
     labels?: boolean;
+    scope?: PerformanceScope;
   } = $props();
 
-  const positions = $derived(fleetfilesBarPercentages(storage));
+  const system = $derived(scope === "system");
+  const positions = $derived(fleetfilesBarPercentages(storage, scope));
   const format = (value?: number | null) => value == null ? "—" : humanBytes(value);
-  const used = $derived(format(storage?.used_bytes));
+  const used = $derived(format(performanceStorageUsed(storage, scope)));
   const allocated = $derived(format(storage?.allocated_bytes));
   const total = $derived(format(storage?.total_bytes));
-  const recorded = $derived(storage?.recorded_only && storage.used_bytes !== null);
-  const description = $derived(`${used} used, ${allocated} allocated to Fleetfiles, ${total} total local storage${recorded ? ". Usage last recorded before Fleetfiles became unavailable." : ""}`);
+  const recorded = $derived(!system && storage?.recorded_only && storage.used_bytes !== null);
+  const description = $derived(system ? `${used} used, ${total} total local storage`
+    : `${used} used, ${allocated} allocated to Fleetfiles, ${total} total local storage${recorded ? ". Usage last recorded before Fleetfiles became unavailable." : ""}`);
 </script>
 
 <span class="capacity" class:details class:labels role="img" aria-label={description} title={description}>
   {#if details}
-    <span class="values">
+    <span class="values" class:system>
       <span class="used"><small>{recorded ? "Last recorded usage" : "Used"}</small><strong>{used}</strong></span>
-      <span class="allocated"><small>Fleetfiles allocation</small><strong>{allocated}</strong></span>
+      {#if !system}<span><small>Fleetfiles allocation</small><strong>{allocated}</strong></span>{/if}
       <span><small>Total local storage</small><strong>{total}</strong></span>
     </span>
   {/if}
@@ -37,7 +40,7 @@
   {#if details}
     <span class="scale"><span>0</span><span>{total}</span></span>
   {:else if labels}
-    <span class="scale"><span>{allocated} alloc.</span><span>{total} total</span></span>
+    <span class="scale"><span>{system ? "0" : `${allocated} alloc.`}</span><span>{total} total</span></span>
   {/if}
 </span>
 
@@ -56,6 +59,7 @@
   .details .marker { inset-block: -3px; width: 2px; }
   .details .scale { font-size: 0.68rem; }
   .values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
+  .values.system { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .values > span { display: grid; align-content: space-between; gap: 0.16rem; }
   .values > span:last-child { text-align: right; }
   .values small { color: var(--ink-soft); font-size: 0.7rem; }

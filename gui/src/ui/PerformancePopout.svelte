@@ -3,6 +3,7 @@
   import type { PerformanceMetric } from "../performance";
   import { openPerformanceDestination, resizePerformanceWindow, type PerformanceDestination } from "../tauri";
   import PerformancePreview from "./PerformancePreview.svelte";
+  import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import PerformanceWorkspace from "./PerformanceWorkspace.svelte";
 
   const monitor = usePerformanceMonitor(false, () => true, true);
@@ -28,10 +29,11 @@
   {#if compact}
     <header>
       <span>2 s refresh</span>
+      <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} />
       <button class="btn small" onclick={() => run(resizePerformanceWindow(false))}>Expand</button>
     </header>
     <div class="widget">
-      <PerformancePreview history={monitor.history} />
+      <PerformancePreview history={monitor.history} scope={monitor.scope} />
     </div>
   {:else}
     <PerformanceWorkspace
@@ -50,8 +52,9 @@
 <style>
   .performance-popout { height: 100dvh; overflow: auto; padding: 0.72rem; }
   .performance-popout.compact { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0.35rem; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 0.1rem 0.24rem; }
-  header > span { font-size: 0.69rem; color: var(--ink-soft); }
+  header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0.25rem; align-items: center; padding: 0.1rem 0.24rem; }
+  header > span { font-size: 0.69rem; color: var(--ink-soft); white-space: nowrap; }
+  header > button { justify-self: end; }
   .widget { min-height: 0; }
   .error { font-size: 0.75rem; color: var(--bad); margin: 0.25rem; }
 </style>

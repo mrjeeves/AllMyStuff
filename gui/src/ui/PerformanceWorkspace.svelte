@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    performanceChartCeiling, performanceHistoryWindow, performanceMetrics, performancePercent, processRoles,
+    performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
+    performanceTrendCeiling, performanceTrendValue, processRoles,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
@@ -10,6 +11,7 @@
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
+  import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
 
   let { onSelect, monitor, onCompact, onStorage = () => app.openSettings("files"), activeMetric = $bindable<PerformanceMetric>("cpu") }: {
@@ -33,6 +35,8 @@
 
   const unavailable: TransferRate = { received: null, sent: null };
   const reading = $derived(monitor.dashboardLatest);
+  const scope = $derived(monitor.scope);
+  const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
   const sample = $derived(reading?.sample);
   const allMyStuff = $derived(reading?.allMyStuff ?? []);
@@ -45,21 +49,33 @@
   const meshUnavailable = $derived(reading?.meshUnavailable ?? false);
   const sampleTime = $derived(reading?.sampledAt);
   const latest = $derived(reading?.point);
+  const storageUsed = $derived(performanceStorageUsed(latest?.fleetfiles, scope));
+  const metricName = $derived(system && activeMetric === "fleetfiles" ? "Storage" : metrics[activeMetric].name);
+  const metricDetail = $derived(system ? {
+    cpu: "Whole-device CPU usage",
+    memory: "Physical memory in use",
+    network: "System network interface traffic",
+    fleetfiles: "Usage across local writable volumes",
+  }[activeMetric] : metrics[activeMetric].detail);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
   const activeSeries = $derived.by(() => {
     const metric = activeMetric;
     if (metric === "fleetfiles") return [];
+    if (system) return [{ color: metrics[metric].ink, points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
     return [
       { color: amsColor, points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
       { color: meshColor, points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
     ];
   });
-  const activeCeiling = $derived(performanceChartCeiling(activeSeries.flatMap(({ points }) => points), metrics[activeMetric].minimum));
+  const activeCeiling = $derived(activeMetric === "fleetfiles" ? 1 : performanceTrendCeiling(
+    latest, activeMetric, scope, activeSeries.flatMap(({ points }) => points), metrics[activeMetric].minimum,
+  ));
+  const hasReading = $derived(activeSeries.some(({ points }) => points.at(-1)?.value != null));
   const sparklines = $derived(performanceMetrics.map((id) => {
     if (id === "fleetfiles") return { id };
-    const points = history.map((reading) => ({ time: reading.time, value: reading[id] }));
-    return { id, series: [{ points, color: metrics[id].ink }], ceiling: performanceChartCeiling(points, metrics[id].minimum) };
+    const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, id, scope) }));
+    return { id, series: [{ points, color: metrics[id].ink }], ceiling: performanceTrendCeiling(latest, id, scope, points, metrics[id].minimum) };
   }));
   const serviceLabel = $derived(!app.serviceInfo ? "Checking Always On"
     : app.serviceInfo.running ? "Always On running"
@@ -106,6 +122,7 @@
           <span aria-hidden="true"></span>{paused ? "Paused" : monitor.foreground ? "2 s refresh" : "30 s refresh"}
         </span>
       </div>
+      <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
       <div class="toolbar-actions">
         {#if sampleTime}
           <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
@@ -130,12 +147,12 @@
           <button class="metric" class:active={activeMetric === id} aria-pressed={activeMetric === id}
             style:--metric-ink={metrics[id].ink} onclick={() => (activeMetric = id)}>
             <span class="metric-copy">
-              <span>{metrics[id].name}</span>
-              <strong>{metricValue(id, (id === "fleetfiles" ? latest?.fleetfiles?.used_bytes : latest?.[id]) ?? null)}</strong>
+              <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
+              <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
             </span>
             <span class="sparkline" class:storage-track={id === "fleetfiles"} aria-hidden="true">
               {#if spark.id === "fleetfiles"}
-                <FleetfilesCapacityBar storage={latest?.fleetfiles} />
+                <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} />
               {:else}
                 <PerformanceChart series={spark.series} end={chartEnd} ceiling={spark.ceiling} compact />
               {/if}
@@ -144,23 +161,27 @@
         {/each}
       </div>
 
-      <section class="panel trend" aria-label={activeMetric === "fleetfiles" ? "Fleetfiles capacity" : metrics[activeMetric].name + " history"}>
+      <section class="panel trend" aria-label={metricName + (activeMetric === "fleetfiles" ? " capacity" : " history")}>
         <header class="trend-head">
-          <div><h2>{metrics[activeMetric].name}</h2><p>{metrics[activeMetric].detail}</p></div>
+          <div><h2>{metricName}</h2><p>{metricDetail}</p></div>
           {#if activeMetric !== "fleetfiles"}
           <dl class="legend">
+            {#if system}
+            <div style:--series={metrics[activeMetric].ink}><dt>System</dt><dd>{metricValue(activeMetric, performanceTrendValue(latest, activeMetric, scope))}</dd></div>
+            {:else}
             <div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>
             <div style:--series={meshColor}><dt>MyOwnMesh</dt><dd>{metricValue(activeMetric, latest?.mesh[activeMetric] ?? null)}</dd></div>
+            {/if}
           </dl>
           {/if}
         </header>
         {#if activeMetric === "fleetfiles"}
-          <FleetfilesCapacityBar storage={latest?.fleetfiles} details />
+          <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
         {:else}
         <div class="plot-layout">
           <div class="plot">
             <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
-            {#if !latest || (latest.ams[activeMetric] === null && latest.mesh[activeMetric] === null && !paused && !processUnavailable && !meshUnavailable)}
+            {#if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
               <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
             {/if}
           </div>
@@ -213,7 +234,7 @@
       </section>
 
       <section class="panel breakdown-panel">
-        <header><h2>Network traffic</h2><button class="btn small" onclick={() => onSelect("private-networking")}>Manage meshes</button></header>
+        <header><h2>{system ? "App network traffic" : "Network traffic"}</h2><button class="btn small" onclick={() => onSelect("private-networking")}>Manage meshes</button></header>
         {#if meshUnavailable}<p role="status">MyOwnMesh traffic readings are unavailable.</p>{/if}
         <div class="table-wrap">
           <table aria-label="Network traffic rates">
@@ -260,7 +281,8 @@
   .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums; --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2)); }
   .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
-  .toolbar { padding: 0.1rem 0 0.12rem; }
+  .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
+  .toolbar-actions { justify-content: flex-end; }
   h2, p, dd, dl { margin: 0; }
   h2 { font-size: 0.9rem; }
   .device-heading h2 { font-size: 1.03rem; letter-spacing: -0.015em; }
@@ -322,6 +344,7 @@
   .process-io dd { font-weight: 650; }
   @media (max-width: 950px) { .breakdown { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 680px) {
+    .toolbar { display: flex; }
     .overview { grid-template-columns: minmax(0, 1fr); }
     .metric-list { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto; }
     .metric { grid-template-columns: minmax(0, 1fr); }

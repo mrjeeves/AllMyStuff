@@ -350,8 +350,8 @@ export function localFileIcon(path: string): Promise<string | null> {
     : Promise.resolve(null);
 }
 
-export function localFileOpen(path: string, reveal = false): Promise<void> {
-  return requiredInvoke("local_file_open", { path, reveal });
+export function localFileOpen(path: string, reveal = false, application?: string): Promise<void> {
+  return requiredInvoke("local_file_open", { path, reveal, application });
 }
 
 export function localFileContextMenu(path: string): Promise<void> {

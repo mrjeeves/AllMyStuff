@@ -72,7 +72,7 @@ impl LocalFileOperations {
         destination: String,
         kind: LocalFileOperationKind,
     ) -> Result<LocalFileOperationResult, String> {
-        let pairs = plan_pairs(paths, &destination)?;
+        let pairs = plan_pairs(paths, &destination, kind)?;
         let copied_signatures = execute(kind, &pairs)?;
         let result_paths = pairs
             .iter()
@@ -181,7 +181,11 @@ impl LocalFileOperations {
     }
 }
 
-fn plan_pairs(paths: Vec<String>, destination: &str) -> Result<Vec<Pair>, String> {
+fn plan_pairs(
+    paths: Vec<String>,
+    destination: &str,
+    kind: LocalFileOperationKind,
+) -> Result<Vec<Pair>, String> {
     if paths.is_empty() {
         return Err("select at least one file or folder".into());
     }
@@ -206,14 +210,24 @@ fn plan_pairs(paths: Vec<String>, destination: &str) -> Result<Vec<Pair>, String
         let name = source
             .file_name()
             .ok_or_else(|| format!("{} has no file name", source.to_string_lossy()))?;
-        let folded = name.to_string_lossy().to_lowercase();
+        let same_folder = source.parent() == Some(destination.as_path());
+        let target = if same_folder && kind == LocalFileOperationKind::Copy {
+            duplicate_path(&source, &destination, &seen_names)?
+        } else {
+            destination.join(name)
+        };
+        let folded = target
+            .file_name()
+            .unwrap_or(name)
+            .to_string_lossy()
+            .to_lowercase();
         if !seen_names.insert(folded) {
             return Err(format!(
                 "more than one selected item is named {}",
                 name.to_string_lossy()
             ));
         }
-        if source.parent() == Some(destination.as_path()) {
+        if same_folder && kind == LocalFileOperationKind::Move {
             return Err(format!(
                 "{} is already in that folder",
                 name.to_string_lossy()
@@ -225,7 +239,6 @@ fn plan_pairs(paths: Vec<String>, destination: &str) -> Result<Vec<Pair>, String
                 source.to_string_lossy()
             ));
         }
-        let target = destination.join(name);
         if target.exists() {
             return Err(format!(
                 "{} already contains {}",
@@ -242,6 +255,38 @@ fn plan_pairs(paths: Vec<String>, destination: &str) -> Result<Vec<Pair>, String
         return Err("select at least one file or folder".into());
     }
     Ok(pairs)
+}
+
+fn duplicate_path(
+    source: &Path,
+    destination: &Path,
+    reserved: &HashSet<String>,
+) -> Result<PathBuf, String> {
+    let (stem, extension) = if source.is_dir() {
+        (source.file_name(), None)
+    } else {
+        (source.file_stem(), source.extension())
+    };
+    let stem = stem.ok_or("the source has no file name")?;
+    for number in 1..=10_000 {
+        let mut name = stem.to_os_string();
+        name.push(" - Copy");
+        if number > 1 {
+            name.push(format!(" ({number})"));
+        }
+        if let Some(extension) = extension {
+            name.push(".");
+            name.push(extension);
+        }
+        let target = destination.join(&name);
+        if !reserved.contains(&name.to_string_lossy().to_lowercase()) && !target.exists() {
+            return Ok(target);
+        }
+    }
+    Err(format!(
+        "couldn't choose a copy name for {}",
+        source.display()
+    ))
 }
 
 fn execute(kind: LocalFileOperationKind, pairs: &[Pair]) -> Result<Vec<u64>, String> {
@@ -322,7 +367,7 @@ fn execute_copy(pairs: &[Pair]) -> Result<Vec<u64>, String> {
     }
     let mut committed: Vec<Pair> = Vec::new();
     for (staged_pair, final_pair) in staged.iter().zip(pairs) {
-        if let Err(error) = fs::rename(&staged_pair.to, &final_pair.to) {
+        if let Err(error) = publish_copy(&staged_pair.to, &final_pair.to) {
             for done in committed.iter().rev() {
                 let staged_back = stage.join(done.to.file_name().expect("target has a name"));
                 let _ = fs::rename(&done.to, staged_back);
@@ -337,6 +382,52 @@ fn execute_copy(pairs: &[Pair]) -> Result<Vec<u64>, String> {
     }
     let _ = fs::remove_dir(&stage);
     pairs.iter().map(|pair| tree_signature(&pair.to)).collect()
+}
+
+// A different window or the Fleetfiles watcher can create the chosen name
+// while a copy is being staged. Publish without replacing that entry.
+#[cfg(windows)]
+fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+
+    let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(std::io::Error::other)
+}
+
+#[cfg(unix)]
+fn publish_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
@@ -478,6 +569,42 @@ mod tests {
         fs::write(destination.join("one.txt"), b"changed").unwrap();
         assert!(history.undo().unwrap_err().contains("changed after"));
         assert_eq!(fs::read(destination.join("one.txt")).unwrap(), b"changed");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn copying_in_place_uses_a_new_name_and_preserves_the_original() {
+        let root = temp("duplicate");
+        let source = root.join("one.txt");
+        let existing = root.join("one - Copy.txt");
+        let duplicate = root.join("one - Copy (2).txt");
+        fs::write(&source, b"original").unwrap();
+        fs::write(&existing, b"existing copy").unwrap();
+        let mut history = LocalFileOperations::default();
+        history
+            .apply(
+                vec![source.to_string_lossy().into_owned()],
+                root.to_string_lossy().into_owned(),
+                LocalFileOperationKind::Copy,
+            )
+            .unwrap();
+        assert_eq!(fs::read(&duplicate).unwrap(), b"original");
+        history.undo().unwrap();
+        assert!(!duplicate.exists());
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        assert_eq!(fs::read(&existing).unwrap(), b"existing copy");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn publishing_a_copy_preserves_a_target_created_after_preflight() {
+        let root = temp("publish-copy");
+        let staged = root.join("staged");
+        let target = root.join("target");
+        fs::write(&staged, b"staged copy").unwrap();
+        fs::write(&target, b"new target").unwrap();
+        assert!(publish_copy(&staged, &target).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"new target");
         fs::remove_dir_all(root).unwrap();
     }
 

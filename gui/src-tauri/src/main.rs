@@ -1959,7 +1959,11 @@ async fn local_file_preview(path: String) -> Result<LocalPreview, String> {
     .map_err(|e| e.to_string())?
 }
 
-fn launch_native(path: &Path, reveal: bool) -> Result<(), String> {
+fn launch_native(path: &Path, reveal: bool, application: Option<&Path>) -> Result<(), String> {
+    #[cfg(not(target_os = "macos"))]
+    if application.is_some() {
+        return Err("Choosing an application is only available on macOS".into());
+    }
     #[cfg(windows)]
     let status = {
         let mut command = std::process::Command::new("explorer.exe");
@@ -1973,13 +1977,36 @@ fn launch_native(path: &Path, reveal: bool) -> Result<(), String> {
         command.status()
     };
     #[cfg(target_os = "macos")]
-    let status = {
+    {
         let mut command = std::process::Command::new("/usr/bin/open");
         if reveal {
             command.arg("-R");
+        } else if let Some(application) = application {
+            if !application.is_absolute()
+                || application
+                    .extension()
+                    .is_none_or(|ext| !ext.eq_ignore_ascii_case("app"))
+                || !application.is_dir()
+            {
+                return Err("Choose an installed macOS application".into());
+            }
+            command.arg("-a").arg(application);
         }
-        command.arg(path).status()
-    };
+        let result = command
+            .arg("--")
+            .arg(path)
+            .output()
+            .map_err(|error| error.to_string())?;
+        if result.status.success() {
+            return Ok(());
+        }
+        let detail = String::from_utf8_lossy(&result.stderr);
+        return Err(if detail.trim().is_empty() {
+            format!("native file browser exited with {}", result.status)
+        } else {
+            detail.trim().to_owned()
+        });
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     let status = {
         let target = if reveal && path.is_file() {
@@ -1989,6 +2016,7 @@ fn launch_native(path: &Path, reveal: bool) -> Result<(), String> {
         };
         std::process::Command::new("xdg-open").arg(target).status()
     };
+    #[cfg(not(target_os = "macos"))]
     status.map_err(|e| e.to_string()).and_then(|status| {
         if status.success() {
             Ok(())
@@ -1999,10 +2027,20 @@ fn launch_native(path: &Path, reveal: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn local_file_open(path: String, reveal: bool) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || launch_native(&PathBuf::from(path), reveal))
-        .await
-        .map_err(|e| e.to_string())?
+async fn local_file_open(
+    path: String,
+    reveal: bool,
+    application: Option<String>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        launch_native(
+            Path::new(&path),
+            reveal,
+            application.as_deref().map(Path::new),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(windows)]
@@ -2311,9 +2349,34 @@ async fn local_file_operation_state(
     Ok(state.local_file_operations.lock().state())
 }
 
-/// Publish real local file references to the OS clipboard. This uses the
-/// node's long-lived native clipboard owner, so Finder/Explorer and the mesh
-/// clipboard watcher see exactly the same selection as the Files workspace.
+/// Windows clipboard data belongs to the interactive session. The GUI must
+/// publish file references itself when the node is running as a service.
+#[cfg(windows)]
+#[tauri::command]
+async fn local_file_clipboard_set(paths: Vec<String>) -> Result<(), String> {
+    use clipboard_win::{formats::FileList, Clipboard, Setter};
+
+    tokio::task::spawn_blocking(move || {
+        if paths.is_empty() {
+            return Err("select at least one file or folder".into());
+        }
+        for path in &paths {
+            if !Path::new(path).exists() {
+                return Err(format!("{path} no longer exists"));
+            }
+        }
+        let _clipboard = Clipboard::new_attempts(10).map_err(|error| error.to_string())?;
+        FileList
+            .write_clipboard(&paths)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// On Unix the node owns the long-lived clipboard context so X11 selections
+/// remain available to the file manager after the command returns.
+#[cfg(not(windows))]
 #[tauri::command]
 async fn local_file_clipboard_set(
     state: State<'_, AppState>,
@@ -2338,26 +2401,36 @@ struct LocalFileClipboardData {
 }
 
 #[cfg(windows)]
-fn clipboard_prefers_move() -> bool {
-    use clipboard_win::{formats::RawData, get_clipboard, register_format};
-    let Some(format) = register_format("Preferred DropEffect") else {
-        return false;
+#[tauri::command]
+async fn local_file_clipboard_get() -> Result<LocalFileClipboardData, String> {
+    use clipboard_win::{
+        formats::{FileList, Format, RawData},
+        get, register_format, Clipboard,
     };
-    let Ok(bytes): Result<Vec<u8>, _> = get_clipboard(RawData(format.get())) else {
-        return false;
-    };
-    bytes
-        .get(..4)
-        .and_then(|value| value.try_into().ok())
-        .map(u32::from_le_bytes)
-        == Some(2)
+
+    tokio::task::spawn_blocking(|| {
+        let _clipboard = Clipboard::new_attempts(10).map_err(|error| error.to_string())?;
+        let paths = if FileList.is_format_avail() {
+            get(FileList).map_err(|error| error.to_string())?
+        } else {
+            Vec::new()
+        };
+        // Read the Explorer cut/copy intent while the same file list is locked.
+        let effect: Option<Vec<u8>> = register_format("Preferred DropEffect")
+            .and_then(|format| get(RawData(format.get())).ok());
+        let prefers_move = effect
+            .and_then(|bytes| Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?)))
+            == Some(2);
+        Ok(LocalFileClipboardData {
+            paths,
+            prefers_move,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(not(windows))]
-fn clipboard_prefers_move() -> bool {
-    false
-}
-
 #[tauri::command]
 async fn local_file_clipboard_get(
     state: State<'_, AppState>,
@@ -2370,7 +2443,7 @@ async fn local_file_clipboard_get(
     let paths = serde_json::from_value(value).map_err(|error| error.to_string())?;
     Ok(LocalFileClipboardData {
         paths,
-        prefers_move: clipboard_prefers_move(),
+        prefers_move: false,
     })
 }
 

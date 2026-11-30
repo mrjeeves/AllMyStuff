@@ -5,6 +5,7 @@
   import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
   import { groupFilesMappedDrives, type FilesMappedDrive } from "../files-mapped-drives";
   import {
+    clientLog,
     filesCanvasApply,
     fleetfilesLocalDesktop,
     fleetfilesLogicalList,
@@ -52,6 +53,9 @@
     onFleetfilesChanged,
     type NativeFileDragEvent,
     type LocalFileEntry,
+    type LocalFileConflict,
+    type LocalFileConflictChoice,
+    type LocalFileConflictResolution,
     type LocalFileLocation,
     type SystemMappedDrive,
     type NativeDriveInfo,
@@ -197,9 +201,14 @@
   let workspaceContext = $state<{ x: number; y: number; anchorX: number | null; anchorY: number | null } | null>(null);
   let suppressContextMenuUntil = 0;
   let clipboardIntent: { paths: string[]; kind: "copy" | "move" } | null = null;
+  let clipboardWrite = Promise.resolve();
   let canUndoFileOperation = $state(false);
   let canRedoFileOperation = $state(false);
   let fileOperationBusy = $state(false);
+  let conflictPrompt = $state<{ file: LocalFileConflict; remaining: number } | null>(null);
+  let repeatConflictChoice = $state(false);
+  let resolveConflict: ((choice: { action: LocalFileConflictChoice; repeat: boolean } | null) => void) | null = null;
+  let workspaceClosed = false;
   let thumbnails = $state<Record<string, string>>({});
   let nativeIcons = $state<Record<string, string>>({});
   let history = $state<string[]>([]);
@@ -2061,6 +2070,8 @@
       window.removeEventListener("keydown", fileCommandKeydown);
       window.removeEventListener("contextmenu", showWorkspaceContextMenu);
       mounted = false;
+      workspaceClosed = true;
+      finishConflict(null);
       document.removeEventListener("visibilitychange", remoteDirectoryVisibilityChanged);
       document.removeEventListener("visibilitychange", refreshDriveList);
       window.removeEventListener("focus", refreshDriveList);
@@ -2821,13 +2832,29 @@
     const next = new Set(openingEntryIds);
     if (busy) next.add(id); else next.delete(id);
     openingEntryIds = next;
-  }, (item, error) => app.toast("warn", `Couldn't open ${displayName(item)}: ${String(error)}`));
+  }, (item, error) => {
+    if (item.logicalPath) clientLog(`Fleetfiles open failed: ${String(error)}`);
+    app.toast("warn", `Couldn't open ${displayName(item)}: ${String(error)}`);
+  });
 
   async function open(item: WorkspaceEntry) {
     await openWithFeedback(item, () => openEntry(item));
   }
 
-  async function openEntry(item: WorkspaceEntry) {
+  async function openWithApplication(item: WorkspaceEntry) {
+    context = null;
+    await openWithFeedback(item, async () => {
+      const { open: choose } = await import("@tauri-apps/plugin-dialog");
+      const application = await choose({
+        title: "Choose an application",
+        defaultPath: "/Applications",
+        filters: [{ name: "Applications", extensions: ["app"] }],
+      });
+      if (typeof application === "string") await openEntry(item, application);
+    });
+  }
+
+  async function openEntry(item: WorkspaceEntry, application?: string) {
     if (item.computerNode) {
       await navigateComputer(item.binding.deviceId, item.binding.deviceLabel);
       return;
@@ -2843,17 +2870,20 @@
         return;
       }
       if (!item.logicalMaterialized) {
-        try {
-          const local = await fleetfilesMaterialize(item.logicalPath);
-          if (local.path) {
-            item.path = local.path;
-            item.logicalMaterialized = true;
-            item.virtualItem = false;
-            await localFileOpen(local.path);
-            return;
-          }
-        } catch (error) {
-          console.info("Local Fleetfiles materialization was unavailable:", error);
+        let materializeError: unknown;
+        const local = await fleetfilesMaterialize(item.logicalPath).catch((error) => {
+          materializeError = error;
+          return null;
+        });
+        if (local?.path) {
+          item.path = local.path;
+          item.logicalMaterialized = true;
+          item.virtualItem = false;
+          await localFileOpen(local.path, false, application);
+          return;
+        }
+        if (application) {
+          throw materializeError ?? new Error("Couldn't make this FleetFiles file available to the chosen app");
         }
         const relative = item.logicalPath.replace(/^Desktop\/?/, "");
         for (const storage of logicalStorageDevices) {
@@ -2881,8 +2911,7 @@
             console.info(`Fleetfiles body was not available on ${node.label}:`, error);
           }
         }
-        app.toast("warn", `No online Fleetfiles replica currently has ${displayName(item)}`);
-        return;
+        throw materializeError ?? new Error("No online Fleetfiles replica has this file");
       }
     }
     if (item.binding.kind === "remote") {
@@ -2910,7 +2939,7 @@
       return;
     }
     if (item.dir) await navigate(item.path);
-    else await localFileOpen(item.path);
+    else await localFileOpen(item.path, false, application);
   }
 
   async function openRemoteFile(session: RemoteSession, item: WorkspaceEntry) {
@@ -3092,7 +3121,7 @@
   // local operation commands
   function selectedFileItems(seed?: WorkspaceEntry): WorkspaceEntry[] {
     const ids = seed && !selectedIds.has(seed.id) ? new Set([seed.id]) : selectedIds;
-    return entries.filter((entry) => ids.has(entry.id) && !entry.computerNode && !entry.virtualItem);
+    return visible.filter((entry) => ids.has(entry.id) && !entry.computerNode && !entry.virtualItem);
   }
 
   function sameClipboardPaths(left: string[], right: string[]): boolean {
@@ -3106,14 +3135,53 @@
       return target.dir && target.binding.kind === "local" && !target.computerNode ? target.path : null;
     }
     if (currentRemoteDirectory || computerHome) return null;
-    return fleetHome ? localRootPath : path;
+    if (logicalDirectory) return fleetfilesRootPath ? logicalPhysicalPath(logicalDirectory) : null;
+    return (fleetHome ? localRootPath : path) || null;
+  }
+
+  function finishConflict(action: LocalFileConflictChoice | null) {
+    const resolve = resolveConflict;
+    resolveConflict = null;
+    conflictPrompt = null;
+    resolve?.(action ? { action, repeat: repeatConflictChoice } : null);
+  }
+
+  function showConflictDialog(dialog: HTMLDialogElement) {
+    dialog.showModal();
+  }
+
+  async function commitLocalFileOperation(paths: string[], destination: string, kind: "copy" | "move") {
+    const resolutions = new Map<string, LocalFileConflictResolution>();
+    while (!workspaceClosed) {
+      const result = await localFileOperationApply(paths, destination, kind, [...resolutions.values()]);
+      if (!("conflicts" in result)) return result;
+      if (workspaceClosed) break;
+      let repeat: LocalFileConflictChoice | null = null;
+      for (const [index, file] of result.conflicts.entries()) {
+        let choice: LocalFileConflictChoice | null = repeat && (repeat === "keepBoth" || file.replacementVersion) ? repeat : null;
+        if (!choice) {
+          const selection = await new Promise<{ action: LocalFileConflictChoice; repeat: boolean } | null>((resolve) => {
+            resolveConflict = resolve;
+            repeatConflictChoice = false;
+            conflictPrompt = { file, remaining: result.conflicts.length - index - 1 };
+          });
+          if (!selection || workspaceClosed) return null;
+          choice = selection.action;
+          if (selection.repeat) repeat = choice;
+        }
+        const { source, target, replacementVersion } = file;
+        resolutions.set(source, { source, target, replacementVersion, choice });
+      }
+    }
+    return null;
   }
 
   async function applyLocalFileOperation(paths: string[], destination: string, kind: "copy" | "move"): Promise<boolean> {
     if (fileOperationBusy) return false;
     fileOperationBusy = true;
     try {
-      const result = await localFileOperationApply(paths, destination, kind);
+      const result = await commitLocalFileOperation(paths, destination, kind);
+      if (!result) return false;
       canUndoFileOperation = result.canUndo;
       canRedoFileOperation = result.canRedo;
       if (kind === "move") clearWorkspaceSelection();
@@ -3128,7 +3196,7 @@
     }
   }
 
-  async function copyOrCutSelection(kind: "copy" | "move", seed?: WorkspaceEntry) {
+  function copyOrCutSelection(kind: "copy" | "move", seed?: WorkspaceEntry) {
     const items = selectedFileItems(seed);
     if (!items.length) return;
     if (!items.every((item) => item.binding.kind === "local")) {
@@ -3136,15 +3204,17 @@
       return;
     }
     const paths = items.map((item) => item.path);
-    try {
-      await localFileClipboardSet(paths);
-      clipboardIntent = { paths, kind };
-      context = null;
-      workspaceContext = null;
-      app.toast("ok", `${kind === "move" ? "Cut" : "Copied"} ${items.length} item${items.length === 1 ? "" : "s"} to the system clipboard`);
-    } catch (error) {
-      app.toast("warn", "Couldn't update the system clipboard: " + String(error));
-    }
+    clipboardWrite = clipboardWrite.then(async () => {
+      try {
+        await localFileClipboardSet(paths);
+        clipboardIntent = { paths, kind };
+        context = null;
+        workspaceContext = null;
+        app.toast("ok", `${kind === "move" ? "Cut" : "Copied"} ${items.length} item${items.length === 1 ? "" : "s"} to the system clipboard`);
+      } catch (error) {
+        app.toast("warn", "Couldn't update the system clipboard: " + String(error));
+      }
+    });
   }
 
   async function pasteFiles(target?: WorkspaceEntry) {
@@ -3154,6 +3224,7 @@
       return;
     }
     try {
+      await clipboardWrite;
       const clipboard = await localFileClipboardGet();
       if (!clipboard.paths.length) throw new Error("the system clipboard does not contain files or folders");
       const internalMove = clipboardIntent?.kind === "move"
@@ -3206,16 +3277,31 @@
   }
 
   function fileCommandKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat ||
+      map !== "files" || displayLoading || fileOperationBusy ||
+      document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const target = event.target;
-    if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.repeat) return;
+    if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+    const command = event.ctrlKey || event.metaKey;
+    const remove = !event.shiftKey && ((!command && event.key === "Delete") ||
+      (event.metaKey && !event.ctrlKey && event.key === "Backspace"));
+    if (remove) {
+      const items = selectedFileItems();
+      if (!items.length) return;
+      event.preventDefault();
+      void moveToTrash(items);
+      return;
+    }
+    if (!command) return;
     const key = event.key.toLowerCase();
     if (key === "c" && selectedIds.size) {
       event.preventDefault();
-      void copyOrCutSelection("copy");
+      cancelPendingItemRename();
+      copyOrCutSelection("copy");
     } else if (key === "x" && selectedIds.size) {
       event.preventDefault();
-      void copyOrCutSelection("move");
+      cancelPendingItemRename();
+      copyOrCutSelection("move");
     } else if (key === "v") {
       event.preventDefault();
       void pasteFiles();
@@ -3538,6 +3624,7 @@ function newTransferId(): string {
 
   async function beginReviewedTransfer(dialog: TransferDialog) {
     if (!dialog.impact || dialog.impact.symlinks > 0 || dialog.impact.unreadable > 0) return;
+    if (dialog.localCopy && fileOperationBusy) return;
     const operation: TransferOperation = {
       id: dialog.id,
       phase: dialog.localCopy ? "committing" : "staging",
@@ -3558,7 +3645,11 @@ function newTransferId(): string {
     if (dialog.localCopy) {
       fileOperationBusy = true;
       try {
-        const result = await localFileOperationApply(dialog.paths, dialog.destination, "copy");
+        const result = await commitLocalFileOperation(dialog.paths, dialog.destination, "copy");
+        if (!result) {
+          updateTransferOperation(dialog.id, { phase: "cancelled" });
+          return;
+        }
         canUndoFileOperation = result.canUndo;
         canRedoFileOperation = result.canRedo;
         updateTransferOperation(dialog.id, {
@@ -4254,22 +4345,36 @@ function newTransferId(): string {
     }
   }
 
-  async function moveToTrash(item: WorkspaceEntry) {
-    const remote = item.binding.kind === "remote";
-    const action = remote ? "permanently delete" : `move to the ${platform === "windows" ? "Recycle Bin" : "Trash"}`;
-    if (!window.confirm(`${action[0]!.toUpperCase() + action.slice(1)} “${displayName(item)}”?`)) return;
+  async function moveToTrash(items: WorkspaceEntry[]) {
+    const first = items[0];
+    if (!first || fileOperationBusy) return;
+    const remote = first.binding.kind === "remote";
+    if (items.some((item) => item.binding.kind !== first.binding.kind)) {
+      app.toast("warn", "Select files from one location to delete them");
+      return;
+    }
+    const action = remote ? "Permanently delete" : `Move to the ${platform === "windows" ? "Recycle Bin" : "Trash"}`;
+    const subject = items.length === 1 ? `“${displayName(first)}”` : `${items.length} selected items`;
+    if (!window.confirm(`${action} ${subject}?`)) return;
+    const generation = navigationGeneration;
+    cancelPendingItemRename();
+    fileOperationBusy = true;
     try {
       if (remote) {
-        const session = remoteSession(item.binding.deviceId);
-        if (!session) throw new Error("That device's Files connection is no longer active");
-        await remoteRequest(session, { kind: "delete", path: item.path } as Omit<FileEvent, "req">);
-        entries = entries.filter((entry) => entry.id !== item.id);
+        for (const item of items) {
+          const session = remoteSession(item.binding.deviceId);
+          if (!session) throw new Error("That device's Files connection is no longer active");
+          await remoteRequest(session, { kind: "delete", path: item.path } as Omit<FileEvent, "req">);
+          if (generation === navigationGeneration) entries = entries.filter((entry) => entry.id !== item.id);
+        }
       } else {
-        await localFileTrash([item.path]);
-        refreshWorkspace();
+        await localFileTrash(items.map((item) => item.path));
       }
     } catch (error) {
       app.toast("warn", String(error));
+    } finally {
+      fileOperationBusy = false;
+      if (generation === navigationGeneration && !remote) refreshWorkspace();
     }
   }
 
@@ -4524,8 +4629,13 @@ function newTransferId(): string {
 
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
-<section class="files-workspace" class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange} class:places-hidden={!placesOpen} class:preview-hidden={!previewOpen || !app.filesSettings.showPreview} style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application" aria-label="Files workspace" oncontextmenu={(event) => event.preventDefault()} onpointerdown={() => {
+<section class="files-workspace" class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange} class:places-hidden={!placesOpen} class:preview-hidden={!previewOpen || !app.filesSettings.showPreview} style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application" aria-label="Files workspace" tabindex="-1" oncontextmenu={(event) => event.preventDefault()} onpointerdown={(event) => {
   cancelPendingItemRename();
+  const target = event.target;
+  if (event.button === 0 && target instanceof HTMLElement && target.closest(".browser") &&
+    !target.closest("button, input, select, textarea, [role=button]") && !target.isContentEditable) {
+    event.currentTarget.focus({ preventScroll: true });
+  }
 }}>
   <nav class="filebar" aria-label="File commands">
     <button title="Back" disabled={fleetHome} onclick={goBack}>‹</button>
@@ -4940,6 +5050,27 @@ function newTransferId(): string {
   {/if}
   </aside>
 
+  {#if conflictPrompt}
+    <dialog class="transfer-dialog conflict-dialog" use:showConflictDialog aria-labelledby="file-conflict-title"
+      oncancel={(event) => { event.preventDefault(); finishConflict(null); }}>
+      <h2 id="file-conflict-title">An item with this name already exists</h2>
+      <p><strong>{conflictPrompt.file.name}</strong></p>
+      <p>{conflictPrompt.file.replacementVersion
+        ? "Replace the existing file or keep both by adding a number to the incoming file’s name."
+        : "Keep both by adding a number to the incoming item’s name."}</p>
+      {#if conflictPrompt.remaining > 0}
+        <label class="conflict-repeat"><input type="checkbox" bind:checked={repeatConflictChoice} /> Do this for the remaining files</label>
+      {/if}
+      <div class="transfer-actions">
+        <button onclick={() => finishConflict(null)}>Cancel</button>
+        {#if conflictPrompt.file.replacementVersion}
+          <button onclick={() => finishConflict("replace")}>Replace</button>
+        {/if}
+        <button class="primary" onclick={() => finishConflict("keepBoth")}>Keep both</button>
+      </div>
+    </dialog>
+  {/if}
+
   {#if workspaceContext}
     <div class="context-menu" style={`left:${workspaceContext.x}px;top:${workspaceContext.y}px`} role="menu">
       <button disabled={map !== "files" || computerHome} onclick={() => { workspaceContext = null; void createFolder(); }}>New folder</button>
@@ -4957,6 +5088,9 @@ function newTransferId(): string {
   {#if context}
     <div class="context-menu" style={`left:${context.x}px;top:${context.y}px`} role="menu">
       <button onclick={() => { void open(context!.item); context = null; }}>Open</button>
+      {#if platform === "macos" && !context.item.dir && context.item.binding.kind === "local" && (context.item.logicalPath || nativeEntryPath(context.item))}
+        <button onclick={() => { void openWithApplication(context!.item); }}>Open With…</button>
+      {/if}
       {#if context.item.logicalPath}
         <button onclick={() => { void showVersionHistory(context!.item); }}>Version history</button>
       {/if}
@@ -4978,7 +5112,7 @@ function newTransferId(): string {
         <hr />
         <button onclick={() => { void navigator.clipboard.writeText(context!.item.path); context = null; }}>Copy path</button>
         <hr />
-        <button class="danger" onclick={() => { void moveToTrash(context!.item); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
+        <button class="danger" onclick={() => { void moveToTrash([context!.item]); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
       {/if}
     </div>
   {/if}
@@ -5195,6 +5329,10 @@ function newTransferId(): string {
   .transfer-shade { position: fixed; inset: 0; z-index: 160; display: grid; place-items: center; padding: 1rem; background: oklch(0 0 0 / .48); backdrop-filter: blur(2px); }
   .transfer-dialog { box-sizing: border-box; width: min(34rem, 100%); padding: 1.1rem; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
   .transfer-dialog h2 { margin: 0 0 .8rem; font-size: 1.05rem; }
+  .conflict-dialog { width: min(32rem, calc(100vw - 2rem)); margin: auto; }
+  .conflict-dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .conflict-dialog p { overflow-wrap: anywhere; }
+  .conflict-repeat { display: flex; align-items: center; gap: .4rem; color: var(--ink-soft); font-size: .8rem; }
   .transfer-dialog > p { color: var(--ink-soft); font-size: .78rem; line-height: 1.45; }
   .impact-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .55rem; margin: .65rem 0; }.impact-grid span { display: grid; gap: .12rem; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; color: var(--ink-faint); font-size: .7rem; }.impact-grid b { color: var(--ink); font-size: .9rem; }
   .transfer-dialog .transfer-warning { padding: .6rem .7rem; border: 1px solid color-mix(in oklab, var(--danger) 45%, var(--line)); border-radius: 8px; background: color-mix(in oklab, var(--danger) 9%, transparent); color: var(--danger); }

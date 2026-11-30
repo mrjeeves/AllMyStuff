@@ -315,6 +315,7 @@ enum Work {
 #[derive(Clone, Serialize, Deserialize)]
 enum Mutation {
     Upload(String),
+    Recapture(String),
     Rename(String, String),
     Delete(String),
 }
@@ -412,15 +413,20 @@ impl Journal {
             .map_err(|error| error.to_string())
     }
     fn enqueue(&self, mutation: &Mutation) -> Result<(), String> {
-        let value = serde_json::to_string(mutation).map_err(|error| error.to_string())?;
+        self.enqueue_all(std::slice::from_ref(mutation))
+    }
+    fn enqueue_all(&self, mutations: &[Mutation]) -> Result<(), String> {
         let mut db = self.0.lock();
         let transaction = db.transaction().map_err(|error| error.to_string())?;
-        transaction
-            .execute("DELETE FROM pending WHERE mutation=?1", [&value])
-            .map_err(|error| error.to_string())?;
-        transaction
-            .execute("INSERT INTO pending(mutation) VALUES(?1)", [&value])
-            .map_err(|error| error.to_string())?;
+        for mutation in mutations {
+            let value = serde_json::to_string(mutation).map_err(|error| error.to_string())?;
+            transaction
+                .execute("DELETE FROM pending WHERE mutation=?1", [&value])
+                .map_err(|error| error.to_string())?;
+            transaction
+                .execute("INSERT INTO pending(mutation) VALUES(?1)", [&value])
+                .map_err(|error| error.to_string())?;
+        }
         transaction.commit().map_err(|error| error.to_string())
     }
     fn pending(&self) -> Result<Option<(i64, Mutation)>, String> {
@@ -1031,55 +1037,76 @@ impl Provider {
         if self.stopped.load(Ordering::Acquire) || matches!(event.kind, EventKind::Access(_)) {
             return;
         }
-        let mutation = if matches!(
+        if matches!(
             event.kind,
             EventKind::Modify(notify::event::ModifyKind::Name(
                 notify::event::RenameMode::Both
             ))
         ) && event.paths.len() == 2
         {
-            self.relative(&event.paths[0]).and_then(|from| {
-                self.relative(&event.paths[1])
-                    .map(|to| Mutation::Rename(from, to))
-            })
-        } else {
-            for path in &event.paths {
-                let Ok(relative) = self.relative(path) else {
-                    continue;
-                };
-                if relative.is_empty() || internal(&relative) || is_in_sync(path) {
-                    continue;
+            if let (Ok(from), Ok(to)) = (
+                self.relative(&event.paths[0]),
+                self.relative(&event.paths[1]),
+            ) {
+                if self.route.is_none()
+                    && !internal(&to)
+                    && event.paths[1].is_file()
+                    && (internal(&from) || self.journal.get(&to).is_some())
+                {
+                    // A file published from staging or renamed onto a known
+                    // name is a new version at that name. The placeholder may
+                    // still carry the previous location's in-sync state.
+                    let mut mutations = vec![Mutation::Recapture(to)];
+                    if !internal(&from) && self.journal.get(&from).is_some() {
+                        mutations.push(Mutation::Delete(from));
+                    }
+                    if let Err(error) = self.journal.enqueue_all(&mutations) {
+                        tracing::error!(%error, "couldn't journal a Fleetfiles replacement");
+                    }
+                    let _ = self.tx.try_send(Work::Changed);
+                    return;
                 }
-                let mutation = if path.exists() {
-                    Mutation::Upload(relative)
-                } else if self.journal.get(&relative).is_some() {
-                    Mutation::Delete(relative)
-                } else {
-                    continue;
-                };
-                if let Err(error) = self.journal.enqueue(&mutation) {
-                    tracing::error!(%error, "couldn't journal Windows file change");
+                if !internal(&from) && !internal(&to) {
+                    if let Err(error) = self.journal.enqueue(&Mutation::Rename(from, to)) {
+                        tracing::error!(%error, "couldn't journal Windows file rename");
+                    }
+                    let _ = self.tx.try_send(Work::Changed);
+                    return;
                 }
             }
-            let _ = self.tx.try_send(Work::Changed);
-            return;
-        };
-        if let Ok(mutation) = mutation {
-            if let Err(error) = self.journal.enqueue(&mutation) {
-                tracing::error!(%error, "couldn't journal Windows file rename");
-            }
-            let _ = self.tx.try_send(Work::Changed);
         }
+        // Treat a move to or from private staging as a change to its visible
+        // endpoint. It must never put a temporary name in the fleet namespace.
+        for path in &event.paths {
+            let Ok(relative) = self.relative(path) else {
+                continue;
+            };
+            if relative.is_empty() || internal(&relative) || is_in_sync(path) {
+                continue;
+            }
+            let mutation = if path.exists() {
+                Mutation::Upload(relative)
+            } else if self.journal.get(&relative).is_some() {
+                Mutation::Delete(relative)
+            } else {
+                continue;
+            };
+            if let Err(error) = self.journal.enqueue(&mutation) {
+                tracing::error!(%error, "couldn't journal Windows file change");
+            }
+        }
+        let _ = self.tx.try_send(Work::Changed);
     }
     async fn drain(&self) -> Result<(), String> {
         while let Some((id, mutation)) = self.journal.pending()? {
             if self.stopped.load(Ordering::Acquire) {
                 return Ok(());
             }
+            let recapture = matches!(mutation, Mutation::Recapture(_));
             match mutation {
-                Mutation::Upload(path) => {
+                Mutation::Upload(path) | Mutation::Recapture(path) => {
                     let local = self.path(&path)?;
-                    if !local.exists() || is_in_sync(&local) {
+                    if !local.exists() || (!recapture && is_in_sync(&local)) {
                         self.journal.acknowledge(id)?;
                         continue;
                     }
@@ -1697,6 +1724,46 @@ impl Drop for CloudConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn publishing_a_staged_fleetfiles_replacement_journals_only_the_visible_file() {
+        let temp = std::env::temp_dir().join(format!(
+            "ams-cloud-replacement-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let root = temp.join("fleetfiles");
+        std::fs::create_dir_all(&root).unwrap();
+        let visible = root.join("document.txt");
+        std::fs::write(&visible, b"new version").unwrap();
+        let (tx, _rx) = mpsc::channel(8);
+        let provider = Provider {
+            mesh: Weak::new(),
+            route: None,
+            root: root.clone(),
+            journal: Journal::open(&temp.join("journal.sqlite3")).unwrap(),
+            runtime: tokio::runtime::Handle::current(),
+            connection: AtomicI64::new(0),
+            stopped: AtomicBool::new(false),
+            tx,
+            watches: Mutex::default(),
+            cancelled: Mutex::default(),
+            populations: Mutex::default(),
+        };
+        provider.changed(
+            notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Name(
+                notify::event::RenameMode::Both,
+            )))
+            .add_path(root.join(".allmystuff-operation-test/0"))
+            .add_path(visible),
+        );
+        let (id, mutation) = provider.journal.pending().unwrap().unwrap();
+        assert!(matches!(mutation, Mutation::Recapture(path) if path == "document.txt"));
+        provider.journal.acknowledge(id).unwrap();
+        assert!(provider.journal.pending().unwrap().is_none());
+        drop(provider);
+        std::fs::remove_dir_all(temp).unwrap();
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore = "uses the real Windows Cloud Files filter and Explorer registration"]

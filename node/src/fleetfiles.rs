@@ -3007,6 +3007,7 @@ fn is_internal(root: &Path, path: &Path) -> bool {
     relative.components().any(|component| {
         let name = component.as_os_str().to_string_lossy();
         name == ".allmystuff-staging"
+            || name.starts_with(".allmystuff-operation-")
             || name == ".allmystuff-fleetfiles-root"
             || name == ".DS_Store"
             || name == ".Spotlight-V100"
@@ -3425,6 +3426,10 @@ mod tests {
     fn ignores_replication_internals_and_macos_bookkeeping() {
         let root = PathBuf::from("fleetfiles-root");
         assert!(is_internal(&root, &root.join(".allmystuff-staging/chunk")));
+        assert!(is_internal(
+            &root,
+            &root.join("Desktop/photos/.allmystuff-operation-abc/0")
+        ));
         assert!(is_internal(
             &root,
             &root.join(".allmystuff-fleetfiles-root")

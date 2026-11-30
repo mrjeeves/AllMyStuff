@@ -1,4 +1,28 @@
-export const performanceSampleInterval = 30_000;
+export const performanceSampleInterval = 2_000;
+export const performanceHistoryWindow = 60_000;
+
+export const performanceMetrics = ["cpu", "memory", "io", "network"] as const;
+export type PerformanceMetric = typeof performanceMetrics[number];
+
+type ResourceValues = Record<PerformanceMetric, number | null>;
+export type PerformanceReading = { time: number; ams: ResourceValues; mesh: ResourceValues };
+export type ChartPoint = { time: number; value: number | null };
+
+export function keepPerformanceReading(history: PerformanceReading[], reading: PerformanceReading): PerformanceReading[] {
+  const earliest = reading.time - performanceHistoryWindow;
+  return [...history.filter(({ time }) => time >= earliest && time < reading.time), reading]
+    .slice(-(1 + Math.ceil(performanceHistoryWindow / performanceSampleInterval)));
+}
+
+export function performanceChartCeiling(points: readonly ChartPoint[], minimum: number): number {
+  const peak = points.reduce((max, { value }) => Math.max(max, value ?? 0), minimum);
+  const magnitude = 10 ** Math.floor(Math.log10(peak));
+  return ([1, 2, 5, 10].find((step) => step * magnitude >= peak) ?? 10) * magnitude;
+}
+
+export function transferTotal(transfer: TransferRate): number | null {
+  return sumReadings([transfer.received, transfer.sent]);
+}
 
 export const processRoles = {
   ams_desktop: "Desktop and webview",

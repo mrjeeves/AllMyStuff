@@ -371,13 +371,14 @@ will reboot into the media.
 
 Open **Features → Performance** on a desktop to see local CPU, resident
 memory, and I/O for AllMyStuff and MyOwnMesh, along with this device's
-Fleetfiles storage budget. The dashboard samples every 30 seconds while
-visible and shows rates after the second reading. Choose
-**Pause** to hold the current readings. On Windows the OS I/O counters
+Fleetfiles storage budget. The dashboard samples every two seconds while
+visible. Choose CPU, Memory, I/O, or Network to compare the last minute for
+both apps. Rates appear after the second reading. Choose **Pause** to hold
+the current readings. On Windows the OS I/O counters
 include disk, network, and device operations.
 
 The network panel shows encoded AllMyStuff screen and audio traffic separately
-from MyOwnMesh application and background mesh frames. Expand **Break down by
+from MyOwnMesh application and background mesh frames. Expand **Traffic by
 mesh** to see where channel traffic is concentrated. These readings exclude
 transport overhead.
 

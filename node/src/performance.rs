@@ -25,9 +25,18 @@ mod desktop {
 
     use super::{Ordering, MEDIA_RECEIVED, MEDIA_SENT};
 
-    const MIN_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
-    static SAMPLE: Mutex<Option<(Instant, Sample)>> = Mutex::new(None);
+    const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(1500);
+    const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
+    static SAMPLER: OnceLock<Mutex<Sampler>> = OnceLock::new();
     static CLOCK: OnceLock<Instant> = OnceLock::new();
+
+    #[derive(Default)]
+    struct Sampler {
+        system: System,
+        targets: HashMap<Pid, (Role, u64)>,
+        discovered_at: Option<Instant>,
+        sample: Option<(Instant, Sample)>,
+    }
 
     #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
     #[serde(rename_all = "snake_case")]
@@ -120,34 +129,54 @@ mod desktop {
     }
 
     pub(crate) fn sample() -> Sample {
-        let mut cache = SAMPLE.lock();
+        let mut sampler = SAMPLER
+            .get_or_init(|| Mutex::new(Sampler::default()))
+            .lock();
         let now = Instant::now();
-        if let Some((sampled_at, sample)) = &*cache {
+        if let Some((sampled_at, sample)) = &sampler.sample {
             if now.duration_since(*sampled_at) < MIN_SAMPLE_INTERVAL {
                 return sample.clone();
             }
         }
 
         let node_pid = std::process::id();
-        let mut system = System::new();
         let discovery = ProcessRefreshKind::nothing().without_tasks();
-        system.refresh_processes_specifics(ProcessesToUpdate::All, true, discovery);
-        let roles = discover(&system, Pid::from_u32(node_pid));
-        let pids: Vec<_> = roles.keys().copied().collect();
-        system.refresh_processes_specifics(
+        if sampler
+            .discovered_at
+            .is_none_or(|at| now.duration_since(at) >= DISCOVERY_INTERVAL)
+        {
+            // Keep the broad OS process snapshot short-lived. Between these
+            // passes, refresh only the applications reported by Performance.
+            let mut listing = System::new();
+            listing.refresh_processes_specifics(ProcessesToUpdate::All, true, discovery);
+            sampler.targets = discover(&listing, Pid::from_u32(node_pid))
+                .into_iter()
+                .filter_map(|(pid, role)| Some((pid, (role, listing.process(pid)?.start_time()))))
+                .collect();
+            sampler.system = System::new();
+            sampler.discovered_at = Some(now);
+        }
+        let pids: Vec<_> = sampler.targets.keys().copied().collect();
+        sampler.system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&pids),
             true,
             discovery.with_cpu().with_memory().with_disk_usage(),
         );
-        system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        let mut processes: Vec<_> = roles
-            .into_iter()
-            .filter_map(|(pid, role)| {
-                let process = system.process(pid)?;
+        sampler
+            .system
+            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+        let mut processes: Vec<_> = sampler
+            .targets
+            .iter()
+            .filter_map(|(&pid, &(role, started_at))| {
+                let process = sampler.system.process(pid)?;
+                if process.start_time() != started_at {
+                    return None;
+                }
                 let disk = process.disk_usage();
                 Some(ProcessCounters {
                     pid: pid.as_u32(),
-                    started_at: process.start_time(),
+                    started_at,
                     role,
                     cpu_ms: process.accumulated_cpu_time(),
                     memory_bytes: process.memory(),
@@ -161,14 +190,14 @@ mod desktop {
             elapsed_ms: CLOCK.get_or_init(Instant::now).elapsed().as_millis() as u64,
             node_pid,
             logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
-            total_memory_bytes: system.total_memory(),
-            available_memory_bytes: system.available_memory(),
+            total_memory_bytes: sampler.system.total_memory(),
+            available_memory_bytes: sampler.system.available_memory(),
             process_io_includes_network: cfg!(windows),
             processes,
             media_sent_bytes: MEDIA_SENT.load(Ordering::Relaxed),
             media_received_bytes: MEDIA_RECEIVED.load(Ordering::Relaxed),
         };
-        *cache = Some((now, sample.clone()));
+        sampler.sample = Some((now, sample.clone()));
         sample
     }
 

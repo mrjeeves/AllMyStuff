@@ -89,6 +89,7 @@
     <div class="content">
       <h1 class="page-title">{selected?.title ?? "Features"}</h1>
       {#if selected}
+        {#if selected.id !== "performance"}
         <header class="view-head">
           <p>{selected.description}</p>
           {#if selected.id === "remote-control" && !isMobile()}
@@ -115,6 +116,7 @@
             </button>
           {/if}
         </header>
+        {/if}
 
         {#if selected.id === "support"}
           <SupportWorkspace />

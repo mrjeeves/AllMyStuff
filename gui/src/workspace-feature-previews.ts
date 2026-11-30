@@ -1,5 +1,6 @@
 import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
+import type { PerformancePreviewReading } from "./performance";
 import type { CecStatus } from "./tauri";
 import { displayName, humanBytes, networkDisplayName, type MachineSpecs } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
@@ -40,6 +41,7 @@ export type FeaturePreviewData = {
   disks?: Readonly<MachineSpecs["disks"]>;
   support?: CecStatus | null;
   agents?: readonly AgentSkillIntegration[];
+  performance?: readonly PerformancePreviewReading[];
 };
 
 export function featurePreviewRows(
@@ -54,7 +56,15 @@ export function featurePreviewRows(
       const streamingDevices = new Set(streams.map((node) => node.device.id));
       const available = (branches.find((branch) => branch.id === "desktops")?.nodes ?? [])
         .filter((node) => !streamingDevices.has(node.device.id));
-      return [...streams.map((node) => graphRow(node)), ...available.map((node) => graphRow(node))];
+      const kvms = app.hardwareKvms.filter((device) => !streamingDevices.has(device.id));
+      return [
+        ...streams.map((node) => graphRow(node)),
+        ...available.map((node) => graphRow(node)),
+        ...kvms.map((device): PreviewRow => ({
+          id: device.id, name: displayName(device), detail: "Hardware KVM",
+          status: device.online ? "Online" : "Offline", tone: device.online ? "ready" : undefined,
+        })),
+      ];
     }
     case "always-on": {
       const rows: PreviewRow[] = [];
@@ -209,14 +219,7 @@ export function featurePreviewRows(
           tone: agent.installed ? "ready" : undefined,
         }] : [];
       });
-    case "hardware-kvm":
-      return app.hardwareKvms.map((node) => {
-        const attached = app.kvmTargetNode(node);
-        return {
-          id: node.id, name: displayName(node), status: node.online ? "Online" : "Offline",
-          tone: node.online ? "ready" : undefined,
-          detail: attached ? "Attached to " + displayName(attached) : "No computer attached",
-        };
-      });
+    case "performance":
+      return [];
   }
 }

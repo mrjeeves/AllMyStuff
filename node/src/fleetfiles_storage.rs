@@ -115,7 +115,7 @@ fn can_afford_default(total: u64, available: u64) -> bool {
         .is_some_and(|required| available >= required)
 }
 
-fn local_filesystem(filesystem: &str) -> bool {
+pub(crate) fn local_filesystem(filesystem: &str) -> bool {
     // Automatic enrollment is conservative. Unknown disk *kind* is fine (VMs
     // commonly report it), but an unknown filesystem needs manual enrollment.
     // Exact names exclude WebDAV, SMB/NFS, FUSE/WinFsp, RAM and adapter mounts.

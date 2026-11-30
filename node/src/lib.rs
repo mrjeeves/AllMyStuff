@@ -133,6 +133,7 @@ pub mod operations;
 /// thread priority) — Windows-real, no-op elsewhere.
 pub(crate) mod os_perf;
 pub mod ownership;
+mod performance;
 pub(crate) mod persist;
 /// OS-level reboot of this machine — behind the gear menu's "Restart this
 /// device" and the fleet's `RestartDevice` command.

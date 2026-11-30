@@ -4,8 +4,11 @@ import type { FeaturePreviewData } from "./workspace-feature-previews";
 import type { WorkspaceFeatureId } from "./workspace-features";
 
 /** The grid and the open navigation preview share the same native data. */
-export function useFeaturePreviewData(needed: (feature: WorkspaceFeatureId) => boolean): FeaturePreviewData {
-  const data = $state<FeaturePreviewData>({});
+export function useFeaturePreviewData(
+  needed: (feature: WorkspaceFeatureId) => boolean,
+  performanceHistory: () => FeaturePreviewData["performance"],
+): FeaturePreviewData {
+  const data = $state<FeaturePreviewData>({ get performance() { return performanceHistory(); } });
 
   $effect(() => {
     if (!needed("support") || !isTauri() || !app.backendConnected) return;

@@ -352,7 +352,8 @@ card. AllMyStuff reuses the existing private room for that pair when possible.
 
 ## KVMs
 
-Open **Features → Hardware KVM** for the KVMs you can use, grouped by fleet.
+Open **Features → Remote control** and scroll to **Hardware KVM** for the
+KVMs you can use, grouped by fleet.
 You can also use the controls on a KVM's graph card. A KVM remains useful
 when the attached computer is off, rebooting, in firmware, or unable to run
 AllMyStuff.
@@ -365,6 +366,40 @@ AllMyStuff.
 Install media comes from an authorized fleet, shared, or support machine. The
 attached computer cannot also be the source because it is the destination that
 will reboot into the media.
+
+## Performance
+
+Open **Features → Performance** on a desktop to see the CPU, resident memory,
+and traffic used by AllMyStuff and MyOwnMesh. The dashboard compares both apps
+over the last minute. The tile, hover preview, and compact window show their
+combined usage. Fleetfiles shows a capacity bar across local writable storage,
+with a marker for the allocated amount and a fill for the local file bodies
+and cache in use. An asterisk marks the last recorded usage when the Fleetfiles
+mount is unavailable.
+
+Use **System** in the dashboard or popout to see total device CPU, RAM,
+network traffic, and storage usage. **AllMyStuff** is the default and shows
+the impact of AllMyStuff and MyOwnMesh.
+
+Choose **Pop out** to open the compact four-metric widget. Choose **Expand**
+for the full dashboard. Shrink the window or choose **Compact** to return
+to the widget.
+Both windows and the previews share five minutes of history. The desktop app
+samples every 30 seconds in the background and every two seconds while the
+dashboard is visible or the popout is open. **Pause** holds the current
+dashboard. Fleetfiles usage, local capacity, and combined process I/O refresh
+about once per minute. On Windows, process I/O also includes network and
+device operations.
+
+The network panel shows encoded AllMyStuff screen and audio traffic separately
+from MyOwnMesh application and background mesh frames. Expand **Traffic by
+mesh** to see where channel traffic is concentrated. These readings exclude
+transport overhead.
+
+Use the Remote Control quality menu to change stream resolution and frame rate.
+**Always On** manages the background service. **Fleetfiles storage** opens
+storage contributions and the option to pause maintenance on metered networks.
+Use **Manage meshes** to review the networks this device has joined.
 
 ## Support
 

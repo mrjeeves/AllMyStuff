@@ -621,6 +621,9 @@ impl ControlClient {
                 tracing::warn!("malformed media-source frame ({len} bytes) — skipped");
                 continue;
             };
+            if matches!(frame.kind, MEDIA_KIND_VIDEO | MEDIA_KIND_AUDIO) {
+                crate::performance::media_received(frame.data.len());
+            }
             let keep_open = match frame.kind {
                 MEDIA_KIND_VIDEO => match video_framing(&frame.from, frame.stream) {
                     Some(true) => video_freshness.forward_paced(frame, &video_tx),

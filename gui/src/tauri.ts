@@ -4,6 +4,7 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
+import type { PerformanceObservation } from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3279,6 +3280,32 @@ export const meshIdentitySetLabel = (label: string) =>
 export async function meshNetworks(): Promise<NetworkSummary[]> {
   const r = await invokeReq<{ networks?: NetworkSummary[] }>("mesh_networks");
   return Array.isArray(r?.networks) ? r.networks : [];
+}
+
+export const setPerformanceForeground = (foreground: boolean) =>
+  requiredInvoke<void>("set_performance_foreground", { foreground });
+
+export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
+export const openPerformanceWindow = () => requiredInvoke<void>("open_performance_window");
+export const resizePerformanceWindow = (compact: boolean) =>
+  requiredInvoke<void>("resize_performance_window", { compact });
+
+export type PerformanceDestination = "remote-control" | "always-on" | "private-networking" | "storage";
+export const openPerformanceDestination = (destination: PerformanceDestination) =>
+  requiredInvoke<void>("open_performance_destination", { destination });
+
+export async function onPerformance(popout: boolean, callback: (reading: PerformanceObservation) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<PerformanceObservation>(
+    "allmystuff://performance", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
+  );
+}
+
+export async function onPerformanceDestination(callback: (destination: PerformanceDestination) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<PerformanceDestination>(
+    "allmystuff://performance-destination", ({ payload }) => callback(payload), { target: "main" },
+  );
 }
 
 export async function meshNetworkIdGenerate(): Promise<string> {

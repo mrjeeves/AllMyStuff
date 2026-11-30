@@ -1,0 +1,269 @@
+import type { NetworkSummary } from "./types";
+
+export const performanceSampleInterval = 2_000;
+export const performanceHistoryWindow = 60_000;
+export const performancePreviewInterval = 30_000;
+export const performancePreviewWindow = 5 * 60_000;
+
+export const performanceMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
+export type PerformanceMetric = typeof performanceMetrics[number];
+export type PerformanceScope = "allmystuff" | "system";
+type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
+
+type ResourceValues = Record<TrendMetric, number | null>;
+export type PerformanceReading = PerformancePreviewReading & { ams: ResourceValues; mesh: ResourceValues };
+export type ChartPoint = { time: number; value: number | null };
+
+export function keepPerformanceReading<T extends { time: number }>(
+  history: readonly T[], reading: T, span = performanceHistoryWindow, interval = performanceSampleInterval,
+): T[] {
+  const earliest = reading.time - span;
+  return [...history.filter(({ time }) => time >= earliest && time < reading.time), reading]
+    .slice(-(1 + Math.ceil(span / interval)));
+}
+
+export function performanceChartCeiling(points: readonly ChartPoint[], minimum: number): number {
+  const peak = points.reduce((max, { value }) => Math.max(max, value ?? 0), minimum);
+  const magnitude = 10 ** Math.floor(Math.log10(peak));
+  return ([1, 2, 5, 10].find((step) => step * magnitude >= peak) ?? 10) * magnitude;
+}
+
+export function performanceTrendValue(reading: PerformancePreviewReading | undefined, metric: TrendMetric, scope: PerformanceScope): number | null {
+  return (scope === "system" ? reading?.system[metric] : reading?.[metric]) ?? null;
+}
+
+export function performanceTrendCeiling(
+  reading: PerformancePreviewReading | undefined, metric: TrendMetric, scope: PerformanceScope,
+  points: readonly ChartPoint[], minimum: number,
+): number {
+  if (scope === "system") {
+    if (metric === "cpu") return 100;
+    if (metric === "memory" && reading?.systemMemoryTotal) return reading.systemMemoryTotal;
+  }
+  return performanceChartCeiling(points, minimum);
+}
+
+export function transferTotal(transfer: TransferRate): number | null {
+  return sumReadings([transfer.received, transfer.sent]);
+}
+
+export function performancePercent(value: number | null): string {
+  if (value === null) return "—";
+  if (value > 0 && value < 0.01) return "<0.01%";
+  return `${Number(value.toFixed(2))}%`;
+}
+
+export interface FleetfilesCapacity {
+  total_bytes: number | null;
+  allocated_bytes: number | null;
+  used_bytes: number | null;
+  system_used_bytes?: number | null;
+  recorded_only: boolean;
+}
+
+export function performanceStorageUsed(storage: FleetfilesCapacity | null | undefined, scope: PerformanceScope): number | null {
+  return (scope === "system" ? storage?.system_used_bytes : storage?.used_bytes) ?? null;
+}
+
+export function fleetfilesBarPercentages(storage: FleetfilesCapacity | null, scope: PerformanceScope = "allmystuff") {
+  const share = (bytes: number | null) => bytes === null || !storage?.total_bytes
+    ? null : Math.min(100, Math.max(0, bytes * 100 / storage.total_bytes));
+  return {
+    allocated: scope === "system" ? null : share(storage?.allocated_bytes ?? null),
+    used: share(performanceStorageUsed(storage, scope)),
+  };
+}
+
+export const processRoles = {
+  ams_desktop: "Desktop and webview",
+  ams_node: "Node and service",
+  ams_tools: "Command-line tools",
+  mesh_desktop: "Desktop and webview",
+  mesh_daemon: "Daemon and tools",
+} as const;
+
+export type ProcessRole = keyof typeof processRoles;
+
+interface ProcessCounters {
+  pid: number;
+  started_at: number;
+  role: ProcessRole;
+  cpu_ms: number;
+  memory_bytes: number;
+}
+
+export interface PerformanceSample {
+  elapsed_ms: number;
+  node_pid: number;
+  logical_cpus: number;
+  host?: {
+    cpu_percent: number | null;
+    memory_used_bytes: number | null;
+    memory_total_bytes: number;
+    network_bytes_per_second: number | null;
+  };
+  fleetfiles_storage?: FleetfilesCapacity;
+  process_io_includes_network: boolean;
+  process_io?: {
+    read_bytes_per_second: number | null;
+    write_bytes_per_second: number | null;
+  };
+  processes: ProcessCounters[];
+  media_sent_bytes: number;
+  media_received_bytes: number;
+}
+
+export interface PerformanceObservation {
+  time: number;
+  sampledAt: number;
+  sample: PerformanceSample | null;
+  networks: NetworkSummary[] | null;
+}
+
+export interface PerformancePreviewReading {
+  time: number;
+  cpu: number | null;
+  memory: number | null;
+  fleetfiles: FleetfilesCapacity | null;
+  network: number | null;
+  system: ResourceValues;
+  systemMemoryTotal: number;
+}
+
+type TrafficClass = "keepalive" | "control" | "gossip" | "app" | "other";
+type Direction = "tx" | "rx";
+export type MeshTrafficCounters = Partial<Record<`${TrafficClass}_${Direction}`, { bytes: number }>>;
+
+export interface TransferRate {
+  received: number | null;
+  sent: number | null;
+}
+
+export interface ProcessUsage {
+  count: number;
+  cpu: number | null;
+  memory: number | null;
+}
+
+function perSecond(current: number | undefined, previous: number | undefined, seconds: number): number | null {
+  if (current === undefined || previous === undefined || current < previous || seconds <= 0) return null;
+  return (current - previous) / seconds;
+}
+
+export function sumReadings(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value) => value !== null);
+  return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
+}
+
+function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
+  return {
+    count: rows.reduce((total, row) => total + row.count, 0),
+    cpu: sumReadings(rows.map((row) => row.cpu)),
+    memory: sumReadings(rows.map((row) => row.memory)),
+  };
+}
+
+function processKey(process: ProcessCounters): string {
+  return `${process.pid}:${process.started_at}`;
+}
+
+function sampleSeconds(current: PerformanceSample, previous?: PerformanceSample): number {
+  if (!previous || current.node_pid !== previous.node_pid) return 0;
+  const node = current.processes.find((process) => process.pid === current.node_pid);
+  const oldNode = previous.processes.find((process) => process.pid === previous.node_pid);
+  if (!node || !oldNode || processKey(node) !== processKey(oldNode)) return 0;
+  return (current.elapsed_ms - previous.elapsed_ms) / 1000;
+}
+
+export function processUsage(current: PerformanceSample, previous?: PerformanceSample) {
+  const seconds = sampleSeconds(current, previous);
+  const before = new Map(previous?.processes.map((process) => [processKey(process), process]));
+  const rows = new Map<ProcessRole, ProcessUsage[]>();
+  for (const process of current.processes) {
+    const old = before.get(processKey(process));
+    const cpu = perSecond(process.cpu_ms, old?.cpu_ms, seconds);
+    const group = rows.get(process.role) ?? [];
+    group.push({
+      count: 1,
+      cpu: cpu === null ? null : cpu / (10 * Math.max(1, current.logical_cpus)),
+      memory: process.memory_bytes || null,
+    });
+    rows.set(process.role, group);
+  }
+  return (Object.keys(processRoles) as ProcessRole[]).flatMap((role) => {
+    const group = rows.get(role);
+    return group ? [{ role, ...sumUsage(group) }] : [];
+  });
+}
+
+export function mediaRate(current: PerformanceSample, previous?: PerformanceSample): TransferRate {
+  const seconds = sampleSeconds(current, previous);
+  return {
+    received: perSecond(current.media_received_bytes, previous?.media_received_bytes, seconds),
+    sent: perSecond(current.media_sent_bytes, previous?.media_sent_bytes, seconds),
+  };
+}
+
+export function meshTrafficRate(
+  current: MeshTrafficCounters | undefined,
+  previous: MeshTrafficCounters | undefined,
+  seconds: number,
+) {
+  const read = (classes: TrafficClass[], direction: Direction): number | null => {
+    const rates = classes.map((trafficClass) => {
+      const key = `${trafficClass}_${direction}` as const;
+      return perSecond(current?.[key]?.bytes, previous?.[key]?.bytes, seconds);
+    });
+    return rates.includes(null) ? null : sumReadings(rates);
+  };
+  const background: TrafficClass[] = ["keepalive", "control", "gossip", "other"];
+  return {
+    app: { received: read(["app"], "rx"), sent: read(["app"], "tx") },
+    background: { received: read(background, "rx"), sent: read(background, "tx") },
+  };
+}
+
+export function summarizePerformance(current: PerformanceObservation, previous?: PerformanceObservation) {
+  const sample = current.sample;
+  const oldSample = previous?.sample ?? undefined;
+  const processes = sample ? processUsage(sample, oldSample) : [];
+  const allMyStuff = processes.filter((row) => row.role.startsWith("ams_"));
+  const myOwnMesh = processes.filter((row) => row.role.startsWith("mesh_"));
+  const liveMedia = sample ? mediaRate(sample, oldSample) : { received: null, sent: null };
+
+  const meshSeconds = previous ? (current.time - previous.time) / 1000 : 0;
+  const oldNetworks = new Map(previous?.networks?.map((network) => [network.config_id, network.traffic]));
+  const networkRates = (current.networks ?? []).map((network) => ({
+    network, ...meshTrafficRate(network.traffic, oldNetworks.get(network.config_id), meshSeconds),
+  }));
+  const sumTraffic = (kind: "app" | "background"): TransferRate => ({
+    received: sumReadings(networkRates.map((row) => row[kind].received)),
+    sent: sumReadings(networkRates.map((row) => row[kind].sent)),
+  });
+  const applications = sumTraffic("app");
+  const background = sumTraffic("background");
+  const amsTraffic = transferTotal(liveMedia);
+  const meshTraffic = sumReadings([transferTotal(applications), transferTotal(background)]);
+  const ams = sumUsage(allMyStuff);
+  const mesh = sumUsage(myOwnMesh);
+  const point: PerformanceReading = {
+    time: current.time,
+    ams: { cpu: ams.cpu, memory: ams.memory, network: amsTraffic },
+    mesh: { cpu: mesh.cpu, memory: mesh.memory, network: meshTraffic },
+    cpu: sumReadings([ams.cpu, mesh.cpu]),
+    memory: sumReadings([ams.memory, mesh.memory]),
+    fleetfiles: sample?.fleetfiles_storage ?? null,
+    network: sumReadings([amsTraffic, meshTraffic]),
+    system: {
+      cpu: sample?.host?.cpu_percent ?? null,
+      memory: sample?.host?.memory_used_bytes ?? null,
+      network: sample?.host?.network_bytes_per_second ?? null,
+    },
+    systemMemoryTotal: sample?.host?.memory_total_bytes ?? 0,
+  };
+  return {
+    point, sample, allMyStuff, myOwnMesh, liveMedia, networkRates, applications, background,
+    processUnavailable: !sample, meshUnavailable: !current.networks,
+    sampledAt: sample || current.networks ? new Date(current.sampledAt) : undefined,
+  };
+}

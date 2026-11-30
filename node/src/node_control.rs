@@ -883,6 +883,23 @@ pub async fn dispatch(
         }
         // ---- this machine ------------------------------------------------
         "runtime_owner" => DispatchOut::Json(runtime.status()),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_sample" => {
+            let mesh = mesh.clone();
+            let response = try_arg!(tokio::task::spawn_blocking(move || {
+                let mut response = json!(crate::performance::sample());
+                let mut storage =
+                    crate::performance::fleetfiles_usage(|| mesh.local_fleetfiles_content_bytes());
+                // The allocation is already in memory. Show it as soon as the
+                // device identity is ready, even on a fresh usage cache hit.
+                storage.allocated_bytes = mesh.local_fleetfiles_budget();
+                response["fleetfiles_storage"] = json!(storage);
+                response
+            })
+            .await
+            .map_err(|error| format!("Couldn't sample device resources: {error}")));
+            DispatchOut::Json(response)
+        }
         "yield_runtime" => {
             let requested: RuntimeOwner = try_arg!(arg(a, "requested_owner"));
             DispatchOut::Json(runtime.request_takeover(requested))

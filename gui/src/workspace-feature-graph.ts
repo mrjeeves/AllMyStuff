@@ -37,6 +37,7 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
   switch (feature) {
     case "remote-control": {
       const reachable = devices.filter((node) => app.consoleAccess(node).remote);
+      const hardwareControls = new Set(app.hardwareKvms.map((node) => node.id));
       const streams = app.catalog.routes.flatMap((route) => {
         const from = app.capabilityForDisplay(route.from);
         const to = app.capabilityForDisplay(route.to);
@@ -45,7 +46,7 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
         return device ? [{ ...deviceNode(device, from.label, () => app.openConsole(device.id)), id: route.id, state: "Streaming", live: true }] : [];
       }).sort((a, b) => compareFleetDevices(a.device, b.device));
       return { hub: me, branches: [
-        { id: "desktops", name: "Available desktops", nodes: reachable.map((node) =>
+        { id: "desktops", name: "Available desktops", nodes: reachable.filter((node) => !hardwareControls.has(node.id)).map((node) =>
           deviceNode(node, app.consoleAccess(node).control ? "View and control" : "View screen", () => app.openConsole(node.id)),
         ), empty: "Claim a device or get a screen share to open it here." },
         { id: "streams", name: "Screen streams", nodes: streams, empty: "No screens are streaming here." },
@@ -61,7 +62,7 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
     case "rooms":
     case "sites":
     case "sharing":
-    case "hardware-kvm":
+    case "performance":
     case "mapped-drives":
     case "files":
     case "private-networking":

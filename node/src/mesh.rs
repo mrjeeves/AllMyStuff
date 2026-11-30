@@ -3100,7 +3100,9 @@ impl Mesh {
                 .await
                 .map_err(|e| e.to_string())
         };
-        if result.is_err() {
+        if result.is_ok() {
+            crate::performance::media_sent(data.len());
+        } else {
             self.route_networks
                 .lock()
                 .release_if_network(route_id, &network);
@@ -3144,7 +3146,9 @@ impl Mesh {
                 .await
                 .map_err(|e| e.to_string())
         };
-        if result.is_err() {
+        if result.is_ok() {
+            crate::performance::media_sent(data.len());
+        } else {
             self.route_networks
                 .lock()
                 .release_if_network(route_id, &network);
@@ -4499,6 +4503,7 @@ impl Mesh {
                 let Ok(data) = base64::engine::general_purpose::STANDARD.decode(data) else {
                     return;
                 };
+                crate::performance::media_received(data.len());
                 self.handle_video_inbound(from, stream, rtp_timestamp, key, data, false);
             }
             "audio_inbound" => {
@@ -4511,6 +4516,7 @@ impl Mesh {
                 let Ok(data) = base64::engine::general_purpose::STANDARD.decode(data) else {
                     return;
                 };
+                crate::performance::media_received(data.len());
                 self.handle_audio_inbound(from, stream, data);
             }
             "event" => {
@@ -16410,6 +16416,32 @@ impl Mesh {
         )) / 100;
         let protected = after_reserve / u128::from(replica_count);
         protected.min(u128::from(u64::MAX)) as u64
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn local_fleetfiles_budget(&self) -> Option<u64> {
+        let local = self.local_node_id()?;
+        Some(
+            self.storage_plan
+                .snapshot()
+                .allocations
+                .iter()
+                .filter(|allocation| allocation.enabled && same_node(&allocation.device, &local))
+                .fold(0_u64, |total, allocation| {
+                    total.saturating_add(allocation.quota_bytes)
+                }),
+        )
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn local_fleetfiles_content_bytes(&self) -> (Option<u64>, bool) {
+        if self.fleetfiles_available {
+            (self.fleetfiles.local_content_bytes(), false)
+        } else {
+            // The registered root can be temporarily unavailable. Its
+            // existing ledger still has the last recorded local body sizes.
+            (FleetfilesReplica::recorded_local_content_bytes(), true)
+        }
     }
 
     pub fn fleet_storage_status(&self) -> Value {

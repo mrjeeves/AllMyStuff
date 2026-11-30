@@ -16,6 +16,8 @@ const HISTORY_WINDOW_MS: u64 = 5 * 60 * 1000;
 // The extra observation supplies the cumulative-counter baseline at the left edge.
 const MAX_OBSERVATIONS: usize = 152;
 pub(crate) const WINDOW_LABEL: &str = "performance";
+pub(crate) const WIDGET_SIZE: (f64, f64) = (354.0, 180.0);
+pub(crate) const DASHBOARD_SIZE: (f64, f64) = (920.0, 680.0);
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Activity {

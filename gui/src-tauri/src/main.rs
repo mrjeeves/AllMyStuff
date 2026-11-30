@@ -184,7 +184,7 @@ async fn open_performance_window(app: tauri::AppHandle) -> Result<(), String> {
         label,
         "index.html?performance".to_string(),
         "AllMyStuff Performance",
-        (920.0, 680.0),
+        performance_monitor::WIDGET_SIZE,
         (300.0, 148.0),
         "works.allmystuff.performance",
     )
@@ -201,9 +201,9 @@ fn resize_performance_window(window: tauri::Window, compact: bool) -> Result<(),
         return Err("Only the Performance window can use widget sizing.".into());
     }
     let (width, height) = if compact {
-        (354.0, 180.0)
+        performance_monitor::WIDGET_SIZE
     } else {
-        (920.0, 680.0)
+        performance_monitor::DASHBOARD_SIZE
     };
     if window.is_maximized().map_err(|error| error.to_string())? {
         window.unmaximize().map_err(|error| error.to_string())?;

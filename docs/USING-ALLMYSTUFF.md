@@ -377,8 +377,9 @@ with a marker for the allocated amount and a fill for the local file bodies
 and cache in use. An asterisk marks the last recorded usage when the Fleetfiles
 mount is unavailable.
 
-Choose **Pop out** to open a second Performance window. Shrink it or choose
-**Compact** to show the four-metric widget. **Expand** restores the dashboard.
+Choose **Pop out** to open the compact four-metric widget. Choose **Expand**
+for the full dashboard. Shrink the window or choose **Compact** to return
+to the widget.
 Both windows and the previews share five minutes of history. The desktop app
 samples every 30 seconds in the background and every two seconds while the
 dashboard is visible or the popout is open. **Pause** holds the current

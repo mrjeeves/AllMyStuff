@@ -21,13 +21,23 @@ runs:
         apt_timeout=30
         if [[ "$VERSION_ID" == "22.04" ]]; then
           if [[ "$(dpkg --print-architecture)" == "amd64" && -s /etc/apt/apt-mirrors.txt ]]; then
-            # Let the runner's cloud mirror and Ubuntu archive fail over promptly.
+            # Jammy runners returned other packages' bodies after mirror
+            # redirects. Use Ubuntu's direct archive with the same APT keys.
+            for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.{list,sources}; do
+              if [[ -f "$source" ]] && grep -Fq 'mirror+file:/etc/apt/apt-mirrors.txt' "$source"; then
+                sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#https://archive.ubuntu.com/ubuntu#g' "$source"
+              fi
+            done
             apt_retries=1
             apt_timeout=15
           fi
           # Jammy's stock PipeWire headers predate libspa's required fields.
           # Use builds for Jammy to retain the release's glibc 2.35 floor.
           sudo add-apt-repository -y --no-update ppa:pipewire-debian/pipewire-upstream
+          # The PPA's HTTPS endpoint can return 503 during CI. Use Canonical's
+          # direct archive endpoint while retaining signed index verification.
+          pipewire_source=/etc/apt/sources.list.d/pipewire-debian-ubuntu-pipewire-upstream-jammy.list
+          sudo sed -i -E 's#https?://ppa\.launchpad(content)?\.net/pipewire-debian/pipewire-upstream/ubuntu/?#http://ppa.launchpad.net/pipewire-debian/pipewire-upstream/ubuntu/#g' "$pipewire_source"
         fi
         apt_options=(
           -o "Acquire::Retries=$apt_retries"
@@ -44,5 +54,35 @@ runs:
         if [[ "$WITH_FFMPEG" == "true" ]]; then
           packages+=(libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev libswscale-dev libswresample-dev)
         fi
-        sudo apt-get "${apt_options[@]}" update
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y "${packages[@]}"
+        if [[ "$VERSION_ID" != "22.04" ]]; then
+          sudo apt-get "${apt_options[@]}" update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y "${packages[@]}"
+          exit 0
+        fi
+
+        retry_apt_download() {
+          local delay
+          for delay in 0 10 30 60; do
+            sleep "$delay"
+            if sudo apt-get "${apt_options[@]}" "$@"; then
+              return 0
+            fi
+            echo "::warning::apt-get $1 could not retrieve the Jammy build dependencies."
+          done
+          return 1
+        }
+
+        # Fetch signed package indexes without optional description translations.
+        # A strict refresh prevents apt from falling back to stock PipeWire.
+        apt_options+=(-o Acquire::Languages=none)
+        retry_apt_download update --error-on=any
+        pipewire_candidate="$(LC_ALL=C apt-cache policy libpipewire-0.3-dev | awk '$1 == "Candidate:" { print $2 }')"
+        if ! dpkg --compare-versions "${pipewire_candidate:-0}" ge 1.0; then
+          echo "::error::Ubuntu 22.04 builds require the PipeWire 1.x backport. apt selected ${pipewire_candidate:-no candidate}."
+          exit 1
+        fi
+
+        # Retry network retrieval before dpkg starts, then install exactly the
+        # downloaded, APT-verified archives.
+        retry_apt_download install --download-only -y "${packages[@]}"
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install --no-download -y "${packages[@]}"

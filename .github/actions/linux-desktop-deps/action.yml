@@ -62,8 +62,9 @@ runs:
           return 1
         }
 
-        # Without strict index refresh, apt can silently select Jammy's stock
-        # PipeWire after a transient PPA failure.
+        # Fetch signed package indexes without optional description translations.
+        # A strict refresh prevents apt from falling back to stock PipeWire.
+        apt_options+=(-o Acquire::Languages=none)
         retry_apt_download update --error-on=any
         pipewire_candidate="$(LC_ALL=C apt-cache policy libpipewire-0.3-dev | awk '$1 == "Candidate:" { print $2 }')"
         if ! dpkg --compare-versions "${pipewire_candidate:-0}" ge 1.0; then

@@ -28,6 +28,16 @@ runs:
           # Jammy's stock PipeWire headers predate libspa's required fields.
           # Use builds for Jammy to retain the release's glibc 2.35 floor.
           sudo add-apt-repository -y --no-update ppa:pipewire-debian/pipewire-upstream
+          # Try Canonical's alternate endpoint per file when HTTPS returns 503.
+          # Keep the same signed archive and APT trust settings on both routes.
+          pipewire_mirrors=/etc/apt/allmystuff-pipewire-mirrors.txt
+          pipewire_source=/etc/apt/sources.list.d/pipewire-debian-ubuntu-pipewire-upstream-jammy.list
+          printf '%s\tpriority:%s\n' \
+            'https://ppa.launchpadcontent.net/pipewire-debian/pipewire-upstream/ubuntu/' 1 \
+            'http://ppa.launchpad.net/pipewire-debian/pipewire-upstream/ubuntu/' 2 \
+            | sudo tee "$pipewire_mirrors" >/dev/null
+          sudo sed -i -E "s#https?://ppa\.launchpad(content)?\.net/pipewire-debian/pipewire-upstream/ubuntu/?#mirror+file:$pipewire_mirrors#g" "$pipewire_source"
+          grep -Fq "mirror+file:$pipewire_mirrors" "$pipewire_source"
         fi
         apt_options=(
           -o "Acquire::Retries=$apt_retries"

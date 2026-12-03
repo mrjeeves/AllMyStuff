@@ -74,7 +74,12 @@ runs:
 
         # Fetch signed package indexes without optional description translations.
         # A strict refresh prevents apt from falling back to stock PipeWire.
-        apt_options+=(-o Acquire::Languages=none)
+        # Serial HTTP requests avoid mismatched responses during mirror failover.
+        apt_options+=(
+          -o Acquire::Languages=none
+          -o Acquire::http::Pipeline-Depth=0
+          -o Acquire::https::Pipeline-Depth=0
+        )
         retry_apt_download update --error-on=any
         pipewire_candidate="$(LC_ALL=C apt-cache policy libpipewire-0.3-dev | awk '$1 == "Candidate:" { print $2 }')"
         if ! dpkg --compare-versions "${pipewire_candidate:-0}" ge 1.0; then

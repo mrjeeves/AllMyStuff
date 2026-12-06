@@ -386,6 +386,16 @@ async fn drive_mappings(state: State<'_, AppState>) -> Result<serde_json::Value,
 }
 
 #[tauri::command]
+async fn drive_refresh(state: State<'_, AppState>, mapping: String) -> Result<(), String> {
+    state
+        .node
+        .request("drive_refresh", json!({ "mapping": mapping }))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn native_drives(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     state
         .node
@@ -5582,6 +5592,7 @@ fn main() {
             drive_map,
             drive_map_from,
             drive_mappings,
+            drive_refresh,
             drive_unmap,
             native_drives,
             folder_share_from,

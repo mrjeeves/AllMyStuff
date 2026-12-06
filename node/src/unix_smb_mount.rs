@@ -193,6 +193,17 @@ pub(crate) struct NativeSmbMount {
 }
 
 impl NativeSmbMount {
+    pub(crate) fn is_present(&self) -> Result<bool, String> {
+        Ok(observed(&self.lease)?.is_some_and(|(identity, matches)| {
+            matches
+                && self
+                    .lease
+                    .identity
+                    .as_ref()
+                    .is_some_and(|saved| saved == &identity)
+        }))
+    }
+
     pub(crate) async fn start(
         mount: &Path,
         address: SocketAddr,
@@ -792,7 +803,10 @@ mod tests {
             },
         };
         let hosts = crate::smb_drives::SmbHosts::default();
-        let endpoint = hosts.start("native-client-test", &source).await.unwrap();
+        let endpoint = hosts
+            .start("native-client-test", &source, None)
+            .await
+            .unwrap();
         // Use the application's private client identity and TCP bridge rather
         // than sharing macOS's localhost credential/session namespace.
         struct Tunnel(tokio::task::JoinHandle<()>);

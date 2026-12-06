@@ -340,6 +340,30 @@ pub(super) struct NativeSmbDrive {
     lease: Lease,
 }
 impl NativeSmbDrive {
+    pub(super) fn is_present(&self) -> Result<bool, String> {
+        let lease = &self.lease;
+        let mask = crate::win_privilege::interactive_user_logical_drive_mask()?;
+        if !super::drive_letter_assigned(&lease.mount, mask) {
+            return Ok(false);
+        }
+        let targets = crate::win_privilege::interactive_user_dos_device_targets(&lease.mount)?;
+        if targets
+            .first()
+            .is_some_and(|target| dos_target_matches_remote(target, &lease.remote))
+        {
+            return Ok(true);
+        }
+        Ok(
+            crate::win_privilege::interactive_user_network_mapping(&lease.mount)?.is_some_and(
+                |remote| {
+                    remote
+                        .trim_end_matches('\\')
+                        .eq_ignore_ascii_case(&lease.remote)
+                },
+            ),
+        )
+    }
+
     pub(super) async fn start(
         mount: &str,
         label: &str,

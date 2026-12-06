@@ -42,18 +42,28 @@
           {@const mount = drive.status === "mounted" ? mappedDrivePath(drive.mount) : undefined}
           {@const detail = drive.machine + (drive.mount ? " · " + drive.mount : "")}
           {@const key = "incoming:" + drive.id}
+          {@const refreshing = app.refreshingDrives.has(drive.id)}
+          {@const status = drive.status === "unavailable" ? "Disconnected" : statuses[drive.status]}
           <div class="entry">
-            {#if mount}
-              <button class="drive-row" onclick={() => app.openFilesWorkspace(mount)}>
-                {@render row(drive.drive, detail, "Open files", statuses[drive.status], true)}
-              </button>
-            {:else}
-              <button class="drive-row" aria-expanded={expanded === key} onclick={() => toggle(key)}>
-                {@render row(drive.drive, detail, "Manage", statuses[drive.status])}
-              </button>
-              {#if expanded === key}
-                <div class="panel"><DrivePanel target={drive.host} /></div>
+            <div class="row-line">
+              {#if mount}
+                <button class="drive-row" onclick={() => app.openFilesWorkspace(mount)}>
+                  {@render row(drive.drive, detail, "Open files", status, true)}
+                </button>
+              {:else}
+                <button class="drive-row" aria-expanded={expanded === key} onclick={() => toggle(key)}>
+                  {@render row(drive.drive, detail, "Manage", status)}
+                </button>
               {/if}
+              <button type="button" class="btn small refresh-drive" title="Refresh drive mapping"
+                aria-label={`Refresh ${drive.drive}`} aria-busy={refreshing}
+                disabled={refreshing || drive.status === "connecting" || !app.backendConnected}
+                onclick={() => app.refreshDrive(drive.id)}>
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
+            {#if !mount && expanded === key}
+              <div class="panel"><DrivePanel target={drive.host} /></div>
             {/if}
           </div>
         {/snippet}
@@ -131,6 +141,9 @@
   p { color: var(--ink-soft); font-size: 0.78rem; margin: 0; }
   .entry { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
   .entry:has(.drive-row:hover), .entry:has(.drive-row[aria-expanded="true"]) { border-color: var(--accent); }
+  .row-line { display: flex; align-items: center; }
+  .row-line .drive-row { flex: 1; min-width: 0; }
+  .refresh-drive { flex: none; margin-right: 0.45rem; }
   .drive-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem 0.55rem; width: 100%; padding: 0.53rem 0.6rem; text-align: left; background: transparent; color: var(--ink); border: 0; border-radius: var(--r-sm); }
   .copy { flex: 1 1 6rem; min-width: 0; overflow-wrap: anywhere; }
   .copy strong, .copy small { display: block; }

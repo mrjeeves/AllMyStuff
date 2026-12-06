@@ -35,7 +35,7 @@ pub use audio::AudioFrame;
 pub use media::{
     ClipboardContentKind, ClipboardEvent, ClipboardFrame, ClipboardItem, FileEntry, FileEvent,
     FileFrame, FileVolume, InputAction, InputEvent, MediaPayload, SiteEvent, SiteFrame,
-    SmbEndpoint, TermEvent, TermFrame, VideoAssembler, VideoFrame, VideoStatusFrame,
+    SmbEndpoint, SmbResumeKey, TermEvent, TermFrame, VideoAssembler, VideoFrame, VideoStatusFrame,
     VideoStatusState, CLIPBOARD_CHUNK_BYTES, SITE_CHUNK_BYTES,
 };
 

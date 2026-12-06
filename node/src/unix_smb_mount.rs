@@ -193,6 +193,17 @@ pub(crate) struct NativeSmbMount {
 }
 
 impl NativeSmbMount {
+    pub(crate) fn is_present(&self) -> Result<bool, String> {
+        Ok(observed(&self.lease)?.is_some_and(|(identity, matches)| {
+            matches
+                && self
+                    .lease
+                    .identity
+                    .as_ref()
+                    .is_some_and(|saved| saved == &identity)
+        }))
+    }
+
     pub(crate) async fn start(
         mount: &Path,
         address: SocketAddr,

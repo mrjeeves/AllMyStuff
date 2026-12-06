@@ -109,7 +109,7 @@ mod smb_integration_tests {
                 proxies[0].abort();
                 hosts.stop(route);
             }
-            let endpoint = hosts.start(route, &root).await.unwrap();
+            let endpoint = hosts.start(route, &root, None).await.unwrap();
             let listener = crate::smb_drives::client_listener(route).await.unwrap();
             let address = listener.local_addr().unwrap();
             let port = endpoint.port;
@@ -202,11 +202,15 @@ pub struct NativeDriveInfo {
     pub label: String,
     pub mount: String,
     pub port: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disconnected: bool,
 }
 
 struct ActiveMount {
     info: NativeDriveInfo,
     server: tokio::task::JoinHandle<()>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    smb: Option<MountedSmb>,
     #[cfg(target_os = "linux")]
     helper: Option<linux_drive_mount::MountedHelper>,
     #[cfg(windows)]
@@ -215,6 +219,81 @@ struct ActiveMount {
     cloud_provider: Option<crate::windows_cloud_files::CloudConnection>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     unix_smb: Option<crate::unix_smb_mount::NativeSmbMount>,
+}
+
+impl Drop for ActiveMount {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl ActiveMount {
+    fn connected(&self) -> bool {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(smb) = &self.smb {
+            return smb.binding.lock().is_some() && !self.server.is_finished();
+        }
+        true
+    }
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+struct MountedSmb {
+    mapping: String,
+    resume: Option<allmystuff_session::SmbResumeKey>,
+    binding: crate::smb_drives::SmbBinding,
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+#[tokio::test]
+async fn offline_smb_keeps_the_native_mount_and_listener_reserved() {
+    let mounts = DriveMounts::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let binding = Arc::new(Mutex::new(Some(crate::smb_drives::SmbTarget {
+        route: "drive-route".into(),
+        peer: "host".into(),
+        port: 9456,
+    })));
+    let server = tokio::spawn(async move {
+        let _listener = listener;
+        std::future::pending::<()>().await;
+    });
+    mounts.active.lock().insert(
+        "drive-route".into(),
+        ActiveMount {
+            info: NativeDriveInfo {
+                route: "drive-route".into(),
+                label: "Projects".into(),
+                mount: "Z:".into(),
+                port: address.port(),
+                disconnected: false,
+            },
+            server,
+            smb: Some(MountedSmb {
+                mapping: "mapping".into(),
+                resume: Some(crate::smb_drives::new_resume_key().unwrap()),
+                binding: binding.clone(),
+            }),
+            #[cfg(target_os = "linux")]
+            helper: None,
+            #[cfg(windows)]
+            cloud_provider: None,
+            #[cfg(windows)]
+            smb_drive: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            unix_smb: None,
+        },
+    );
+
+    mounts.suspend("drive-route");
+    let saved = mounts.list();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].mount, "Z:");
+    assert_eq!(saved[0].port, address.port());
+    assert!(saved[0].disconnected);
+    assert!(binding.lock().is_none());
+    assert!(tokio::net::TcpListener::bind(address).await.is_err());
 }
 
 #[cfg(target_os = "macos")]
@@ -270,6 +349,7 @@ async fn mount_macos_fleetfiles_location(
         label: label.clone(),
         mount: mount.clone(),
         port,
+        disconnected: false,
     };
     if let Err(error) = remember_native_mount(&info) {
         server_task.abort();
@@ -305,8 +385,71 @@ impl DriveMounts {
         self.active
             .lock()
             .values()
-            .map(|mount| mount.info.clone())
+            .map(|mount| NativeDriveInfo {
+                disconnected: !mount.connected(),
+                ..mount.info.clone()
+            })
             .collect()
+    }
+
+    /// A transport outage ends the SMB sockets, while the native client
+    /// retains its letter and reconnects to the same loopback endpoint.
+    pub fn suspend(&self, route: &str) {
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        if let Some(smb) = self
+            .active
+            .lock()
+            .get(route)
+            .and_then(|entry| entry.smb.as_ref())
+        {
+            if smb.resume.is_some() {
+                smb.binding.lock().take();
+                return;
+            }
+        }
+        self.stop(route);
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn native_present(&self, route: &str) -> Result<bool, String> {
+        let mounts = self.active.lock();
+        let Some(entry) = mounts
+            .get(route)
+            .filter(|entry| !entry.server.is_finished())
+        else {
+            return Ok(false);
+        };
+        #[cfg(windows)]
+        let native = &entry.smb_drive;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let native = &entry.unix_smb;
+        native
+            .as_ref()
+            .map_or(Ok(false), |drive| drive.is_present())
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub async fn refresh_transport(&self, mesh: &Arc<Mesh>, route: &str) -> Result<(), String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        if !self.native_present(route)? {
+            self.stop(route);
+            return Err("the operating system no longer exposes this drive".into());
+        }
+        let (key, binding) = self
+            .active
+            .lock()
+            .get(route)
+            .filter(|entry| !entry.server.is_finished())
+            .and_then(|entry| entry.smb.as_ref())
+            .map(|smb| (smb.resume, smb.binding.clone()))
+            .ok_or("the native drive is not mounted")?;
+        let (_, target) = mesh.smb_drive_endpoint(route, key).await?;
+        let mounts = self.active.lock();
+        if !mounts.contains_key(route) || !mesh.smb_route_active(route) {
+            return Err("the drive disconnected during refresh".into());
+        }
+        *binding.lock() = Some(target);
+        Ok(())
     }
 
     pub async fn cleanup_stale(&self) {
@@ -373,6 +516,7 @@ impl DriveMounts {
                     label: "Fleetfiles".into(),
                     mount,
                     port: 0,
+                    disconnected: false,
                 },
                 tokio::spawn(std::future::pending()),
                 provider,
@@ -387,6 +531,7 @@ impl DriveMounts {
                 label: "Fleetfiles".into(),
                 mount: root.to_string_lossy().into_owned(),
                 port: 0,
+                disconnected: false,
             },
             tokio::spawn(std::future::pending()),
         );
@@ -396,6 +541,8 @@ impl DriveMounts {
             ActiveMount {
                 info: info.clone(),
                 server,
+                #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+                smb: None,
                 #[cfg(target_os = "linux")]
                 helper: None,
                 #[cfg(windows)]
@@ -461,6 +608,36 @@ impl DriveMounts {
         _mapping: &str,
     ) -> Result<NativeDriveInfo, String> {
         let _lifecycle = self.lifecycle.lock().await;
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            let saved = self.active.lock().iter().find_map(|(id, entry)| {
+                let smb = entry.smb.as_ref().filter(|smb| smb.mapping == _mapping)?;
+                let key = smb.resume?;
+                Some((id.clone(), entry.info.clone(), key))
+            });
+            if let Some((previous_route, info, key)) = saved {
+                if self.native_present(&previous_route)? {
+                    let (_, target) = mesh.smb_drive_endpoint(&route, Some(key)).await?;
+                    let mut mounts = self.active.lock();
+                    if !mesh.smb_route_active(&route) {
+                        return Err("the drive grant ended during SMB reconnect".into());
+                    }
+                    let mut entry = mounts
+                        .remove(&previous_route)
+                        .ok_or("the drive was removed during SMB reconnect")?;
+                    let smb = entry.smb.as_ref().expect("saved native SMB drive");
+                    *smb.binding.lock() = Some(target);
+                    entry.info.route = route.clone();
+                    let info = NativeDriveInfo {
+                        route: route.clone(),
+                        ..info
+                    };
+                    mounts.insert(route, entry);
+                    return Ok(info);
+                }
+                self.stop(&previous_route);
+            }
+        }
         if let Some(existing) = self.active.lock().get(&route) {
             return Ok(existing.info.clone());
         }
@@ -476,46 +653,18 @@ impl DriveMounts {
         }
         let mount = choose_mount(&requested_mount, exact_mount, &label, &active).await?;
         wait_for_route(&mesh, &route).await?;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            let (endpoint, address, server) = mesh.smb_drive_tunnel(&route, _mapping).await?;
-            let smb_drive =
-                match windows_drive_mount::NativeSmbDrive::start(&mount, &label, address, endpoint)
-                    .await
-                {
-                    Ok(drive) => drive,
-                    Err(error) => {
-                        server.abort();
-                        mesh.stop_smb_tunnel(&route);
-                        return Err(error);
-                    }
-                };
-            if !mesh.smb_route_active(&route) {
-                drop(smb_drive);
-                server.abort();
-                mesh.stop_smb_tunnel(&route);
-                return Err("the drive grant ended while Windows was connecting".into());
-            }
-            let info = NativeDriveInfo {
-                route: route.clone(),
-                label,
-                mount,
-                port: address.port(),
-            };
-            self.active.lock().insert(
-                route,
-                ActiveMount {
-                    info: info.clone(),
-                    server,
-                    smb_drive: Some(smb_drive),
-                    cloud_provider: None,
-                },
-            );
-            Ok(info)
-        }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            let (endpoint, address, server) = mesh.smb_drive_tunnel(&route, _mapping).await?;
+            let resume = mesh.smb_resume_key(&route)?;
+            let (endpoint, target) = mesh.smb_drive_endpoint(&route, resume).await?;
+            let listener = crate::smb_drives::client_listener(_mapping).await?;
+            let address = listener.local_addr().map_err(|error| error.to_string())?;
+            let binding = Arc::new(Mutex::new(Some(target)));
+            let server = mesh.spawn_smb_accept(binding.clone(), listener);
+            #[cfg(windows)]
+            let native =
+                windows_drive_mount::NativeSmbDrive::start(&mount, &label, address, endpoint).await;
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             let native =
                 crate::unix_smb_mount::NativeSmbMount::start(Path::new(&mount), address, endpoint)
                     .await;
@@ -528,6 +677,9 @@ impl DriveMounts {
                 }
             };
             if !mesh.smb_route_active(&route) {
+                #[cfg(windows)]
+                drop(native);
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 let _ = native.stop().await;
                 server.abort();
                 mesh.stop_smb_tunnel(&route);
@@ -538,12 +690,23 @@ impl DriveMounts {
                 label,
                 mount,
                 port: address.port(),
+                disconnected: false,
             };
             self.active.lock().insert(
                 route,
                 ActiveMount {
                     info: info.clone(),
                     server,
+                    smb: Some(MountedSmb {
+                        mapping: _mapping.to_string(),
+                        resume,
+                        binding,
+                    }),
+                    #[cfg(windows)]
+                    smb_drive: Some(native),
+                    #[cfg(windows)]
+                    cloud_provider: None,
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
                     unix_smb: Some(native),
                     #[cfg(target_os = "linux")]
                     helper: None,

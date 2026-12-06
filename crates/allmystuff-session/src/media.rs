@@ -268,6 +268,8 @@ pub enum FileEvent {
     /// Negotiate the private SMB endpoint for this already-authorized drive.
     SmbMount {
         req: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume: Option<SmbResumeKey>,
     },
     /// Consumed by the native mount RPC; never published in session snapshots.
     SmbEndpoint {
@@ -467,6 +469,18 @@ pub struct SmbEndpoint {
     pub password: String,
 }
 
+/// Per-mapping secret held in memory by the receiver. The source uses it
+/// only after authenticating and authorizing a fresh Storage route.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SmbResumeKey(pub [u8; 32]);
+
+impl std::fmt::Debug for SmbResumeKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SmbResumeKey([redacted])")
+    }
+}
+
 impl std::fmt::Debug for SmbEndpoint {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -485,7 +499,7 @@ impl FileEvent {
     /// it reads as `0` — it is dropped before this is consulted anyway.
     pub fn req(&self) -> u64 {
         match self {
-            FileEvent::SmbMount { req }
+            FileEvent::SmbMount { req, .. }
             | FileEvent::SmbEndpoint { req, .. }
             | FileEvent::Quota { req }
             | FileEvent::Volumes { req }
@@ -1754,6 +1768,14 @@ mod tests {
             serde_json::from_slice::<super::FileEvent>(&wire).unwrap(),
             event
         );
-        assert_eq!(super::FileEvent::SmbMount { req: 73 }.req(), 73);
+        let request: super::FileEvent =
+            serde_json::from_str(r#"{"kind":"smb_mount","req":73}"#).unwrap();
+        assert_eq!(
+            request,
+            super::FileEvent::SmbMount {
+                req: 73,
+                resume: None
+            }
+        );
     }
 }

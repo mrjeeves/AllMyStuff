@@ -1042,6 +1042,10 @@ pub async fn dispatch(
         }
         "native_drives" => DispatchOut::Json(json!(mesh.native_drives())),
         "drive_mappings" => DispatchOut::Json(mesh.drive_mappings()),
+        "drive_refresh" => {
+            let mapping: String = try_arg!(arg(a, "mapping"));
+            json_result(mesh.drive_refresh(&mapping).await)
+        }
         "drive_unmap" => {
             let mapping: String = try_arg!(arg(a, "mapping"));
             let source: Option<String> = try_arg!(opt(a, "source"));

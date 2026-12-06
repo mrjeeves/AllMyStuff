@@ -27,6 +27,7 @@ export function groupFilesMappedDrives(
   system: readonly SystemMappedDrive[],
 ): { ams: FilesMappedDrive[]; native: FilesMappedDrive[] } {
   const ams = new Map<string, FilesMappedDrive>();
+  const owned = new Set<string>();
   for (const mapping of mappings) {
     const path = mappedDrivePath(mapping.mount);
     if (mapping.direction !== "in" || !path) continue;
@@ -40,9 +41,11 @@ export function groupFilesMappedDrives(
   for (const mount of mountedAms) {
     const path = mappedDrivePath(mount.mount);
     if (!path) continue;
+    owned.add(path);
     ams.set(path, {
       path, label: ams.get(path)?.label || mount.label || driveLocation(path),
-      location: driveLocation(path), available: true,
+      location: driveLocation(path), available: !mount.disconnected,
+      status: mount.disconnected ? ams.get(path)?.status ?? "Disconnected" : undefined,
     });
   }
   const native = new Map<string, FilesMappedDrive>();
@@ -50,7 +53,7 @@ export function groupFilesMappedDrives(
     const path = mappedDrivePath(drive.path);
     if (!path) continue;
     const amsDrive = ams.get(path);
-    if (amsDrive && (amsDrive.available || !drive.available)) continue;
+    if (owned.has(path) || (amsDrive && (amsDrive.available || !drive.available))) continue;
     native.set(path, {
       ...drive, path, location: driveLocation(path), status: drive.available ? undefined : "Disconnected",
     });

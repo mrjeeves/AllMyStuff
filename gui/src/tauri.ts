@@ -1133,6 +1133,7 @@ export interface NativeDriveInfo {
   label: string;
   mount: string;
   port: number;
+  disconnected?: boolean;
 }
 
 export async function nativeDriveMounts(): Promise<NativeDriveInfo[]> {
@@ -1156,6 +1157,12 @@ export async function nativeDriveMappings(): Promise<DriveMappingState[]> {
   const { invoke } = await import("@tauri-apps/api/core");
   const value = await invoke<{ mappings?: DriveMappingState[] }>("drive_mappings");
   return value.mappings ?? [];
+}
+
+export async function refreshNativeDrive(mapping: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("drive_refresh", { mapping });
 }
 
 export async function unmapNativeDrive(

@@ -95,6 +95,7 @@ import {
   mapNativeDrive,
   mapNativeDriveFrom,
   nativeDriveMappings,
+  refreshNativeDrive,
   unmapNativeDrive,
   pickKvmMediaImage,
   stageKvmMedia as stageKvmMediaNative,
@@ -999,6 +1000,7 @@ class AppStore {
   driveMounts = $state<Record<string, { label: string; mount: string }>>({});
   /** Durable one-way mapping relationships mirrored by both affected nodes. */
   driveRelationships = $state<DriveMappingState[]>([]);
+  refreshingDrives = $state(new Set<string>());
   /** The resolved host-side terminal session id per terminal route id, from
    *  the snapshot (the host echoes it on `Accept` for a shared shell). A
    *  terminal tab reads it to label which shell it's on and to re-query the
@@ -4772,7 +4774,6 @@ class AppStore {
       const direction = this.isMe(target) ? "in" : "out";
       const other = direction === "in" ? source : target;
       const routeActive = !!mapping.route && this.catalog.routes.some((route) => route.id === mapping.route);
-      const liveStatus = routeActive ? mapping.status : "unavailable";
       out.push({
         id: mapping.mapping,
         route: {
@@ -4789,9 +4790,9 @@ class AppStore {
         target,
         mount: mapping.mount,
         status:
-          liveStatus === "mounted"
+          routeActive && mapping.status === "mounted"
             ? "mounted"
-            : routeActive || liveStatus === "connected"
+            : mapping.status === "connected"
               ? direction === "out"
                 ? "shared"
                 : "connecting"
@@ -4960,6 +4961,18 @@ class AppStore {
       this.toast("ok", "Drive mapping removed from both machines");
     } catch (error) {
       this.toast("warn", errMsg(error));
+    }
+  }
+
+  async refreshDrive(mappingId: string) {
+    if (this.refreshingDrives.has(mappingId)) return;
+    this.refreshingDrives = new Set([...this.refreshingDrives, mappingId]);
+    try {
+      await refreshNativeDrive(mappingId);
+    } catch (error) {
+      this.toast("warn", `Couldn't refresh the drive: ${errMsg(error)}`);
+    } finally {
+      this.refreshingDrives = new Set([...this.refreshingDrives].filter((id) => id !== mappingId));
     }
   }
 

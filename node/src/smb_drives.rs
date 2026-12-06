@@ -1,11 +1,55 @@
 //! One private SMB3 server per granted Storage route. Only the mesh tunnel
 //! reaches it; no OS accounts, Windows shares, firewall rules, or LAN listener.
-use allmystuff_session::SmbEndpoint;
+use allmystuff_session::{SmbEndpoint, SmbResumeKey};
 use parking_lot::Mutex;
 use smb_server::{Access, LocalFsBackend, Share, SmbServer};
 use std::{collections::HashMap, path::Path};
 
 pub(crate) const FEATURE: &str = "smb-drives-v1";
+pub(crate) const RESUME_FEATURE: &str = "smb-drive-resume-v1";
+
+pub(crate) struct SmbTarget {
+    pub(crate) route: String,
+    pub(crate) peer: String,
+    pub(crate) port: u16,
+}
+
+pub(crate) type SmbBinding = std::sync::Arc<Mutex<Option<SmbTarget>>>;
+
+pub(crate) fn new_resume_key() -> Result<SmbResumeKey, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|error| error.to_string())?;
+    Ok(SmbResumeKey(bytes))
+}
+
+fn smb_identity(key: SmbResumeKey) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let share_hash = Sha256::new()
+        .chain_update(b"ams-smb-share")
+        .chain_update(key.0)
+        .finalize();
+    let password_hash = Sha256::new()
+        .chain_update(b"ams-smb-password")
+        .chain_update(key.0)
+        .finalize();
+    let password = password_hash
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let share = format!(
+        "ams{}",
+        share_hash[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    );
+    (share, password)
+}
+
+pub(crate) fn matches_resume_key(endpoint: &SmbEndpoint, key: SmbResumeKey) -> bool {
+    let (share, password) = smb_identity(key);
+    endpoint.share == share && endpoint.password == password
+}
 
 struct Host {
     endpoint: SmbEndpoint,
@@ -33,24 +77,29 @@ impl SmbHosts {
         self.hosts.lock().remove(route);
     }
 
-    pub(crate) async fn start(&self, route: &str, root: &Path) -> Result<SmbEndpoint, String> {
+    pub(crate) async fn start(
+        &self,
+        route: &str,
+        root: &Path,
+        resume: Option<SmbResumeKey>,
+    ) -> Result<SmbEndpoint, String> {
         let _guard = self.startup.lock().await;
-        if let Some(host) = self.hosts.lock().get(route) {
+        if let Some(host) = self
+            .hosts
+            .lock()
+            .get(route)
+            .filter(|host| !host.task.is_finished())
+        {
+            if resume.is_some_and(|key| !matches_resume_key(&host.endpoint, key)) {
+                return Err("the live SMB endpoint belongs to another mapping".into());
+            }
             return Ok(host.endpoint.clone());
         }
-        let mut random = [0u8; 40];
-        getrandom::getrandom(&mut random).map_err(|error| error.to_string())?;
-        let password = random[..32]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        let share = format!(
-            "ams{}",
-            random[32..]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        );
+        let key = match resume {
+            Some(key) => key,
+            None => new_resume_key()?,
+        };
+        let (share, password) = smb_identity(key);
         let username = "ams".to_string();
         // cap-std confines all opens (including symlinks) to this root. Disable
         // SMB leases: applications can also modify the source outside SMB.
@@ -161,9 +210,23 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let _cleanup = Cleanup(root.clone());
         let hosts = SmbHosts::default();
-        let endpoint = hosts.start("granted-route", &root).await.unwrap();
-        assert_eq!(hosts.start("granted-route", &root).await.unwrap(), endpoint);
-        let other = hosts.start("other-route", &root).await.unwrap();
+        let resume = new_resume_key().unwrap();
+        let endpoint = hosts
+            .start("granted-route", &root, Some(resume))
+            .await
+            .unwrap();
+        assert_eq!(
+            hosts
+                .start("granted-route", &root, Some(resume))
+                .await
+                .unwrap(),
+            endpoint
+        );
+        assert!(hosts
+            .start("granted-route", &root, Some(new_resume_key().unwrap()))
+            .await
+            .is_err());
+        let other = hosts.start("other-route", &root, None).await.unwrap();
         assert_ne!(other.password, endpoint.password);
         assert_ne!(other.port, endpoint.port);
         assert_eq!(hosts.port("ungranted-route"), None);
@@ -223,6 +286,14 @@ mod tests {
                 .await
                 .unwrap();
         drop(listener);
+        let resumed = hosts
+            .start("replacement-route", &root, Some(resume))
+            .await
+            .unwrap();
+        assert_eq!(resumed.share, endpoint.share);
+        assert_eq!(resumed.password, endpoint.password);
+        assert!(matches_resume_key(&resumed, resume));
+        hosts.stop("replacement-route");
         hosts.stop("other-route");
         drop(hosts);
         tokio::task::yield_now().await;

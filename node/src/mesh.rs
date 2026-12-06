@@ -1760,6 +1760,7 @@ const SITE_REMAP_BACKOFF: std::time::Duration = std::time::Duration::from_millis
 /// Per-route cooldown for the dead-site-route NACK, so a client draining a full
 /// pipe onto a route we no longer hold gets one Reject, not one per frame.
 const SITE_NACK_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+const DEAD_TUNNEL_REASON: &str = "route not live on this device — re-offer to reconnect";
 
 /// Graduating cooldown for the inbound route-reject log line. A peer that
 /// refuses a route generally refuses every re-offer of it — an unclaimed KVM
@@ -4302,6 +4303,7 @@ impl Mesh {
                     allmystuff_protocol::FEATURE_SITES.to_string(),
                     FEATURE_FLEET_STORAGE_DEFAULTS.to_string(),
                     crate::smb_drives::FEATURE.to_string(),
+                    crate::smb_drives::RESUME_FEATURE.to_string(),
                 ];
                 // Without a usable Fleetfiles root this node must not invite
                 // ledger traffic it would only hold in memory.
@@ -5056,10 +5058,12 @@ impl Mesh {
                         // FROM a Files share/support source without turning that
                         // share into unsolicited push access.
                         let authorized = if is_mapped_drive_route(route) {
-                            mapped_drive_offer_authorized(
-                                explicit_drive_pull,
-                                self.sender_may_drive(&from, DrivePlane::Files),
-                            )
+                            let reply = drive.as_ref().is_some_and(|offer| offer.request.is_some());
+                            (!reply || explicit_drive_pull)
+                                && mapped_drive_offer_authorized(
+                                    explicit_drive_pull,
+                                    self.sender_may_drive(&from, DrivePlane::Files),
+                                )
                         } else {
                             route_drive_plane(route).is_none_or(|plane| {
                                 room_authorized || self.sender_may_drive(&from, plane)
@@ -5103,9 +5107,10 @@ impl Mesh {
                                     })
                                 });
                             if let Some(reconnect) = reconnect {
-                                self.drive_reconnects
-                                    .lock()
-                                    .insert(route.id.clone(), reconnect);
+                                let mut saved = self.drive_reconnects.lock();
+                                saved.retain(|_, prior| prior.mapping != reconnect.mapping);
+                                saved.insert(route.id.clone(), reconnect);
+                                drop(saved);
                                 self.persist_drive_reconnects();
                             }
                             if let (Some(offer), Some(me)) = (drive.as_ref(), self.local_node_id())
@@ -5344,18 +5349,8 @@ impl Mesh {
                                     disposition = "commit",
                                     "inbound route teardown"
                                 );
-                                if matches!(media, Some(MediaKind::Storage)) {
-                                    // A teardown deliberately sent by the
-                                    // source is a real unmap. Peer-restart
-                                    // reaps never arrive through this arm, so
-                                    // those retain their reconnect intent.
-                                    let forgot =
-                                        self.drive_reconnects.lock().remove(route_id).is_some();
-                                    self.drive_reconnect_inflight.lock().remove(route_id);
-                                    if forgot {
-                                        self.persist_drive_reconnects();
-                                    }
-                                }
+                                // ForgetDrive removes the saved mapping.
+                                // Teardown ends this transport incarnation.
                                 self.process_effects(effects).await;
                                 self.release_route_network_if_terminal(route_id);
                                 self.emit_snapshot();
@@ -5479,6 +5474,17 @@ impl Mesh {
                                     .map(|d| (route_id.clone(), d)),
                                 _ => None,
                             };
+                            let heal_drive = match &msg {
+                                ControlMessage::Route(RouteControl::Reject {
+                                    route_id,
+                                    reason,
+                                }) if reason == DEAD_TUNNEL_REASON => self
+                                    .drive_reconnects
+                                    .lock()
+                                    .get(route_id)
+                                    .is_some_and(|drive| same_node(&drive.source, &from)),
+                                _ => false,
+                            };
                             let effects = {
                                 let mut st = self.state.lock();
                                 st.session
@@ -5501,6 +5507,9 @@ impl Mesh {
                                 crate::spawn(async move {
                                     mesh.remap_site_route(node, host_port, local_port).await;
                                 });
+                            }
+                            if heal_drive {
+                                self.reconnect_drive_pulls(&from);
                             }
                             self.emit_snapshot();
                         }
@@ -7580,27 +7589,25 @@ impl Mesh {
     pub fn drive_mappings(&self) -> Value {
         let me = self.local_node_id().unwrap_or_default();
         let active_mounts = self.drive_mounts.list();
-        let state = self.state.lock();
-        let session = state.session.as_ref();
-        let mut mappings = self
-            .drive_relationships
-            .lock()
-            .values()
-            .cloned()
+        let relationships: Vec<_> = self.drive_relationships.lock().values().cloned().collect();
+        let mut mappings = relationships.into_iter()
             .map(|mut mapping| {
                 if mapping.target.is_empty() {
                     mapping.target = pubkey_part(&me).to_string();
                 }
-                let active = !mapping.route.is_empty()
-                    && session
-                        .and_then(|session| session.route(&mapping.route))
-                        .is_some_and(|route| route.is_active());
+                let active = !mapping.route.is_empty() && self.smb_route_active(&mapping.route);
                 let mounted = active_mounts
                     .iter()
                     .find(|mount| mount.route == mapping.route);
                 if let Some(mounted) = mounted {
                     mapping.mount = mounted.mount.clone();
                 }
+                let here = same_node(&mapping.target, &me);
+                let connected = if here {
+                    mounted.is_some_and(|mount| !mount.disconnected)
+                } else {
+                    mapping.mounted
+                };
                 json!({
                     "mapping": mapping.mapping,
                     "source": mapping.source,
@@ -7608,9 +7615,9 @@ impl Mesh {
                     "label": mapping.label,
                     "mount": mapping.mount,
                     "route": mapping.route,
-                    "status": if mounted.is_some() || (active && mapping.mounted) {
+                    "status": if active && connected {
                         "mounted"
-                    } else if active {
+                    } else if active || (here && self.drive_reconnect_inflight.lock().contains(&mapping.mapping)) {
                         "connected"
                     } else {
                         "unavailable"
@@ -7633,6 +7640,9 @@ impl Mesh {
 
     async fn forget_drive_local(self: &Arc<Self>, mapping: &str) -> Option<DriveRelationship> {
         let relationship = self.remove_drive_relationship(mapping);
+        self.drive_pull_tokens
+            .lock()
+            .retain(|_, pull| pull.mapping != mapping);
         if let Some(relationship) = relationship.as_ref() {
             let me = self.local_node_id().unwrap_or_default();
             let receives_here =
@@ -7724,10 +7734,7 @@ impl Mesh {
         Ok(())
     }
 
-    /// Rebuild receiver-initiated drive routes whose source has returned with
-    /// a fresh app/session incarnation. The Windows drive letter is briefly
-    /// unavailable while the old route is reaped, then is claimed again with
-    /// the same label and mount instead of disappearing permanently.
+    /// The source's presence can revive the transport for a saved mapping.
     fn reconnect_drive_pulls(self: &Arc<Self>, peer: &str) {
         let canonical = pubkey_part(peer);
         let intents: Vec<(String, DriveReconnect)> = self
@@ -7737,65 +7744,19 @@ impl Mesh {
             .filter(|(_, intent)| same_node(&intent.source, canonical))
             .map(|(route, intent)| (route.clone(), intent.clone()))
             .collect();
-        if intents.is_empty() {
-            return;
-        }
-        let active: std::collections::HashSet<String> = {
-            let st = self.state.lock();
-            intents
-                .iter()
-                .filter(|(route, _)| {
-                    st.session
-                        .as_ref()
-                        .and_then(|session| session.route(route))
-                        .is_some_and(|route| route.is_active())
-                })
-                .map(|(route, _)| route.clone())
-                .collect()
-        };
-        for (old_route, intent) in intents {
-            if active.contains(&old_route)
-                || !self
-                    .drive_reconnect_inflight
-                    .lock()
-                    .insert(old_route.clone())
-            {
+        for (route, intent) in intents {
+            if self.smb_route_active(&route) || !self.begin_drive_reconnect(&intent.mapping) {
                 continue;
             }
             let mesh = self.clone();
             crate::spawn(async move {
-                // StopMedia unmaps asynchronously. Let Windows release the old
-                // WebDAV letter before offering its replacement.
-                tokio::time::sleep(Duration::from_millis(1500)).await;
                 let mut last_error = None;
                 for retry_delay in [0u64, 3_000, 8_000] {
                     if retry_delay != 0 {
                         tokio::time::sleep(Duration::from_millis(retry_delay)).await;
                     }
-                    let result = if let Some(folder) = intent.folder.clone() {
-                        mesh.folder_open_requested(
-                            intent.source.clone(),
-                            folder,
-                            intent.mount.clone(),
-                            intent.mapping.clone(),
-                            intent.exact_mount,
-                        )
-                        .await
-                    } else {
-                        mesh.drive_map_from_requested(
-                            intent.source.clone(),
-                            intent.root.clone(),
-                            intent.label.clone(),
-                            intent.mount.clone(),
-                            intent.mapping.clone(),
-                            intent.exact_mount,
-                        )
-                        .await
-                    };
-                    match result {
+                    match mesh.restore_drive(&intent).await {
                         Ok(()) => {
-                            mesh.drive_reconnects.lock().remove(&old_route);
-                            mesh.persist_drive_reconnects();
                             last_error = None;
                             tracing::info!(
                                 "native drive from {} reconnected after the source returned",
@@ -7806,7 +7767,7 @@ impl Mesh {
                         Err(error) => last_error = Some(error),
                     }
                 }
-                mesh.drive_reconnect_inflight.lock().remove(&old_route);
+                mesh.finish_drive_reconnect(&intent.mapping);
                 if let Some(error) = last_error {
                     tracing::warn!(
                         "native drive from {} is still unavailable after reconnect attempts: {error}",
@@ -7815,6 +7776,85 @@ impl Mesh {
                 }
             });
         }
+    }
+
+    fn begin_drive_reconnect(&self, mapping: &str) -> bool {
+        let started = self
+            .drive_reconnect_inflight
+            .lock()
+            .insert(mapping.to_string());
+        if started {
+            self.emit_drive_relationships();
+        }
+        started
+    }
+
+    fn finish_drive_reconnect(&self, mapping: &str) {
+        self.drive_reconnect_inflight.lock().remove(mapping);
+        self.emit_drive_relationships();
+    }
+
+    async fn restore_drive(self: &Arc<Self>, intent: &DriveReconnect) -> Result<(), String> {
+        if !self
+            .drive_reconnects
+            .lock()
+            .values()
+            .any(|saved| saved.mapping == intent.mapping)
+        {
+            return Err("the drive mapping was removed".into());
+        }
+        let exact_mount = intent.exact_mount || !intent.mount.is_empty();
+        if let Some(folder) = &intent.folder {
+            self.folder_open_requested(
+                intent.source.clone(),
+                folder.clone(),
+                intent.mount.clone(),
+                intent.mapping.clone(),
+                exact_mount,
+            )
+            .await
+        } else {
+            self.drive_map_from_requested(
+                intent.source.clone(),
+                intent.root.clone(),
+                intent.label.clone(),
+                intent.mount.clone(),
+                intent.mapping.clone(),
+                exact_mount,
+            )
+            .await
+        }
+    }
+
+    pub async fn drive_refresh(self: &Arc<Self>, mapping: &str) -> Result<(), String> {
+        let (route, intent) = self
+            .drive_reconnects
+            .lock()
+            .iter()
+            .find(|(_, intent)| intent.mapping == mapping)
+            .map(|(route, intent)| (route.clone(), intent.clone()))
+            .ok_or("this computer has no saved mount for that drive")?;
+        if !self.begin_drive_reconnect(mapping) {
+            return Ok(());
+        }
+        let result = if self.smb_route_active(&route) {
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            {
+                match self.drive_mounts.refresh_transport(self, &route).await {
+                    Ok(()) => Ok(()),
+                    Err(_) => match self.disconnect_route(route, None, false).await {
+                        Ok(()) => self.restore_drive(&intent).await,
+                        Err(error) => Err(error),
+                    },
+                }
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            Err("native drive mounting is not available on this operating system".into())
+        } else {
+            self.restore_drive(&intent).await
+        };
+        self.finish_drive_reconnect(mapping);
+        result
     }
 
     /// [`connect`](Self::connect) with an optional terminal **session** to
@@ -8147,19 +8187,19 @@ impl Mesh {
     }
 
     pub async fn disconnect(self: &Arc<Self>, route_id: String) -> Result<(), String> {
-        self.disconnect_route(route_id, None).await
+        self.disconnect_route(route_id, None, true).await
     }
 
     async fn disconnect_route(
         self: &Arc<Self>,
         route_id: String,
         rejection: Option<String>,
+        forget_drive: bool,
     ) -> Result<(), String> {
         // An explicit disconnect means "forget this mapping", not merely
         // "this connection incarnation ended". Automatic peer-restart reaps
         // bypass this command and intentionally retain the reconnect intent.
-        let forgot = self.drive_reconnects.lock().remove(&route_id).is_some();
-        self.drive_reconnect_inflight.lock().remove(&route_id);
+        let forgot = forget_drive && self.drive_reconnects.lock().remove(&route_id).is_some();
         if forgot {
             self.persist_drive_reconnects();
         }
@@ -8240,7 +8280,11 @@ impl Mesh {
         self.release_audio_decoder(&route_id);
         self.terminal.stop(&route_id);
         self.files.stop(&route_id);
-        self.drive_mounts.stop(&route_id);
+        if forget_drive {
+            self.drive_mounts.stop(&route_id);
+        } else {
+            self.drive_mounts.suspend(&route_id);
+        }
         self.smb_hosts.stop(&route_id);
         // The unmapping (client) side gets no local StopMedia effect — only
         // the wire Teardown goes out — so close the listener + connections
@@ -8258,6 +8302,14 @@ impl Mesh {
             let _ = self.send_control(&peer, &msg).await;
         }
         self.route_networks.lock().release(&route_id);
+        if self
+            .drive_relationships
+            .lock()
+            .values()
+            .any(|mapping| mapping.route == route_id)
+        {
+            self.emit_drive_relationships();
+        }
         self.emit_snapshot();
         Ok(())
     }
@@ -10235,11 +10287,12 @@ impl Mesh {
                             matches!(
                                 r.state,
                                 RouteState::Offered | RouteState::Incoming | RouteState::Active
-                            ) && matches!(r.route.media, MediaKind::Display | MediaKind::Video)
+                            ) && (matches!(r.route.media, MediaKind::Display | MediaKind::Video)
+                                || is_mapped_drive_route(&r.route))
                         });
                     if successor_is_live {
                         tracing::warn!(
-                            "stale StopMedia for {id} ignored because a same-id video successor is nonterminal"
+                            "stale StopMedia for {id} ignored because a same-id successor is nonterminal"
                         );
                         continue;
                     }
@@ -10279,13 +10332,25 @@ impl Mesh {
                     self.term_rx_seq.lock().remove(&id);
                     self.term_in_seq.lock().remove(&id);
                     self.files.stop(&id);
-                    self.drive_mounts.stop(&id);
+                    if self.drive_reconnects.lock().contains_key(&id) {
+                        self.drive_mounts.suspend(&id);
+                    } else {
+                        self.drive_mounts.stop(&id);
+                    }
                     self.smb_hosts.stop(&id);
                     // A site route ending closes its local listener (client
                     // side) and every tunneled connection it carried.
                     self.sites.stop_route(&id);
                     self.drop_downloads(&id);
                     self.route_networks.lock().release(&id);
+                    if self
+                        .drive_relationships
+                        .lock()
+                        .values()
+                        .any(|mapping| mapping.route == id)
+                    {
+                        self.emit_drive_relationships();
+                    }
                 }
                 Effect::Share { from, message } => self.handle_share(from, message).await,
                 Effect::Ownership { from, message } => self.handle_ownership(from, message).await,
@@ -14235,7 +14300,9 @@ impl Mesh {
                                 // A source that pushed this mapping needs the
                                 // receiving OS's result. Pulls report locally.
                                 let rejection = request.is_none().then_some(error);
-                                let _ = mesh.disconnect_route(route_id, rejection).await;
+                                let retrying =
+                                    mesh.drive_reconnect_inflight.lock().contains(&mapping);
+                                let _ = mesh.disconnect_route(route_id, rejection, !retrying).await;
                             }
                         }
                     });
@@ -15519,12 +15586,15 @@ impl Mesh {
                 return;
             }
             match &frame.event {
-                FileEvent::SmbMount { req } => {
+                FileEvent::SmbMount { req, resume } => {
                     let mesh = self.clone();
                     let (route, peer, req) = (frame.route.clone(), from.to_string(), *req);
+                    let resume = *resume;
                     crate::spawn(async move {
                         let result = match root {
-                            Some(ref root) if mapped => mesh.smb_hosts.start(&route, root).await,
+                            Some(ref root) if mapped => {
+                                mesh.smb_hosts.start(&route, root, resume).await
+                            }
                             _ => Err("SMB is only available on a granted drive route".to_string()),
                         };
                         // A revocation may have raced endpoint startup. Do not
@@ -15841,15 +15911,27 @@ impl Mesh {
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub(crate) async fn smb_drive_tunnel(
+    pub(crate) fn smb_resume_key(
+        &self,
+        route: &str,
+    ) -> Result<Option<allmystuff_session::SmbResumeKey>, String> {
+        let peer = self
+            .route_peer(route)
+            .ok_or("the drive route is no longer available")?;
+        self.peer_supports_feature(&peer, crate::smb_drives::RESUME_FEATURE)
+            .then(crate::smb_drives::new_resume_key)
+            .transpose()
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) async fn smb_drive_endpoint(
         self: &Arc<Self>,
         route: &str,
-        mapping: &str,
+        resume: Option<allmystuff_session::SmbResumeKey>,
     ) -> Result<
         (
             allmystuff_session::SmbEndpoint,
-            std::net::SocketAddr,
-            tokio::task::JoinHandle<()>,
+            crate::smb_drives::SmbTarget,
         ),
         String,
     > {
@@ -15869,6 +15951,7 @@ impl Mesh {
                     // Keep them separate from a Files window's small ids if
                     // that window is also browsing this mapped route.
                     req: self.next_file_request_id() | (1_u64 << 63),
+                    resume,
                 },
             )
             .await?;
@@ -15890,13 +15973,50 @@ impl Mesh {
             || endpoint.username != "ams"
             || endpoint.password.len() > 256
             || endpoint.password.is_empty()
+            || resume.is_some_and(|key| !crate::smb_drives::matches_resume_key(&endpoint, key))
         {
             return Err("the source returned invalid SMB connection details".into());
         }
-        let listener = crate::smb_drives::client_listener(mapping).await?;
-        let address = listener.local_addr().map_err(|error| error.to_string())?;
-        let task = self.spawn_site_accept(route.to_string(), peer, endpoint.port, listener);
-        Ok((endpoint, address, task))
+        let target = crate::smb_drives::SmbTarget {
+            route: route.to_string(),
+            peer,
+            port: endpoint.port,
+        };
+        Ok((endpoint, target))
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(crate) fn spawn_smb_accept(
+        self: &Arc<Self>,
+        binding: crate::smb_drives::SmbBinding,
+        listener: tokio::net::TcpListener,
+    ) -> tokio::task::JoinHandle<()> {
+        let mesh = Arc::downgrade(self);
+        crate::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                let Some(mesh) = mesh.upgrade() else { return };
+                // Keep the port reserved while offline and fail individual
+                // sockets promptly so the OS can retry its existing mapping.
+                let bound = binding.lock();
+                let Some(target) = bound.as_ref() else {
+                    continue;
+                };
+                if !mesh.smb_route_active(&target.route) {
+                    continue;
+                }
+                let conn = mesh.site_seq.fetch_add(1, Ordering::Relaxed);
+                if let Some(rx) = mesh.sites.open_conn(&target.route, conn) {
+                    mesh.wire_conn(
+                        &target.route,
+                        &target.peer,
+                        conn,
+                        socket,
+                        rx,
+                        Some(target.port),
+                    );
+                }
+            }
+        })
     }
     fn publish_file_operations(&self, snapshot: Vec<OperationRecord>) {
         self.sink.emit(
@@ -17634,7 +17754,7 @@ impl Mesh {
                     &from,
                     &ControlMessage::Route(RouteControl::Reject {
                         route_id: route,
-                        reason: "route not live on this device — re-offer to reconnect".into(),
+                        reason: DEAD_TUNNEL_REASON.into(),
                     }),
                 )
                 .await;

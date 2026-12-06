@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { groupFilesMappedDrives } from "./files-mapped-drives.ts";
 
+test("a parked AMS mount keeps its letter and stays disconnected despite a stale system status", () => {
+  const { ams, native } = groupFilesMappedDrives(
+    [{ direction: "in", drive: "Projects", mount: "Z:", status: "unavailable" }],
+    [{ route: "projects-route", label: "Projects", mount: "Z:", port: 40001, disconnected: true }],
+    [{ path: "Z:\\", label: "Projects", available: true }],
+  );
+  assert.equal(ams.length, 1);
+  assert.equal(ams[0].available, false);
+  assert.deepEqual(native, []);
+});
+
 test("Fleetfiles groups incoming AMS mounts separately and deduplicates their native drive letters", () => {
   const groups = groupFilesMappedDrives([
     { direction: "in", drive: "Project share", mount: "d:/", status: "mounted" },

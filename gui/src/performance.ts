@@ -24,12 +24,14 @@ export interface CapturedMesh {
   config_id: string;
   network_id: string;
   label: string;
-  totals: Record<"keepalive" | "control" | "gossip" | "app" | "other" | "presence" | "negotiation", CapturedTransfer>;
+  totals: Record<"keepalive" | "control" | "gossip" | "app" | "other" | "presence" | "negotiation", CapturedTransfer> & {
+    app_frames?: CapturedTransfer;
+  };
 }
 
 export type TrafficCaptureStatus =
   | { status: "idle" }
-  | { status: "running"; endsAt: number }
+  | { status: "running"; endsAt: number; partial: boolean; meshes: CapturedMesh[] }
   | { status: "complete"; elapsedMs: number; partial: boolean; meshes: CapturedMesh[] };
 
 export function keepPerformanceReading<T extends { time: number }>(

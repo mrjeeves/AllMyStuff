@@ -2805,6 +2805,9 @@ export async function toggleWindowFullscreen(): Promise<boolean> {
   const win = getCurrentWindow();
   const next = !(await win.isFullscreen());
   await win.setFullscreen(next);
+  if (consoleWindowTarget() || videoWindowTarget()?.startsWith("cap:")) {
+    void tryInvoke("record_console_window");
+  }
   window.dispatchEvent(new Event("allmystuff:window-fullscreen"));
   return next;
 }
@@ -2855,9 +2858,18 @@ export async function openVideoWindow(
   key: string,
   title: string,
   decoder: NativeDecoderPreference = "automatic",
-): Promise<void> {
-  if (!isTauri()) return;
-  await tryInvoke("open_video_window", { key, title, decoder });
+  console?: { node: string; restore: boolean },
+): Promise<boolean> {
+  return (await tryInvoke<boolean>("open_video_window", { key, title, decoder, console })) === true;
+}
+
+export interface SavedConsolePopout {
+  source: string;
+  decoder: NativeDecoderPreference;
+}
+
+export async function savedConsolePopouts(node: string): Promise<SavedConsolePopout[]> {
+  return (await tryInvoke<SavedConsolePopout[]>("saved_console_popouts", { node })) ?? [];
 }
 
 /** Which stream this window is a popout for, when it was opened by

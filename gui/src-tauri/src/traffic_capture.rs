@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 const LIMIT: Duration = Duration::from_secs(120);
+const UPDATE_INTERVAL: Duration = Duration::from_secs(3);
 const EVENT: &str = "allmystuff://traffic-capture";
 
 #[derive(Clone, Default, Serialize)]
@@ -21,6 +22,8 @@ pub(crate) enum Status {
     Idle,
     Running {
         ends_at: u64,
+        partial: bool,
+        meshes: Vec<MeshTotal>,
     },
     Complete {
         elapsed_ms: u64,
@@ -84,21 +87,19 @@ impl Capture {
         self.active.as_ref().map(|session| session.started + LIMIT)
     }
 
+    pub(crate) fn next_update(&self) -> Option<Instant> {
+        self.active.as_ref().map(|session| session.next_update)
+    }
+
     pub(crate) fn status(&self) -> Status {
         self.status.borrow().clone()
     }
 
     pub(crate) fn start(&mut self, app: &AppHandle) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        self.active = Some(Session::new(Instant::now()));
-        self.publish(
-            app,
-            Status::Running {
-                ends_at: (now + LIMIT).as_millis() as u64,
-            },
-        );
+        let session = Session::new(Instant::now());
+        let status = session.running_status();
+        self.active = Some(session);
+        self.publish(app, status);
     }
 
     pub(crate) fn observe(&mut self, networks: Option<&Value>) {
@@ -110,6 +111,12 @@ impl Capture {
     pub(crate) fn finish(&mut self, app: &AppHandle, ended: Instant) {
         if let Some(session) = self.active.take() {
             self.publish(app, session.report(ended));
+        }
+    }
+
+    pub(crate) fn update(&mut self, app: &AppHandle, now: Instant) {
+        if let Some(status) = self.active.as_mut().and_then(|session| session.update(now)) {
+            self.publish(app, status);
         }
     }
 
@@ -146,6 +153,7 @@ impl DirectionalCount {
 #[derive(Deserialize)]
 struct Lane {
     bytes: u64,
+    frames: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -172,6 +180,8 @@ struct Totals {
     control: DirectionalCount,
     gossip: DirectionalCount,
     app: DirectionalCount,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_frames: Option<DirectionalCount>,
     other: DirectionalCount,
     presence: DirectionalCount,
     negotiation: DirectionalCount,
@@ -187,6 +197,11 @@ impl From<Counters> for Totals {
             control: DirectionalCount::new(counters.control_rx.bytes, counters.control_tx.bytes),
             gossip: DirectionalCount::new(counters.gossip_rx.bytes, counters.gossip_tx.bytes),
             app: DirectionalCount::new(counters.app_rx.bytes, counters.app_tx.bytes),
+            app_frames: counters
+                .app_rx
+                .frames
+                .zip(counters.app_tx.frames)
+                .map(|(received, sent)| DirectionalCount::new(received, sent)),
             other: DirectionalCount::new(counters.other_rx.bytes, counters.other_tx.bytes),
             presence: DirectionalCount::new(counters.announces_rx, counters.announces_tx),
             negotiation: DirectionalCount::new(counters.negotiation_rx, counters.negotiation_tx),
@@ -203,6 +218,15 @@ impl Totals {
         self.control.add(delta.control);
         self.gossip.add(delta.gossip);
         self.app.add(delta.app);
+        // Drop the optional detail if it would cover fewer intervals than
+        // the bytes in the parent row.
+        self.app_frames = self
+            .app_frames
+            .zip(delta.app_frames)
+            .map(|(mut total, delta)| {
+                total.add(delta);
+                total
+            });
         self.other.add(delta.other);
         self.presence.add(delta.presence);
         self.negotiation.add(delta.negotiation);
@@ -215,6 +239,10 @@ impl Totals {
             control: self.control.delta(before.control)?,
             gossip: self.gossip.delta(before.gossip)?,
             app: self.app.delta(before.app)?,
+            app_frames: self
+                .app_frames
+                .zip(before.app_frames)
+                .and_then(|(current, before)| current.delta(before)),
             other: self.other.delta(before.other)?,
             presence: self.presence.delta(before.presence)?,
             negotiation: self.negotiation.delta(before.negotiation)?,
@@ -245,6 +273,8 @@ pub(crate) struct MeshTotal {
 
 struct Session {
     started: Instant,
+    ends_at: u64,
+    next_update: Instant,
     partial: bool,
     sampled: bool,
     count: BTreeMap<String, MeshTotal>,
@@ -253,13 +283,34 @@ struct Session {
 
 impl Session {
     fn new(started: Instant) -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
         Self {
             started,
+            ends_at: (now + LIMIT).as_millis() as u64,
+            next_update: started + UPDATE_INTERVAL,
             partial: false,
             sampled: false,
             count: BTreeMap::new(),
             baselines: BTreeMap::new(),
         }
+    }
+
+    fn running_status(&self) -> Status {
+        Status::Running {
+            ends_at: self.ends_at,
+            partial: self.partial,
+            meshes: self.count.values().cloned().collect(),
+        }
+    }
+
+    fn update(&mut self, now: Instant) -> Option<Status> {
+        if now < self.next_update || now >= self.started + LIMIT {
+            return None;
+        }
+        self.next_update = now + UPDATE_INTERVAL;
+        Some(self.running_status())
     }
 
     fn observe(&mut self, networks: Option<&[Value]>) {
@@ -277,7 +328,10 @@ impl Session {
             let current = Totals::from(traffic);
             let mesh = self.count.entry(key.clone()).or_insert_with(|| MeshTotal {
                 identity: identity.clone(),
-                totals: Totals::default(),
+                totals: Totals {
+                    app_frames: current.app_frames.map(|_| DirectionalCount::default()),
+                    ..Totals::default()
+                },
             });
             mesh.identity = identity;
             if let Some(before) = previous.remove(&key) {
@@ -315,8 +369,8 @@ mod tests {
                 "control_tx": { "bytes": units * 25 },
                 "gossip_rx": { "bytes": units * 30 },
                 "gossip_tx": { "bytes": units * 35 },
-                "app_rx": { "bytes": units * 40 },
-                "app_tx": { "bytes": units * 45 },
+                "app_rx": { "frames": units * 2, "bytes": units * 40 },
+                "app_tx": { "frames": units * 3, "bytes": units * 45 },
                 "other_rx": { "bytes": units * 50 },
                 "other_tx": { "bytes": units * 55 },
                 "announces_rx": units,
@@ -327,6 +381,47 @@ mod tests {
                 "reliable_pending": units * 6
             }
         })
+    }
+
+    #[test]
+    fn publishes_running_totals_every_three_seconds_and_keeps_final_sample() {
+        let start = Instant::now();
+        let mut session = Session::new(start);
+        let ends_at = session.ends_at;
+        session.observe(Some(&[reading("fleet", 10)]));
+        session.observe(Some(&[reading("fleet", 11)]));
+        assert!(session.update(start + Duration::from_secs(2)).is_none());
+
+        let Some(Status::Running {
+            meshes,
+            ends_at: end,
+            partial,
+        }) = session.update(start + Duration::from_secs(3))
+        else {
+            panic!("expected a running capture update");
+        };
+        assert_eq!(end, ends_at);
+        assert!(!partial);
+        assert_eq!(meshes[0].totals.app.received, 40);
+
+        session.observe(Some(&[reading("fleet", 12)]));
+        assert!(session.update(start + Duration::from_secs(5)).is_none());
+        let Some(Status::Running { meshes, .. }) = session.update(start + Duration::from_secs(6))
+        else {
+            panic!("expected another running capture update");
+        };
+        assert_eq!(meshes[0].totals.app.received, 80);
+
+        session.observe(Some(&[reading("fleet", 13)]));
+        assert!(session.update(start + LIMIT).is_none());
+        let Status::Complete {
+            meshes, elapsed_ms, ..
+        } = session.report(start + Duration::from_secs(7))
+        else {
+            panic!("expected the final capture report");
+        };
+        assert_eq!(elapsed_ms, 7_000);
+        assert_eq!(meshes[0].totals.app.received, 120);
     }
 
     #[test]
@@ -352,10 +447,33 @@ mod tests {
         assert_eq!(fleet.control.sent, 125);
         assert_eq!(fleet.gossip.received, 150);
         assert_eq!(fleet.app.sent, 225);
+        assert_eq!(fleet.app_frames.unwrap().received, 10);
+        assert_eq!(fleet.app_frames.unwrap().sent, 15);
         assert_eq!(fleet.other.received, 250);
         assert_eq!(fleet.presence.sent, 10);
         assert_eq!(fleet.negotiation.received, 15);
         assert_eq!(meshes[1].totals.keepalive.received, 20);
+    }
+
+    #[test]
+    fn interrupted_application_frame_detail_preserves_the_byte_totals() {
+        let start = Instant::now();
+        let mut session = Session::new(start);
+        session.observe(Some(&[reading("fleet", 100)]));
+        let mut missing_frames = reading("fleet", 103);
+        missing_frames["traffic"]["app_rx"]["frames"] = Value::Null;
+        session.observe(Some(&[missing_frames]));
+        session.observe(Some(&[reading("fleet", 105)]));
+        let Status::Complete {
+            meshes, partial, ..
+        } = session.report(start + Duration::from_secs(4))
+        else {
+            panic!("expected a capture report");
+        };
+        assert!(!partial);
+        assert!(meshes[0].totals.app_frames.is_none());
+        assert_eq!(meshes[0].totals.app.received, 200);
+        assert_eq!(meshes[0].totals.app.sent, 225);
     }
 
     #[test]

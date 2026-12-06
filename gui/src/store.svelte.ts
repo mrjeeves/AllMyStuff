@@ -426,6 +426,12 @@ function canonicalNodeId(id: string): string {
   return id;
 }
 
+/** Capability suffixes identify a device's particular display or camera. */
+export function consoleVideoLayoutKey(id: string): string {
+  const colon = id.indexOf(":");
+  return colon < 0 ? id : canonicalNodeId(id.slice(0, colon)) + id.slice(colon);
+}
+
 /** Whether two mesh ids name the same machine (same pubkey, any suffix). */
 function sameMachine(a: string, b: string): boolean {
   return canonicalNodeId(a) === canonicalNodeId(b);
@@ -4385,10 +4391,12 @@ class AppStore {
   async popOutConsoleInput(
     capId: string,
     decoder: NativeDecoderPreference = "automatic",
+    restore = false,
   ) {
     if (!isTauri() || isMobile()) return;
     const cap = this.capability(capId);
-    if (!cap) return;
+    const node = this.consoleNodeId;
+    if (!cap || !node) return;
     const key = `cap:${capId}`;
     this.poppedVideos = { ...this.poppedVideos, [key]: true };
     if (this.consoleInput === capId && this.consoleVideoLive) {
@@ -4398,11 +4406,13 @@ class AppStore {
       if (owned) await this.disconnect(owned);
     }
     const machine = this.machineByAnyId(cap.node);
-    void openVideoWindow(
+    const opened = await openVideoWindow(
       key,
       `${cap.label} · ${machine?.label ?? "AllMyStuff"}`,
       decoder,
+      { node, restore },
     );
+    if (!opened) this.videoPopoutGone(key);
   }
 
   /** Lift a room share's tile out into its own OS window. The popout only

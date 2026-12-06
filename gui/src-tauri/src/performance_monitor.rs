@@ -119,6 +119,8 @@ pub(crate) async fn run(
             let now = Instant::now();
             if capture.deadline().is_some_and(|end| end <= now) {
                 capture.finish(&app, now);
+            } else {
+                capture.update(&app, now);
             }
             let foreground = activity
                 .borrow_and_update()
@@ -130,13 +132,17 @@ pub(crate) async fn run(
                 BACKGROUND_INTERVAL
             };
             let next_sample = started + interval;
+            let wake_at = capture
+                .next_update()
+                .into_iter()
+                .chain(deadline)
+                .fold(next_sample, Instant::min);
             tokio::select! {
-                _ = sleep_until(deadline.map_or(next_sample, |end| end.min(next_sample))) => {
-                    if deadline.is_some_and(|end| end <= Instant::now()) {
-                        capture.finish(&app, Instant::now());
-                        continue;
+                _ = sleep_until(wake_at) => {
+                    let now = Instant::now();
+                    if next_sample <= now && deadline.is_none_or(|end| now < end) {
+                        break;
                     }
-                    break;
                 }
                 changed = activity.changed() => {
                     if changed.is_err() {

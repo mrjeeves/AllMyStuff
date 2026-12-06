@@ -54,6 +54,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
 mod backend_recovery;
+mod console_window;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
 mod local_file_operations;
@@ -1126,6 +1127,12 @@ async fn open_secondary_window(
     // A failed launch for one machine must not block a different machine.
     let launch = secondary_window::launch_lock(label);
     let _launch = launch.lock().await;
+    let consoles = app.state::<console_window::ConsoleWindows>();
+    if let Some(tracked) = &placement.console {
+        if !consoles.should_launch(label, tracked) {
+            return Ok(());
+        }
+    }
     if let Some(existing) = app.get_webview_window(label) {
         // A live HWND does not prove that its renderer still works. Ask the
         // page to answer before treating this click as a successful refocus.
@@ -1135,6 +1142,10 @@ async fn open_secondary_window(
             && existing.unminimize().is_ok()
             && existing.show().is_ok()
         {
+            if let Some(tracked) = placement.console {
+                consoles.attach(label, tracked);
+                consoles.opened(label);
+            }
             if placement.focus {
                 let _ = existing.set_focus();
             }
@@ -1144,7 +1155,13 @@ async fn open_secondary_window(
             window = label,
             "secondary window is unresponsive; recreating it"
         );
+        consoles.detach(label);
         destroy_secondary_window(app, &existing).await?;
+        if let Some(tracked) = &placement.console {
+            if !consoles.should_launch(label, tracked) {
+                return Ok(());
+            }
+        }
     }
 
     // Building a webview waits synchronously for the native event loop. Keep
@@ -1181,15 +1198,32 @@ async fn open_secondary_window(
     let ready =
         secondary_window::wait_until_ready(|| webview_ready(&window), Duration::from_secs(15))
             .await;
+    let tracked = placement.console.is_some();
     if let Err(error) = ready.and_then(|()| {
         if placement.maximized {
             let _ = window.maximize();
         }
-        window.show().map_err(|e| e.to_string())
+        if let Some(binding) = placement.console {
+            consoles.attach(label, binding);
+        }
+        window.show().map_err(|e| e.to_string())?;
+        if placement.fullscreen {
+            if let Err(error) = window.set_fullscreen(true) {
+                tracing::debug!(window = label, %error, "couldn't restore fullscreen");
+            }
+        }
+        Ok(())
     }) {
         tracing::warn!(window = label, %error, "secondary window startup failed");
+        consoles.detach(label);
         destroy_secondary_window(app, &window).await?;
         return Err(error);
+    }
+    if tracked {
+        consoles.opened(label);
+        if !placement.maximized && !placement.fullscreen {
+            consoles.capture(&window.as_ref().window());
+        }
     }
     if placement.focus {
         let _ = window.set_focus();
@@ -3207,16 +3241,40 @@ async fn site_remote_set_exposed(
 /// console for that machine.
 #[tauri::command]
 async fn open_console_window(app: tauri::AppHandle, node: String) -> Result<(), String> {
+    let label = console_window::main_label(&node);
+    let placement = app.state::<console_window::ConsoleWindows>().placement(
+        &app,
+        &label,
+        (1100.0, 740.0),
+        console_window::ConsoleWindow::Main,
+    );
     open_secondary_window(
         &app,
-        &format!("console-{}", window_slug(&node)),
-        format!("index.html?console={node}"),
+        &label,
+        format!("index.html?console={}", query_encode(&node)),
         "AllMyStuff console",
-        (1100.0, 740.0),
+        placement,
         (560.0, 380.0),
         AUMID_CONSOLE,
     )
     .await
+}
+
+#[tauri::command]
+fn saved_console_popouts(window: tauri::Window, node: String) -> Vec<console_window::VideoWindow> {
+    if window.label() != console_window::main_label(&node) {
+        return Vec::new();
+    }
+    window
+        .state::<console_window::ConsoleWindows>()
+        .open_popouts(console_window::device_key(&node))
+}
+
+#[tauri::command]
+fn record_console_window(window: tauri::Window) {
+    window
+        .state::<console_window::ConsoleWindows>()
+        .capture(&window);
 }
 
 /// Open (or focus) the dedicated window for one virtual room — the call
@@ -3247,10 +3305,12 @@ async fn open_room_window(app: tauri::AppHandle, room: String) -> Result<(), Str
 #[tauri::command]
 async fn open_video_window(
     app: tauri::AppHandle,
+    window: tauri::Window,
     key: String,
     title: String,
     decoder: Option<String>,
-) -> Result<(), String> {
+    console: Option<ConsoleVideoOpen>,
+) -> Result<bool, String> {
     let decoder = match decoder.as_deref() {
         None | Some("automatic") => "automatic",
         Some("software") => "software",
@@ -3260,18 +3320,53 @@ async fn open_video_window(
             ))
         }
     };
+    let mut placement = secondary_window::InitialPlacement::from((880.0, 560.0));
+    let label = if let Some(console) = console {
+        let source = key
+            .strip_prefix("cap:")
+            .ok_or("Expected a console video source")?;
+        if window.label() != console_window::main_label(&console.node) {
+            return Err("Open this video from its Remote Control console".into());
+        }
+        let source = console_window::source_key(source);
+        let label = format!("video-cap-{}", window_slug(&source));
+        let video = console_window::VideoWindow {
+            console: console_window::device_key(&console.node).to_string(),
+            source,
+            decoder: decoder.to_string(),
+        };
+        placement = app.state::<console_window::ConsoleWindows>().placement(
+            &app,
+            &label,
+            (880.0, 560.0),
+            console_window::ConsoleWindow::Video {
+                video,
+                restoring: console.restore,
+            },
+        );
+        label
+    } else {
+        format!("video-{}", window_slug(&key))
+    };
     open_secondary_window(
         &app,
-        &format!("video-{}", window_slug(&key)),
+        &label,
         // The key carries capability/route ids (colons, the route arrow) —
         // percent-encode so the query survives; URLSearchParams decodes.
         format!("index.html?video={}&decoder={decoder}", query_encode(&key)),
         &title,
-        (880.0, 560.0),
+        placement,
         (380.0, 260.0),
         AUMID_VIDEO,
     )
-    .await
+    .await?;
+    Ok(app.get_webview_window(&label).is_some())
+}
+
+#[derive(serde::Deserialize)]
+struct ConsoleVideoOpen {
+    node: String,
+    restore: bool,
 }
 
 /// Pop the CEC Support console out into its own window (`?cec=1`). A single
@@ -5440,6 +5535,9 @@ async fn run_event_pump(app: tauri::AppHandle, node: Arc<NodeClient>) {
 /// persisted "Always On" preference by hiding to the tray instead of closing
 /// or minimizing to the taskbar.
 fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    window
+        .state::<console_window::ConsoleWindows>()
+        .on_event(window, event);
     if window.label() == performance_monitor::WINDOW_LABEL {
         window
             .state::<performance_window::PerformanceWindow>()
@@ -5600,6 +5698,7 @@ fn main() {
         ))
         .manage(window_behavior::WindowBehavior::load())
         .manage(performance_window::PerformanceWindow::load())
+        .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
         .invoke_handler(tauri::generate_handler![
             agent_skills::agent_skill_integrations,
@@ -5665,6 +5764,8 @@ fn main() {
             route_dials,
             labs_set,
             open_console_window,
+            saved_console_popouts,
+            record_console_window,
             open_video_window,
             term_send,
             term_watch,
@@ -5850,6 +5951,7 @@ fn main() {
                 capture_requests,
             ));
             tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
+            tauri::async_runtime::spawn(console_window::ConsoleWindows::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
             // Repair only services the user already installed. A missing
             // service is an intentional opt-out, never a migration signal.
@@ -6014,10 +6116,12 @@ fn main() {
             RunEvent::Reopen { .. } => restore_performance_window(app),
             RunEvent::ExitRequested { .. } => {
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
+                app.state::<console_window::ConsoleWindows>().begin_exit();
             }
             RunEvent::Exit => {
                 // Flush any last move before shutdown and release the GUI-owned node.
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
+                app.state::<console_window::ConsoleWindows>().begin_exit();
                 if let Some(state) = app.try_state::<AppState>() {
                     state.node_child.lock().take();
                 }

@@ -4,6 +4,7 @@ export const performanceSampleInterval = 2_000;
 export const performanceHistoryWindow = 60_000;
 export const performancePreviewInterval = 30_000;
 export const performancePreviewWindow = 5 * 60_000;
+export const performanceChartGrid = { divisions: 4, inset: 5 } as const;
 
 export const performanceMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
@@ -13,6 +14,23 @@ type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 type ResourceValues = Record<TrendMetric, number | null>;
 export type PerformanceReading = PerformancePreviewReading & { ams: ResourceValues; mesh: ResourceValues };
 export type ChartPoint = { time: number; value: number | null };
+
+export interface CapturedTransfer {
+  received: number;
+  sent: number;
+}
+
+export interface CapturedMesh {
+  config_id: string;
+  network_id: string;
+  label: string;
+  totals: Record<"keepalive" | "control" | "gossip" | "app" | "other" | "presence" | "negotiation", CapturedTransfer>;
+}
+
+export type TrafficCaptureStatus =
+  | { status: "idle" }
+  | { status: "running"; endsAt: number }
+  | { status: "complete"; elapsedMs: number; partial: boolean; meshes: CapturedMesh[] };
 
 export function keepPerformanceReading<T extends { time: number }>(
   history: readonly T[], reading: T, span = performanceHistoryWindow, interval = performanceSampleInterval,

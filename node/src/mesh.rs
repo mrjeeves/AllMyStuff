@@ -32,7 +32,8 @@ use allmystuff_protocol::{
     OwnedRoster, OwnershipControl, Request, RoomMessage, RouteControl, ShareControl,
     SharedFileMeta, SiteControl, SiteService, TerminalSessionInfo, CHANNEL_CONTROL,
     CHANNEL_FILES_CANVAS, CHANNEL_FLEETFILES, CHANNEL_FLEET_STORAGE, CHANNEL_MEDIA,
-    CHANNEL_PRESENCE, CHANNEL_ROOMS, LOCAL_CLAIM_NETWORK_ID, PROTOCOL_VERSION,
+    CHANNEL_PRESENCE, CHANNEL_ROOMS, FEATURE_KVM_HOST_POWER, LOCAL_CLAIM_NETWORK_ID,
+    PROTOCOL_VERSION,
 };
 use allmystuff_session::{
     AudioFrame, ClipboardContentKind, ClipboardEvent, ClipboardFrame, ClipboardItem, Effect,
@@ -1981,8 +1982,36 @@ struct State {
     /// adverts — we answer with our state directly. This is what lets
     /// gossip be event-driven instead of a heartbeat.
     peer_boots: HashMap<String, u64>,
+    /// A directed power snapshot request per KVM boot and reachable link.
+    /// Remember the sending network so an unrelated mesh drop can't rearm it.
+    kvm_power_requests: HashMap<String, (u64, String)>,
     client_id: Option<ClientId>,
     profile: Option<NodeProfile>,
+}
+
+impl State {
+    fn reserve_kvm_power_request(&mut self, peer: &str, boot: u64, network: &str) -> bool {
+        if self
+            .kvm_power_requests
+            .get(peer)
+            .is_some_and(|(asked, _)| *asked == boot)
+        {
+            return false;
+        }
+        self.kvm_power_requests
+            .insert(peer.to_string(), (boot, network.to_string()));
+        true
+    }
+
+    fn rearm_kvm_power_request(&mut self, peer: &str, network: &str) {
+        if self
+            .kvm_power_requests
+            .get(peer)
+            .is_some_and(|(_, asked_on)| asked_on == network)
+        {
+            self.kvm_power_requests.remove(peer);
+        }
+    }
 }
 
 /// M2 — the pacer's requested-vs-actual gap ledger (a minute at a time),
@@ -2403,6 +2432,7 @@ impl Mesh {
                 peer_features: HashMap::new(),
                 peer_links: HashMap::new(),
                 peer_boots: HashMap::new(),
+                kvm_power_requests: HashMap::new(),
                 client_id: None,
                 profile: None,
             }),
@@ -3689,6 +3719,7 @@ impl Mesh {
             let mut st = self.state.lock();
             st.client_id = Some(client_id);
             st.session = Some(Session::new(me.clone()));
+            st.kvm_power_requests.clear();
             st.profile = Some(profile.clone());
             st.network = primary.clone();
             st.networks = networks.clone();
@@ -4552,6 +4583,11 @@ impl Mesh {
                     // out (leave, crash timeout) has withdrawn. Only a
                     // watching technician keeps the cache; the polled
                     if let Some(device) = event.get("device_id").and_then(Value::as_str) {
+                        if peer_kind == Some("dropped") {
+                            self.state
+                                .lock()
+                                .rearm_kvm_power_request(pubkey_part(device), event_network);
+                        }
                         let is_self = self
                             .local_node_id()
                             .is_some_and(|me| same_node(&me, device));
@@ -4584,6 +4620,7 @@ impl Mesh {
                             let gated = crate::cec::is_cec_network(event_network)
                                 && !self.cec.relationship_with(device);
                             if !gated {
+                                self.request_initial_kvm_power(device, event_network).await;
                                 let mesh = self.clone();
                                 let device = device.to_string();
                                 let approved_network = event_network.to_string();
@@ -4759,6 +4796,13 @@ impl Mesh {
                     tracing::warn!("dropping presence advert from {}: {e}", short_id(&from));
                 }
                 if let Ok(mut profile) = parsed {
+                    if let Some(kvm) = profile.kvm.as_mut() {
+                        // Power state belongs to the appliance whose mesh
+                        // identity authenticated this advert.
+                        if !same_node(profile.node.as_str(), &from) {
+                            kvm.host_power = None;
+                        }
+                    }
                     if local_claim_fallback && !same_node(profile.node.as_str(), &from) {
                         tracing::warn!(
                             "ignoring local-claim fallback presence from {}: profile names a different node",
@@ -4859,6 +4903,11 @@ impl Mesh {
                             .map(|s| s.apply_presence(profile))
                             .unwrap_or(false)
                     };
+                    if !is_self && channel == CHANNEL_PRESENCE && same_node(node_id.as_str(), &from)
+                    {
+                        self.request_initial_kvm_power(node_id.as_str(), &network)
+                            .await;
+                    }
                     if new_boot || !known {
                         let prefix = format!("{}:", pubkey_part(node_id.as_str()));
                         self.site_remap_refused
@@ -6895,6 +6944,7 @@ impl Mesh {
             st.peer_features.remove(kvm);
             st.peer_links.remove(kvm);
             st.peer_boots.remove(kvm);
+            st.kvm_power_requests.remove(kvm);
             let mut effects = Vec::new();
             let mut dropped = false;
             if let Some(session) = st.session.as_mut() {
@@ -12015,6 +12065,58 @@ impl Mesh {
         Ok(())
     }
 
+    async fn request_initial_kvm_power(&self, peer: &str, network: &str) {
+        if network.is_empty() {
+            return;
+        }
+        let canonical = pubkey_part(peer);
+        let local = self.local_node_id();
+        if local.as_deref().is_some_and(|me| same_node(me, peer)) {
+            return;
+        }
+        let trusted = self.sender_may_control(peer)
+            || (crate::cec::is_cec_network(network) && self.cec.relationship_with(peer));
+        {
+            let mut st = self.state.lock();
+            let Some(profile) = st.session.as_ref().and_then(|session| {
+                session.peer(&peer.into()).or_else(|| {
+                    session
+                        .peers()
+                        .find(|profile| pubkey_part(profile.node.as_str()) == canonical)
+                })
+            }) else {
+                return;
+            };
+            let owner_is_local = profile
+                .owner
+                .as_ref()
+                .zip(local.as_deref())
+                .is_some_and(|(owner, me)| same_node(owner.as_str(), me));
+            if !(trusted || owner_is_local)
+                || profile.kvm.is_none()
+                || !profile.features.iter().any(|f| f == FEATURE_KVM_HOST_POWER)
+            {
+                return;
+            }
+            let boot = profile.boot;
+            if !st.reserve_kvm_power_request(canonical, boot, network) {
+                return;
+            }
+        }
+        // The existing private presence refresh can catch up if the link
+        // drops while this request is in flight. Reconnection rearms it.
+        if let Err(error) = self
+            .send_control_on_network(
+                peer,
+                network,
+                &ControlMessage::Kvm(KvmControl::RequestHostPower),
+            )
+            .await
+        {
+            tracing::debug!("initial power request to {}: {error}", short_id(peer));
+        }
+    }
+
     /// Reconnect mesh transport **in place** — redial signaling and renegotiate
     /// ICE without leaving the room. The non-destructive twin of a leave+rejoin
     /// (`network_set_enabled` off-then-on): every session and all app-level
@@ -13610,6 +13712,8 @@ impl Mesh {
         let (effects, dropped) = {
             let mut st = self.state.lock();
             let joined: std::collections::HashSet<String> = st.networks.iter().cloned().collect();
+            st.kvm_power_requests
+                .retain(|_, (_, network)| joined.contains(network));
             // Peers whose last-seen network is gone from the joined set.
             let stale: std::collections::HashSet<String> = st
                 .peer_networks
@@ -13625,6 +13729,7 @@ impl Mesh {
                 st.peer_claimable_networks.remove(peer);
                 st.peer_features.remove(peer);
                 st.peer_boots.remove(peer);
+                st.kvm_power_requests.remove(peer);
             }
             // Drop the same peers (matched by canonical pubkey) from the live
             // session, tearing down any routes to them.
@@ -24947,6 +25052,21 @@ mod tests {
         let after = mesh.boot_id.load(Ordering::Relaxed);
         assert_ne!(after, 0, "a refreshed boot id is still non-zero");
         assert_ne!(before, after, "a network reset must change the boot id");
+    }
+
+    #[test]
+    fn initial_kvm_power_request_rearms_on_reconnect_or_firmware_restart() {
+        let client = Arc::new(ControlClient::new().expect("resolve control socket path"));
+        let mesh = Mesh::new(client, Arc::new(NoopSink));
+        let mut state = mesh.state.lock();
+        assert!(state.reserve_kvm_power_request("kvm", 1, "fleet"));
+        assert!(!state.reserve_kvm_power_request("kvm", 1, "public"));
+        state.rearm_kvm_power_request("kvm", "public");
+        assert!(!state.reserve_kvm_power_request("kvm", 1, "fleet"));
+        state.rearm_kvm_power_request("kvm", "fleet");
+        assert!(state.reserve_kvm_power_request("kvm", 1, "fleet"));
+        assert!(state.reserve_kvm_power_request("kvm", 2, "fleet"));
+        assert!(!state.reserve_kvm_power_request("kvm", 2, "fleet"));
     }
 
     /// Regression guard for the screen/audio outage: the engine fires tasks

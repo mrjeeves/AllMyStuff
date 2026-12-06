@@ -1,0 +1,160 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { performancePercent, type CapturedTransfer, type TrafficCaptureStatus } from "../performance";
+  import { app } from "../store.svelte";
+  import { onTrafficCapture, trafficCapture } from "../tauri";
+  import { humanBytes } from "../types";
+
+  const frameTypes = [
+    ["keepalive", "Keepalives"],
+    ["control", "Mesh control"],
+    ["gossip", "Roster and gossip"],
+    ["app", "Application channels"],
+    ["other", "Other mesh frames"],
+  ] as const;
+
+  let capture = $state<TrafficCaptureStatus>({ status: "idle" });
+  let ready = $state(false);
+  let pending = $state(false);
+  let error = $state("");
+  let now = $state(Date.now());
+  let events = 0;
+  const running = $derived(capture.status === "running");
+  const remaining = $derived(capture.status === "running" ? Math.ceil(Math.max(0, capture.endsAt - now) / 1000) : 0);
+  const count = ({ received, sent }: CapturedTransfer) => received + sent;
+  const groups = $derived(capture.status === "complete" ? capture.meshes.map((mesh) => {
+    const rows = frameTypes.map(([id, label]) => ({
+      id, label, ...mesh.totals[id], bytes: count(mesh.totals[id]),
+    })).sort((a, b) => b.bytes - a.bytes);
+    return { mesh, rows, bytes: rows.reduce((sum, row) => sum + row.bytes, 0) };
+  }).sort((a, b) => b.bytes - a.bytes) : []);
+
+  function clock(seconds: number) {
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
+
+  onMount(() => {
+    let closed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      const stopListening = await onTrafficCapture((status) => {
+        if (closed) return;
+        events += 1;
+        capture = status;
+      });
+      if (closed) {
+        stopListening();
+        return;
+      }
+      unlisten = stopListening;
+      ready = true;
+      const received = events;
+      const status = await trafficCapture();
+      if (!closed && events === received) capture = status;
+    })().catch(() => {
+      if (!closed) error = "Couldn’t load the current capture.";
+    });
+    return () => {
+      closed = true;
+      unlisten?.();
+    };
+  });
+
+  $effect(() => {
+    if (!running) return;
+    const update = () => { now = Date.now(); };
+    update();
+    const timer = setInterval(update, 250);
+    return () => clearInterval(timer);
+  });
+
+  async function toggleCapture() {
+    pending = true;
+    error = "";
+    const received = events;
+    try {
+      const status = await trafficCapture(running ? "stop" : "start");
+      if (events === received) capture = status;
+    } catch (failure) {
+      error = String(failure || "Couldn’t update the capture.");
+    } finally {
+      pending = false;
+    }
+  }
+</script>
+
+<div class="capture-panel">
+  <div class="capture-toolbar">
+    <p>
+      {#if running}
+        <span class="recording" aria-hidden="true"></span> Capturing · {clock(remaining)} remaining
+      {:else if capture.status === "complete"}
+        Captured for {clock(Math.floor(capture.elapsedMs / 1000))}
+      {:else}
+        Measure up to 2 minutes of MyOwnMesh traffic.
+      {/if}
+    </p>
+    <button class="btn small" disabled={!ready || pending} onclick={toggleCapture}>{running ? "Stop" : "Capture"}</button>
+  </div>
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#if capture.status === "complete"}
+    {#if capture.partial}
+      <p class="partial" role="status">Partial capture. Some mesh counters were interrupted or unavailable.</p>
+    {/if}
+    {#if groups.length === 0}
+      <p role="status">{capture.partial ? "No mesh readings were collected." : "No meshes were joined during the capture."}</p>
+    {/if}
+    {#each groups as { mesh, rows, bytes } (mesh.config_id)}
+      {@const label = app.isManagedCecMesh(mesh) ? "Support" : app.meshLabel(mesh)}
+      <section class="captured-mesh" aria-label={label}>
+        <header><strong>{label}</strong><span>{humanBytes(bytes)}</span></header>
+        {#if bytes > 0}
+          <table aria-label={`Captured traffic for ${label}`}>
+            <thead>
+              <tr><th scope="col">Frame type</th><th scope="col">Share</th><th scope="col">Received</th><th scope="col">Sent</th></tr>
+            </thead>
+            <tbody>
+              {#each rows as row (row.id)}
+                <tr>
+                  <th scope="row">{row.label}</th>
+                  <td class="share">{performancePercent(100 * row.bytes / bytes)}</td>
+                  <td>{humanBytes(row.received)}</td>
+                  <td>{humanBytes(row.sent)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {:else}
+          <p>No frame bytes recorded.</p>
+        {/if}
+        <p class="signaling">
+          Signaling events · {count(mesh.totals.presence).toLocaleString()} presence ·
+          {count(mesh.totals.negotiation).toLocaleString()} negotiation
+        </p>
+      </section>
+    {/each}
+    {#if groups.length > 0}
+      <p>Shares use bytes sent and received within each mesh, before transport overhead. Live screen and audio are measured separately.</p>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .capture-panel { display: grid; gap: 0.45rem; padding-top: 0.45rem; }
+  .capture-toolbar, header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  p, header span { margin: 0; color: var(--ink-soft); font-size: 0.72rem; }
+  .recording { display: inline-block; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: #ef8cce; vertical-align: 0.05em; }
+  .partial { color: #e9be81; }
+  .captured-mesh { min-width: 0; border: 1px solid var(--line); border-radius: 0.45rem; }
+  header, .captured-mesh p { padding: 0.35rem 0.45rem; }
+  header { font-size: 0.77rem; }
+  header strong { overflow-wrap: anywhere; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
+  th, td { padding: 0.2rem 0.45rem; border-top: 1px solid var(--line); text-align: right; }
+  th:first-child { text-align: left; }
+  thead, td { color: var(--ink-soft); }
+  thead th, tbody th { font-weight: 500; }
+  td { white-space: nowrap; }
+  td.share { color: #65d7c2; font-weight: 650; }
+  .signaling { border-top: 1px solid var(--line); }
+</style>

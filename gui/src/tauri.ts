@@ -4,7 +4,7 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformanceObservation } from "./performance";
+import type { PerformanceObservation, TrafficCaptureStatus } from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -18,6 +18,8 @@ import type {
   InventorySummary,
   HostWifi,
   KvmApiCallResult,
+  KvmPowerControl,
+  KvmPowerSignals,
   ListeningService,
   MachineSpecs,
   MediaKind,
@@ -63,6 +65,7 @@ export interface SessionSnapshot {
   peers?: Array<{
     node: string;
     label: string;
+    boot?: number;
     hostname?: string;
     summary: InventorySummary;
     capabilities: Capability[];
@@ -86,6 +89,8 @@ export interface SessionSnapshot {
       web?: string;
       joining_mesh?: string;
       meshes?: string[];
+      host_power?: { on: boolean | null; revision: number; signals?: KvmPowerSignals };
+      power_control?: KvmPowerControl;
       virtual_media?: { source: string; label: string; file: string };
     };
     /** The AllMyStuff version the peer is running, from its advert. Absent
@@ -3293,6 +3298,14 @@ export const setPerformanceForeground = (foreground: boolean) =>
   requiredInvoke<void>("set_performance_foreground", { foreground });
 
 export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
+export const trafficCapture = (action?: "start" | "stop") =>
+  requiredInvoke<TrafficCaptureStatus>("traffic_capture", { action });
+
+export async function onTrafficCapture(callback: (status: TrafficCaptureStatus) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<TrafficCaptureStatus>("allmystuff://traffic-capture", ({ payload }) => callback(payload));
+}
+
 export const openPerformanceWindow = () => requiredInvoke<void>("open_performance_window");
 export const resizePerformanceWindow = (compact: boolean) =>
   requiredInvoke<void>("resize_performance_window", { compact });

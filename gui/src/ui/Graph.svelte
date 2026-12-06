@@ -7,6 +7,7 @@
   import { displayName, mediaColor, humanBytes, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode, VirtualRoom } from "../types";
   import DrivePanel from "./DrivePanel.svelte";
+  import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
   let { practiceClaim = false, onPracticeClaim = () => {} }: {
     practiceClaim?: boolean;
@@ -73,28 +74,6 @@
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());
-
-  // Power is the attached computer's physical LED input, not the KVM node's
-  // mesh-online state. Watch every usable KVM represented on the graph once;
-  // both its own card and its attached machine's card read the same store key.
-  $effect(() => {
-    const ids = [
-      ...new Set(
-        graphNodes
-          .filter(
-            (kvm) =>
-              app.isKvm(kvm) &&
-              (app.kvmDoors(kvm) ||
-                graphNodes.some(
-                  (target) => !app.isKvm(target) && app.kvmPassthroughDoors(kvm, target),
-                )),
-          )
-          .map((n) => n.id),
-      ),
-    ];
-    const unwatch = ids.map((id) => app.watchKvmPower(id));
-    return () => unwatch.forEach((stop) => stop());
-  });
 
   type DeviceFleet = FleetGroup<MeshNode>;
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
@@ -1585,15 +1564,17 @@
           onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}<span class="action-label">Sites</span></button>
       {/if}
       {#if app.isKvm(n) && app.kvmDoors(n)}
-        <!-- Sites moved into this appliance's gear; the prime card position is
-             the attached computer's power menu, backed by the KVM power LED. -->
-        <button class="cbtn kvm-power-trigger"
-          class:power-on={app.kvmPowerState(n.id) === true}
-          data-tip="Power"
-          aria-label="Power menu through {displayName(n)}"
-          aria-haspopup="menu"
-          aria-expanded={kvmPowerMenu?.kvmId === n.id}
-          onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+        <KvmPowerTooltip nodeId={n.id} suppressed={kvmPowerMenu?.kvmId === n.id}>
+          {#snippet children(description)}
+            <button class="cbtn kvm-power-trigger"
+              class:power-on={app.kvmPowerIndicatorOn(n.id)}
+              aria-label="Power menu through {displayName(n)}"
+              aria-describedby={description}
+              aria-haspopup="menu"
+              aria-expanded={kvmPowerMenu?.kvmId === n.id}
+              onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+          {/snippet}
+        </KvmPowerTooltip>
       {/if}
       {#if app.canUpdateAllMyStuff(n)}
         <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
@@ -1640,13 +1621,17 @@
           <!-- This machine is wired into a KVM you control: its physical
                power and reset lines ride the KVM's GPIO, so they belong
                on THIS card — they act on this machine. -->
-          <button class="cbtn kvm-power-trigger"
-            class:power-on={app.kvmPowerState(kvmHere.id) === true}
-            data-tip="Power (via KVM)"
-            aria-label="Power menu for {displayName(n)} via KVM"
-            aria-haspopup="menu"
-            aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
-            onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+          <KvmPowerTooltip nodeId={kvmHere.id} suppressed={kvmPowerMenu?.kvmId === kvmHere.id}>
+            {#snippet children(description)}
+              <button class="cbtn kvm-power-trigger"
+                class:power-on={app.kvmPowerIndicatorOn(kvmHere.id)}
+                aria-label="Power menu for {displayName(n)} via KVM"
+                aria-describedby={description}
+                aria-haspopup="menu"
+                aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
+                onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+            {/snippet}
+          </KvmPowerTooltip>
         {/if}
       {/if}
       <span class="cbtn-sep" aria-hidden="true"></span>
@@ -2194,7 +2179,7 @@
     aria-label="Power (via KVM)"
     style="left: {kvmPowerMenu.left}px; top: {kvmPowerMenu.top}px;"
   >
-    {#each kvmPowerActions as item (item.action)}
+    {#each kvmPowerActions(app.node(kvmId)?.kvm?.powerControl) as item (item.action)}
       <button
         class="nm-item"
         role="menuitem"
@@ -2203,7 +2188,7 @@
           kvmPowerMenu = null;
         }}
       >
-        <span class="nm-icon" aria-hidden="true">{item.action === "wake" ? "⌨" : item.action === "reset" ? "↻" : "⏻"}</span>
+        <span class="nm-icon" aria-hidden="true">{item.icon}</span>
         <span class="nm-text">
           <span class="nm-label">{item.label}</span>
           <span class="nm-sub">{item.detail}</span>

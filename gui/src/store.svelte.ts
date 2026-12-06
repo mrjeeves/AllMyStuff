@@ -243,6 +243,7 @@ import {
   FEATURE_DEVICE_SUPPORT,
   FEATURE_FILES,
   FEATURE_KVM,
+  FEATURE_KVM_HOST_POWER,
   FEATURE_ROOMS,
   FEATURE_SITES,
   FEATURE_TERMINAL,
@@ -354,15 +355,22 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+type KvmPowerAction = import("./kvm-power-actions").KvmPowerAction;
+type KvmPowerSignals = import("./types").KvmPowerSignals;
+
 interface KvmApiOutcome<T> {
   rsp: KvmApiRsp<T> | null;
   timedOut: boolean;
   reason: string | null;
+  status?: number;
 }
 
-interface KvmPowerStatus {
-  pwr?: boolean;
-}
+const kvmPowerVerificationMs = 5 * 60_000;
+const kvmPowerCheckOffsets = [
+  1_500, 5_000, 15_000,
+  ...Array.from({ length: 9 }, (_, index) => (index + 1) * 30_000),
+  kvmPowerVerificationMs - 3_000,
+];
 
 function normalizeWifi(data: KvmWifiStatusRaw): KvmWifiStatus {
   const ssid = (data.ssid ?? data.wifi?.ssid ?? "").trim();
@@ -824,20 +832,13 @@ class AppStore {
   private wifiPort: number | null = null;
   private kvmTunnelRepairs = new Map<string, Promise<number | null>>();
   private kvmUpdating = $state<Record<string, boolean>>({});
-  /** Whether the computer behind each KVM is powered on, read from the KVM's
-   *  physical power-LED input (`GET /api/vm/gpio`). Missing/null means the
-   *  appliance could not be reached, never "off". The graph and every console
-   *  window read this one cache so their green power lamps cannot disagree. */
-  private kvmPower = $state<Record<string, boolean | null>>({});
-  private kvmPowerRefreshes = new Set<string>();
-  private kvmPowerWatchers = new Map<string, { nodeId: string; count: number; nextAt: number }>();
-  /** When each KVM's power lamp is next due a read, kept *outside* the
-   *  watcher map so the cadence survives a watcher being dropped and
-   *  rebuilt — which the graph's effect does on every session snapshot. */
-  private kvmPowerDueAt = new Map<string, number>();
-  /** KVMs whose console this device has already mapped for the power lamp,
-   *  so a status poll maps once and then rides the standing tunnel. Cleared
-   *  when the appliance goes offline, so it re-maps once on its return. */
+  private kvmPowerChecks = new Map<string, symbol>();
+  private kvmPowerConfirmations = $state<Record<string, {
+    on: boolean | null;
+    version: string | undefined;
+    signals: Partial<KvmPowerSignals> | undefined;
+  }>>({});
+  /** Background support reads reuse an existing KVM console mapping. */
   private kvmConsoleMapped = new Set<string>();
   /** The latched clock-skew warning: this machine's wall clock is well out
    *  of line with its peers' (estimated passively — no extra calls to any
@@ -2006,15 +2007,6 @@ class AppStore {
     if (!isTauri() || this.meshPoll) return;
     this.meshPoll = setInterval(() => {
       void this.syncMeshGraph();
-      const now = Date.now();
-      for (const [key, watch] of this.kvmPowerWatchers) {
-        if (watch.nextAt > now || this.kvmPowerRefreshes.has(key)) continue;
-        watch.nextAt = now + 6_000;
-        // Mirrored onto the durable due-map so a watcher rebuilt between
-        // ticks resumes this cadence instead of reading immediately.
-        this.kvmPowerDueAt.set(key, watch.nextAt);
-        void this.refreshKvmPower(watch.nodeId);
-      }
       // The dialed customers' `online` flags are reconciled by the node against
       // its live peer set on every fetch, but nothing re-fetches them off a
       // cec:// event — and a customer simply going offline fires none. Refresh
@@ -2406,6 +2398,9 @@ class AppStore {
     // matched by the NODE a leg belongs to (not by capability id: a live
     // terminal leg's endpoints aren't catalog capabilities).
     const survivorCanons = new Set(this.catalog.nodes.map((n) => canonicalNodeId(n.id)));
+    for (const key of Object.keys(this.kvmPowerConfirmations)) {
+      if (!this.nodeByCanonical(key)?.online) delete this.kvmPowerConfirmations[key];
+    }
     if (this.catalog.capabilities.some((c) => !survivorCanons.has(canonicalNodeId(c.node)))) {
       this.catalog.capabilities = this.catalog.capabilities.filter((c) =>
         survivorCanons.has(canonicalNodeId(c.node)),
@@ -2631,6 +2626,10 @@ class AppStore {
             web: p.kvm.web || undefined,
             joiningMesh: p.kvm.joining_mesh || undefined,
             meshes: p.kvm.meshes?.length ? p.kvm.meshes : undefined,
+            hostPowered: p.kvm.host_power?.on ?? undefined,
+            hostPowerVersion: `${p.boot ?? 0}:${p.kvm.host_power?.revision ?? 0}`,
+            powerSignals: p.kvm.host_power?.signals,
+            powerControl: p.kvm.power_control,
             virtualMedia: p.kvm.virtual_media
               ? {
                   source: p.kvm.virtual_media.source,
@@ -5537,8 +5536,8 @@ class AppStore {
    *  to validate the listener before reusing it: the UI's mapping row is not
    *  proof that its localhost tunnel survived a rejected route or reconnect.
    *
-   *  `userInitiated` false marks a background map (the power lamp's one-time
-   *  console map): the node keeps its auto-heal refusal backoff instead of
+   *  `userInitiated` false marks a background map: the node keeps its
+   *  auto-heal refusal backoff instead of
    *  treating the call as a person insisting that access has changed. */
   async mapSite(nodeId: string, site: SiteAdvert, quiet = false, userInitiated = true, remember = userInitiated) {
     const node = this.node(nodeId);
@@ -5650,89 +5649,79 @@ class AppStore {
   // tunnel (auth is bypassed over the mesh, so no token); Attach/Detach curate
   // the binding via a gated control message the KVM confirms by re-advertising.
 
-  /** Last known physical power state of the computer behind `nodeId`'s KVM.
-   *  `null` is deliberately distinct from off: an unreachable KVM must never
-   *  paint a confident grey/off button. */
+  /** The host's reported power or positive reachability evidence. */
   kvmPowerState(nodeId: string): boolean | null {
-    return this.kvmPower[canonicalNodeId(nodeId)] ?? null;
+    const node = this.nodeByCanonical(nodeId);
+    if (!node?.online) return null;
+    const confirmation = this.kvmPowerConfirmations[canonicalNodeId(nodeId)];
+    const on = confirmation && confirmation.version === node.kvm?.hostPowerVersion
+      ? confirmation.on
+      : node.kvm?.hostPowered;
+    return on ?? (this.kvmTargetNode(node)?.online ? true : null);
   }
 
-  /** Keep one KVM's power-LED input fresh while a graph or console surface is
-   *  actually showing it. Refcounting matters because a console can render the
-   *  same KVM as the main graph; each window gets an immediate read, then the
-   *  existing lightweight mesh ticker drives one read every six seconds. */
-  watchKvmPower(nodeId: string): () => void {
+  kvmPowerSignals(nodeId: string): Partial<KvmPowerSignals> | undefined {
+    const node = this.nodeByCanonical(nodeId);
+    if (!node?.online) return undefined;
+    const confirmation = this.kvmPowerConfirmations[canonicalNodeId(nodeId)];
+    if (confirmation?.signals && confirmation.version === node.kvm?.hostPowerVersion) return confirmation.signals;
+    return node.kvm?.powerSignals;
+  }
+
+  kvmPowerIndicatorOn(nodeId: string): boolean {
+    const signals = this.kvmPowerSignals(nodeId);
+    if (signals) return Object.values(signals).includes("connected");
+    const node = this.nodeByCanonical(nodeId);
+    // Older firmware only reports an aggregate. An online computer on its
+    // own isn't a hardware reading from the KVM.
+    return !!node?.online && !node.features?.includes(FEATURE_KVM_HOST_POWER) &&
+      node.kvm?.hostPowered === true;
+  }
+
+  /** Verify a user-initiated power action if the appliance sends no new reading. */
+  private async confirmKvmPower(nodeId: string, version: string | undefined, before: boolean | null): Promise<void> {
     const key = canonicalNodeId(nodeId);
-    const current = this.kvmPowerWatchers.get(key);
-    if (current) {
-      current.count += 1;
-    } else {
-      // The due time outlives the watcher deliberately. Callers register from
-      // an effect whose dependencies (the graph) change on every session
-      // snapshot, so the watcher is dropped and rebuilt constantly — and
-      // treating each rebuild as a first watch fired the "immediate" read on
-      // every snapshot instead of once. Since that read maps the KVM's
-      // console, and mapping emits a snapshot, the reads drove the very
-      // change that re-armed them: one map/teardown per IPC round trip, for
-      // as long as a KVM was on screen. Honour the six-second cadence across
-      // rebuilds; only a genuinely new key reads immediately.
-      const due = this.kvmPowerDueAt.get(key);
-      const now = Date.now();
-      const fresh = due !== undefined && due > now;
-      this.kvmPowerWatchers.set(key, { nodeId, count: 1, nextAt: fresh ? due : now + 6_000 });
-      if (!fresh) {
-        this.kvmPowerDueAt.set(key, now + 6_000);
-        void this.refreshKvmPower(nodeId);
-      }
-    }
-    return () => {
-      const watch = this.kvmPowerWatchers.get(key);
-      if (!watch) return;
-      watch.count -= 1;
-      if (watch.count <= 0) this.kvmPowerWatchers.delete(key);
+    const check = Symbol();
+    this.kvmPowerChecks.set(key, check);
+    const started = performance.now();
+    const current = () => {
+      const node = this.nodeByCanonical(nodeId);
+      return this.kvmPowerChecks.get(key) === check && node?.online &&
+        node.kvm?.hostPowerVersion === version && performance.now() < started + kvmPowerVerificationMs;
     };
-  }
-
-  /** Read the KVM's power LED without surfacing tunnel-repair toasts. This is a
-   *  status lamp, not an action: a sleeping/offline appliance should simply
-   *  become unknown and recover on the next poll. */
-  private async refreshKvmPower(nodeId: string): Promise<void> {
-    const key = canonicalNodeId(nodeId);
-    if (this.kvmPowerRefreshes.has(key)) return;
-    if (!isTauri()) {
-      const demo = this.node(nodeId);
-      this.kvmPower = { ...this.kvmPower, [key]: demo?.online ?? null };
-      return;
-    }
-    if (!this.backendConnected) {
-      this.kvmPower = { ...this.kvmPower, [key]: null };
-      return;
-    }
-
-    this.kvmPowerRefreshes.add(key);
     try {
-      const port = await this.kvmConsolePort(nodeId, true, true);
-      if (port === null) {
-        this.kvmPower = { ...this.kvmPower, [key]: null };
-        return;
+      if (!current()) return;
+      for (const [index, offset] of kvmPowerCheckOffsets.entries()) {
+        await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, started + offset - performance.now())));
+        if (!current()) return;
+        const next = kvmPowerCheckOffsets[index + 1] ?? kvmPowerVerificationMs;
+        if (performance.now() >= started + next) continue;
+        const port = await this.kvmConsolePort(nodeId, true, true);
+        if (!current()) return;
+        if (port === null) continue;
+        const remaining = Math.floor(started + kvmPowerVerificationMs - performance.now());
+        if (remaining <= 0) return;
+        const hasHostPower = this.nodeByCanonical(nodeId)?.features?.includes(FEATURE_KVM_HOST_POWER) ?? false;
+        const path = hasHostPower ? "/api/mesh/host-power" : "/api/vm/gpio";
+        const { rsp, status } = await this.kvmApi<{ on?: boolean | null; pwr?: boolean; signals?: KvmPowerSignals }>(nodeId, port, path, {
+          quiet: true,
+          background: true,
+          timeoutMs: Math.min(2_000, remaining),
+        });
+        if (status !== undefined && [401, 403, 404, 405, 501].includes(status)) return;
+        const on = hasHostPower ? rsp?.data?.on : rsp?.data?.pwr;
+        if (current() && rsp?.code === 0 && (typeof on === "boolean" || on === null)) {
+          const signals = hasHostPower ? rsp.data?.signals
+            : on === null ? undefined : { sensor: on ? "connected" : "disconnected" } as const;
+          this.kvmPowerConfirmations[key] = { on, version, signals };
+          if (before !== null && on !== null && on !== before) return;
+        }
       }
-      const { rsp } = await this.kvmApi<KvmPowerStatus>(nodeId, port, "/api/vm/gpio", {
-        quiet: true,
-        background: true,
-      });
-      const power = rsp?.code === 0 && typeof rsp.data?.pwr === "boolean" ? rsp.data.pwr : null;
-      this.kvmPower = { ...this.kvmPower, [key]: power };
+    } catch (error) {
+      console.warn("Couldn't confirm KVM power state", error);
     } finally {
-      this.kvmPowerRefreshes.delete(key);
+      if (this.kvmPowerChecks.get(key) === check) this.kvmPowerChecks.delete(key);
     }
-  }
-
-  /** Re-read after an action at the moments a motherboard's power LED normally
-   *  changes. The ordinary six-second watcher remains the long-term fallback. */
-  private followKvmPowerChange(nodeId: string) {
-    void this.refreshKvmPower(nodeId);
-    setTimeout(() => void this.refreshKvmPower(nodeId), 1_500);
-    setTimeout(() => void this.refreshKvmPower(nodeId), 5_000);
   }
 
   /** Whether `node` is a KVM appliance — it runs AllMyStuff and its presence
@@ -5835,7 +5824,7 @@ class AppStore {
 
   /** Resolve and map a KVM's published web console to one local tunnel port.
    *
-   *  `background` marks a caller that is only reading state (the power lamp).
+   *  `background` marks a caller that is only reading state.
    *  Such a caller maps **once** per appliance and then rides the standing
    *  tunnel: an existing mapping is reused without touching the backend at
    *  all, and a mapping that has since gone leaves the lamp unknown rather
@@ -5930,12 +5919,8 @@ class AppStore {
 
   /** Call one KVM JSON endpoint outside the webview's CORS boundary.
    *
-   *  `background` marks a status read (the power lamp) rather than something
-   *  a person asked for: it never rebuilds the tunnel on failure. Repair
-   *  unmaps and re-maps, each step emitting a session snapshot that re-runs
-   *  the graph effect scheduling the next read — so a poll that repairs is a
-   *  poll that feeds itself. An unreachable appliance simply reads unknown
-   *  and recovers when a person opens it (or when the tunnel heals itself). */
+   *  `background` marks a passive status read. The tunnel can recover on
+   *  its own or when a person opens the appliance. */
   private async kvmApi<T>(
     nodeId: string,
     port: number,
@@ -5990,14 +5975,14 @@ class AppStore {
     const body = out.body as { code?: unknown; msg?: unknown } | null;
     const envelope = !!body && typeof body === "object" && typeof body.code === "number";
     if (out.status === 401 || out.status === 403) {
-      return { rsp: null, timedOut: false, reason: "The KVM refused mesh authorisation." };
+      return { rsp: null, timedOut: false, status: out.status, reason: "The KVM refused mesh authorisation." };
     }
     if (out.status === 404) {
-      return { rsp: null, timedOut: false, reason: "This KVM doesn't offer that." };
+      return { rsp: null, timedOut: false, status: out.status, reason: "This KVM doesn't offer that." };
     }
     if (out.status < 200 || out.status >= 300) {
       const detail = envelope && typeof body!.msg === "string" ? `: ${body!.msg}` : "";
-      return { rsp: null, timedOut: false, reason: `The KVM answered HTTP ${out.status}${detail}.` };
+      return { rsp: null, timedOut: false, status: out.status, reason: `The KVM answered HTTP ${out.status}${detail}.` };
     }
     if (!envelope) {
       return { rsp: null, timedOut: false, reason: "The KVM sent an unexpected reply." };
@@ -6053,9 +6038,15 @@ class AppStore {
    *  to a KVM. Wake is deliberately a keyboard event, not a disguised short
    *  power press: the KVM's native mesh input sink turns the Shift tap into a
    *  real USB-HID report at the attached machine. */
-  async kvmFeature(nodeId: string, action: "wake" | "short" | "long" | "reset") {
+  async kvmFeature(nodeId: string, action: KvmPowerAction) {
     const node = this.node(nodeId);
     if (!node) return;
+    const control = node.kvm?.powerControl;
+    if (action === "finger-robot") {
+      if (control === "finger_robot") await this.openKVM(nodeId);
+      return;
+    }
+    if (control && action !== "wake") return;
     const label =
       action === "wake"
         ? "Wake"
@@ -6068,6 +6059,9 @@ class AppStore {
       this.toast("info", `${label} sent via ${node.label}`);
       return;
     }
+    const powerVersion = node.kvm?.hostPowerVersion;
+    const powerBefore = this.kvmPowerState(nodeId);
+    this.kvmPowerChecks.delete(canonicalNodeId(nodeId));
 
     if (action === "wake") {
       const source = matchEndpoint(this.catalog, this.localId, "input", "provide");
@@ -6117,7 +6111,7 @@ class AppStore {
         // time to land before tearing down a one-shot route so Shift can never
         // be left held on the attached machine.
         if (created) await new Promise<void>((resolve) => setTimeout(resolve, 200));
-        this.followKvmPowerChange(nodeId);
+        void this.confirmKvmPower(nodeId, powerVersion, powerBefore);
         this.toast("info", `Wake sent via ${node.label}`);
       } catch (error) {
         // If transport failed between key-down and key-up, make one last
@@ -6145,16 +6139,18 @@ class AppStore {
     }
     const type = action === "reset" ? "reset" : "power";
     const duration = action === "long" ? 12_000 : 800;
-    const { rsp, reason } = await this.kvmApi(nodeId, port, "/api/vm/gpio", {
+    const { rsp, reason, timedOut } = await this.kvmApi(nodeId, port, "/api/vm/gpio", {
       method: "POST",
       body: { type, duration },
+      timeoutMs: Math.max(12_000, duration + 4_000),
     });
     if (!rsp || rsp.code !== 0) {
+      if (timedOut) void this.confirmKvmPower(nodeId, powerVersion, powerBefore);
       const detail = rsp ? this.kvmMsg(rsp, "the KVM declined") : reason;
       this.toast("warn", `Couldn't send ${label.toLowerCase()} via ${node.label}: ${detail}`);
       return;
     }
-    this.followKvmPowerChange(nodeId);
+    void this.confirmKvmPower(nodeId, powerVersion, powerBefore);
     this.toast("info", `${label} sent via ${node.label}`);
   }
 

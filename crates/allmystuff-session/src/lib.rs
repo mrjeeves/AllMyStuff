@@ -210,9 +210,26 @@ impl Session {
 
     /// Record (or refresh) a peer's presence advert. Ignores our own echo.
     /// Returns `true` if this was new or changed.
-    pub fn apply_presence(&mut self, profile: NodeProfile) -> bool {
+    pub fn apply_presence(&mut self, mut profile: NodeProfile) -> bool {
         if profile.node == self.me {
             return false;
+        }
+        // The same appliance may also publish profiles on a shared mesh
+        // without the private power reading. Keep the latest reading from
+        // this boot, even if adverts arrived over different paths.
+        if let Some(existing) = self.peers.get(&profile.node) {
+            if let (Some(previous), Some(current)) = (
+                existing.kvm.as_ref().and_then(|kvm| kvm.host_power),
+                profile.kvm.as_mut(),
+            ) {
+                if existing.boot == profile.boot
+                    && current
+                        .host_power
+                        .is_none_or(|power| power.revision <= previous.revision)
+                {
+                    current.host_power = Some(previous);
+                }
+            }
         }
         match self.peers.get(&profile.node) {
             Some(existing) if existing == &profile => false,
@@ -808,6 +825,54 @@ mod tests {
         assert!(!s.apply_presence(profile("this"))); // our own echo
         assert_eq!(s.peers().count(), 1);
         assert!(s.peer(&"desk".into()).is_some());
+    }
+
+    #[test]
+    fn kvm_power_is_boot_scoped_and_monotonic_across_mesh_paths() {
+        use allmystuff_protocol::app::{KvmAdvert, KvmHostPower};
+
+        let mut session = Session::new("this");
+        let mut powers = profile("kvm");
+        powers.boot = 11;
+        powers.kvm = Some(KvmAdvert::default());
+        let preview = powers.clone();
+        let id = powers.node.clone();
+        let read = |session: &Session| session.peer(&id).unwrap().kvm.as_ref().unwrap().host_power;
+
+        let on = KvmHostPower {
+            on: Some(true),
+            revision: 3,
+            signals: None,
+        };
+        powers.kvm.as_mut().unwrap().host_power = Some(on);
+        assert!(session.apply_presence(powers.clone()));
+        assert!(!session.apply_presence(preview.clone()));
+        assert_eq!(read(&session), Some(on));
+
+        powers.kvm.as_mut().unwrap().host_power = Some(KvmHostPower {
+            on: Some(false),
+            revision: 2,
+            signals: None,
+        });
+        assert!(!session.apply_presence(powers.clone()));
+        assert_eq!(read(&session), Some(on));
+
+        let unknown = KvmHostPower {
+            on: None,
+            revision: 4,
+            signals: None,
+        };
+        powers.kvm.as_mut().unwrap().host_power = Some(unknown);
+        assert!(session.apply_presence(powers.clone()));
+        assert_eq!(read(&session), Some(unknown));
+
+        let mut restarted = preview;
+        restarted.boot = 12;
+        assert!(session.apply_presence(restarted));
+        assert_eq!(read(&session), None);
+
+        session.drop_peer(&id);
+        assert!(session.peer(&id).is_none());
     }
 
     #[test]

@@ -63,6 +63,7 @@ mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
+mod traffic_capture;
 mod window_behavior;
 mod window_routes;
 
@@ -112,6 +113,7 @@ struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
     performance_activity: tokio::sync::watch::Sender<Option<performance_monitor::Activity>>,
     performance_history: performance_monitor::History,
+    traffic_capture: traffic_capture::Control,
     upgrade_notify: Arc<tokio::sync::Notify>,
     node: Arc<NodeClient>,
     /// The node we spawned, if Always-On wasn't already running one. Held so
@@ -175,6 +177,22 @@ fn performance_history(
         return state.performance_history.lock().iter().cloned().collect();
     }
     Vec::new()
+}
+
+#[tauri::command]
+async fn traffic_capture(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    action: Option<traffic_capture::Action>,
+) -> Result<traffic_capture::Status, String> {
+    if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return Err("Traffic capture is available in the Performance workspace.".into());
+    }
+    if action.is_some() {
+        // A capture can be requested before the main window connects to the node.
+        update_performance_activity(&state, |_| {});
+    }
+    state.traffic_capture.request(action).await
 }
 
 #[tauri::command]
@@ -5620,6 +5638,7 @@ fn main() {
             fleet_storage_status,
             set_performance_foreground,
             performance_history,
+            traffic_capture,
             open_performance_window,
             resize_performance_window,
             open_performance_destination,
@@ -5806,10 +5825,12 @@ fn main() {
             };
             let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
             let performance_history = performance_monitor::History::default();
+            let (traffic_capture, capture, capture_requests) = traffic_capture::channel();
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
                 performance_activity,
                 performance_history: performance_history.clone(),
+                traffic_capture,
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
                 node: node.clone(),
                 node_child: Mutex::new(OwnedNode::default()),
@@ -5825,6 +5846,8 @@ fn main() {
                 node.clone(),
                 performance_history,
                 performance_mode,
+                capture,
+                capture_requests,
             ));
             tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));

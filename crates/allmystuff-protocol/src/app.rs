@@ -214,6 +214,7 @@ pub const FEATURE_PACED_VIDEO: &str = "paced-video-v1";
 /// [`NodeProfile::kvm`]. Additive: an older peer that doesn't know the tag
 /// just sees an ordinary app node.
 pub const FEATURE_KVM: &str = "kvm";
+pub const FEATURE_KVM_HOST_POWER: &str = "kvm_host_power";
 
 /// Owner/fleet management of a computer's support number and bounded approval
 /// window. A technician's support consent does not authorize these commands.
@@ -995,6 +996,46 @@ pub struct KvmAdvert {
     /// BIOS-visible USB media currently staged and mounted by this KVM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_media: Option<KvmVirtualMediaAdvert>,
+    /// Detected state of the attached host, sent to authorized peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_power: Option<KvmHostPower>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_control: Option<KvmPowerControl>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KvmPowerControl {
+    FingerRobot,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvmHostPower {
+    /// Missing or null means the KVM could not determine the host state.
+    pub on: Option<bool>,
+    /// Increases on each change within this profile's boot epoch.
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signals: Option<KvmPowerSignals>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KvmPowerSignals {
+    pub hdmi: KvmPowerSignal,
+    pub usb: KvmPowerSignal,
+    pub sensor: KvmPowerSignal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KvmPowerSignal {
+    Connected,
+    Disconnected,
+    Error,
+    #[serde(other)]
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1047,6 +1088,9 @@ pub enum KvmControl {
     /// device from its fleet is [`OwnershipControl::Release`] + governance,
     /// not a membership edit.
     MeshRemove { network_id: String },
+    /// Ask for the current host power reading on first contact. The
+    /// appliance replies to the requester with a presence snapshot.
+    RequestHostPower,
     /// A KVM-control kind a newer build introduced. Ignored here rather than
     /// failing the enclosing [`ControlMessage`].
     #[serde(other)]
@@ -1846,6 +1890,17 @@ mod tests {
     }
 
     #[test]
+    fn kvm_host_power_request_matches_firmware_wire_format() {
+        let request = ControlMessage::Kvm(KvmControl::RequestHostPower);
+        let wire = serde_json::json!({"t": "kvm", "kind": "request_host_power"});
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<ControlMessage>(wire).unwrap(),
+            request
+        );
+    }
+
+    #[test]
     fn old_peer_drops_kvm_control_to_unknown() {
         // A build that never heard of the `kvm` tag must decode the whole
         // message as `ControlMessage::Unknown` — never fail the control
@@ -1931,6 +1986,32 @@ mod tests {
         assert!(s.contains("\"meshes\":[\"amber-turing-x3k9q\",\"cec-kvm-ab3de-fg7hj\"]"));
         let back: KvmAdvert = serde_json::from_str(&s).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn kvm_power_control_and_unknown_host_state_round_trip() {
+        let wire = serde_json::json!({
+            "power_control": "finger_robot",
+            "host_power": {
+                "on": null,
+                "revision": 3,
+                "signals": { "hdmi": "disconnected", "usb": "error", "sensor": "unavailable" }
+            }
+        });
+        let advert: KvmAdvert = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(advert.power_control, Some(KvmPowerControl::FingerRobot));
+        assert_eq!(advert.host_power.unwrap().on, None);
+        assert_eq!(
+            advert.host_power.unwrap().signals.unwrap().usb,
+            KvmPowerSignal::Error
+        );
+        assert_eq!(serde_json::to_value(advert).unwrap(), wire);
+
+        let future: KvmAdvert = serde_json::from_value(serde_json::json!({
+            "power_control": "future_controller"
+        }))
+        .unwrap();
+        assert_eq!(future.power_control, Some(KvmPowerControl::Unknown));
     }
 
     #[test]

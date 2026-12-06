@@ -4,6 +4,7 @@
   import { app } from "../store.svelte";
   import { displayName, type MeshNode } from "../types";
   import KvmMediaPanel from "./KvmMediaPanel.svelte";
+  import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
   import FleetRows from "./FleetRows.svelte";
 
   type Panel = "power" | "media" | "attachment";
@@ -51,7 +52,13 @@
       {#if access.sites}
         <button class="btn small" disabled={!node.online} onclick={() => app.openKVM(node.id)}>Open KVM</button>
       {/if}
-      <button class="btn small" aria-expanded={section === "power"} disabled={!node.online} onclick={() => toggle(node.id, "power")}>Power</button>
+      <KvmPowerTooltip nodeId={node.id} suppressed={section === "power"}>
+        {#snippet children(description)}
+          <button class="btn small" class:power-on={app.kvmPowerIndicatorOn(node.id)}
+            aria-expanded={section === "power"} aria-describedby={description}
+            disabled={!node.online} onclick={() => toggle(node.id, "power")}>Power</button>
+        {/snippet}
+      </KvmPowerTooltip>
       {#if owned}
         <button class="btn small" aria-expanded={section === "media"} disabled={!node.online} onclick={() => toggle(node.id, "media")}>Install media</button>
         <button class="btn small" disabled={!node.online} onclick={() => app.openKvmWifi(node.id)}>Wi-Fi</button>
@@ -66,7 +73,7 @@
 
     {#if node.online && section === "power"}
       <div class="details controls" aria-label="Power controls for {name}">
-        {#each kvmPowerActions as item (item.action)}
+        {#each kvmPowerActions(node.kvm?.powerControl) as item (item.action)}
           <button class="btn small" title={item.detail} onclick={() => {
             expanded = null;
             void app.kvmFeature(node.id, item.action);
@@ -132,6 +139,7 @@
   p { margin: 0.16rem 0 0; color: var(--ink-soft); font-size: 0.77rem; }
   .state { display: grid; gap: 0.1rem; color: var(--ink-soft); font-size: 0.74rem; text-align: right; }
   .state .on { color: var(--ok); }
+  .actions .power-on { color: var(--ok); }
   .details { margin-top: 0.65rem; padding: 0.45rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
   label { min-width: 0; display: flex; align-items: center; gap: 0.45rem; color: var(--ink-soft); font-size: 0.78rem; }
   select { min-width: 0; max-width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 0.32rem; }

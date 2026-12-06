@@ -228,6 +228,10 @@ export interface MeshNode {
     web?: string;
     joiningMesh?: string;
     meshes?: string[];
+    hostPowered?: boolean;
+    hostPowerVersion?: string;
+    powerSignals?: Partial<KvmPowerSignals>;
+    powerControl?: KvmPowerControl;
     virtualMedia?: { source: string; label: string; file: string };
   };
   /** The AllMyStuff version this node is running, from its presence advert
@@ -285,6 +289,10 @@ export const FEATURE_SITES = "sites";
  *  binding rides presence in `MeshNode.kvm`. Absent (an older peer) means an
  *  ordinary app node. */
 export const FEATURE_KVM = "kvm";
+export const FEATURE_KVM_HOST_POWER = "kvm_host_power";
+export type KvmPowerControl = "finger_robot" | "unknown";
+export type KvmPowerSignal = "connected" | "disconnected" | "error" | "unavailable";
+export type KvmPowerSignals = Record<"hdmi" | "usb" | "sensor", KvmPowerSignal>;
 
 /** The node accepts owner/fleet support-number status and approval commands. */
 export const FEATURE_DEVICE_SUPPORT = "device-support-v1";

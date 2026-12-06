@@ -34,6 +34,8 @@
   import { makeRelativeMotionForwarder } from "../relative-motion";
   import { makeTouchMouse, type ViewTransform } from "../console-touch";
   import { app } from "../store.svelte";
+  import { kvmPowerActions } from "../kvm-power-actions";
+  import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
   import {
     clientLog,
     closeThisWindow,
@@ -94,11 +96,7 @@
   );
   const kvmPowerAllowed = $derived(kvmMediaAllowed);
   const kvmPowerState = $derived(consoleKvm ? app.kvmPowerState(consoleKvm.id) : null);
-  const kvmPowerOn = $derived(kvmPowerState === true);
-  $effect(() => {
-    if (!consoleKvm || !kvmPowerAllowed) return;
-    return app.watchKvmPower(consoleKvm.id);
-  });
+  const kvmPowerOn = $derived(consoleKvm ? app.kvmPowerIndicatorOn(consoleKvm.id) : false);
   const inputs = $derived(node ? app.consoleVideoInputs(node.id) : []);
   const selectedId = $derived(app.consoleInput);
   const selected = $derived<Capability | null>(
@@ -2502,19 +2500,21 @@
               onclick={() => toggleMenu("kvm-media")}>💿</button
             >
           {/if}
-          {#if kvmPowerAllowed}
-            <button
-              class="kbtn slim"
-              class:open={openMenu === "power"}
-              class:on={kvmPowerOn}
-              title={kvmPowerOn
-                ? "Computer is on · power controls via KVM"
-                : "Power controls for the computer attached to this KVM"}
-              aria-label="Power via KVM"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "power"}
-              onclick={() => toggleMenu("power")}>⏻</button
-            >
+          {#if kvmPowerAllowed && consoleKvm}
+            <KvmPowerTooltip nodeId={consoleKvm.id} suppressed={openMenu === "power"}>
+              {#snippet children(description)}
+                <button
+                  class="kbtn slim"
+                  class:open={openMenu === "power"}
+                  class:on={kvmPowerOn}
+                  aria-label="Power via KVM"
+                  aria-describedby={description}
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === "power"}
+                  onclick={() => toggleMenu("power")}>⏻</button
+                >
+              {/snippet}
+            </KvmPowerTooltip>
           {/if}
           <span class="vsep"></span>
           <button
@@ -2655,10 +2655,13 @@
                   <span class="micon">💿</span>KVM drives
                 </button>
               {/if}
-              {#if kvmPowerAllowed}
-                <button class="mrow" class:power-on={kvmPowerOn} onclick={() => toggleMenu("power")}>
-                  <span class="micon">⏻</span>Power
-                </button>
+              {#if kvmPowerAllowed && consoleKvm}
+                <KvmPowerTooltip nodeId={consoleKvm.id} wide>
+                  {#snippet children(description)}
+                    <button class="mrow" class:power-on={kvmPowerOn} aria-describedby={description}
+                      onclick={() => toggleMenu("power")}><span class="micon">⏻</span>Power</button>
+                  {/snippet}
+                </KvmPowerTooltip>
               {/if}
               <div class="msep"></div>
               <button class="mrow danger" onclick={endSession}>
@@ -2684,18 +2687,13 @@
                 </div>
               </div>
               <div class="msep"></div>
-              {#each [
-                { action: "wake", icon: "⌨", label: "Wake", detail: "send a Shift key press" },
-                { action: "short", icon: "⏻", label: "Short press", detail: "pulse the power button" },
-                { action: "long", icon: "⏻", label: "Long press", detail: "hold power for 12 seconds" },
-                { action: "reset", icon: "↻", label: "Reset", detail: "pulse the reset line" },
-              ] as item (item.action)}
+              {#each kvmPowerActions(consoleKvm?.kvm?.powerControl) as item (item.action)}
                 <button
                   class="mrow power-row"
                   onclick={() => {
                     openMenu = null;
                     if (consoleKvm) {
-                      void app.kvmFeature(consoleKvm.id, item.action as "wake" | "short" | "long" | "reset");
+                      void app.kvmFeature(consoleKvm.id, item.action);
                     }
                   }}
                 >

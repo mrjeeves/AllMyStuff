@@ -12,8 +12,8 @@
   // gate that fired on the first stage would refuse machines that are
   // perfectly yours a beat later.
   import { onMount } from "svelte";
-  import { app } from "../store.svelte";
-  import { setWindowTitle } from "../tauri";
+  import { app, consoleVideoLayoutKey } from "../store.svelte";
+  import { savedConsolePopouts, setWindowTitle, type SavedConsolePopout } from "../tauri";
   import { displayName, isAppNode } from "../types";
   import Console from "./Console.svelte";
   import Toasts from "./Toasts.svelte";
@@ -21,6 +21,8 @@
   let { target }: { target: string } = $props();
 
   let attempted = $state(false);
+  let savedPopouts = $state<SavedConsolePopout[] | null>(null);
+  const restored = new Set<string>();
   const node = $derived(app.machineByAnyId(target));
 
   const stage = $derived.by(() => {
@@ -39,12 +41,28 @@
 
   onMount(() => {
     void app.init();
+    void savedConsolePopouts(target).then((popouts) => (savedPopouts = popouts));
   });
 
   $effect(() => {
-    if (attempted || app.consoleNodeId || stage !== "ready") return;
+    if (attempted || app.consoleNodeId || stage !== "ready" || savedPopouts === null) return;
     attempted = true;
     app.openConsoleHere(node!.id);
+  });
+
+  // Match the saved layout against the console's current sources. A camera
+  // or monitor can arrive with a later presence snapshot.
+  $effect(() => {
+    const id = app.consoleNodeId;
+    if (!id || !savedPopouts?.length) return;
+    for (const cap of app.consoleVideoInputs(id)) {
+      const source = consoleVideoLayoutKey(cap.id);
+      if (restored.has(source)) continue;
+      const saved = savedPopouts.find((window) => window.source === source);
+      if (!saved) continue;
+      restored.add(source);
+      void app.popOutConsoleInput(cap.id, saved.decoder, true);
+    }
   });
 
   // The CEC support-console fix: this window pops the instant a customer

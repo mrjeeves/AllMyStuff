@@ -5,14 +5,18 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Window};
+
 type LaunchLock = tokio::sync::Mutex<()>;
 
-#[derive(Clone, Copy)]
 pub(crate) struct InitialPlacement {
     pub(crate) inner_size: (f64, f64),
     pub(crate) bounds: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
     pub(crate) maximized: bool,
+    pub(crate) fullscreen: bool,
     pub(crate) focus: bool,
+    pub(crate) console: Option<crate::console_window::ConsoleWindow>,
 }
 
 impl From<(f64, f64)> for InitialPlacement {
@@ -21,7 +25,9 @@ impl From<(f64, f64)> for InitialPlacement {
             inner_size,
             bounds: None,
             maximized: false,
+            fullscreen: false,
             focus: true,
+            console: None,
         }
     }
 }
@@ -66,9 +72,290 @@ where
     .map_err(|_| "The window did not finish starting. Please try again.".to_string())?
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Position {
+    x: i32,
+    y: i32,
+}
+
+impl Position {
+    pub(crate) fn active_display(window: &Window) -> Option<Self> {
+        let monitor = window.current_monitor().ok()??;
+        let origin = monitor.work_area().position;
+        Some(Self {
+            x: origin.x,
+            y: origin.y,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Frame {
+    position: Option<Position>,
+    width: u32,
+    height: u32,
+    frame_width: u32,
+    frame_height: u32,
+    scale: f64,
+}
+
+#[derive(Clone, Copy)]
+struct WorkArea {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    scale: f64,
+}
+
+impl From<&tauri::window::Monitor> for WorkArea {
+    fn from(monitor: &tauri::window::Monitor) -> Self {
+        let area = monitor.work_area();
+        Self {
+            x: area.position.x,
+            y: area.position.y,
+            width: area.size.width,
+            height: area.size.height,
+            scale: monitor.scale_factor(),
+        }
+    }
+}
+
+impl Frame {
+    pub(crate) fn apply(self, app: &AppHandle, placement: &mut InitialPlacement) {
+        self.apply_on_display(app, placement, None);
+    }
+
+    pub(crate) fn apply_on_display(
+        self,
+        app: &AppHandle,
+        placement: &mut InitialPlacement,
+        display: Option<Position>,
+    ) {
+        if !self.valid() {
+            return;
+        }
+        placement.inner_size = (
+            self.width as f64 / self.scale,
+            self.height as f64 / self.scale,
+        );
+        let monitors = app.available_monitors().unwrap_or_default();
+        let areas: Vec<_> = monitors.iter().map(WorkArea::from).collect();
+        let primary = app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(WorkArea::from);
+        if let Some((position, size)) = self.restore_position(&areas, primary, display) {
+            placement.bounds = Some((position, size));
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.width > 0 && self.height > 0 && self.scale.is_finite() && self.scale > 0.0
+    }
+
+    pub(crate) fn capture(window: &Window) -> Option<Self> {
+        let inner = window.inner_size().ok()?;
+        let outer = window.outer_size().unwrap_or(inner);
+        let frame = Self {
+            position: window.outer_position().ok().map(|position| Position {
+                x: position.x,
+                y: position.y,
+            }),
+            width: inner.width,
+            height: inner.height,
+            frame_width: outer.width.saturating_sub(inner.width),
+            frame_height: outer.height.saturating_sub(inner.height),
+            scale: window.scale_factor().ok()?,
+        };
+        frame.valid().then_some(frame)
+    }
+
+    fn restore_position(
+        self,
+        areas: &[WorkArea],
+        primary: Option<WorkArea>,
+        display: Option<Position>,
+    ) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+        let position = self.position?;
+        let outer_width = self.width.saturating_add(self.frame_width);
+        let outer_height = self.height.saturating_add(self.frame_height);
+        let overlap = |area: &WorkArea| {
+            let overlap_width = intersection(position.x, outer_width, area.x, area.width);
+            let overlap_height = intersection(position.y, outer_height, area.y, area.height);
+            overlap_width * overlap_height
+        };
+        let old_display = areas
+            .iter()
+            .filter(|area| overlap(area) > 0)
+            .max_by_key(|area| overlap(area))
+            .copied();
+        let preferred_display = display.and_then(|position| {
+            areas
+                .iter()
+                .copied()
+                .find(|area| (area.x, area.y) == (position.x, position.y))
+        });
+        let area = preferred_display
+            .or(old_display)
+            .or(primary)
+            .or_else(|| areas.first().copied())?;
+        let scale = area.scale / self.scale;
+        // Keep exact coordinates when the title bar is reachable, including
+        // snapped windows and windows spanning two displays.
+        let title_width = self.width.min(120);
+        let title_height = outer_height.min(24);
+        let title_y = position.y.saturating_add((self.frame_width / 2) as i32);
+        if scale == 1.0
+            && preferred_display.is_none_or(|preferred| {
+                old_display.is_some_and(|old| (preferred.x, preferred.y) == (old.x, old.y))
+            })
+            && areas.iter().any(|area| {
+                intersection(position.x, outer_width, area.x, area.width) >= u64::from(title_width)
+                    && intersection(title_y, title_height, area.y, area.height)
+                        == u64::from(title_height)
+            })
+        {
+            return Some((
+                PhysicalPosition::new(position.x, position.y),
+                PhysicalSize::new(self.width, self.height),
+            ));
+        }
+        let size = |size: u32| (size as f64 * scale).round() as u32;
+        let frame_width = size(self.frame_width);
+        let frame_height = size(self.frame_height);
+        let width = size(self.width).clamp(1, area.width.saturating_sub(frame_width).max(1));
+        let height = size(self.height).clamp(1, area.height.saturating_sub(frame_height).max(1));
+        let remaining_x = i64::from(area.width.saturating_sub(width.saturating_add(frame_width)));
+        let remaining_y = i64::from(
+            area.height
+                .saturating_sub(height.saturating_add(frame_height)),
+        );
+        let offset = |saved: i32, start: Option<i32>, remaining: i64| {
+            if let Some(start) = start {
+                (i64::from(saved) - i64::from(start)).clamp(0, remaining)
+            } else {
+                remaining / 2
+            }
+        };
+        let x = i64::from(area.x) + offset(position.x, old_display.map(|a| a.x), remaining_x);
+        let y = i64::from(area.y) + offset(position.y, old_display.map(|a| a.y), remaining_y);
+        Some((
+            PhysicalPosition::new(
+                x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                y.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            ),
+            PhysicalSize::new(width, height),
+        ))
+    }
+}
+
+fn intersection(first: i32, first_size: u32, second: i32, second_size: u32) -> u64 {
+    let first = i64::from(first);
+    let second = i64::from(second);
+    let end = (first + i64::from(first_size)).min(second + i64::from(second_size));
+    (end - first.max(second)).max(0) as u64
+}
+
+#[cfg(test)]
+pub(crate) fn test_frame(x: i32, y: i32) -> Frame {
+    Frame {
+        position: Some(Position { x, y }),
+        width: 517,
+        height: 291,
+        frame_width: 16,
+        frame_height: 40,
+        scale: 1.0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::test_frame as frame;
+
+    #[test]
+    fn preserves_a_manual_size_and_position_on_a_secondary_display() {
+        let secondary = WorkArea {
+            x: -1600,
+            y: 0,
+            width: 1600,
+            height: 960,
+            scale: 1.0,
+        };
+        let saved = frame(-873, 125);
+        let (position, size) = saved.restore_position(&[secondary], None, None).unwrap();
+        assert_eq!(position, PhysicalPosition::new(-873, 125));
+        assert_eq!(size, PhysicalSize::new(517, 291));
+    }
+
+    #[test]
+    fn keeps_the_exact_size_and_position_of_a_window_spanning_displays() {
+        let left = WorkArea {
+            x: -800,
+            y: 0,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+        };
+        let right = WorkArea { x: 0, ..left };
+        let saved = Frame {
+            width: 945,
+            ..frame(-440, 125)
+        };
+        let (position, size) = saved
+            .restore_position(&[left, right], Some(right), None)
+            .unwrap();
+        assert_eq!(position, PhysicalPosition::new(-440, 125));
+        assert_eq!(size, PhysicalSize::new(945, 291));
+    }
+
+    #[test]
+    fn a_disconnected_monitor_falls_back_to_a_visible_window_on_the_primary_display() {
+        let primary = WorkArea {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 550,
+            scale: 1.25,
+        };
+        let saved = Frame {
+            width: 900,
+            ..frame(-2048, 125)
+        };
+        let (position, size) = saved
+            .restore_position(&[primary], Some(primary), None)
+            .unwrap();
+        assert_eq!(position, PhysicalPosition::new(0, 68));
+        assert_eq!(size, PhysicalSize::new(780, 364));
+    }
+
+    #[test]
+    fn maximized_window_can_reopen_on_a_different_display_than_its_windowed_frame() {
+        let primary = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1600,
+            height: 960,
+            scale: 1.0,
+        };
+        let secondary = WorkArea {
+            x: -1600,
+            ..primary
+        };
+        let display = Position {
+            x: secondary.x,
+            y: secondary.y,
+        };
+        let (position, size) = frame(80, 100)
+            .restore_position(&[primary, secondary], Some(primary), Some(display))
+            .unwrap();
+        assert_eq!(position, PhysicalPosition::new(-1520, 100));
+        assert_eq!(size, PhysicalSize::new(517, 291));
+    }
 
     #[tokio::test]
     async fn dropped_loading_callback_retries_until_the_renderer_is_mounted() {

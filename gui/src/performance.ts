@@ -20,12 +20,20 @@ export interface CapturedTransfer {
   sent: number;
 }
 
+interface CapturedApplicationLane {
+  bytes: number;
+  frames: number;
+}
+
 export interface CapturedMesh {
   config_id: string;
   network_id: string;
   label: string;
   totals: Record<"keepalive" | "control" | "gossip" | "app" | "other" | "presence" | "negotiation", CapturedTransfer> & {
-    app_frames?: CapturedTransfer;
+    app_breakdown?: Record<"messages" | "acknowledgments" | "rpc", {
+      rx: CapturedApplicationLane;
+      tx: CapturedApplicationLane;
+    }>;
   };
 }
 

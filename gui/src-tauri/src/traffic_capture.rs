@@ -153,7 +153,69 @@ impl DirectionalCount {
 #[derive(Deserialize)]
 struct Lane {
     bytes: u64,
-    frames: Option<u64>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+struct AppLane {
+    bytes: u64,
+    frames: u64,
+}
+
+impl AppLane {
+    fn delta(self, before: Self) -> Option<Self> {
+        Some(Self {
+            bytes: self.bytes.checked_sub(before.bytes)?,
+            frames: self.frames.checked_sub(before.frames)?,
+        })
+    }
+
+    fn add(&mut self, delta: Self) {
+        self.bytes = self.bytes.saturating_add(delta.bytes);
+        self.frames = self.frames.saturating_add(delta.frames);
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+struct AppTransfer {
+    rx: AppLane,
+    tx: AppLane,
+}
+
+impl AppTransfer {
+    fn delta(self, before: Self) -> Option<Self> {
+        Some(Self {
+            rx: self.rx.delta(before.rx)?,
+            tx: self.tx.delta(before.tx)?,
+        })
+    }
+
+    fn add(&mut self, delta: Self) {
+        self.rx.add(delta.rx);
+        self.tx.add(delta.tx);
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+struct AppBreakdown {
+    messages: AppTransfer,
+    acknowledgments: AppTransfer,
+    rpc: AppTransfer,
+}
+
+impl AppBreakdown {
+    fn delta(self, before: Self) -> Option<Self> {
+        Some(Self {
+            messages: self.messages.delta(before.messages)?,
+            acknowledgments: self.acknowledgments.delta(before.acknowledgments)?,
+            rpc: self.rpc.delta(before.rpc)?,
+        })
+    }
+
+    fn add(&mut self, delta: Self) {
+        self.messages.add(delta.messages);
+        self.acknowledgments.add(delta.acknowledgments);
+        self.rpc.add(delta.rpc);
+    }
 }
 
 #[derive(Deserialize)]
@@ -166,6 +228,7 @@ struct Counters {
     gossip_tx: Lane,
     app_rx: Lane,
     app_tx: Lane,
+    app_breakdown: Option<AppBreakdown>,
     other_rx: Lane,
     other_tx: Lane,
     announces_rx: u64,
@@ -181,7 +244,7 @@ struct Totals {
     gossip: DirectionalCount,
     app: DirectionalCount,
     #[serde(skip_serializing_if = "Option::is_none")]
-    app_frames: Option<DirectionalCount>,
+    app_breakdown: Option<AppBreakdown>,
     other: DirectionalCount,
     presence: DirectionalCount,
     negotiation: DirectionalCount,
@@ -197,11 +260,7 @@ impl From<Counters> for Totals {
             control: DirectionalCount::new(counters.control_rx.bytes, counters.control_tx.bytes),
             gossip: DirectionalCount::new(counters.gossip_rx.bytes, counters.gossip_tx.bytes),
             app: DirectionalCount::new(counters.app_rx.bytes, counters.app_tx.bytes),
-            app_frames: counters
-                .app_rx
-                .frames
-                .zip(counters.app_tx.frames)
-                .map(|(received, sent)| DirectionalCount::new(received, sent)),
+            app_breakdown: counters.app_breakdown,
             other: DirectionalCount::new(counters.other_rx.bytes, counters.other_tx.bytes),
             presence: DirectionalCount::new(counters.announces_rx, counters.announces_tx),
             negotiation: DirectionalCount::new(counters.negotiation_rx, counters.negotiation_tx),
@@ -220,13 +279,13 @@ impl Totals {
         self.app.add(delta.app);
         // Drop the optional detail if it would cover fewer intervals than
         // the bytes in the parent row.
-        self.app_frames = self
-            .app_frames
-            .zip(delta.app_frames)
-            .map(|(mut total, delta)| {
-                total.add(delta);
-                total
-            });
+        self.app_breakdown =
+            self.app_breakdown
+                .zip(delta.app_breakdown)
+                .map(|(mut total, delta)| {
+                    total.add(delta);
+                    total
+                });
         self.other.add(delta.other);
         self.presence.add(delta.presence);
         self.negotiation.add(delta.negotiation);
@@ -239,9 +298,9 @@ impl Totals {
             control: self.control.delta(before.control)?,
             gossip: self.gossip.delta(before.gossip)?,
             app: self.app.delta(before.app)?,
-            app_frames: self
-                .app_frames
-                .zip(before.app_frames)
+            app_breakdown: self
+                .app_breakdown
+                .zip(before.app_breakdown)
                 .and_then(|(current, before)| current.delta(before)),
             other: self.other.delta(before.other)?,
             presence: self.presence.delta(before.presence)?,
@@ -329,7 +388,7 @@ impl Session {
             let mesh = self.count.entry(key.clone()).or_insert_with(|| MeshTotal {
                 identity: identity.clone(),
                 totals: Totals {
-                    app_frames: current.app_frames.map(|_| DirectionalCount::default()),
+                    app_breakdown: current.app_breakdown.map(|_| AppBreakdown::default()),
                     ..Totals::default()
                 },
             });
@@ -371,6 +430,20 @@ mod tests {
                 "gossip_tx": { "bytes": units * 35 },
                 "app_rx": { "frames": units * 2, "bytes": units * 40 },
                 "app_tx": { "frames": units * 3, "bytes": units * 45 },
+                "app_breakdown": {
+                    "messages": {
+                        "rx": { "frames": units, "bytes": units * 30 },
+                        "tx": { "frames": units * 2, "bytes": units * 35 }
+                    },
+                    "acknowledgments": {
+                        "rx": { "frames": units, "bytes": units * 10 },
+                        "tx": { "frames": units, "bytes": units * 10 }
+                    },
+                    "rpc": {
+                        "rx": { "frames": 0, "bytes": 0 },
+                        "tx": { "frames": 0, "bytes": 0 }
+                    }
+                },
                 "other_rx": { "bytes": units * 50 },
                 "other_tx": { "bytes": units * 55 },
                 "announces_rx": units,
@@ -447,8 +520,12 @@ mod tests {
         assert_eq!(fleet.control.sent, 125);
         assert_eq!(fleet.gossip.received, 150);
         assert_eq!(fleet.app.sent, 225);
-        assert_eq!(fleet.app_frames.unwrap().received, 10);
-        assert_eq!(fleet.app_frames.unwrap().sent, 15);
+        let breakdown = fleet.app_breakdown.unwrap();
+        assert_eq!(breakdown.messages.rx.frames, 5);
+        assert_eq!(breakdown.messages.rx.bytes, 150);
+        assert_eq!(breakdown.acknowledgments.tx.frames, 5);
+        assert_eq!(breakdown.acknowledgments.tx.bytes, 50);
+        assert_eq!(breakdown.rpc.rx.bytes, 0);
         assert_eq!(fleet.other.received, 250);
         assert_eq!(fleet.presence.sent, 10);
         assert_eq!(fleet.negotiation.received, 15);
@@ -460,9 +537,12 @@ mod tests {
         let start = Instant::now();
         let mut session = Session::new(start);
         session.observe(Some(&[reading("fleet", 100)]));
-        let mut missing_frames = reading("fleet", 103);
-        missing_frames["traffic"]["app_rx"]["frames"] = Value::Null;
-        session.observe(Some(&[missing_frames]));
+        let mut missing_detail = reading("fleet", 103);
+        missing_detail["traffic"]
+            .as_object_mut()
+            .unwrap()
+            .remove("app_breakdown");
+        session.observe(Some(&[missing_detail]));
         session.observe(Some(&[reading("fleet", 105)]));
         let Status::Complete {
             meshes, partial, ..
@@ -471,7 +551,7 @@ mod tests {
             panic!("expected a capture report");
         };
         assert!(!partial);
-        assert!(meshes[0].totals.app_frames.is_none());
+        assert!(meshes[0].totals.app_breakdown.is_none());
         assert_eq!(meshes[0].totals.app.received, 200);
         assert_eq!(meshes[0].totals.app.sent, 225);
     }

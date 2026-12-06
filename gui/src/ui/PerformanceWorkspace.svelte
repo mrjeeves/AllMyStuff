@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
+    performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
     performanceTrendCeiling, performanceTrendValue, processRoles,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
@@ -13,6 +13,7 @@
   import PerformanceChart from "./PerformanceChart.svelte";
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
+  import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
   let { onSelect, monitor, onCompact, onStorage = () => app.openSettings("files"), activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
@@ -23,6 +24,9 @@
   } = $props();
 
   const desktop = isTauri() && !isMobile();
+  const axisTicks = Array.from({ length: performanceChartGrid.divisions + 1 }, (_, row) =>
+    1 - row / performanceChartGrid.divisions,
+  );
 
   const amsColor = "#ef8cce";
   const meshColor = "#65d7c2";
@@ -185,7 +189,11 @@
               <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
             {/if}
           </div>
-          <div class="y-axis" aria-hidden="true"><span>{metricValue(activeMetric, activeCeiling)}</span><span>{metricValue(activeMetric, 0)}</span></div>
+          <div class="y-axis" style:--plot-inset={`${performanceChartGrid.inset}px`} aria-hidden="true">
+            {#each axisTicks as fraction (fraction)}
+              <span>{metricValue(activeMetric, activeCeiling * fraction)}</span>
+            {/each}
+          </div>
           <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
         </div>
         {/if}
@@ -216,7 +224,7 @@
             {/each}
           </table>
         </div>
-        <details class="process-io">
+        <details class="process-io" open>
           <summary>{sample?.process_io_includes_network ? "Combined process I/O" : "Combined drive I/O"}</summary>
           <dl>
             <div><dt>Read</dt><dd>{rate(sample?.process_io?.read_bytes_per_second ?? null)}</dd></div>
@@ -265,6 +273,10 @@
             </div>
           </details>
         {/if}
+        <details>
+          <summary>Traffic over time</summary>
+          <TrafficCapturePanel />
+        </details>
         <details class="reading-notes">
           <summary>What these readings measure</summary>
           <p>CPU is a share of device capacity. RAM sums resident memory, including shared pages.</p>
@@ -311,11 +323,22 @@
   .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: 0.68rem; }
   .legend dt::before, .group-row th > span::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 2px; background: var(--series); flex: none; }
   .legend dd { font-size: 1.02rem; font-weight: 720; }
-  .plot-layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.18rem 0.35rem; }
-  .plot { position: relative; min-width: 0; height: clamp(7rem, 15vh, 10.75rem); background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .plot-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: clamp(7rem, 15vh, 10.75rem) auto;
+    gap: 0.18rem 0.35rem;
+  }
+  .plot { position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
   .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.76rem; pointer-events: none; }
   .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-faint); font-size: 0.66rem; }
-  .y-axis { align-items: start; flex-direction: column; padding: 0.1rem 0; white-space: nowrap; }
+  .y-axis {
+    align-items: start;
+    flex-direction: column;
+    /* Center the end labels on the canvas inset plus the plot's 1px border. */
+    line-height: calc(2 * (var(--plot-inset) + 1px));
+    white-space: nowrap;
+  }
   .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.55rem; align-items: start; }
   .breakdown-panel { overflow: hidden; }
   .breakdown-panel > header { min-height: 2.25rem; padding: 0.32rem 0.64rem; }

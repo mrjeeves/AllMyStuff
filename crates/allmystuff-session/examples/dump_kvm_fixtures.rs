@@ -96,6 +96,8 @@ fn main() {
             joining_mesh: "cec-kvm-ab3de-fg7hj".into(),
             meshes: vec!["amber-turing-x3k9q".into(), "den-site-mesh".into()],
             virtual_media: None,
+            host_power: None,
+            power_control: None,
         }),
         // 0 = unstamped: keeps the pinned Go fixtures byte-identical (zero
         // serializes without the key). Real sends stamp it per send.
@@ -116,6 +118,8 @@ fn main() {
         joining_mesh: "cec-kvm-ab3de-fg7hj".into(),
         meshes: vec!["cec-kvm-ab3de-fg7hj".into()],
         virtual_media: None,
+        host_power: None,
+        power_control: None,
     });
     fixtures.insert("node_profile_kvm_claimable", to_value(&claimable));
 

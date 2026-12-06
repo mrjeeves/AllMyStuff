@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { performanceHistoryWindow, performancePreviewInterval, type ChartPoint } from "../performance";
+  import { performanceChartGrid, performanceHistoryWindow, performancePreviewInterval, type ChartPoint } from "../performance";
 
   let {
     series, end, ceiling, compact = false, span = performanceHistoryWindow,
@@ -27,14 +27,14 @@
     ctx.setTransform(density, 0, 0, density, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const padding = compact ? 2 : 5;
+    const padding = compact ? 2 : performanceChartGrid.inset;
     const floor = Math.max(padding, height - padding);
     const innerWidth = Math.max(0, width - padding * 2);
     const innerHeight = floor - padding;
     ctx.strokeStyle = getComputedStyle(canvas).getPropertyValue("--line").trim() || "#343247";
     ctx.lineWidth = 1;
     ctx.beginPath();
-    const rows = compact ? 2 : 4;
+    const rows = compact ? 2 : performanceChartGrid.divisions;
     for (let row = 0; row <= rows; row++) {
       const y = padding + innerHeight * row / rows;
       ctx.moveTo(padding, y);

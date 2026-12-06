@@ -7,8 +7,10 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::watch;
-use tokio::time::{sleep_until, timeout, Instant};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{sleep_until, timeout_at, Instant};
+
+use crate::traffic_capture::{Action, Capture, Request, Status};
 
 const BACKGROUND_INTERVAL: Duration = Duration::from_secs(30);
 const FOREGROUND_INTERVAL: Duration = Duration::from_secs(2);
@@ -52,35 +54,49 @@ pub(crate) async fn run(
     node: Arc<NodeClient>,
     history: History,
     mut activity: watch::Receiver<Option<Activity>>,
+    mut capture: Capture,
+    mut capture_requests: mpsc::Receiver<Request>,
 ) {
     if activity.wait_for(Option::is_some).await.is_err() {
         return;
     }
     let epoch = Instant::now();
+    let mut stop_reply: Option<oneshot::Sender<Status>> = None;
     loop {
         let started = Instant::now();
-        let read = |command| {
-            let node = &node;
-            async move {
-                timeout(FOREGROUND_INTERVAL, node.request(command, json!({})))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-            }
+        let deadline = capture.deadline();
+        let sample_limit = deadline.map_or(started + FOREGROUND_INTERVAL, |end| {
+            end.min(started + FOREGROUND_INTERVAL)
+        });
+        let read_networks = async {
+            let result = timeout_at(sample_limit, node.request("mesh_networks", json!({}))).await;
+            (Instant::now(), result.ok().and_then(Result::ok))
         };
-        let (sample, mesh) = tokio::join!(read("performance_sample"), read("mesh_networks"));
+        let (sample, (mesh_at, mesh)) = tokio::join!(
+            timeout_at(sample_limit, node.request("performance_sample", json!({}))),
+            read_networks,
+        );
+        let networks = mesh
+            .as_ref()
+            .and_then(|value| value.get("networks"))
+            .filter(|value| value.is_array());
+        if deadline.is_some_and(|end| mesh_at < end) {
+            capture.observe(networks);
+        }
+        if let Some(reply) = stop_reply.take() {
+            capture.finish(&app, mesh_at);
+            let _ = reply.send(capture.status());
+        }
         let observation = Observation {
             time: started.duration_since(epoch).as_millis() as u64,
             sampled_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis() as u64,
-            sample,
-            networks: mesh.map(|mut value| {
-                value
-                    .as_object_mut()
-                    .and_then(|object| object.remove("networks"))
-                    .filter(Value::is_array)
+            sample: sample.ok().and_then(Result::ok),
+            networks: mesh.as_ref().map(|_| {
+                networks
+                    .cloned()
                     .unwrap_or_else(|| Value::Array(Vec::new()))
             }),
         };
@@ -100,19 +116,45 @@ pub(crate) async fn run(
         }
 
         loop {
-            let interval = if activity
+            let now = Instant::now();
+            if capture.deadline().is_some_and(|end| end <= now) {
+                capture.finish(&app, now);
+            }
+            let foreground = activity
                 .borrow_and_update()
-                .is_some_and(|mode| mode.main || mode.popout)
-            {
+                .is_some_and(|mode| mode.main || mode.popout);
+            let deadline = capture.deadline();
+            let interval = if foreground || deadline.is_some() {
                 FOREGROUND_INTERVAL
             } else {
                 BACKGROUND_INTERVAL
             };
+            let next_sample = started + interval;
             tokio::select! {
-                _ = sleep_until(started + interval) => break,
+                _ = sleep_until(deadline.map_or(next_sample, |end| end.min(next_sample))) => {
+                    if deadline.is_some_and(|end| end <= Instant::now()) {
+                        capture.finish(&app, Instant::now());
+                        continue;
+                    }
+                    break;
+                }
                 changed = activity.changed() => {
                     if changed.is_err() {
                         return;
+                    }
+                }
+                Some(request) = capture_requests.recv() => {
+                    match request.action {
+                        Action::Start if deadline.is_none() => {
+                            capture.start(&app);
+                            let _ = request.reply.send(capture.status());
+                            break;
+                        }
+                        Action::Stop if deadline.is_some() => {
+                            stop_reply = Some(request.reply);
+                            break;
+                        }
+                        _ => { let _ = request.reply.send(capture.status()); }
                     }
                 }
             }

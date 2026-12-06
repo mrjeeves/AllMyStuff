@@ -13,11 +13,6 @@
     ["app", "Application channels"],
     ["other", "Other mesh frames"],
   ] as const;
-  const applicationTypes = [
-    ["messages", "App messages"],
-    ["acknowledgments", "Delivery acknowledgments"],
-    ["rpc", "RPC traffic"],
-  ] as const;
 
   let capture = $state<TrafficCaptureStatus>({ status: "idle" });
   let ready = $state(false);
@@ -34,12 +29,7 @@
     const rows = frameTypes.map(([id, label]) => ({
       id, label, ...mesh.totals[id], bytes: count(mesh.totals[id]),
     })).sort((a, b) => b.bytes - a.bytes);
-    const breakdown = mesh.totals.app_breakdown;
-    const details = breakdown ? applicationTypes.flatMap(([id, label]) => {
-      const { rx, tx } = breakdown[id];
-      return rx.frames || tx.frames ? [{ id, label, rx, tx, bytes: rx.bytes + tx.bytes }] : [];
-    }).sort((a, b) => b.bytes - a.bytes) : [];
-    return { mesh, rows, details, bytes: rows.reduce((sum, row) => sum + row.bytes, 0) };
+    return { mesh, rows, bytes: rows.reduce((sum, row) => sum + row.bytes, 0) };
   }).sort((a, b) => b.bytes - a.bytes) : []);
 
   function clock(seconds: number) {
@@ -101,6 +91,11 @@
   }
 </script>
 
+{#snippet frameCount(bytes: number, frames: number)}
+  {frames.toLocaleString()} {frames === 1 ? "frame" : "frames"}
+  {#if frames > 0}<span> · {humanBytes(bytes / frames)}/frame</span>{/if}
+{/snippet}
+
 <div class="capture-panel">
   <div class="capture-toolbar">
     <p>
@@ -126,7 +121,7 @@
           : capture.partial ? "No mesh readings were collected." : "No meshes were joined during the capture."}
       </p>
     {/if}
-    {#each groups as { mesh, rows, details, bytes }, index (mesh.config_id)}
+    {#each groups as { mesh, rows, bytes }, index (mesh.config_id)}
       {@const label = app.isManagedCecMesh(mesh) ? "Support" : app.meshLabel(mesh)}
       {@const detailId = `${panelId}-app-${index}`}
       {@const open = expanded.has(mesh.config_id)}
@@ -137,12 +132,11 @@
             <thead>
               <tr><th scope="col">Frame type</th><th scope="col">Share</th><th scope="col">Received</th><th scope="col">Sent</th></tr>
             </thead>
-            {#each rows as row (row.id)}
-              {@const hasDetails = row.id === "app" && details.length > 0}
-              <tbody>
-                <tr class:expandable={hasDetails}>
+            <tbody>
+              {#each rows as row (row.id)}
+                <tr class:expandable={row.id === "app"}>
                   <th scope="row">
-                    {#if hasDetails}
+                    {#if row.id === "app"}
                       <button class="app-disclosure" aria-expanded={open} aria-controls={detailId}
                         onclick={() => toggleApplication(mesh.config_id)}>
                         <span class="chevron" aria-hidden="true">›</span>{row.label}
@@ -155,20 +149,23 @@
                   <td>{humanBytes(row.received)}</td>
                   <td>{humanBytes(row.sent)}</td>
                 </tr>
-              </tbody>
-              {#if hasDetails}
-                <tbody id={detailId} hidden={!open} class="app-details">
-                  {#each details as detail (detail.id)}
-                    <tr>
-                      <th scope="row">{detail.label}</th>
-                      <td class="share">{performancePercent(100 * detail.bytes / bytes)}</td>
-                      <td title={`${detail.rx.frames.toLocaleString()} frames received`}>{humanBytes(detail.rx.bytes)}</td>
-                      <td title={`${detail.tx.frames.toLocaleString()} frames sent`}>{humanBytes(detail.tx.bytes)}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              {/if}
-            {/each}
+                {#if row.id === "app"}
+                  <tr class="app-detail" id={detailId} hidden={!open}>
+                    <td colspan="4">
+                      <p>App messages, delivery acknowledgments, and RPC calls. AMS uses these for device updates, session setup, Rooms, and Fleetfiles.</p>
+                      {#if mesh.totals.app_frames}
+                        <dl>
+                          <div><dt>Received</dt><dd>{@render frameCount(row.received, mesh.totals.app_frames.received)}</dd></div>
+                          <div><dt>Sent</dt><dd>{@render frameCount(row.sent, mesh.totals.app_frames.sent)}</dd></div>
+                        </dl>
+                      {:else if row.bytes > 0}
+                        <p>Frame counts are unavailable for this capture.</p>
+                      {/if}
+                    </td>
+                  </tr>
+                {/if}
+              {/each}
+            </tbody>
           </table>
         {:else}
           <p>{running ? "No frame bytes recorded yet." : "No frame bytes recorded."}</p>
@@ -209,6 +206,12 @@
   .app-disclosure:focus-visible::after { outline: 1px solid var(--accent); outline-offset: -1px; }
   .chevron { display: inline-block; color: var(--ink-soft); }
   .app-disclosure[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-  .app-details th { padding-left: 1.45rem; color: var(--ink-soft); }
+  .app-detail td { padding: 0.35rem 0.55rem 0.4rem 1.2rem; text-align: left; white-space: normal; }
+  .app-detail p { padding: 0; }
+  .app-detail p + p, .app-detail dl { margin: 0.25rem 0 0; }
+  .app-detail dl { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; }
+  .app-detail dl div { display: flex; flex-wrap: wrap; column-gap: 0.3rem; }
+  .app-detail dd { margin: 0; color: var(--ink); }
+  .app-detail dd span { color: var(--ink-soft); }
   .signaling { border-top: 1px solid var(--line); }
 </style>

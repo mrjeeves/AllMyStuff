@@ -803,7 +803,10 @@ mod tests {
             },
         };
         let hosts = crate::smb_drives::SmbHosts::default();
-        let endpoint = hosts.start("native-client-test", &source).await.unwrap();
+        let endpoint = hosts
+            .start("native-client-test", &source, None)
+            .await
+            .unwrap();
         // Use the application's private client identity and TCP bridge rather
         // than sharing macOS's localhost credential/session namespace.
         struct Tunnel(tokio::task::JoinHandle<()>);

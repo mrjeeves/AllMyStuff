@@ -280,27 +280,10 @@ pub(super) fn available(remote: bool) -> Vec<Invocation> {
     #[allow(unused_mut)]
     let mut entries: Vec<_> = WINDOWS_TOOLS
         .iter()
+        .filter(|(tool, _, _)| !remote || !tool.open || cfg!(feature = "host"))
         .filter_map(|(tool, executable, arguments)| {
             let program = system.join(executable);
-            if !program.is_file() {
-                return None;
-            }
-            if remote {
-                if let Some((description, script)) = shell_report(tool.id) {
-                    let program = system.join("WindowsPowerShell/v1.0/powershell.exe");
-                    return program.is_file().then_some(Invocation {
-                        tool: Tool {
-                            description,
-                            open: false,
-                            report: true,
-                            ..*tool
-                        },
-                        program,
-                        arguments: script,
-                    });
-                }
-            }
-            Some(Invocation {
+            program.is_file().then_some(Invocation {
                 tool: Tool {
                     remote_window: tool.open && cfg!(feature = "host"),
                     ..*tool
@@ -310,176 +293,25 @@ pub(super) fn available(remote: bool) -> Vec<Invocation> {
             })
         })
         .collect();
-    if remote {
-        let program = system.join("WindowsPowerShell/v1.0/powershell.exe");
-        if let Some((description, arguments)) =
-            shell_report("windows_settings_report").filter(|_| program.is_file())
-        {
-            entries.push(Invocation {
-                tool: Tool {
-                    report: true,
-                    ..tool(
-                        "windows_settings_report",
-                        "Windows Settings report",
-                        description,
-                        Group::Desktop,
-                        false,
-                        false,
-                    )
-                },
-                program,
-                arguments,
-            });
-        }
-    }
     #[cfg(target_arch = "x86_64")]
-    if remote {
-        entries.extend(
-            CRUCIBLE_REPORTS
-                .iter()
-                .map(|&(id, label, _, description)| Invocation {
-                    tool: Tool {
-                        report: true,
-                        ..tool(id, label, description, Group::Advanced, false, true)
-                    },
-                    program: PathBuf::new(),
-                    arguments: &[],
-                }),
-        );
-    } else {
+    if (!remote || cfg!(feature = "host")) && system.join("conhost.exe").is_file() {
         entries.push(Invocation {
-            tool: tool(
-                "crucible_tests",
-                "Crucible Tests",
-                "Open the interactive hardware-test console.",
-                Group::Advanced,
-                true,
-                true,
-            ),
-            program: PathBuf::new(),
+            tool: Tool {
+                remote_window: cfg!(feature = "host"),
+                ..tool(
+                    "crucible_tests",
+                    "Crucible Tests",
+                    "Open the interactive hardware-test console.",
+                    Group::Advanced,
+                    true,
+                    true,
+                )
+            },
+            program: system.join("conhost.exe"),
             arguments: &[],
         });
     }
     entries
-}
-
-fn shell_report(id: &str) -> Option<(&'static str, &'static [&'static str])> {
-    // Windows can route these launchers through already-running shell
-    // processes. A bounded report keeps their results scoped to this tool.
-    match id {
-        "windows_settings_report" => Some((
-            "Read system, network, and power settings.",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                r#"
-$ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | Format-List
-Get-NetIPConfiguration | Format-List InterfaceAlias,IPv4Address,IPv6Address,IPv4DefaultGateway,DNSServer
-powercfg.exe /getactivescheme
-"#,
-            ],
-        )),
-        "control_panel" => Some((
-            "Report Windows features, startup entries, and local printer status.",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                r#"
-$ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_OptionalFeature | Where-Object InstallState -eq 1 | Select-Object Name,Caption | Format-Table -AutoSize
-Get-CimInstance Win32_StartupCommand | Select-Object Name,Location | Format-Table -AutoSize
-Get-CimInstance Win32_Printer | Select-Object Name,Default,WorkOffline | Format-Table -AutoSize
-"#,
-            ],
-        )),
-        "reliability_monitor" => Some((
-            "Report recent application failures and Windows reliability events.",
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                r#"
-$ErrorActionPreference = 'Stop'
-Get-CimInstance Win32_ReliabilityRecords | Sort-Object TimeGenerated -Descending |
-    Select-Object -First 40 TimeGenerated,SourceName,ProductName,EventIdentifier,Message | Format-List
-"#,
-            ],
-        )),
-        _ => None,
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-const CRUCIBLE_REPORTS: &[(&str, &str, &[&str], &str)] = &[
-    (
-        "crucible_tests",
-        "Crucible CPU test",
-        &["cpu", "--seconds", "30", "--json", "--no-report"],
-        "Stress and verify CPU computation for 30 seconds.",
-    ),
-    (
-        "crucible_memory",
-        "Crucible memory test",
-        &[
-            "mem",
-            "--seconds",
-            "30",
-            "--mb",
-            "256",
-            "--json",
-            "--no-report",
-        ],
-        "Check 256 MB of RAM for 30 seconds.",
-    ),
-    (
-        "crucible_gpu",
-        "Crucible GPU test",
-        &["gpu", "--seconds", "30", "--json", "--no-report"],
-        "Stress and verify the GPU for 30 seconds.",
-    ),
-    (
-        "crucible_vram",
-        "Crucible VRAM test",
-        &["vram", "--seconds", "30", "--json", "--no-report"],
-        "Check GPU memory for errors for 30 seconds.",
-    ),
-    (
-        "crucible_link",
-        "Crucible PCIe test",
-        &["link", "--seconds", "30", "--json", "--no-report"],
-        "Check transfers between the host and GPU for 30 seconds.",
-    ),
-    (
-        "crucible_storage",
-        "Crucible storage test",
-        &[
-            "storage",
-            "--seconds",
-            "30",
-            "--size-mb",
-            "128",
-            "--json",
-            "--no-report",
-        ],
-        "Check the system’s temporary storage with a 128 MB scratch file.",
-    ),
-    (
-        "crucible_sensors",
-        "Crucible sensors",
-        &["sensors", "--all"],
-        "Report available hardware sensors and telemetry.",
-    ),
-];
-
-#[cfg(target_arch = "x86_64")]
-pub(super) fn crucible_args(id: &str) -> Option<&'static [&'static str]> {
-    CRUCIBLE_REPORTS
-        .iter()
-        .find(|entry| entry.0 == id)
-        .map(|entry| entry.2)
 }
 
 pub(super) fn configure(command: &mut Command, tool: Tool) -> Result<(), String> {
@@ -515,11 +347,39 @@ pub(super) fn launch_as_desktop_user(exe: &Path, arguments: &[&str]) -> Result<u
 }
 
 #[cfg(feature = "host")]
-pub(crate) fn open_window(id: &str) -> Result<(u32, Tool, Option<PathBuf>), String> {
+pub(crate) fn prepare_window(_id: &str) -> Result<Option<PathBuf>, String> {
+    #[cfg(target_arch = "x86_64")]
+    if _id == "crucible_tests" {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        crate::spawn(async move {
+            let _ = tx.send(prepare_crucible().await);
+        });
+        return rx
+            .blocking_recv()
+            .map_err(|_| "Preparing Crucible Tests was interrupted.".to_string())?
+            .map(Some);
+    }
+    Ok(None)
+}
+
+#[cfg(feature = "host")]
+pub(crate) fn open_window(
+    id: &str,
+    _prepared: Option<PathBuf>,
+) -> Result<(u32, Tool, Option<PathBuf>), String> {
     let invocation = available(true)
         .into_iter()
         .find(|entry| entry.tool.id == id && entry.tool.remote_window)
         .ok_or("This application window is not available in Toolbox.")?;
+    #[cfg(target_arch = "x86_64")]
+    if id == "crucible_tests" {
+        let executable = _prepared.ok_or("The Crucible console is not ready.")?;
+        return Ok((
+            launch_crucible(&executable)?,
+            invocation.tool,
+            Some(executable),
+        ));
+    }
     let singleton = matches!(
         id,
         "task_manager" | "system_information" | "resource_monitor" | "registry_editor"
@@ -545,6 +405,25 @@ pub(crate) fn open_window(id: &str) -> Result<(u32, Tool, Option<PathBuf>), Stri
         launch_as_desktop_user(&invocation.program, invocation.arguments)?
     };
     Ok((pid, invocation.tool, singleton))
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn launch_crucible(executable: &Path) -> Result<u32, String> {
+    // Start a dedicated classic console, even when Windows Terminal is the
+    // user's default. Never attach an unrelated terminal or change the default.
+    let directory = executable
+        .parent()
+        .ok_or("The Crucible bundle has no directory.")?;
+    let mut child = std::process::Command::new(system_directory().join("conhost.exe"))
+        .arg(executable)
+        .current_dir(directory)
+        .spawn()
+        .map_err(|error| format!("Opening Crucible Tests: {error}"))?;
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
 }
 
 #[cfg(target_arch = "x86_64")]

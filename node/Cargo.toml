@@ -307,6 +307,7 @@ windows-sys = { version = "0.60", features = [
     # workspace got this feature via unification from another dep; the node
     # workspace has to ask for it explicitly.
     "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
     # Monitor topology for the telemetry line (EnumDisplayDevices/
     # EnumDisplaySettings — the multi-monitor field-test picture).

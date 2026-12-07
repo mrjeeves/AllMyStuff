@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
+    GetAncestor, GetClassNameW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
     GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
     SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
     GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
@@ -28,6 +28,7 @@ mod capture;
 mod frame;
 mod menus;
 mod settings;
+mod shell;
 pub(crate) use capture::run_if_requested;
 use frame::{PhysicalCoordinates, WindowFrame};
 
@@ -40,8 +41,64 @@ pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
     process: OwnedHandle,
-    settings: bool,
+    identity: Identity,
     closing: AtomicBool,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Identity {
+    Process,
+    Settings,
+    ControlPanel,
+    Reliability,
+}
+
+impl Identity {
+    fn for_tool(tool: &str) -> Self {
+        match tool {
+            "windows_settings" => Self::Settings,
+            "control_panel" => Self::ControlPanel,
+            "reliability_monitor" => Self::Reliability,
+            _ => Self::Process,
+        }
+    }
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Process => "process",
+            Self::Settings => "settings",
+            Self::ControlPanel => "control_panel",
+            Self::Reliability => "reliability_monitor",
+        }
+    }
+
+    fn shell_view(self) -> Option<shell::View> {
+        match self {
+            Self::ControlPanel => Some(shell::View::ControlPanel),
+            Self::Reliability => Some(shell::View::Reliability),
+            _ => None,
+        }
+    }
+
+    fn still_matches(self, window: HWND) -> bool {
+        match self {
+            Self::Settings => settings::still_matches(window),
+            _ => self
+                .shell_view()
+                .is_none_or(|view| view.matches(window as usize, false)),
+        }
+    }
+
+    fn matches_shell(self, pid: u32, window: HWND, opening: bool) -> bool {
+        if let Some(view) = self.shell_view() {
+            let explorer = crate::toolbox::system_directory().join("../explorer.exe");
+            window_has_class(window, "CabinetWClass")
+                && view.matches(window as usize, opening)
+                && process_matches(pid, &explorer)
+        } else {
+            matches!(self, Self::Settings) && settings::matches(pid, window)
+        }
+    }
 }
 
 /// Close intent and the exact native window attached to one video route.
@@ -87,16 +144,22 @@ impl Target {
         let mut pid = 0;
         // SAFETY: The owned process handle stays live, and Win32 validates
         // the window handle before writing its process ID.
-        unsafe {
+        let same_process = unsafe {
             WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT
                 && GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0
                 && self.pid == pid
-                && (!self.settings || settings::still_matches(self.hwnd()))
-        }
+        };
+        same_process
+            && (!matches!(self.identity, Identity::Settings)
+                || settings::still_matches(self.hwnd()))
+    }
+
+    fn shares_view(&self) -> bool {
+        self.identity.still_matches(self.hwnd())
     }
 
     pub(crate) fn focus(&self) {
-        if self.alive() {
+        if self.alive() && self.shares_view() {
             // SAFETY: The window has been checked against the launched process.
             unsafe {
                 if IsIconic(self.hwnd()) != 0 {
@@ -108,7 +171,7 @@ impl Target {
     }
 
     pub(crate) fn focused(&self) -> bool {
-        self.alive() && unsafe { GetForegroundWindow() == self.hwnd() }
+        self.alive() && self.shares_view() && unsafe { GetForegroundWindow() == self.hwnd() }
     }
 
     pub(crate) fn minimized(&self) -> bool {
@@ -116,7 +179,7 @@ impl Target {
     }
 
     fn request_close(&self) {
-        if self.alive() && !self.closing.swap(true, Ordering::AcqRel) {
+        if self.alive() && self.shares_view() && !self.closing.swap(true, Ordering::AcqRel) {
             // Close the same window as the title bar would. Windows and the
             // app still handle any save prompt and decide when to exit.
             if unsafe { PostMessageW(self.hwnd(), WM_CLOSE, 0, 0) } == 0 {
@@ -142,7 +205,11 @@ impl Target {
         {
             return Err("Invalid application viewport size.".into());
         }
-        if !self.alive() || self.minimized() || unsafe { IsHungAppWindow(self.hwnd()) != 0 } {
+        if !self.alive()
+            || !self.shares_view()
+            || self.minimized()
+            || unsafe { IsHungAppWindow(self.hwnd()) != 0 }
+        {
             return Err("The application window is not ready to resize.".into());
         }
         if unsafe { GetWindowLongW(self.hwnd(), GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
@@ -270,7 +337,7 @@ impl Target {
         Ok(move || capture.next())
     }
 
-    fn from_window(pid: u32, hwnd: usize, settings: bool) -> Result<Self, String> {
+    fn from_window(pid: u32, hwnd: usize, identity: Identity) -> Result<Self, String> {
         // Keep the process handle so a recycled PID or HWND cannot continue
         // an already authorized stream after the original application exits.
         let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
@@ -278,14 +345,26 @@ impl Target {
             return Err("The application process did not stay open.".into());
         }
         let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        Self::with_process(pid, hwnd, identity, process)
+    }
+
+    fn with_process(
+        pid: u32,
+        hwnd: usize,
+        identity: Identity,
+        process: OwnedHandle,
+    ) -> Result<Self, String> {
         let target = Self {
             hwnd,
             pid,
             process,
-            settings,
+            identity,
             closing: AtomicBool::new(false),
         };
-        if !target.alive() || (settings && !settings::matches(pid, target.hwnd())) {
+        if !target.alive()
+            || (!matches!(identity, Identity::Process)
+                && !identity.matches_shell(pid, target.hwnd(), false))
+        {
             return Err("The application window closed.".into());
         }
         Ok(target)
@@ -319,11 +398,8 @@ fn frame_pixel(normalized: f64, extent: i32) -> i32 {
 }
 
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
-    WINDOWS
-        .lock()
-        .get(tool)
-        .filter(|window| !window.closing.load(Ordering::Acquire) && window.alive())
-        .cloned()
+    let window = WINDOWS.lock().get(tool).cloned()?;
+    (!window.closing.load(Ordering::Acquire) && window.alive()).then_some(window)
 }
 
 pub(crate) fn open(
@@ -331,22 +407,35 @@ pub(crate) fn open(
     stop: &AtomicBool,
     close: &ApplicationClose,
 ) -> Result<Arc<Target>, String> {
+    if stop.load(Ordering::Acquire) || close.requested() {
+        return Err("The application console closed before opening.".into());
+    }
+    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
+        target.focus();
+        return Ok(target);
+    }
+    let prepared = crate::toolbox::prepare_window(tool)?;
     let _launch = LAUNCH.lock();
     if stop.load(Ordering::Acquire) || close.requested() {
         return Err("The application console closed before opening.".into());
     }
-    if let Some(target) = current(tool) {
+    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
         target.focus();
         return Ok(target);
     }
-    let (pid, spec, singleton) = crate::toolbox::open_window(tool)?;
-    let settings = tool == "windows_settings";
+    let (pid, spec, singleton) = crate::toolbox::open_window(tool, prepared)?;
+    let identity = Identity::for_tool(tool);
     let started = Instant::now();
     while (!stop.load(Ordering::Acquire) || close.requested())
         && started.elapsed() < Duration::from_secs(15)
     {
-        if let Some((pid, hwnd)) = find_window(pid, singleton.as_deref(), settings)? {
-            let target = Arc::new(Target::from_window(pid, hwnd, settings)?);
+        if let Some((pid, hwnd)) = find_window(
+            pid,
+            singleton.as_deref(),
+            identity,
+            tool == "crucible_tests",
+        )? {
+            let target = Arc::new(Target::from_window(pid, hwnd, identity)?);
             WINDOWS.lock().insert(tool.to_owned(), target.clone());
             target.focus();
             return Ok(target);
@@ -362,7 +451,8 @@ pub(crate) fn open(
 fn find_window(
     launched: u32,
     singleton: Option<&Path>,
-    settings: bool,
+    identity: Identity,
+    console: bool,
 ) -> Result<Option<(u32, usize)>, String> {
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
     Ok(windows.into_iter().find_map(|window| {
@@ -370,10 +460,18 @@ fn find_window(
         let hwnd = window.id().ok()? as usize;
         // Restrict reuse to the few single-instance tools with their own
         // system binary. Shared hosts such as MMC always use the launched PID.
-        let matching = if settings {
-            settings::matches(pid, hwnd as HWND)
-        } else {
-            pid == launched || singleton.is_some_and(|path| process_matches(pid, path))
+        let matching = match identity {
+            Identity::Process if console => {
+                window_has_class(hwnd as HWND, "ConsoleWindowClass")
+                    && (pid == launched
+                        || singleton.is_some_and(|path| {
+                            process_matches(pid, path) && child_of(pid, launched)
+                        }))
+            }
+            Identity::Process => {
+                pid == launched || singleton.is_some_and(|path| process_matches(pid, path))
+            }
+            _ => identity.matches_shell(pid, hwnd as HWND, true),
         };
         if !matching
             || unsafe { GetAncestor(hwnd as HWND, GA_ROOTOWNER) } != hwnd as HWND
@@ -383,6 +481,41 @@ fn find_window(
         }
         Some((pid, hwnd))
     }))
+}
+
+fn window_has_class(window: HWND, class: &str) -> bool {
+    let mut name = [0; 64];
+    let len = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+    len > 0
+        && name[..len as usize]
+            .iter()
+            .copied()
+            .eq(class.encode_utf16())
+}
+
+fn child_of(pid: u32, parent: u32) -> bool {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
+    while found != 0 {
+        if entry.th32ProcessID == pid {
+            return entry.th32ParentProcessID == parent;
+        }
+        found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
+    }
+    false
 }
 
 fn process_matches(pid: u32, expected: &Path) -> bool {
@@ -510,19 +643,91 @@ mod tests {
     #[test]
     #[ignore = "run as LocalSystem with an unlocked Windows desktop"]
     fn always_on_can_capture_event_viewer() {
+        run_capture_smoke_as_system("win_app::tests::event_viewer_has_a_capturable_window");
+    }
+
+    #[test]
+    #[ignore = "opens Control Panel and Reliability Monitor on a signed-in Windows desktop"]
+    fn shell_tools_have_capturable_windows() {
+        let mut desktop = crate::win_privilege::DesktopFollower::new();
+        desktop.follow();
+        assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
+        for tool in ["control_panel", "reliability_monitor"] {
+            let close = ApplicationClose::default();
+            let target = open(tool, &AtomicBool::new(false), &close)
+                .unwrap_or_else(|error| panic!("{tool}: {error}"));
+            assert!(close.attach(&target));
+            let verify = verify_nonblank_frame(&target);
+            close.request();
+            verify.unwrap_or_else(|error| panic!("{tool}: {error}"));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "opens Crucible through the protected Always On installation"]
+    fn crucible_console_has_a_capturable_window() {
+        if let Some(log) = std::env::var_os("AMS_CAPTURE_SMOKE_ERROR") {
+            // A console-session child has no inherited stderr.
+            std::panic::set_hook(Box::new(move |panic| {
+                let _ = std::fs::write(&log, panic.to_string());
+            }));
+        }
+        let mut desktop = crate::win_privilege::DesktopFollower::new();
+        desktop.follow();
+        assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        crate::set_runtime(runtime.handle().clone());
+        let close = ApplicationClose::default();
+        let target =
+            open("crucible_tests", &AtomicBool::new(false), &close).expect("open Crucible");
+        assert!(close.attach(&target));
+        let verify = verify_nonblank_frame(&target);
+        close.request();
+        verify.expect("capture Crucible's interactive console");
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    #[ignore = "run as LocalSystem with an unlocked Windows desktop"]
+    fn always_on_can_capture_crucible() {
+        run_capture_smoke_as_system("win_app::tests::crucible_console_has_a_capturable_window");
+    }
+
+    fn verify_nonblank_frame(target: &Target) -> Result<(), String> {
+        let mut capture = target.capture()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(frame) = capture()? {
+                let first = frame.get_pixel(0, 0);
+                if frame.width() >= 320
+                    && frame.height() >= 240
+                    && frame.pixels().any(|pixel| pixel != first)
+                {
+                    return Ok(());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Err("No visible application frame.".to_string())
+    }
+
+    #[test]
+    #[ignore = "run as LocalSystem with an unlocked Windows desktop"]
+    fn always_on_can_capture_shell_tools() {
+        run_capture_smoke_as_system("win_app::tests::shell_tools_have_capturable_windows");
+    }
+
+    fn run_capture_smoke_as_system(test: &str) {
         use crate::win_privilege::{current_posture, launch_in_console_session, Integrity};
 
         assert_eq!(current_posture().integrity, Integrity::System);
         let executable = std::env::current_exe().unwrap();
-        let raw = launch_in_console_session(
-            &executable,
-            &[
-                "win_app::tests::event_viewer_has_a_capturable_window",
-                "--exact",
-                "--ignored",
-            ],
-        )
-        .expect("start the smoke test as LocalSystem in the interactive session");
+        let raw = launch_in_console_session(&executable, &[test, "--exact", "--ignored"])
+            .expect("start the smoke test as LocalSystem in the interactive session");
         // SAFETY: The launcher returns one owned, live process handle.
         let child = unsafe { OwnedHandle::from_raw_handle(raw) };
         let wait = unsafe { WaitForSingleObject(child.as_raw_handle(), 30_000) };
@@ -532,6 +737,9 @@ mod tests {
             unsafe { GetExitCodeProcess(child.as_raw_handle(), &mut exit_code) },
             0
         );
-        assert_eq!(exit_code, 0, "Event Viewer capture failed under Always On");
+        assert_eq!(
+            exit_code, 0,
+            "{test}: application capture failed under Always On"
+        );
     }
 }

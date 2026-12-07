@@ -28,7 +28,7 @@ use windows::Win32::System::WinRT::{
 use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 use xcap::image::RgbaImage;
 
-use super::{frame, menus::Menus, Target, WindowFrame};
+use super::{frame, menus::Menus, Identity, Target, WindowFrame};
 
 const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -47,7 +47,7 @@ impl Capture {
         if current_posture().integrity == Integrity::System {
             DesktopCapture::open(target).map(Self::Desktop)
         } else {
-            Compositor::open(target.hwnd()).map(|capture| Self::InProcess(Box::new(capture)))
+            Compositor::open(target).map(|capture| Self::InProcess(Box::new(capture)))
         }
     }
 
@@ -75,6 +75,7 @@ impl Drop for Apartment {
 
 pub(super) struct Compositor {
     window: HWND,
+    identity: Identity,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     runtime_device: IDirect3DDevice,
@@ -87,12 +88,12 @@ pub(super) struct Compositor {
 }
 
 impl Compositor {
-    fn open(window: windows_sys::Win32::Foundation::HWND) -> Result<Self, String> {
-        Self::open_inner(HWND(window))
+    fn open(target: &Target) -> Result<Self, String> {
+        Self::open_inner(HWND(target.hwnd()), target.identity)
             .map_err(|e| format!("Windows could not start application window capture: {e}"))
     }
 
-    fn open_inner(window: HWND) -> windows::core::Result<Self> {
+    fn open_inner(window: HWND, identity: Identity) -> windows::core::Result<Self> {
         let apartment = Apartment::initialize()?;
         let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
         let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(window)? };
@@ -121,6 +122,7 @@ impl Compositor {
         let session = pool.CreateCaptureSession(&item)?;
         let capture = Self {
             window,
+            identity,
             session,
             pool,
             runtime_device,
@@ -164,6 +166,11 @@ impl Compositor {
         // Menus can open, change highlights or close without producing a
         // new compositor frame. Reuse the last clean texture in that case.
         if !fresh && menus.is_none() && !self.menu_painted {
+            return Ok(None);
+        }
+        // A Control Panel window can navigate while keeping the same HWND.
+        // Hold frames while its shell view changes or leaves the allowed scope.
+        if !self.identity.still_matches(self.window.0) {
             return Ok(None);
         }
         let Some(staging) = &self.staging else {
@@ -218,7 +225,7 @@ impl Compositor {
         self.menu_painted = menus
             .zip(image.as_mut())
             .is_some_and(|(menus, frame)| menus.paint(bounds, frame));
-        Ok(image)
+        Ok(image.filter(|_| self.identity.still_matches(self.window.0)))
     }
 
     fn update_texture(&mut self) -> windows::core::Result<bool> {
@@ -325,13 +332,10 @@ impl DesktopCapture {
                 WORKER,
                 &target.hwnd.to_string(),
                 &target.pid.to_string(),
-                if target.settings {
-                    "settings"
-                } else {
-                    "process"
-                },
+                target.identity.argument(),
             ],
             &writer,
+            &target.process,
         )
         .map_err(|error| {
             format!("Starting application capture in the signed-in session: {error}")
@@ -411,7 +415,7 @@ fn read_frame(reader: &mut impl Read) -> io::Result<Option<RgbaImage>> {
 }
 
 fn stream(target: &Target, output: &mut impl Write) -> Result<(), String> {
-    let mut capture = Compositor::open(target.hwnd())?;
+    let mut capture = Compositor::open(target)?;
     while target.alive() {
         let frame = capture.next()?.filter(|_| target.alive());
         let (width, height) = frame.as_ref().map_or((0, 0), RgbaImage::dimensions);
@@ -447,9 +451,11 @@ pub(crate) fn run_if_requested() -> Option<std::process::ExitCode> {
             .parse::<u32>()
             .ok()
             .filter(|value| *value != 0)?;
-        let settings = match args.next()?.as_str() {
-            "settings" => true,
-            "process" => false,
+        let identity = match args.next()?.as_str() {
+            "settings" => Identity::Settings,
+            "control_panel" => Identity::ControlPanel,
+            "reliability_monitor" => Identity::Reliability,
+            "process" => Identity::Process,
             _ => return None,
         };
         let pipe = args
@@ -457,12 +463,19 @@ pub(crate) fn run_if_requested() -> Option<std::process::ExitCode> {
             .parse::<usize>()
             .ok()
             .filter(|value| *value != 0)?;
+        let lifetime = args
+            .next()?
+            .parse::<usize>()
+            .ok()
+            .filter(|value| *value != 0 && *value != pipe)?;
         if args.next().is_some() {
             return None;
         }
-        // This process receives just the write end of the parent's pipe.
+        // The parent supplies only the output pipe and a wait-only handle to
+        // the exact application process, including for elevated tools.
         let mut output = unsafe { std::fs::File::from_raw_handle(pipe as _) };
-        let result = Target::from_window(pid, hwnd, settings)
+        let process = unsafe { OwnedHandle::from_raw_handle(lifetime as _) };
+        let result = Target::with_process(pid, hwnd, identity, process)
             .and_then(|target| stream(&target, &mut output));
         if let Err(error) = result {
             let error = &error.as_bytes()[..error.len().min(MAX_ERROR_BYTES)];

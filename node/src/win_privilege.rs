@@ -865,7 +865,7 @@ mod imp {
     /// Launch a fixed desktop tool in the active user's security context,
     /// with their environment, even when the host node is LocalSystem.
     pub(crate) fn launch_as_signed_in_user(exe: &Path, args: &[&str]) -> Result<u32, String> {
-        launch_desktop_tool(exe, args, None).map(|(pid, _)| pid)
+        launch_desktop_tool(exe, args, &[]).map(|(pid, _)| pid)
     }
 
     #[cfg(feature = "host")]
@@ -873,31 +873,41 @@ mod imp {
         exe: &Path,
         args: &[&str],
         pipe: &std::io::PipeWriter,
+        target: &std::os::windows::io::OwnedHandle,
     ) -> Result<std::os::windows::io::OwnedHandle, String> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        let mut inherited = std::ptr::null_mut();
-        // Duplicate just the write end as inheritable. The attribute list limits
-        // this child to that handle, never the service's other handles.
-        unsafe {
-            let process = GetCurrentProcess();
-            if DuplicateHandle(
-                process,
-                pipe.as_raw_handle(),
-                process,
-                &mut inherited,
-                0,
-                TRUE,
-                DUPLICATE_SAME_ACCESS,
-            ) == 0
-            {
-                return Err(std::io::Error::last_os_error().to_string());
+        use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+
+        let duplicate = |handle, access, flags| {
+            let mut inherited = std::ptr::null_mut();
+            // SAFETY: Both source handles remain owned by the caller. A
+            // successful duplicate transfers ownership to this function.
+            unsafe {
+                let process = GetCurrentProcess();
+                if DuplicateHandle(
+                    process,
+                    handle,
+                    process,
+                    &mut inherited,
+                    access,
+                    TRUE,
+                    flags,
+                ) == 0
+                {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                Ok(OwnedHandle::from_raw_handle(inherited))
             }
-            let inherited = OwnedHandle::from_raw_handle(inherited);
-            let handle = (inherited.as_raw_handle() as usize).to_string();
-            let mut args = args.to_vec();
-            args.push(&handle);
-            launch_desktop_tool(exe, &args, Some(inherited.as_raw_handle())).map(|(_, child)| child)
-        }
+        };
+        // The signed-in user may not be able to open an elevated tool's
+        // process. Give the worker only the right to wait for that process.
+        let target = duplicate(target.as_raw_handle(), PROCESS_SYNCHRONIZE, 0)?;
+        let pipe = duplicate(pipe.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
+        let handles = [pipe.as_raw_handle(), target.as_raw_handle()];
+        let [output, lifetime] = handles.map(|handle| (handle as usize).to_string());
+        let mut args = args.to_vec();
+        args.extend([output.as_str(), lifetime.as_str()]);
+        launch_desktop_tool(exe, &args, &handles).map(|(_, child)| child)
     }
 
     struct InheritedHandleList {
@@ -906,7 +916,7 @@ mod imp {
     }
 
     impl InheritedHandleList {
-        fn new(handle: &HANDLE) -> Result<Self, String> {
+        fn new(handles: &[HANDLE]) -> Result<Self, String> {
             unsafe {
                 let mut bytes = 0;
                 InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut bytes);
@@ -923,8 +933,8 @@ mod imp {
                     list,
                     0,
                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    std::ptr::from_ref(handle).cast(),
-                    std::mem::size_of::<HANDLE>(),
+                    handles.as_ptr().cast(),
+                    std::mem::size_of_val(handles),
                     std::ptr::null_mut(),
                     std::ptr::null(),
                 ) == 0
@@ -945,7 +955,7 @@ mod imp {
     fn launch_desktop_tool(
         exe: &Path,
         args: &[&str],
-        pipe: Option<HANDLE>,
+        inherited: &[HANDLE],
     ) -> Result<(u32, std::os::windows::io::OwnedHandle), String> {
         use std::os::windows::ffi::OsStrExt;
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -954,7 +964,9 @@ mod imp {
         if session == NO_SESSION || session == 0 {
             return Err("There is no signed-in Windows desktop.".into());
         }
-        let handles = pipe.as_ref().map(InheritedHandleList::new).transpose()?;
+        let handles = (!inherited.is_empty())
+            .then(|| InheritedHandleList::new(inherited))
+            .transpose()?;
         let mut token: HANDLE = std::ptr::null_mut();
         // SAFETY: All pointers refer to owned, live storage. Only this
         // function owns the token, environment and returned process handles.

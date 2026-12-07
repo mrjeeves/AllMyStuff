@@ -18,7 +18,7 @@ mod linux;
 #[path = "toolbox_windows.rs"]
 mod windows;
 #[cfg(all(windows, feature = "host"))]
-pub(crate) use windows::{open_window, system_directory};
+pub(crate) use windows::{open_window, prepare_window, system_directory};
 
 /// The catalog and the executable binding live together on the machine that
 /// runs the tool. The viewer only sees the descriptive fields.
@@ -94,55 +94,18 @@ pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<Resul
     #[cfg(all(windows, target_arch = "x86_64"))]
     if id == "crucible_tests" && !remote {
         let executable = windows::prepare_crucible().await?;
-        let mut child = Command::new(&executable)
-            .current_dir(
-                executable
-                    .parent()
-                    .expect("Crucible executable has a directory"),
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| format!("Opening Crucible Tests: {error}"))?;
-        tokio::spawn(async move {
-            let _ = child.wait().await;
-        });
+        windows::launch_crucible(&executable)?;
         return Ok(ResultSummary {
             success: true,
             output: "Crucible Tests opened.".into(),
         });
     }
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    let crucible_dir = if remote && windows::crucible_args(id).is_some() {
-        let executable = windows::prepare_crucible().await?;
-        Some((
-            executable,
-            tempfile::tempdir().map_err(|error| error.to_string())?,
-        ))
-    } else {
-        None
-    };
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    let program = crucible_dir
-        .as_ref()
-        .map_or(&invocation.program, |(exe, _)| exe);
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
-    let program = &invocation.program;
-    let mut command = Command::new(program);
+    let mut command = Command::new(&invocation.program);
     command.args(invocation.arguments).stdin(Stdio::null());
     #[cfg(target_os = "linux")]
     linux::configure(&mut command);
     #[cfg(windows)]
     windows::configure(&mut command, invocation.tool)?;
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    if let Some((executable, directory)) = &crucible_dir {
-        command.current_dir(executable.parent().expect("Crucible install directory"));
-        command.args(windows::crucible_args(id).expect("Crucible test arguments"));
-        if id == "crucible_storage" {
-            command.arg("--path").arg(directory.path());
-        }
-    }
 
     if invocation.tool.open {
         #[cfg(windows)]

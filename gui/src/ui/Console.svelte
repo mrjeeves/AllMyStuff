@@ -34,6 +34,7 @@
   import { makeRelativeMotionForwarder } from "../relative-motion";
   import { makeTouchMouse, type ViewTransform } from "../console-touch";
   import { app } from "../store.svelte";
+  import { isApplicationCapability } from "../catalog";
   import { kvmPowerActions } from "../kvm-power-actions";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
   import {
@@ -99,11 +100,10 @@
   const kvmPowerOn = $derived(consoleKvm ? app.kvmPowerIndicatorOn(consoleKvm.id) : false);
   const inputs = $derived(node ? app.consoleVideoInputs(node.id) : []);
   const selectedId = $derived(app.consoleInput);
-  const selected = $derived<Capability | null>(
-    (selectedId
-      ? inputs.find((input) => input.id === selectedId) ?? app.capability(selectedId)
-      : null) ?? null,
-  );
+  const selected = $derived.by(() => {
+    const cap = selectedId ? inputs.find((input) => input.id === selectedId) ?? app.capability(selectedId) : null;
+    return cap && !isApplicationCapability(cap) ? cap : null;
+  });
   // Auto-select the first input (the screen leads the list) once the remote's
   // video sources land. The console opens before the caps arrive, so the
   // open-time pick can come up empty; pick reactively when they show up. Guarded
@@ -439,7 +439,7 @@
   let consoleEl = $state<HTMLElement | null>(null);
   let barWrapEl = $state<HTMLElement | null>(null);
   let menuEl = $state<HTMLElement | null>(null);
-  type MenuKind = "session" | "screens" | "drives" | "kvm-media" | "power" | "video" | "mouse";
+  type MenuKind = "session" | "screens" | "toolbox" | "drives" | "kvm-media" | "power" | "video" | "mouse";
   let openMenu = $state<MenuKind | null>(null);
   let openSub = $state<"res" | "fps" | "rate" | "codec" | "aspect" | null>(null);
   // The advanced rows' disclosure remembers the old slider/pills toggle:
@@ -453,6 +453,10 @@
   // button only earns bar space where a finger might need it.
   const touchDevice = typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
   const mobileShell = isMobile();
+  const toolWindows = $derived(node && isTauri() && !mobileShell ? app.consoleApplicationSources(node) : []);
+  $effect(() => {
+    if (openMenu === "toolbox" && !toolWindows.length) openMenu = null;
+  });
   // The rail orientation: vertical on the phone shell, horizontal on top
   // everywhere else.
   const vertical = mobileShell;
@@ -460,6 +464,27 @@
   function toggleMenu(m: MenuKind) {
     openMenu = openMenu === m ? null : m;
     openSub = null;
+  }
+
+  let toolboxMenuButton = $state<HTMLButtonElement | null>(null);
+
+  async function toggleToolboxMenu(event: MouseEvent) {
+    toggleMenu("toolbox");
+    if (openMenu === "toolbox" && event.detail === 0) {
+      await tick();
+      menuEl?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    }
+  }
+
+  async function openToolboxWindow(id: string) {
+    const cap = toolWindows.find((tool) => tool.id === id);
+    openMenu = null;
+    if (!cap) return;
+    try {
+      await app.openApplicationWindow(cap);
+    } catch (error) {
+      app.toast("warn", `Couldn't open ${cap.label}: ${String(error)}`);
+    }
   }
 
   let mouseOptionsButton = $state<HTMLButtonElement | null>(null);
@@ -2074,6 +2099,26 @@
       mouseOptionsButton?.focus();
       return;
     }
+    if (openMenu === "toolbox" && e.target instanceof Node
+      && (e.target === toolboxMenuButton || menuEl?.contains(e.target))) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        openMenu = null;
+        toolboxMenuButton?.focus();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const rows = Array.from(menuEl?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+        if (!rows.length) return;
+        const current = rows.findIndex((row) => row === document.activeElement);
+        const index = e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1
+          : e.key === "ArrowDown" ? (current + 1) % rows.length
+          : current <= 0 ? rows.length - 1 : current - 1;
+        rows[index].focus();
+        return;
+      }
+    }
     if (!node || app.consoleControl) return;
     if (e.key === "Escape") {
       if (openMenu) {
@@ -2422,6 +2467,18 @@
               >
             {/if}
           {/if}
+          {#if toolWindows.length}
+            <button
+              bind:this={toolboxMenuButton}
+              class="kbtn"
+              class:open={openMenu === "toolbox"}
+              title="Toolbox windows"
+              aria-label="Toolbox windows"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === "toolbox"}
+              onclick={toggleToolboxMenu}
+            >⚒</button>
+          {/if}
           <span class="vsep"></span>
           {#if access.control}
             <button
@@ -2582,6 +2639,7 @@
               ? `translateY(calc(-50% + ${menuShift}px))`
               : `translateX(calc(-50% + ${menuShift}px))`}
             role="menu"
+            aria-label={openMenu === "toolbox" ? "Toolbox windows" : undefined}
           >
             {#if openMenu === "mouse"}
               <button class="mrow mouse-option" role="menuitemcheckbox" aria-checked={$autoHideMouse === true}
@@ -2746,6 +2804,16 @@
               {#if inputs.length === 0}
                 <div class="mempty">No video inputs advertised</div>
               {/if}
+            {:else if openMenu === "toolbox"}
+              <div class="mhead"><strong class="mname">Toolbox windows</strong></div>
+              {#each toolWindows as tool (tool.id)}
+                <button class="mrow" role="menuitem"
+                  title={app.isVideoPopped(`cap:${tool.id}`) ? `Focus ${tool.label}` : `Open ${tool.label} in its own window`}
+                  onclick={() => void openToolboxWindow(tool.id)}>
+                  <span class="mlabel">{tool.label}</span>
+                  <span class="mout" aria-hidden="true">↗</span>
+                </button>
+              {/each}
             {:else}
               <!-- Video: the Mode control (shared with the popout bar),
                    the advanced rows, the zoom. -->

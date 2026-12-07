@@ -96,6 +96,14 @@ export function canSink(f: Flow): boolean {
   return f === "sink" || f === "duplex";
 }
 
+export function isApplicationCapability(cap: Capability): boolean {
+  return cap.origin === "application" || cap.id.includes(":application:") || cap.id.includes(":app-control:");
+}
+
+export function isApplicationSource(cap: Capability): boolean {
+  return cap.media === "display" && canSource(cap.flow) && cap.id.includes(":application:");
+}
+
 /** The content-derived, stable id for a grant of this scope in `person`'s
  *  share — `grant:{person}:{media}:{role}:{capability|*}`. Mirrors
  *  `Grant::id_for` in `allmystuff-graph` (model.rs) byte-for-byte: two

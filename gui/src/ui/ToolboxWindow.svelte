@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { app } from "../store.svelte";
   import {
-    onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxFixAll, toolboxFixAllStatus,
+    onToolboxOpened, setWindowTitle, toolboxCatalog, toolboxFixAll, toolboxFixAllStatus,
     toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus,
     type ToolboxCheck, type ToolboxEventHistory, type ToolboxFixAll, type ToolboxRun, type ToolboxTool,
   } from "../tauri";
@@ -254,9 +254,7 @@
       if (remote && tool.remote_window) {
         const cap = app.capsOf(device?.id ?? peer).find((item) => item.id.endsWith(":application:" + tool.id));
         if (!cap) throw new Error("The remote app window is still connecting.");
-        if (!await openVideoWindow(`cap:${cap.id}`, `${tool.title} · ${name}`)) {
-          throw new Error("The application console could not open.");
-        }
+        await app.openApplicationWindow(cap);
       } else {
         const run = await toolboxStart(peer, tool.id);
         if (disposed) return;

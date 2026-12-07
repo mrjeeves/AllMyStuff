@@ -83,7 +83,6 @@
     <div class="support-card">
       <div class="card-heading">
         <h2>Your support number</h2>
-        {#if desktop}<button class="btn small" onclick={() => app.openToolbox()}>Toolbox</button>{/if}
         {#if number}<span class="online">Ready for requests</span>{/if}
       </div>
       <p>Share this number with the person helping you.</p>

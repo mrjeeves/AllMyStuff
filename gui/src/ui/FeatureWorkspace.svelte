@@ -7,7 +7,7 @@
   import type { FeaturePreviewData } from "../workspace-feature-previews";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
-  import { isMobile, isTauri, openCecWindow } from "../tauri";
+  import { isMobile, isTauri } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
@@ -101,7 +101,7 @@
               Auto-Hide Mouse
             </label>
           {:else if selected.id === "support" && isTauri() && !isMobile()}
-            <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
+            <button class="btn small" onclick={() => app.openToolbox()}>Open Local Toolbox</button>
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
               <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>

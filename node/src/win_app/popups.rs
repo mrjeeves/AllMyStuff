@@ -10,10 +10,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::Controls::{GetComboBoxInfo, COMBOBOXINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, EnumThreadWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetForegroundWindow,
-    GetGUIThreadInfo, GetIconInfo, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow,
-    IsWindowVisible, WindowFromPhysicalPoint, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GA_PARENT,
-    GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, ICONINFO,
+    DrawIconEx, EnumChildWindows, EnumThreadWindows, GetAncestor, GetClassNameW, GetCursorInfo,
+    GetForegroundWindow, GetGUIThreadInfo, GetIconInfo, GetWindowRect, GetWindowThreadProcessId,
+    IsHungAppWindow, IsWindowVisible, WindowFromPhysicalPoint, CURSORINFO, CURSOR_SHOWING,
+    DI_NORMAL, GA_PARENT, GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, ICONINFO,
 };
 use xcap::image::RgbaImage;
 
@@ -54,34 +54,74 @@ impl ForegroundWindow {
     }
 
     fn combo_list(&self) -> Option<HWND> {
-        // With an editable combo box, keyboard focus is on its child edit.
-        // Check the focus chain only inside this exact top-level window.
-        let mut combo = self.gui.hwndFocus;
+        // An editable combo gives focus to its child edit control.
+        let mut control = self.gui.hwndFocus;
         unsafe {
-            if GetAncestor(combo, GA_ROOT) != self.root {
-                return None;
-            }
-            while combo != self.root && !combo.is_null() {
-                if has_class(combo, b"ComboBox") {
-                    let mut info = COMBOBOXINFO {
-                        cbSize: size_of::<COMBOBOXINFO>() as u32,
-                        ..Default::default()
-                    };
-                    // The control's own list handle is authoritative because
-                    // a native ComboLBox can have no Win32 owner.
-                    return (GetWindowThreadProcessId(combo, null_mut()) == self.thread
-                        && GetComboBoxInfo(combo, &mut info) != 0
-                        && GetWindowThreadProcessId(info.hwndList, null_mut()) == self.thread
-                        && GetAncestor(info.hwndList, GA_ROOT) == info.hwndList
-                        && IsWindowVisible(info.hwndList) != 0
-                        && has_class(info.hwndList, b"ComboLBox"))
-                    .then_some(info.hwndList);
+            if GetAncestor(control, GA_ROOT) == self.root {
+                while control != self.root && !control.is_null() {
+                    if let Some(list) = combo_box_list(control, self.thread) {
+                        return Some(list);
+                    }
+                    control = GetAncestor(control, GA_PARENT);
                 }
-                combo = GetAncestor(combo, GA_PARENT);
             }
         }
-        None
+
+        // A combo can open without taking keyboard focus. Look through this
+        // window's controls only if its thread has captured a detached list.
+        let list = self.gui.hwndCapture;
+        if !is_combo_list(list, self.thread) {
+            return None;
+        }
+        let mut search = ComboSearch {
+            list,
+            thread: self.thread,
+            found: false,
+        };
+        // SAFETY: EnumChildWindows runs the callback synchronously.
+        unsafe { EnumChildWindows(self.root, Some(find_combo), &mut search as *mut _ as LPARAM) };
+        search.found.then_some(list)
     }
+}
+
+fn combo_box_list(control: HWND, thread: u32) -> Option<HWND> {
+    if !has_class(control, b"ComboBox") {
+        return None;
+    }
+    let mut info = COMBOBOXINFO {
+        cbSize: size_of::<COMBOBOXINFO>() as u32,
+        ..Default::default()
+    };
+    // Use the control's own list handle because the native popup can have
+    // no Win32 owner.
+    (unsafe {
+        GetWindowThreadProcessId(control, null_mut()) == thread
+            && GetComboBoxInfo(control, &mut info) != 0
+    } && is_combo_list(info.hwndList, thread))
+    .then_some(info.hwndList)
+}
+
+fn is_combo_list(list: HWND, thread: u32) -> bool {
+    !list.is_null()
+        && unsafe {
+            GetWindowThreadProcessId(list, null_mut()) == thread
+                && GetAncestor(list, GA_ROOT) == list
+                && IsWindowVisible(list) != 0
+        }
+        && has_class(list, b"ComboLBox")
+}
+
+struct ComboSearch {
+    list: HWND,
+    thread: u32,
+    found: bool,
+}
+
+unsafe extern "system" fn find_combo(control: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: The caller provides a unique search for this enumeration.
+    let search = unsafe { &mut *(data as *mut ComboSearch) };
+    search.found = combo_box_list(control, search.thread) == Some(search.list);
+    (!search.found).into()
 }
 
 fn has_class(window: HWND, expected: &[u8]) -> bool {

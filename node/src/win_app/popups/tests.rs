@@ -84,7 +84,15 @@ fn captures_and_hit_tests_a_native_combo_dropdown() {
 
     assert!(Popups::find(parent.0).is_none());
 
-    unsafe { SendMessageW(combo, CB_SHOWDROPDOWN, 1, 0) };
+    unsafe {
+        // Some native dialogs open the list while another control has focus.
+        let _ = SetFocus(Some(windows::Win32::Foundation::HWND(parent.0)));
+        SendMessageW(combo, CB_SHOWDROPDOWN, 1, 0);
+    }
+    assert_ne!(
+        ForegroundWindow::read(parent.0).unwrap().gui.hwndFocus,
+        combo
+    );
     let popups = Popups::find(parent.0).expect("visible combo list");
     assert_eq!(popups.windows.len(), 1);
     let list = popups.windows[0];

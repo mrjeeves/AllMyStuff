@@ -78,7 +78,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .fill, .reading, .marker {
-      transition-duration: 1.6s;
+      transition-duration: 2.4s;
       transition-timing-function: cubic-bezier(0.6, 0, 0.4, 1);
     }
     .fill { transition-property: clip-path; }

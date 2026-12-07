@@ -18,7 +18,7 @@ mod linux;
 #[path = "toolbox_windows.rs"]
 mod windows;
 #[cfg(all(windows, feature = "host"))]
-pub(crate) use windows::open_window;
+pub(crate) use windows::{open_window, system_directory};
 
 /// The catalog and the executable binding live together on the machine that
 /// runs the tool. The viewer only sees the descriptive fields.

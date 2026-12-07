@@ -251,7 +251,16 @@ impl DesktopCapture {
             std::env::var_os("AMS_WINDOWS_APP_TEST_EXE").map_or(exe, std::path::PathBuf::from);
         let child = crate::win_privilege::launch_capture_as_signed_in_user(
             &exe,
-            &[WORKER, &target.hwnd.to_string(), &target.pid.to_string()],
+            &[
+                WORKER,
+                &target.hwnd.to_string(),
+                &target.pid.to_string(),
+                if target.settings {
+                    "settings"
+                } else {
+                    "process"
+                },
+            ],
             &writer,
         )
         .map_err(|error| {
@@ -368,6 +377,11 @@ pub(crate) fn run_if_requested() -> Option<std::process::ExitCode> {
             .parse::<u32>()
             .ok()
             .filter(|value| *value != 0)?;
+        let settings = match args.next()?.as_str() {
+            "settings" => true,
+            "process" => false,
+            _ => return None,
+        };
         let pipe = args
             .next()?
             .parse::<usize>()
@@ -378,7 +392,8 @@ pub(crate) fn run_if_requested() -> Option<std::process::ExitCode> {
         }
         // This process receives just the write end of the parent's pipe.
         let mut output = unsafe { std::fs::File::from_raw_handle(pipe as _) };
-        let result = Target::from_window(pid, hwnd).and_then(|target| stream(&target, &mut output));
+        let result = Target::from_window(pid, hwnd, settings)
+            .and_then(|target| stream(&target, &mut output));
         if let Err(error) = result {
             let error = &error.as_bytes()[..error.len().min(MAX_ERROR_BYTES)];
             let _ = output

@@ -29,6 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WS_THICKFRAME,
 };
 mod capture;
+mod settings;
 pub(crate) use capture::run_if_requested;
 
 static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
@@ -39,6 +40,7 @@ pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
     process: OwnedHandle,
+    settings: bool,
 }
 
 impl Target {
@@ -54,6 +56,7 @@ impl Target {
             WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT
                 && GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0
                 && self.pid == pid
+                && (!self.settings || settings::still_matches(self.hwnd()))
         }
     }
 
@@ -203,7 +206,7 @@ impl Target {
         Ok(move || capture.next())
     }
 
-    fn from_window(pid: u32, hwnd: usize) -> Result<Self, String> {
+    fn from_window(pid: u32, hwnd: usize, settings: bool) -> Result<Self, String> {
         // Keep the process handle so a recycled PID or HWND cannot continue
         // an already authorized stream after the original application exits.
         let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
@@ -211,8 +214,13 @@ impl Target {
             return Err("The application process did not stay open.".into());
         }
         let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-        let target = Self { hwnd, pid, process };
-        if !target.alive() {
+        let target = Self {
+            hwnd,
+            pid,
+            process,
+            settings,
+        };
+        if !target.alive() || (settings && !settings::matches(pid, target.hwnd())) {
             return Err("The application window closed.".into());
         }
         Ok(target)
@@ -244,10 +252,11 @@ pub(crate) fn open(tool: &str, stop: &AtomicBool) -> Result<Arc<Target>, String>
         return Ok(target);
     }
     let (pid, spec, singleton) = crate::toolbox::open_window(tool)?;
+    let settings = tool == "windows_settings";
     let started = Instant::now();
     while !stop.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(15) {
-        if let Some((pid, hwnd)) = find_window(pid, singleton.as_deref())? {
-            let target = Arc::new(Target::from_window(pid, hwnd)?);
+        if let Some((pid, hwnd)) = find_window(pid, singleton.as_deref(), settings)? {
+            let target = Arc::new(Target::from_window(pid, hwnd, settings)?);
             WINDOWS.lock().insert(tool.to_owned(), target.clone());
             target.focus();
             return Ok(target);
@@ -260,14 +269,23 @@ pub(crate) fn open(tool: &str, stop: &AtomicBool) -> Result<Arc<Target>, String>
     ))
 }
 
-fn find_window(launched: u32, singleton: Option<&Path>) -> Result<Option<(u32, usize)>, String> {
+fn find_window(
+    launched: u32,
+    singleton: Option<&Path>,
+    settings: bool,
+) -> Result<Option<(u32, usize)>, String> {
     let windows = xcap::Window::all().map_err(|error| error.to_string())?;
     Ok(windows.into_iter().find_map(|window| {
         let pid = window.pid().ok()?;
         let hwnd = window.id().ok()? as usize;
         // Restrict reuse to the few single-instance tools with their own
         // system binary. Shared hosts such as MMC always use the launched PID.
-        if (pid != launched && !singleton.is_some_and(|path| process_matches(pid, path)))
+        let matching = if settings {
+            settings::matches(pid, hwnd as HWND)
+        } else {
+            pid == launched || singleton.is_some_and(|path| process_matches(pid, path))
+        };
+        if !matching
             || unsafe { GetAncestor(hwnd as HWND, GA_ROOTOWNER) } != hwnd as HWND
             || window.title().ok()?.trim().is_empty()
         {

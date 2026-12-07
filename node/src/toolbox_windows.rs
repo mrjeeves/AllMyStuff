@@ -257,7 +257,7 @@ const fn tool(
     }
 }
 
-pub(super) fn system_directory() -> PathBuf {
+pub(crate) fn system_directory() -> PathBuf {
     let mut buffer = [0u16; 1024];
     // SAFETY: The fixed buffer is writable and its capacity is passed to Win32.
     let copied = unsafe {
@@ -310,6 +310,28 @@ pub(super) fn available(remote: bool) -> Vec<Invocation> {
             })
         })
         .collect();
+    if remote {
+        let program = system.join("WindowsPowerShell/v1.0/powershell.exe");
+        if let Some((description, arguments)) =
+            shell_report("windows_settings_report").filter(|_| program.is_file())
+        {
+            entries.push(Invocation {
+                tool: Tool {
+                    report: true,
+                    ..tool(
+                        "windows_settings_report",
+                        "Windows Settings report",
+                        description,
+                        Group::Desktop,
+                        false,
+                        false,
+                    )
+                },
+                program,
+                arguments,
+            });
+        }
+    }
     #[cfg(target_arch = "x86_64")]
     if remote {
         entries.extend(
@@ -345,7 +367,7 @@ fn shell_report(id: &str) -> Option<(&'static str, &'static [&'static str])> {
     // Windows can route these launchers through already-running shell
     // processes. A bounded report keeps their results scoped to this tool.
     match id {
-        "windows_settings" => Some((
+        "windows_settings_report" => Some((
             "Read system, network, and power settings.",
             &[
                 "-NoProfile",

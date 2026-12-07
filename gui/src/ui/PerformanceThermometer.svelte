@@ -73,14 +73,13 @@
   .marker {
     position: absolute;
     z-index: 1;
-    left: 50%;
+    left: calc(100% + 0.16rem);
     bottom: var(--level);
-    transform: translate(-50%, 50%);
-    width: 0.83rem;
-    height: 2px;
-    border-radius: 2px;
+    transform: translateY(50%);
+    width: 0.44rem;
+    height: 0.56rem;
+    clip-path: polygon(0 50%, 100% 0, 100% 100%);
     background: var(--ink);
-    box-shadow: 0 0 0 1px var(--bg);
   }
   @media (prefers-reduced-motion: no-preference) {
     .fill { transition: clip-path 140ms ease-out; }

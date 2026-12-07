@@ -96,9 +96,7 @@
   let navigationPreview = $state<WorkspaceFeatureId | null>(null);
   const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
   const performanceMonitor = usePerformanceMonitor(mainWindow, () =>
-    app.uiMode === "features" && !app.filesWorkspaceOpen && app.workspaceFeature === "performance", {
-    previewVisible: () => gridVisible || navigationPreview === "performance",
-  });
+    app.uiMode === "features" && !app.filesWorkspaceOpen && app.workspaceFeature === "performance");
   const previewData = useFeaturePreviewData(
     (feature) => gridVisible || navigationPreview === feature,
     () => performanceMonitor.history,

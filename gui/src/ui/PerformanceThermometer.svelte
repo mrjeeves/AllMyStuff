@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { temperatureColor, type PerformanceTemperature, type TemperatureRange } from "../performance";
+  import { temperatureColor, temperaturePlotBounds, type PerformanceTemperature, type TemperatureRange } from "../performance";
 
   let { sensor, range }: { sensor: PerformanceTemperature; range: TemperatureRange } = $props();
 
-  const lower = $derived(range.cool - 10);
-  const upper = $derived(range.hot + 10);
+  const { lower, upper } = $derived(temperaturePlotBounds(range));
   const reading = $derived(Math.round(sensor.celsius));
   const clamped = $derived(Math.max(lower, Math.min(upper, sensor.celsius)));
   function percent(value: number) {

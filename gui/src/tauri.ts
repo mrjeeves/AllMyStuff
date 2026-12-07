@@ -4,7 +4,9 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformanceObservation, PerformanceTemperature, TrafficCaptureStatus } from "./performance";
+import type {
+  PerformanceHistory, PerformanceObservation, PerformanceTemperature, TemperatureObservation, TrafficCaptureStatus,
+} from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3309,7 +3311,7 @@ export async function meshNetworks(): Promise<NetworkSummary[]> {
 export const setPerformanceForeground = (foreground: boolean) =>
   requiredInvoke<void>("set_performance_foreground", { foreground });
 
-export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
+export const performanceHistory = () => requiredInvoke<PerformanceHistory>("performance_history");
 export const performanceTemperatures = (refreshCpu = false) =>
   requiredInvoke<PerformanceTemperature[]>("performance_temperatures", { refreshCpu });
 
@@ -3356,6 +3358,13 @@ export async function onPerformance(popout: boolean, callback: (reading: Perform
   const { listen } = await import("@tauri-apps/api/event");
   return listen<PerformanceObservation>(
     "allmystuff://performance", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
+  );
+}
+
+export async function onPerformanceTemperatures(popout: boolean, callback: (reading: TemperatureObservation) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<TemperatureObservation>(
+    "allmystuff://performance-temperatures", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
   );
 }
 

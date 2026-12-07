@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import {
     busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
-    performanceTrendCeiling, performanceTrendValue, processRoles,
+    performanceTrendCeiling, performanceTrendValue, processRoles, temperatureColor, temperaturePlotBounds,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
@@ -85,6 +85,27 @@
   }[activeMetric] : metrics[activeMetric].detail);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
+  const thermal = $derived.by(() => {
+    const metric = plotTemperatureMetric;
+    if (!metric) return undefined;
+    const range = performancePreferences.current[metric];
+    const points = monitor.dashboardThermalHistory
+      .filter(({ time }) => time >= chartEnd - performanceHistoryWindow && time <= chartEnd)
+      .map(({ time, readings }) => {
+        const sensor = readings && performanceTemperature(readings, metric);
+        return {
+          time,
+          value: sensor ? sensor.celsius : null,
+          color: sensor ? temperatureColor(sensor.celsius, range) : undefined,
+          sensor: sensor?.label ?? undefined,
+        };
+      });
+    return { ...temperaturePlotBounds(range), points };
+  });
+  const scrubber = $derived({
+    samples: history,
+    format: (value: number | null) => metricValue(activeMetric, value),
+  });
   const gpuAdapters = $derived((latest?.gpuAdapters ?? []).map((adapter, index) => ({
     ...adapter, color: gpuColors[index % gpuColors.length],
   })));
@@ -93,14 +114,15 @@
     if (metric === "fleetfiles") return [];
     if (system && metric === "gpu") return gpuAdapters.map((adapter) => ({
       color: adapter.color,
+      label: adapter.name,
       points: history.map(({ time, gpuAdapters }) => ({
         time, value: gpuAdapters.find(({ id }) => id === adapter.id)?.percent ?? null,
       })),
     }));
-    if (system) return [{ color: metrics[metric].ink, points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
+    if (system) return [{ color: metrics[metric].ink, label: "System", points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
     return [
-      { color: amsColor, points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
-      { color: meshColor, points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
+      { color: amsColor, label: "AllMyStuff", points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
+      { color: meshColor, label: "MyOwnMesh", points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
     ];
   });
   const activeCeiling = $derived(activeMetric === "fleetfiles" ? 1 : performanceTrendCeiling(
@@ -261,7 +283,7 @@
             </div>
           {/if}
           <div class="plot">
-            <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
+            <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} {thermal} {scrubber} />
             {#if activeMetric === "gpu" && latest && !hasReading && !paused}
               <span class="plot-status" role="status">GPU readings unavailable</span>
             {:else if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
@@ -434,7 +456,7 @@
   .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
-  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.68rem; min-width: 0; }
+  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
   .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.36rem; }
   .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
@@ -461,7 +483,7 @@
     grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: minmax(clamp(7rem, 24dvh, 24rem), 1fr) auto;
-    gap: 0.18rem 0.35rem;
+    gap: 0.18rem 0.3rem;
   }
   .plot-layout.with-temperature {
     grid-template-areas: "temp plot axis" ". time .";

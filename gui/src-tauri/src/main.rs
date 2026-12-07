@@ -205,11 +205,11 @@ fn update_performance_activity(
 fn performance_history(
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> Vec<performance_monitor::Observation> {
+) -> performance_monitor::HistorySnapshot {
     if matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
-        return state.performance_history.lock().iter().cloned().collect();
+        return state.performance_history.lock().snapshot();
     }
-    Vec::new()
+    performance_monitor::HistorySnapshot::default()
 }
 
 #[tauri::command]

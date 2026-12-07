@@ -10,7 +10,7 @@
   let width = $state(window.innerWidth);
   let height = $state(window.innerHeight);
   const compact = $derived(width <= 530 || height <= 390);
-  const monitor = usePerformanceMonitor(false, () => true, { popout: true, previewVisible: () => compact });
+  const monitor = usePerformanceMonitor(false, () => true, { popout: true });
   let error = $state("");
 
   function run(task: Promise<void>) {

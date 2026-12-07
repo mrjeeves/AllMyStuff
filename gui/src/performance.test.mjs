@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
+  fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, nearestPerformanceSample, performanceChartCeiling,
   performancePreviewInterval, performancePreviewWindow, performanceSampleInterval,
   performanceTrendCeiling, performanceTrendValue, processUsage, summarizePerformance,
 } from "./performance.ts";
+
+test("scrubbing selects the nearest recorded time across mixed sample intervals", () => {
+  const samples = [0, 2_000, 32_000, 32_500].map((time) => ({ time }));
+  assert.equal(nearestPerformanceSample([], 2_000), -1);
+  assert.equal(nearestPerformanceSample(samples, -800), 0);
+  assert.equal(nearestPerformanceSample(samples, 17_000), 1);
+  assert.equal(nearestPerformanceSample(samples, 18_000), 2);
+  assert.equal(nearestPerformanceSample(samples, 32_300), 3);
+  assert.equal(nearestPerformanceSample(samples, 40_000), 3);
+});
 
 function sample(elapsed, counters = {}) {
   return {

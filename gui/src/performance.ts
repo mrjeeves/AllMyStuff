@@ -26,6 +26,9 @@ export interface PerformanceTemperature {
 export const temperatureMetrics = ["cpu", "gpu", "memory", "storage"] as const;
 export type TemperatureMetric = typeof temperatureMetrics[number];
 export type TemperatureRange = { cool: number; hot: number };
+export function temperaturePlotBounds(range: TemperatureRange) {
+  return { lower: range.cool - 10, upper: range.hot + 10 };
+}
 export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & {
   foregroundMs: number;
   backgroundMs: number;
@@ -73,11 +76,25 @@ type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
 type ResourceValues = Record<TrendMetric, number | null>;
 export type PerformanceReading = PerformancePreviewReading & {
+  sampledAt: number;
   ams: ResourceValues;
   mesh: ResourceValues;
   gpuAdapters: GpuAdapter[];
 };
 export type ChartPoint = { time: number; value: number | null };
+export type TemperatureChartPoint = ChartPoint & { color?: string; sensor?: string };
+
+export function nearestPerformanceSample(samples: readonly { time: number }[], time: number): number {
+  if (!samples.length) return -1;
+  let low = 0;
+  let high = samples.length - 1;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (samples[middle].time < time) low = middle + 1;
+    else high = middle;
+  }
+  return low > 0 && time - samples[low - 1].time <= samples[low].time - time ? low - 1 : low;
+}
 
 export interface CapturedTransfer {
   received: number;
@@ -213,6 +230,16 @@ export interface PerformanceObservation {
   sampledAt: number;
   sample: PerformanceSample | null;
   networks: NetworkSummary[] | null;
+}
+
+export interface TemperatureObservation {
+  time: number;
+  readings: PerformanceTemperature[] | null;
+}
+
+export interface PerformanceHistory {
+  observations: PerformanceObservation[];
+  temperatures: TemperatureObservation[];
 }
 
 export interface PerformancePreviewReading {
@@ -369,6 +396,7 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const gpuAdapters = sample?.gpu?.adapters ?? [];
   const point: PerformanceReading = {
     time: current.time,
+    sampledAt: current.sampledAt,
     ams: { cpu: ams.cpu, memory: ams.memory, gpu: gpuPercent(ams.gpu), network: amsTraffic },
     mesh: { cpu: mesh.cpu, memory: mesh.memory, gpu: gpuPercent(mesh.gpu), network: meshTraffic },
     cpu: sumReadings([ams.cpu, mesh.cpu]),

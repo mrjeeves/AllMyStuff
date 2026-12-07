@@ -1,21 +1,59 @@
 <script lang="ts">
   import type { PerformanceScope } from "../performance";
 
-  let { scope, onChange }: {
+  let { scope, onChange, compact = false }: {
     scope: PerformanceScope;
     onChange: (scope: PerformanceScope) => void;
+    compact?: boolean;
   } = $props();
 </script>
 
-<div class="scope-toggle" role="group" aria-label="Performance scope">
+<div class="scope-toggle" class:compact role="group" aria-label="Performance scope">
   <button type="button" aria-pressed={scope === "system"} onclick={() => onChange("system")}>System</button>
   <button type="button" aria-pressed={scope === "allmystuff"} onclick={() => onChange("allmystuff")}>AllMyStuff</button>
 </div>
 
 <style>
-  .scope-toggle { display: inline-flex; width: max-content; max-width: 100%; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
-  button { font: inherit; font-size: 0.72rem; font-weight: 650; line-height: 1.2; padding: 0.26rem 0.46rem; border: 1px solid transparent; border-radius: calc(var(--r-sm) - 2px); background: transparent; color: var(--ink-soft); white-space: nowrap; cursor: pointer; }
-  button:hover { color: var(--ink); background: var(--surface-2); }
-  button[aria-pressed="true"] { color: var(--ink); border-color: var(--line); background: var(--surface-2); }
-  button:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
+  .scope-toggle {
+    display: inline-flex;
+    width: max-content;
+    max-width: 100%;
+    padding: 2px;
+    gap: 2px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg);
+  }
+  button {
+    min-height: 1.8rem;
+    padding-inline: 0.7rem;
+    border: 1px solid transparent;
+    border-radius: calc(var(--r-sm) - 2px);
+    background: transparent;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 680;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  button:hover {
+    border-color: var(--line-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+  button[aria-pressed="true"] {
+    border-color: color-mix(in oklab, var(--accent) 68%, var(--line-strong));
+    background: color-mix(in oklab, var(--accent) 25%, var(--surface-2));
+    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--accent-ink) 24%, transparent);
+    color: var(--ink);
+  }
+  button[aria-pressed="true"]:hover {
+    border-color: var(--accent-ink);
+    background: color-mix(in oklab, var(--accent) 32%, var(--surface-2));
+  }
+  button:active { box-shadow: inset 0 1px 3px oklch(0 0 0 / 0.4); }
+  button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+  .compact button { min-height: 1.65rem; padding-inline: 0.48rem; font-size: 0.72rem; }
 </style>

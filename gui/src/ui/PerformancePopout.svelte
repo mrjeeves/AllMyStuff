@@ -29,7 +29,7 @@
   {#if compact}
     <header>
       <span>{monitor.interval / 1000} s refresh</span>
-      <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} />
+      <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} compact />
       <button class="btn small" onclick={() => run(resizePerformanceWindow(false))}>Expand</button>
     </header>
     <div class="widget">

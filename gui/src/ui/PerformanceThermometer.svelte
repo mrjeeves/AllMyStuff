@@ -20,12 +20,15 @@
   aria-valuetext={`${reading} degrees Celsius`}
   title={`${sensor.label} · ${reading} °C · Scale ${lower}–${upper} °C${sensor.source ? ` · ${sensor.source}` : ""}`}
   style:--gradient={gradient} style:--level={`${percent(clamped)}%`}
+  style:--unfilled={1 - percent(clamped) / 100}
   style:--reading-ink={temperatureColor(sensor.celsius, range)}>
   <span class="limit" aria-hidden="true">{upper}°</span>
   <span class="track" aria-hidden="true">
-    <span class="fill"></span>
-    <strong class="reading">{reading}°C</strong>
-    <span class="marker"></span>
+    <span class="shade"></span>
+    <span class="cursor">
+      <strong class="reading">{reading}°C</strong>
+      <span class="marker"></span>
+    </span>
   </span>
   <span class="limit" aria-hidden="true">{lower}°</span>
 </div>
@@ -38,6 +41,7 @@
     justify-items: center;
     row-gap: 0.22rem;
     height: 100%;
+    contain: layout paint;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -47,20 +51,25 @@
     position: relative;
     width: 0.52rem;
     border-radius: 3px;
+    background: var(--gradient);
     box-shadow: 0 0 0 1px var(--line-strong);
   }
-  .track::before, .fill {
+  .shade, .cursor {
     position: absolute;
     inset: 0;
-    border-radius: inherit;
-    background: var(--gradient);
   }
-  .track::before { content: ""; opacity: 0.45; }
-  .fill { clip-path: inset(calc(100% - var(--level)) 0 0); }
+  .shade {
+    border-radius: inherit;
+    background: var(--surface);
+    opacity: 0.55;
+    transform: scaleY(var(--unfilled));
+    transform-origin: top;
+  }
+  .cursor { transform: translateY(calc(100% - var(--level))); }
   .reading, .marker {
     position: absolute;
-    bottom: var(--level);
-    transform: translateY(50%);
+    top: 0;
+    transform: translateY(-50%);
   }
   .reading {
     right: calc(100% + 0.18rem);
@@ -76,11 +85,9 @@
     background: var(--ink);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .fill, .reading, .marker {
-      transition-duration: 2.4s;
-      transition-timing-function: cubic-bezier(0.6, 0, 0.4, 1);
+    .shade, .cursor {
+      transition: transform 2.4s cubic-bezier(0.6, 0, 0.4, 1);
+      will-change: transform;
     }
-    .fill { transition-property: clip-path; }
-    .reading, .marker { transition-property: bottom; }
   }
 </style>

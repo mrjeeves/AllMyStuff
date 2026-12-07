@@ -155,6 +155,7 @@ impl Mesh {
                 tool,
                 width,
                 height,
+                logical,
             } => {
                 #[cfg(all(windows, feature = "host"))]
                 {
@@ -163,12 +164,12 @@ impl Mesh {
                     }
                     let target = crate::win_app::current(&tool)
                         .ok_or("The application is no longer open.")?;
-                    target.resize(width, height)?;
+                    target.resize(width, height, logical)?;
                     Ok(json!({}))
                 }
                 #[cfg(not(all(windows, feature = "host")))]
                 {
-                    let _ = (tool, width, height);
+                    let _ = (tool, width, height, logical);
                     Err("Application window resizing is unavailable on this device.".into())
                 }
             }

@@ -21,6 +21,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW, GetWindowRect,
     GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, SetForegroundWindow,
@@ -76,7 +77,7 @@ impl Target {
         unsafe { IsIconic(self.hwnd()) != 0 }
     }
 
-    pub(crate) fn resize(&self, width: u32, height: u32) -> Result<(), String> {
+    pub(crate) fn resize(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
         if !(100..=8192).contains(&width) || !(100..=8192).contains(&height) {
             return Err("Invalid application viewport size.".into());
         }
@@ -93,12 +94,12 @@ impl Target {
         if previous.is_null() {
             return Err("Windows could not select physical window coordinates.".into());
         }
-        let result = self.resize_physical(width, height);
+        let result = self.resize_physical(width, height, logical);
         unsafe { SetThreadDpiAwarenessContext(previous) };
         result
     }
 
-    fn resize_physical(&self, width: u32, height: u32) -> Result<(), String> {
+    fn resize_physical(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
         let hwnd = self.hwnd();
         let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
@@ -119,11 +120,16 @@ impl Target {
             return Err("Windows could not read the application frame.".into());
         }
         let work = info.rcWork;
-        let scale = 1.0_f64
-            .min(f64::from(work.right - work.left) / f64::from(width))
-            .min(f64::from(work.bottom - work.top) / f64::from(height));
-        let width = (f64::from(width) * scale).round() as i32;
-        let height = (f64::from(height) * scale).round() as i32;
+        // Ask the monitor for its scale even when the application itself
+        // is DPI-unaware and Windows scales its composed window for it.
+        let mut scale_percent = 100;
+        if logical
+            && (unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0
+                || scale_percent < 100)
+        {
+            scale_percent = 100;
+        }
+        let (width, height) = fitted_viewport(width, height, work, scale_percent);
         if (width - (visible.right - visible.left)).abs() <= 2
             && (height - (visible.bottom - visible.top)).abs() <= 2
         {
@@ -213,6 +219,16 @@ impl Target {
     }
 }
 
+fn fitted_viewport(width: u32, height: u32, work: RECT, scale_percent: i32) -> (i32, i32) {
+    let scale = (f64::from(scale_percent) / 100.0)
+        .min(f64::from(work.right - work.left) / f64::from(width))
+        .min(f64::from(work.bottom - work.top) / f64::from(height));
+    (
+        (f64::from(width) * scale).round() as i32,
+        (f64::from(height) * scale).round() as i32,
+    )
+}
+
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
     WINDOWS
         .lock()
@@ -289,6 +305,19 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
     #[test]
+    fn application_viewport_uses_host_scale_and_fits_the_work_area() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1440,
+            bottom: 900,
+        };
+        assert_eq!(fitted_viewport(880, 560, work, 100), (880, 560));
+        assert_eq!(fitted_viewport(880, 560, work, 150), (1320, 840));
+        assert_eq!(fitted_viewport(1200, 720, work, 200), (1440, 864));
+    }
+
+    #[test]
     #[ignore = "opens and captures Event Viewer in a signed-in Windows desktop"]
     fn event_viewer_has_a_capturable_window() {
         let mut desktop = crate::win_privilege::DesktopFollower::new();
@@ -316,7 +345,7 @@ mod tests {
             };
             let original = wait_for_frame(None)?;
             let width = if original.0 > 1000 { 900 } else { 1100 };
-            target.resize(width, 640)?;
+            target.resize(width, 640, false)?;
             let actual = wait_for_frame(Some(original))?;
             if actual.0.abs_diff(width) > 2 || actual.1.abs_diff(640) > 2 {
                 return Err(format!(

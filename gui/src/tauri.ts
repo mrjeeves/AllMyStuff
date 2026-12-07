@@ -2925,7 +2925,9 @@ export const toolboxStart = (node: string, tool: string) =>
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
 export const toolboxResizeWindow = (node: string, tool: string, width: number, height: number) =>
-  requiredInvoke<object>("toolbox", { node, operation: { kind: "resize_window", tool, width, height } });
+  requiredInvoke<object>("toolbox", {
+    node, operation: { kind: "resize_window", tool, width, height, logical: true },
+  });
 
 /** Open or focus the Support console. */
 export async function openCecWindow(): Promise<void> {

@@ -272,7 +272,9 @@
       if (!entry) return;
       const { width, height } = entry.contentRect;
       if (width < 100 || height < 100) return;
-      const scale = Math.min(window.devicePixelRatio || 1, 8192 / Math.max(width, height));
+      // Native application windows size their layout in logical units. The
+      // viewer's pixel density affects presentation, not the remote layout.
+      const scale = Math.min(1, 8192 / Math.max(width, height));
       clearTimeout(timer);
       timer = setTimeout(() => {
         pending = [Math.round(width * scale), Math.round(height * scale)];

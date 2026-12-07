@@ -268,6 +268,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_UI_HiDpi",
+    "Win32_UI_Shell_Common",
     # timeBeginPeriod/timeEndPeriod — the stream's 1 ms timer-resolution
     # guard (os_perf.rs); without it the pacing sleeps quantize at ~15.6 ms.
     "Win32_Media",

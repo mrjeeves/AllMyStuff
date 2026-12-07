@@ -957,6 +957,8 @@ pub enum ToolboxOperation {
         tool: String,
         width: u32,
         height: u32,
+        #[serde(default)]
+        logical: bool,
     },
     #[serde(other)]
     Unknown,

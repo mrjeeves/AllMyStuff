@@ -1,17 +1,18 @@
 <script lang="ts">
   import { app } from "../store.svelte";
-  import { onToolboxHealthChanged, toolboxHealth } from "../tauri";
+  import { onToolboxHealthChanged, toolboxHealth, type ToolboxCheck } from "../tauri";
 
   const titleId = $props.id();
   const statusId = titleId + "-status";
-  let count = $state(0);
-  let issue = $state(false);
-  const description = $derived(count === 1 ? "1 Wizard check needs review" : `${count} Wizard checks need review`);
+  const priority = { issue: 0, attention: 1, unknown: 2, passed: 3 };
+  let alerts = $state<ToolboxCheck[]>([]);
+  const issue = $derived(alerts.some((check) => check.state === "issue"));
+  const description = $derived(alerts.map((check) =>
+    check.state === "unknown" ? `${check.title} unavailable` : check.title).join(", "));
 
   $effect(() => {
     if (!app.backendConnected) {
-      count = 0;
-      issue = false;
+      alerts = [];
       return;
     }
     let active = true;
@@ -29,8 +30,8 @@
       try {
         const { checks } = await toolboxHealth("local");
         if (!active) return;
-        count = checks.filter((check) => check.state !== "passed").length;
-        issue = checks.some((check) => check.state === "issue");
+        alerts = checks.filter((check) => check.state !== "passed")
+          .sort((a, b) => priority[a.state] - priority[b.state]);
       } catch {
         // A missed reading is not a Wizard result. Keep the last known status.
       } finally {
@@ -63,15 +64,18 @@
     <span class="toolbox-icon" aria-hidden="true">⚒</span>
     <div class="card-copy">
       <h2 id={titleId}>Toolbox</h2>
-      <p>Run system checks and open diagnostic tools for this computer.</p>
+      {#if alerts.length}
+        <p id={statusId} class="alert" class:issue title={description}><strong>Alert:</strong> {description}</p>
+      {:else}
+        <p>Run system checks and open diagnostic tools for this computer.</p>
+      {/if}
     </div>
-    {#if count}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
+    {#if alerts.length}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
   </div>
-  <button class="btn toolbox-launch" onclick={() => app.openToolbox()} aria-describedby={count ? statusId : undefined}>
+  <button class="btn toolbox-launch" onclick={() => app.openToolbox()} aria-describedby={alerts.length ? statusId : undefined}>
     Open Toolbox
     <span class="toolbox-arrow" aria-hidden="true">→</span>
   </button>
-  {#if count}<span id={statusId} hidden>{description}</span>{/if}
 </section>
 
 <style>
@@ -90,6 +94,12 @@
   h2, p { margin: 0; }
   h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); }
   p { margin-top: 0.24rem; color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; }
+  .alert {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere;
+  }
+  .alert strong { color: var(--warn); }
+  .alert.issue strong { color: var(--danger); }
   .toolbox-launch {
     min-height: 2.75rem; justify-content: space-between; text-align: start;
     border-radius: var(--r-md); background: var(--surface-2);

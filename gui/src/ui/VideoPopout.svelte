@@ -65,7 +65,9 @@
    *  stream to shape. */
   const ownsRoute = $derived(!!capId);
   let hasFrame = $state(false);
-  const application = $derived(sourceCap?.origin === "application");
+  // The window keeps its application chrome even if the peer disappears
+  // from the catalog during a disconnect.
+  const application = $derived(capId?.includes(":application:") === true || sourceCap?.origin === "application");
   const controlRoute = $derived(application ? app.videoPopoutAppControl : sourceCap ? app.controlRouteTo(sourceCap.node) : null);
   /** Forwarding is live only over a *desktop* picture — pointer
    *  coordinates normalize onto the streamed frame, and only a screen's

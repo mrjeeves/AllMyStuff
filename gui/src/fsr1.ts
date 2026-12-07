@@ -15,10 +15,8 @@
 
 const VS = `#version 300 es
 precision highp float;
-out vec2 uv;
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-  uv = p;
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
@@ -30,13 +28,26 @@ uniform sampler2D src;
 uniform vec2 srcSize;
 uniform vec2 dstSize;
 uniform bool textMode;
-in vec2 uv;
 out vec4 outColor;
 
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 vec3 tap(vec2 p) {
   return texture(src, (p + 0.5) / srcSize).rgb;
+}
+
+// Separable, clamped Catmull–Rom keeps straight glyph strokes invariant along
+// their length at fractional zoom. The directional kernel can change their
+// contrast as the orthogonal sampling phase moves through the source grid.
+vec3 cubic(vec3 a, vec3 b, vec3 c, vec3 d, float t) {
+  vec3 color = b + 0.5 * t * ((c - a) + t * ((2.0 * a - 5.0 * b + 4.0 * c - d)
+    + t * (3.0 * (b - c) + d - a)));
+  return clamp(color, min(b, c), max(b, c));
+}
+
+vec3 textRow(vec2 p, float x) {
+  return cubic(tap(p - vec2(1.0, 0.0)), tap(p), tap(p + vec2(1.0, 0.0)),
+    tap(p + vec2(2.0, 0.0)), x);
 }
 
 // Accumulate one tap with the rotated/scaled kernel.
@@ -54,9 +65,17 @@ void acc(inout vec3 color, inout float weight, vec2 off, vec2 dir, vec2 len, vec
 }
 
 void main() {
-  vec2 pp = uv * dstSize * (srcSize / dstSize) - 0.5;
+  vec2 pp = gl_FragCoord.xy * (srcSize / dstSize) - 0.5;
   vec2 fp = floor(pp);
   vec2 f = pp - fp;
+  if (textMode && any(notEqual(dstSize, srcSize * round(dstSize / srcSize)))) {
+    vec3 a = textRow(fp - vec2(0.0, 1.0), f.x);
+    vec3 b = textRow(fp, f.x);
+    vec3 c = textRow(fp + vec2(0.0, 1.0), f.x);
+    vec3 d = textRow(fp + vec2(0.0, 2.0), f.x);
+    outColor = vec4(cubic(a, b, c, d, f.y), 1.0);
+    return;
+  }
 
   //  b c
   // e f g h
@@ -128,20 +147,26 @@ void main() {
 // ring; sharpness is AMD's attenuation-style knob folded to a constant.
 const RCAS_FS = `#version 300 es
 precision highp float;
+precision highp int;
 uniform sampler2D src;
-uniform vec2 srcSize;
 uniform float sharpness;
 uniform bool textMode;
-in vec2 uv;
 out vec4 outColor;
+
+vec3 tap(ivec2 p, ivec2 last) {
+  return texelFetch(src, clamp(p, ivec2(0), last), 0).rgb;
+}
+
 void main() {
-  vec2 p = uv * srcSize - 0.5;
-  vec2 ip = floor(p) + 0.5;
-  vec3 e = texture(src, ip / srcSize).rgb;
-  vec3 b = texture(src, (ip + vec2(0.0, -1.0)) / srcSize).rgb;
-  vec3 d = texture(src, (ip + vec2(-1.0, 0.0)) / srcSize).rgb;
-  vec3 f = texture(src, (ip + vec2(1.0, 0.0)) / srcSize).rgb;
-  vec3 h = texture(src, (ip + vec2(0.0, 1.0)) / srcSize).rgb;
+  // This pass is 1:1. Flooring interpolated UVs at a texel boundary can
+  // pick the preceding row or column when the interpolation rounds down.
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 last = textureSize(src, 0) - 1;
+  vec3 e = texelFetch(src, p, 0).rgb;
+  vec3 b = tap(p + ivec2(0, -1), last);
+  vec3 d = tap(p + ivec2(-1, 0), last);
+  vec3 f = tap(p + ivec2(1, 0), last);
+  vec3 h = tap(p + ivec2(0, 1), last);
   vec3 mn = min(min(b, d), min(f, h));
   vec3 mx = max(max(b, d), max(f, h));
   // Text-adaptive sharpness: glyph strokes live in high local-contrast
@@ -255,7 +280,6 @@ export class Fsr1 {
     gl.useProgram(this.rcas);
     gl.bindTexture(gl.TEXTURE_2D, this.midTex);
     gl.uniform1i(gl.getUniformLocation(this.rcas, "src"), 0);
-    gl.uniform2f(gl.getUniformLocation(this.rcas, "srcSize"), dw, dh);
     gl.uniform1f(gl.getUniformLocation(this.rcas, "sharpness"), 0.87);
     gl.uniform1i(gl.getUniformLocation(this.rcas, "textMode"), Number(this.textMode));
     gl.drawArrays(gl.TRIANGLES, 0, 3);

@@ -3551,7 +3551,7 @@ const VIDEO_WINDOW_MIN_SIZE: (f64, f64) = (380.0, 260.0);
 
 /// Apply the host dialog's drawable size to the local application viewer.
 #[tauri::command]
-fn set_application_window_size(
+async fn set_application_window_size(
     window: tauri::Window,
     fixed: Option<allmystuff_protocol::app::FixedApplicationSize>,
 ) -> Result<(), String> {
@@ -3585,26 +3585,7 @@ fn set_application_window_size(
             .map_err(|e| e.to_string())?;
         window.set_resizable(false).map_err(|e| e.to_string())?;
     }
-    let inner = window.inner_size().map_err(|e| e.to_string())?;
-    let outer = window.outer_size().unwrap_or(inner);
-    let available = window
-        .current_monitor()
-        .map_err(|e| e.to_string())?
-        .map(|monitor| {
-            let area = monitor.work_area().size;
-            tauri::PhysicalSize::new(
-                area.width
-                    .saturating_sub(outer.width.saturating_sub(inner.width)),
-                area.height
-                    .saturating_sub(outer.height.saturating_sub(inner.height)),
-            )
-        });
-    let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let size = secondary_window::fixed_application_size(fixed, scale, available);
-    if size != inner {
-        window.set_size(size).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    secondary_window::fit_fixed_application_window(&window, fixed).await
 }
 
 #[derive(serde::Deserialize)]

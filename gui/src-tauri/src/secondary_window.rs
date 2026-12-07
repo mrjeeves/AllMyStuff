@@ -262,10 +262,111 @@ impl Frame {
     }
 }
 
+type FixedApplicationSize = allmystuff_protocol::app::FixedApplicationSize;
+
+pub(crate) async fn fit_fixed_application_window(
+    window: &Window,
+    fixed: FixedApplicationSize,
+) -> Result<(), String> {
+    let work_area = window
+        .current_monitor()
+        .map_err(|error| error.to_string())?
+        .map(|monitor| monitor.work_area().size);
+
+    #[cfg(target_os = "macos")]
+    {
+        let (reply, result) = tokio::sync::oneshot::channel();
+        let native_window = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let _ = reply.send(fit_macos_application_window(
+                    &native_window,
+                    fixed,
+                    work_area,
+                ));
+            })
+            .map_err(|error| error.to_string())?;
+        result.await.map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let inner = window.inner_size().map_err(|error| error.to_string())?;
+        let outer = window.outer_size().unwrap_or(inner);
+        let chrome = PhysicalSize::new(
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        );
+        let scale = window.scale_factor().map_err(|error| error.to_string())?;
+        let size = fixed_application_size(fixed, scale, drawable_work_area(work_area, chrome));
+        if size != inner {
+            window.set_size(size).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn fit_macos_application_window(
+    window: &Window,
+    fixed: FixedApplicationSize,
+    work_area: Option<PhysicalSize<u32>>,
+) -> Result<(), String> {
+    let native = window.ns_window().map_err(|error| error.to_string())?;
+    // SAFETY: This is the live window's NSWindow, used on the main thread.
+    let native = unsafe { native.cast::<objc2_app_kit::NSWindow>().as_ref() }
+        .ok_or("missing native application window")?;
+    let mut frame = native.frame();
+    // The AppKit content view can extend under the title bar. Only the
+    // unobscured layout rectangle is available to the video stage.
+    let drawable = native.contentLayoutRect();
+    let scale = native.backingScaleFactor();
+    let chrome = tauri::LogicalSize::new(
+        (frame.size.width - drawable.size.width).max(0.0),
+        (frame.size.height - drawable.size.height).max(0.0),
+    )
+    .to_physical::<u32>(scale);
+    let size =
+        fixed_application_frame_size(fixed, scale, work_area, chrome).to_logical::<f64>(scale);
+    if frame.size.width != size.width || frame.size.height != size.height {
+        // AppKit's frame origin is the lower-left corner. Keep the title bar in place.
+        frame.origin.y += frame.size.height - size.height;
+        frame.size.width = size.width;
+        frame.size.height = size.height;
+        native.setFrame_display(frame, true);
+    }
+    Ok(())
+}
+
+fn drawable_work_area(
+    work_area: Option<PhysicalSize<u32>>,
+    chrome: PhysicalSize<u32>,
+) -> Option<PhysicalSize<u32>> {
+    work_area.map(|area| {
+        PhysicalSize::new(
+            area.width.saturating_sub(chrome.width),
+            area.height.saturating_sub(chrome.height),
+        )
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn fixed_application_frame_size(
+    fixed: FixedApplicationSize,
+    scale: f64,
+    work_area: Option<PhysicalSize<u32>>,
+    chrome: PhysicalSize<u32>,
+) -> PhysicalSize<u32> {
+    let drawable = fixed_application_size(fixed, scale, drawable_work_area(work_area, chrome));
+    PhysicalSize::new(
+        drawable.width + chrome.width,
+        drawable.height + chrome.height,
+    )
+}
+
 /// Translate the host's drawable pixels through both displays' scale factors.
 /// Shrink proportionally if the dialog exceeds the viewer's work area.
-pub(crate) fn fixed_application_size(
-    fixed: allmystuff_protocol::app::FixedApplicationSize,
+fn fixed_application_size(
+    fixed: FixedApplicationSize,
     viewer_scale: f64,
     available: Option<PhysicalSize<u32>>,
 ) -> PhysicalSize<u32> {
@@ -307,6 +408,24 @@ mod tests {
     use super::*;
 
     use super::test_frame as frame;
+
+    #[test]
+    fn fixed_application_frame_leaves_room_for_the_retina_title_bar() {
+        let fixed = FixedApplicationSize {
+            width: 306,
+            height: 132,
+            scale_milli: 1000,
+        };
+        let chrome = PhysicalSize::new(0, 64);
+        assert_eq!(
+            fixed_application_frame_size(fixed, 2.0, None, chrome),
+            PhysicalSize::new(612, 328),
+        );
+        assert_eq!(
+            fixed_application_frame_size(fixed, 2.0, Some(PhysicalSize::new(550, 264)), chrome,),
+            PhysicalSize::new(464, 264),
+        );
+    }
 
     #[test]
     fn fixed_application_size_respects_host_scale_and_viewer_work_area() {

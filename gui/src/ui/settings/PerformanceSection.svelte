@@ -1,15 +1,21 @@
 <script lang="ts">
-  import { temperatureMetrics, type TemperatureMetric, type TemperatureRange } from "../../performance";
+  import { performanceIntervalPresets, temperatureMetrics, type TemperatureMetric, type TemperatureRange } from "../../performance";
   import { performancePreferences } from "../../performance-settings.svelte";
 
   const labels = { cpu: "CPU", gpu: "GPU", memory: "Memory", storage: "Storage" };
+  type IntervalKey = "foregroundMs" | "backgroundMs";
   const settings = $derived(performancePreferences.current);
   let rangeError = $state("");
   const error = $derived(rangeError || performancePreferences.error);
 
-  function setIntervalValue(input: HTMLInputElement, key: "foregroundMs" | "backgroundMs") {
-    if (!input.validity.valid) return;
-    performancePreferences.update({ [key]: Math.round(input.valueAsNumber * 1000) });
+  function intervalNotch(interval: number) {
+    return performanceIntervalPresets.reduce<number>((nearest, value, index) =>
+      Math.abs(interval - value) < Math.abs(interval - performanceIntervalPresets[nearest]) ? index : nearest, 0);
+  }
+
+  function setIntervalNotch(input: HTMLInputElement, key: IntervalKey) {
+    const interval = performanceIntervalPresets[input.valueAsNumber];
+    if (interval !== undefined) performancePreferences.update({ [key]: interval });
   }
 
   function setTemperature(input: HTMLInputElement, metric: TemperatureMetric, point: keyof TemperatureRange) {
@@ -29,20 +35,34 @@
   }
 </script>
 
+{#snippet intervalSlider(id: string, label: string, key: IntervalKey)}
+  {@const interval = settings[key]}
+  {@const seconds = interval / 1000}
+  {@const notch = intervalNotch(interval)}
+  <div class="interval-setting">
+    <div class="setting">
+      <label for={id}>{label}</label>
+      {#if performanceIntervalPresets[notch] !== interval}
+        <output for={id}>{seconds} seconds</output>
+      {/if}
+    </div>
+    <input id={id} type="range" min="0" max={performanceIntervalPresets.length - 1} step="1"
+      value={notch} aria-valuetext={`${seconds} ${seconds === 1 ? "second" : "seconds"}`}
+      oninput={(e) => setIntervalNotch(e.currentTarget, key)} />
+    <div class="interval-notches" aria-hidden="true">
+      {#each performanceIntervalPresets as value (value)}
+        <span class:selected={interval === value}>{value < 1000 ? ".5" : value / 1000}</span>
+      {/each}
+    </div>
+  </div>
+{/snippet}
+
 <h2>Performance</h2>
 <div class="preferences">
   <fieldset disabled={!performancePreferences.ready}>
-    <legend>Sampling interval</legend>
-    <div class="setting"><label for="performance-foreground">Performance view open</label>
-      <span><input id="performance-foreground" type="number" min="0.5" max="30" step="0.5" required
-        value={settings.foregroundMs / 1000} oninput={(e) => setIntervalValue(e.currentTarget, "foregroundMs")}
-        onblur={(e) => restoreNumber(e.currentTarget, settings.foregroundMs / 1000)} /> seconds</span>
-    </div>
-    <div class="setting"><label for="performance-background">Passive background collection</label>
-      <span><input id="performance-background" type="number" min="0.5" max="30" step="0.5" required
-        value={settings.backgroundMs / 1000} oninput={(e) => setIntervalValue(e.currentTarget, "backgroundMs")}
-        onblur={(e) => restoreNumber(e.currentTarget, settings.backgroundMs / 1000)} /> seconds</span>
-    </div>
+    <legend>Sampling interval (seconds)</legend>
+    {@render intervalSlider("performance-foreground", "Performance view open", "foregroundMs")}
+    {@render intervalSlider("performance-background", "Passive background collection", "backgroundMs")}
   </fieldset>
   <fieldset disabled={!performancePreferences.ready}>
     <legend>Appearance</legend>
@@ -78,6 +98,15 @@
   legend { padding: 0 0.3rem; font-weight: 650; }
   .setting { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
   .setting span, .range-head { color: var(--ink-soft); font-size: 0.8rem; }
+  .interval-setting { display: grid; gap: 0.17rem; }
+  .interval-setting + .interval-setting { margin-top: 0.3rem; }
+  .interval-setting input { display: block; width: 100%; margin: 0; accent-color: var(--accent); }
+  .interval-setting output, .interval-notches { color: var(--ink-soft); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  .interval-notches { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)) 0; margin-inline: 0.5rem; }
+  .interval-notches span { width: max-content; transform: translateX(-50%); text-align: center; }
+  .interval-notches span::before { content: ""; display: block; width: 1px; height: 0.2rem; margin: 0 auto 0.08rem; background: var(--line-strong); }
+  .interval-notches .selected { color: var(--ink); font-weight: 750; }
+  .interval-notches .selected::before { background: var(--accent); }
   input[type="number"] { width: 5rem; max-width: 100%; padding: 0.25rem 0.4rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); }
   .opacity { display: flex; align-items: center; gap: 0.5rem; }
   .opacity output { min-width: 3em; text-align: end; font-variant-numeric: tabular-nums; }

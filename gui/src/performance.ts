@@ -4,6 +4,11 @@ export const performanceSampleInterval = 2_000;
 export const performanceMinInterval = 500;
 export const performanceHistoryWindow = 60_000;
 export const performancePreviewInterval = 30_000;
+export const performanceMaxInterval = 60_000;
+export const performanceIntervalPresets = [
+  performanceMinInterval, 1_000, performanceSampleInterval, 3_000, 5_000,
+  10_000, 15_000, performancePreviewInterval, performanceMaxInterval,
+] as const;
 export const performancePreviewWindow = 5 * 60_000;
 export const performanceChartGrid = { divisions: 4, inset: 5 } as const;
 
@@ -30,7 +35,7 @@ export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & 
 export const defaultPerformanceSettings: PerformanceSettings = {
   foregroundMs: performanceSampleInterval,
   backgroundMs: performancePreviewInterval,
-  opacity: 100,
+  opacity: 70,
   cpu: { cool: 45, hot: 95 },
   gpu: { cool: 40, hot: 85 },
   memory: { cool: 35, hot: 75 },

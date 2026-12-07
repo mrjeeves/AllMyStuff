@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { performanceChartGrid, performanceHistoryWindow, performancePreviewInterval, type ChartPoint } from "../performance";
+  import { performanceChartGrid, performanceHistoryWindow, performanceMaxInterval, type ChartPoint } from "../performance";
 
   let {
     series, end, ceiling, compact = false, span = performanceHistoryWindow,
@@ -81,7 +81,7 @@
       for (const { time, value } of points) {
         if (time < start || time > end) continue;
         // Connect across normal background samples, but leave missed reads visible as gaps.
-        if (value === null || time - previousTime > performancePreviewInterval * 1.5) drawSegment();
+        if (value === null || time - previousTime > performanceMaxInterval * 1.5) drawSegment();
         if (value !== null) {
           segment.push({
             x: padding + innerWidth * (time - start) / span,

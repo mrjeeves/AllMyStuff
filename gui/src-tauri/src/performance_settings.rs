@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 pub(crate) const MIN_INTERVAL_MS: u64 = 500;
-const MAX_INTERVAL_MS: u64 = 30_000;
+const MAX_INTERVAL_MS: u64 = 60_000;
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ impl Default for Settings {
         Self {
             foreground_ms: 2_000,
             background_ms: 30_000,
-            opacity: 100,
+            opacity: 70,
             cpu: TemperatureRange { cool: 45, hot: 95 },
             gpu: TemperatureRange { cool: 40, hot: 85 },
             memory: TemperatureRange { cool: 35, hot: 75 },
@@ -48,7 +48,7 @@ impl Settings {
             .into_iter()
             .any(|value| !(MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&value))
         {
-            return Err("Choose refresh intervals from 0.5 to 30 seconds.".into());
+            return Err("Choose refresh intervals from 0.5 to 60 seconds.".into());
         }
         if self.opacity > 100 {
             return Err("Choose a popout opacity from 0 to 100 percent.".into());
@@ -166,12 +166,12 @@ mod tests {
     fn intervals_are_independent_and_bounded() {
         let settings = Settings {
             foreground_ms: 500,
-            background_ms: 30_000,
+            background_ms: 60_000,
             ..Settings::default()
         };
         assert!(settings.validate().is_ok());
         assert_eq!(settings.interval(true), Duration::from_millis(500));
-        assert_eq!(settings.interval(false), Duration::from_secs(30));
+        assert_eq!(settings.interval(false), Duration::from_secs(60));
         assert!(Settings {
             background_ms: 499,
             ..settings
@@ -179,7 +179,7 @@ mod tests {
         .validate()
         .is_err());
         assert!(Settings {
-            foreground_ms: 30_001,
+            foreground_ms: 60_001,
             ..settings
         }
         .validate()
@@ -191,6 +191,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("performance.json");
         let store = Store::load_from(Some(path.clone()));
+        assert_eq!(store.get().opacity, 70);
         let settings = Settings {
             opacity: 42,
             foreground_ms: 500,

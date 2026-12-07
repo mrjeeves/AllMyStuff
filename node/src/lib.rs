@@ -197,7 +197,10 @@ pub mod video;
 pub enum VideoCaptureEvent {
     Status(allmystuff_session::VideoStatusState, Option<String>),
     #[cfg(all(windows, feature = "host"))]
-    ControlPanelApplet { tool: String, title: String },
+    ControlPanelApplet {
+        tool: String,
+        title: String,
+    },
 }
 
 pub mod video_decode;

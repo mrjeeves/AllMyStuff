@@ -3509,7 +3509,9 @@ async fn open_video_window(
         .is_some_and(|(node, id)| {
             !node.is_empty()
                 && id.len() == 32
-                && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                && id
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
         })
     {
         location.push_str(&format!("&applet={}", query_encode(&title)));

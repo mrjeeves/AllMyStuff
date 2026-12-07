@@ -5266,7 +5266,8 @@ impl Mesh {
                                 && tool.starts_with("cpl-")
                                 && !crate::win_app::applet_allowed(tool, pubkey_part(&from)))
                             .then(|| {
-                                "This Control Panel applet is no longer available to this viewer.".into()
+                                "This Control Panel applet is no longer available to this viewer."
+                                    .into()
                             })
                         });
                         if let Some(reason) = refusal {
@@ -10606,7 +10607,10 @@ impl Mesh {
             // Only the authenticated host of this viewer's live Control Panel
             // route can announce a child. Derive its source from that route.
             let valid_tool = tool.strip_prefix("cpl-").is_some_and(|id| {
-                id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
             });
             if !valid_tool
                 || title.is_empty()
@@ -10619,7 +10623,8 @@ impl Mesh {
                 let state = self.state.lock();
                 state.session.as_ref().and_then(|session| {
                     let live = session.route(route)?;
-                    let (host, application) = application_endpoint(&live.route, MediaKind::Display)?;
+                    let (host, application) =
+                        application_endpoint(&live.route, MediaKind::Display)?;
                     (live.is_active()
                         && application == "control_panel"
                         && same_node(host, from.as_str()))
@@ -14215,13 +14220,13 @@ impl Mesh {
                         peer: pubkey_part(&to_node).to_string(),
                     };
                     #[cfg(all(windows, feature = "host"))]
-                    let source = application_endpoint(route, MediaKind::Display)
-                        .map_or(source, |(_, tool)| {
-                            VideoSource::Application {
-                                tool: tool.to_owned(),
-                                peer: pubkey_part(&to_node).to_owned(),
-                            }
-                        });
+                    let source = application_endpoint(route, MediaKind::Display).map_or(
+                        source,
+                        |(_, tool)| VideoSource::Application {
+                            tool: tool.to_owned(),
+                            peer: pubkey_part(&to_node).to_owned(),
+                        },
+                    );
                     self.start_video_stream(route, &to_node, mode, source);
                     // Tell the viewer the pinned lane (best-effort, off the
                     // sync start path; the pin is already assigned above).

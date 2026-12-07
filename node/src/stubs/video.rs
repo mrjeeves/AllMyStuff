@@ -10,8 +10,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use allmystuff_session::{VideoFrame, VideoStatusState};
 use crate::VideoCaptureEvent;
+use allmystuff_session::{VideoFrame, VideoStatusState};
 
 /// Which transport a video-carrying route's stream encodes for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

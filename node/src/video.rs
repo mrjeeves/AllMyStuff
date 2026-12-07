@@ -67,8 +67,8 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use allmystuff_session::{VideoFrame, VideoStatusState};
 use crate::VideoCaptureEvent;
+use allmystuff_session::{VideoFrame, VideoStatusState};
 
 use crate::wake;
 
@@ -1053,7 +1053,8 @@ impl VideoBridge {
             tune
         };
         #[cfg(windows)]
-        let application_close = matches!(&source, VideoSource::Application { .. }).then(Arc::default);
+        let application_close =
+            matches!(&source, VideoSource::Application { .. }).then(Arc::default);
         self.spawn_route(
             route_id,
             mode,

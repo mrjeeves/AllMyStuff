@@ -2952,10 +2952,26 @@ export interface ToolboxCheck {
   }>;
 }
 
+export interface ToolboxEvent {
+  record: number;
+  log: string;
+  source: string;
+  id: number;
+  at: number;
+  message: string;
+}
+
+export interface ToolboxEventHistory {
+  system: ToolboxEvent[] | null;
+  reliability: ToolboxEvent[] | null;
+}
+
 export const toolboxCatalog = (node: string) =>
-  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
+  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
 export const toolboxHealth = (node: string) =>
   requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
+export const toolboxRecentEvents = (node: string) =>
+  requiredInvoke<ToolboxEventHistory>("toolbox", { node, operation: { kind: "recent_events" } });
 export async function onToolboxHealthChanged(callback: () => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");
   return listen("allmystuff://toolbox-health", () => callback());

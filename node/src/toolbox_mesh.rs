@@ -15,6 +15,7 @@ pub(super) const WINDOW_FIT_PIXELS: &str = "toolbox-window-fit-v2";
 const MAX_PENDING: usize = 24;
 const MAX_ACTIVE: usize = 4;
 const RETENTION: Duration = Duration::from_secs(30 * 60);
+const ACCESS_DENIED: &str = "Remote Control access is required for this device's Toolbox.";
 
 #[derive(Default)]
 pub(super) struct Toolbox {
@@ -22,6 +23,8 @@ pub(super) struct Toolbox {
     runs: Mutex<HashMap<(String, String), Run>>,
     sequence: AtomicU64,
     health: crate::toolbox::health::Health,
+    #[cfg(windows)]
+    events: crate::toolbox::health::events::History,
 }
 
 struct Call {
@@ -53,8 +56,8 @@ impl Mesh {
                 .local_node_id()
                 .is_some_and(|local| super::same_node(node, &local))
         {
-            return if operation == ToolboxOperation::Health {
-                Ok(self.toolbox_health().await)
+            return if is_snapshot(&operation) {
+                self.toolbox_snapshot(operation).await
             } else {
                 self.toolbox_operation("local", &request, operation)
             };
@@ -122,27 +125,23 @@ impl Mesh {
                     return true;
                 }
                 let result = if !self.sender_may_drive(from, DrivePlane::Input) {
-                    Some(Err(
-                        "Remote Control access is required for this device's Toolbox.".into(),
-                    ))
-                } else if *operation == ToolboxOperation::Health {
+                    Some(Err(ACCESS_DENIED.into()))
+                } else if is_snapshot(operation) {
                     None
                 } else {
                     Some(self.toolbox_operation(pubkey_part(from), request, operation.clone()))
                 };
+                let operation = operation.clone();
                 let (mesh, peer, request) = (self.clone(), from.to_owned(), request.clone());
                 crate::spawn(async move {
                     let result = match result {
                         Some(result) => result,
                         None => {
-                            let snapshot = mesh.toolbox_health().await;
+                            let result = mesh.toolbox_snapshot(operation).await;
                             if mesh.sender_may_drive(&peer, DrivePlane::Input) {
-                                Ok(snapshot)
+                                result
                             } else {
-                                Err(
-                                    "Remote Control access is required for this device's Toolbox."
-                                        .into(),
-                                )
+                                Err(ACCESS_DENIED.into())
                             }
                         }
                     };
@@ -167,11 +166,20 @@ impl Mesh {
         true
     }
 
-    async fn toolbox_health(&self) -> Value {
-        json!({
-            "checks": self.toolbox.health.snapshot().await,
-            "elevated": crate::toolbox::health::can_run_elevated(),
-        })
+    async fn toolbox_snapshot(&self, operation: ToolboxOperation) -> Result<Value, String> {
+        match operation {
+            ToolboxOperation::Health => Ok(json!({
+                "checks": self.toolbox.health.snapshot().await,
+                "elevated": crate::toolbox::health::can_run_elevated(),
+            })),
+            ToolboxOperation::RecentEvents => {
+                #[cfg(windows)]
+                return Ok(json!(self.toolbox.events.snapshot().await));
+                #[cfg(not(windows))]
+                Err("Windows event history is unavailable on this device.".into())
+            }
+            _ => Err("Unrecognized Toolbox operation.".into()),
+        }
     }
 
     fn toolbox_operation(
@@ -184,6 +192,7 @@ impl Mesh {
             ToolboxOperation::Catalog => Ok(json!({
                 "tools": crate::toolbox::catalog(peer != "local"),
                 "wizard": true,
+                "recent_events": cfg!(windows),
             })),
             ToolboxOperation::ResizeWindow {
                 tool,
@@ -293,11 +302,15 @@ impl Mesh {
                 });
                 Ok(started)
             }
-            ToolboxOperation::Health | ToolboxOperation::Unknown => {
+            ToolboxOperation::Health | ToolboxOperation::RecentEvents | ToolboxOperation::Unknown => {
                 Err("Unrecognized Toolbox operation.".into())
             }
         }
     }
+}
+
+fn is_snapshot(operation: &ToolboxOperation) -> bool {
+    matches!(operation, ToolboxOperation::Health | ToolboxOperation::RecentEvents)
 }
 
 fn toolbox_status(run: &str, job: &Run) -> Value {

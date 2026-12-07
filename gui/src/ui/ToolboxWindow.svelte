@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { app } from "../store.svelte";
-  import { onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import { onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxEventHistory, type ToolboxRun, type ToolboxTool } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
 
@@ -34,6 +34,14 @@
   let canElevate = $state(true);
   let healthLoading = $state(false);
   let wizard = $state<boolean | undefined>();
+  let recentEventsAvailable = $state(false);
+  let recentEventsLoading = $state(false);
+  let recentEventsError = $state(false);
+  let recentEvents = $state<ToolboxEventHistory>();
+  const eventSources = [
+    { key: "system", label: "Critical System events", tool: "event_viewer", action: "Open Event Viewer" },
+    { key: "reliability", label: "Reliability Monitor failures", tool: "reliability_monitor", action: "Open Reliability Monitor" },
+  ] as const;
   const localAdvancedKey = "ams.toolbox.advanced";
   let advanced = $state(untrack(() => {
     if (remote) return true;
@@ -64,6 +72,8 @@
       tools = catalog.tools;
       wizard = catalog.wizard === true;
       if (wizard) void refreshHealth();
+      recentEventsAvailable = catalog.recent_events === true;
+      if (recentEventsAvailable) void refreshRecentEvents();
     }
     catch (reason) { error = String(reason); }
     finally { loading = false; }
@@ -91,6 +101,25 @@
         void refreshHealth();
       }
     }
+  }
+
+  async function refreshRecentEvents() {
+    if (recentEventsLoading || disposed) return;
+    recentEventsLoading = true;
+    recentEventsError = false;
+    try {
+      const snapshot = await toolboxRecentEvents(peer);
+      if (!disposed) recentEvents = snapshot;
+    } catch {
+      if (!disposed) recentEventsError = true;
+    } finally {
+      recentEventsLoading = false;
+    }
+  }
+
+  function refreshWizard() {
+    void refreshHealth();
+    if (recentEventsAvailable) void refreshRecentEvents();
   }
 
   onMount(() => {
@@ -227,8 +256,8 @@
               {/if}
             </div>
             {#if wizard}
-              <button class="btn small" disabled={healthLoading} onclick={() => void refreshHealth()}>
-                {healthLoading ? "Checking…" : "Refresh status"}
+              <button class="btn small" disabled={healthLoading || recentEventsLoading} onclick={refreshWizard}>
+                {healthLoading || recentEventsLoading ? "Checking…" : "Refresh status"}
               </button>
             {/if}
           </div>
@@ -320,6 +349,39 @@
               </li>
             {/each}
           </ul>
+          {#if recentEventsAvailable}
+            <section class="group recent-events" aria-label="Recent Windows events" aria-busy={recentEventsLoading}>
+              <h3>Recent Windows events</h3>
+              {#if recentEventsError}
+                <p class="notice error" role="status">Couldn’t refresh event history.{recentEvents ? " Showing the last reading." : ""}</p>
+              {/if}
+              {#each eventSources as source (source.key)}
+                {@const entries = recentEvents?.[source.key]}
+                {@const tool = tools.find((tool) => tool.id === source.tool)}
+                <details>
+                  <summary>
+                    <strong>{source.label}</strong>
+                    <span>{entries ? entries.length : recentEventsLoading ? "Reading…" : "Unavailable"}</span>
+                  </summary>
+                  {#if entries?.length}
+                    <ol class="event-list">
+                      {#each entries as entry (`${entry.log}:${entry.record}`)}
+                        <li>
+                          <p>{entry.message}</p>
+                          <small>{timestamps.format(entry.at * 1000)} · {entry.source} · ID {entry.id}</small>
+                        </li>
+                      {/each}
+                    </ol>
+                  {:else}
+                    <p class="event-empty">{entries ? "No matching events found." : recentEventsLoading ? "Reading event history…" : "Event history is unavailable."}</p>
+                  {/if}
+                  {#if tool}
+                    <button class="btn small" disabled={toolBusy(tool.id)} onclick={() => void launch(tool)}>{source.action}</button>
+                  {/if}
+                </details>
+              {/each}
+            </section>
+          {/if}
           {#if runs.length}
             <section class="group activity">
               <h3>Activity</h3>
@@ -449,6 +511,11 @@
   details { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; background: var(--surface); }
   summary { cursor: pointer; font-size: 0.85rem; }
   summary > span { float: inline-end; color: var(--ink-soft); }
+  .event-list { margin: 0.45rem 0 0.55rem; padding: 0; list-style: none; }
+  .event-list li { padding-block: 0.45rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .event-list p { color: var(--ink); font-size: 0.82rem; }
+  .event-list small { line-height: 1.4; font-size: 0.73rem; }
+  .event-empty { font-size: 0.8rem; margin-block: 0.5rem; }
   pre { background: var(--bg); padding: 0.65rem; border-radius: var(--r-sm); overflow: auto; max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .error, .failed { color: var(--danger); }
   @container (max-width: 42rem) {

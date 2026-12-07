@@ -5,6 +5,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
+#[cfg(windows)]
+#[path = "toolbox_health/events.rs"]
+pub(crate) mod events;
 #[path = "toolbox_health/resources.rs"]
 mod resources;
 #[cfg(windows)]
@@ -393,6 +396,19 @@ struct WindowsEvidence {
 
 #[cfg(windows)]
 async fn windows_evidence() -> WindowsEvidence {
+    read_windows_json(
+        include_str!("toolbox_health_windows.ps1"),
+        Duration::from_secs(7),
+    )
+    .await
+    .unwrap_or_default()
+}
+
+#[cfg(windows)]
+async fn read_windows_json<T: serde::de::DeserializeOwned>(
+    script: &str,
+    timeout: Duration,
+) -> Option<T> {
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     let mut command = tokio::process::Command::new(
@@ -404,15 +420,13 @@ async fn windows_evidence() -> WindowsEvidence {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            include_str!("toolbox_health_windows.ps1"),
+            script,
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .kill_on_drop(true);
-    match tokio::time::timeout(Duration::from_secs(7), command.output()).await {
-        Ok(Ok(output)) if output.status.success() => {
-            serde_json::from_slice(&output.stdout).unwrap_or_default()
-        }
-        _ => WindowsEvidence::default(),
+    match tokio::time::timeout(timeout, command.output()).await {
+        Ok(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout).ok(),
+        _ => None,
     }
 }
 

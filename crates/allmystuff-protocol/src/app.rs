@@ -948,6 +948,7 @@ pub enum AppControl {
 pub enum ToolboxOperation {
     Catalog,
     Health,
+    RecentEvents,
     Start {
         tool: String,
     },

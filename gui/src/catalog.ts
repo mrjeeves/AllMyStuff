@@ -280,7 +280,7 @@ export function matchEndpoint(
 ): Capability | undefined {
   const want = canonicalNode(node);
   return cat.capabilities
-    .filter((c) => canonicalNode(c.node) === want && mediaCompatible(c.media, media))
+    .filter((c) => canonicalNode(c.node) === want && c.origin !== "application" && mediaCompatible(c.media, media))
     .filter((c) => (role === "provide" ? canSource(c.flow) : canSink(c.flow)))
     .sort((a, b) => endpointRank(a) - endpointRank(b) || a.id.localeCompare(b.id))[0];
 }

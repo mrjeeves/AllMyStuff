@@ -226,13 +226,20 @@ plist = "1"
 # In-house DXGI Output Duplication for screen capture, the virtual-desktop
 # absolute mouse move, and the job-object daemon lifetime tie.
 [target.'cfg(windows)'.dependencies]
+tempfile = "3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = [
     "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Storage",
     "Storage_Provider",
     "Storage_Search",
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Graphics_DXCore",
     # PDH — the vendor-neutral WDDM counters behind the telemetry line
     # (per-engine GPU utilization + VRAM: same counters on NVIDIA/AMD/
     # Intel, which is what makes the field logs comparable across boxes).
@@ -252,14 +259,21 @@ windows = { version = "0.61", features = [
     "Win32_Media_MediaFoundation",
     "Win32_Media_KernelStreaming",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
     "Win32_System_Ole",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     # NVENC SDK backend (nvenc.rs): runtime-loads nvEncodeAPI64.dll.
     "Win32_System_LibraryLoader",
 ] }
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell_Common",
     # timeBeginPeriod/timeEndPeriod — the stream's 1 ms timer-resolution
     # guard (os_perf.rs); without it the pacing sleeps quantize at ~15.6 ms.
     "Win32_Media",
@@ -267,6 +281,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_Storage_CloudFilters",
     "Win32_System_CorrelationVector",
     "Win32_System_IO",
@@ -285,6 +300,8 @@ windows-sys = { version = "0.60", features = [
     # WTSGetActiveConsoleSessionId (win_privilege) names the session a human is
     # actually sitting at, which is where a privileged session must be hosted.
     "Win32_System_RemoteDesktop",
+    "Win32_System_SecurityCenter",
+    "Win32_System_Environment",
     # OpenInputDesktop/SetThreadDesktop/GetUserObjectInformationW — the desktop
     # following in win_privilege that lets capture and input track the UAC
     # secure desktop instead of freezing and going deaf on it.
@@ -294,6 +311,7 @@ windows-sys = { version = "0.60", features = [
     # workspace got this feature via unification from another dep; the node
     # workspace has to ask for it explicitly.
     "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_UI_WindowsAndMessaging",
     # Monitor topology for the telemetry line (EnumDisplayDevices/
     # EnumDisplaySettings — the multi-monitor field-test picture).

@@ -1105,8 +1105,8 @@ export function sendVideoFeedback(
   });
 }
 
-export function disconnectRoute(routeId: string): Promise<null> {
-  return tryInvoke("disconnect_route", { routeId });
+export function disconnectRoute(routeId: string, closeApplication = false): Promise<null> {
+  return tryInvoke("disconnect_route", { routeId, closeApplication });
 }
 
 export function retainRoute(routeId: string): Promise<null> {
@@ -2470,24 +2470,29 @@ export function deviceSupport(
   return requiredInvoke<DeviceSupportStatus>("device_support", { node, action, technician, sessionId });
 }
 
+interface CecDialResult {
+  node: string;
+  session_id?: string;
+}
+
 /** Resolve the customer's support number in the public directory, then request access. */
 export async function cecDial(
   number: string,
   agentName: string,
-): Promise<{ node: string } | null> {
+): Promise<CecDialResult | null> {
   if (!isTauri()) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("cec_dial", { number, agentName })) as { node: string };
+  return invoke<CecDialResult>("cec_dial", { number, agentName });
 }
 
 /** Reconnect to a customer already saved in the technician's directory. */
 export async function cecDialNode(
   node: string,
   agentName: string,
-): Promise<{ node: string } | null> {
+): Promise<CecDialResult | null> {
   if (!isTauri()) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("cec_dial_node", { node, agentName })) as { node: string };
+  return invoke<CecDialResult>("cec_dial_node", { node, agentName });
 }
 
 /** Customer: take up residence on the shared support area — called at bring-up
@@ -2890,8 +2895,112 @@ export function videoWindowDecoderPreference(): NativeDecoderPreference {
     : "automatic";
 }
 
-/** Pop the CEC Support console out into its own window. One fixed window —
- *  re-invoking focuses it rather than stacking a second console. */
+/** Open this device's Toolbox, optionally with its support chat. */
+export function openToolboxWindow(peer: string, support = false): Promise<void> {
+  return requiredInvoke("open_toolbox_window", { peer, support });
+}
+
+export async function onToolboxOpened(callback: () => void): Promise<() => void> {
+  const [{ listen }, { getCurrentWindow }] = await Promise.all([
+    import("@tauri-apps/api/event"), import("@tauri-apps/api/window"),
+  ]);
+  return managedUnlisten(await listen("allmystuff://toolbox-opened", () => callback(), {
+    target: getCurrentWindow().label,
+  }));
+}
+
+export interface ToolboxTool {
+  id: string;
+  title: string;
+  description: string;
+  group: "checks" | "repairs" | "desktop" | "advanced";
+  open: boolean;
+  elevated: boolean;
+  remote_window: boolean;
+  report?: boolean;
+}
+
+export interface ToolboxRun {
+  run: string;
+  tool: string;
+  elapsed_ms?: number;
+  output?: string | null;
+  result: { success: boolean; output: string } | null;
+}
+
+export interface ToolboxHealthAction {
+  tool: string;
+  label: string;
+  automatic?: boolean;
+}
+
+export interface ToolboxCheck {
+  id: string;
+  title: string;
+  state: "passed" | "attention" | "issue" | "unknown";
+  summary: string;
+  checked_at: number | null;
+  last_update_at?: number;
+  action?: ToolboxHealthAction;
+  fix?: ToolboxHealthAction;
+  meter?: { percent: number; label: string };
+  details?: Array<{ label: string; value: string; state: ToolboxCheck["state"] }>;
+  graphics?: Array<{
+    name: string;
+    integrated: boolean | null;
+    current_link_width: number | null;
+    maximum_link_width: number | null;
+    owns_primary_monitor: boolean;
+  }>;
+}
+
+export interface ToolboxEvent {
+  record: number;
+  log: string;
+  source: string;
+  id: number;
+  at: number;
+  message: string;
+}
+
+export interface ToolboxEventHistory {
+  system: ToolboxEvent[] | null;
+  reliability: ToolboxEvent[] | null;
+}
+
+export const toolboxCatalog = (node: string) =>
+  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
+export const toolboxHealth = (node: string) =>
+  requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
+export const toolboxRecentEvents = (node: string) =>
+  requiredInvoke<ToolboxEventHistory>("toolbox", { node, operation: { kind: "recent_events" } });
+export async function onToolboxHealthChanged(callback: () => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("allmystuff://toolbox-health", () => callback());
+}
+export const toolboxStart = (node: string, tool: string) =>
+  requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
+export const toolboxStatus = (node: string, run: string) =>
+  requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
+export const toolboxResizeWindow = (
+  node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,
+) =>
+  requiredInvoke<object>("toolbox", {
+    node, operation: {
+      kind: "resize_window", tool, width, height,
+      logical: viewerScaleMilli === undefined,
+      viewer_scale_milli: viewerScaleMilli,
+    },
+  });
+
+/** Native resize wakes the webview during a drag. Measure its drawable area separately. */
+export async function onThisWindowResize(onResize: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  return getCurrentWindow().onResized(onResize);
+}
+
+/** Open or focus the Support console. */
 export async function openCecWindow(): Promise<void> {
   if (!isTauri()) return;
   await tryInvoke("open_cec_window", {});

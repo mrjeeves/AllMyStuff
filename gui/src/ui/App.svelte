@@ -47,6 +47,7 @@
   import ConsoleHost from "./ConsoleHost.svelte";
   import CecHost from "./CecHost.svelte";
   import CecChatWindow from "./CecChatWindow.svelte";
+  import ToolboxWindow from "./ToolboxWindow.svelte";
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
@@ -75,9 +76,11 @@
   const videoTarget = videoWindowTarget();
   const cecTarget = isCecWindow();
   const chatTarget = chatWindowTarget();
+  const toolboxParams = new URLSearchParams(window.location.search);
+  const toolboxTarget = isTauri() ? toolboxParams.get("toolbox") : null;
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
-    || roomTarget || videoTarget || cecTarget || chatTarget || performanceTarget);
+    || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspaceFeature();
 
   onMount(() => connectPerformanceSettings(mainWindow));
@@ -289,6 +292,9 @@
 
 {#if performanceTarget}
   <PerformancePopout />
+{:else if toolboxTarget}
+  <ToolboxWindow peer={toolboxTarget} support={toolboxParams.get("support") === "1"} />
+  <Toasts />
 {:else if videoTarget}
   <VideoPopoutHost target={videoTarget} />
 {:else if terminalTarget}
@@ -305,6 +311,7 @@
   <CecHost />
 {:else if chatTarget}
   <CecChatWindow peer={chatTarget} />
+  <Toasts />
 {:else}
 <div class="shell">
   <header class="topbar">
@@ -476,6 +483,13 @@
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
        here. -->
+  {#if app.supportChatNode}
+    {#key app.supportChatNode}
+      <div class="mobile-support-chat" role="dialog" aria-modal="true" aria-label="Support chat" hidden={!!app.consoleNodeId}>
+        <CecChatWindow peer={app.supportChatNode} embedded onClose={() => (app.supportChatNode = null)} />
+      </div>
+    {/key}
+  {/if}
   <Console />
   {#if app.terminalNodeId}
     {#key app.terminalNodeId}
@@ -533,6 +547,8 @@
 {/if}
 
 <style>
+  .mobile-support-chat { position: fixed; inset: 0; z-index: 55; }
+
   .shell {
     --performance-font-unit: var(--features-font-unit, 1rem);
     display: flex;

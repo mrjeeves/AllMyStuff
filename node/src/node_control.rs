@@ -1134,7 +1134,12 @@ pub async fn dispatch(
         }
         "disconnect_route" => {
             let route_id: String = try_arg!(arg(a, "route_id"));
-            json_result(mesh.disconnect(route_id).await)
+            let close_application: Option<bool> = try_arg!(opt(a, "close_application"));
+            if close_application.unwrap_or(false) {
+                json_result(mesh.disconnect_application(route_id).await)
+            } else {
+                json_result(mesh.disconnect(route_id).await)
+            }
         }
         "claim_node" => {
             let node: String = try_arg!(arg(a, "node"));
@@ -1967,6 +1972,12 @@ pub async fn dispatch(
         }
 
         // ---- CEC Support -------------------------------------------------
+        "toolbox" => {
+            let node: String = try_arg!(arg(a, "node"));
+            let operation: allmystuff_protocol::app::ToolboxOperation =
+                try_arg!(arg(a, "operation"));
+            json_result(mesh.call_toolbox(&node, operation).await)
+        }
         "device_support" => {
             let node: String = try_arg!(opt(a, "node")).unwrap_or_else(|| "local".into());
             let action: String = try_arg!(opt(a, "action")).unwrap_or_else(|| "status".into());

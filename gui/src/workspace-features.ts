@@ -1,3 +1,7 @@
+export const performanceFeature = {
+  id: "performance", title: "Performance", description: "See how AllMyStuff and MyOwnMesh use this device.", icon: "▥",
+} as const;
+
 // The main app grid and its navigation share this order and these previews.
 export const workspaceFeatures = [
   { id: "remote-control", title: "Remote control", description: "Control desktops, pop out monitors, and manage hardware KVMs.", icon: "🖥" },
@@ -11,7 +15,7 @@ export const workspaceFeatures = [
   { id: "sharing", title: "Sharing", description: "Grant access to specific resources.", icon: "⇄" },
   { id: "rooms", title: "Rooms", description: "Share screens, cameras, sound, or files.", icon: "◉" },
   { id: "agents", title: "Agents", description: "Set up the AllMyStuff skill for your agents.", icon: "✦" },
-  { id: "performance", title: "Performance", description: "See how AllMyStuff and MyOwnMesh use this device.", icon: "▥" },
+  performanceFeature,
 ] as const;
 
 export type WorkspaceFeature = typeof workspaceFeatures[number];

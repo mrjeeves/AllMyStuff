@@ -185,6 +185,7 @@ pub fn offer_files(host: &NodeId, me: &NodeId, nonce: &str) -> ControlMessage {
 pub fn teardown(route_id: impl Into<String>) -> ControlMessage {
     ControlMessage::Route(RouteControl::Teardown {
         route_id: route_id.into(),
+        close_application: false,
     })
 }
 

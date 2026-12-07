@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app } from "../store.svelte";
-  import { clipboardWrite, deviceSupport, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
+  import { clipboardWrite, deviceSupport, isMobile, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
+  import LocalToolboxCard from "./LocalToolboxCard.svelte";
+
+  let { performance }: { performance?: Snippet } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
@@ -132,6 +135,7 @@
   </section>
 
   <section class="column" aria-label="Device information">
+    {#if desktop && !isMobile()}<LocalToolboxCard />{/if}
     <div class="support-card">
       <h2 class="device-name">{local ? displayName(local) : specs?.hostname || "This device"}</h2>
       <dl class="specs">
@@ -178,6 +182,7 @@
       {/if}
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
+    {@render performance?.()}
   </section>
 </div>
 

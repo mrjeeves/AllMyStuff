@@ -748,6 +748,17 @@ pub enum SiteControl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppControl {
+    /// A typed Toolbox request, admitted by the receiving device's existing
+    /// Remote Control permission.
+    Toolbox {
+        request: String,
+        operation: ToolboxOperation,
+    },
+    ToolboxResult {
+        request: String,
+        result: Option<serde_json::Value>,
+        error: Option<String>,
+    },
     /// Manage support on the authenticated recipient, never an arbitrary
     /// third-party node. The receiver requires owner/fleet authority.
     DeviceSupport {
@@ -928,6 +939,32 @@ pub enum AppControl {
     RestartDevice,
     /// An app-level command a newer build introduced. Ignored here rather
     /// than failing the enclosing [`ControlMessage`].
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToolboxOperation {
+    Catalog,
+    Health,
+    RecentEvents,
+    Start {
+        tool: String,
+    },
+    Status {
+        run: String,
+    },
+    ResizeWindow {
+        tool: String,
+        /// Drawable backing pixels when viewer_scale_milli is present.
+        width: u32,
+        height: u32,
+        #[serde(default)]
+        logical: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewer_scale_milli: Option<u32>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -1213,7 +1250,12 @@ pub enum RouteControl {
     /// "No" — with a human reason ("not authorized", "device busy").
     Reject { route_id: String, reason: String },
     /// "Stop" — either side can tear a live route down.
-    Teardown { route_id: String },
+    Teardown {
+        route_id: String,
+        /// An application viewer deliberately closed its dedicated console.
+        #[serde(default, skip_serializing_if = "is_false")]
+        close_application: bool,
+    },
     /// "Give me a clean decode entry *now*" — the viewer's decoder lost
     /// its place (a decode error, a rebuilt decoder) and shouldn't sit
     /// out the rest of the periodic IDR interval. The streaming side

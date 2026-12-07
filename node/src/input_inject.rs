@@ -60,6 +60,7 @@ enum Cmd {
         route: String,
         peer: String,
         action: InputAction,
+        application: Option<String>,
         lease: Arc<RouteLease>,
         on_error: Arc<dyn Fn(String, u64) + Send + Sync>,
     },
@@ -118,6 +119,7 @@ impl Injector {
         route: &str,
         peer: &str,
         action: InputAction,
+        application: Option<String>,
         on_error: Arc<dyn Fn(String, u64) + Send + Sync>,
     ) {
         let Some(lease) = self
@@ -134,6 +136,7 @@ impl Injector {
                 route: route.into(),
                 peer: peer.into(),
                 action,
+                application,
                 lease,
                 on_error,
             },
@@ -309,11 +312,12 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        let (route, action, lease, on_error) = match cmd {
+        let (route, action, application, lease, on_error) = match cmd {
             Cmd::Event {
                 route,
                 peer: _peer,
                 action,
+                application,
                 lease,
                 on_error,
                 ..
@@ -336,7 +340,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                         );
                     }
                 }
-                (route, action, lease, on_error)
+                (route, action, application, lease, on_error)
             }
             Cmd::ReleaseRoute { route, generation } => {
                 release_native_route(&mut enigo, &mut keys, &mut buttons, &route, generation);
@@ -356,6 +360,47 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
         if !lease.is_active() {
             continue;
         }
+        #[allow(unused_mut)]
+        let mut window_position = None;
+        #[cfg(not(windows))]
+        if application.is_some() {
+            continue;
+        }
+        #[cfg(windows)]
+        if let Some(tool) = application {
+            let accepted = crate::win_app::current(&tool).is_some_and(|target| {
+                if desktop.on_secure_desktop() {
+                    return false;
+                }
+                if !target.focused() {
+                    if matches!(action, InputAction::MouseButton { down: true, .. }) {
+                        target.focus();
+                    }
+                    return false;
+                }
+                match action {
+                    InputAction::MouseMove { x, y, .. } => {
+                        window_position = target.position(x, y);
+                        window_position.is_some()
+                    }
+                    InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
+                        target.cursor_is_inside()
+                    }
+                    InputAction::Key { .. } => true,
+                    _ => false,
+                }
+            });
+            if !accepted {
+                release_native_route(
+                    &mut enigo,
+                    &mut keys,
+                    &mut buttons,
+                    &route,
+                    lease.generation,
+                );
+                continue;
+            }
+        }
         let state_key = (route, lease.generation);
         let result = match action {
             InputAction::MouseMove { x, y, screen } => {
@@ -366,7 +411,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 // GetSystemMetrics is DPI-virtualized for an unaware process
                 // and made a 250%-scaled desktop look only 40% as large here.
                 let desktop = screens.virtual_bounds();
-                let (gx, gy) = rect.denorm(x, y);
+                let (gx, gy) = window_position.unwrap_or_else(|| rect.denorm(x, y));
                 move_mouse_global(&mut enigo, gx, gy, desktop)
             }
             // Pointer-lock deltas: native relative motion, straight through —
@@ -1087,7 +1132,13 @@ mod tests {
     }
 
     fn queue_event(injector: &Injector, route: &str) {
-        injector.apply(route, "peer", InputAction::Unknown, Arc::new(|_, _| {}));
+        injector.apply(
+            route,
+            "peer",
+            InputAction::Unknown,
+            None,
+            Arc::new(|_, _| {}),
+        );
     }
 
     #[test]
@@ -1217,6 +1268,7 @@ mod tests {
             "waiting",
             "startup-target",
             event("a", true),
+            None,
             on_error.clone(),
         );
         injector.begin_route("barrier");
@@ -1224,6 +1276,7 @@ mod tests {
             "barrier",
             "startup-barrier",
             event("b", true),
+            None,
             on_error.clone(),
         );
         assert_eq!(
@@ -1239,6 +1292,7 @@ mod tests {
             "barrier",
             "startup-barrier",
             event("b", false),
+            None,
             on_error.clone(),
         );
         assert_eq!(
@@ -1250,7 +1304,13 @@ mod tests {
             "revoked 'a' was never injected"
         );
         injector.begin_route("waiting");
-        injector.apply("waiting", "startup-target", event("c", true), on_error);
+        injector.apply(
+            "waiting",
+            "startup-target",
+            event("c", true),
+            None,
+            on_error,
+        );
         assert_eq!(
             target_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             (u32::from('c'), true)

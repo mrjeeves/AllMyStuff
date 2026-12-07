@@ -225,7 +225,7 @@ fn render_update_now(outcome: &allmystuff_updater::UpdateNowOutcome) -> String {
 }
 
 fn main() -> ExitCode {
-    if let Some(code) = allmystuff_node::native_smb_helper_if_requested() {
+    if let Some(code) = allmystuff_node::native_helper_if_requested() {
         return code;
     }
     // One-shot CLI verbs (`--version`, `update`) run before we touch logging or

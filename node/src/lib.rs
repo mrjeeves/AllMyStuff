@@ -82,6 +82,8 @@ mod fleetfiles_storage;
 /// live. The id→path resolution a folder share turns on: the path never
 /// crosses the wire, so a peer names only the minted id.
 pub mod folders;
+#[cfg(windows)]
+mod gpu_diagnostics;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod gpu_performance;
 /// The GPU frame lane — D3D11 VideoProcessor colour conversion + a DXGI
@@ -137,6 +139,8 @@ pub(crate) mod os_perf;
 pub mod ownership;
 #[cfg(windows)]
 pub mod pawnio;
+#[cfg(windows)]
+mod pdh;
 mod performance;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod performance_temperatures;
@@ -151,13 +155,19 @@ pub(crate) mod smb_drives;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix_smb_mount;
 
-/// Dispatch the one-shot native mount operation before starting a desktop node.
-pub fn native_smb_helper_if_requested() -> Option<std::process::ExitCode> {
+/// Dispatch an internal native helper before starting a desktop node.
+pub fn native_helper_if_requested() -> Option<std::process::ExitCode> {
+    #[cfg(all(windows, feature = "host"))]
+    return win_app::run_if_requested();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         unix_smb_mount::run_helper_if_requested()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "host")
+    )))]
     None
 }
 
@@ -177,6 +187,7 @@ pub mod terminal;
 #[cfg(not(feature = "host"))]
 #[path = "stubs/terminal.rs"]
 pub mod terminal;
+pub(crate) mod toolbox;
 #[cfg(feature = "host")]
 pub mod video;
 #[cfg(not(feature = "host"))]
@@ -206,6 +217,8 @@ pub(crate) mod windows_cloud_files;
 // Windows screen capture (in-house DXGI). Declared on every target — the
 // module is internally `cfg`-gated to a stub off Windows, exactly as it was
 // when it lived in the GUI binary.
+#[cfg(all(windows, feature = "host"))]
+mod win_app;
 pub mod win_capture;
 // Windows privilege posture + desktop following: whether a support session can
 // actually reach elevated repair tooling (Event Viewer, Services, regedit) and

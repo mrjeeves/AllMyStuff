@@ -182,9 +182,10 @@ mod imp {
     use std::path::Path;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_BAD_DEVICE, ERROR_CONNECTION_UNAVAIL,
-        ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_NOT_CONNECTED,
-        ERROR_PATH_NOT_FOUND, FALSE, HANDLE, NO_ERROR, TRUE, WAIT_OBJECT_0,
+        CloseHandle, DuplicateHandle, GetLastError, LocalFree, DUPLICATE_SAME_ACCESS,
+        ERROR_BAD_DEVICE, ERROR_CONNECTION_UNAVAIL, ERROR_FILE_NOT_FOUND,
+        ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_NOT_CONNECTED, ERROR_PATH_NOT_FOUND,
+        FALSE, HANDLE, NO_ERROR, TRUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::NetworkManagement::WNet::{
         WNetAddConnection2W, WNetCancelConnection2W, WNetGetConnectionW, NETRESOURCEW,
@@ -199,8 +200,11 @@ mod imp {
         TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, QueryDosDeviceW};
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
     use windows_sys::Win32::System::RemoteDesktop::{
-        WTSEnumerateProcessesW, WTSFreeMemory, WTSGetActiveConsoleSessionId,
+        WTSEnumerateProcessesW, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQueryUserToken,
         WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
     };
     use windows_sys::Win32::System::StationsAndDesktops::{
@@ -208,10 +212,12 @@ mod imp {
         SetThreadDesktop,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateProcessAsUserW, GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, OpenProcess,
-        OpenProcessToken, OpenThreadToken, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW,
-        CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
-        STARTUPINFOW,
+        CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess, GetCurrentThread,
+        GetCurrentThreadId, InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken,
+        OpenThreadToken, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+        CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTUPINFOEXW, STARTUPINFOW,
     };
 
     use super::{Integrity, Posture};
@@ -856,6 +862,175 @@ mod imp {
     /// session is being transferred.
     const NO_SESSION: u32 = 0xFFFF_FFFF;
 
+    /// Launch a fixed desktop tool in the active user's security context,
+    /// with their environment, even when the host node is LocalSystem.
+    pub(crate) fn launch_as_signed_in_user(exe: &Path, args: &[&str]) -> Result<u32, String> {
+        launch_desktop_tool(exe, args, &[]).map(|(pid, _)| pid)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn launch_capture_as_signed_in_user(
+        exe: &Path,
+        args: &[&str],
+        pipe: &std::io::PipeWriter,
+        target: &std::os::windows::io::OwnedHandle,
+    ) -> Result<std::os::windows::io::OwnedHandle, String> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+
+        let duplicate = |handle, access, flags| {
+            let mut inherited = std::ptr::null_mut();
+            // SAFETY: Both source handles remain owned by the caller. A
+            // successful duplicate transfers ownership to this function.
+            unsafe {
+                let process = GetCurrentProcess();
+                if DuplicateHandle(
+                    process,
+                    handle,
+                    process,
+                    &mut inherited,
+                    access,
+                    TRUE,
+                    flags,
+                ) == 0
+                {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                Ok(OwnedHandle::from_raw_handle(inherited))
+            }
+        };
+        // The signed-in user may not be able to open an elevated tool's
+        // process. Give the worker only the right to wait for that process.
+        let target = duplicate(target.as_raw_handle(), PROCESS_SYNCHRONIZE, 0)?;
+        let pipe = duplicate(pipe.as_raw_handle(), 0, DUPLICATE_SAME_ACCESS)?;
+        let handles = [pipe.as_raw_handle(), target.as_raw_handle()];
+        let [output, lifetime] = handles.map(|handle| (handle as usize).to_string());
+        let mut args = args.to_vec();
+        args.extend([output.as_str(), lifetime.as_str()]);
+        launch_desktop_tool(exe, &args, &handles).map(|(_, child)| child)
+    }
+
+    struct InheritedHandleList {
+        _storage: Vec<usize>,
+        list: LPPROC_THREAD_ATTRIBUTE_LIST,
+    }
+
+    impl InheritedHandleList {
+        fn new(handles: &[HANDLE]) -> Result<Self, String> {
+            unsafe {
+                let mut bytes = 0;
+                InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut bytes);
+                let mut storage = vec![0_usize; bytes.div_ceil(std::mem::size_of::<usize>())];
+                let list = storage.as_mut_ptr().cast();
+                if InitializeProcThreadAttributeList(list, 1, 0, &mut bytes) == 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                let attributes = Self {
+                    _storage: storage,
+                    list,
+                };
+                if UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handles.as_ptr().cast(),
+                    std::mem::size_of_val(handles),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                ) == 0
+                {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+                Ok(attributes)
+            }
+        }
+    }
+
+    impl Drop for InheritedHandleList {
+        fn drop(&mut self) {
+            unsafe { DeleteProcThreadAttributeList(self.list) };
+        }
+    }
+
+    fn launch_desktop_tool(
+        exe: &Path,
+        args: &[&str],
+        inherited: &[HANDLE],
+    ) -> Result<(u32, std::os::windows::io::OwnedHandle), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+        let session = active_console_session();
+        if session == NO_SESSION || session == 0 {
+            return Err("There is no signed-in Windows desktop.".into());
+        }
+        let handles = (!inherited.is_empty())
+            .then(|| InheritedHandleList::new(inherited))
+            .transpose()?;
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: All pointers refer to owned, live storage. Only this
+        // function owns the token, environment and returned process handles.
+        unsafe {
+            if WTSQueryUserToken(session, &mut token) == 0 {
+                return Err(format!(
+                    "Finding the signed-in user: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let mut environment = std::ptr::null_mut();
+            if CreateEnvironmentBlock(&mut environment, token, FALSE) == 0 {
+                let error = std::io::Error::last_os_error();
+                CloseHandle(token);
+                return Err(format!("Loading the user's environment: {error}"));
+            }
+            let program: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+            let mut command: Vec<u16> = super::quote_command(exe, args)
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            let mut desktop: Vec<u16> = "WinSta0\\Default".encode_utf16().chain([0]).collect();
+            let mut startup = STARTUPINFOEXW::default();
+            let mut flags = CREATE_UNICODE_ENVIRONMENT;
+            startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+            startup.StartupInfo.lpDesktop = desktop.as_mut_ptr();
+            if let Some(handles) = &handles {
+                startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+                startup.lpAttributeList = handles.list;
+                flags |= EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW;
+            }
+            let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+            let directory: Option<Vec<u16>> = exe
+                .parent()
+                .map(|path| path.as_os_str().encode_wide().chain([0]).collect());
+            let ok = CreateProcessAsUserW(
+                token,
+                program.as_ptr(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                i32::from(handles.is_some()),
+                flags,
+                environment,
+                directory
+                    .as_ref()
+                    .map_or(std::ptr::null(), |path| path.as_ptr()),
+                &startup.StartupInfo,
+                &mut process,
+            );
+            let error = std::io::Error::last_os_error();
+            DestroyEnvironmentBlock(environment);
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(format!("Opening the Windows tool: {error}"));
+            }
+            CloseHandle(process.hThread);
+            Ok((
+                process.dwProcessId,
+                OwnedHandle::from_raw_handle(process.hProcess),
+            ))
+        }
+    }
+
     /// Launch `exe args` as **`SYSTEM` in the interactive console session**.
     ///
     /// This is the whole point of the background service. A service runs in
@@ -1269,6 +1444,10 @@ mod imp {
     }
 }
 
+#[cfg(all(windows, feature = "host"))]
+pub(crate) use imp::launch_capture_as_signed_in_user;
+#[cfg(all(windows, test, feature = "host"))]
+pub(crate) use imp::launch_in_console_session;
 pub use imp::{
     active_console_session, connect_interactive_user_network_mapping, current_posture,
     disconnect_interactive_user_network_mapping_if_matches, dos_device_targets,
@@ -1278,7 +1457,7 @@ pub use imp::{
 #[cfg(windows)]
 pub(crate) use imp::{
     assigned_drive_mask, effective_user_sid, interactive_user_assigned_drive_mask,
-    interactive_user_call, interactive_user_download,
+    interactive_user_call, interactive_user_download, launch_as_signed_in_user,
 };
 
 /// Whether this build targets Windows at all, hoisted here so callers don't

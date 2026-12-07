@@ -460,50 +460,26 @@
       </button>
     {/if}
 
-    <!-- Open a remote control session: the pikvm-style handle for this
-         machine's screen, audio passthrough and control. Owner/fleet only —
-         sharing is one-directional: when you share your stuff *with* someone,
-         their machine isn't yours to drive, so it never offers a remote
-         control (the far side would refuse it anyway).
-
-         A CEC customer is the exception: they authorized you by their own
-         consent grant, so the button dials straight through exactly like the
-         Help sidebar's "Open" — the customer's node auto-approves on a live
-         standing grant, else re-prompts — instead of opening the CEC settings
-         tab (which is what the generic console open does for a customer, and
-         read as "the button just opens settings and doesn't work"). -->
     {#if cecPeer}
       <button
         class="btn primary console-open"
         disabled={app.cecDialing}
-        title="Connect and open their screen: they approve unless a standing grant still covers you"
+        title="Open chat and Toolbox after approval"
         onclick={() => {
           if (cecPeer) void app.reconnectCec(cecPeer.node);
         }}
       >
-        🖥 Remote Control
+        Open Support
+        {#if app.supportChatUnread(cecPeer.node)}<span class="chat-unread">{app.supportChatUnread(cecPeer.node)}</span>{/if}
       </button>
     {:else if isRemoteApp && app.consoleAccess(node).remote}
       <button class="btn primary console-open" onclick={() => app.openConsole(node.id)}>
         🖥 Remote Control
       </button>
     {/if}
-
-    <!-- Chat with a CEC customer: a real pop-out window to message them
-         ("close the browser and reopen it"). Like Remote Control it dials the
-         customer first (auto-approves on a live grant, else re-prompts), so a
-         technician can start a chat before — or instead of — taking the screen;
-         only the chat opens on approval, not the console. It also opens on its
-         own the moment a session goes active; this is the manual open / dial,
-         with an unread badge for lines that arrived while it was closed. -->
-    {#if cecPeer}
-      <button
-        class="btn console-open"
-        disabled={app.cecDialing}
-        title="Connect and open a chat with this device"
-        onclick={() => cecPeer && void app.chatWithCustomer(cecPeer.node)}
-      >
-        💬 Chat{#if app.chatUnread[cecPeer.node]}<span class="chat-unread">{app.chatUnread[cecPeer.node]}</span>{/if}
+    {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote}
+      <button class="btn console-open" onclick={() => app.openToolbox(node.id)}>
+        Toolbox
       </button>
     {/if}
 

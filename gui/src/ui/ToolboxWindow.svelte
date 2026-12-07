@@ -1,0 +1,645 @@
+<script lang="ts">
+  import { onMount, untrack } from "svelte";
+  import { app } from "../store.svelte";
+  import { onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxEventHistory, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import CecChatWindow from "./CecChatWindow.svelte";
+  import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
+
+  let { peer, support }: { peer: string; support: boolean } = $props();
+  const remote = $derived(peer !== "local");
+  const device = $derived(remote ? app.machineByAnyId(peer) : app.localNode);
+  const name = $derived(device?.label ?? (remote ? "This remote device" : "This device"));
+  const toolboxAvailable = $derived(!remote || device?.features?.includes("toolbox-v1") === true);
+  const groups = [
+    { id: "checks", label: "Checks" },
+    { id: "repairs", label: "Repairs" },
+    { id: "desktop", label: "Desktop tools" },
+    { id: "advanced", label: "System utilities" },
+  ] as const;
+  const indicators = {
+    passed: { symbol: "✓", label: "Passed" },
+    attention: { symbol: "!", label: "Needs attention" },
+    issue: { symbol: "!", label: "Action needed" },
+    unknown: { symbol: "?", label: "Unavailable" },
+  } as const;
+  const timestamps = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+  let tools = $state<ToolboxTool[]>([]);
+  let checks = $state<ToolboxCheck[]>([]);
+  let runs = $state<ToolboxRun[]>([]);
+  let statusErrors = $state<Record<string, { message: string; unavailable: boolean }>>({});
+  let starting = $state<string[]>([]);
+  let loading = $state(true);
+  let error = $state("");
+  let healthError = $state("");
+  let canElevate = $state(true);
+  let healthLoading = $state(false);
+  let fixing = $state(false);
+  let fixMessage = $state("");
+  let wizard = $state<boolean | undefined>();
+  let recentEventsAvailable = $state(false);
+  let recentEventsLoading = $state(false);
+  let recentEventsError = $state(false);
+  let recentEvents = $state<ToolboxEventHistory>();
+  const eventSources = [
+    { key: "system", label: "Critical System events", tool: "event_viewer", action: "Open Event Viewer" },
+    { key: "reliability", label: "Reliability Monitor failures", tool: "reliability_monitor", action: "Open Reliability Monitor" },
+  ] as const;
+  const localAdvancedKey = "ams.toolbox.advanced";
+  let advanced = $state(untrack(() => {
+    if (remote) return true;
+    try { return localStorage.getItem(localAdvancedKey) === "1"; }
+    catch { return false; }
+  }));
+  const passed = $derived(checks.filter((check) => check.state === "passed").length);
+  const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
+  const needsElevation = $derived(!canElevate && checks.some((check) =>
+    tools.some((tool) => tool.elevated && (tool.id === check.action?.tool || tool.id === check.fix?.tool))));
+  const automaticSteps = $derived(checks.flatMap((check) => {
+    if (check.state === "passed") return [];
+    return [check.fix, check.action].flatMap((action) => {
+      if (!action?.automatic) return [];
+      const tool = tools.find((tool) => tool.id === action.tool);
+      return tool && !tool.open && !tool.remote_window && (!tool.elevated || canElevate)
+        ? [{ tool, repair: action === check.fix, recheck: check.action?.tool }]
+        : [];
+    });
+  }));
+  let disposed = false;
+  let refreshAfterHealth = false;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
+  let fixJob: {
+    id: string;
+    failedReads: number;
+    resolve: (result: ToolboxRun["result"]) => void;
+  } | undefined;
+
+  function toggleAdvanced() {
+    advanced = !advanced;
+    if (remote) return;
+    try { localStorage.setItem(localAdvancedKey, advanced ? "1" : "0"); }
+    catch { /* Keep the choice for this window if storage is unavailable. */ }
+  }
+
+  async function loadCatalog() {
+    loading = true;
+    error = "";
+    try {
+      const catalog = await toolboxCatalog(peer);
+      if (disposed) return;
+      tools = catalog.tools;
+      wizard = catalog.wizard === true;
+      if (wizard && !fixing) void refreshHealth();
+      recentEventsAvailable = catalog.recent_events === true;
+      if (recentEventsAvailable) void refreshRecentEvents();
+    }
+    catch (reason) { error = String(reason); }
+    finally { loading = false; }
+  }
+
+  async function refreshHealth(afterRun = false) {
+    if (!wizard || disposed) return false;
+    if (healthLoading) {
+      refreshAfterHealth ||= afterRun;
+      return false;
+    }
+    healthLoading = true;
+    healthError = "";
+    try {
+      const snapshot = await toolboxHealth(peer);
+      if (disposed) return false;
+      checks = snapshot.checks;
+      canElevate = snapshot.elevated;
+      return true;
+    } catch (reason) {
+      if (!disposed) healthError = String(reason);
+      return false;
+    } finally {
+      healthLoading = false;
+      if (refreshAfterHealth) {
+        refreshAfterHealth = false;
+        void refreshHealth();
+      }
+    }
+  }
+
+  async function refreshRecentEvents() {
+    if (recentEventsLoading || disposed) return;
+    recentEventsLoading = true;
+    recentEventsError = false;
+    try {
+      const snapshot = await toolboxRecentEvents(peer);
+      if (!disposed) recentEvents = snapshot;
+    } catch {
+      if (!disposed) recentEventsError = true;
+    } finally {
+      recentEventsLoading = false;
+    }
+  }
+
+  function refreshWizard() {
+    fixMessage = "";
+    void refreshHealth();
+    if (recentEventsAvailable) void refreshRecentEvents();
+  }
+
+  onMount(() => {
+    void app.init();
+    let stopWatching = () => {};
+    if (remote) {
+      void onToolboxOpened(() => { advanced = true; }).then((stop) => {
+        if (disposed) stop();
+        else stopWatching = stop;
+      }).catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      clearTimeout(statusTimer);
+      finishFixJob(null);
+      stopWatching();
+    };
+  });
+
+  $effect(() => {
+    if (app.backendConnected && toolboxAvailable) void loadCatalog();
+  });
+
+  $effect(() => { void setWindowTitle(`${support ? "Support" : "Toolbox"} · ${name}`); });
+
+  const pendingRun = (run: ToolboxRun) => !run.result && !statusErrors[run.run]?.unavailable;
+  const toolBusy = (id: string) => starting.includes(id) || runs.some((run) => run.tool === id && pendingRun(run));
+  const canFix = $derived(automaticSteps.length > 0 && !fixing && !healthLoading && !healthError
+    && !starting.length && !runs.some(pendingRun));
+
+  function finishFixJob(result: ToolboxRun["result"]) {
+    const waiting = fixJob;
+    fixJob = undefined;
+    waiting?.resolve(result);
+  }
+
+  async function fixAll() {
+    if (!canFix || disposed) return;
+    fixing = true;
+    fixMessage = "Rechecking Wizard…";
+    const checksRun = new Set<string>();
+    const repairsRun = new Set<string>();
+    try {
+      while (await refreshHealth()) {
+        const next = automaticSteps.find(({ tool, repair }) =>
+          !(repair ? repairsRun : checksRun).has(tool.id));
+        if (!next) {
+          const remaining = checks.length - passed;
+          fixMessage = remaining === 0 ? "All Wizard checks passed."
+            : `Automatic checks finished. ${remaining} ${remaining === 1 ? "check still needs" : "checks still need"} review.`;
+          return;
+        }
+        const { tool, repair, recheck } = next;
+        (repair ? repairsRun : checksRun).add(tool.id);
+        fixMessage = `Running ${tool.title}…`;
+        const run = await launch(tool);
+        if (disposed) return;
+        if (!run) {
+          fixMessage = `Couldn’t confirm ${tool.title} started. Check Activity before retrying.`;
+          return;
+        }
+        const result = run.result ?? await new Promise<ToolboxRun["result"]>((resolve) => {
+          fixJob = { id: run.run, failedReads: 0, resolve };
+        });
+        if (disposed) return;
+        if (!result) {
+          fixMessage = `Couldn’t confirm ${tool.title} finished. Check Activity before retrying.`;
+          return;
+        }
+        if (repair && result.success && recheck) checksRun.delete(recheck);
+        fixMessage = "Rechecking Wizard…";
+      }
+      if (!disposed) fixMessage = "Couldn’t refresh Wizard to verify the remaining checks.";
+    } finally {
+      fixing = false;
+    }
+  }
+
+  function scheduleStatus() {
+    if (!disposed && statusTimer === undefined && runs.some(pendingRun)) {
+      statusTimer = setTimeout(refreshStatus, 1800);
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const pending = runs.filter(pendingRun);
+      const statuses = await Promise.allSettled(pending.map((run) => toolboxStatus(peer, run.run)));
+      if (disposed) return;
+      let completed = false;
+      for (const [index, item] of statuses.entries()) {
+        const id = pending[index].run;
+        if (item.status === "fulfilled") {
+          completed ||= !!item.value.result;
+          runs = runs.map((run) => run.run === item.value.run ? item.value : run);
+          delete statusErrors[id];
+          if (fixJob?.id === id) {
+            fixJob.failedReads = 0;
+            if (item.value.result) finishFixJob(item.value.result);
+          }
+        } else {
+          const message = String(item.reason);
+          statusErrors[id] = { message, unavailable: message.includes("This Toolbox run is no longer available.") };
+          if (fixJob?.id === id && (statusErrors[id].unavailable || ++fixJob.failedReads >= 3)) {
+            finishFixJob(null);
+          }
+        }
+      }
+      if (completed && !fixing) void refreshHealth(true);
+    } finally {
+      statusTimer = undefined;
+      scheduleStatus();
+    }
+  }
+
+  async function launch(tool: ToolboxTool): Promise<ToolboxRun | undefined> {
+    if (toolBusy(tool.id) || (tool.elevated && !canElevate)) return;
+    error = "";
+    starting = [...starting, tool.id];
+    try {
+      if (remote && tool.remote_window) {
+        const cap = app.capsOf(device?.id ?? peer).find((item) => item.id.endsWith(":application:" + tool.id));
+        if (!cap) throw new Error("The remote app window is still connecting.");
+        if (!await openVideoWindow(`cap:${cap.id}`, `${tool.title} · ${name}`)) {
+          throw new Error("The application console could not open.");
+        }
+      } else {
+        const run = await toolboxStart(peer, tool.id);
+        if (disposed) return;
+        runs = [run, ...runs].filter((entry, index) => index < 12 || pendingRun(entry));
+        statusErrors = Object.fromEntries(runs.flatMap(({ run }) => statusErrors[run] ? [[run, statusErrors[run]]] : []));
+        scheduleStatus();
+        return run;
+      }
+    } catch (reason) {
+      error = String(reason);
+    } finally {
+      starting = starting.filter((id) => id !== tool.id);
+    }
+    return undefined;
+  }
+
+  function exportOutput(run: ToolboxRun) {
+    if (!run.result) return;
+    const blob = new Blob([run.result.output, "\n"], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `allmystuff-${run.tool}.txt`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+</script>
+
+<main class="toolbox" class:with-chat={support}>
+  {#if support}
+    <aside aria-label="Support chat"><CecChatWindow {peer} embedded /></aside>
+  {/if}
+  <section class="content" aria-label="Device Toolbox">
+    <header>
+      <div><h1>Toolbox</h1><p>{name}</p></div>
+      <div class="actions">
+        {#if !support && remote && device}
+          <button class="btn small" onclick={() => app.openConsole(device.id)}>Remote Control</button>
+        {/if}
+        {#if tools.length}
+          <button class="btn small advanced-toggle" class:active={advanced} aria-expanded={advanced}
+            aria-controls="advanced-toolbox" onclick={toggleAdvanced}>
+            Advanced <span aria-hidden="true">{advanced ? "▾" : "▸"}</span>
+          </button>
+        {/if}
+      </div>
+    </header>
+    {#if error}
+      <div class="error" role="status">{error} <button class="btn small" onclick={() => { void loadCatalog().then(scheduleStatus); }}>Retry</button></div>
+    {/if}
+    {#if remote && device && !toolboxAvailable}
+      <p>Update AllMyStuff on this device to use its Toolbox.</p>
+    {:else if loading}
+      <p role="status">Loading tools…</p>
+    {:else if !error && !tools.length && !wizard}
+      <p>This device has no supported Toolbox tools.</p>
+    {/if}
+    {#if wizard !== undefined}
+      <div class="workspace" class:split={advanced}>
+        <section class="pane wizard" aria-label="Health Wizard">
+          <div class="pane-heading">
+            <div>
+              <h2>Wizard</h2>
+              {#if checks.length}
+                <div class="totals" aria-label="Health overview">
+                  <span class="passed">{passed} of {checks.length} passed</span>
+                  {#if needsAttention}<span class="attention">{needsAttention} need attention</span>{/if}
+                </div>
+              {/if}
+            </div>
+            {#if wizard}
+              <div class="wizard-actions">
+                <button class="btn small" disabled={healthLoading || recentEventsLoading || fixing} onclick={refreshWizard}>
+                  {healthLoading || recentEventsLoading ? "Checking…" : "Refresh status"}
+                </button>
+                <button class="btn primary fix-all" disabled={!canFix}
+                  title={automaticSteps.length ? "Run the available automatic checks and repairs" : "No automatic checks or repairs are available"}
+                  onclick={() => void fixAll()}>
+                  {fixing ? "Fixing…" : "Fix All"}
+                </button>
+              </div>
+            {/if}
+          </div>
+          {#if fixMessage}<p class="fix-summary" role="status">{fixMessage}</p>{/if}
+          {#if !wizard}
+            <p class="notice">Update AllMyStuff on this device to use Wizard.</p>
+          {:else if healthError}
+            <p class="notice error" role="status">{healthError}{checks.length ? " Showing the last reading." : ""}</p>
+          {:else if healthLoading && !checks.length}
+            <p class="notice" role="status">Reading system health…</p>
+          {/if}
+          {#if needsElevation}
+            <p class="notice">Start Always On or run AMS as administrator to run system scans and repairs.</p>
+          {/if}
+          <ul class="checklist" aria-busy={healthLoading}>
+            {#each checks as check (check.id)}
+              {@const indicator = indicators[check.state]}
+              {@const actions = [check.action, check.fix]}
+              {@const run = runs.find((entry) => actions.some((action) => action?.tool === entry.tool))}
+              <li class="check">
+                <div class="check-body">
+                  <span class="indicator {check.state}" aria-hidden="true">{indicator.symbol}</span>
+                  <div class="check-copy">
+                    <div class="check-title">
+                      <h3>{check.title}</h3>
+                      <span class="check-state {check.state}">{indicator.label}</span>
+                    </div>
+                    {#if !check.graphics?.length}<p>{check.summary}</p>{/if}
+                    {#if check.meter}
+                      {@const value = `${Math.round(check.meter.percent)}% ${check.meter.label}`}
+                      <div class="check-meter {check.state}">
+                        <div class="meter-track" role="meter" aria-label={check.title}
+                          aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.meter.percent} aria-valuetext={value}>
+                          <span style:width={`${check.meter.percent}%`}></span>
+                        </div>
+                        <span class="meter-value" aria-hidden="true">{value}</span>
+                      </div>
+                    {/if}
+                    {#if check.checked_at !== null}
+                      <small>Checked {timestamps.format(check.checked_at * 1000)}</small>
+                    {/if}
+                    {#if check.last_update_at !== undefined}
+                      <small>Windows updated {timestamps.format(check.last_update_at * 1000)}</small>
+                    {/if}
+                  </div>
+                  <div class="check-actions">
+                    {#each actions as action}
+                      {#if action}
+                        {@const tool = tools.find((tool) => tool.id === action.tool)}
+                        {#if tool}
+                          <button class="btn small" class:fix={action === check.fix} title={tool.description}
+                            aria-label={`${action.label} · ${check.title}`}
+                            disabled={(fixing && !tool.open) || toolBusy(tool.id) || (tool.elevated && !canElevate)}
+                            onclick={() => void launch(tool)}>
+                            {starting.includes(tool.id) ? "Starting…" : toolBusy(tool.id) ? "Running…" : action.label}
+                          </button>
+                        {/if}
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
+                {#if check.details?.length}
+                  <dl class="health-details">
+                    {#each check.details as detail (detail.label)}
+                      <dt>{detail.label}</dt>
+                      <dd class={detail.state}>{detail.value}</dd>
+                    {/each}
+                  </dl>
+                {/if}
+                {#if check.graphics?.length}
+                  {@const primary = check.graphics.find((gpu) => gpu.owns_primary_monitor)}
+                  <ul class="graphics-adapters" aria-label="Graphics adapters">
+                    {#each check.graphics as gpu}
+                      {@const width = gpu.current_link_width}
+                      {@const maximum = gpu.maximum_link_width}
+                      {@const reduced = gpu.integrated !== true && width !== null && maximum !== null && width < maximum}
+                      <li>
+                        <div class="graphics-name">
+                          <strong>{gpu.name}</strong>
+                          {#if gpu.integrated !== null}<small>{gpu.integrated ? "Integrated" : "Discrete"}</small>{/if}
+                        </div>
+                        <dl>
+                          {#if gpu.integrated !== true || width !== null}
+                            <dt>PCIe link</dt>
+                            <dd class:attention={reduced}>
+                              {width === null ? "Unavailable" : `PCIe x${width}`}{reduced ? ` of x${maximum} maximum` : ""}
+                            </dd>
+                          {/if}
+                          <dt>Monitor</dt>
+                          <dd>{gpu.owns_primary_monitor ? "Primary monitor connected"
+                            : primary ? `Primary monitor on ${primary.name}` : "Primary monitor unavailable"}</dd>
+                        </dl>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if run}
+                  <ToolboxRunStatus {run} title={check.title} waiting={statusErrors[run.run]} />
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if recentEventsAvailable}
+            <section class="group recent-events" aria-label="Recent Windows events" aria-busy={recentEventsLoading}>
+              <h3>Recent Windows events</h3>
+              {#if recentEventsError}
+                <p class="notice error" role="status">Couldn’t refresh event history.{recentEvents ? " Showing the last reading." : ""}</p>
+              {/if}
+              {#each eventSources as source (source.key)}
+                {@const entries = recentEvents?.[source.key]}
+                {@const tool = tools.find((tool) => tool.id === source.tool)}
+                <details>
+                  <summary>
+                    <strong>{source.label}</strong>
+                    <span>{entries ? entries.length : recentEventsLoading ? "Reading…" : "Unavailable"}</span>
+                  </summary>
+                  {#if entries?.length}
+                    <ol class="event-list">
+                      {#each entries as entry (`${entry.log}:${entry.record}`)}
+                        <li>
+                          <p>{entry.message}</p>
+                          <small>{timestamps.format(entry.at * 1000)} · {entry.source} · ID {entry.id}</small>
+                        </li>
+                      {/each}
+                    </ol>
+                  {:else}
+                    <p class="event-empty">{entries ? "No matching events found." : recentEventsLoading ? "Reading event history…" : "Event history is unavailable."}</p>
+                  {/if}
+                  {#if tool}
+                    <button class="btn small" disabled={toolBusy(tool.id)} onclick={() => void launch(tool)}>{source.action}</button>
+                  {/if}
+                </details>
+              {/each}
+            </section>
+          {/if}
+          {#if runs.length}
+            <section class="group activity">
+              <h3>Activity</h3>
+              {#each runs as run, index (run.run)}
+                {@const waiting = statusErrors[run.run]}
+                <details open={index === 0 || pendingRun(run)}>
+                  <summary>
+                    <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
+                    <span class:failed={run.result?.success === false}>
+                      {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
+                    </span>
+                  </summary>
+                  {#if run.result?.output || run.output}
+                    <pre>{run.result?.output ?? run.output}</pre>
+                  {/if}
+                  {#if run.result}
+                    <button class="btn small" onclick={() => exportOutput(run)}>Export output</button>
+                  {/if}
+                </details>
+              {/each}
+            </section>
+          {/if}
+        </section>
+        {#if advanced}
+          <section class="pane advanced" id="advanced-toolbox" aria-label="Advanced Toolbox">
+            <div class="pane-heading"><h2>Advanced</h2></div>
+            {#each groups as group (group.id)}
+              {@const available = tools.filter((tool) => tool.group === group.id)}
+              {#if available.length}
+                <section class="group">
+                  <h3>{group.label}</h3>
+                  <div class="tools">
+                    {#each available as tool (tool.id)}
+                      {@const run = runs.find((entry) => entry.tool === tool.id)}
+                      <div class="tool">
+                        <button class="tool-action" disabled={(fixing && !tool.open) || toolBusy(tool.id) || (tool.elevated && !canElevate)}
+                          onclick={() => void launch(tool)}>
+                          <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
+                          <span class="verb">
+                            {starting.includes(tool.id) ? "Starting…" : toolBusy(tool.id) ? "Running…" :
+                              tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" :
+                              tool.report ? "Report" : "Run"}
+                          </span>
+                        </button>
+                        {#if run && !starting.includes(tool.id)}
+                          <ToolboxRunStatus {run} title={tool.title} waiting={statusErrors[run.run]} />
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                </section>
+              {/if}
+            {/each}
+          </section>
+        {/if}
+      </div>
+    {/if}
+  </section>
+</main>
+
+<style>
+  .toolbox { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
+  .with-chat { grid-template-columns: clamp(15rem, 30%, 22rem) minmax(0, 1fr); }
+  aside { min-height: 0; border-inline-end: 1px solid var(--line); }
+  .content { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
+  header, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
+  header { padding: 0.82rem 1.1rem; border-bottom: 1px solid var(--line); }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 1.55rem; }
+  p, small { color: var(--ink-soft); }
+  .advanced-toggle { display: inline-flex; align-items: center; gap: 0.45rem; }
+  .advanced-toggle.active { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
+  .workspace { display: grid; flex: 1; min-height: 0; }
+  .workspace.split { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .pane { min-width: 0; overflow: auto; padding: 1rem 1.1rem; }
+  .wizard > * { max-width: 52rem; margin-inline: auto; }
+  .advanced { background: var(--surface); border-inline-start: 1px solid var(--line); }
+  .pane-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0.45rem; margin-bottom: 0.8rem; }
+  .wizard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .fix-all { min-height: 2.75rem; min-width: 6.5rem; justify-content: center; padding-inline: 1.2rem; font-weight: 750; }
+  .fix-all:disabled { opacity: 0.52; }
+  .fix-summary { font-size: 0.83rem; margin-bottom: 0.65rem; }
+  h2 { font-size: 1.11rem; }
+  .totals { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; font-size: 0.78rem; margin-top: 0.22rem; }
+  .checklist { display: grid; gap: 0.48rem; list-style: none; padding: 0; margin-block: 0; }
+  .check { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
+  .check-body { padding: 0.68rem 0.72rem; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0.48rem 0.62rem; }
+  .indicator { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--surface-2); font-weight: 750; }
+  .passed { color: var(--ok); }
+  .attention { color: var(--warn); }
+  .issue { color: var(--danger); }
+  .unknown { color: var(--ink-soft); }
+  .indicator.passed { background: var(--ok-soft); }
+  .indicator.attention { background: var(--warn-soft); }
+  .indicator.issue { background: var(--danger-soft); }
+  .check-copy { display: grid; gap: 0.25rem; }
+  .check-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.18rem 0.55rem; }
+  .check-title h3 { font-size: 0.97rem; font-weight: 680; }
+  .check-state { font-size: 0.72rem; font-weight: 650; }
+  .check-copy p { font-size: 0.83rem; line-height: 1.4; }
+  .check-copy small { font-size: 0.72rem; }
+  .check-meter {
+    --meter-color: var(--accent);
+    display: flex; align-items: center; gap: 0.55rem; width: min(100%, 24rem);
+  }
+  .check-meter.attention { --meter-color: var(--warn); }
+  .meter-track {
+    flex: 1; height: 0.42rem; overflow: hidden;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  }
+  .meter-track span { display: block; height: 100%; border-radius: inherit; background: var(--meter-color); }
+  .meter-value { font-size: 0.73rem; font-weight: 650; white-space: nowrap; color: var(--ink-soft); }
+  .health-details {
+    display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 0.28rem 0.72rem;
+    margin: 0; padding: 0.5rem 0.95rem 0.66rem; border-top: 1px solid var(--line);
+    font-size: 0.79rem;
+  }
+  .health-details dt { color: var(--ink-soft); }
+  .health-details dd { margin: 0; overflow-wrap: anywhere; }
+  .graphics-adapters { margin: 0; padding: 0.15rem 0.72rem 0.58rem; list-style: none; border-top: 1px solid var(--line); }
+  .graphics-adapters li { padding: 0.48rem 0.25rem; font-size: 0.8rem; }
+  .graphics-adapters li + li { border-top: 1px solid var(--line); }
+  .graphics-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.18rem 0.5rem; }
+  .graphics-name small { font-size: 0.7rem; }
+  .graphics-adapters dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.18rem 0.65rem; margin: 0.3rem 0 0; }
+  .graphics-adapters dt { color: var(--ink-soft); }
+  .graphics-adapters dd { margin: 0; overflow-wrap: anywhere; }
+  .check-actions { display: grid; justify-items: end; gap: 0.28rem; max-width: 10rem; }
+  .check-actions .fix { color: var(--accent-ink); }
+  .notice { font-size: 0.8rem; margin-bottom: 0.65rem; color: var(--ink-soft); }
+  .content > p, .content > .error { padding: 0.7rem 1.1rem; }
+  .group { display: grid; gap: 0.48rem; margin-top: 0.9rem; }
+  .group h3 { font-size: 0.86rem; }
+  .tools { display: grid; gap: 0.38rem; }
+  .tool { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); }
+  .advanced .tool { background: var(--bg); }
+  .tool-action { width: 100%; color: inherit; background: transparent; border: 0; border-radius: inherit; padding: 0.62rem 0.68rem; display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; text-align: start; }
+  .tool:has(.tool-action:hover:not(:disabled)) { border-color: var(--accent); background: var(--surface-2); }
+  .tool-action:disabled { opacity: 0.7; }
+  .copy { display: grid; gap: 0.18rem; }
+  .verb { color: var(--accent-ink); font-size: 0.76rem; font-weight: 650; text-align: end; }
+  details { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; background: var(--surface); }
+  summary { cursor: pointer; font-size: 0.85rem; }
+  summary > span { float: inline-end; color: var(--ink-soft); }
+  .event-list { margin: 0.45rem 0 0.55rem; padding: 0; list-style: none; }
+  .event-list li { padding-block: 0.45rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .event-list p { color: var(--ink); font-size: 0.82rem; }
+  .event-list small { line-height: 1.4; font-size: 0.73rem; }
+  .event-empty { font-size: 0.8rem; margin-block: 0.5rem; }
+  pre { background: var(--bg); padding: 0.65rem; border-radius: var(--r-sm); overflow: auto; max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .error, .failed { color: var(--danger); }
+  @container (max-width: 42rem) {
+    .workspace { overflow: auto; align-content: start; }
+    .workspace.split { grid-template-columns: minmax(0, 1fr); }
+    .pane { overflow: visible; }
+    .advanced { border-inline-start: 0; border-top: 1px solid var(--line); }
+  }
+  @container (max-width: 27rem) {
+    .check-body { grid-template-columns: auto minmax(0, 1fr); }
+    .check-actions { grid-column: 2; display: flex; flex-wrap: wrap; max-width: none; }
+  }
+</style>

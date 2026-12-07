@@ -6,8 +6,8 @@
   import { featureGraph } from "../workspace-feature-graph";
   import type { FeaturePreviewData } from "../workspace-feature-previews";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
-  import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
-  import { isMobile, isTauri, openCecWindow } from "../tauri";
+  import { performanceFeature, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import { isMobile, isTauri } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
@@ -20,6 +20,7 @@
   import PerformanceWorkspace from "./PerformanceWorkspace.svelte";
   import MappedDrivesWorkspace from "./MappedDrivesWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
+  import FeatureTile from "./FeatureTile.svelte";
   import FleetRows from "./FleetRows.svelte";
 
   let { onSelect, previewData, performanceMonitor }: {
@@ -100,8 +101,6 @@
                 onchange={(event) => changeAutoHideMouse(event.currentTarget)} />
               Auto-Hide Mouse
             </label>
-          {:else if selected.id === "support" && isTauri() && !isMobile()}
-            <button class="btn small" onclick={() => void openCecWindow()}>Open in new window</button>
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
               <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
@@ -121,7 +120,11 @@
         {/if}
 
         {#if selected.id === "support"}
-          <SupportWorkspace />
+          <SupportWorkspace>
+            {#snippet performance()}
+              <FeatureTile feature={performanceFeature} {onSelect} {previewData} compact />
+            {/snippet}
+          </SupportWorkspace>
         {:else if selected.id === "always-on"}
           {#if isMobile()}<p>Always On controls are available on desktop devices.</p>
           {:else}<AlwaysOnSection featureView />{/if}
@@ -161,7 +164,17 @@
                             <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
                             {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
                           {/snippet}
-                          {#if node.open}
+                          {#if node.open && branch.id === "desktops" && isTauri() && !isMobile()
+                            && node.device.features?.includes("toolbox-v1") && app.consoleAccess(node.device).control}
+                            <div class="desktop-actions">
+                              <button class="feature-node" onclick={node.open}>
+                                {@render nodeContent()}
+                                <span class="node-arrow" aria-hidden="true">→</span>
+                              </button>
+                              <button class="btn small" onclick={() => app.openToolbox(node.device.id)}
+                                aria-label={`Open Toolbox on ${node.name}`}>Toolbox</button>
+                            </div>
+                          {:else if node.open}
                             <button class="feature-node" onclick={node.open}>
                               {@render nodeContent()}
                               <span class="node-arrow" aria-hidden="true">→</span>
@@ -189,6 +202,8 @@
 </section>
 
 <style>
+  .desktop-actions { display: flex; align-items: center; gap: 0.4rem; }
+  .desktop-actions .feature-node { flex: 1; min-width: 0; }
   .features {
     --ui-font-unit: var(--features-font-unit, 1rem);
     font-size: var(--ui-font-unit);

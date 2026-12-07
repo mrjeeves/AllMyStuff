@@ -159,7 +159,7 @@ function deferred() {
 // Run the real component entry, fallback, change-event and release functions.
 // The VM replaces only OS/browser boundaries, not the capture policy.
 function viewerCapture({
-  viewer = "Console", fullscreen = false, theater = false, savedAutoHideMouse, browser = "success", native,
+  viewer = "Console", fullscreen = false, theater = false, savedAutoHideMouse, browser = "success", native, application = false,
 } = {}) {
   const source = productionSource(`./ui/${viewer}.svelte`);
   const preferenceSource = productionSource("./auto-hide-mouse.ts");
@@ -191,7 +191,7 @@ function viewerCapture({
     document.emit("pointerlockchange");
   };
   const context = vm.createContext({
-    fullscreen, theater, relativeMouse: false,
+    fullscreen, theater, application, relativeMouse: false,
     autoHideMouseKey,
     localStorage: {
       getItem: (key) => key === autoHideMouseKey ? savedAutoHideMouse ?? null : null,

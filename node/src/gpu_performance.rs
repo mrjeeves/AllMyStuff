@@ -12,7 +12,7 @@ mod platform;
 mod platform;
 #[cfg(windows)]
 #[path = "gpu_performance/windows.rs"]
-pub(crate) mod platform;
+mod platform;
 
 pub(crate) use platform::Sampler;
 

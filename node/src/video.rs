@@ -95,6 +95,8 @@ pub enum VideoSource {
     /// (`cam:video0`) — resolved back to the OS device by
     /// [`crate::camera_capture`].
     Camera(String),
+    #[cfg(windows)]
+    Application(String),
 }
 
 /// One capture tick's output, headed for the forwarder. (H.264 units
@@ -509,6 +511,11 @@ fn h264_max_edge(posture: Posture) -> u32 {
     })
 }
 
+#[cfg(windows)]
+pub(crate) fn application_video_edge() -> u32 {
+    h264_max_edge(Posture::Balanced)
+}
+
 /// Target bitrate for one stream's encode. Balanced starts at 8 Mbps; the
 /// higher-throughput postures retain the existing pixel budget of ~0.16 bits
 /// per pixel per frame, clamped to 8 Mbps up to a cap the link class earns.
@@ -667,7 +674,7 @@ impl Tune {
         // slam the full pipe wherever they want it. The env override still
         // promotes a bare Balanced to Game node-wide.
         match p {
-            Posture::Balanced if game_mode() => Posture::ExperimentalGame,
+            Posture::Balanced if self.mode.is_none() && game_mode() => Posture::ExperimentalGame,
             p => p,
         }
     }
@@ -758,6 +765,8 @@ impl StatusReporter {
 struct RouteVideo {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    #[cfg(windows)]
+    application_close: Option<Arc<crate::win_app::ApplicationClose>>,
     /// Everything needed to restart this capture on a retune.
     mode: VideoMode,
     source: VideoSource,
@@ -1032,6 +1041,18 @@ impl VideoBridge {
             tracing::warn!("replacing prior video capture worker for same-id route {route_id}");
         }
         drop(displaced);
+        #[cfg(windows)]
+        let tune = if matches!(&source, VideoSource::Application(_)) {
+            Tune {
+                mode: Some(Posture::Balanced),
+                link: tune.link,
+                ..Tune::default()
+            }
+        } else {
+            tune
+        };
+        #[cfg(windows)]
+        let application_close = matches!(&source, VideoSource::Application(_)).then(Arc::default);
         self.spawn_route(
             route_id,
             mode,
@@ -1039,6 +1060,8 @@ impl VideoBridge {
             tune,
             Arc::new(on_packet),
             Arc::new(on_status),
+            #[cfg(windows)]
+            application_close,
         );
     }
 
@@ -1050,6 +1073,14 @@ impl VideoBridge {
     /// when a peer's link class changes.
     pub fn route_ids(&self) -> Vec<String> {
         self.routes.lock().keys().cloned().collect()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn application_close(
+        &self,
+        route_id: &str,
+    ) -> Option<Arc<crate::win_app::ApplicationClose>> {
+        self.routes.lock().get(route_id)?.application_close.clone()
     }
 
     /// A viewer's Tune (the console pills/slider): the dials change, the
@@ -1064,12 +1095,17 @@ impl VideoBridge {
         game: bool,
         mode: Option<&str>,
     ) {
-        let link = self
-            .routes
-            .lock()
-            .get(route_id)
-            .map(|r| r.tune.link)
-            .unwrap_or_default();
+        let link = {
+            let routes = self.routes.lock();
+            let Some(route) = routes.get(route_id) else {
+                return;
+            };
+            #[cfg(windows)]
+            if matches!(&route.source, VideoSource::Application(_)) {
+                return;
+            }
+            route.tune.link
+        };
         self.retune(
             route_id,
             Tune {
@@ -1123,6 +1159,7 @@ impl VideoBridge {
         tune: Tune,
         on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
         on_status: OnStatus,
+        #[cfg(windows)] application_close: Option<Arc<crate::win_app::ApplicationClose>>,
     ) {
         let stop = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(AtomicBool::new(false));
@@ -1138,6 +1175,8 @@ impl VideoBridge {
         let status_cb = on_status.clone();
         let id = route_id.clone();
         let src = source.clone();
+        #[cfg(windows)]
+        let capture_close = application_close.clone();
         let thread = std::thread::spawn(move || {
             // This thread exists for the moments the machine is loaded, and
             // its sleeps pace a 60 fps budget — hold the 1 ms timer quantum
@@ -1148,6 +1187,8 @@ impl VideoBridge {
             let what = match &src {
                 VideoSource::Screen { .. } => "screen",
                 VideoSource::Camera(_) => "camera",
+                #[cfg(windows)]
+                VideoSource::Application(_) => "Application",
             };
             if let Err(e) = run_capture(
                 &stop_thread,
@@ -1160,6 +1201,8 @@ impl VideoBridge {
                 tune,
                 cb,
                 status_cb,
+                #[cfg(windows)]
+                capture_close.as_deref(),
             ) {
                 tracing::warn!("{what} capture for {id} stopped: {e}");
             }
@@ -1171,6 +1214,8 @@ impl VideoBridge {
                 RouteVideo {
                     stop,
                     thread: Some(thread),
+                    #[cfg(windows)]
+                    application_close,
                     mode,
                     source,
                     on_packet,
@@ -1544,6 +1589,8 @@ impl VideoBridge {
             old.on_packet.clone(),
             old.on_status.clone(),
         );
+        #[cfg(windows)]
+        let application_close = old.application_close.clone();
         drop(old); // joins the old capture thread; its session releases
         let posture = match tune.posture() {
             Posture::Balanced => "balanced",
@@ -1566,6 +1613,8 @@ impl VideoBridge {
             tune,
             on_packet,
             on_status,
+            #[cfg(windows)]
+            application_close,
         );
     }
 
@@ -1596,9 +1645,94 @@ fn run_capture(
     tune: Tune,
     on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
     on_status: OnStatus,
+    #[cfg(windows)] application_close: Option<&crate::win_app::ApplicationClose>,
 ) -> Result<(), String> {
     let on_packet = &*on_packet;
     let mut reporter = StatusReporter::new(on_status);
+
+    #[cfg(windows)]
+    if let VideoSource::Application(tool) = source {
+        let close = application_close.expect("application capture has window close state");
+        let _awake = wake::DisplayAwake::hold("hosting an application window");
+        let mut desktop = crate::win_privilege::DesktopFollower::new();
+        desktop.follow();
+        if desktop.on_secure_desktop() {
+            let error = "Sign in to Windows before opening this application.".to_string();
+            reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+            return Err(error);
+        }
+        let target = crate::win_app::open(tool, stop, close).inspect_err(|error| {
+            reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+        })?;
+        if !close.attach(&target) {
+            return Ok(());
+        }
+        let fps = tune.fps().clamp(1, 15);
+        let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+        let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
+        let mut stats = StreamStats::new(route_id, encoder.mode());
+        let mut capture = None;
+        let mut last_frame: Option<(Instant, xcap::image::RgbaImage)> = None;
+        while !stop.load(Ordering::Acquire) {
+            let began = Instant::now();
+            if !target.alive() {
+                reporter.report(
+                    VideoStatusState::GrabFailed,
+                    Some("The application was closed on the host.".into()),
+                );
+                return Ok(());
+            }
+            desktop.follow();
+            if desktop.on_secure_desktop() {
+                capture = None;
+                last_frame = None;
+                reporter.report(
+                    VideoStatusState::GrabFailed,
+                    Some("Sign in to Windows to resume this application.".into()),
+                );
+            } else if target.minimized() {
+                capture = None;
+                last_frame = None;
+                reporter.report(
+                    VideoStatusState::GrabFailed,
+                    Some("The application is minimized on the host.".into()),
+                );
+            } else {
+                if capture.is_none() {
+                    capture = Some(target.capture().inspect_err(|error| {
+                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+                    })?);
+                }
+                let result = capture.as_mut().expect("capture started")();
+                match result {
+                    Ok(Some(image)) => last_frame = Some((began - Duration::from_secs(1), image)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+                        return Err(error);
+                    }
+                }
+                if let Some((last_sent, image)) = &mut last_frame {
+                    // Compositor updates need no traffic when the UI is idle,
+                    // but a decoder feeding on a static window still needs to
+                    // recover after packet loss or when the popout rewatches.
+                    if target.alive()
+                        && (began.saturating_duration_since(*last_sent) >= Duration::from_secs(1)
+                            || refresh.load(Ordering::Relaxed))
+                    {
+                        let (width, height) = image.dimensions();
+                        let packets =
+                            encoder.encode(image.as_raw().clone(), width, height, &mut stats)?;
+                        *last_sent = began;
+                        reporter.report(VideoStatusState::Ok, None);
+                        emit_packets(packets, on_packet, &mut stats);
+                    }
+                }
+            }
+            std::thread::sleep(interval.saturating_sub(began.elapsed()));
+        }
+        return Ok(());
+    }
 
     // A camera source skips the whole monitor story: open the device,
     // pump its frames into the same encoder. Open failures are told to
@@ -1660,6 +1794,8 @@ fn run_capture(
     let monitor_id = match source {
         VideoSource::Screen { monitor, .. } => *monitor,
         VideoSource::Camera(_) => unreachable!("camera handled above"),
+        #[cfg(windows)]
+        VideoSource::Application(_) => unreachable!("application handled above"),
     };
 
     // A hosted screen is active use the OS can't see: hold the display
@@ -6865,6 +7001,8 @@ mod tests {
             RouteVideo {
                 stop: Arc::new(AtomicBool::new(false)),
                 thread: None,
+                #[cfg(windows)]
+                application_close: None,
                 mode: VideoMode::Mjpeg,
                 source: VideoSource::Screen {
                     monitor: None,
@@ -6910,6 +7048,8 @@ mod tests {
             RouteVideo {
                 stop,
                 thread: Some(thread),
+                #[cfg(windows)]
+                application_close: None,
                 mode: VideoMode::Mjpeg,
                 source: VideoSource::Screen {
                     monitor: None,

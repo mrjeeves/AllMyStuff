@@ -19,6 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
+  import { fitApplicationFrame, scheduleApplicationResize } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import ModePill from "./ModePill.svelte";
@@ -33,8 +34,10 @@
     focusThisWindow,
     observeWindowFullscreen,
     onThisWindowClose,
+    onThisWindowResize,
     sendInput,
     setMacRelativePointerCapture,
+    toolboxResizeWindow,
     toggleWindowFullscreen,
     tuneRoute,
     videoWindowDecoderPreference,
@@ -63,12 +66,17 @@
    *  what gates the quality pills. A watched room share is the sender's
    *  stream to shape. */
   const ownsRoute = $derived(!!capId);
-  const controlRoute = $derived(sourceCap ? app.controlRouteTo(sourceCap.node) : null);
+  let hasFrame = $state(false);
+  // The window keeps its application chrome even if the peer disappears
+  // from the catalog during a disconnect.
+  const application = $derived(capId?.includes(":application:") === true || sourceCap?.origin === "application");
+  const controlRoute = $derived(application ? app.videoPopoutAppControl : sourceCap ? app.controlRouteTo(sourceCap.node) : null);
   /** Forwarding is live only over a *desktop* picture — pointer
    *  coordinates normalize onto the streamed frame, and only a screen's
    *  frame maps back onto the remote desktop (a camera feed has no
    *  sensible mapping, so it stays a pure viewing surface). */
-  const controlActive = $derived(!!controlRoute && sourceCap?.media === "display");
+  const controlActive = $derived(!!controlRoute && sourceCap?.media === "display" &&
+    (!application || (hasFrame && app.routeStates[controlRoute]?.state === "active")));
   // Which remote monitor coordinates normalize over (a `screen:<id>`
   // input); undefined = the primary, and what camera streams send.
   const controlScreen = $derived.by(() => {
@@ -101,35 +109,58 @@
   function presentFsr(w: number, h: number) {
     const base = canvasEl;
     const gl = glCanvasEl;
-    if (!base || !gl) return;
+    const stage = stageEl;
+    if (!base || !gl || !stage) return;
     // The base element now fills the window with the picture letterboxed
     // inside it (object-fit: contain) — compute that content box, because
     // the FSR pass stretches its whole source onto its whole target: the
     // overlay must be exactly the picture's box or the bars get "scaled
     // into" the image. Same fit math as `norm`.
     const dpr = window.devicePixelRatio || 1;
-    const bw = base.clientWidth;
-    const bh = base.clientHeight;
+    const bounds = application ? stage.getBoundingClientRect() : null;
+    const bw = bounds?.width ?? base.clientWidth;
+    const bh = bounds?.height ?? base.clientHeight;
     if (!bw || !bh || !w || !h) {
       fsrShow = false;
       return;
     }
+    const fit = application ? fitApplicationFrame(bw, bh, w, h, dpr) : null;
     const scale = Math.min(bw / w, bh / h);
-    const cw = w * scale;
-    const ch = h * scale;
-    const dw = Math.round(cw * dpr);
-    const dh = Math.round(ch * dpr);
-    if (!(fsrOn && !fsrDead && dw > w * 1.1)) {
+    const cw = fit ? fit.width / dpr : w * scale;
+    const ch = fit ? fit.height / dpr : h * scale;
+    const dw = fit?.width ?? Math.round(cw * dpr);
+    const dh = fit?.height ?? Math.round(ch * dpr);
+    if (fit) {
+      // Both renderers occupy the same rectangle. Input measures the base
+      // canvas, so it follows the sharp overlay even at fractional DPI.
+      const pixels = {
+        "--app-frame-left": fit.left / dpr,
+        "--app-frame-top": fit.top / dpr,
+        "--app-frame-width": cw,
+        "--app-frame-height": ch,
+      };
+      for (const [property, value] of Object.entries(pixels)) {
+        const css = `${value}px`;
+        if (stage.style.getPropertyValue(property) !== css) stage.style.setProperty(property, css);
+      }
+    }
+    // App windows retain their logical size. On a dense display, sharpen
+    // into the local backing pixels instead of enlarging the remote layout.
+    if (!((application || fsrOn) && !fsrDead && dw > w * 1.1)) {
       fsrShow = false;
       return;
     }
     try {
-      fsrEngine ??= new Fsr1(gl);
+      fsrEngine ??= new Fsr1(gl, application);
       // Explicit CSS size = the content box; `inset: 0; margin: auto`
       // centers it over the letterboxed picture. The buffer is dpr-exact
       // underneath, so hi-DPI monitors get a crisp 1:1 present.
-      gl.style.width = `${cw}px`;
-      gl.style.height = `${ch}px`;
+      const displayWidth = `${cw}px`;
+      const displayHeight = `${ch}px`;
+      if (!fit) {
+        if (gl.style.width !== displayWidth) gl.style.width = displayWidth;
+        if (gl.style.height !== displayHeight) gl.style.height = displayHeight;
+      }
       fsrEngine.render(base, w, h, dw, dh);
       fsrShow = true;
     } catch (e) {
@@ -150,7 +181,7 @@
   // frame would otherwise trigger a paint.
   $effect(() => {
     const stage = stageEl;
-    if (!stage) return undefined;
+    if (!stage || application) return;
     const ro = new ResizeObserver(() => {
       if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
     });
@@ -163,7 +194,6 @@
   // window's keyboard reach the remote where window-level setFocus alone
   // doesn't push document focus into the webview on hover (WebKitGTK).
   let stageEl = $state<HTMLElement | null>(null);
-  let hasFrame = $state(false);
   let frameW = $state(0);
   let frameH = $state(0);
   let fps = $state(0);
@@ -175,6 +205,7 @@
   let inBytes = 0;
   let hostStatus = $state<VideoHostStatus | null>(null);
   let fullscreen = $state(false);
+  let windowFocused = $state(false);
 
   async function flipFullscreen() {
     await toggleWindowFullscreen();
@@ -189,7 +220,7 @@
 
   // Automatic capture follows actual fullscreen, including OS/browser changes.
   // Maximizing does not count; the relative-mouse button remains independent.
-  $effect(() => observeWindowFullscreen((value) => {
+  $effect(() => application ? undefined : observeWindowFullscreen((value) => {
     fullscreen = value;
   }));
 
@@ -226,10 +257,71 @@
   let tune = $state<StreamTune>({});
   const tuneActivation = new ActiveStreamTune();
   $effect(() => {
+    if (application) return;
     const route = app.videoPopoutLive;
     if (tuneActivation.take(
       route, !!route && app.routeStates[route]?.state === "active", tune,
     ) && route) void tuneRoute(route, tune);
+  });
+
+  const fitNode = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v1")
+    ? sourceCap?.node : undefined);
+  const fitBackingPixels = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v2") === true);
+  const fitTool = $derived(capId?.split(":application:").at(1));
+  $effect(() => {
+    const stage = stageEl;
+    if (!stage || !application) return;
+    const node = fitNode;
+    const tool = fitTool;
+    const precise = fitBackingPixels;
+    const resize = node && tool && hasFrame && routeState === "active"
+      ? scheduleApplicationResize((width, height, scale) => precise
+        ? toolboxResizeWindow(node, tool, width, height, scale)
+        : toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale)))
+      : undefined;
+    let closed = false;
+    let pendingMeasure: number | undefined;
+    let unlisten: (() => void) | undefined;
+    let displayDensity: MediaQueryList | undefined;
+    // The stage is the drawable area. On macOS the native resize payload
+    // can include the title bar, so use that event only to wake measurement.
+    const measure = () => {
+      if (resize) {
+        const { width, height } = stage.getBoundingClientRect();
+        resize.update(width, height, window.devicePixelRatio || 1);
+      }
+      if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
+    };
+    const wakeMeasure = () => {
+      if (closed || pendingMeasure !== undefined) return;
+      pendingMeasure = requestAnimationFrame(() => {
+        pendingMeasure = undefined;
+        measure();
+      });
+    };
+    function observeDensity() {
+      displayDensity = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      displayDensity.addEventListener("change", densityChanged, { once: true });
+    }
+    function densityChanged() {
+      wakeMeasure();
+      observeDensity();
+    }
+    void onThisWindowResize(wakeMeasure).then((dispose) => {
+      if (closed) dispose();
+      else unlisten = dispose;
+    }).catch((error) => console.debug("Could not observe native window size", error));
+    const ro = new ResizeObserver(wakeMeasure);
+    ro.observe(stage);
+    observeDensity();
+    return () => {
+      closed = true;
+      if (pendingMeasure !== undefined) cancelAnimationFrame(pendingMeasure);
+      displayDensity?.removeEventListener("change", densityChanged);
+      resize?.stop();
+      unlisten?.();
+      ro.disconnect();
+    };
   });
   let openPill = $state<"res" | "fps" | "rate" | "live" | null>(null);
   const pillLabel = (choices: PillChoice[], v: number | null | undefined) =>
@@ -260,6 +352,7 @@
   }
 
   onMount(() => {
+    windowFocused = document.hasFocus();
     let unlistenClose: (() => void) | undefined;
     const fpsTimer = setInterval(() => {
       fps = frameCount;
@@ -273,7 +366,7 @@
     // window, so without the lift the far machine keeps the modifier.
     void onThisWindowClose(() => {
       keys.releaseAll();
-      void app.closeVideoPopout();
+      void app.closeVideoPopout(true);
     }).then((u) => (unlistenClose = u));
     return () => {
       unlistenClose?.();
@@ -406,8 +499,8 @@
     const r = c.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return null;
     const scale = Math.min(r.width / frameW, r.height / frameH);
-    const cw = frameW * scale;
-    const ch = frameH * scale;
+    const cw = application ? r.width : frameW * scale;
+    const ch = application ? r.height : frameH * scale;
     const ox = r.left + (r.width - cw) / 2;
     const oy = r.top + (r.height - ch) / 2;
     const x = (e.clientX - ox) / cw;
@@ -461,12 +554,12 @@
     if (pointerLocked && nativePointerLocked) void releaseNativePointerLock(false);
     if (!pointerLocked && !nativePointerLocked) relativeMouse = false;
   }
-  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && controlActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && controlActive && !kvmSource && !application);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
     const captureWanted =
-      ((fullscreen && $autoHideMouse === true) || relativeIntent) && controlActive && !kvmSource;
+      ((fullscreen && $autoHideMouse === true) || relativeIntent) && controlActive && !kvmSource && !application;
     if (!captureWanted || pointerLocked || nativePointerLocked || pointerLockPending || !target) return;
 
     pointerLockPending = true;
@@ -664,7 +757,11 @@
 <svelte:window
   onkeydown={onWindowKey}
   onmousemove={onLockedMouseMove}
-  onblur={() => void releaseNativePointerLock()}
+  onfocus={() => (windowFocused = true)}
+  onblur={() => {
+    windowFocused = false;
+    void releaseNativePointerLock();
+  }}
   onclick={() => (openPill = null)}
 />
 
@@ -677,6 +774,8 @@
   bind:this={stageEl}
   class="popout"
   class:driving={controlActive}
+  class:app-console={application}
+  class:remote-cursor={application && windowFocused && controlActive && routeState === "active" && !hostStatus}
   role="application"
   aria-label="Popped-out video{sourceCap ? `: ${sourceCap.label}` : ''}"
   tabindex={controlActive ? 0 : -1}
@@ -718,6 +817,7 @@
   <!-- Hover controls: chip + pills along the bottom, fullscreen in the
        corner everyone looks for it. Pointer events stop here so control
        forwarding never sees them. -->
+  {#if !application}
   <footer class="hover-bar">
     {#if hasFrame}
       <span class="chip"
@@ -820,7 +920,7 @@
       {@render pillMenu("fps", "FPS", FPS_CHOICES, tune.fps, "fps")}
       {@render pillMenu("rate", "Rate", RATE_CHOICES, tune.bitrate, "bitrate")}
     {/if}
-    {#if controlActive && !kvmSource}
+    {#if controlActive && !kvmSource && !application}
       <!-- Relative mouse: deltas for a remote app that captures its own
            cursor. Esc gives the pointer back. -->
       <button
@@ -853,6 +953,7 @@
       }}>{fullscreen ? "⤡" : "⛶"}</button
     >
   </footer>
+  {/if}
 </div>
 
 <style>
@@ -870,6 +971,13 @@
   }
   .popout.driving {
     cursor: crosshair;
+  }
+  .popout.app-console {
+    cursor: default;
+  }
+  .popout.app-console.remote-cursor {
+    /* A one-pixel center at the click point while the remote pointer catches up. */
+    cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAdElEQVR4AQFpAJb/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAUFBTS+vr6/xQUFNIAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5MIJmFHuLsAAAAASUVORK5CYII=") 2 2, default;
   }
   /* The surface is focusable (so keys forward), but it fills the window —
      a focus ring at the window edge would just be noise. */
@@ -908,6 +1016,14 @@
   }
   canvas.fsr.active {
     display: block;
+  }
+  .app-console canvas {
+    position: absolute;
+    inset: var(--app-frame-top, 0) auto auto var(--app-frame-left, 0);
+    width: var(--app-frame-width, 100%);
+    height: var(--app-frame-height, 100%);
+    margin: 0;
+    object-fit: fill;
   }
   .placeholder {
     display: flex;

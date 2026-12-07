@@ -30,6 +30,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_THICKFRAME,
 };
 mod capture;
+mod menus;
 mod settings;
 pub(crate) use capture::run_if_requested;
 
@@ -214,7 +215,11 @@ impl Target {
 
     fn hit(&self, point: POINT) -> bool {
         // SAFETY: Both functions accept ordinary screen coordinates or HWNDs.
-        unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) == self.hwnd() }
+        let window = unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) };
+        window == self.hwnd()
+            || self.visible_bounds().is_some_and(|bounds| {
+                menus::contains(bounds, point) && menus::is_attached(self.hwnd(), window)
+            })
     }
 
     pub(crate) fn cursor_is_inside(&self) -> bool {
@@ -237,17 +242,7 @@ impl Target {
     }
 
     fn visible_bounds(&self) -> Option<RECT> {
-        let mut rect = RECT::default();
-        // SAFETY: DWM writes exactly one RECT for the requested attribute.
-        let result = unsafe {
-            DwmGetWindowAttribute(
-                self.hwnd(),
-                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-                (&mut rect as *mut RECT).cast::<c_void>(),
-                std::mem::size_of::<RECT>() as u32,
-            )
-        };
-        (result >= 0 && rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
+        visible_bounds(self.hwnd())
     }
 
     pub(crate) fn capture(
@@ -277,6 +272,20 @@ impl Target {
         }
         Ok(target)
     }
+}
+
+fn visible_bounds(window: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    // SAFETY: DWM writes exactly one RECT for the requested attribute.
+    let result = unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rect as *mut RECT).cast::<c_void>(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    };
+    (result >= 0 && rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
 }
 
 fn fitted_viewport(width: u32, height: u32, work: RECT, scale_percent: i32) -> (i32, i32) {

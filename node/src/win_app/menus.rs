@@ -1,0 +1,262 @@
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr::{null_mut, NonNull};
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+};
+use windows_sys::Win32::Storage::Xps::PrintWindow;
+use windows_sys::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DrawIconEx, EnumThreadWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetForegroundWindow,
+    GetGUIThreadInfo, GetIconInfo, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow,
+    IsWindowVisible, WindowFromPhysicalPoint, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GA_ROOT,
+    GUITHREADINFO, GUI_INMENUMODE, ICONINFO,
+};
+use xcap::image::RgbaImage;
+
+const MAX_POPUPS: usize = 8;
+const MAX_POPUP_PIXELS: usize = 2 * 1024 * 1024;
+
+fn menu_thread(window: HWND) -> Option<u32> {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // A classic menu is an unowned #32768 window. The GUI thread's menu
+    // owner, not the popup's Win32 owner, ties it to the shared application.
+    unsafe {
+        if GetForegroundWindow() != window || IsHungAppWindow(window) != 0 {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(window, null_mut());
+        (thread != 0
+            && GetGUIThreadInfo(thread, &mut info) != 0
+            && info.flags & GUI_INMENUMODE != 0
+            && GetAncestor(info.hwndMenuOwner, GA_ROOT) == window)
+            .then_some(thread)
+    }
+}
+
+fn is_menu(window: HWND) -> bool {
+    let mut class = [0; 8];
+    unsafe {
+        IsWindowVisible(window) != 0
+            && GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) == 6
+            && class[..6] == (*b"#32768").map(u16::from)
+    }
+}
+
+pub(super) fn is_attached(parent: HWND, popup: HWND) -> bool {
+    is_menu(popup)
+        && menu_thread(parent)
+            .is_some_and(|thread| unsafe { GetWindowThreadProcessId(popup, null_mut()) == thread })
+}
+
+pub(super) fn contains(rect: RECT, point: POINT) -> bool {
+    (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y)
+}
+
+pub(super) struct Menus {
+    parent: HWND,
+    windows: Vec<HWND>,
+}
+
+impl Menus {
+    pub(super) fn find(parent: HWND) -> Option<Self> {
+        let thread = menu_thread(parent)?;
+        let mut windows = Vec::new();
+        // SAFETY: The callback is synchronous and has exclusive use of the list.
+        unsafe { EnumThreadWindows(thread, Some(collect_menu), &mut windows as *mut _ as LPARAM) };
+        (!windows.is_empty()).then_some(Self { parent, windows })
+    }
+
+    pub(super) fn paint(&self, frame: &mut RgbaImage) -> bool {
+        let Some(bounds) = super::visible_bounds(self.parent) else {
+            return false;
+        };
+        if frame.dimensions()
+            != (
+                (bounds.right - bounds.left) as u32,
+                (bounds.bottom - bounds.top) as u32,
+            )
+        {
+            return false;
+        }
+        // GetWindowRect and the cursor must use the same physical coordinates
+        // as the DWM frame, including on monitors with different DPI.
+        let previous =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if previous.is_null() {
+            return false;
+        }
+        let mut painted = false;
+        // The topmost popup is enumerated first. Paint it after its parent menu.
+        for &popup in self.windows.iter().rev() {
+            painted |= self.paint_popup(popup, bounds, frame);
+        }
+        unsafe { SetThreadDpiAwarenessContext(previous) };
+        painted
+    }
+
+    fn paint_popup(&self, popup: HWND, bounds: RECT, frame: &mut RgbaImage) -> bool {
+        let mut rect = RECT::default();
+        if !is_attached(self.parent, popup) || unsafe { GetWindowRect(popup, &mut rect) } == 0 {
+            return false;
+        }
+        let left = rect.left.max(bounds.left);
+        let top = rect.top.max(bounds.top);
+        let right = rect.right.min(bounds.right);
+        let bottom = rect.bottom.min(bounds.bottom);
+        if left >= right || top >= bottom {
+            return false;
+        }
+        let Some(bitmap) = MenuBitmap::new(rect.right - rect.left, rect.bottom - rect.top) else {
+            return false;
+        };
+        // Ask the verified native menu to draw into our private bitmap. No
+        // desktop pixels or other windows enter the application stream.
+        if unsafe { PrintWindow(popup, bitmap.dc, 0) } == 0 || !is_attached(self.parent, popup) {
+            return false;
+        }
+        bitmap.draw_cursor(popup, rect);
+        let bgra = bitmap.pixels();
+        for y in top..bottom {
+            let src = ((y - rect.top) * (rect.right - rect.left) + left - rect.left) as usize * 4;
+            let dst = ((y - bounds.top) * frame.width() as i32 + left - bounds.left) as usize * 4;
+            let len = (right - left) as usize * 4;
+            for (out, pixel) in frame.as_mut()[dst..dst + len]
+                .chunks_exact_mut(4)
+                .zip(bgra[src..src + len].chunks_exact(4))
+            {
+                out.copy_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            }
+        }
+        true
+    }
+}
+
+unsafe extern "system" fn collect_menu(window: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: EnumThreadWindows calls us synchronously with a live, unique Vec.
+    let windows = unsafe { &mut *(data as *mut Vec<HWND>) };
+    if is_menu(window) {
+        windows.push(window);
+    }
+    (windows.len() < MAX_POPUPS).into()
+}
+
+struct MenuBitmap {
+    dc: HDC,
+    bitmap: HBITMAP,
+    bits: NonNull<u8>,
+    length: usize,
+}
+
+impl MenuBitmap {
+    fn new(width: i32, height: i32) -> Option<Self> {
+        let pixels = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?;
+        if !(1..=MAX_POPUP_PIXELS).contains(&pixels) {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = null_mut::<c_void>();
+        // SAFETY: The DIB supplies a top-down, tightly packed 32-bit buffer.
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if let Some(bits) = NonNull::new(bits.cast::<u8>()).filter(|_| !bitmap.is_null()) {
+                if !SelectObject(dc, bitmap).is_null() {
+                    // A native theme can leave pixels at the corners untouched.
+                    bits.as_ptr().write_bytes(0, pixels * 4);
+                    return Some(Self {
+                        dc,
+                        bitmap,
+                        bits,
+                        length: pixels * 4,
+                    });
+                }
+            }
+            DeleteDC(dc);
+            if !bitmap.is_null() {
+                DeleteObject(bitmap);
+            }
+            None
+        }
+    }
+
+    fn draw_cursor(&self, popup: HWND, rect: RECT) {
+        let mut cursor = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        // The main compositor draws its own cursor. Draw the same native icon
+        // above the menu when the pointer is over this popup.
+        unsafe {
+            if GetCursorInfo(&mut cursor) == 0
+                || cursor.flags & CURSOR_SHOWING == 0
+                || !contains(rect, cursor.ptScreenPos)
+                || GetAncestor(WindowFromPhysicalPoint(cursor.ptScreenPos), GA_ROOT) != popup
+            {
+                return;
+            }
+            let mut icon = ICONINFO::default();
+            if GetIconInfo(cursor.hCursor, &mut icon) == 0 {
+                return;
+            }
+            DrawIconEx(
+                self.dc,
+                cursor.ptScreenPos.x - rect.left - icon.xHotspot as i32,
+                cursor.ptScreenPos.y - rect.top - icon.yHotspot as i32,
+                cursor.hCursor,
+                0,
+                0,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+            if !icon.hbmMask.is_null() {
+                DeleteObject(icon.hbmMask);
+            }
+            if !icon.hbmColor.is_null() {
+                DeleteObject(icon.hbmColor);
+            }
+        }
+    }
+
+    fn pixels(&self) -> &[u8] {
+        // SAFETY: GDI has finished drawing before we read the live DIB.
+        unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts(self.bits.as_ptr(), self.length)
+        }
+    }
+}
+
+impl Drop for MenuBitmap {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteDC(self.dc);
+            DeleteObject(self.bitmap);
+        }
+    }
+}

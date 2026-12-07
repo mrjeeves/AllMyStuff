@@ -28,7 +28,7 @@ use windows::Win32::System::WinRT::{
 use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 use xcap::image::RgbaImage;
 
-use super::Target;
+use super::{menus::Menus, Target};
 
 const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -74,12 +74,14 @@ impl Drop for Apartment {
 }
 
 pub(super) struct Compositor {
+    window: HWND,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
     runtime_device: IDirect3DDevice,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     staging: Option<ID3D11Texture2D>,
+    menu_painted: bool,
     size: SizeInt32,
     _apartment: Apartment,
 }
@@ -118,12 +120,14 @@ impl Compositor {
             Direct3D11CaptureFramePool::CreateFreeThreaded(&runtime_device, FORMAT, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
         let capture = Self {
+            window,
             session,
             pool,
             runtime_device,
             device,
             context,
             staging: None,
+            menu_painted: false,
             size,
             _apartment: apartment,
         };
@@ -155,53 +159,23 @@ impl Compositor {
     }
 
     fn next_inner(&mut self) -> windows::core::Result<Option<RgbaImage>> {
-        // The pool has two slots. Take the newest frame if the window produced
-        // two since our last tick, keeping both latency and retries bounded.
-        let Some(mut frame) = self.pending_frame()? else {
+        let fresh = self.update_texture()?;
+        let menus = Menus::find(self.window.0);
+        // Menus can open, change highlights or close without producing a
+        // new compositor frame. Reuse the last clean texture in that case.
+        if !fresh && menus.is_none() && !self.menu_painted {
+            return Ok(None);
+        }
+        let Some(staging) = &self.staging else {
             return Ok(None);
         };
-        if let Some(newer) = self.pending_frame()? {
-            frame = newer;
-        }
-        let size = frame.0.ContentSize()?;
-        // A resize can leave a frame whose content exceeds its old texture.
-        if size.Width != self.size.Width || size.Height != self.size.Height {
-            drop(frame);
-            self.pool.Recreate(&self.runtime_device, FORMAT, 2, size)?;
-            self.staging = None;
-            self.size = size;
-            return Ok(None);
-        }
-        let width = u32::try_from(size.Width).unwrap_or(0);
-        let height = u32::try_from(size.Height).unwrap_or(0);
-        let Some(bytes) = frame_bytes(width, height) else {
-            return Err(windows::core::Error::empty());
-        };
-        let access = frame.0.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?;
-        let source = unsafe { access.GetInterface::<ID3D11Texture2D>()? };
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        unsafe { source.GetDesc(&mut desc) };
-        if desc.Width != width || desc.Height != height {
-            return Ok(None);
-        }
+        let width = self.size.Width as u32;
+        let height = self.size.Height as u32;
+        let bytes = frame_bytes(width, height).ok_or_else(windows::core::Error::empty)?;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         let mut rgba = Vec::with_capacity(bytes);
-        // The staging texture has the exact source dimensions and format.
         // The mapped bytes are read only until we unmap on this same thread.
         unsafe {
-            if self.staging.is_none() {
-                desc.Usage = D3D11_USAGE_STAGING;
-                desc.BindFlags = 0;
-                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-                desc.MiscFlags = 0;
-                self.device
-                    .CreateTexture2D(&desc, None, Some(&mut self.staging))?;
-            }
-            let staging = self
-                .staging
-                .as_ref()
-                .ok_or_else(windows::core::Error::empty)?;
-            self.context.CopyResource(staging, &source);
             self.context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let stride = mapped.RowPitch as usize;
@@ -216,7 +190,60 @@ impl Compositor {
             );
             self.context.Unmap(staging, 0);
         }
-        Ok(RgbaImage::from_raw(width, height, rgba))
+        let mut image = RgbaImage::from_raw(width, height, rgba);
+        self.menu_painted = menus
+            .zip(image.as_mut())
+            .is_some_and(|(menus, frame)| menus.paint(frame));
+        Ok(image)
+    }
+
+    fn update_texture(&mut self) -> windows::core::Result<bool> {
+        // The pool has two slots. Take the newest frame if the window produced
+        // two since our last tick, keeping both latency and retries bounded.
+        let Some(mut frame) = self.pending_frame()? else {
+            return Ok(false);
+        };
+        if let Some(newer) = self.pending_frame()? {
+            frame = newer;
+        }
+        let size = frame.0.ContentSize()?;
+        // A resize can leave a frame whose content exceeds its old texture.
+        if size.Width != self.size.Width || size.Height != self.size.Height {
+            drop(frame);
+            self.pool.Recreate(&self.runtime_device, FORMAT, 2, size)?;
+            self.staging = None;
+            self.size = size;
+            return Ok(false);
+        }
+        let width = u32::try_from(size.Width).unwrap_or(0);
+        let height = u32::try_from(size.Height).unwrap_or(0);
+        if frame_bytes(width, height).is_none() {
+            return Err(windows::core::Error::empty());
+        }
+        let access = frame.0.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?;
+        let source = unsafe { access.GetInterface::<ID3D11Texture2D>()? };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { source.GetDesc(&mut desc) };
+        if desc.Width != width || desc.Height != height {
+            return Ok(false);
+        }
+        // The staging texture has the exact source dimensions and format.
+        unsafe {
+            if self.staging.is_none() {
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+                desc.MiscFlags = 0;
+                self.device
+                    .CreateTexture2D(&desc, None, Some(&mut self.staging))?;
+            }
+            let staging = self
+                .staging
+                .as_ref()
+                .ok_or_else(windows::core::Error::empty)?;
+            self.context.CopyResource(staging, &source);
+        }
+        Ok(true)
     }
 
     fn pending_frame(&self) -> windows::core::Result<Option<Frame>> {

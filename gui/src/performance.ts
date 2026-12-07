@@ -29,13 +29,13 @@ export type TemperatureRange = { cool: number; hot: number };
 export function temperaturePlotBounds(range: TemperatureRange) {
   return { lower: range.cool - 10, upper: range.hot + 10 };
 }
-export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & {
+export const fontSizeLimits = { min: 80, max: 150, step: 5 } as const;
+export type FontScaleKey = "overallFontScale" | "featureFontScale" | "graphFontScale" | "popoutFontScale" | "consoleFontScale";
+export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & Record<FontScaleKey, number> & {
   foregroundMs: number;
   backgroundMs: number;
   opacity: number;
   alwaysOnTop: boolean;
-  fontScale: number;
-  popoutFontScale: number;
 };
 
 export const defaultPerformanceSettings: PerformanceSettings = {
@@ -43,8 +43,11 @@ export const defaultPerformanceSettings: PerformanceSettings = {
   backgroundMs: performancePreviewInterval,
   opacity: 70,
   alwaysOnTop: true,
-  fontScale: 100,
+  overallFontScale: 100,
+  featureFontScale: 100,
+  graphFontScale: 100,
   popoutFontScale: 100,
+  consoleFontScale: 100,
   cpu: { cool: 45, hot: 95 },
   gpu: { cool: 40, hot: 85 },
   memory: { cool: 35, hot: 75 },

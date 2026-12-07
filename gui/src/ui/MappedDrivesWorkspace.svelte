@@ -137,8 +137,8 @@
   .drives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); align-items: start; gap: 0.8rem; }
   section { display: grid; gap: 0.45rem; min-width: 0; padding: 0.8rem; border: 1px solid var(--line); border-top-color: var(--accent); border-radius: var(--r-md); background: var(--surface); }
   .section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
-  h2 { margin: 0 0 0.12rem; font-size: 0.86rem; }
-  p { color: var(--ink-soft); font-size: 0.78rem; margin: 0; }
+  h2 { margin: 0 0 0.12rem; font-size: calc(0.86 * var(--ui-font-unit, 1rem)); }
+  p { color: var(--ink-soft); font-size: calc(0.78 * var(--ui-font-unit, 1rem)); margin: 0; }
   .entry { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
   .entry:has(.drive-row:hover), .entry:has(.drive-row[aria-expanded="true"]) { border-color: var(--accent); }
   .row-line { display: flex; align-items: center; }
@@ -147,8 +147,8 @@
   .drive-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.3rem 0.55rem; width: 100%; padding: 0.53rem 0.6rem; text-align: left; background: transparent; color: var(--ink); border: 0; border-radius: var(--r-sm); }
   .copy { flex: 1 1 6rem; min-width: 0; overflow-wrap: anywhere; }
   .copy strong, .copy small { display: block; }
-  .copy strong { font-size: 0.82rem; }
-  .copy small, .status, .action { font-size: 0.71rem; color: var(--ink-soft); }
+  .copy strong { font-size: calc(0.82 * var(--ui-font-unit, 1rem)); }
+  .copy small, .status, .action { font-size: calc(0.71 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); }
   .status.live { color: var(--ok); }
   .action { color: var(--accent-ink); white-space: nowrap; }
   .panel { border-top: 1px solid var(--line); }

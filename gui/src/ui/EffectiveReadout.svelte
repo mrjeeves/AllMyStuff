@@ -165,7 +165,7 @@
     flex-direction: column;
     gap: 0.05rem;
     min-width: 15rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     color: #c8c2e0;
   }
   .eff-head {
@@ -174,7 +174,7 @@
     gap: 0.4rem;
     align-items: center;
     padding: 0.1rem 0.15rem 0.3rem;
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     letter-spacing: 0.03em;
     text-transform: uppercase;
@@ -211,7 +211,7 @@
     gap: 0.05rem;
   }
   .sub {
-    font-size: 0.64rem;
+    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
     font-weight: 500;
     color: #8b83ab;
   }
@@ -222,7 +222,7 @@
   .eff-note {
     margin-top: 0.35rem;
     padding: 0.3rem 0.2rem 0.1rem;
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     line-height: 1.35;
     color: #7d769c;
     border-top: 1px solid rgba(255, 255, 255, 0.05);

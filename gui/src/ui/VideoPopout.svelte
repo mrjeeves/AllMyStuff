@@ -857,6 +857,8 @@
 
 <style>
   .popout {
+    --ui-font-unit: var(--console-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: relative;
     height: 100vh;
     background: #000;
@@ -918,15 +920,15 @@
     padding: 2rem;
   }
   .glyph {
-    font-size: 2.6rem;
+    font-size: calc(2.6 * var(--ui-font-unit, 1rem));
   }
   .title {
-    font-size: 1rem;
+    font-size: calc(1 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     color: #d7d2ec;
   }
   .note {
-    font-size: 0.84rem;
+    font-size: calc(0.84 * var(--ui-font-unit, 1rem));
     max-width: 28rem;
     line-height: 1.5;
   }
@@ -940,7 +942,7 @@
     color: #f0ecff;
     border-radius: var(--r-pill);
     padding: 0.35rem 0.9rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     max-width: min(40rem, 90%);
   }
 
@@ -972,7 +974,7 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: var(--r-pill);
     padding: 0.22rem 0.6rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     color: #e7e2fa;
   }
@@ -995,7 +997,7 @@
     color: #e7e2fa;
     border-radius: var(--r-pill);
     padding: 0.28rem 0.65rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     cursor: pointer;
   }
@@ -1033,7 +1035,7 @@
     text-align: left;
     border-radius: var(--r-sm);
     padding: 0.32rem 0.55rem;
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
     cursor: pointer;
   }
   .pill-item:hover {
@@ -1052,7 +1054,7 @@
     border-radius: var(--r-sm);
     width: 2.1rem;
     height: 2.1rem;
-    font-size: 1.05rem;
+    font-size: calc(1.05 * var(--ui-font-unit, 1rem));
     line-height: 1;
     cursor: pointer;
   }

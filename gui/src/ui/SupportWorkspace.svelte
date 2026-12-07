@@ -192,30 +192,30 @@
     border-radius: var(--r-md); border-top-color: var(--accent);
   }
   h2, h3, p, dl, dd { margin: 0; }
-  h2 { font-size: 0.94rem; color: var(--ink); }
-  p, dd { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+  h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); color: var(--ink); }
+  p, dd { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; overflow-wrap: anywhere; }
   p { color: var(--ink-soft); }
   .card-heading, .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
   .card-heading, .grant { justify-content: space-between; }
   .support-card > .btn { justify-self: start; }
-  .online { font-size: 0.72rem; color: var(--ok); }
+  .online { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ok); }
   .support-number {
     display: grid; justify-items: center; gap: 0.25rem; padding: 0.7rem 0.4rem;
     background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--ink);
   }
   .support-number strong { white-space: nowrap; font-size: clamp(1.35rem, 3vw, 2rem); font-variant-numeric: tabular-nums; }
-  .support-number span { font-size: 0.72rem; color: var(--ink-soft); }
-  .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: 0.85rem; }
+  .support-number span { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); }
+  .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: calc(0.85 * var(--ui-font-unit, 1rem)); }
   .access-row p, .access-row .actions { margin-top: 0.25rem; }
-  .device-name { font-size: 1rem; overflow-wrap: anywhere; }
+  .device-name { font-size: calc(1 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }
   .specs { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 0.32rem 0.8rem; }
-  dt, .storage h3 { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
+  dt, .storage h3 { font-size: calc(0.7 * var(--ui-font-unit, 1rem)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
   dd { min-width: 0; }
   .storage { display: grid; gap: 0.45rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
   .disk { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.2rem 0.5rem; }
-  .disk-name { font-size: 0.8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .disk-size { font-size: 0.75rem; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  .disk-name { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .disk-size { font-size: calc(0.75 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
   .disk-usage { grid-column: 1 / -1; }
-  .device-footer { display: flex; flex-wrap: wrap; gap: 0.2rem 0.65rem; font-size: 0.72rem; color: var(--ink-faint); }
+  .device-footer { display: flex; flex-wrap: wrap; gap: 0.2rem 0.65rem; font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ink-faint); }
   .error { color: var(--danger); }
 </style>

@@ -177,11 +177,7 @@ fn set_performance_settings(
         performance_window::refresh_appearance(window.app_handle());
     }
     if before != applied {
-        let _ = window.emit_to(
-            performance_monitor::WINDOW_LABEL,
-            "allmystuff://performance-settings",
-            applied,
-        );
+        let _ = window.emit("allmystuff://performance-settings", applied);
     }
     Ok(applied)
 }

@@ -184,11 +184,11 @@
 </section>
 
 <style>
-  .connections h2 { margin: 0 0 0.6rem; font-size: 1rem; }
+  .connections h2 { margin: 0 0 0.6rem; font-size: calc(1 * var(--ui-font-unit, 1rem)); }
   .empty {
     margin: 0;
     color: var(--ink-soft);
-    font-size: 0.86rem;
+    font-size: calc(0.86 * var(--ui-font-unit, 1rem));
   }
   .partners {
     list-style: none;
@@ -222,7 +222,7 @@
     outline-offset: -2px;
   }
   .chev {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     transition: transform 0.12s ease;
   }
@@ -230,11 +230,11 @@
     transform: rotate(90deg);
   }
   .p-avatar {
-    font-size: 1.15rem;
+    font-size: calc(1.15 * var(--ui-font-unit, 1rem));
   }
   .p-name {
     font-weight: 700;
-    font-size: 0.92rem;
+    font-size: calc(0.92 * var(--ui-font-unit, 1rem));
   }
   .p-sums {
     margin-left: auto;
@@ -244,7 +244,7 @@
     gap: 0.35rem;
   }
   .sum {
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     background: var(--surface-2);
     color: var(--ink-soft);
@@ -277,11 +277,11 @@
   }
   .scope-heading {
     margin: 0 0 0.55rem;
-    font-size: 0.88rem;
+    font-size: calc(0.88 * var(--ui-font-unit, 1rem));
   }
   .block-heading {
     margin: 0 0 0.4rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-faint);
@@ -291,7 +291,7 @@
   .grant-source {
     margin: 0 0 0.2rem;
     color: var(--ink-soft);
-    font-size: 0.75rem;
+    font-size: calc(0.75 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     overflow-wrap: anywhere;
   }
@@ -302,7 +302,7 @@
     height: 1.15rem;
     margin-right: 0.18rem;
     border-radius: 50%;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
   }
   .direction.out {
     color: var(--c-share-ink);
@@ -329,7 +329,7 @@
     background: var(--surface-2);
     border-radius: var(--r-sm);
     padding: 0.38rem 0.55rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
   }
   .n-dot {
     width: 8px;
@@ -363,7 +363,7 @@
   .received {
     flex-shrink: 0;
     color: var(--ok);
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     font-weight: 700;
   }
   .revoke {
@@ -373,7 +373,7 @@
     width: 1.4rem;
     height: 1.4rem;
     border-radius: 50%;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
   }
   .revoke:hover {
     background: var(--danger-soft);
@@ -381,7 +381,7 @@
   }
   .muted {
     color: var(--ink-faint);
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     margin: 0.2rem 0 0.3rem;
     line-height: 1.45;
   }

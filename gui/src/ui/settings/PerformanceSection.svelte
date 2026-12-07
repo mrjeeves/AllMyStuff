@@ -1,6 +1,8 @@
 <script lang="ts">
   import { performanceIntervalPresets, temperatureMetrics, type TemperatureMetric, type TemperatureRange } from "../../performance";
   import { performancePreferences } from "../../performance-settings.svelte";
+  import { app } from "../../store.svelte";
+  import FontSizeSlider from "./FontSizeSlider.svelte";
 
   const labels = { cpu: "CPU", gpu: "GPU", memory: "Memory", storage: "Storage" };
   type IntervalKey = "foregroundMs" | "backgroundMs";
@@ -34,15 +36,6 @@
     rangeError = "";
   }
 </script>
-
-{#snippet fontSlider(id: string, label: string, key: "fontScale" | "popoutFontScale")}
-  <div class="setting"><label for={id}>{label}</label>
-    <span class="percentage"><input {id} type="range" min="80" max="150" step="5"
-      value={settings[key]} aria-valuetext={`${settings[key]} percent`}
-      oninput={(e) => performancePreferences.update({ [key]: e.currentTarget.valueAsNumber })} />
-      <output for={id}>{settings[key]}%</output></span>
-  </div>
-{/snippet}
 
 {#snippet intervalSlider(id: string, label: string, key: IntervalKey)}
   {@const interval = settings[key]}
@@ -86,8 +79,11 @@
         <output for="performance-opacity">{settings.opacity}%</output></span>
     </div>
     {#if settings.opacity === 0}<small>0% makes the popout invisible. Use this setting to show it again.</small>{/if}
-    {@render fontSlider("performance-font-size", "Main window font size", "fontScale")}
-    {@render fontSlider("performance-popout-font-size", "Popout font size", "popoutFontScale")}
+    <FontSizeSlider label="Performance popout font size" setting="popoutFontScale" />
+    <div class="setting">
+      <span>Main Performance view uses the Features font size.</span>
+      <button class="btn small" onclick={() => { app.settingsTab = "font_size"; }}>Font Size settings</button>
+    </div>
   </fieldset>
   <fieldset disabled={!performancePreferences.ready}>
     <legend>Temperature colors</legend>

@@ -4,7 +4,7 @@ import {
   type PerformanceHistory, type TemperatureObservation,
 } from "./performance";
 import { app } from "./store.svelte";
-import { connectPerformanceSettings, performancePreferences } from "./performance-settings.svelte";
+import { performancePreferences } from "./performance-settings.svelte";
 import { isMobile, isTauri, onPerformance, onPerformanceTemperatures, performanceHistory, performanceTemperatures, setPerformanceForeground } from "./tauri";
 
 export type PerformanceMonitor = ReturnType<typeof usePerformanceMonitor>;
@@ -58,7 +58,6 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
 
   $effect(() => {
     if (!enabled) return;
-    const disconnectSettings = connectPerformanceSettings(popout);
     const visibility = () => { visible = !document.hidden; };
     visibility();
     document.addEventListener("visibilitychange", visibility);
@@ -97,7 +96,6 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
       current = false;
       document.removeEventListener("visibilitychange", visibility);
       for (const unsubscribe of listeners) unsubscribe();
-      disconnectSettings();
     };
   });
 

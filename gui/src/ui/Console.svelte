@@ -2910,6 +2910,8 @@
     padding: 0;
   }
   .console {
+    --ui-font-unit: var(--console-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: relative;
     z-index: 1;
     width: 100%;
@@ -2991,11 +2993,11 @@
     font-weight: 900;
   }
   .file-drop strong {
-    font-size: 18px;
+    font-size: calc(1.125 * var(--ui-font-unit, 1rem));
   }
   .file-drop span {
     color: #cbd8d1;
-    font-size: 13px;
+    font-size: calc(0.8125 * var(--ui-font-unit, 1rem));
   }
   .stage.grabbing {
     cursor: crosshair;
@@ -3043,7 +3045,7 @@
     color: #f0ecff;
     border-radius: var(--r-pill);
     padding: 0.35rem 0.9rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     z-index: 3;
   }
   /* The aiming crosshair. Absolutely placed within the stage (never
@@ -3083,18 +3085,18 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
   }
   .screen-glyph {
-    font-size: 3.4rem;
+    font-size: calc(3.4 * var(--ui-font-unit, 1rem));
     filter: drop-shadow(0 4px 12px var(--mc, oklch(0.62 0.2 292 / 0.4)));
     opacity: 0.92;
   }
   .screen-title {
     color: #efecf9;
     font-weight: 700;
-    font-size: 1.05rem;
+    font-size: calc(1.05 * var(--ui-font-unit, 1rem));
   }
   .screen-note {
     color: #9a93b8;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     max-width: 28rem;
     line-height: 1.45;
     padding: 0 1rem;
@@ -3107,7 +3109,7 @@
     color: #fff;
     border-radius: var(--r-md);
     padding: 0.75rem 1.3rem;
-    font-size: 1rem;
+    font-size: calc(1 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     cursor: pointer;
   }
@@ -3127,7 +3129,7 @@
     background: rgba(26, 23, 48, 0.92);
     border: 1px solid #2c2740;
     color: #c7c0e2;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     line-height: 1.4;
     text-align: center;
     pointer-events: none;
@@ -3142,7 +3144,7 @@
     color: #fff;
     border-radius: var(--r-pill);
     padding: 0.28rem 0.6rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     cursor: pointer;
   }
@@ -3240,7 +3242,7 @@
     /* Same rule as the bar: no per-frame compositor blur over live video. */
     background: oklch(0.19 0.028 285 / 0.92);
     color: #9a93b8;
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
     line-height: 1;
     padding: 0;
     cursor: pointer;
@@ -3282,7 +3284,7 @@
     border: none;
     background: transparent;
     color: #6b6486;
-    font-size: 0.9rem;
+    font-size: calc(0.9 * var(--ui-font-unit, 1rem));
     line-height: 1;
     padding: 0.3rem 0.5rem;
     cursor: move;
@@ -3325,7 +3327,7 @@
     position: absolute;
     top: 0;
     right: 1px;
-    font-size: 0.5rem;
+    font-size: calc(0.5 * var(--ui-font-unit, 1rem));
     color: var(--warn);
   }
   .kbtn {
@@ -3341,7 +3343,7 @@
     border-radius: 8px;
     background: transparent;
     color: #c8c2e0;
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
     line-height: 1;
     cursor: pointer;
     transition: background 0.12s ease;
@@ -3356,7 +3358,7 @@
     background: oklch(0.8 0.17 150 / 0.16);
     box-shadow: inset 0 0 0 1px oklch(0.8 0.17 150 / 0.45);
   }
-  .kbtn.mouse-options { min-width: 1.4rem; flex-shrink: 0; font-size: 0.8rem; }
+  .kbtn.mouse-options { min-width: 1.4rem; flex-shrink: 0; font-size: calc(0.8 * var(--ui-font-unit, 1rem)); }
   .kbtn.end {
     /* A hair of extra distance from its neighbor — the one destructive
        button on the rail shouldn't share an edge under a thumb. */
@@ -3444,21 +3446,21 @@
     padding: 0.4rem 0.5rem;
   }
   .mavatar {
-    font-size: 1.3rem;
+    font-size: calc(1.3 * var(--ui-font-unit, 1rem));
   }
   .mid {
     min-width: 0;
   }
   .mname {
     font-weight: 700;
-    font-size: 0.92rem;
+    font-size: calc(0.92 * var(--ui-font-unit, 1rem));
     color: #f3f1fb;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .msub {
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     color: #9a93b8;
     display: flex;
     align-items: center;
@@ -3485,7 +3487,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     color: #d7d2ec;
     background: #14121f;
@@ -3527,7 +3529,7 @@
     background: transparent;
     color: #c8c2e0;
     text-align: left;
-    font-size: 0.84rem;
+    font-size: calc(0.84 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     padding: 0.5rem 0.55rem;
     border-radius: var(--r-sm);
@@ -3552,7 +3554,7 @@
     background: oklch(0.25 0.07 14);
   }
   .micon {
-    font-size: 1rem;
+    font-size: calc(1 * var(--ui-font-unit, 1rem));
     width: 1.4rem;
     text-align: center;
     flex-shrink: 0;
@@ -3564,11 +3566,11 @@
   }
   .power-copy strong {
     color: inherit;
-    font-size: 0.84rem;
+    font-size: calc(0.84 * var(--ui-font-unit, 1rem));
   }
   .power-copy small {
     color: #8f88aa;
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     font-weight: 500;
   }
   .mlabel {
@@ -3579,18 +3581,18 @@
   }
   .mdef {
     color: var(--warn);
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     flex-shrink: 0;
   }
   .mout {
     color: var(--accent-2, #9be3ff);
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     flex-shrink: 0;
   }
   .mcheck {
     margin-left: auto;
     color: var(--accent-ink);
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     min-width: 1rem;
     text-align: right;
     flex-shrink: 0;
@@ -3624,7 +3626,7 @@
     background: #241f38;
     color: #c8c2e0;
     border-radius: var(--r-sm);
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     line-height: 1;
     cursor: pointer;
   }
@@ -3634,7 +3636,7 @@
     color: #fff;
   }
   .mempty {
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     color: #8b84a8;
     padding: 0.6rem 0.55rem;
   }
@@ -3652,7 +3654,7 @@
     padding-top: 0.32rem;
   }
   .mode-label {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: #8a83a6;
     flex-shrink: 0;
   }
@@ -3667,7 +3669,7 @@
     border: none;
     background: transparent;
     color: #c8c2e0;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     text-align: left;
     padding: 0.42rem 0.55rem 0.42rem 2.45rem;
@@ -3689,7 +3691,7 @@
   }
   .vchev {
     color: #6b6486;
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     flex-shrink: 0;
   }
   .vopts {
@@ -3704,7 +3706,7 @@
     color: #c8c2e0;
     border-radius: var(--r-pill);
     padding: 0.3rem 0.6rem;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     cursor: pointer;
     white-space: nowrap;
@@ -3724,7 +3726,7 @@
     padding: 0.4rem 0.55rem;
   }
   .zlabel {
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     color: #c8c2e0;
     margin-right: auto;
@@ -3736,7 +3738,7 @@
     background: #14121f;
     color: #c8c2e0;
     border-radius: var(--r-sm);
-    font-size: 1rem;
+    font-size: calc(1 * var(--ui-font-unit, 1rem));
     line-height: 1;
     cursor: pointer;
   }
@@ -3746,7 +3748,7 @@
   .znow {
     min-width: 3rem;
     text-align: center;
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     color: #d7d2ec;
   }
@@ -3754,13 +3756,13 @@
     border: none;
     background: transparent;
     color: var(--accent-ink);
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     cursor: pointer;
     padding: 0.3rem 0.3rem;
   }
   .mstats {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: oklch(0.88 0.09 150);
     padding: 0.15rem 0.55rem 0.4rem;
   }

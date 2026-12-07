@@ -190,6 +190,8 @@
 
 <style>
   .features {
+    --ui-font-unit: var(--features-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: absolute; inset: 0; display: flex; flex-direction: column; overflow: clip;
     background-color: var(--bg);
     background-image: radial-gradient(oklch(0.64 0.16 292 / 0.18) 1px, transparent 1px);
@@ -205,17 +207,17 @@
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
     gap: 0.5rem 0.75rem; padding-bottom: 0.8rem;
   }
-  p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: 0.87rem; }
+  p { margin: 0.35rem 0 0; color: var(--ink-soft); font-size: calc(0.87 * var(--ui-font-unit, 1rem)); }
   .view-head p { margin: 0; }
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
-  .feature-setting { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ink); font-size: 0.83rem; }
+  .feature-setting { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ink); font-size: calc(0.83 * var(--ui-font-unit, 1rem)); }
   .feature-setting input { accent-color: var(--accent); }
   .new-share.primary {
     background: linear-gradient(180deg, var(--c-share-ink), var(--c-share));
     border-color: var(--c-share);
     box-shadow: var(--shadow-sm), 0 4px 12px -4px var(--c-share), inset 0 1px 0 oklch(1 0 0 / 0.25);
   }
-  .update-status { color: var(--ink-soft); font-size: 0.76rem; }
+  .update-status { color: var(--ink-soft); font-size: calc(0.76 * var(--ui-font-unit, 1rem)); }
   .update-status.current { color: var(--ok); }
 
   .feature-network { display: grid; gap: 1.2rem; padding-bottom: 0.5rem; position: relative; }
@@ -229,13 +231,13 @@
   }
   .hub-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 6px; background: var(--accent-soft); }
   .hub small, .hub strong { display: block; }
-  .hub small { color: var(--accent); font-size: 0.7rem; margin-bottom: 0.2rem; }
+  .hub small { color: var(--accent); font-size: calc(0.7 * var(--ui-font-unit, 1rem)); margin-bottom: 0.2rem; }
   .branches { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(238px, 100%), 1fr)); gap: 0.8rem; }
   .branch {
     min-width: 0; border: 1px solid var(--line); border-top-color: var(--accent);
     border-radius: var(--r-md); background: var(--surface); padding: 0.8rem;
   }
-  .branch h2 { margin: 0 0 0.65rem; color: var(--ink-soft); font-size: 0.8rem; }
+  .branch h2 { margin: 0 0 0.65rem; color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); }
   .feature-node {
     display: flex; align-items: center; gap: 0.35rem; width: 100%; padding: 0.5rem 0.6rem;
     background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -245,10 +247,10 @@
   .node-arrow { color: var(--accent); }
   .node-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .node-copy strong, .node-copy small { display: block; }
-  .node-copy strong { font-size: 0.82rem; }
-  .node-copy small { color: var(--ink-soft); font-size: 0.72rem; margin-top: 0.15rem; }
-  .state { color: var(--ink-soft); font-size: 0.68rem; text-align: right; text-transform: capitalize; }
+  .node-copy strong { font-size: calc(0.82 * var(--ui-font-unit, 1rem)); }
+  .node-copy small { color: var(--ink-soft); font-size: calc(0.72 * var(--ui-font-unit, 1rem)); margin-top: 0.15rem; }
+  .state { color: var(--ink-soft); font-size: calc(0.68 * var(--ui-font-unit, 1rem)); text-align: right; text-transform: capitalize; }
   .state.live { color: var(--ok); }
-  .empty { font-size: 0.8rem; padding: 0.1rem 0 0.45rem; }
+  .empty { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); padding: 0.1rem 0 0.45rem; }
 
 </style>

@@ -233,11 +233,11 @@
   }
   .offer-support { display: grid; gap: 0.45rem; min-width: 0; }
   .directory-head { border-top: 1px solid var(--line); margin-top: 0.2rem; padding-top: 0.65rem; }
-  h2 { margin: 0; font-size: 0.86rem; }
+  h2 { margin: 0; font-size: calc(0.86 * var(--ui-font-unit, 1rem)); }
   .directory-head, .dial-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
   .notice {
     margin: 0;
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     line-height: 1.45;
     color: var(--ink-soft);
   }
@@ -275,7 +275,7 @@
     background: transparent;
     color: var(--ink-faint);
     font: inherit;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     line-height: 1;
     cursor: pointer;
@@ -304,7 +304,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     color: var(--ok);
   }
@@ -321,7 +321,7 @@
     background: transparent;
     color: var(--danger);
     font: inherit;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     padding: 0.28rem 0.6rem;
     border-radius: var(--r-sm);
@@ -358,14 +358,14 @@
     padding: 0.15rem 0.1rem;
   }
   .group-title {
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-faint);
   }
   .group-count {
-    font-size: 0.64rem;
+    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     background: var(--surface-2);
     color: var(--ink-faint);
@@ -379,7 +379,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     padding: 0.28rem 0.6rem;
     border-radius: var(--r-sm);
@@ -409,7 +409,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     line-height: 1;
     padding: 0.3rem 0.6rem;
@@ -429,7 +429,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     line-height: 1;
     padding: 0.3rem 0.6rem;
@@ -453,7 +453,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 0.6rem;
+    font-size: calc(0.6 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     line-height: 1;
     color: #fff;
@@ -468,7 +468,7 @@
     gap: 0.05rem;
   }
   .name {
-    font-size: 0.84rem;
+    font-size: calc(0.84 * var(--ui-font-unit, 1rem));
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -501,14 +501,14 @@
     background: var(--surface);
     color: var(--ink);
     font: inherit;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
   }
   .host {
     color: var(--ink-faint);
     font-weight: 400;
   }
   .sub {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
   }
   .num {

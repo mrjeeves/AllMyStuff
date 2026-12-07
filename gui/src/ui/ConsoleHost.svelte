@@ -118,6 +118,8 @@
 
 <style>
   .host {
+    --ui-font-unit: var(--console-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     height: 100vh;
     background: #14121f;
   }
@@ -133,11 +135,11 @@
     padding: 2rem;
   }
   .glyph {
-    font-size: 2.6rem;
+    font-size: calc(2.6 * var(--ui-font-unit, 1rem));
   }
   .notice p {
     max-width: 26rem;
-    font-size: 0.9rem;
+    font-size: calc(0.9 * var(--ui-font-unit, 1rem));
     line-height: 1.5;
   }
   .notice b {

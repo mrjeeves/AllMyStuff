@@ -264,7 +264,7 @@
 
 <style>
   .hint {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
     margin: 0 0 0.5rem;
     line-height: 1.4;
@@ -284,7 +284,7 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
     padding: 0.35rem 0.5rem;
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
     font-family: var(--mono);
     background: var(--surface);
     color: var(--ink);
@@ -298,7 +298,7 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
     padding: 0.4rem 0.5rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-family: inherit;
     background: var(--surface);
     color: var(--ink);
@@ -320,11 +320,11 @@
     color: var(--ink);
     border-radius: var(--r-sm);
     padding: 0.4rem 0.5rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
   }
   .access-opt span {
     color: var(--ink-faint);
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     line-height: 1.35;
   }
   .access-opt.sel {
@@ -343,7 +343,7 @@
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     padding: 0.25rem 0.3rem;
     border-radius: var(--r-sm);
     cursor: pointer;
@@ -400,14 +400,14 @@
     min-width: 0;
   }
   .r-name {
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     display: flex;
     align-items: center;
     gap: 0.35rem;
   }
   .r-open {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
   }
   .in-dot {
     width: 7px;
@@ -419,7 +419,7 @@
   .unread {
     background: var(--accent);
     color: #fff;
-    font-size: 0.62rem;
+    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     border-radius: var(--r-pill);
     padding: 0.05rem 0.36rem;
@@ -429,7 +429,7 @@
     background: var(--warn-soft);
     color: var(--warn);
     border: 1px solid oklch(0.79 0.14 75 / 0.4);
-    font-size: 0.6rem;
+    font-size: calc(0.6 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     border-radius: var(--r-pill);
     padding: 0.03rem 0.36rem;
@@ -437,7 +437,7 @@
     white-space: nowrap;
   }
   .r-sub {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     white-space: nowrap;
     overflow: hidden;
@@ -493,7 +493,7 @@
     color: var(--ok);
   }
   .rm-icon {
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
     line-height: 1.25;
     flex-shrink: 0;
   }
@@ -503,11 +503,11 @@
     min-width: 0;
   }
   .rm-label {
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-weight: 600;
   }
   .rm-sub {
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     line-height: 1.3;
   }

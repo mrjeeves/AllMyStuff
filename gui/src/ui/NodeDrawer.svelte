@@ -1068,7 +1068,7 @@
 
 <style>
   .sites-empty {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     margin: 0.3rem 0 0;
   }
@@ -1093,7 +1093,7 @@
     box-shadow: inset 0 0 0 1px var(--accent);
   }
   .ds-icon {
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
     flex-shrink: 0;
   }
   .ds-main {
@@ -1101,7 +1101,7 @@
     min-width: 6rem;
   }
   .ds-name {
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-weight: 600;
   }
   .ds-port {
@@ -1109,10 +1109,10 @@
     font-weight: 500;
     margin-left: 0.2rem;
     font-family: var(--mono);
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
   }
   .ds-sub {
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     display: flex;
     align-items: center;
@@ -1130,7 +1130,7 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
     padding: 0.25rem 0.4rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-family: inherit;
     background: var(--surface);
     color: var(--ink);
@@ -1140,7 +1140,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-pill);
     padding: 0 0.32rem;
-    font-size: 0.62rem;
+    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     color: var(--ink-faint);
   }
@@ -1149,6 +1149,8 @@
      reflows the graph to the left instead of covering it. Width is set
      inline (resizable + persisted); this is just the first-paint fallback. */
   .drawer {
+    --ui-font-unit: var(--graph-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: relative;
     flex-shrink: 0;
     height: 100%;
@@ -1238,7 +1240,7 @@
     z-index: 0;
   }
   .rail-avatar {
-    font-size: 1.35rem;
+    font-size: calc(1.35 * var(--ui-font-unit, 1rem));
     line-height: 1;
   }
   .rail-btn {
@@ -1250,7 +1252,7 @@
     width: 1.9rem;
     height: 1.9rem;
     border-radius: 50%;
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
     cursor: pointer;
   }
   .rail-btn:hover {
@@ -1270,7 +1272,7 @@
     margin-bottom: 0.9rem;
   }
   .avatar {
-    font-size: 1.7rem;
+    font-size: calc(1.7 * var(--ui-font-unit, 1rem));
     line-height: 1;
   }
   .title {
@@ -1279,7 +1281,7 @@
   }
   .name {
     font-weight: 700;
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--ui-font-unit, 1rem));
   }
   .kindline {
     display: flex;
@@ -1289,7 +1291,7 @@
     flex-wrap: wrap;
   }
   .pill {
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     padding: 0.1rem 0.5rem;
     border-radius: var(--r-pill);
@@ -1329,13 +1331,13 @@
     margin-top: 0.3rem;
   }
   .netline-k {
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
   .net-chip {
-    font-size: 0.64rem;
+    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     background: var(--c-mesh-soft);
     border: 1px solid var(--c-mesh);
@@ -1366,21 +1368,21 @@
     background: var(--accent);
     color: var(--bg);
     font-weight: 800;
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--ui-font-unit, 1rem));
     line-height: 1;
     flex-shrink: 0;
   }
   .claim-card-title {
     font-weight: 750;
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
   }
   .claim-card-sub {
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     color: var(--accent-ink);
     margin-top: 0.05rem;
   }
   .claim-card-what {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     line-height: 1.45;
     color: var(--ink-soft);
     margin: 0.6rem 0 0.7rem;
@@ -1397,11 +1399,11 @@
   }
   /* Fleet controls — its own block, distinct from the sharing block. */
   .fleet-ctl .hint.tiny {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     margin-top: 0.5rem;
   }
   .role-pill {
-    font-size: 0.62rem;
+    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -1432,7 +1434,7 @@
     margin-top: 0.5rem;
   }
   .state {
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
   }
   .state.on {
@@ -1445,7 +1447,7 @@
     width: 1.9rem;
     height: 1.9rem;
     border-radius: 50%;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
   }
   .x:hover {
     background: var(--line-strong);
@@ -1463,13 +1465,13 @@
   }
   .stat span {
     display: block;
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--ink-faint);
   }
   .stat b {
-    font-size: 0.86rem;
+    font-size: calc(0.86 * var(--ui-font-unit, 1rem));
   }
   .rescan {
     margin-bottom: 0.8rem;
@@ -1486,13 +1488,13 @@
   }
   h4 {
     margin: 0 0 0.55rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
     font-weight: 650;
   }
   .muted {
     color: var(--ink-faint);
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     margin: 0.2rem 0 0.5rem;
     line-height: 1.45;
   }
@@ -1516,7 +1518,7 @@
     background: var(--surface-2);
     border-radius: var(--r-sm);
     padding: 0.4rem 0.55rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
   }
   .g-dot {
     width: 9px;
@@ -1539,7 +1541,7 @@
     width: 1.4rem;
     height: 1.4rem;
     border-radius: 50%;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
   }
   .revoke:hover {
     background: var(--danger-soft);
@@ -1549,7 +1551,7 @@
     border: none;
     background: none;
     color: var(--accent-ink);
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     padding: 0.3rem 0;
     cursor: pointer;
   }
@@ -1601,7 +1603,7 @@
     margin: 0;
   }
   .stuff-chevron {
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     transition: transform 0.12s ease;
   }
@@ -1610,7 +1612,7 @@
   }
   .stuff-count {
     margin-left: auto;
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     color: var(--ink-soft);
     background: var(--surface-2);
@@ -1621,7 +1623,7 @@
     margin-bottom: 0.7rem;
   }
   .cap-group-head {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     letter-spacing: 0.02em;
     margin-bottom: 0.3rem;
@@ -1633,7 +1635,7 @@
     padding: 0.4rem 0.2rem;
   }
   .cap-icon {
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--ui-font-unit, 1rem));
     width: 1.5rem;
     text-align: center;
   }
@@ -1642,7 +1644,7 @@
     min-width: 0;
   }
   .cap-label {
-    font-size: 0.86rem;
+    font-size: calc(0.86 * var(--ui-font-unit, 1rem));
     font-weight: 550;
     white-space: nowrap;
     overflow: hidden;
@@ -1653,7 +1655,7 @@
   }
   .def {
     flex-shrink: 0;
-    font-size: 0.6rem;
+    font-size: calc(0.6 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -1679,7 +1681,7 @@
     display: flex;
     align-items: center;
     gap: 0.3rem;
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -1687,7 +1689,7 @@
     margin: 0.25rem 0 0.05rem;
   }
   .flow-arrow {
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     line-height: 1;
   }
   .connect-dot {
@@ -1698,7 +1700,7 @@
     border: 1.5px solid var(--mc);
     color: var(--mc);
     background: var(--surface);
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
     display: grid;
     place-items: center;
     transition: transform 0.08s ease, background 0.12s ease;
@@ -1724,7 +1726,7 @@
     border-radius: var(--r-pill);
     background: var(--accent);
     color: var(--bg);
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     line-height: 1;
     vertical-align: middle;
@@ -1758,7 +1760,7 @@
     background: var(--accent-ink);
   }
   .devid {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     margin-top: 0.4rem;
   }
@@ -1780,7 +1782,7 @@
   }
   .kvm-note {
     margin: 0.2rem 0 0.4rem;
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     line-height: 1.4;
     color: var(--ink-soft);
   }
@@ -1794,7 +1796,7 @@
   }
   .kvm-attach-label {
     display: block;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     margin-bottom: 0.25rem;
   }
@@ -1808,7 +1810,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-sm);
     padding: 0.3rem 0.35rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     font-family: inherit;
     background: var(--surface);
     color: var(--ink);
@@ -1833,7 +1835,7 @@
   }
   .kvm-mesh-id {
     font-family: var(--mono, ui-monospace, monospace);
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     color: var(--ink);
     background: var(--surface-2);
     border: 1px solid var(--line);
@@ -1845,7 +1847,7 @@
     min-width: 0;
   }
   .kvm-mesh-tag {
-    font-size: 0.66rem;
+    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -1870,7 +1872,7 @@
     border-radius: var(--r-sm);
     background: var(--surface);
     color: var(--ink-faint);
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     cursor: pointer;
   }
   .kvm-mesh-x:hover {
@@ -1938,7 +1940,7 @@
     background: var(--danger);
     color: var(--bg);
     font-weight: 800;
-    font-size: 1.2rem;
+    font-size: calc(1.2 * var(--ui-font-unit, 1rem));
     line-height: 1;
     flex-shrink: 0;
   }
@@ -1948,17 +1950,17 @@
   }
   .kvm-modal-title {
     font-weight: 750;
-    font-size: 1.05rem;
+    font-size: calc(1.05 * var(--ui-font-unit, 1rem));
   }
   .kvm-modal-sub {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     margin-top: 0.1rem;
   }
   .kvm-modal-lead {
     margin: 0;
     padding: 0.9rem 1.3rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     line-height: 1.5;
     color: var(--ink-soft);
   }

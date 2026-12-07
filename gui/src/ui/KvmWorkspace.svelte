@@ -135,13 +135,13 @@
   .actions { margin-top: 0.55rem; }
   .icon { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; color: var(--accent-ink); background: var(--accent-soft); border-radius: var(--r-sm); }
   .copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  h2, h4 { margin: 0; font-size: 0.9rem; }
-  p { margin: 0.16rem 0 0; color: var(--ink-soft); font-size: 0.77rem; }
-  .state { display: grid; gap: 0.1rem; color: var(--ink-soft); font-size: 0.74rem; text-align: right; }
+  h2, h4 { margin: 0; font-size: calc(0.9 * var(--ui-font-unit, 1rem)); }
+  p { margin: 0.16rem 0 0; color: var(--ink-soft); font-size: calc(0.77 * var(--ui-font-unit, 1rem)); }
+  .state { display: grid; gap: 0.1rem; color: var(--ink-soft); font-size: calc(0.74 * var(--ui-font-unit, 1rem)); text-align: right; }
   .state .on { color: var(--ok); }
   .actions .power-on { color: var(--ok); }
   .details { margin-top: 0.65rem; padding: 0.45rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
-  label { min-width: 0; display: flex; align-items: center; gap: 0.45rem; color: var(--ink-soft); font-size: 0.78rem; }
+  label { min-width: 0; display: flex; align-items: center; gap: 0.45rem; color: var(--ink-soft); font-size: calc(0.78 * var(--ui-font-unit, 1rem)); }
   select { min-width: 0; max-width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 0.32rem; }
   .empty { padding: 0.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
 </style>

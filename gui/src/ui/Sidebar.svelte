@@ -173,6 +173,8 @@
 
 <style>
   .sidebar {
+    --ui-font-unit: var(--features-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: relative;
     flex-shrink: 0;
     height: 100%;
@@ -231,7 +233,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     padding: 0.25rem 0.5rem;
     border-radius: var(--r-sm);
@@ -255,7 +257,7 @@
     position: absolute;
     top: 0;
     right: 0;
-    font-size: 0.64rem;
+    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     background: var(--surface-2);
     color: var(--ink-faint);
@@ -281,7 +283,7 @@
     border: none;
     background: transparent;
     color: var(--ink-faint);
-    font-size: 1.1rem;
+    font-size: calc(1.1 * var(--ui-font-unit, 1rem));
     line-height: 1;
     padding: 0.2rem 0.4rem;
     border-radius: var(--r-sm);
@@ -334,7 +336,7 @@
     position: relative;
     border: none;
     background: transparent;
-    font-size: 1.15rem;
+    font-size: calc(1.15 * var(--ui-font-unit, 1rem));
     line-height: 1;
     padding: 0.4rem;
     border-radius: var(--r-sm);
@@ -357,7 +359,7 @@
     position: absolute;
     bottom: 0.05rem;
     right: 0.05rem;
-    font-size: 0.55rem;
+    font-size: calc(0.55 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     background: var(--accent);
     color: #fff;

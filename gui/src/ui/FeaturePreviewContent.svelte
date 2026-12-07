@@ -30,14 +30,14 @@
 
 <style>
   .preview-content { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; padding: 6px 0.55rem; }
-  .preview-empty { align-items: center; color: var(--ink-soft); font-size: 0.8rem; font-weight: 600; text-align: center; }
+  .preview-empty { align-items: center; color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); font-weight: 600; text-align: center; }
   .preview-row {
     display: flex; align-items: center; flex: 0 0 18px; justify-content: space-between; gap: 0.4rem;
     min-width: 0; padding: 0 0.38rem; border-radius: 4px; background: color-mix(in oklab, var(--surface-2) 70%, transparent);
   }
   .row-name, .row-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .row-name { min-width: 0; font-size: 0.75rem; font-weight: 620; }
-  .row-status { flex: none; max-width: 52%; color: var(--ink-soft); font-size: 0.67rem; }
+  .row-name { min-width: 0; font-size: calc(0.75 * var(--ui-font-unit, 1rem)); font-weight: 620; }
+  .row-status { flex: none; max-width: 52%; color: var(--ink-soft); font-size: calc(0.67 * var(--ui-font-unit, 1rem)); }
   .row-status.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .drive-row { display: grid; grid-template-columns: minmax(1.55rem, 0.75fr) minmax(0, 1fr) auto; }
   .drive-row .row-status { grid-column: 3; grid-row: 1; max-width: none; }
@@ -47,8 +47,8 @@
     .drive-percentage { display: block; }
   }
   .preview-row:only-child { flex-basis: 28px; padding-inline: 0.48rem; }
-  .preview-row:only-child .row-name { font-size: 0.84rem; }
-  .preview-row:only-child .row-status { font-size: 0.72rem; }
+  .preview-row:only-child .row-name { font-size: calc(0.84 * var(--ui-font-unit, 1rem)); }
+  .preview-row:only-child .row-status { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); }
   .preview-row[data-tone="ready"] .row-status { color: var(--ok); }
   .preview-row[data-tone="attention"] .row-status { color: var(--warn); }
   @container tile-preview (height < 110px) { .preview-row:nth-child(n+5) { display: none; } }

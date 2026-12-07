@@ -13,11 +13,13 @@
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import PerformanceSection from "./settings/PerformanceSection.svelte";
+  import FontSizeSection from "./settings/FontSizeSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
   const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
     { id: "this_device", label: "This Device", icon: "💻" },
+    { id: "font_size", label: "Font Size", icon: "Aa" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "networks", label: "Meshes", icon: "🌐" },
@@ -75,6 +77,8 @@
     <section class="content">
       {#if app.settingsTab === "this_device"}
         <ThisDeviceSection />
+      {:else if app.settingsTab === "font_size"}
+        <FontSizeSection />
       {:else if app.settingsTab === "networks"}
         <NetworksSection />
       {:else if app.settingsTab === "fleet"}
@@ -144,6 +148,7 @@
   .rail {
     width: 12rem;
     flex-shrink: 0;
+    overflow-y: auto;
     background: var(--surface-2);
     border-right: 1px solid var(--line);
     padding: 1rem 0.6rem;
@@ -161,6 +166,7 @@
   }
   .tab {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 0.55rem;
     text-align: left;

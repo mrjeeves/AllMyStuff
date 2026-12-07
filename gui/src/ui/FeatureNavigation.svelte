@@ -105,16 +105,18 @@
 <style>
   .performance-preview-height { height: 5rem; }
   .feature-subnav {
+    --ui-font-unit: var(--features-font-unit, 1rem);
+    font-size: var(--ui-font-unit);
     position: relative; z-index: 27; flex: none; display: flex; flex-wrap: wrap; align-items: center;
     gap: 0.2rem; padding: 0.4rem; border-bottom: 1px solid var(--line); background: var(--surface);
   }
   .feature-jump {
     position: relative; padding: 0.38rem 0.56rem; white-space: nowrap; color: var(--ink-soft);
-    font: inherit; font-size: 0.8rem; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
+    font: inherit; font-size: calc(0.8 * var(--ui-font-unit, 1rem)); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
   }
   .features-home {
     flex: none; padding: 0.35rem 0.4rem; margin-inline-end: 0.25rem;
-    color: var(--ink); font-size: 1.05rem; font-weight: 700;
+    color: var(--ink); font-size: calc(1.05 * var(--ui-font-unit, 1rem)); font-weight: 700;
   }
   .feature-jump:hover, .feature-jump:focus-visible { color: var(--ink); background: var(--surface-2); }
   .feature-jump[aria-current="page"] { border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }

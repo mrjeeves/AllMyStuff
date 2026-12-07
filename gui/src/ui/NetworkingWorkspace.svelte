@@ -231,10 +231,10 @@
   header, .row { display: flex; justify-content: space-between; align-items: center; gap: 0.45rem; }
   header { flex-wrap: wrap; }
   h2, h3, p { margin: 0; }
-  h2 { font-size: 0.96rem; }
-  h3 { font-size: 0.83rem; }
-  p { color: var(--ink-soft); font-size: 0.8rem; line-height: 1.45; overflow-wrap: anywhere; }
-  .card { display: grid; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: 0.83rem; overflow-wrap: anywhere; }
+  h2 { font-size: calc(0.96 * var(--ui-font-unit, 1rem)); }
+  h3 { font-size: calc(0.83 * var(--ui-font-unit, 1rem)); }
+  p { color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.45; overflow-wrap: anywhere; }
+  .card { display: grid; gap: 0.45rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); font-size: calc(0.83 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }
   .owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
   .owner-row label { font-weight: 650; }
   .owner-row input {
@@ -249,13 +249,13 @@
   .owner-row span { color: var(--ink-soft); }
   .owner-card .owner-error { color: var(--danger); }
   .claim-button { flex-shrink: 0; }
-  .row span:last-child { color: var(--ink-soft); font-size: 0.73rem; }
+  .row span:last-child { color: var(--ink-soft); font-size: calc(0.73 * var(--ui-font-unit, 1rem)); }
   .row span.on, .switch-control .on, .fleet-status .on { color: var(--ok); }
   .compact { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0.45rem; }
   .card-copy { min-width: 0; }
   .card-copy strong, .card-copy p { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-copy p { font-size: 0.72rem; }
-  .fleet-status, .switch-control { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--ink-soft); font-size: 0.73rem; }
+  .card-copy p { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); }
+  .fleet-status, .switch-control { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--ink-soft); font-size: calc(0.73 * var(--ui-font-unit, 1rem)); }
   .switch-control { border: 0; border-radius: var(--r-sm); background: transparent; padding: 0.3rem 0.15rem 0.3rem 0.3rem; }
   .switch-control[aria-disabled="true"] { cursor: wait; opacity: 0.65; }
   .track { position: relative; width: 1.85rem; height: 1rem; border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: var(--r-pill); }

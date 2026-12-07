@@ -30,7 +30,7 @@
   .fleet-group { min-width: 0; }
   .fleet-heading {
     display: flex; align-items: center; gap: 0.35rem; margin: 0 0 0.35rem;
-    color: var(--c-share-ink); font-size: 0.74rem; line-height: 1.35; overflow-wrap: anywhere;
+    color: var(--c-share-ink); font-size: calc(0.74 * var(--ui-font-unit, 1rem)); line-height: 1.35; overflow-wrap: anywhere;
   }
   .mine .fleet-heading { color: var(--c-fleet-ink); }
   .unknown .fleet-heading { color: var(--ink-soft); }

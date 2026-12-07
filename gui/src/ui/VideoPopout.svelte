@@ -36,6 +36,7 @@
     onThisWindowClose,
     onThisWindowResize,
     sendInput,
+    setApplicationWindowSize,
     setMacRelativePointerCapture,
     toolboxResizeWindow,
     toggleWindowFullscreen,
@@ -43,6 +44,7 @@
     videoWindowDecoderPreference,
     watchVideo,
     watchVideoStatus,
+    type FixedApplicationSize,
     type StreamTune,
     type VideoHostStatus,
   } from "../tauri";
@@ -268,18 +270,51 @@
     ? sourceCap?.node : undefined);
   const fitBackingPixels = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v2") === true);
   const fitTool = $derived(capId?.split(":application:").at(1));
+  let fixedWindow = $state<{
+    route: string;
+    size: FixedApplicationSize;
+    frameWidth: number;
+    frameHeight: number;
+  } | null>(null);
+  const fixedLayout = $derived(fixedWindow?.route === app.videoPopoutLive ? fixedWindow : null);
+  let lockedViewer = false;
+  $effect(() => {
+    const size = fixedLayout?.size;
+    if (!size && !lockedViewer) return;
+    lockedViewer = !!size;
+    void setApplicationWindowSize(size ?? null)
+      .catch((error) => console.debug("Could not set the application viewer size", error));
+  });
   $effect(() => {
     const stage = stageEl;
     if (!stage || !application) return;
     const node = fitNode;
     const tool = fitTool;
     const precise = fitBackingPixels;
-    const resize = node && tool && hasFrame && routeState === "active"
-      ? scheduleApplicationResize((width, height, scale) => precise
-        ? toolboxResizeWindow(node, tool, width, height, scale)
-        : toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale)))
-      : undefined;
+    const route = app.videoPopoutLive;
+    const fixed = fixedLayout;
+    // Fixed windows drive the viewer. Ask for new native geometry only if
+    // the stream's dimensions change, which can also mean an encoder resize.
+    const hostSizeChanged = fixed && (fixed.frameWidth !== frameW || fixed.frameHeight !== frameH);
     let closed = false;
+    const resize = node && tool && route && hasFrame && routeState === "active" && (!fixed || hostSizeChanged)
+      ? scheduleApplicationResize(async (width, height, scale) => {
+        const frameWidth = frameW;
+        const frameHeight = frameH;
+        const { fixed_window: size } = precise
+          ? await toolboxResizeWindow(node, tool, width, height, scale)
+          : await toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale));
+        if (closed) return;
+        if (!size) {
+          if (fixed) fixedWindow = null;
+          return;
+        }
+        const previous = fixed?.size;
+        const sameSize = previous?.width === size.width
+          && previous.height === size.height && previous.scale_milli === size.scale_milli;
+        fixedWindow = { route, size: sameSize ? previous : size, frameWidth, frameHeight };
+      })
+      : undefined;
     let pendingMeasure: number | undefined;
     let unlisten: (() => void) | undefined;
     let displayDensity: MediaQueryList | undefined;

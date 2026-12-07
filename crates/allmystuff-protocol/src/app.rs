@@ -943,6 +943,14 @@ pub enum AppControl {
     Unknown,
 }
 
+/// The native drawable size of a fixed-size remote application window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedApplicationSize {
+    pub width: u32,
+    pub height: u32,
+    pub scale_milli: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ToolboxOperation {

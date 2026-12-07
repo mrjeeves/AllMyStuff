@@ -2995,10 +2995,19 @@ export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
+export interface FixedApplicationSize {
+  width: number;
+  height: number;
+  scale_milli: number;
+}
+
+export const setApplicationWindowSize = (fixed: FixedApplicationSize | null) =>
+  requiredInvoke<void>("set_application_window_size", { fixed });
+
 export const toolboxResizeWindow = (
   node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,
 ) =>
-  requiredInvoke<object>("toolbox", {
+  requiredInvoke<{ fixed_window?: FixedApplicationSize | null }>("toolbox", {
     node, operation: {
       kind: "resize_window", tool, width, height,
       logical: viewerScaleMilli === undefined,

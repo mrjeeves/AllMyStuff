@@ -3501,6 +3501,7 @@ async fn open_video_window(
             ))
         }
     };
+    let application = key.starts_with("cap:") && key.contains(":application:");
     let mut placement = secondary_window::InitialPlacement::from((880.0, 560.0));
     let label = if let Some(console) = console {
         let source = key
@@ -3526,6 +3527,8 @@ async fn open_video_window(
             },
         );
         label
+    } else if application {
+        format!("video-app-{}", window_slug(&key))
     } else {
         format!("video-{}", window_slug(&key))
     };
@@ -3537,11 +3540,71 @@ async fn open_video_window(
         format!("index.html?video={}&decoder={decoder}", query_encode(&key)),
         &title,
         placement,
-        (380.0, 260.0),
+        VIDEO_WINDOW_MIN_SIZE,
         AUMID_VIDEO,
     )
     .await?;
     Ok(app.get_webview_window(&label).is_some())
+}
+
+const VIDEO_WINDOW_MIN_SIZE: (f64, f64) = (380.0, 260.0);
+
+/// Apply the host dialog's drawable size to the local application viewer.
+#[tauri::command]
+fn set_application_window_size(
+    window: tauri::Window,
+    fixed: Option<allmystuff_protocol::app::FixedApplicationSize>,
+) -> Result<(), String> {
+    if !window.label().starts_with("video-app-") {
+        return Err("Only application viewers can follow a fixed tool window.".into());
+    }
+    let Some(fixed) = fixed else {
+        window.set_resizable(true).map_err(|e| e.to_string())?;
+        return window
+            .set_min_size(Some(tauri::LogicalSize::new(
+                VIDEO_WINDOW_MIN_SIZE.0,
+                VIDEO_WINDOW_MIN_SIZE.1,
+            )))
+            .map_err(|e| e.to_string());
+    };
+    if !(1..=32768).contains(&fixed.width)
+        || !(1..=32768).contains(&fixed.height)
+        || !(100..=8000).contains(&fixed.scale_milli)
+    {
+        return Err("Invalid fixed application size.".into());
+    }
+    if window.is_resizable().map_err(|e| e.to_string())? {
+        if window.is_fullscreen().map_err(|e| e.to_string())? {
+            window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        }
+        if window.is_maximized().map_err(|e| e.to_string())? {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+        window
+            .set_min_size(None::<tauri::PhysicalSize<u32>>)
+            .map_err(|e| e.to_string())?;
+        window.set_resizable(false).map_err(|e| e.to_string())?;
+    }
+    let inner = window.inner_size().map_err(|e| e.to_string())?;
+    let outer = window.outer_size().unwrap_or(inner);
+    let available = window
+        .current_monitor()
+        .map_err(|e| e.to_string())?
+        .map(|monitor| {
+            let area = monitor.work_area().size;
+            tauri::PhysicalSize::new(
+                area.width
+                    .saturating_sub(outer.width.saturating_sub(inner.width)),
+                area.height
+                    .saturating_sub(outer.height.saturating_sub(inner.height)),
+            )
+        });
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let size = secondary_window::fixed_application_size(fixed, scale, available);
+    if size != inner {
+        window.set_size(size).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]
@@ -6012,6 +6075,7 @@ fn main() {
             saved_console_popouts,
             record_console_window,
             open_video_window,
+            set_application_window_size,
             term_send,
             term_watch,
             fleet_service_profiles,

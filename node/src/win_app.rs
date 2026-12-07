@@ -1,6 +1,7 @@
 //! A Toolbox window hosted on the signed-in Windows desktop.
 //! Input is scoped to the exact captured window.
 
+use allmystuff_protocol::app::FixedApplicationSize;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, WAIT_TIMEOUT};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
@@ -209,7 +210,7 @@ impl Target {
         height: u32,
         logical: bool,
         viewer_scale_milli: Option<u32>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<FixedApplicationSize>, String> {
         if !(100..=8192).contains(&width)
             || !(100..=8192).contains(&height)
             || viewer_scale_milli.is_some_and(|scale| !(100..=8000).contains(&scale))
@@ -223,14 +224,23 @@ impl Target {
         {
             return Err("The application window is not ready to resize.".into());
         }
-        if unsafe { GetWindowLongW(self.hwnd(), GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
-            return Ok(());
-        }
-        // DWM bounds are always physical. Keep the monitor, frame and
-        // SetWindowPos geometry in that same space, even on mixed-DPI hosts.
+        // Use the same physical bounds for the captured content and its size
+        // on the viewer, including for DPI-unaware apps on a scaled monitor.
         let _physical =
             PhysicalCoordinates::enter().ok_or("Windows could not select physical coordinates.")?;
-        self.resize_physical(width, height, logical, viewer_scale_milli)
+        let hwnd = self.hwnd();
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
+            let frame = WindowFrame::read(hwnd).ok_or("The application has no visible content.")?;
+            let (width, height) = frame::size(frame.captured());
+            return Ok(Some(FixedApplicationSize {
+                width: width as u32,
+                height: height as u32,
+                scale_milli: monitor_scale_milli(monitor),
+            }));
+        }
+        self.resize_physical(width, height, logical, viewer_scale_milli)?;
+        Ok(None)
     }
 
     fn resize_physical(
@@ -263,17 +273,12 @@ impl Target {
         let border_width = visible_width - content_width;
         let border_height = visible_height - content_height;
         let work = info.rcWork;
-        // Ask the monitor for its scale even when the application itself
-        // is DPI-unaware and Windows scales its composed window for it.
-        let mut scale_percent = 100;
-        if (logical || viewer_scale_milli.is_some())
-            && (unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0
-                || scale_percent < 100)
-        {
-            scale_percent = 100;
-        }
         let viewer_scale = viewer_scale_milli.unwrap_or(1000);
-        let host_scale = scale_percent as u32 * 10;
+        let host_scale = if logical || viewer_scale_milli.is_some() {
+            monitor_scale_milli(monitor)
+        } else {
+            1000
+        };
         let mut work_for_content = RECT {
             right: work.right - border_width,
             bottom: work.bottom - border_height,
@@ -385,6 +390,14 @@ impl FocusedTarget<'_> {
         };
         self.0.hit(rect, point).then_some((point.x, point.y))
     }
+}
+
+fn monitor_scale_milli(monitor: HMONITOR) -> u32 {
+    let mut scale_percent = 100;
+    if unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0 || scale_percent < 100 {
+        return 1000;
+    }
+    scale_percent as u32 * 10
 }
 
 fn fitted_viewport(

@@ -262,6 +262,27 @@ impl Frame {
     }
 }
 
+/// Translate the host's drawable pixels through both displays' scale factors.
+/// Shrink proportionally if the dialog exceeds the viewer's work area.
+pub(crate) fn fixed_application_size(
+    fixed: allmystuff_protocol::app::FixedApplicationSize,
+    viewer_scale: f64,
+    available: Option<PhysicalSize<u32>>,
+) -> PhysicalSize<u32> {
+    let ratio = viewer_scale * 1000.0 / f64::from(fixed.scale_milli);
+    let width = f64::from(fixed.width) * ratio;
+    let height = f64::from(fixed.height) * ratio;
+    let fit = available.map_or(1.0, |area| {
+        (f64::from(area.width.max(1)) / width)
+            .min(f64::from(area.height.max(1)) / height)
+            .min(1.0)
+    });
+    PhysicalSize::new(
+        (width * fit).round().max(1.0) as u32,
+        (height * fit).round().max(1.0) as u32,
+    )
+}
+
 fn intersection(first: i32, first_size: u32, second: i32, second_size: u32) -> u64 {
     let first = i64::from(first);
     let second = i64::from(second);
@@ -286,6 +307,25 @@ mod tests {
     use super::*;
 
     use super::test_frame as frame;
+
+    #[test]
+    fn fixed_application_size_respects_host_scale_and_viewer_work_area() {
+        use allmystuff_protocol::app::FixedApplicationSize;
+
+        let fixed = FixedApplicationSize {
+            width: 450,
+            height: 210,
+            scale_milli: 1500,
+        };
+        assert_eq!(
+            fixed_application_size(fixed, 2.0, None),
+            PhysicalSize::new(600, 280)
+        );
+        assert_eq!(
+            fixed_application_size(fixed, 2.0, Some(PhysicalSize::new(480, 220))),
+            PhysicalSize::new(471, 220)
+        );
+    }
 
     #[test]
     fn preserves_a_manual_size_and_position_on_a_secondary_display() {

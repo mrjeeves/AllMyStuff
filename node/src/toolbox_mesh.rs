@@ -230,8 +230,8 @@ impl Mesh {
                     }
                     let target = crate::win_app::current(&tool)
                         .ok_or("The application is no longer open.")?;
-                    target.resize(width, height, logical, viewer_scale_milli)?;
-                    Ok(json!({}))
+                    let fixed_window = target.resize(width, height, logical, viewer_scale_milli)?;
+                    Ok(json!({ "fixed_window": fixed_window }))
                 }
                 #[cfg(not(all(windows, feature = "host")))]
                 {

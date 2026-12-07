@@ -2900,6 +2900,15 @@ export function openToolboxWindow(peer: string, support = false): Promise<void> 
   return requiredInvoke("open_toolbox_window", { peer, support });
 }
 
+export async function onToolboxOpened(callback: () => void): Promise<() => void> {
+  const [{ listen }, { getCurrentWindow }] = await Promise.all([
+    import("@tauri-apps/api/event"), import("@tauri-apps/api/window"),
+  ]);
+  return managedUnlisten(await listen("allmystuff://toolbox-opened", () => callback(), {
+    target: getCurrentWindow().label,
+  }));
+}
+
 export interface ToolboxTool {
   id: string;
   title: string;

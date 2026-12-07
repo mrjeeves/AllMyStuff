@@ -3560,17 +3560,31 @@ async fn open_toolbox_window(
     if peer.is_empty() || peer.len() > 128 {
         return Err("Invalid Toolbox device.".into());
     }
-    let window_kind = if support { "toolbox-support" } else { "toolbox" };
+    let window_kind = if support {
+        "toolbox-support"
+    } else {
+        "toolbox"
+    };
+    let label = format!("{window_kind}-{}", window_slug(&peer));
     open_secondary_window(
         &app,
-        &format!("{window_kind}-{}", window_slug(&peer)),
-        format!("index.html?toolbox={}&support={}", query_encode(&peer), u8::from(support)),
+        &label,
+        format!(
+            "index.html?toolbox={}&support={}",
+            query_encode(&peer),
+            u8::from(support)
+        ),
         "AllMyStuff Toolbox",
         (1030.0, 730.0),
         (620.0, 460.0),
         AUMID_CEC,
     )
-    .await
+    .await?;
+    if peer != "local" {
+        // A new support connection can bring an existing Toolbox back into view.
+        let _ = app.emit_to(label.as_str(), "allmystuff://toolbox-opened", ());
+    }
+    Ok(())
 }
 
 /// Pop the Support console out into its own window (`?cec=1`).

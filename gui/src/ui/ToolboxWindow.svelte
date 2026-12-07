@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { app } from "../store.svelte";
-  import { openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import { onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxRun, type ToolboxTool } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
 
@@ -34,7 +34,12 @@
   let canElevate = $state(true);
   let healthLoading = $state(false);
   let wizard = $state<boolean | undefined>();
-  let advanced = $state(false);
+  const localAdvancedKey = "ams.toolbox.advanced";
+  let advanced = $state(untrack(() => {
+    if (remote) return true;
+    try { return localStorage.getItem(localAdvancedKey) === "1"; }
+    catch { return false; }
+  }));
   const passed = $derived(checks.filter((check) => check.state === "passed").length);
   const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
   const needsElevation = $derived(!canElevate && checks.some((check) =>
@@ -42,6 +47,13 @@
   let disposed = false;
   let refreshAfterHealth = false;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function toggleAdvanced() {
+    advanced = !advanced;
+    if (remote) return;
+    try { localStorage.setItem(localAdvancedKey, advanced ? "1" : "0"); }
+    catch { /* Keep the choice for this window if storage is unavailable. */ }
+  }
 
   async function loadCatalog() {
     loading = true;
@@ -52,7 +64,6 @@
       tools = catalog.tools;
       wizard = catalog.wizard === true;
       if (wizard) void refreshHealth();
-      else if (tools.length) advanced = true;
     }
     catch (reason) { error = String(reason); }
     finally { loading = false; }
@@ -84,7 +95,18 @@
 
   onMount(() => {
     void app.init();
-    return () => { disposed = true; clearTimeout(statusTimer); };
+    let stopWatching = () => {};
+    if (remote) {
+      void onToolboxOpened(() => { advanced = true; }).then((stop) => {
+        if (disposed) stop();
+        else stopWatching = stop;
+      }).catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      clearTimeout(statusTimer);
+      stopWatching();
+    };
   });
 
   $effect(() => {
@@ -175,7 +197,7 @@
         {/if}
         {#if tools.length}
           <button class="btn small advanced-toggle" class:active={advanced} aria-expanded={advanced}
-            aria-controls="advanced-toolbox" onclick={() => { advanced = !advanced; }}>
+            aria-controls="advanced-toolbox" onclick={toggleAdvanced}>
             Advanced <span aria-hidden="true">{advanced ? "▾" : "▸"}</span>
           </button>
         {/if}

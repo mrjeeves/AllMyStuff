@@ -2924,21 +2924,22 @@ export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
-export const toolboxResizeWindow = (node: string, tool: string, width: number, height: number) =>
+export const toolboxResizeWindow = (
+  node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,
+) =>
   requiredInvoke<object>("toolbox", {
-    node, operation: { kind: "resize_window", tool, width, height, logical: true },
+    node, operation: {
+      kind: "resize_window", tool, width, height,
+      logical: viewerScaleMilli === undefined,
+      viewer_scale_milli: viewerScaleMilli,
+    },
   });
 
-/** The native drawable area may lead WebKit's layout during a window drag. */
-export async function onThisWindowResize(
-  onResize: (width: number, height: number) => void,
-): Promise<() => void> {
+/** Native resize wakes the webview during a drag. Measure its drawable area separately. */
+export async function onThisWindowResize(onResize: () => void): Promise<() => void> {
   if (!isTauri()) return () => {};
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  return getCurrentWindow().onResized(({ payload }) => {
-    const density = window.devicePixelRatio || 1;
-    onResize(payload.width / density, payload.height / density);
-  });
+  return getCurrentWindow().onResized(onResize);
 }
 
 /** Open or focus the Support console. */

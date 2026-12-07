@@ -955,10 +955,13 @@ pub enum ToolboxOperation {
     },
     ResizeWindow {
         tool: String,
+        /// Drawable backing pixels when viewer_scale_milli is present.
         width: u32,
         height: u32,
         #[serde(default)]
         logical: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewer_scale_milli: Option<u32>,
     },
     #[serde(other)]
     Unknown,

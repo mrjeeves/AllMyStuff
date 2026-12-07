@@ -129,8 +129,17 @@ impl Target {
         }
     }
 
-    pub(crate) fn resize(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
-        if !(100..=8192).contains(&width) || !(100..=8192).contains(&height) {
+    pub(crate) fn resize(
+        &self,
+        width: u32,
+        height: u32,
+        logical: bool,
+        viewer_scale_milli: Option<u32>,
+    ) -> Result<(), String> {
+        if !(100..=8192).contains(&width)
+            || !(100..=8192).contains(&height)
+            || viewer_scale_milli.is_some_and(|scale| !(100..=8000).contains(&scale))
+        {
             return Err("Invalid application viewport size.".into());
         }
         if !self.alive() || self.minimized() || unsafe { IsHungAppWindow(self.hwnd()) != 0 } {
@@ -143,10 +152,16 @@ impl Target {
         // SetWindowPos geometry in that same space, even on mixed-DPI hosts.
         let _physical =
             PhysicalCoordinates::enter().ok_or("Windows could not select physical coordinates.")?;
-        self.resize_physical(width, height, logical)
+        self.resize_physical(width, height, logical, viewer_scale_milli)
     }
 
-    fn resize_physical(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
+    fn resize_physical(
+        &self,
+        width: u32,
+        height: u32,
+        logical: bool,
+        viewer_scale_milli: Option<u32>,
+    ) -> Result<(), String> {
         let hwnd = self.hwnd();
         let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
@@ -173,18 +188,26 @@ impl Target {
         // Ask the monitor for its scale even when the application itself
         // is DPI-unaware and Windows scales its composed window for it.
         let mut scale_percent = 100;
-        if logical
+        if (logical || viewer_scale_milli.is_some())
             && (unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0
                 || scale_percent < 100)
         {
             scale_percent = 100;
         }
-        let work_for_content = RECT {
+        let viewer_scale = viewer_scale_milli.unwrap_or(1000);
+        let host_scale = scale_percent as u32 * 10;
+        let mut work_for_content = RECT {
             right: work.right - border_width,
             bottom: work.bottom - border_height,
             ..work
         };
-        let (width, height) = fitted_viewport(width, height, work_for_content, scale_percent);
+        if viewer_scale_milli.is_some() {
+            let edge = crate::video::application_video_edge() as i32;
+            work_for_content.right = work_for_content.right.min(work.left + edge);
+            work_for_content.bottom = work_for_content.bottom.min(work.top + edge);
+        }
+        let (width, height) =
+            fitted_viewport(width, height, work_for_content, host_scale, viewer_scale);
         if (width, height) == (content_width, content_height) {
             return Ok(());
         }
@@ -269,12 +292,25 @@ impl Target {
     }
 }
 
-fn fitted_viewport(width: u32, height: u32, work: RECT, scale_percent: i32) -> (i32, i32) {
-    let scale = (f64::from(scale_percent) / 100.0)
-        .min(f64::from(work.right - work.left) / f64::from(width))
-        .min(f64::from(work.bottom - work.top) / f64::from(height));
-    // Size the captured content to even physical pixels for 4:2:0 encoding.
-    let even_edge = |edge| ((f64::from(edge) * scale) as i32 & !1).max(2);
+fn fitted_viewport(
+    width: u32,
+    height: u32,
+    work: RECT,
+    host_scale: u32,
+    viewer_scale: u32,
+) -> (i32, i32) {
+    // Both displays must show the same logical viewport. Project the viewer's
+    // backing pixels through one ratio, then reduce it uniformly to fit the host.
+    let (room_width, room_height) = frame::size(work);
+    let (mut num, mut den) = (u64::from(host_scale), u64::from(viewer_scale));
+    for (room, edge) in [(room_width, width), (room_height, height)] {
+        let (room, edge) = (room.max(2) as u64, u64::from(edge));
+        if room * den < num * edge {
+            (num, den) = (room, edge);
+        }
+    }
+    // Round down once, in host capture pixels, for the 4:2:0 encoder.
+    let even_edge = |edge| ((u64::from(edge) * num / den) as i32 & !1).max(2);
     (even_edge(width), even_edge(height))
 }
 
@@ -383,12 +419,13 @@ mod tests {
             right: 1440,
             bottom: 900,
         };
-        assert_eq!(fitted_viewport(880, 560, work, 100), (880, 560));
-        assert_eq!(fitted_viewport(880, 560, work, 150), (1320, 840));
-        assert_eq!(fitted_viewport(1200, 720, work, 200), (1440, 864));
-        assert_eq!(fitted_viewport(881, 561, work, 100), (880, 560));
-        assert_eq!(fitted_viewport(884, 564, work, 125), (1104, 704));
-        assert_eq!(fitted_viewport(1200, 723, work, 200), (1440, 866));
+        assert_eq!(fitted_viewport(880, 560, work, 1000, 1000), (880, 560));
+        assert_eq!(fitted_viewport(880, 560, work, 1500, 1000), (1320, 840));
+        assert_eq!(fitted_viewport(1200, 720, work, 2000, 1000), (1440, 864));
+        assert_eq!(fitted_viewport(881, 561, work, 1000, 1000), (880, 560));
+        assert_eq!(fitted_viewport(2142, 1264, work, 1000, 2000), (1070, 632));
+        assert_eq!(fitted_viewport(1001, 749, work, 1250, 1500), (834, 624));
+        assert_eq!(fitted_viewport(2560, 1600, work, 1500, 2000), (1440, 900));
     }
 
     #[test]
@@ -442,14 +479,14 @@ mod tests {
             };
             let original = wait_for_frame(None)?;
             let width = if original.0 > 1000 { 900 } else { 1100 };
-            target.resize(width + 1, 641, false)?;
+            target.resize(width + 1, 641, false, None)?;
             let actual = wait_for_frame(Some(original))?;
             if actual != (width, 640) {
                 return Err(format!(
                     "The resized window was {actual:?}, expected {width} × 640."
                 ));
             }
-            target.resize(width + 2, 642, false)?;
+            target.resize(width + 2, 642, false, None)?;
             let actual = wait_for_frame(Some(actual))?;
             if actual != (width + 2, 642) {
                 return Err(format!(

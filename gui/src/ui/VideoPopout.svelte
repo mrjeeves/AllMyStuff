@@ -181,26 +181,12 @@
   // frame would otherwise trigger a paint.
   $effect(() => {
     const stage = stageEl;
-    if (!stage) return undefined;
-    const resize = () => {
+    if (!stage || application) return;
+    const ro = new ResizeObserver(() => {
       if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
-    };
-    const ro = new ResizeObserver(resize);
+    });
     ro.observe(stage);
-    let density: MediaQueryList | undefined;
-    function observeDensity() {
-      density = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-      density.addEventListener("change", densityChanged, { once: true });
-    }
-    function densityChanged() {
-      resize();
-      observeDensity();
-    }
-    if (application) observeDensity();
-    return () => {
-      ro.disconnect();
-      density?.removeEventListener("change", densityChanged);
-    };
+    return () => ro.disconnect();
   });
   // The role=application surface. Key forwarding lives on this element (not
   // `<svelte:window>`) so it fires whenever the element holds focus — and
@@ -280,30 +266,59 @@
 
   const fitNode = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v1")
     ? sourceCap?.node : undefined);
+  const fitBackingPixels = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v2") === true);
   const fitTool = $derived(capId?.split(":application:").at(1));
   $effect(() => {
     const stage = stageEl;
+    if (!stage || !application) return;
     const node = fitNode;
     const tool = fitTool;
-    if (!stage || !node || !tool || !hasFrame || routeState !== "active") return;
-    const resize = scheduleApplicationResize((width, height) => toolboxResizeWindow(node, tool, width, height));
+    const precise = fitBackingPixels;
+    const resize = node && tool && hasFrame && routeState === "active"
+      ? scheduleApplicationResize((width, height, scale) => precise
+        ? toolboxResizeWindow(node, tool, width, height, scale)
+        : toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale)))
+      : undefined;
     let closed = false;
-    let nativeResize = false;
+    let pendingMeasure: number | undefined;
     let unlisten: (() => void) | undefined;
-    void onThisWindowResize((width, height) => {
-      nativeResize = true;
-      resize.update(width, height);
-    }).then((dispose) => {
+    let displayDensity: MediaQueryList | undefined;
+    // The stage is the drawable area. On macOS the native resize payload
+    // can include the title bar, so use that event only to wake measurement.
+    const measure = () => {
+      if (resize) {
+        const { width, height } = stage.getBoundingClientRect();
+        resize.update(width, height, window.devicePixelRatio || 1);
+      }
+      if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
+    };
+    const wakeMeasure = () => {
+      if (closed || pendingMeasure !== undefined) return;
+      pendingMeasure = requestAnimationFrame(() => {
+        pendingMeasure = undefined;
+        measure();
+      });
+    };
+    function observeDensity() {
+      displayDensity = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      displayDensity.addEventListener("change", densityChanged, { once: true });
+    }
+    function densityChanged() {
+      wakeMeasure();
+      observeDensity();
+    }
+    void onThisWindowResize(wakeMeasure).then((dispose) => {
       if (closed) dispose();
       else unlisten = dispose;
     }).catch((error) => console.debug("Could not observe native window size", error));
-    const ro = new ResizeObserver(([entry]) => {
-      if (entry && !nativeResize) resize.update(entry.contentRect.width, entry.contentRect.height);
-    });
+    const ro = new ResizeObserver(wakeMeasure);
     ro.observe(stage);
+    observeDensity();
     return () => {
       closed = true;
-      resize.stop();
+      if (pendingMeasure !== undefined) cancelAnimationFrame(pendingMeasure);
+      displayDensity?.removeEventListener("change", densityChanged);
+      resize?.stop();
       unlisten?.();
       ro.disconnect();
     };

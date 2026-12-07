@@ -511,6 +511,11 @@ fn h264_max_edge(posture: Posture) -> u32 {
     })
 }
 
+#[cfg(windows)]
+pub(crate) fn application_video_edge() -> u32 {
+    h264_max_edge(Posture::Balanced)
+}
+
 /// Target bitrate for one stream's encode. Balanced starts at 8 Mbps; the
 /// higher-throughput postures retain the existing pixel budget of ~0.16 bits
 /// per pixel per frame, clamped to 8 Mbps up to a cap the link class earns.

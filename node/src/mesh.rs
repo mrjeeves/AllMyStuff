@@ -4367,7 +4367,10 @@ impl Mesh {
                     f.push(allmystuff_protocol::FEATURE_DEVICE_SUPPORT.to_string());
                     f.push(toolbox_mesh::FEATURE.to_string());
                     #[cfg(all(windows, feature = "host"))]
-                    f.push(toolbox_mesh::WINDOW_FIT.to_string());
+                    {
+                        f.push(toolbox_mesh::WINDOW_FIT.to_string());
+                        f.push(toolbox_mesh::WINDOW_FIT_PIXELS.to_string());
+                    }
                 }
                 if self.daemon_lanes.load(Ordering::SeqCst) > 1 {
                     f.push(allmystuff_protocol::FEATURE_MEDIA_LANES.to_string());

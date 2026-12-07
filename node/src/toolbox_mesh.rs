@@ -10,6 +10,8 @@ use tokio::sync::oneshot;
 pub(super) const FEATURE: &str = "toolbox-v1";
 #[cfg(all(windows, feature = "host"))]
 pub(super) const WINDOW_FIT: &str = "toolbox-window-fit-v1";
+#[cfg(all(windows, feature = "host"))]
+pub(super) const WINDOW_FIT_PIXELS: &str = "toolbox-window-fit-v2";
 const MAX_PENDING: usize = 24;
 const MAX_ACTIVE: usize = 4;
 const RETENTION: Duration = Duration::from_secs(30 * 60);
@@ -156,6 +158,7 @@ impl Mesh {
                 width,
                 height,
                 logical,
+                viewer_scale_milli,
             } => {
                 #[cfg(all(windows, feature = "host"))]
                 {
@@ -164,12 +167,12 @@ impl Mesh {
                     }
                     let target = crate::win_app::current(&tool)
                         .ok_or("The application is no longer open.")?;
-                    target.resize(width, height, logical)?;
+                    target.resize(width, height, logical, viewer_scale_milli)?;
                     Ok(json!({}))
                 }
                 #[cfg(not(all(windows, feature = "host")))]
                 {
-                    let _ = (tool, width, height, logical);
+                    let _ = (tool, width, height, logical, viewer_scale_milli);
                     Err("Application window resizing is unavailable on this device.".into())
                 }
             }

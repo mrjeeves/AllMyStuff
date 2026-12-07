@@ -1,16 +1,20 @@
+/** Convert the webview's drawable CSS dimensions to its backing pixels. */
+export function applicationBackingSize(width: number, height: number, density: number) {
+  return [Math.round(width * density), Math.round(height * density)] as const;
+}
+
 /** Fit a decoded application frame to the drawable area in device pixels. */
 export function fitApplicationFrame(
   width: number, height: number, sourceWidth: number, sourceHeight: number, density: number,
 ) {
-  const backingWidth = Math.floor(width * density);
-  const backingHeight = Math.floor(height * density);
+  const [backingWidth, backingHeight] = applicationBackingSize(width, height, density);
   if (!backingWidth || !backingHeight || !sourceWidth || !sourceHeight) return null;
   let scale = Math.min(backingWidth / sourceWidth, backingHeight / sourceHeight);
   // The host can land a pixel or two short when fitting an even-sized frame.
   // Keep an exact backing-pixel multiple if it fits with only that small gap.
   const whole = Math.floor(scale);
-  if (whole >= 1 && backingWidth - sourceWidth * whole < 2 * density
-      && backingHeight - sourceHeight * whole < 2 * density) {
+  if (whole >= 1 && backingWidth - sourceWidth * whole < 2 * whole
+      && backingHeight - sourceHeight * whole < 2 * whole) {
     scale = whole;
   }
   const frameWidth = Math.max(1, Math.round(sourceWidth * scale));
@@ -25,11 +29,11 @@ export function fitApplicationFrame(
 
 /** Send the latest drawable size throughout a drag, one request at a time. */
 export function scheduleApplicationResize(
-  resize: (width: number, height: number) => Promise<unknown>,
+  resize: (width: number, height: number, scaleMilli: number) => Promise<unknown>,
   interval = 150,
 ) {
-  let latest: [number, number] | undefined;
-  let sent: [number, number] | undefined;
+  let latest: [number, number, number] | undefined;
+  let sent: [number, number, number] | undefined;
   let inFlight = false;
   let closed = false;
   let nextSend = 0;
@@ -37,7 +41,7 @@ export function scheduleApplicationResize(
 
   function flush() {
     if (closed || inFlight || timer !== undefined || !latest) return;
-    if (latest[0] === sent?.[0] && latest[1] === sent[1]) {
+    if (latest[0] === sent?.[0] && latest[1] === sent[1] && latest[2] === sent[2]) {
       latest = undefined;
       return;
     }
@@ -63,10 +67,11 @@ export function scheduleApplicationResize(
   }
 
   return {
-    update(width: number, height: number) {
+    update(width: number, height: number, density: number) {
       if (closed || width < 100 || height < 100) return;
-      const scale = Math.min(1, 8192 / Math.max(width, height));
-      latest = [Math.round(width * scale), Math.round(height * scale)];
+      const backingDensity = Math.min(density, 8192 / Math.max(width, height));
+      const [pixelsWide, pixelsHigh] = applicationBackingSize(width, height, backingDensity);
+      latest = [pixelsWide, pixelsHigh, Math.round(density * 1000)];
       flush();
     },
     stop() {

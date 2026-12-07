@@ -29,6 +29,7 @@ precision highp float;
 uniform sampler2D src;
 uniform vec2 srcSize;
 uniform vec2 dstSize;
+uniform bool textMode;
 in vec2 uv;
 out vec4 outColor;
 
@@ -94,7 +95,12 @@ void main() {
   float mx4 = max(max(lf, lg), max(lj, lk));
   float contrast = clamp(abs(mx4 - mn4) * 4.0, 0.0, 1.0);
   float stretch = 1.0 + contrast; // 1 (soft) .. 2 (hard edge)
-  vec2 len = vec2(1.0 / stretch, stretch);
+  // The gradient points across the edge. Shorten the kernel in that
+  // direction for application text so narrow strokes keep their contrast.
+  float textStretch = 1.0 + 0.75 * contrast;
+  vec2 len = textMode
+    ? vec2(textStretch, 1.0 / textStretch)
+    : vec2(1.0 / stretch, stretch);
 
   vec3 color = vec3(0.0);
   float weight = 0.0;
@@ -125,6 +131,7 @@ precision highp float;
 uniform sampler2D src;
 uniform vec2 srcSize;
 uniform float sharpness;
+uniform bool textMode;
 in vec2 uv;
 out vec4 outColor;
 void main() {
@@ -151,7 +158,9 @@ void main() {
   vec3 lobeRGB = max(-hitLo, hitHi);
   float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * sh;
   float rcp = 1.0 / (4.0 * lobe + 1.0);
-  outColor = vec4(((b + d + f + h) * lobe + e) * rcp, 1.0);
+  vec3 color = ((b + d + f + h) * lobe + e) * rcp;
+  if (textMode) color = clamp(color, min(mn, e), max(mx, e));
+  outColor = vec4(color, 1.0);
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
@@ -185,7 +194,7 @@ export class Fsr1 {
   private fbo: WebGLFramebuffer;
   private midSize = [0, 0];
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, private textMode = false) {
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -212,6 +221,7 @@ export class Fsr1 {
   /** Upscale `source` (the painted 2D canvas) to `dw`×`dh` device pixels. */
   render(source: TexImageSource, sw: number, sh: number, dw: number, dh: number) {
     const gl = this.gl;
+    if (gl.isContextLost()) throw new Error("WebGL2 context lost");
     if (this.canvas.width !== dw) this.canvas.width = dw;
     if (this.canvas.height !== dh) this.canvas.height = dh;
 
@@ -236,6 +246,7 @@ export class Fsr1 {
     gl.uniform1i(gl.getUniformLocation(this.easu, "src"), 0);
     gl.uniform2f(gl.getUniformLocation(this.easu, "srcSize"), sw, sh);
     gl.uniform2f(gl.getUniformLocation(this.easu, "dstSize"), dw, dh);
+    gl.uniform1i(gl.getUniformLocation(this.easu, "textMode"), Number(this.textMode));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Pass 2: RCAS mid -> screen.
@@ -246,6 +257,7 @@ export class Fsr1 {
     gl.uniform1i(gl.getUniformLocation(this.rcas, "src"), 0);
     gl.uniform2f(gl.getUniformLocation(this.rcas, "srcSize"), dw, dh);
     gl.uniform1f(gl.getUniformLocation(this.rcas, "sharpness"), 0.87);
+    gl.uniform1i(gl.getUniformLocation(this.rcas, "textMode"), Number(this.textMode));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

@@ -105,7 +105,6 @@
   let fsrEngine: Fsr1 | null = null;
   let fsrDead = false;
   function presentFsr(w: number, h: number) {
-    if (application) return;
     const base = canvasEl;
     const gl = glCanvasEl;
     if (!base || !gl) return;
@@ -126,17 +125,21 @@
     const ch = h * scale;
     const dw = Math.round(cw * dpr);
     const dh = Math.round(ch * dpr);
-    if (!(fsrOn && !fsrDead && dw > w * 1.1)) {
+    // App windows retain their logical size. On a dense display, sharpen
+    // into the local backing pixels instead of enlarging the remote layout.
+    if (!((application || fsrOn) && !fsrDead && dw > w * 1.1)) {
       fsrShow = false;
       return;
     }
     try {
-      fsrEngine ??= new Fsr1(gl);
+      fsrEngine ??= new Fsr1(gl, application);
       // Explicit CSS size = the content box; `inset: 0; margin: auto`
       // centers it over the letterboxed picture. The buffer is dpr-exact
       // underneath, so hi-DPI monitors get a crisp 1:1 present.
-      gl.style.width = `${cw}px`;
-      gl.style.height = `${ch}px`;
+      const displayWidth = `${cw}px`;
+      const displayHeight = `${ch}px`;
+      if (gl.style.width !== displayWidth) gl.style.width = displayWidth;
+      if (gl.style.height !== displayHeight) gl.style.height = displayHeight;
       fsrEngine.render(base, w, h, dw, dh);
       fsrShow = true;
     } catch (e) {

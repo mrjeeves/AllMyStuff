@@ -213,7 +213,7 @@
       <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
       <div class="toolbar-actions">
         {#if sampleTime}
-          <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
+          <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
         {#if !onCompact}
@@ -453,6 +453,7 @@
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
+  .toolbar-actions time { white-space: nowrap; }
   .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
   h2, p, dd, dl { margin: 0; }
   h2 { font-size: var(--performance-font-unit, 1rem); }

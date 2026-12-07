@@ -445,22 +445,23 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 .map_err(|e| e.to_string()),
             InputAction::MouseButton { button, down, .. } => match dom_button(button) {
                 Some(b) => {
+                    let click = |enigo: &mut Enigo| {
+                        enigo.button(b, direction(down)).map_err(|e| e.to_string())
+                    };
                     #[cfg(windows)]
-                    let positioned = window_position
-                        .map(|(x, y)| button_at(x, y, screens.virtual_bounds(), b, down));
+                    let result = match window_position {
+                        Some((x, y)) => button_at(x, y, screens.virtual_bounds(), b, down),
+                        None => click(&mut enigo),
+                    };
                     #[cfg(not(windows))]
-                    let positioned: Option<Result<(), String>> = None;
-                    positioned
-                        .unwrap_or_else(|| {
-                            enigo.button(b, direction(down)).map_err(|e| e.to_string())
-                        })
-                        .map(|()| {
-                            let held = buttons.entry(state_key.clone()).or_default();
-                            held.retain(|button| *button != b);
-                            if down {
-                                held.push(b);
-                            }
-                        })
+                    let result = click(&mut enigo);
+                    result.map(|()| {
+                        let held = buttons.entry(state_key.clone()).or_default();
+                        held.retain(|button| *button != b);
+                        if down {
+                            held.push(b);
+                        }
+                    })
                 }
                 None => Ok(()),
             },

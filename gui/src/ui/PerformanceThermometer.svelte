@@ -34,7 +34,7 @@
 <style>
   .thermometer {
     display: grid;
-    grid-template-columns: 1fr 1.65rem 0.78rem;
+    grid-template-columns: 1fr 1.55rem 1.1rem;
     grid-template-rows: auto minmax(0, 1fr) auto;
     justify-items: center;
     row-gap: 0.22rem;
@@ -64,7 +64,7 @@
     transform: translateY(50%);
   }
   .reading {
-    right: calc(100% + 0.24rem);
+    right: calc(100% + 0.18rem);
     color: var(--reading-ink);
     font-size: 0.88rem;
     line-height: 1;
@@ -78,8 +78,8 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     .fill, .reading, .marker {
-      transition-duration: 900ms;
-      transition-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+      transition-duration: 1.6s;
+      transition-timing-function: cubic-bezier(0.6, 0, 0.4, 1);
     }
     .fill { transition-property: clip-path; }
     .reading, .marker { transition-property: bottom; }

@@ -465,7 +465,7 @@
   }
   .plot-layout.with-temperature {
     grid-template-areas: "temp plot axis" ". time .";
-    grid-template-columns: 5.25rem minmax(0, 1fr) auto;
+    grid-template-columns: 4.75rem minmax(0, 1fr) auto;
   }
   .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
   .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }

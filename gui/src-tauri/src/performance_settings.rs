@@ -3,18 +3,20 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
 pub(crate) const MIN_INTERVAL_MS: u64 = 500;
 const MAX_INTERVAL_MS: u64 = 30_000;
+const SAVE_DELAY: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct TemperatureRange {
     pub(crate) cool: i16,
     pub(crate) hot: i16,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
     pub(crate) foreground_ms: u64,
@@ -71,8 +73,7 @@ impl Settings {
 
 pub(crate) struct Store {
     path: Option<PathBuf>,
-    // Keep the persisted file and live settings in the same order if saves overlap.
-    write: Mutex<()>,
+    persisted: Mutex<Settings>,
     settings: watch::Sender<Settings>,
 }
 
@@ -80,6 +81,10 @@ impl Store {
     pub(crate) fn load() -> Self {
         let path = allmystuff_protocol::myownmesh_state_dir()
             .map(|dir| dir.join("allmystuff-performance.json"));
+        Self::load_from(path)
+    }
+
+    fn load_from(path: Option<PathBuf>) -> Self {
         let settings = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
@@ -88,7 +93,7 @@ impl Store {
             .unwrap_or_default();
         Self {
             path,
-            write: Mutex::new(()),
+            persisted: Mutex::new(settings),
             settings: watch::Sender::new(settings),
         }
     }
@@ -103,11 +108,53 @@ impl Store {
 
     pub(crate) fn set(&self, settings: Settings) -> Result<Settings, String> {
         let settings = settings.validate()?;
-        let _write = self.write.lock();
+        self.settings.send_if_modified(|current| {
+            if *current == settings {
+                return false;
+            }
+            *current = settings;
+            true
+        });
+        Ok(settings)
+    }
+
+    pub(crate) fn flush(&self) -> Result<(), String> {
+        let mut persisted = self.persisted.lock();
+        let settings = self.get();
+        if *persisted == settings {
+            return Ok(());
+        }
         crate::window_behavior::persist(self.path.as_deref(), &settings)
             .map_err(|error| format!("Couldn't save Performance settings: {error}"))?;
-        self.settings.send_replace(settings);
-        Ok(settings)
+        *persisted = settings;
+        Ok(())
+    }
+
+    pub(crate) async fn save_changes(app: AppHandle, mut changes: watch::Receiver<Settings>) {
+        while changes.changed().await.is_ok() {
+            // Apply slider changes immediately and only write after a pause.
+            while let Ok(change) = tokio::time::timeout(SAVE_DELAY, changes.changed()).await {
+                if change.is_err() {
+                    return;
+                }
+            }
+            let handle = app.clone();
+            let error = match tauri::async_runtime::spawn_blocking(move || {
+                handle
+                    .state::<crate::AppState>()
+                    .performance_settings
+                    .flush()
+            })
+            .await
+            {
+                Ok(result) => result.err(),
+                Err(error) => Some(format!("Couldn't save Performance settings: {error}")),
+            };
+            if let Some(error) = &error {
+                tracing::warn!(%error, "saving Performance settings");
+            }
+            let _ = app.emit_to("main", "allmystuff://performance-settings-saved", &error);
+        }
     }
 }
 
@@ -137,5 +184,28 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn changes_apply_before_disk_and_flush_the_latest_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("performance.json");
+        let store = Store::load_from(Some(path.clone()));
+        let settings = Settings {
+            opacity: 42,
+            foreground_ms: 500,
+            ..store.get()
+        };
+        store
+            .set(Settings {
+                opacity: 61,
+                ..settings
+            })
+            .unwrap();
+        store.set(settings).unwrap();
+        assert_eq!(store.get(), settings);
+        assert!(!path.exists());
+        store.flush().unwrap();
+        assert_eq!(Store::load_from(Some(path)).get(), settings);
     }
 }

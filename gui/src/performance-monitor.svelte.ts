@@ -50,7 +50,7 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
 
   $effect(() => {
     if (!enabled) return;
-    const disconnectSettings = connectPerformanceSettings();
+    const disconnectSettings = connectPerformanceSettings(popout);
     const visibility = () => { visible = !document.hidden; };
     visibility();
     document.addEventListener("visibilitychange", visibility);

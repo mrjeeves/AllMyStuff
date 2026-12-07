@@ -3316,13 +3316,20 @@ export const performanceTemperatures = (refreshCpu = false) =>
 export const loadPerformanceSettings = () =>
   requiredInvoke<import("./performance").PerformanceSettings>("performance_settings");
 
-export const savePerformanceSettings = (settings: import("./performance").PerformanceSettings) =>
+export const setPerformanceSettings = (settings: import("./performance").PerformanceSettings) =>
   requiredInvoke<import("./performance").PerformanceSettings>("set_performance_settings", { settings });
 
 export async function onPerformanceSettings(callback: (settings: import("./performance").PerformanceSettings) => void) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<import("./performance").PerformanceSettings>(
-    "allmystuff://performance-settings", ({ payload }) => callback(payload),
+    "allmystuff://performance-settings", ({ payload }) => callback(payload), { target: "performance" },
+  );
+}
+
+export async function onPerformanceSettingsSaved(callback: (error: string | null) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<string | null>(
+    "allmystuff://performance-settings-saved", ({ payload }) => callback(payload), { target: "main" },
   );
 }
 

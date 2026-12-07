@@ -168,12 +168,21 @@ fn set_performance_settings(
     settings: performance_settings::Settings,
 ) -> Result<performance_settings::Settings, String> {
     if window.label() != "main" {
-        return Err("Performance settings can be saved from the main window.".into());
+        return Err("Performance settings can be changed from the main window.".into());
     }
-    let saved = state.performance_settings.set(settings)?;
-    performance_window::refresh_opacity(window.app_handle());
-    let _ = window.emit("allmystuff://performance-settings", saved);
-    Ok(saved)
+    let before = state.performance_settings.get();
+    let applied = state.performance_settings.set(settings)?;
+    if before.opacity != applied.opacity {
+        performance_window::refresh_opacity(window.app_handle());
+    }
+    if before != applied {
+        let _ = window.emit_to(
+            performance_monitor::WINDOW_LABEL,
+            "allmystuff://performance-settings",
+            applied,
+        );
+    }
+    Ok(applied)
 }
 
 fn update_performance_activity(
@@ -6105,6 +6114,7 @@ fn main() {
             let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
             let performance_settings = performance_settings::Store::load();
             let performance_preferences = performance_settings.subscribe();
+            let performance_writes = performance_settings.subscribe();
             let performance_history = performance_monitor::History::default();
             let (traffic_capture, capture, capture_requests) = traffic_capture::channel();
             app.manage(AppState {
@@ -6133,6 +6143,7 @@ fn main() {
                 capture_requests,
             ));
             tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
+            tauri::async_runtime::spawn(performance_settings::Store::save_changes(handle.clone(), performance_writes));
             tauri::async_runtime::spawn(console_window::ConsoleWindows::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
             // Repair only services the user already installed. A missing
@@ -6305,6 +6316,9 @@ fn main() {
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
                 app.state::<console_window::ConsoleWindows>().begin_exit();
                 if let Some(state) = app.try_state::<AppState>() {
+                    if let Err(error) = state.performance_settings.flush() {
+                        tracing::warn!(%error, "saving Performance settings before exit");
+                    }
                     state.node_child.lock().take();
                 }
             }

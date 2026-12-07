@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_THICKFRAME,
 };
 mod capture;
+mod control_panel;
 mod dialogs;
 mod frame;
 mod popups;
@@ -107,6 +108,7 @@ impl Identity {
 pub(crate) struct Application {
     target: Mutex<Arc<Target>>,
     follows_dialogs: bool,
+    control_panel: Option<control_panel::Handoff>,
     closing: AtomicBool,
 }
 
@@ -118,9 +120,13 @@ pub(crate) enum ApplicationWindow {
 
 impl Application {
     fn new(target: Target, follows_dialogs: bool) -> Self {
+        let target = Arc::new(target);
+        let control_panel = matches!(target.identity, Identity::ControlPanel)
+            .then(|| control_panel::Handoff::new(target.clone()));
         Self {
-            target: Mutex::new(Arc::new(target)),
+            target: Mutex::new(target),
             follows_dialogs,
+            control_panel,
             closing: AtomicBool::new(false),
         }
     }
@@ -141,6 +147,9 @@ impl Application {
     /// input continue to use a separate, immutable HWND for each dialog.
     fn resolve(&self) -> ApplicationWindow {
         let mut target = self.target.lock();
+        if let Some(panel) = &self.control_panel {
+            return panel.resolve(&mut target, self.closing.load(Ordering::Acquire));
+        }
         if !self.follows_dialogs {
             return if target.alive() {
                 ApplicationWindow::Showing(target.clone())
@@ -155,13 +164,7 @@ impl Application {
             return ApplicationWindow::BetweenDialogs;
         };
         if hwnd != target.hwnd() {
-            *target = Arc::new(Target {
-                hwnd: hwnd as usize,
-                pid: target.pid,
-                process: target.process.clone(),
-                identity: target.identity,
-                closing: AtomicBool::new(false),
-            });
+            *target = Arc::new(target.rebind(hwnd));
         }
         ApplicationWindow::Showing(target.clone())
     }
@@ -175,9 +178,14 @@ impl Application {
 
     fn displayed_target(&self) -> Option<Arc<Target>> {
         let target = self.target.lock().clone();
+        let native_dialog = self.follows_dialogs
+            || self
+                .control_panel
+                .as_ref()
+                .is_some_and(|panel| panel.is_applet(&target));
         (!self.closing.load(Ordering::Acquire)
             && target.alive()
-            && (!self.follows_dialogs || dialogs::is_ready(target.hwnd(), target.pid)))
+            && (!native_dialog || dialogs::is_ready(target.hwnd(), target.pid)))
         .then_some(target)
     }
 
@@ -191,7 +199,7 @@ impl Application {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
-        if !self.follows_dialogs {
+        if !self.follows_dialogs && self.control_panel.is_none() {
             self.target.lock().request_close();
             return;
         }
@@ -248,6 +256,28 @@ impl ApplicationClose {
 }
 
 impl Target {
+    fn rebind(&self, window: HWND) -> Self {
+        Self {
+            hwnd: window as usize,
+            pid: self.pid,
+            process: self.process.clone(),
+            identity: self.identity,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn note_control_panel_activation(&self) {
+        if matches!(self.identity, Identity::ControlPanel) {
+            let application = WINDOWS.lock().get("control_panel").cloned();
+            if let Some(panel) = application
+                .as_ref()
+                .and_then(|app| app.control_panel.as_ref())
+            {
+                panel.arm(self);
+            }
+        }
+    }
+
     fn hwnd(&self) -> HWND {
         self.hwnd as HWND
     }

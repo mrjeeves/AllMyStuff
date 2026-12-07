@@ -1696,7 +1696,7 @@ fn run_capture(
                     last_frame = None;
                     reporter.report(
                         VideoStatusState::GrabFailed,
-                        Some("Waiting for the next Disk Cleanup window…".into()),
+                        Some("Waiting for the next application window…".into()),
                     );
                     std::thread::sleep(interval);
                     continue;
@@ -1718,7 +1718,7 @@ fn run_capture(
                 if captured_window.is_some() {
                     reporter.report(
                         VideoStatusState::GrabFailed,
-                        Some("Opening the next Disk Cleanup window…".into()),
+                        Some("Opening the next application window…".into()),
                     );
                 }
                 captured_window = Some(target.clone());

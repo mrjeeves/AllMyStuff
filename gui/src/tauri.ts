@@ -3001,8 +3001,8 @@ export interface FixedApplicationSize {
   scale_milli: number;
 }
 
-export const setApplicationWindowSize = (fixed: FixedApplicationSize | null) =>
-  requiredInvoke<void>("set_application_window_size", { fixed });
+export const setApplicationWindowSize = (fixed: FixedApplicationSize | null, restore?: FixedApplicationSize) =>
+  requiredInvoke<void>("set_application_window_size", { fixed, restore });
 
 export const toolboxResizeWindow = (
   node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,

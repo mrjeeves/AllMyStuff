@@ -278,11 +278,18 @@
   } | null>(null);
   const fixedLayout = $derived(fixedWindow?.route === app.videoPopoutLive ? fixedWindow : null);
   let lockedViewer = false;
+  let resizableViewport: FixedApplicationSize | undefined;
   $effect(() => {
     const size = fixedLayout?.size;
     if (!size && !lockedViewer) return;
+    if (size && !lockedViewer && stageEl) {
+      const { width, height } = stageEl.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        resizableViewport = { width: Math.round(width), height: Math.round(height), scale_milli: 1000 };
+      }
+    }
     lockedViewer = !!size;
-    void setApplicationWindowSize(size ?? null)
+    void setApplicationWindowSize(size ?? null, size ? undefined : resizableViewport)
       .catch((error) => console.debug("Could not set the application viewer size", error));
   });
   $effect(() => {

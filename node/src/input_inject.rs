@@ -378,7 +378,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     }
                     return false;
                 };
-                match action {
+                let accepted = match action {
                     InputAction::MouseMove { x, y, .. } => {
                         window_position = focused.position(x, y);
                         window_position.is_some()
@@ -388,7 +388,14 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     }
                     InputAction::Key { .. } => true,
                     _ => false,
+                };
+                if accepted
+                    && (matches!(action, InputAction::MouseButton { button: 0, down: false })
+                        || matches!(&action, InputAction::Key { key, down: true, .. } if matches!(key.as_str(), "Enter" | " ")))
+                {
+                    target.note_control_panel_activation();
                 }
+                accepted
             });
             if !accepted {
                 release_native_route(

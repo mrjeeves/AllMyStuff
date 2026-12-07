@@ -1614,7 +1614,7 @@ fn run_capture(
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
             return Err(error);
         }
-        let (target, window) = crate::win_app::open(stop).inspect_err(|error| {
+        let target = crate::win_app::open(stop).inspect_err(|error| {
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
         })?;
         let fps = tune.fps().clamp(1, 15);
@@ -1636,13 +1636,13 @@ fn run_capture(
                     VideoStatusState::GrabFailed,
                     Some("Sign in to Windows to resume Event Viewer.".into()),
                 );
-            } else if window.is_minimized().unwrap_or(true) {
+            } else if target.minimized() {
                 reporter.report(
                     VideoStatusState::GrabFailed,
                     Some("Event Viewer is minimized on the host.".into()),
                 );
             } else {
-                match window.capture_image() {
+                match target.capture() {
                     Ok(image) if target.alive() => {
                         let (width, height) = image.dimensions();
                         let packets =
@@ -1650,9 +1650,7 @@ fn run_capture(
                         reporter.report(VideoStatusState::Ok, None);
                         emit_packets(packets, on_packet, &mut stats);
                     }
-                    Err(error) => {
-                        reporter.report(VideoStatusState::GrabFailed, Some(error.to_string()))
-                    }
+                    Err(error) => reporter.report(VideoStatusState::GrabFailed, Some(error)),
                     Ok(_) => break,
                 }
             }

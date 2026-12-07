@@ -226,7 +226,6 @@ plist = "1"
 # In-house DXGI Output Duplication for screen capture, the virtual-desktop
 # absolute mouse move, and the job-object daemon lifetime tie.
 [target.'cfg(windows)'.dependencies]
-xcap = { version = "0.9", optional = true, features = ["wgc"] }
 tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = [
@@ -264,6 +263,8 @@ windows = { version = "0.61", features = [
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Storage_Xps",
+    "Win32_UI_HiDpi",
     # timeBeginPeriod/timeEndPeriod — the stream's 1 ms timer-resolution
     # guard (os_perf.rs); without it the pacing sleeps quantize at ~15.6 ms.
     "Win32_Media",

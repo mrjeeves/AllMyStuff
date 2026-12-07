@@ -1337,6 +1337,8 @@ mod imp {
     }
 }
 
+#[cfg(all(windows, test, feature = "host"))]
+pub(crate) use imp::launch_in_console_session;
 pub use imp::{
     active_console_session, connect_interactive_user_network_mapping, current_posture,
     disconnect_interactive_user_network_mapping_if_matches, dos_device_targets,

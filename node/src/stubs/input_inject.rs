@@ -28,6 +28,7 @@ impl Injector {
         _route: &str,
         _peer: &str,
         _action: InputAction,
+        _application: bool,
         on_error: Arc<dyn Fn(String, u64) + Send + Sync>,
     ) {
         on_error("this build cannot host keyboard or mouse control".into(), 0);

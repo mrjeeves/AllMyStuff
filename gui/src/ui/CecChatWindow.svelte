@@ -14,7 +14,7 @@
 
   // The customer this window is a chat for — their node id, the key the whole
   // chat plane (`cec_chat_send` / `cec://chat`) is keyed by.
-  let { peer }: { peer: string } = $props();
+  let { peer, embedded = false }: { peer: string; embedded?: boolean } = $props();
 
   // The dialed-customer row behind this chat: the display name, their number
   // (for Rename) and node id (for Connect / Remove). Absent for a beat until
@@ -56,7 +56,7 @@
   // Stamp / refresh the OS window title as the customer name resolves, and
   // stick to the newest line as the thread grows.
   $effect(() => {
-    void setWindowTitle(`Chat: ${title}`);
+    if (!embedded) void setWindowTitle(`Chat: ${title}`);
   });
   $effect(() => {
     // Re-run whenever a line lands, then pin to the bottom.
@@ -136,7 +136,7 @@
       </div>
     </div>
 
-    <div class="actions">
+    {#if !embedded}<div class="actions">
       {#if liveHere}
         <button
           class="act"
@@ -170,7 +170,7 @@
           {removeArmed ? "Confirm?" : "Remove"}
         </button>
       {/if}
-    </div>
+    </div>{/if}
   </header>
 
   <div class="thread" bind:this={threadEl}>

@@ -488,6 +488,11 @@
         🖥 Remote Control
       </button>
     {/if}
+    {#if cecPeer || (isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote)}
+      <button class="btn console-open" onclick={() => app.openToolbox(node.id, !!cecPeer)}>
+        Toolbox
+      </button>
+    {/if}
 
     <!-- Chat with a CEC customer: a real pop-out window to message them
          ("close the browser and reopen it"). Like Remote Control it dials the

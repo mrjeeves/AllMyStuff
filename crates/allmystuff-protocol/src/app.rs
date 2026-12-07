@@ -748,6 +748,14 @@ pub enum SiteControl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppControl {
+    /// A typed Toolbox request, admitted by the receiving device's existing
+    /// Remote Control permission.
+    Toolbox { request: String, operation: ToolboxOperation },
+    ToolboxResult {
+        request: String,
+        result: Option<serde_json::Value>,
+        error: Option<String>,
+    },
     /// Manage support on the authenticated recipient, never an arbitrary
     /// third-party node. The receiver requires owner/fleet authority.
     DeviceSupport {
@@ -928,6 +936,16 @@ pub enum AppControl {
     RestartDevice,
     /// An app-level command a newer build introduced. Ignored here rather
     /// than failing the enclosing [`ControlMessage`].
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ToolboxOperation {
+    Catalog,
+    Start { tool: String },
+    Status { run: String },
     #[serde(other)]
     Unknown,
 }

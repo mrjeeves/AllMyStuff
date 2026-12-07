@@ -204,6 +204,7 @@ dependencies = [
  "sha2",
  "smb-server",
  "sysinfo",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -216,6 +217,7 @@ dependencies = [
  "xcb",
  "xpty",
  "zbus",
+ "zip",
 ]
 
 [[package]]

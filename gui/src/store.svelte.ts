@@ -208,6 +208,7 @@ import {
   windowBehaviorSet,
   deviceSupport,
   cecDial,
+  openToolboxWindow,
   cecDialNode,
   cecPending,
   cecApprove,
@@ -986,6 +987,8 @@ class AppStore {
   videoPopoutLive = $state<string | null>(null);
   /** Owned-for-teardown route id (`cap:` popouts that created theirs). */
   private videoPopoutRouteId: string | null = null;
+  videoPopoutAppControl = $state<string | null>(null);
+  private videoPopoutOwnAppControl: string | null = null;
   /** Bumped when this popout should re-assert its frame watch — a console
    *  window booting may have briefly claimed the same route's watch slot
    *  before the popout census told it to back off (watch claims replace
@@ -1897,24 +1900,15 @@ class AppStore {
         { sessionId: s.session_id, state: s.state, node: s.peer ?? s.tech ?? previous?.node, name: s.agent_name ?? previous?.name },
         ...this.cecSessions.filter((x) => x.sessionId !== s.session_id),
       ];
-      // The technician just got approval on a customer they dialed: open the
-      // remote-control console for them, as soon as the peer has actually
-      // landed in the catalog. The approval can beat the peer sweep by a
-      // breath — the old one-shot 400ms timer lost that race silently and the
-      // console "just never opened".
+      // Support approval owns the Toolbox and its chat. Individual video
+      // consoles can come and go without affecting the support session.
       if (s.state === "active" && this.cecAutoOpenNode) {
         const node = this.cecAutoOpenNode;
         const chatOnly = this.cecAutoOpenChatOnly;
         this.cecAutoOpenNode = null;
         this.cecAutoOpenChatOnly = false;
-        // A Chat-button dial opens only the chat (chat before remote control);
-        // a Remote-Control / Answer dial also opens the console.
-        if (!chatOnly) this.openCecConsoleWhenFound(node);
-        // Pop the customer chat alongside the console — the technician can
-        // message them ("close the browser and reopen it") right beside the
-        // live session. Needs the `open_chat_window` backend command (see the
-        // FLAG in the change report); a no-op in web mode.
-        this.openChat(node);
+        if (chatOnly) this.openChat(node);
+        else this.openCecWorkspaceWhenFound(node);
       } else if ((s.state === "denied" || s.state === "ended") && this.cecAutoOpenNode) {
         // A decline (or the session ending before approval) must disarm the
         // auto-open — leaving it armed both hides the outcome from the
@@ -3642,7 +3636,7 @@ class AppStore {
    *  is the console's "video inputs" tab bar. */
   consoleVideoInputs(nodeId: string): Capability[] {
     const inputs = this.capsOf(nodeId)
-      .filter((c) => (c.media === "display" || c.media === "video") && canSource(c.flow))
+      .filter((c) => c.origin !== "application" && (c.media === "display" || c.media === "video") && canSource(c.flow))
       .map((c) => ({ ...c }));
     const customer = this.machineByAnyId(nodeId);
     if (customer && this.isCecCustomer(customer.id)) {
@@ -4542,6 +4536,13 @@ class AppStore {
       const leg = cap && sink ? this.wirePopoutLeg(cap.id, sink.id) : null;
       this.videoPopoutLive = leg?.id ?? null;
       this.videoPopoutRouteId = leg?.created ? leg.id : null;
+      if (cap?.id.endsWith(":application:event_viewer")) {
+        const input = matchEndpoint(this.catalog, this.localId, "input", "provide");
+        const control = this.capability(cap.id.replace(":application:", ":app-control:"));
+        const inputLeg = input && control ? this.wirePopoutLeg(input.id, control.id) : null;
+        this.videoPopoutAppControl = inputLeg?.id ?? null;
+        this.videoPopoutOwnAppControl = inputLeg?.created ? inputLeg.id : null;
+      }
     } else if (key.startsWith("share:")) {
       this.videoPopoutLive = key.slice(6);
     }
@@ -4559,6 +4560,10 @@ class AppStore {
     this.videoPopoutLive = null;
     const owned = this.videoPopoutRouteId;
     this.videoPopoutRouteId = null;
+    const control = this.videoPopoutOwnAppControl;
+    this.videoPopoutAppControl = null;
+    this.videoPopoutOwnAppControl = null;
+    if (control) await this.disconnect(control);
     if (owned) await this.disconnect(owned);
     await emitVideoLocal({ token: this.windowToken, kind: "closed", key });
     void closeThisWindow();
@@ -4571,7 +4576,7 @@ class AppStore {
    *  control toggle); injection stays gated on the far side regardless. */
   controlRouteTo(nodeId: string): string | null {
     for (const r of this.catalog.routes) {
-      if (r.media !== "input") continue;
+      if (r.media !== "input" || r.to.includes(":app-control:")) continue;
       const from = this.capability(r.from);
       const to = this.capability(r.to);
       if (from && to && this.isMe(from.node) && sameMachine(to.node, nodeId)) return r.id;
@@ -9583,6 +9588,11 @@ class AppStore {
   /** Open (or focus) the pop-out chat window for a customer, priming its
    *  history first. Desktop pops a real OS window (`open_chat_window`); the web
    *  preview has no window to open, so this just loads the thread in place. */
+  openToolbox(peer = "local", support = false) {
+    if (!isTauri() || isMobile()) return;
+    void openToolboxWindow(peer, support).catch((error) => this.toast("warn", String(error)));
+  }
+
   openChat(peer: string) {
     void this.loadChatHistory(peer);
     void openChatWindow(peer);
@@ -9755,12 +9765,14 @@ class AppStore {
    *  seconds (the peer sweep + presence can land a breath after the approval
    *  event), nudging a snapshot pull each beat; if they still haven't landed,
    *  say so instead of doing nothing. */
-  private openCecConsoleWhenFound(anyId: string, tries = 12) {
+  private openCecWorkspaceWhenFound(anyId: string, tries = 12) {
     const found = this.machineByAnyId(anyId);
     if (found) {
-      // Direct on purpose: this runs only off a session the customer just
-      // approved — the one moment a CEC console may open without re-dialing.
-      this.openCecConsoleDirect(found.id);
+      if (found.features?.includes("toolbox-v1")) this.openToolbox(found.id, true);
+      else {
+        this.openCecConsoleDirect(found.id);
+        this.openChat(found.id);
+      }
       return;
     }
     if (tries <= 0) {
@@ -9771,7 +9783,7 @@ class AppStore {
       return;
     }
     void this.pullSessionSnapshot();
-    setTimeout(() => this.openCecConsoleWhenFound(anyId, tries - 1), 500);
+    setTimeout(() => this.openCecWorkspaceWhenFound(anyId, tries - 1), 500);
   }
 
   /** Stop waiting on an unanswered approval: quit the connect-request

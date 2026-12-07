@@ -161,7 +161,17 @@
                             <span class="node-copy"><strong>{node.name}</strong><small>{node.detail}</small></span>
                             {#if node.state}<span class="state" class:live={node.live}>{node.state}</span>{/if}
                           {/snippet}
-                          {#if node.open}
+                          {#if node.open && branch.id === "desktops" && isTauri() && !isMobile()
+                            && node.device.features?.includes("toolbox-v1") && app.consoleAccess(node.device).control}
+                            <div class="desktop-actions">
+                              <button class="feature-node" onclick={node.open}>
+                                {@render nodeContent()}
+                                <span class="node-arrow" aria-hidden="true">→</span>
+                              </button>
+                              <button class="btn small" onclick={() => app.openToolbox(node.device.id)}
+                                aria-label={`Open Toolbox on ${node.name}`}>Toolbox</button>
+                            </div>
+                          {:else if node.open}
                             <button class="feature-node" onclick={node.open}>
                               {@render nodeContent()}
                               <span class="node-arrow" aria-hidden="true">→</span>
@@ -189,6 +199,8 @@
 </section>
 
 <style>
+  .desktop-actions { display: flex; align-items: center; gap: 0.4rem; }
+  .desktop-actions .feature-node { flex: 1; min-width: 0; }
   .features {
     --ui-font-unit: var(--features-font-unit, 1rem);
     font-size: var(--ui-font-unit);

@@ -89,6 +89,8 @@ type ClipboardReceiptWaiters =
 const CHANNEL_LOCAL_CLAIM_PRESENCE: &str = "allmystuff/local-claim-presence/v1";
 const FEATURE_FLEETFILES_LEDGER: &str = "fleetfiles-ledger-v1";
 const FEATURE_FLEET_STORAGE_DEFAULTS: &str = "fleet-storage-defaults-v1";
+#[path = "toolbox_mesh.rs"]
+mod toolbox_mesh;
 
 pub struct Mesh {
     client: Arc<ControlClient>,
@@ -559,6 +561,7 @@ pub struct Mesh {
     cec: crate::cec::Cec,
     cec_customer_online: tokio::sync::Mutex<bool>,
     device_support_replies: Mutex<HashMap<String, DeviceSupportReply>>,
+    toolbox: toolbox_mesh::Toolbox,
     device_support_request_cache: Mutex<HashMap<(String, String), DeviceSupportCachedReply>>,
 }
 
@@ -2485,6 +2488,7 @@ impl Mesh {
             cec: crate::cec::Cec::new(crate::cec::consent_store_path()),
             cec_customer_online: tokio::sync::Mutex::new(false),
             device_support_replies: Mutex::new(HashMap::new()),
+            toolbox: toolbox_mesh::Toolbox::default(),
             device_support_request_cache: Mutex::new(HashMap::new()),
         })
     }
@@ -4357,6 +4361,7 @@ impl Mesh {
                     f.push(allmystuff_protocol::FEATURE_CAMERA.to_string());
                     f.push(allmystuff_protocol::FEATURE_CLIPBOARD_RECEIPTS.to_string());
                     f.push(allmystuff_protocol::FEATURE_DEVICE_SUPPORT.to_string());
+                    f.push(toolbox_mesh::FEATURE.to_string());
                 }
                 if self.daemon_lanes.load(Ordering::SeqCst) > 1 {
                     f.push(allmystuff_protocol::FEATURE_MEDIA_LANES.to_string());
@@ -5663,8 +5668,13 @@ impl Mesh {
                         // seconds, so here a live CEC route just passes.
                         let route_ok = self.inbound_media_ok(&ev.route, &from, MediaKind::Input);
                         let room_ok = self.live_route_room_authorizes(&ev.route, &from);
+                        let (application, view_live) = self.application_input(&ev.route, &from);
                         if route_ok
-                            && (room_ok || self.sender_may_drive_admitted(&from, DrivePlane::Input))
+                            && if application {
+                                view_live && self.sender_may_drive(&from, DrivePlane::Input)
+                            } else {
+                                room_ok || self.sender_may_drive_admitted(&from, DrivePlane::Input)
+                            }
                         {
                             let weak = Arc::downgrade(self);
                             let peer = from.clone();
@@ -5673,6 +5683,7 @@ impl Mesh {
                                 &ev.route,
                                 pubkey_part(&from),
                                 ev.action,
+                                application,
                                 Arc::new(move |reason, generation| {
                                     if let Some(mesh) = weak.upgrade() {
                                         mesh.reject_input_backend(
@@ -10520,6 +10531,9 @@ impl Mesh {
     /// rule a terminal/remote-control offer is screened by), so a command
     /// from anyone else is logged and dropped.
     async fn handle_app_control(self: &Arc<Self>, from: NodeId, message: AppControl) {
+        if self.handle_toolbox(from.as_str(), &message) {
+            return;
+        }
         if self.handle_device_support_control(from.as_str(), &message) {
             return;
         }
@@ -10989,7 +11003,9 @@ impl Mesh {
             // An app command a newer build introduced that this one doesn't
             // implement (decoded as `Unknown` rather than failing the
             // control message) — nothing to act on.
-            AppControl::DeviceSupport { .. }
+            AppControl::Toolbox { .. }
+            | AppControl::ToolboxResult { .. }
+            | AppControl::DeviceSupport { .. }
             | AppControl::DeviceSupportResult { .. }
             | AppControl::KvmSupportGrant { .. }
             | AppControl::KvmSupportAvailable { .. }
@@ -14070,6 +14086,12 @@ impl Mesh {
                 // capture — it claims the inbound lane so arriving samples
                 // route to its console window.
                 if from_node == me && to_node != me {
+                    if route.from.as_str().ends_with(":application:event_viewer")
+                        && !self.sender_may_source_media(&to_node, route)
+                    {
+                        tracing::warn!("refused to launch an application without Remote Control access");
+                        return;
+                    }
                     let mode = self.pick_outbound_video_mode(route, &to_node);
                     // Which monitor: the synthetic `screen` is the primary;
                     // a `screen:<id>` capability names one of the others
@@ -14088,15 +14110,17 @@ impl Mesh {
                         short_id(&to_node),
                         mode_label(mode),
                     );
-                    self.start_video_stream(
-                        route,
-                        &to_node,
-                        mode,
-                        VideoSource::Screen {
-                            monitor,
-                            peer: pubkey_part(&to_node).to_string(),
-                        },
-                    );
+                    let source = VideoSource::Screen {
+                        monitor,
+                        peer: pubkey_part(&to_node).to_string(),
+                    };
+                    #[cfg(all(windows, feature = "host"))]
+                    let source = if route.from.as_str().ends_with(":application:event_viewer") {
+                        VideoSource::EventViewer
+                    } else {
+                        source
+                    };
+                    self.start_video_stream(route, &to_node, mode, source);
                     // Tell the viewer the pinned lane (best-effort, off the
                     // sync start path; the pin is already assigned above).
                     let (mesh, rid, peer) = (self.clone(), route.id.clone(), to_node.clone());
@@ -14489,6 +14513,12 @@ impl Mesh {
         #[allow(unused_mut)]
         let mut caps =
             allmystuff_bridge::capabilities_with_screens(inv, node, &crate::video::extra_screens());
+        #[cfg(all(windows, feature = "host"))]
+        {
+            use allmystuff_graph::{Capability, Flow};
+            caps.push(Capability::new(node.clone(), format!("{node}:application:event_viewer"), "Event Viewer", MediaKind::Display, Flow::Source, "application"));
+            caps.push(Capability::new(node.clone(), format!("{node}:app-control:event_viewer"), "Event Viewer control", MediaKind::Input, Flow::Sink, "application"));
+        }
         #[cfg(not(feature = "host"))]
         caps.retain(|c| c.origin != "screen" && c.origin != "camera");
         caps
@@ -18784,6 +18814,21 @@ impl Mesh {
             && pubkey_part(r.peer.as_str()) == pubkey_part(sender)
     }
 
+    fn application_input(&self, input: &str, peer: &str) -> (bool, bool) {
+        let state = self.state.lock();
+        let Some(session) = state.session.as_ref() else { return (false, false) };
+        let Some(route) = session.route(input) else { return (false, false) };
+        let Some(host) = route.route.to.as_str().strip_suffix(":app-control:event_viewer") else {
+            return (false, false);
+        };
+        let view = session.active_routes().any(|stream| {
+            stream.route.media == MediaKind::Display
+                && stream.route.from.as_str().strip_suffix(":application:event_viewer") == Some(host)
+                && pubkey_part(stream.peer.as_str()) == pubkey_part(peer)
+        });
+        (true, view)
+    }
+
     /// Classify inbound screen/camera media without conflating the normal
     /// Offer→Accept gap with an orphan route. A destructive NACK is correct for
     /// a dead/foreign route, but not for an authenticated same-id re-offer whose
@@ -19039,6 +19084,15 @@ impl Mesh {
     /// that describes the far end, which lives on their machine and is checked
     /// by their catalog.
     fn sender_may_source_media(&self, sender: &str, route: &Route) -> bool {
+        if let Some(node) = route.from.as_str().strip_suffix(":application:event_viewer") {
+            if !cfg!(all(windows, feature = "host")) || !self.sender_may_drive(sender, DrivePlane::Input) {
+                return false;
+            }
+            // A window source is a narrower form of the existing screen share.
+            let mut display = route.clone();
+            display.from = format!("{node}:screen").into();
+            return self.sender_may_source_media(sender, &display);
+        }
         if self.sender_may_control(sender) {
             return true;
         }

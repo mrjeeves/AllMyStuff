@@ -63,12 +63,15 @@
    *  what gates the quality pills. A watched room share is the sender's
    *  stream to shape. */
   const ownsRoute = $derived(!!capId);
-  const controlRoute = $derived(sourceCap ? app.controlRouteTo(sourceCap.node) : null);
+  let hasFrame = $state(false);
+  const application = $derived(sourceCap?.origin === "application");
+  const controlRoute = $derived(application ? app.videoPopoutAppControl : sourceCap ? app.controlRouteTo(sourceCap.node) : null);
   /** Forwarding is live only over a *desktop* picture — pointer
    *  coordinates normalize onto the streamed frame, and only a screen's
    *  frame maps back onto the remote desktop (a camera feed has no
    *  sensible mapping, so it stays a pure viewing surface). */
-  const controlActive = $derived(!!controlRoute && sourceCap?.media === "display");
+  const controlActive = $derived(!!controlRoute && sourceCap?.media === "display" &&
+    (!application || (hasFrame && app.routeStates[controlRoute]?.state === "active")));
   // Which remote monitor coordinates normalize over (a `screen:<id>`
   // input); undefined = the primary, and what camera streams send.
   const controlScreen = $derived.by(() => {
@@ -163,7 +166,6 @@
   // window's keyboard reach the remote where window-level setFocus alone
   // doesn't push document focus into the webview on hover (WebKitGTK).
   let stageEl = $state<HTMLElement | null>(null);
-  let hasFrame = $state(false);
   let frameW = $state(0);
   let frameH = $state(0);
   let fps = $state(0);
@@ -461,12 +463,12 @@
     if (pointerLocked && nativePointerLocked) void releaseNativePointerLock(false);
     if (!pointerLocked && !nativePointerLocked) relativeMouse = false;
   }
-  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && controlActive && !kvmSource);
+  const wantsCapture = $derived(((fullscreen && $autoHideMouse === true) || relativeMouse) && controlActive && !kvmSource && !application);
   let pointerLockPending = false;
   async function maybePointerLock(relativeIntent = relativeMouse) {
     const target = stageEl;
     const captureWanted =
-      ((fullscreen && $autoHideMouse === true) || relativeIntent) && controlActive && !kvmSource;
+      ((fullscreen && $autoHideMouse === true) || relativeIntent) && controlActive && !kvmSource && !application;
     if (!captureWanted || pointerLocked || nativePointerLocked || pointerLockPending || !target) return;
 
     pointerLockPending = true;
@@ -820,7 +822,7 @@
       {@render pillMenu("fps", "FPS", FPS_CHOICES, tune.fps, "fps")}
       {@render pillMenu("rate", "Rate", RATE_CHOICES, tune.bitrate, "bitrate")}
     {/if}
-    {#if controlActive && !kvmSource}
+    {#if controlActive && !kvmSource && !application}
       <!-- Relative mouse: deltas for a remote app that captures its own
            cursor. Esc gives the pointer back. -->
       <button

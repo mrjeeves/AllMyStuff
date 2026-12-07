@@ -47,6 +47,7 @@
   import ConsoleHost from "./ConsoleHost.svelte";
   import CecHost from "./CecHost.svelte";
   import CecChatWindow from "./CecChatWindow.svelte";
+  import ToolboxWindow from "./ToolboxWindow.svelte";
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
@@ -75,9 +76,11 @@
   const videoTarget = videoWindowTarget();
   const cecTarget = isCecWindow();
   const chatTarget = chatWindowTarget();
+  const toolboxParams = new URLSearchParams(window.location.search);
+  const toolboxTarget = isTauri() ? toolboxParams.get("toolbox") : null;
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
-    || roomTarget || videoTarget || cecTarget || chatTarget || performanceTarget);
+    || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspaceFeature();
 
   onMount(() => connectPerformanceSettings(mainWindow));
@@ -289,6 +292,8 @@
 
 {#if performanceTarget}
   <PerformancePopout />
+{:else if toolboxTarget}
+  <ToolboxWindow peer={toolboxTarget} support={toolboxParams.get("support") === "1"} />
 {:else if videoTarget}
   <VideoPopoutHost target={videoTarget} />
 {:else if terminalTarget}

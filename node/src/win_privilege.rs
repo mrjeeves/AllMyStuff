@@ -199,9 +199,10 @@ mod imp {
         TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, QueryDosDeviceW};
+    use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
     use windows_sys::Win32::System::RemoteDesktop::{
         WTSEnumerateProcessesW, WTSFreeMemory, WTSGetActiveConsoleSessionId,
-        WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
+        WTSQueryUserToken, WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
     };
     use windows_sys::Win32::System::StationsAndDesktops::{
         CloseDesktop, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
@@ -856,6 +857,52 @@ mod imp {
     /// session is being transferred.
     const NO_SESSION: u32 = 0xFFFF_FFFF;
 
+    /// Launch a fixed desktop tool in the active user's security context,
+    /// with their environment, even when the host node is LocalSystem.
+    pub(crate) fn launch_as_signed_in_user(exe: &Path, args: &[&str]) -> Result<u32, String> {
+        use std::os::windows::ffi::OsStrExt;
+
+        let session = active_console_session();
+        if session == NO_SESSION || session == 0 {
+            return Err("There is no signed-in Windows desktop.".into());
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: All pointers refer to owned, live storage. Only this
+        // function owns the token, environment and returned process handles.
+        unsafe {
+            if WTSQueryUserToken(session, &mut token) == 0 {
+                return Err(format!("Finding the signed-in user: {}", std::io::Error::last_os_error()));
+            }
+            let mut environment = std::ptr::null_mut();
+            if CreateEnvironmentBlock(&mut environment, token, FALSE) == 0 {
+                let error = std::io::Error::last_os_error();
+                CloseHandle(token);
+                return Err(format!("Loading the user's environment: {error}"));
+            }
+            let program: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+            let mut command: Vec<u16> = super::quote_command(exe, args).encode_utf16().chain([0]).collect();
+            let mut desktop: Vec<u16> = "WinSta0\\Default".encode_utf16().chain([0]).collect();
+            let mut startup: STARTUPINFOW = std::mem::zeroed();
+            startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+            startup.lpDesktop = desktop.as_mut_ptr();
+            let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+            let directory: Option<Vec<u16>> = exe.parent().map(|path| path.as_os_str().encode_wide().chain([0]).collect());
+            let ok = CreateProcessAsUserW(
+                token, program.as_ptr(), command.as_mut_ptr(), std::ptr::null(), std::ptr::null(),
+                FALSE, CREATE_UNICODE_ENVIRONMENT, environment,
+                directory.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
+                &startup, &mut process,
+            );
+            let error = std::io::Error::last_os_error();
+            DestroyEnvironmentBlock(environment);
+            CloseHandle(token);
+            if ok == 0 { return Err(format!("Opening the Windows tool: {error}")); }
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            Ok(process.dwProcessId)
+        }
+    }
+
     /// Launch `exe args` as **`SYSTEM` in the interactive console session**.
     ///
     /// This is the whole point of the background service. A service runs in
@@ -1278,7 +1325,7 @@ pub use imp::{
 #[cfg(windows)]
 pub(crate) use imp::{
     assigned_drive_mask, effective_user_sid, interactive_user_assigned_drive_mask,
-    interactive_user_call, interactive_user_download,
+    interactive_user_call, interactive_user_download, launch_as_signed_in_user,
 };
 
 /// Whether this build targets Windows at all, hoisted here so callers don't

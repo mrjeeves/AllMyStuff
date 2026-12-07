@@ -2892,6 +2892,34 @@ export function videoWindowDecoderPreference(): NativeDecoderPreference {
 
 /** Pop the CEC Support console out into its own window. One fixed window —
  *  re-invoking focuses it rather than stacking a second console. */
+export function openToolboxWindow(peer: string, support = false): Promise<void> {
+  return requiredInvoke("open_toolbox_window", { peer, support });
+}
+
+export interface ToolboxTool {
+  id: string;
+  title: string;
+  description: string;
+  group: "checks" | "repairs" | "desktop" | "advanced";
+  open: boolean;
+  elevated: boolean;
+  remote_window: boolean;
+}
+
+export interface ToolboxRun {
+  run: string;
+  tool: string;
+  output?: string | null;
+  result: { success: boolean; output: string } | null;
+}
+
+export const toolboxCatalog = (node: string) =>
+  requiredInvoke<{ tools: ToolboxTool[] }>("toolbox", { node, operation: { kind: "catalog" } });
+export const toolboxStart = (node: string, tool: string) =>
+  requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
+export const toolboxStatus = (node: string, run: string) =>
+  requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
+
 export async function openCecWindow(): Promise<void> {
   if (!isTauri()) return;
   await tryInvoke("open_cec_window", {});

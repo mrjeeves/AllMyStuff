@@ -1,0 +1,218 @@
+//! Built-in device diagnostics. Peers supply a tool ID, never an executable
+//! path, shell fragment, or arguments.
+
+use parking_lot::Mutex;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::io::AsyncReadExt;
+use tokio::process::Command;
+
+#[cfg(target_os = "linux")]
+#[path = "toolbox_linux.rs"]
+mod linux;
+#[cfg(windows)]
+#[path = "toolbox_windows.rs"]
+mod windows;
+#[cfg(all(windows, feature = "host"))]
+pub(crate) use windows::open_event_viewer;
+
+/// The catalog and the executable binding live together on the machine that
+/// runs the tool. The viewer only sees the descriptive fields.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Tool {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub group: Group,
+    pub open: bool,
+    pub elevated: bool,
+    pub remote_window: bool,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+pub(crate) enum Group {
+    Checks,
+    Repairs,
+    Desktop,
+    Advanced,
+}
+
+pub(crate) struct Invocation {
+    pub tool: Tool,
+    pub program: PathBuf,
+    pub arguments: &'static [&'static str],
+}
+
+pub(crate) fn catalog() -> Vec<Tool> {
+    available()
+        .into_iter()
+        .map(|invocation| invocation.tool)
+        .collect()
+}
+
+fn available() -> Vec<Invocation> {
+    #[cfg(windows)]
+    return windows::available();
+    #[cfg(target_os = "linux")]
+    return linux::available();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Vec::new()
+}
+
+const OUTPUT_LIMIT: usize = 24 * 1024;
+
+#[derive(Serialize)]
+pub(crate) struct ResultSummary {
+    pub success: bool,
+    pub output: String,
+}
+
+pub(crate) async fn run(id: &str, output: &Output) -> Result<ResultSummary, String> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if id == "crucible_tests" {
+        let executable = windows::prepare_crucible().await?;
+        let mut child = Command::new(&executable)
+            .current_dir(
+                executable
+                    .parent()
+                    .expect("Crucible executable has a directory"),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("Opening Crucible Tests: {error}"))?;
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+        });
+        return Ok(ResultSummary {
+            success: true,
+            output: "Crucible Tests opened.".into(),
+        });
+    }
+    let invocation = available()
+        .into_iter()
+        .find(|entry| entry.tool.id == id)
+        .ok_or("This tool is unavailable on this device.")?;
+    let mut command = Command::new(&invocation.program);
+    command.args(invocation.arguments).stdin(Stdio::null());
+    #[cfg(target_os = "linux")]
+    linux::configure(&mut command);
+    #[cfg(windows)]
+    windows::configure(&mut command, invocation.tool)?;
+
+    if invocation.tool.open {
+        #[cfg(windows)]
+        if !invocation.tool.elevated {
+            tokio::task::spawn_blocking(move || {
+                windows::launch_as_desktop_user(&invocation.program, invocation.arguments)
+            })
+            .await
+            .map_err(|error| error.to_string())??;
+            return Ok(ResultSummary {
+                success: true,
+                output: format!("{} opened.", invocation.tool.title),
+            });
+        }
+        let mut child = command
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("Opening {}: {error}", invocation.tool.title))?;
+        match tokio::time::timeout(Duration::from_millis(350), child.wait()).await {
+            Ok(Ok(status)) if status.success() => {}
+            Ok(Ok(status)) => {
+                return Err(format!("{} exited with {status}.", invocation.tool.title))
+            }
+            Ok(Err(error)) => return Err(format!("Opening {}: {error}", invocation.tool.title)),
+            Err(_) => {
+                tokio::spawn(async move {
+                    let _ = child.wait().await;
+                });
+            }
+        }
+        return Ok(ResultSummary {
+            success: true,
+            output: format!("{} opened.", invocation.tool.title),
+        });
+    }
+
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Starting {}: {error}", invocation.tool.title))?;
+    let stdout = child.stdout.take().expect("stdout was piped");
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let deadline = if invocation.tool.elevated {
+        Duration::from_secs(60 * 60)
+    } else {
+        Duration::from_secs(30)
+    };
+    let (status, (), ()) = tokio::time::timeout(deadline, async {
+        tokio::try_join!(
+            child.wait(),
+            output.read_pipe(stdout),
+            output.read_pipe(stderr)
+        )
+    })
+    .await
+    .map_err(|_| format!("{} timed out.", invocation.tool.title))?
+    .map_err(|error| format!("{} failed: {error}", invocation.tool.title))?;
+    let mut output = output.snapshot();
+    if !status.success() || output.is_empty() {
+        output = format!("{}: {status}\n{output}", invocation.tool.title);
+    }
+    Ok(ResultSummary {
+        success: status.success(),
+        output: output.trim().into(),
+    })
+}
+
+#[derive(Default)]
+pub(crate) struct Output {
+    bytes: Mutex<(VecDeque<u8>, bool)>,
+}
+
+impl Output {
+    async fn read_pipe(&self, mut pipe: impl AsyncReadExt + Unpin) -> std::io::Result<()> {
+        let mut buf = [0; 4096];
+        loop {
+            let count = pipe.read(&mut buf).await?;
+            if count == 0 {
+                return Ok(());
+            }
+            let mut state = self.bytes.lock();
+            let excess = (state.0.len() + count).saturating_sub(OUTPUT_LIMIT);
+            state.1 |= excess != 0;
+            state.0.drain(..excess);
+            state.0.extend(&buf[..count]);
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> String {
+        let state = self.bytes.lock();
+        let bytes: Vec<_> = state.0.iter().copied().collect();
+        let output = text_tail(&bytes);
+        if state.1 {
+            format!("Earlier output trimmed.\n{output}")
+        } else {
+            output
+        }
+    }
+}
+
+fn text_tail(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'))
+        .collect()
+}

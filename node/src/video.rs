@@ -95,6 +95,8 @@ pub enum VideoSource {
     /// (`cam:video0`) — resolved back to the OS device by
     /// [`crate::camera_capture`].
     Camera(String),
+    #[cfg(windows)]
+    EventViewer,
 }
 
 /// One capture tick's output, headed for the forwarder. (H.264 units
@@ -1148,6 +1150,8 @@ impl VideoBridge {
             let what = match &src {
                 VideoSource::Screen { .. } => "screen",
                 VideoSource::Camera(_) => "camera",
+                #[cfg(windows)]
+                VideoSource::EventViewer => "Event Viewer",
             };
             if let Err(e) = run_capture(
                 &stop_thread,
@@ -1600,6 +1604,48 @@ fn run_capture(
     let on_packet = &*on_packet;
     let mut reporter = StatusReporter::new(on_status);
 
+    #[cfg(windows)]
+    if matches!(source, VideoSource::EventViewer) {
+        let _awake = wake::DisplayAwake::hold("hosting an application window");
+        let mut desktop = crate::win_privilege::DesktopFollower::new();
+        desktop.follow();
+        if desktop.on_secure_desktop() {
+            let error = "Sign in to Windows before opening Event Viewer.".to_string();
+            reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+            return Err(error);
+        }
+        let (target, window) = crate::win_app::open(stop).inspect_err(|error| {
+            reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+        })?;
+        let fps = tune.fps().min(15).max(1);
+        let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
+        let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
+        let mut stats = StreamStats::new(route_id, encoder.mode());
+        while !stop.load(Ordering::Acquire) {
+            let began = Instant::now();
+            if !target.alive() {
+                reporter.report(VideoStatusState::GrabFailed, Some("Event Viewer was closed on the host.".into()));
+                return Ok(());
+            }
+            if window.is_minimized().unwrap_or(true) {
+                reporter.report(VideoStatusState::GrabFailed, Some("Event Viewer is minimized on the host.".into()));
+            } else {
+                match window.capture_image() {
+                    Ok(image) if target.alive() => {
+                        let (width, height) = image.dimensions();
+                        let packets = encoder.encode(image.into_raw(), width, height, &mut stats)?;
+                        reporter.report(VideoStatusState::Ok, None);
+                        emit_packets(packets, on_packet, &mut stats);
+                    }
+                    Err(error) => reporter.report(VideoStatusState::GrabFailed, Some(error.to_string())),
+                    Ok(_) => break,
+                }
+            }
+            std::thread::sleep(interval.saturating_sub(began.elapsed()));
+        }
+        return Ok(());
+    }
+
     // A camera source skips the whole monitor story: open the device,
     // pump its frames into the same encoder. Open failures are told to
     // the viewer in-band, like every capture condition — "no camera"
@@ -1660,6 +1706,8 @@ fn run_capture(
     let monitor_id = match source {
         VideoSource::Screen { monitor, .. } => *monitor,
         VideoSource::Camera(_) => unreachable!("camera handled above"),
+        #[cfg(windows)]
+        VideoSource::EventViewer => unreachable!("application handled above"),
     };
 
     // A hosted screen is active use the OS can't see: hold the display

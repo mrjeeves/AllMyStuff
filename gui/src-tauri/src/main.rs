@@ -3551,6 +3551,22 @@ struct ConsoleVideoOpen {
 /// a second one. The technician's whole help-desk surface, off on its own
 /// screen while the main window keeps the device graph.
 #[tauri::command]
+async fn open_toolbox_window(app: tauri::AppHandle, peer: String, support: bool) -> Result<(), String> {
+    if peer.is_empty() || peer.len() > 128 {
+        return Err("Invalid Toolbox device.".into());
+    }
+    open_secondary_window(
+        &app,
+        &format!("toolbox-{}", window_slug(&peer)),
+        format!("index.html?toolbox={}&support={}", query_encode(&peer), u8::from(support)),
+        "AllMyStuff Toolbox",
+        (1030.0, 730.0),
+        (620.0, 460.0),
+        AUMID_CEC,
+    ).await
+}
+
+#[tauri::command]
 async fn open_cec_window(app: tauri::AppHandle) -> Result<(), String> {
     open_secondary_window(
         &app,
@@ -3945,6 +3961,12 @@ async fn fleet_mfa_disable(state: State<'_, AppState>, code: String) -> Result<V
 // surface the CEC Support client app and the CEC settings tab both use). The
 // `cec://*` events reach the frontend through the existing event pump, which
 // forwards every `UiSink::emit` by name.
+
+#[tauri::command]
+async fn toolbox(state: State<'_, AppState>, node: String, operation: Value) -> Result<Value, String> {
+    state.node.request("toolbox", json!({ "node": node, "operation": operation }))
+        .await.map_err(|error| error.to_string())
+}
 
 /// Manage support consent on the selected device, locally or over the mesh.
 #[tauri::command]
@@ -6043,12 +6065,14 @@ fn main() {
             fleet_mfa_status,
             fleet_mfa_enroll,
             fleet_mfa_disable,
+            toolbox,
             device_support,
             machine_specs,
             machine_disks,
             cec_status,
             cec_dial,
             cec_dial_node,
+            open_toolbox_window,
             open_cec_window,
             open_chat_window,
             cec_pending,

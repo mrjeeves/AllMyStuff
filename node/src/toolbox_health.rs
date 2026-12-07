@@ -54,6 +54,8 @@ struct CheckDetail {
 struct Action {
     tool: &'static str,
     label: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
 }
 
 impl Check {
@@ -79,7 +81,21 @@ impl Check {
     }
 
     fn action(mut self, tool: &'static str, label: &'static str) -> Self {
-        self.action = Some(Action { tool, label });
+        self.action = Some(Action {
+            tool,
+            label,
+            automatic: false,
+        });
+        self
+    }
+
+    #[cfg(any(windows, test))]
+    fn recheck(mut self, tool: &'static str, automatic: bool) -> Self {
+        self.action = Some(Action {
+            tool,
+            label: "Recheck",
+            automatic,
+        });
         self
     }
 }
@@ -252,6 +268,7 @@ async fn storage() -> Check {
         check.fix = Some(Action {
             tool: "disk_cleanup",
             label: "Open Disk Cleanup",
+            automatic: false,
         });
     }
     #[cfg(target_os = "linux")]
@@ -480,14 +497,22 @@ fn windows_checks(history: History, native: WindowsEvidence) -> [Check; 3] {
             "No completed scan was found. Check the protected Windows system files.",
         ),
     };
-    let mut files =
-        Check::new("system_files", "System File Checker", state, message).action("sfc", "Recheck");
+    let servicing_ready = native.reboot_required != Some(true);
+    let automatic_sfc = servicing_ready
+        && (state == State::Issue
+            || sfc.is_none_or(|scan| {
+                scan.outcome == Outcome::Inconclusive
+                    || update.is_some_and(|updated| scan.started_at <= updated)
+            }));
+    let mut files = Check::new("system_files", "System File Checker", state, message)
+        .recheck("sfc", automatic_sfc);
     files.checked_at = sfc.map(|scan| scan.finished_at);
     files.last_update_at = update;
     if state == State::Issue {
         files.fix = Some(Action {
             tool: "dism",
             label: "Repair Windows image",
+            automatic: servicing_ready,
         });
     }
 
@@ -510,8 +535,8 @@ fn windows_checks(history: History, native: WindowsEvidence) -> [Check; 3] {
             "No online system drive scan recorded in AllMyStuff.",
         ),
     };
-    let mut disk =
-        Check::new("system_drive", "System drive scan", state, summary).action("chkdsk", "Recheck");
+    let mut disk = Check::new("system_drive", "System drive scan", state, summary)
+        .recheck("chkdsk", state != State::Passed);
     disk.checked_at = history.chkdsk.map(|scan| scan.finished_at);
 
     let (state, summary) = match native.reboot_required {
@@ -674,6 +699,40 @@ mod tests {
             windows_checks(history(), WindowsEvidence::default())[0].state,
             State::Attention
         );
+    }
+
+    #[test]
+    fn fix_all_offers_servicing_only_when_its_evidence_can_improve() {
+        let history = |outcome| History {
+            sfc: Some(Scan {
+                started_at: 120,
+                finished_at: 130,
+                outcome,
+            }),
+            chkdsk: None,
+        };
+        let evidence = |reboot_required| WindowsEvidence {
+            update_history_read: true,
+            last_update_at: Some(110),
+            reboot_required: Some(reboot_required),
+            ..WindowsEvidence::default()
+        };
+
+        let [files, disk, restart] = windows_checks(history(Outcome::Issues), evidence(false));
+        assert!(files.action.unwrap().automatic);
+        assert!(files.fix.unwrap().automatic);
+        assert!(disk.action.unwrap().automatic);
+        assert!(!restart.action.unwrap().automatic);
+
+        let [files, disk, restart] = windows_checks(history(Outcome::Issues), evidence(true));
+        assert!(!files.action.unwrap().automatic);
+        assert!(!files.fix.unwrap().automatic);
+        assert!(disk.action.unwrap().automatic);
+        assert!(!restart.action.unwrap().automatic);
+
+        let [files, ..] = windows_checks(history(Outcome::Clean), WindowsEvidence::default());
+        assert_eq!(files.state, State::Attention);
+        assert!(!files.action.unwrap().automatic);
     }
 
     #[test]

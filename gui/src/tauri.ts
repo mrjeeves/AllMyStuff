@@ -2931,6 +2931,7 @@ export interface ToolboxRun {
 export interface ToolboxHealthAction {
   tool: string;
   label: string;
+  automatic?: boolean;
 }
 
 export interface ToolboxCheck {

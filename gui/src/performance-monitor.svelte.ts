@@ -3,6 +3,7 @@ import {
   type PerformanceObservation, type PerformanceReading, type PerformanceScope, type PerformanceTemperature,
 } from "./performance";
 import { app } from "./store.svelte";
+import { connectPerformanceSettings, performancePreferences } from "./performance-settings.svelte";
 import { isMobile, isTauri, onPerformance, performanceHistory, performanceTemperatures, setPerformanceForeground } from "./tauri";
 
 export type PerformanceMonitor = ReturnType<typeof usePerformanceMonitor>;
@@ -22,7 +23,6 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   let previous: PerformanceObservation | undefined;
   let temperaturesReadAt = -Infinity;
   let temperatureRequest: Promise<void> | undefined;
-  const temperatureInterval = 60_000;
 
   function readTemperatures(refreshCpu = false): Promise<void> {
     if (temperatureRequest) {
@@ -50,6 +50,7 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
 
   $effect(() => {
     if (!enabled) return;
+    const disconnectSettings = connectPerformanceSettings();
     const visibility = () => { visible = !document.hidden; };
     visibility();
     document.addEventListener("visibilitychange", visibility);
@@ -82,14 +83,17 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
       current = false;
       document.removeEventListener("visibilitychange", visibility);
       unlisten?.();
+      disconnectSettings();
     };
   });
 
   const foreground = $derived(popout || (selected() && visible && !frozen && !app.settingsOpen));
+  const interval = $derived(foreground ? performancePreferences.current.foregroundMs : performancePreferences.current.backgroundMs);
   $effect(() => {
     if (!enabled || !visible || !(previewVisible() || (foreground && !frozen))) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const temperatureInterval = interval;
 
     function scheduleRead() {
       if (!active) return;
@@ -125,6 +129,7 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
     get temperatures() { return temperatures; },
     get dashboardTemperatures() { return frozen?.temperatures ?? temperatures; },
     get foreground() { return foreground; },
+    get interval() { return interval; },
     get paused() { return !!frozen; },
     get scope() { return scope; },
     setScope(value: PerformanceScope) { scope = value; },

@@ -1,17 +1,19 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
+    busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
     performanceTrendCeiling, performanceTrendValue, processRoles,
-    type PerformanceMetric, type PerformanceTemperature, type TransferRate,
+    type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
+  import { performancePreferences } from "../performance-settings.svelte";
   import { app } from "../store.svelte";
   import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
+  import TemperatureReadout from "./PerformanceTemperature.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
@@ -56,7 +58,7 @@
   ] as const;
   const thermalSummary = $derived(thermalGroups.map(({ label, kind }) => ({
     label,
-    hottest: (kind === "cpu" ? cpuPackage : undefined) ?? hottestPerformanceTemperature(temperatures, kind),
+    hottest: performanceTemperature(temperatures, kind),
   })));
   const sample = $derived(reading?.sample);
   const allMyStuff = $derived(reading?.allMyStuff ?? []);
@@ -167,10 +169,6 @@
     return rate(value);
   }
 
-  function temperature(sensor: PerformanceTemperature | undefined) {
-    return sensor ? `${Math.round(sensor.celsius)} °C` : "—";
-  }
-
 </script>
 
 {#snippet trafficRow(label: string, traffic: TransferRate)}
@@ -178,12 +176,12 @@
 {/snippet}
 
 {#if desktop}
-  <div class="dashboard">
+  <div class="dashboard" style:--performance-opacity={`${performancePreferences.current.opacity}%`}>
     <header class="toolbar">
       <div class="device-heading">
         <h2>This device</h2>
         <span class="sample-state" class:live={monitor.foreground}>
-          <span aria-hidden="true"></span>{paused ? "Paused" : monitor.foreground ? "2 s refresh" : "30 s refresh"}
+          <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}
         </span>
       </div>
       <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
@@ -192,6 +190,9 @@
           <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
+        {#if !onCompact}
+          <button class="btn small" onclick={() => app.openSettings("performance")}>Settings</button>
+        {/if}
         {#if onCompact}
           <button class="btn small" onclick={onCompact}>Compact</button>
         {:else}
@@ -208,14 +209,13 @@
       <div class="metric-list" role="group" aria-label="Performance metrics">
         {#each sparklines as spark (spark.id)}
           {@const id = spark.id}
+          {@const sensor = id === "network" ? undefined : performanceTemperature(temperatures, id === "fleetfiles" ? "storage" : id)}
           <button class="metric" class:active={activeMetric === id} aria-pressed={activeMetric === id}
             style:--metric-ink={metrics[id].ink} onclick={() => (activeMetric = id)}>
             <span class="metric-copy">
               <span class="metric-label">
                 <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
-                {#if id === "cpu" && cpuPackage}
-                  <span class="package-temp" title={cpuPackage.label} aria-label={`CPU package temperature ${temperature(cpuPackage)}`}>{temperature(cpuPackage)}</span>
-                {/if}
+                {#if sensor}<TemperatureReadout {sensor} />{/if}
               </span>
               <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
             </span>
@@ -279,7 +279,7 @@
         <span class="thermal-summary">
           {#each thermalSummary as { label, hottest } (label)}
             <span class="thermal-reading" class:unavailable={!hottest} title={hottest?.label ?? `${label} temperature unavailable`}>
-              <span>{label}</span><strong>{temperature(hottest)}</strong>
+              <span>{label}</span><strong>{#if hottest}<TemperatureReadout sensor={hottest} />{:else}—{/if}</strong>
             </span>
           {/each}
         </span>
@@ -287,11 +287,12 @@
       {#if temperatures.length || pawnio}
         <div class="table-wrap">
           <table aria-label="Hardware temperature readings">
-            <thead><tr><th scope="col">Sensor</th><th scope="col">Temperature</th></tr></thead>
+            <thead><tr><th scope="col">Sensor</th><th scope="col">Source</th><th scope="col">Temperature</th></tr></thead>
             <tbody>
               {#if pawnio && !cpuPackage}
                 <tr>
                   <th scope="row">CPU package</th>
+                  <td>PawnIO</td>
                   <td>
                     {#if pawnio === "missing" || pawnio === "download"}
                       <button class="btn small" type="button" onclick={() => void installPawnio()} disabled={pawnioBusy}>
@@ -306,7 +307,7 @@
                 </tr>
               {/if}
               {#each temperatures as sensor}
-                <tr><th scope="row">{sensor.label}</th><td>{temperature(sensor)}</td></tr>
+                <tr><th scope="row">{sensor.label}</th><td>{sensor.source ?? "System"}</td><td><TemperatureReadout {sensor} /></td></tr>
               {/each}
             </tbody>
           </table>
@@ -407,7 +408,10 @@
 {/if}
 
 <style>
-  .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums; --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2)); }
+  .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums;
+    --panel-fill: color-mix(in oklab, var(--surface) var(--performance-opacity), transparent);
+    --plot-fill: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
+    --plot-bg: color-mix(in oklab, var(--plot-fill) var(--performance-opacity), transparent); }
   .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
@@ -421,17 +425,16 @@
   .sample-state.live > span { background: var(--ok); }
   .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.55rem; min-width: 0; }
   .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.3rem; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
-  .metric:hover { background: var(--surface-2); }
-  .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-fill); color: var(--ink); text-align: left; cursor: pointer; }
+  .metric:hover { background: color-mix(in oklab, var(--surface-2) var(--performance-opacity), transparent); }
+  .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--panel-fill)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
   .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
   .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
   .metric-label { display: flex; align-items: baseline; min-width: 0; gap: 0.4rem; }
-  .metric-copy .package-temp { font-size: 0.65rem; color: var(--ink-faint); white-space: nowrap; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
-  .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+  .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-fill); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
   .trend { display: grid; gap: 0.45rem; padding: 0.6rem 0.72rem 0.4rem; }

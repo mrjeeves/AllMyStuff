@@ -12,6 +12,7 @@
   import FilesSection from "./settings/FilesSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
+  import PerformanceSection from "./settings/PerformanceSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
@@ -28,7 +29,10 @@
     // the whole tab there rather than show controls that can never answer.
     ...(isMobile()
       ? []
-      : [{ id: "always_on" as SettingsTab, label: "Always On", icon: "♾️" }]),
+      : [
+        { id: "always_on" as SettingsTab, label: "Always On", icon: "♾️" },
+        { id: "performance" as SettingsTab, label: "Performance", icon: "◷" },
+      ]),
     // On the phone/tablet the App Store owns updates, so the pane is a plain
     // "About" (see UpdatesSection) - the nav entry matches.
     { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
@@ -81,6 +85,8 @@
         <DevicesSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}
         <AlwaysOnSection />
+      {:else if app.settingsTab === "performance" && !isMobile()}
+        <PerformanceSection />
       {:else if app.settingsTab === "updates"}
         <UpdatesSection />
       {:else if app.settingsTab === "danger" && !isMobile()}

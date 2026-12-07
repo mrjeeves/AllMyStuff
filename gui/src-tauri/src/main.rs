@@ -60,6 +60,7 @@ mod host_wifi;
 mod local_file_operations;
 mod mapped_file_drives;
 mod performance_monitor;
+mod performance_settings;
 mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
@@ -113,6 +114,7 @@ struct LocalDirectoryWatch {
 struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
     performance_activity: tokio::sync::watch::Sender<Option<performance_monitor::Activity>>,
+    performance_settings: performance_settings::Store,
     performance_history: performance_monitor::History,
     traffic_capture: traffic_capture::Control,
     upgrade_notify: Arc<tokio::sync::Notify>,
@@ -152,6 +154,25 @@ fn set_performance_foreground(window: tauri::Window, state: State<'_, AppState>,
     if window.label() == "main" {
         update_performance_activity(&state, |activity| activity.main = foreground);
     }
+}
+
+#[tauri::command]
+fn performance_settings(state: State<'_, AppState>) -> performance_settings::Settings {
+    state.performance_settings.get()
+}
+
+#[tauri::command]
+fn set_performance_settings(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    settings: performance_settings::Settings,
+) -> Result<performance_settings::Settings, String> {
+    if window.label() != "main" {
+        return Err("Performance settings can be saved from the main window.".into());
+    }
+    let saved = state.performance_settings.set(settings)?;
+    let _ = window.emit("allmystuff://performance-settings", saved);
+    Ok(saved)
 }
 
 fn update_performance_activity(
@@ -1304,6 +1325,7 @@ async fn open_secondary_window(
     let build_app = app.clone();
     let build_label = label.to_string();
     let build_title = title.to_string();
+    let transparent = label == performance_monitor::WINDOW_LABEL && !cfg!(target_os = "macos");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let window = tauri::WebviewWindowBuilder::new(
             &build_app,
@@ -1314,6 +1336,7 @@ async fn open_secondary_window(
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
+        .transparent(transparent)
         // Do not flash a native window that has no working app inside it.
         .visible(false)
         .build()?;
@@ -5881,6 +5904,8 @@ fn main() {
             share_grant,
             fleet_storage_status,
             set_performance_foreground,
+            performance_settings,
+            set_performance_settings,
             performance_history,
             performance_temperatures,
             performance_pawnio,
@@ -6072,11 +6097,14 @@ fn main() {
                 }
             };
             let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
+            let performance_settings = performance_settings::Store::load();
+            let performance_preferences = performance_settings.subscribe();
             let performance_history = performance_monitor::History::default();
             let (traffic_capture, capture, capture_requests) = traffic_capture::channel();
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
                 performance_activity,
+                performance_settings,
                 performance_history: performance_history.clone(),
                 traffic_capture,
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
@@ -6094,6 +6122,7 @@ fn main() {
                 node.clone(),
                 performance_history,
                 performance_mode,
+                performance_preferences,
                 capture,
                 capture_requests,
             ));

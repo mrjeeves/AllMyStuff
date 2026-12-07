@@ -29,7 +29,7 @@ mod desktop {
 
     use super::{Ordering, MEDIA_RECEIVED, MEDIA_SENT};
 
-    const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(1500);
+    const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(400);
     const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
     const STORAGE_INTERVAL: Duration = Duration::from_secs(60);
     static SAMPLER: OnceLock<Mutex<Sampler>> = OnceLock::new();

@@ -270,6 +270,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_Storage_CloudFilters",
     "Win32_System_CorrelationVector",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_JobObjects",
     "Win32_System_Power",
     # GetSystemCpuSetInformation + SYSTEM_CPU_SET_INFORMATION — the hybrid

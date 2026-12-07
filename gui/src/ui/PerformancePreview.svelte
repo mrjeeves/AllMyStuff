@@ -1,10 +1,12 @@
 <script lang="ts">
   import {
-    hottestPerformanceTemperature, performancePreviewMetrics, performancePercent, performancePreviewWindow,
+    performanceTemperature, performancePreviewMetrics, performancePercent, performancePreviewWindow,
     performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope, type PerformanceTemperature,
   } from "../performance";
   import { humanBytes } from "../types";
+  import { performancePreferences } from "../performance-settings.svelte";
   import PerformanceChart from "./PerformanceChart.svelte";
+  import TemperatureReadout from "./PerformanceTemperature.svelte";
 
   let { history = [], temperatures = [], id, scope = "allmystuff" }: {
     history?: readonly PerformancePreviewReading[];
@@ -21,34 +23,36 @@
 
   const latest = $derived(history.at(-1));
   const system = $derived(scope === "system");
-  const cpuTemperature = $derived(hottestPerformanceTemperature(temperatures, "cpu_package")
-    ?? hottestPerformanceTemperature(temperatures, "cpu"));
-  const gpuTemperature = $derived(hottestPerformanceTemperature(temperatures, "gpu"));
+  const storageTemperature = $derived(performanceTemperature(temperatures, "storage"));
   const tiles = $derived(performancePreviewMetrics.map((key) => {
     const { label, title, color, minimum } = metrics[key];
     const value = performanceTrendValue(latest, key, scope);
     const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, key, scope) }));
     const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
-    const sensor = key === "cpu" ? cpuTemperature : key === "gpu" ? gpuTemperature : undefined;
+    const sensor = key === "network" ? undefined : performanceTemperature(temperatures, key);
     return {
       key, label, title: system ? `System ${label}` : title, color, text, series: [{ points, color }],
-      sensorName: sensor?.label, temperature: sensor ? `${Math.round(sensor.celsius)}°C` : undefined,
+      sensor,
       ceiling: performanceTrendCeiling(latest, key, scope, points, minimum),
     };
   }));
 </script>
 
-<span class="performance-preview" {id} aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
+<span class="performance-preview" {id} style:--performance-opacity={`${performancePreferences.current.opacity}%`}
+  aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
   {#each tiles as tile (tile.key)}
-    <span class="mini" title={`${tile.title} · ${tile.text}${tile.temperature ? ` · ${tile.sensorName} ${tile.temperature}` : ""}`}
+    <span class="mini" title={`${tile.title} · ${tile.text}${tile.sensor ? ` · ${tile.sensor.label} ${Math.round(tile.sensor.celsius)} °C` : ""}`}
       style:--metric-ink={tile.color}>
       <span class="readout">
         <span>{tile.label}</span>
-        {#if tile.temperature}<span class="temperature">{tile.temperature}</span>{/if}
+        {#if tile.sensor}<span class="thermal-caption"><TemperatureReadout sensor={tile.sensor} /></span>{/if}
         <strong>{tile.text}</strong>
       </span>
-      <span class="mini-chart">
+      <span class="mini-chart" class:with-storage={tile.key === "memory" && storageTemperature}>
+        {#if tile.key === "memory" && storageTemperature}
+          <span class="storage-temperature"><TemperatureReadout sensor={storageTemperature} prefix="Disk" /></span>
+        {/if}
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
           span={performancePreviewWindow} compact />
       </span>
@@ -75,7 +79,8 @@
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 4px;
-    background: color-mix(in oklab, var(--surface) 90%, var(--metric-ink));
+    --tile-background: color-mix(in oklab, var(--surface) 90%, var(--metric-ink));
+    background: color-mix(in oklab, var(--tile-background) var(--performance-opacity), transparent);
   }
   .readout {
     display: flex;
@@ -90,13 +95,15 @@
   }
   .readout strong { color: var(--ink); font-size: 0.65rem; }
   .readout > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .temperature {
+  .thermal-caption {
     margin-inline-end: auto;
-    color: color-mix(in oklab, #e9be81 75%, var(--ink-soft));
     font-size: 0.58rem;
   }
-  @container (max-width: 4.3rem) {
-    .temperature { display: none; }
-  }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
+  .mini-chart.with-storage { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .storage-temperature { align-self: end; padding: 0 0.2rem 0.08rem; font-size: 0.55rem; line-height: 1; }
+  @container (max-width: 4.3rem) {
+    .thermal-caption, .storage-temperature { display: none; }
+    .mini-chart.with-storage { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

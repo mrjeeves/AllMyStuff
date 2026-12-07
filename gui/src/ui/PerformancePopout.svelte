@@ -1,5 +1,6 @@
 <script lang="ts">
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
+  import { performancePreferences } from "../performance-settings.svelte";
   import type { PerformanceMetric } from "../performance";
   import { openPerformanceDestination, resizePerformanceWindow, type PerformanceDestination } from "../tauri";
   import PerformancePreview from "./PerformancePreview.svelte";
@@ -25,10 +26,10 @@
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} />
 
-<main class="performance-popout" class:compact>
+<main class="performance-popout" class:compact style:--performance-opacity={`${performancePreferences.current.opacity}%`}>
   {#if compact}
     <header>
-      <span>2 s refresh</span>
+      <span>{monitor.interval / 1000} s refresh</span>
       <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} />
       <button class="btn small" onclick={() => run(resizePerformanceWindow(false))}>Expand</button>
     </header>
@@ -50,7 +51,9 @@
 </main>
 
 <style>
-  .performance-popout { height: 100dvh; overflow: auto; padding: 0.72rem; }
+  :global(body:has(.performance-popout)) { background: transparent; }
+  .performance-popout { height: 100dvh; overflow: auto; padding: 0.72rem;
+    background: color-mix(in oklab, var(--bg) var(--performance-opacity), transparent); }
   .performance-popout.compact { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0.35rem; }
   header { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 0.25rem; align-items: center; padding: 0.1rem 0.24rem; }
   header > span { font-size: 0.69rem; color: var(--ink-soft); white-space: nowrap; }

@@ -1,6 +1,7 @@
 import type { NetworkSummary } from "./types";
 
 export const performanceSampleInterval = 2_000;
+export const performanceMinInterval = 500;
 export const performanceHistoryWindow = 60_000;
 export const performancePreviewInterval = 30_000;
 export const performancePreviewWindow = 5 * 60_000;
@@ -14,6 +15,31 @@ export interface PerformanceTemperature {
   label: string;
   celsius: number;
   kind: "cpu_package" | "cpu" | "gpu" | "storage" | "memory" | "other";
+  source?: string;
+}
+
+export const temperatureMetrics = ["cpu", "gpu", "memory", "storage"] as const;
+export type TemperatureMetric = typeof temperatureMetrics[number];
+export type TemperatureRange = { cool: number; hot: number };
+export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & {
+  foregroundMs: number;
+  backgroundMs: number;
+  opacity: number;
+};
+
+export const defaultPerformanceSettings: PerformanceSettings = {
+  foregroundMs: performanceSampleInterval,
+  backgroundMs: performancePreviewInterval,
+  opacity: 100,
+  cpu: { cool: 45, hot: 95 },
+  gpu: { cool: 40, hot: 85 },
+  memory: { cool: 35, hot: 75 },
+  storage: { cool: 30, hot: 70 },
+};
+
+export function temperatureColor(celsius: number, range: TemperatureRange): string {
+  const fraction = Math.max(0, Math.min(1, (celsius - range.cool) / (range.hot - range.cool)));
+  return `oklch(${0.8 - fraction * 0.08} ${0.14 + fraction * 0.04} ${145 - fraction * 120})`;
 }
 
 export function hottestPerformanceTemperature(
@@ -23,6 +49,19 @@ export function hottestPerformanceTemperature(
   return readings.reduce<PerformanceTemperature | undefined>((hottest, sensor) =>
     sensor.kind === kind && Number.isFinite(sensor.celsius) &&
     (!hottest || sensor.celsius > hottest.celsius) ? sensor : hottest, undefined);
+}
+
+export function performanceTemperature(
+  readings: readonly PerformanceTemperature[],
+  metric: TemperatureMetric,
+): PerformanceTemperature | undefined {
+  return (metric === "cpu" ? hottestPerformanceTemperature(readings, "cpu_package") : undefined)
+    ?? hottestPerformanceTemperature(readings, metric);
+}
+
+export function temperatureMetric(sensor: PerformanceTemperature): TemperatureMetric | undefined {
+  if (sensor.kind === "other") return undefined;
+  return sensor.kind === "cpu_package" ? "cpu" : sensor.kind;
 }
 
 type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
@@ -55,7 +94,7 @@ export type TrafficCaptureStatus =
   | { status: "complete"; elapsedMs: number; partial: boolean; meshes: CapturedMesh[] };
 
 export function keepPerformanceReading<T extends { time: number }>(
-  history: readonly T[], reading: T, span = performanceHistoryWindow, interval = performanceSampleInterval,
+  history: readonly T[], reading: T, span = performanceHistoryWindow, interval = performanceMinInterval,
 ): T[] {
   const earliest = reading.time - span;
   return [...history.filter(({ time }) => time >= earliest && time < reading.time), reading]

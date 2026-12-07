@@ -10,13 +10,13 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep_until, timeout_at, Instant};
 
+use crate::performance_settings::{Settings, MIN_INTERVAL_MS};
 use crate::traffic_capture::{Action, Capture, Request, Status};
 
-const BACKGROUND_INTERVAL: Duration = Duration::from_secs(30);
-const FOREGROUND_INTERVAL: Duration = Duration::from_secs(2);
+const CAPTURE_INTERVAL: Duration = Duration::from_secs(2);
 const HISTORY_WINDOW_MS: u64 = 5 * 60 * 1000;
 // The extra observation supplies the cumulative-counter baseline at the left edge.
-const MAX_OBSERVATIONS: usize = 152;
+const MAX_OBSERVATIONS: usize = (HISTORY_WINDOW_MS / MIN_INTERVAL_MS) as usize + 2;
 pub(crate) const WINDOW_LABEL: &str = "performance";
 pub(crate) const WIDGET_SIZE: (f64, f64) = (354.0, 180.0);
 pub(crate) const DASHBOARD_SIZE: (f64, f64) = (920.0, 680.0);
@@ -54,6 +54,7 @@ pub(crate) async fn run(
     node: Arc<NodeClient>,
     history: History,
     mut activity: watch::Receiver<Option<Activity>>,
+    mut settings: watch::Receiver<Settings>,
     mut capture: Capture,
     mut capture_requests: mpsc::Receiver<Request>,
 ) {
@@ -65,8 +66,8 @@ pub(crate) async fn run(
     loop {
         let started = Instant::now();
         let deadline = capture.deadline();
-        let sample_limit = deadline.map_or(started + FOREGROUND_INTERVAL, |end| {
-            end.min(started + FOREGROUND_INTERVAL)
+        let sample_limit = deadline.map_or(started + CAPTURE_INTERVAL, |end| {
+            end.min(started + CAPTURE_INTERVAL)
         });
         let read_networks = async {
             let result = timeout_at(sample_limit, node.request("mesh_networks", json!({}))).await;
@@ -126,11 +127,10 @@ pub(crate) async fn run(
                 .borrow_and_update()
                 .is_some_and(|mode| mode.main || mode.popout);
             let deadline = capture.deadline();
-            let interval = if foreground || deadline.is_some() {
-                FOREGROUND_INTERVAL
-            } else {
-                BACKGROUND_INTERVAL
-            };
+            let mut interval = settings.borrow_and_update().interval(foreground);
+            if deadline.is_some() {
+                interval = interval.min(CAPTURE_INTERVAL);
+            }
             let next_sample = started + interval;
             let wake_at = capture
                 .next_update()
@@ -145,6 +145,11 @@ pub(crate) async fn run(
                     }
                 }
                 changed = activity.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                changed = settings.changed() => {
                     if changed.is_err() {
                         return;
                     }

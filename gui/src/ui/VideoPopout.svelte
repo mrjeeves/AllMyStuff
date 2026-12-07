@@ -19,6 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
+  import { fitApplicationFrame } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import ModePill from "./ModePill.svelte";
@@ -107,24 +108,41 @@
   function presentFsr(w: number, h: number) {
     const base = canvasEl;
     const gl = glCanvasEl;
-    if (!base || !gl) return;
+    const stage = stageEl;
+    if (!base || !gl || !stage) return;
     // The base element now fills the window with the picture letterboxed
     // inside it (object-fit: contain) — compute that content box, because
     // the FSR pass stretches its whole source onto its whole target: the
     // overlay must be exactly the picture's box or the bars get "scaled
     // into" the image. Same fit math as `norm`.
     const dpr = window.devicePixelRatio || 1;
-    const bw = base.clientWidth;
-    const bh = base.clientHeight;
+    const bounds = application ? stage.getBoundingClientRect() : null;
+    const bw = bounds?.width ?? base.clientWidth;
+    const bh = bounds?.height ?? base.clientHeight;
     if (!bw || !bh || !w || !h) {
       fsrShow = false;
       return;
     }
+    const fit = application ? fitApplicationFrame(bw, bh, w, h, dpr) : null;
     const scale = Math.min(bw / w, bh / h);
-    const cw = w * scale;
-    const ch = h * scale;
-    const dw = Math.round(cw * dpr);
-    const dh = Math.round(ch * dpr);
+    const cw = fit ? fit.width / dpr : w * scale;
+    const ch = fit ? fit.height / dpr : h * scale;
+    const dw = fit?.width ?? Math.round(cw * dpr);
+    const dh = fit?.height ?? Math.round(ch * dpr);
+    if (fit) {
+      // Both renderers occupy the same rectangle. Input measures the base
+      // canvas, so it follows the sharp overlay even at fractional DPI.
+      const pixels = {
+        "--app-frame-left": fit.left / dpr,
+        "--app-frame-top": fit.top / dpr,
+        "--app-frame-width": cw,
+        "--app-frame-height": ch,
+      };
+      for (const [property, value] of Object.entries(pixels)) {
+        const css = `${value}px`;
+        if (stage.style.getPropertyValue(property) !== css) stage.style.setProperty(property, css);
+      }
+    }
     // App windows retain their logical size. On a dense display, sharpen
     // into the local backing pixels instead of enlarging the remote layout.
     if (!((application || fsrOn) && !fsrDead && dw > w * 1.1)) {
@@ -138,8 +156,10 @@
       // underneath, so hi-DPI monitors get a crisp 1:1 present.
       const displayWidth = `${cw}px`;
       const displayHeight = `${ch}px`;
-      if (gl.style.width !== displayWidth) gl.style.width = displayWidth;
-      if (gl.style.height !== displayHeight) gl.style.height = displayHeight;
+      if (!fit) {
+        if (gl.style.width !== displayWidth) gl.style.width = displayWidth;
+        if (gl.style.height !== displayHeight) gl.style.height = displayHeight;
+      }
       fsrEngine.render(base, w, h, dw, dh);
       fsrShow = true;
     } catch (e) {
@@ -161,11 +181,25 @@
   $effect(() => {
     const stage = stageEl;
     if (!stage) return undefined;
-    const ro = new ResizeObserver(() => {
+    const resize = () => {
       if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
-    });
+    };
+    const ro = new ResizeObserver(resize);
     ro.observe(stage);
-    return () => ro.disconnect();
+    let density: MediaQueryList | undefined;
+    function observeDensity() {
+      density = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      density.addEventListener("change", densityChanged, { once: true });
+    }
+    function densityChanged() {
+      resize();
+      observeDensity();
+    }
+    if (application) observeDensity();
+    return () => {
+      ro.disconnect();
+      density?.removeEventListener("change", densityChanged);
+    };
   });
   // The role=application surface. Key forwarding lives on this element (not
   // `<svelte:window>`) so it fires whenever the element holds focus — and
@@ -468,8 +502,8 @@
     const r = c.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return null;
     const scale = Math.min(r.width / frameW, r.height / frameH);
-    const cw = frameW * scale;
-    const ch = frameH * scale;
+    const cw = application ? r.width : frameW * scale;
+    const ch = application ? r.height : frameH * scale;
     const ox = r.left + (r.width - cw) / 2;
     const oy = r.top + (r.height - ch) / 2;
     const x = (e.clientX - ox) / cw;
@@ -985,6 +1019,14 @@
   }
   canvas.fsr.active {
     display: block;
+  }
+  .app-console canvas {
+    position: absolute;
+    inset: var(--app-frame-top, 0) auto auto var(--app-frame-left, 0);
+    width: var(--app-frame-width, 100%);
+    height: var(--app-frame-height, 100%);
+    margin: 0;
+    object-fit: fill;
   }
   .placeholder {
     display: flex;

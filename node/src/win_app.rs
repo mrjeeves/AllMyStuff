@@ -185,9 +185,7 @@ impl Target {
             scale_percent = 100;
         }
         let (width, height) = fitted_viewport(width, height, work, scale_percent);
-        if (width - (visible.right - visible.left)).abs() <= 2
-            && (height - (visible.bottom - visible.top)).abs() <= 2
-        {
+        if width == visible.right - visible.left && height == visible.bottom - visible.top {
             return Ok(());
         }
         let x = visible
@@ -233,10 +231,8 @@ impl Target {
         }
         let rect = self.visible_bounds()?;
         let point = POINT {
-            x: rect.left
-                + (x.clamp(0.0, 1.0) * f64::from(rect.right - rect.left - 1)).round() as i32,
-            y: rect.top
-                + (y.clamp(0.0, 1.0) * f64::from(rect.bottom - rect.top - 1)).round() as i32,
+            x: rect.left + frame_pixel(x, rect.right - rect.left),
+            y: rect.top + frame_pixel(y, rect.bottom - rect.top),
         };
         self.hit(point).then_some((point.x, point.y))
     }
@@ -292,10 +288,14 @@ fn fitted_viewport(width: u32, height: u32, work: RECT, scale_percent: i32) -> (
     let scale = (f64::from(scale_percent) / 100.0)
         .min(f64::from(work.right - work.left) / f64::from(width))
         .min(f64::from(work.bottom - work.top) / f64::from(height));
-    (
-        (f64::from(width) * scale).round() as i32,
-        (f64::from(height) * scale).round() as i32,
-    )
+    // Size the visible DWM frame to an even number of physical pixels so
+    // the 4:2:0 encoder can preserve the whole frame, including its edges.
+    let even_edge = |edge| ((f64::from(edge) * scale) as i32 & !1).max(2);
+    (even_edge(width), even_edge(height))
+}
+
+fn frame_pixel(normalized: f64, extent: i32) -> i32 {
+    ((normalized.clamp(0.0, 1.0) * f64::from(extent)) as i32).min(extent - 1)
 }
 
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
@@ -402,6 +402,17 @@ mod tests {
         assert_eq!(fitted_viewport(880, 560, work, 100), (880, 560));
         assert_eq!(fitted_viewport(880, 560, work, 150), (1320, 840));
         assert_eq!(fitted_viewport(1200, 720, work, 200), (1440, 864));
+        assert_eq!(fitted_viewport(881, 561, work, 100), (880, 560));
+        assert_eq!(fitted_viewport(884, 564, work, 125), (1104, 704));
+        assert_eq!(fitted_viewport(1200, 723, work, 200), (1440, 866));
+    }
+
+    #[test]
+    fn application_pointer_maps_to_the_visible_pixel_cell() {
+        assert_eq!(frame_pixel(0.0, 880), 0);
+        assert_eq!(frame_pixel(439.8 / 880.0, 880), 439);
+        assert_eq!(frame_pixel(830.1 / 880.0, 880), 830);
+        assert_eq!(frame_pixel(1.0, 880), 879);
     }
 
     #[test]
@@ -435,11 +446,18 @@ mod tests {
             };
             let original = wait_for_frame(None)?;
             let width = if original.0 > 1000 { 900 } else { 1100 };
-            target.resize(width, 640, false)?;
+            target.resize(width + 1, 641, false)?;
             let actual = wait_for_frame(Some(original))?;
-            if actual.0.abs_diff(width) > 2 || actual.1.abs_diff(640) > 2 {
+            if actual != (width, 640) {
                 return Err(format!(
                     "The resized window was {actual:?}, expected {width} × 640."
+                ));
+            }
+            target.resize(width + 2, 642, false)?;
+            let actual = wait_for_frame(Some(actual))?;
+            if actual != (width + 2, 642) {
+                return Err(format!(
+                    "The compositor ignored a two-pixel resize: actual {actual:?}."
                 ));
             }
             Ok(actual)

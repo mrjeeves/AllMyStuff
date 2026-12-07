@@ -1338,14 +1338,11 @@ async fn open_secondary_window(
     let build_app = app.clone();
     let build_label = label.to_string();
     let build_title = title.to_string();
-    // GTK can paint the entire widget with alpha over a transparent surface.
-    // Windows and macOS apply alpha to the normal native window instead.
     let performance_popout = label == performance_monitor::WINDOW_LABEL;
-    let transparent = performance_popout && cfg!(target_os = "linux");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
             && build_app.state::<AppState>().performance_settings.get().always_on_top;
-        let window = tauri::WebviewWindowBuilder::new(
+        let builder = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
             tauri::WebviewUrl::App(url.into()),
@@ -1355,10 +1352,13 @@ async fn open_secondary_window(
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
         .always_on_top(always_on_top)
-        .transparent(transparent)
         // Do not flash a native window that has no working app inside it.
-        .visible(false)
-        .build()?;
+        .visible(false);
+        // GTK paints alpha over a transparent surface. macOS and Windows
+        // apply opacity to the native window after it is created.
+        #[cfg(target_os = "linux")]
+        let builder = builder.transparent(performance_popout);
+        let window = builder.build()?;
         if let Some((position, size)) = placement.bounds {
             let _ = window.set_position(position);
             let _ = window.set_size(size);

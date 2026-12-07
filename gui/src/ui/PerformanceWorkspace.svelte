@@ -6,6 +6,7 @@
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
+  import { performancePreferences } from "../performance-settings.svelte";
   import { app } from "../store.svelte";
   import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
@@ -13,6 +14,7 @@
   import PerformanceChart from "./PerformanceChart.svelte";
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import TemperatureReadout from "./PerformanceTemperature.svelte";
+  import PerformanceThermometer from "./PerformanceThermometer.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
@@ -46,6 +48,8 @@
   const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
   const temperatures = $derived(monitor.dashboardTemperatures);
+  const plotTemperatureMetric = $derived(activeMetric === "fleetfiles" || activeMetric === "network" ? null : activeMetric);
+  const plotTemperature = $derived(plotTemperatureMetric ? performanceTemperature(temperatures, plotTemperatureMetric) : undefined);
   const cpuPackage = $derived(hottestPerformanceTemperature(temperatures, "cpu_package"));
   let pawnio = $state<PerformancePawnIo | null>(null);
   let pawnioBusy = $state(false);
@@ -250,7 +254,12 @@
         {#if activeMetric === "fleetfiles"}
           <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
         {:else}
-        <div class="plot-layout">
+        <div class="plot-layout" class:with-temperature={plotTemperature}>
+          {#if plotTemperature && plotTemperatureMetric}
+            <div class="plot-temperature">
+              <PerformanceThermometer sensor={plotTemperature} range={performancePreferences.current[plotTemperatureMetric]} />
+            </div>
+          {/if}
           <div class="plot">
             <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
             {#if activeMetric === "gpu" && latest && !hasReading && !paused}
@@ -444,14 +453,22 @@
   .legend dd { font-size: 1.02rem; font-weight: 720; }
   .plot-layout {
     display: grid;
+    grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: clamp(7rem, 15vh, 10.75rem) auto;
     gap: 0.18rem 0.35rem;
   }
-  .plot { position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .plot-layout.with-temperature {
+    grid-template-areas: "temp plot axis" ". time .";
+    grid-template-columns: 2.35rem minmax(0, 1fr) auto;
+  }
+  .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
+  .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
   .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.76rem; pointer-events: none; }
   .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-faint); font-size: 0.66rem; }
+  .x-axis { grid-area: time; }
   .y-axis {
+    grid-area: axis;
     align-items: start;
     flex-direction: column;
     /* Center the end labels on the canvas inset plus the plot's 1px border. */

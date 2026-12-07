@@ -73,13 +73,14 @@
     {#if alerts.length}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
   </div>
   <button class="btn toolbox-launch" onclick={() => app.openToolbox()} aria-describedby={alerts.length ? statusId : undefined}>
-    Open Toolbox
+    <span class="toolbox-label" class:alerting={alerts.length > 0}>Open Toolbox</span>
     <span class="toolbox-arrow" aria-hidden="true">→</span>
   </button>
 </section>
 
 <style>
   .toolbox-card {
+    --alert-breath: 4.4s ease-in-out infinite;
     display: grid; gap: 0.8rem; min-width: 0; padding: 0.84rem 0.9rem;
     background: color-mix(in oklab, var(--surface-2) 58%, var(--surface));
     border: 1px solid var(--line-strong); border-radius: var(--r-lg);
@@ -107,6 +108,10 @@
   }
   .toolbox-launch:hover { border-color: var(--accent); color: var(--accent-ink); }
   .toolbox-launch:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+  .toolbox-label.alerting {
+    color: var(--warn);
+    animation: toolbox-label-breath var(--alert-breath);
+  }
   .toolbox-arrow { margin-inline-start: 0.25rem; }
   .attention-dot {
     --status-color: var(--warn);
@@ -117,13 +122,17 @@
   .attention-dot::after {
     content: ""; position: absolute; inset: -2px; border: 1px solid var(--status-color);
     border-radius: inherit; opacity: 0.42;
-    animation: attention-breath 4.4s ease-in-out infinite;
+    animation: attention-breath var(--alert-breath);
   }
   @keyframes attention-breath {
     0%, 100% { opacity: 0.46; transform: scale(1); }
     50% { opacity: 0.23; transform: scale(1.45); }
   }
+  @keyframes toolbox-label-breath {
+    0%, 100% { text-shadow: 0 0 2px color-mix(in oklab, var(--warn) 12%, transparent); }
+    50% { text-shadow: 0 0 6px color-mix(in oklab, var(--warn) 30%, transparent); }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .attention-dot::after { animation: none; }
+    .attention-dot::after, .toolbox-label.alerting { animation: none; }
   }
 </style>

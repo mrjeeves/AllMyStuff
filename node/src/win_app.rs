@@ -3,14 +3,12 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, WAIT_TIMEOUT};
-use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -18,21 +16,20 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
-use windows_sys::Win32::UI::HiDpi::{
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW, GetWindowRect,
+    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
     GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
     SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
     GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
     WS_THICKFRAME,
 };
 mod capture;
+mod frame;
 mod menus;
 mod settings;
 pub(crate) use capture::run_if_requested;
+use frame::{PhysicalCoordinates, WindowFrame};
 
 static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -144,14 +141,9 @@ impl Target {
         }
         // DWM bounds are always physical. Keep the monitor, frame and
         // SetWindowPos geometry in that same space, even on mixed-DPI hosts.
-        let previous =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        if previous.is_null() {
-            return Err("Windows could not select physical window coordinates.".into());
-        }
-        let result = self.resize_physical(width, height, logical);
-        unsafe { SetThreadDpiAwarenessContext(previous) };
-        result
+        let _physical =
+            PhysicalCoordinates::enter().ok_or("Windows could not select physical coordinates.")?;
+        self.resize_physical(width, height, logical)
     }
 
     fn resize_physical(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
@@ -167,13 +159,16 @@ impl Target {
         if unsafe { IsZoomed(hwnd) } != 0 {
             unsafe { ShowWindow(hwnd, SW_RESTORE) };
         }
-        let visible = self
-            .visible_bounds()
-            .ok_or("The application has no visible frame.")?;
-        let mut outer = RECT::default();
-        if unsafe { GetWindowRect(hwnd, &mut outer) } == 0 {
-            return Err("Windows could not read the application frame.".into());
-        }
+        let frame = WindowFrame::read(hwnd).ok_or("The application has no visible content.")?;
+        let WindowFrame {
+            outer,
+            visible,
+            content,
+        } = frame;
+        let (visible_width, visible_height) = frame::size(visible);
+        let (content_width, content_height) = frame::size(content);
+        let border_width = visible_width - content_width;
+        let border_height = visible_height - content_height;
         let work = info.rcWork;
         // Ask the monitor for its scale even when the application itself
         // is DPI-unaware and Windows scales its composed window for it.
@@ -184,24 +179,31 @@ impl Target {
         {
             scale_percent = 100;
         }
-        let (width, height) = fitted_viewport(width, height, work, scale_percent);
-        if width == visible.right - visible.left && height == visible.bottom - visible.top {
+        let work_for_content = RECT {
+            right: work.right - border_width,
+            bottom: work.bottom - border_height,
+            ..work
+        };
+        let (width, height) = fitted_viewport(width, height, work_for_content, scale_percent);
+        if (width, height) == (content_width, content_height) {
             return Ok(());
         }
-        let x = visible
-            .left
-            .clamp(work.left, (work.right - width).max(work.left));
-        let y = visible
-            .top
-            .clamp(work.top, (work.bottom - height).max(work.top));
+        let x = visible.left.clamp(
+            work.left,
+            (work.right - width - border_width).max(work.left),
+        );
+        let y = visible.top.clamp(
+            work.top,
+            (work.bottom - height - border_height).max(work.top),
+        );
         if unsafe {
             SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
                 x + outer.left - visible.left,
                 y + outer.top - visible.top,
-                width + (outer.right - outer.left) - (visible.right - visible.left),
-                height + (outer.bottom - outer.top) - (visible.bottom - visible.top),
+                width + (outer.right - outer.left) - content_width,
+                height + (outer.bottom - outer.top) - content_height,
                 SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER,
             )
         } == 0
@@ -211,34 +213,31 @@ impl Target {
         Ok(())
     }
 
-    fn hit(&self, point: POINT) -> bool {
+    fn hit(&self, bounds: RECT, point: POINT) -> bool {
+        if !menus::contains(bounds, point) {
+            return false;
+        }
         // SAFETY: Both functions accept ordinary screen coordinates or HWNDs.
         let window = unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) };
-        window == self.hwnd()
-            || self.visible_bounds().is_some_and(|bounds| {
-                menus::contains(bounds, point) && menus::is_attached(self.hwnd(), window)
-            })
+        window == self.hwnd() || menus::is_attached(self.hwnd(), window)
     }
 
     pub(crate) fn cursor_is_inside(&self) -> bool {
         let mut point = POINT::default();
-        (unsafe { GetPhysicalCursorPos(&mut point) != 0 }) && self.hit(point)
+        (unsafe { GetPhysicalCursorPos(&mut point) != 0 })
+            && WindowFrame::read(self.hwnd()).is_some_and(|frame| self.hit(frame.captured(), point))
     }
 
     pub(crate) fn position(&self, x: f64, y: f64) -> Option<(i32, i32)> {
         if !x.is_finite() || !y.is_finite() || !self.focused() {
             return None;
         }
-        let rect = self.visible_bounds()?;
+        let rect = WindowFrame::read(self.hwnd())?.captured();
         let point = POINT {
             x: rect.left + frame_pixel(x, rect.right - rect.left),
             y: rect.top + frame_pixel(y, rect.bottom - rect.top),
         };
-        self.hit(point).then_some((point.x, point.y))
-    }
-
-    fn visible_bounds(&self) -> Option<RECT> {
-        visible_bounds(self.hwnd())
+        self.hit(rect, point).then_some((point.x, point.y))
     }
 
     pub(crate) fn capture(
@@ -270,26 +269,11 @@ impl Target {
     }
 }
 
-fn visible_bounds(window: HWND) -> Option<RECT> {
-    let mut rect = RECT::default();
-    // SAFETY: DWM writes exactly one RECT for the requested attribute.
-    let result = unsafe {
-        DwmGetWindowAttribute(
-            window,
-            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
-            (&mut rect as *mut RECT).cast::<c_void>(),
-            std::mem::size_of::<RECT>() as u32,
-        )
-    };
-    (result >= 0 && rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
-}
-
 fn fitted_viewport(width: u32, height: u32, work: RECT, scale_percent: i32) -> (i32, i32) {
     let scale = (f64::from(scale_percent) / 100.0)
         .min(f64::from(work.right - work.left) / f64::from(width))
         .min(f64::from(work.bottom - work.top) / f64::from(height));
-    // Size the visible DWM frame to an even number of physical pixels so
-    // the 4:2:0 encoder can preserve the whole frame, including its edges.
+    // Size the captured content to even physical pixels for 4:2:0 encoding.
     let even_edge = |edge| ((f64::from(edge) * scale) as i32 & !1).max(2);
     (even_edge(width), even_edge(height))
 }
@@ -426,6 +410,18 @@ mod tests {
             open("event_viewer", &AtomicBool::new(false), &close).expect("open Event Viewer");
         assert!(close.attach(&target));
         let verify = (|| {
+            let geometry = WindowFrame::read(target.hwnd()).ok_or("read Event Viewer frame")?;
+            let bounds = geometry.captured();
+            if bounds.top <= geometry.visible.top + 8 {
+                return Err("The native title bar was not excluded from the capture.".to_string());
+            }
+            let caption = POINT {
+                x: (geometry.visible.left + geometry.visible.right) / 2,
+                y: geometry.visible.top + 8,
+            };
+            if target.hit(bounds, caption) {
+                return Err("The native title bar still accepted remote input.".to_string());
+            }
             let mut capture = target.capture()?;
             let mut wait_for_frame = |different_from| {
                 let deadline = Instant::now() + Duration::from_secs(5);

@@ -2929,6 +2929,18 @@ export const toolboxResizeWindow = (node: string, tool: string, width: number, h
     node, operation: { kind: "resize_window", tool, width, height, logical: true },
   });
 
+/** The native drawable area may lead WebKit's layout during a window drag. */
+export async function onThisWindowResize(
+  onResize: (width: number, height: number) => void,
+): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  return getCurrentWindow().onResized(({ payload }) => {
+    const density = window.devicePixelRatio || 1;
+    onResize(payload.width / density, payload.height / density);
+  });
+}
+
 /** Open or focus the Support console. */
 export async function openCecWindow(): Promise<void> {
   if (!isTauri()) return;

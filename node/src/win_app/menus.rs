@@ -8,9 +8,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
-use windows_sys::Win32::UI::HiDpi::{
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, EnumThreadWindows, GetAncestor, GetClassNameW, GetCursorInfo, GetForegroundWindow,
     GetGUIThreadInfo, GetIconInfo, GetWindowRect, GetWindowThreadProcessId, IsHungAppWindow,
@@ -18,6 +15,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GUI_INMENUMODE, ICONINFO,
 };
 use xcap::image::RgbaImage;
+
+use super::PhysicalCoordinates;
 
 const MAX_POPUPS: usize = 8;
 const MAX_POPUP_PIXELS: usize = 2 * 1024 * 1024;
@@ -75,31 +74,17 @@ impl Menus {
         (!windows.is_empty()).then_some(Self { parent, windows })
     }
 
-    pub(super) fn paint(&self, frame: &mut RgbaImage) -> bool {
-        let Some(bounds) = super::visible_bounds(self.parent) else {
-            return false;
-        };
-        if frame.dimensions()
-            != (
-                (bounds.right - bounds.left) as u32,
-                (bounds.bottom - bounds.top) as u32,
-            )
-        {
-            return false;
-        }
+    pub(super) fn paint(&self, bounds: RECT, frame: &mut RgbaImage) -> bool {
         // GetWindowRect and the cursor must use the same physical coordinates
         // as the DWM frame, including on monitors with different DPI.
-        let previous =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        if previous.is_null() {
+        let Some(_physical) = PhysicalCoordinates::enter() else {
             return false;
-        }
+        };
         let mut painted = false;
         // The topmost popup is enumerated first. Paint it after its parent menu.
         for &popup in self.windows.iter().rev() {
             painted |= self.paint_popup(popup, bounds, frame);
         }
-        unsafe { SetThreadDpiAwarenessContext(previous) };
         painted
     }
 

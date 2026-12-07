@@ -19,7 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
-  import { fitApplicationFrame } from "../application-frame";
+  import { fitApplicationFrame, scheduleApplicationResize } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import ModePill from "./ModePill.svelte";
@@ -34,6 +34,7 @@
     focusThisWindow,
     observeWindowFullscreen,
     onThisWindowClose,
+    onThisWindowResize,
     sendInput,
     setMacRelativePointerCapture,
     toolboxResizeWindow,
@@ -233,7 +234,7 @@
 
   // Automatic capture follows actual fullscreen, including OS/browser changes.
   // Maximizing does not count; the relative-mouse button remains independent.
-  $effect(() => observeWindowFullscreen((value) => {
+  $effect(() => application ? undefined : observeWindowFullscreen((value) => {
     fullscreen = value;
   }));
 
@@ -277,52 +278,33 @@
     ) && route) void tuneRoute(route, tune);
   });
 
+  const fitNode = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v1")
+    ? sourceCap?.node : undefined);
+  const fitTool = $derived(capId?.split(":application:").at(1));
   $effect(() => {
     const stage = stageEl;
-    const cap = sourceCap;
-    if (!application || !stage || !cap || !hasFrame || routeState !== "active"
-        || !sourceMachine?.features?.includes("toolbox-window-fit-v1")) return;
-    const tool = cap.id.split(":application:").at(-1);
-    if (!tool) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-    let pending: [number, number] | undefined;
-    let sent = "";
+    const node = fitNode;
+    const tool = fitTool;
+    if (!stage || !node || !tool || !hasFrame || routeState !== "active") return;
+    const resize = scheduleApplicationResize((width, height) => toolboxResizeWindow(node, tool, width, height));
     let closed = false;
-    async function sendLatestSize() {
-      if (closed || inFlight || !pending) return;
-      const [width, height] = pending;
-      pending = undefined;
-      const size = `${width}x${height}`;
-      if (size === sent) return;
-      inFlight = true;
-      try {
-        await toolboxResizeWindow(cap!.node, tool!, width, height);
-        sent = size;
-      } catch (error) {
-        console.debug("Application window could not resize", error);
-      } finally {
-        inFlight = false;
-        void sendLatestSize();
-      }
-    }
+    let nativeResize = false;
+    let unlisten: (() => void) | undefined;
+    void onThisWindowResize((width, height) => {
+      nativeResize = true;
+      resize.update(width, height);
+    }).then((dispose) => {
+      if (closed) dispose();
+      else unlisten = dispose;
+    }).catch((error) => console.debug("Could not observe native window size", error));
     const ro = new ResizeObserver(([entry]) => {
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      if (width < 100 || height < 100) return;
-      // Native application windows size their layout in logical units. The
-      // viewer's pixel density affects presentation, not the remote layout.
-      const scale = Math.min(1, 8192 / Math.max(width, height));
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        pending = [Math.round(width * scale), Math.round(height * scale)];
-        void sendLatestSize();
-      }, 150);
+      if (entry && !nativeResize) resize.update(entry.contentRect.width, entry.contentRect.height);
     });
     ro.observe(stage);
     return () => {
       closed = true;
-      clearTimeout(timer);
+      resize.stop();
+      unlisten?.();
       ro.disconnect();
     };
   });

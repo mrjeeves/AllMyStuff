@@ -28,7 +28,7 @@ use windows::Win32::System::WinRT::{
 use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 use xcap::image::RgbaImage;
 
-use super::{menus::Menus, Target};
+use super::{frame, menus::Menus, Target, WindowFrame};
 
 const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -169,8 +169,28 @@ impl Compositor {
         let Some(staging) = &self.staging else {
             return Ok(None);
         };
-        let width = self.size.Width as u32;
-        let height = self.size.Height as u32;
+        let Some(window) = WindowFrame::read(self.window.0) else {
+            return Ok(None);
+        };
+        let capture_size = (self.size.Width, self.size.Height);
+        let origin = if frame::size(window.visible) == capture_size {
+            window.visible
+        } else if frame::size(window.outer) == capture_size {
+            window.outer
+        } else {
+            // DWM and the frame pool can report different resize generations.
+            return Ok(None);
+        };
+        let bounds = window.captured();
+        if bounds.left < origin.left
+            || bounds.top < origin.top
+            || bounds.right > origin.right
+            || bounds.bottom > origin.bottom
+        {
+            return Ok(None);
+        }
+        let (width, height) = frame::size(bounds);
+        let (width, height) = (width as u32, height as u32);
         let bytes = frame_bytes(width, height).ok_or_else(windows::core::Error::empty)?;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         let mut rgba = Vec::with_capacity(bytes);
@@ -179,10 +199,14 @@ impl Compositor {
             self.context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let stride = mapped.RowPitch as usize;
-            let pixels =
-                std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * height as usize);
+            let pixels = std::slice::from_raw_parts(
+                mapped.pData.cast::<u8>(),
+                stride * self.size.Height as usize,
+            );
+            let offset = (bounds.top - origin.top) as usize * stride
+                + (bounds.left - origin.left) as usize * 4;
             allmystuff_pixels::bgra_to_rgba_into(
-                pixels,
+                &pixels[offset..],
                 stride,
                 width as usize,
                 height as usize,
@@ -193,7 +217,7 @@ impl Compositor {
         let mut image = RgbaImage::from_raw(width, height, rgba);
         self.menu_painted = menus
             .zip(image.as_mut())
-            .is_some_and(|(menus, frame)| menus.paint(frame));
+            .is_some_and(|(menus, frame)| menus.paint(bounds, frame));
         Ok(image)
     }
 

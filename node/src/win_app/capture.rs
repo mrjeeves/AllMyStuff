@@ -125,7 +125,9 @@ impl Compositor {
             size,
             _apartment: apartment,
         };
-        let _ = capture.session.SetIsCursorCaptureEnabled(false);
+        // The compositor includes the real pointer only over the selected
+        // window, including its current text, resize, and custom shapes.
+        let _ = capture.session.SetIsCursorCaptureEnabled(true);
         capture.session.StartCapture()?;
         Ok(capture)
     }

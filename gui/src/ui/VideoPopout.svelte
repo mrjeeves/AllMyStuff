@@ -181,6 +181,7 @@
   let inBytes = 0;
   let hostStatus = $state<VideoHostStatus | null>(null);
   let fullscreen = $state(false);
+  let windowFocused = $state(false);
 
   async function flipFullscreen() {
     await toggleWindowFullscreen();
@@ -317,6 +318,7 @@
   }
 
   onMount(() => {
+    windowFocused = document.hasFocus();
     let unlistenClose: (() => void) | undefined;
     const fpsTimer = setInterval(() => {
       fps = frameCount;
@@ -721,7 +723,11 @@
 <svelte:window
   onkeydown={onWindowKey}
   onmousemove={onLockedMouseMove}
-  onblur={() => void releaseNativePointerLock()}
+  onfocus={() => (windowFocused = true)}
+  onblur={() => {
+    windowFocused = false;
+    void releaseNativePointerLock();
+  }}
   onclick={() => (openPill = null)}
 />
 
@@ -735,6 +741,7 @@
   class="popout"
   class:driving={controlActive}
   class:app-console={application}
+  class:remote-cursor={application && windowFocused && controlActive && routeState === "active" && !hostStatus}
   role="application"
   aria-label="Popped-out video{sourceCap ? `: ${sourceCap.label}` : ''}"
   tabindex={controlActive ? 0 : -1}
@@ -933,6 +940,10 @@
   }
   .popout.app-console {
     cursor: default;
+  }
+  .popout.app-console.remote-cursor {
+    /* A one-pixel center at the click point while the remote pointer catches up. */
+    cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAdElEQVR4AQFpAJb/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAUFBTS+vr6/xQUFNIAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5MIJmFHuLsAAAAASUVORK5CYII=") 2 2, default;
   }
   /* The surface is focusable (so keys forward), but it fills the window —
      a focus ring at the window edge would just be noise. */

@@ -8955,6 +8955,11 @@ impl Mesh {
                 want_control,
             },
         );
+        self.sink.emit("cec://peer", record.to_value());
+        self.sink.emit(
+            "cec://session",
+            json!({ "session_id": session_id, "state": "requested", "peer": customer }),
+        );
         {
             let mesh = self.clone();
             let net = network_id.clone();
@@ -9054,13 +9059,8 @@ impl Mesh {
                 }
             });
         }
-        self.sink.emit("cec://peer", record.to_value());
-        self.sink.emit(
-            "cec://session",
-            json!({ "session_id": session_id, "state": "requested", "peer": customer }),
-        );
         self.emit_snapshot();
-        Ok(json!({ "node": customer }))
+        Ok(json!({ "node": customer, "session_id": session_id }))
     }
 
     /// `cec_cancel_dial` (technician): stop whatever the in-flight dial is

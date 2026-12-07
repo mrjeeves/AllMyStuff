@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { openConsoleWindow, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxStart, toolboxStatus, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import { openVideoWindow, setWindowTitle, toolboxCatalog, toolboxStart, toolboxStatus, type ToolboxRun, type ToolboxTool } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
 
   let { peer, support }: { peer: string; support: boolean } = $props();
   const remote = $derived(peer !== "local");
   const device = $derived(remote ? app.machineByAnyId(peer) : app.localNode);
   const name = $derived(device?.label ?? (remote ? "This remote device" : "This device"));
+  const toolboxAvailable = $derived(!remote || device?.features?.includes("toolbox-v1") === true);
   const groups = [
     { id: "checks", label: "Checks" },
     { id: "repairs", label: "Repairs" },
@@ -33,11 +34,14 @@
 
   onMount(() => {
     void app.init();
-    void loadCatalog();
     return () => { disposed = true; clearTimeout(statusTimer); };
   });
 
-  $effect(() => { void setWindowTitle(`Toolbox · ${name}`); });
+  $effect(() => {
+    if (app.backendConnected && toolboxAvailable) void loadCatalog();
+  });
+
+  $effect(() => { void setWindowTitle(`${support ? "Support" : "Toolbox"} · ${name}`); });
 
   function scheduleStatus() {
     if (!disposed && statusTimer === undefined && runs.some((run) => !run.result)) {
@@ -103,16 +107,20 @@
     <header>
       <div><h1>Toolbox</h1><p>{name}</p></div>
       <div class="actions">
-        {#if remote && device}
-          <button class="btn small" onclick={() => device && void openConsoleWindow(device.id).catch((reason) => { error = String(reason); })}>Remote control</button>
+        {#if !support && remote && device}
+          <button class="btn small" onclick={() => app.openConsole(device.id)}>Remote Control</button>
         {/if}
-        <label><input type="checkbox" bind:checked={advanced} /> Advanced</label>
+        {#if tools.some((tool) => tool.group === "advanced")}
+          <label><input type="checkbox" bind:checked={advanced} /> Advanced</label>
+        {/if}
       </div>
     </header>
     {#if error}
       <div class="error" role="status">{error} <button class="btn small" onclick={() => { void loadCatalog().then(scheduleStatus); }}>Retry</button></div>
     {/if}
-    {#if loading}
+    {#if remote && device && !toolboxAvailable}
+      <p>Update AllMyStuff on this device to use its Toolbox.</p>
+    {:else if loading}
       <p role="status">Loading tools…</p>
     {:else if !error && !tools.length}
       <p>This device has no supported Toolbox tools.</p>

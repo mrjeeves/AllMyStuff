@@ -159,10 +159,11 @@
                 class="reopen"
                 class:on={c.online}
                 disabled={app.cecDialing}
-                title={c.online ? "Reconnect and open their screen" : "Try to reconnect: they must be online and approve"}
+                title={c.online ? "Open chat and Toolbox after approval" : "Reconnect to open Support"}
                 onclick={() => void app.reconnectCec(c.node)}
               >
-                {c.online ? "Open" : "Reconnect"}
+                {c.online ? "Open Support" : "Reconnect"}
+                {#if app.supportChatUnread(c.node)}<span class="chat-badge">{app.supportChatUnread(c.node)}</span>{/if}
               </button>
               {#if kvm}
                 <button
@@ -171,16 +172,6 @@
                   onclick={() => void app.openKVM(kvm.id)}
                 >
                   🌐 Site
-                </button>
-              {:else}
-                <!-- Chat is for people; a KVM row offers its Site instead. -->
-                <button
-                  class="chat-btn"
-                  disabled={app.cecDialing}
-                  title="Connect and open a chat"
-                  onclick={() => void app.chatWithCustomer(c.node)}
-                >
-                  💬 Chat{#if app.chatUnread[c.node]}<span class="chat-badge">{app.chatUnread[c.node]}</span>{/if}
                 </button>
               {/if}
             {/if}
@@ -385,6 +376,7 @@
     border-radius: var(--r-sm);
     cursor: pointer;
   }
+  .reopen { position: relative; }
   .reopen.on {
     border-color: var(--accent);
     color: var(--accent-ink);
@@ -418,30 +410,6 @@
   }
   .site-btn:hover {
     background: var(--surface);
-  }
-  /* The chat companion to Answer / Open — a labeled button on the action row
-     (people only; a KVM row shows its Site instead), with an unread badge
-     riding its corner. */
-  .chat-btn {
-    position: relative;
-    flex-shrink: 0;
-    border: 1px solid var(--line-strong);
-    background: transparent;
-    color: var(--ink-soft);
-    font: inherit;
-    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    line-height: 1;
-    padding: 0.3rem 0.6rem;
-    border-radius: var(--r-sm);
-    cursor: pointer;
-  }
-  .chat-btn:hover:not(:disabled) {
-    background: var(--surface);
-  }
-  .chat-btn:disabled {
-    opacity: 0.5;
-    cursor: default;
   }
   .chat-badge {
     position: absolute;

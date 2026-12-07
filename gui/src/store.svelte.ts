@@ -220,7 +220,6 @@ import {
   cecChatSend,
   cecChatHistory,
   onCecChat,
-  openChatWindow,
   type CecChatMsg,
   forgetNode,
   onCecRequest,
@@ -797,15 +796,10 @@ class AppStore {
   cecCustomersByRecent = $derived.by(() =>
     [...this.cecCustomers].sort((a, b) => (b.last_used ?? 0) - (a.last_used ?? 0)),
   );
-  /** A customer just dialed, waiting for their approval: when their CEC session
-   *  goes active, the technician's remote-control console opens for them (the
-   *  AnyDesk-style "connect and you're in"). Cleared once opened. */
-  cecAutoOpenNode = $state<string | null>(null);
-  /** When the pending auto-open was armed by the **Chat** button, open only the
-   *  chat window on approval, not the remote-control console — so a technician
-   *  can reach a customer by chat *before* (or without) taking their screen. A
-   *  Remote-Control / Answer dial leaves this false and opens both. */
-  private cecAutoOpenChatOnly = false;
+  /** The outgoing request whose approval opens the Support workspace. */
+  private cecAwaitingApproval = $state<{ node: string; sessionId?: string } | null>(null);
+  /** Mobile keeps an approved client's chat in the main window. */
+  supportChatNode = $state<string | null>(null);
   /** Chat threads with CEC customers, keyed by the customer's node id, each
    *  oldest-first. Reassigned (never mutated in place) on every change so the
    *  pop-out chat window stays reactive — the same discipline as `cecAliases`.
@@ -814,7 +808,7 @@ class AppStore {
   /** Unread inbound (customer) lines per customer since their thread was last
    *  read — the little badge on the drawer's Chat affordance. Cleared by
    *  {@link markChatRead} when the chat window takes focus. */
-  chatUnread = $state<Record<string, number>>({});
+  private chatUnread = $state<Record<string, number>>({});
   /** The "a new device wants to join" approval popup (the code-grid nudge). */
   approvalsOpen = $state(false);
   /** The "claim a device" sheet — the forefront adoption surface, opened from
@@ -1726,6 +1720,18 @@ class AppStore {
       void this.pushLabsTier();
     };
     window.addEventListener("storage", syncDevTools);
+    await onCecSession((event) => {
+      const previous = this.cecSessions.find((session) => session.sessionId === event.session_id);
+      const session = {
+        sessionId: event.session_id,
+        state: event.state,
+        node: event.peer ?? event.tech ?? previous?.node,
+        name: event.agent_name ?? previous?.name,
+      };
+      this.cecSessions = [session, ...this.cecSessions.filter((item) => item.sessionId !== session.sessionId)];
+      this.finishCecDial(session);
+    });
+    await onCecChat((event) => this.appendChat(event.peer, event.message));
     this.loadRooms();
     if (!isTauri()) {
       this.seedDemoFleet();
@@ -1894,39 +1900,9 @@ class AppStore {
       void this.pullSessionSnapshot();
       void this.loadCec();
     });
-    await onCecSession((s) => {
-      const previous = this.cecSessions.find((session) => session.sessionId === s.session_id);
-      this.cecSessions = [
-        { sessionId: s.session_id, state: s.state, node: s.peer ?? s.tech ?? previous?.node, name: s.agent_name ?? previous?.name },
-        ...this.cecSessions.filter((x) => x.sessionId !== s.session_id),
-      ];
-      // Support approval owns the Toolbox and its chat. Individual video
-      // consoles can come and go without affecting the support session.
-      if (s.state === "active" && this.cecAutoOpenNode) {
-        const node = this.cecAutoOpenNode;
-        const chatOnly = this.cecAutoOpenChatOnly;
-        this.cecAutoOpenNode = null;
-        this.cecAutoOpenChatOnly = false;
-        if (chatOnly) this.openChat(node);
-        else this.openCecWorkspaceWhenFound(node);
-      } else if ((s.state === "denied" || s.state === "ended") && this.cecAutoOpenNode) {
-        // A decline (or the session ending before approval) must disarm the
-        // auto-open — leaving it armed both hides the outcome from the
-        // technician and would pop a console on the wrong, later dial.
-        this.cecAutoOpenNode = null;
-        this.cecAutoOpenChatOnly = false;
-        if (s.state === "denied") {
-          this.toast("warn", "Your support request was declined");
-        }
-      }
-    });
     await onCecGrants((grants) => {
       this.cecGrantList = grants;
     });
-    // The customer chat plane: every window listens so any of them (the main
-    // window, the console window, the chat pop-out) keeps threads live. The
-    // append dedupes by id, so the sender's own echoed line shows once.
-    await onCecChat((e) => this.appendChat(e.peer, e.message));
     // (The CEC directory — `loadCec`, which every window needs and not just
     // the one where the Support tab mounted — is kicked off at the very top of
     // init instead of here. It gates a console window's readiness, so it must
@@ -3679,14 +3655,8 @@ class AppStore {
     // opens".
     const node = this.machineByAnyId(nodeId);
     if (node) nodeId = node.id;
-    // A CEC customer's console NEVER opens straight off the graph, the
-    // drawer, or the card buttons: every entry runs the Support tab's dial →
-    // approval flow instead. Opening directly would ride whatever
-    // authorization is left on the customer's node (e.g. an "Approve Once"
-    // from the last session) — around the normal checks, with no fresh
-    // approval. The tab opens showing the dial/waiting state, and the console
-    // still pops by itself the moment they approve (or instantly on a
-    // standing grant).
+    // A support connection goes through approval and opens the Support
+    // workspace. Its chat offers a separate action to open Remote Control.
     if (node && this.isCecCustomer(node.id)) {
       this.openCecSupportFlowFor(node.id);
       return;
@@ -3714,13 +3684,8 @@ class AppStore {
     this.openConsoleHere(nodeId);
   }
 
-  /** The post-approval console open — the ONLY direct path onto a CEC
-   *  customer's console, reached exclusively through a session the customer
-   *  just approved (see [`openCecConsoleWhenFound`]). Ordinary machines never
-   *  come through here. It is the identical open as a normal console
-   *  (`openConsoleResolved`); the CEC-ness was the authorization to get
-   *  here, nothing about the console itself. */
-  private openCecConsoleDirect(nodeId: string) {
+  /** Explicit action from the Support chat. The host still enforces consent. */
+  openSupportRemoteControl(nodeId: string) {
     const node = this.machineByAnyId(nodeId);
     if (node) nodeId = node.id;
     this.openConsoleResolved(nodeId, node);
@@ -9495,7 +9460,7 @@ class AppStore {
    *  until history or a live line lands. A plain getter so components can read
    *  `app.chatThread(peer)` reactively (it reads the `chatThreads` state). */
   chatThread(peer: string): CecChatMsg[] {
-    return this.chatThreads[peer] ?? [];
+    return this.chatThreads[canonicalNodeId(peer)] ?? [];
   }
 
   /** Pull the stored history for a customer and fold it into the local thread,
@@ -9504,6 +9469,7 @@ class AppStore {
    *  (merged + de-duplicated by id), so opening the window never drops a line
    *  that arrived a breath earlier. */
   async loadChatHistory(peer: string) {
+    peer = canonicalNodeId(peer);
     const msgs = await cecChatHistory(peer);
     if (!msgs) return;
     const seen = new Set(msgs.map((m) => m.id));
@@ -9520,6 +9486,7 @@ class AppStore {
    *  echoes the line back over `cec://chat`; {@link appendChat} dedupes that
    *  echo against the reconciled row so it shows once. */
   async sendChat(peer: string, text: string) {
+    peer = canonicalNodeId(peer);
     const body = text.trim();
     if (!body) return;
     const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -9577,39 +9544,23 @@ class AppStore {
     }
   }
 
-  /** Clear a customer's unread badge (their chat window is open/focused). */
+  supportChatUnread(peer: string): number {
+    return this.chatUnread[canonicalNodeId(peer)] ?? 0;
+  }
+
+  /** Clear a customer's unread badge when their chat opens. */
   markChatRead(peer: string) {
+    peer = canonicalNodeId(peer);
     if (!this.chatUnread[peer]) return;
     const next = { ...this.chatUnread };
     delete next[peer];
     this.chatUnread = next;
   }
 
-  /** Open (or focus) the pop-out chat window for a customer, priming its
-   *  history first. Desktop pops a real OS window (`open_chat_window`); the web
-   *  preview has no window to open, so this just loads the thread in place. */
+  /** Open (or focus) a device's Toolbox, with chat for a support connection. */
   openToolbox(peer = "local", support = false) {
     if (!isTauri() || isMobile()) return;
     void openToolboxWindow(peer, support).catch((error) => this.toast("warn", String(error)));
-  }
-
-  openChat(peer: string) {
-    void this.loadChatHistory(peer);
-    void openChatWindow(peer);
-  }
-
-  /** Chat with a customer, **ensuring they're connected first** — the same
-   *  guarantee the Remote-Control button gives, so a technician can open a chat
-   *  from any CEC surface (the sidebar, the support-number panel, the CEC console) even
-   *  before a session exists. Opens the chat window immediately (so it's on
-   *  screen while the dial runs), then dials/reconnects the customer's device;
-   *  an expired grant re-prompts, a live one auto-approves. On approval only the
-   *  chat opens — the console is deliberately left closed (chat *before* remote
-   *  control). If a session is already live this is just an open+focus, since
-   *  the redial auto-approves instantly. */
-  async chatWithCustomer(node: string) {
-    this.openChat(node);
-    await this.dialCecTarget({ node }, shortId(node), { chatOnly: true });
   }
 
   /** Refresh support grants, pending requests, and saved devices. */
@@ -9667,24 +9618,17 @@ class AppStore {
     if (await this.dialCecTarget({ number }, number)) this.cecNumberDraft = "";
   }
 
-  /** Reconnect to a device already in the directory. Re-sends the connect
-   *  request, so an **expired** grant re-prompts the customer (a still-valid
-   *  one auto-approves) and the console opens on approval — the one-click
-   *  reuse the durable directory is for. Targets the stored device id, so it
-   *  never depends on the customer being reachable-by-number right now. */
+  /** Reconnect to a saved device and open its Support workspace on approval. */
   async reconnectCec(node: string) {
     await this.dialCecTarget({ node }, shortId(node));
   }
 
-  /** Shared path for a support-number dial or a saved customer reconnect. Arms the
-   *  console to open the moment the customer approves (see the onCecSession
-   *  handler) and refreshes the CEC lists. Returns whether the dial was
-   *  accepted, so the caller can clear its input only on success. */
+  /** Request support access by saved device or support number. */
   private async dialCecTarget(
     target: { node: string } | { number: string },
     display: string,
-    opts?: { chatOnly?: boolean },
   ): Promise<boolean> {
+    if (this.cecDialing) return false;
     if (!this.cecAgentName.trim()) {
       this.toast("warn", "Enter the name you want the other person to see");
       return false;
@@ -9697,6 +9641,8 @@ class AppStore {
     // without this the sidebar had nothing to pin its "Connecting…" line to.
     this.cecDialingNode = byNode ? target.node : null;
     clientLog(`[cec] dialing ${display}…`);
+    const previousSessions = new Set(this.cecSessions.map((session) => session.sessionId));
+    let dialTimeout: ReturnType<typeof setTimeout> | undefined;
     try {
       // Hard cap the wait so a wedged socket request can't leave cecDialing
       // stuck true forever (every Connect button then silently disabled until
@@ -9704,15 +9650,21 @@ class AppStore {
       const agent = this.cecAgentName.trim();
       const r = await Promise.race([
         byNode ? cecDialNode(target.node, agent) : cecDial(target.number, agent),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("no answer from the node after 60s")), 60_000),
-        ),
+        new Promise<never>((_, reject) => {
+          dialTimeout = setTimeout(() => reject(new Error("no answer from the node after 60s")), 60_000);
+        }),
       ]);
       if (r?.node) {
-        clientLog(`[cec] dial ok: customer node ${r.node}; waiting for approval`);
-        this.toast("ok", `Connecting to ${display}: waiting for them to approve`);
-        this.cecAutoOpenNode = r.node;
-        this.cecAutoOpenChatOnly = opts?.chatOnly ?? false;
+        // A standing grant can produce the approval before the dial replies.
+        const early = this.cecSessions.find((session) => r.session_id
+          ? session.sessionId === r.session_id
+          : !previousSessions.has(session.sessionId) &&
+            session.node && this.isSameMachine(session.node, r.node));
+        this.cecAwaitingApproval = { node: r.node, sessionId: r.session_id ?? early?.sessionId };
+        this.finishCecDial(early);
+        if (this.cecAwaitingApproval) {
+          this.toast("ok", `Connecting to ${display}: waiting for them to approve`);
+        }
         void this.pullSessionSnapshot();
       } else {
         clientLog(`[cec] dial returned no node (web mode or empty reply)`);
@@ -9729,6 +9681,7 @@ class AppStore {
       }
       return false;
     } finally {
+      clearTimeout(dialTimeout);
       this.cecDialing = false;
       this.cecDialingNumber = null;
       this.cecDialingNode = null;
@@ -9751,7 +9704,7 @@ class AppStore {
    *  row itself — it has no status strip like the settings console panel. */
   cecWaitPhase(node: string | undefined): "dialing" | "approval" | null {
     if (!node) return null;
-    if (this.cecAutoOpenNode && this.isSameMachine(this.cecAutoOpenNode, node)) {
+    if (this.cecAwaitingApproval && this.isSameMachine(this.cecAwaitingApproval.node, node)) {
       return "approval";
     }
     if (this.cecDialing && this.cecDialingNode && this.isSameMachine(this.cecDialingNode, node)) {
@@ -9760,37 +9713,29 @@ class AppStore {
     return null;
   }
 
-  /** Open the console for a just-approved CEC customer the moment their
-   *  machine is actually in the catalog. Retries the resolve for a few
-   *  seconds (the peer sweep + presence can land a breath after the approval
-   *  event), nudging a snapshot pull each beat; if they still haven't landed,
-   *  say so instead of doing nothing. */
-  private openCecWorkspaceWhenFound(anyId: string, tries = 12) {
-    const found = this.machineByAnyId(anyId);
-    if (found) {
-      if (found.features?.includes("toolbox-v1")) this.openToolbox(found.id, true);
-      else {
-        this.openCecConsoleDirect(found.id);
-        this.openChat(found.id);
-      }
-      return;
+  private finishCecDial(session?: { sessionId: string; state: string; node?: string }) {
+    const pending = this.cecAwaitingApproval;
+    if (!pending || !session) return;
+    const matches = pending.sessionId
+      ? pending.sessionId === session.sessionId
+      : !!session.node && this.isSameMachine(pending.node, session.node);
+    if (!matches) return;
+    if (session.state === "active") {
+      this.cecAwaitingApproval = null;
+      const peer = canonicalNodeId(pending.node);
+      this.markChatRead(peer);
+      if (isMobile()) this.supportChatNode = peer;
+      else this.openToolbox(peer, true);
+    } else if (session.state === "denied" || session.state === "ended") {
+      this.cecAwaitingApproval = null;
+      if (session.state === "denied") this.toast("warn", "Your support request was declined");
     }
-    if (tries <= 0) {
-      this.toast(
-        "warn",
-        "They approved, but their machine hasn't appeared on the graph yet: press Control again",
-      );
-      return;
-    }
-    void this.pullSessionSnapshot();
-    setTimeout(() => this.openCecWorkspaceWhenFound(anyId, tries - 1), 500);
   }
 
-  /** Stop waiting on an unanswered approval: quit the connect-request
-   *  re-sends and disarm the console auto-open, so the row's badge clears. */
+  /** Cancel a request that is waiting for approval. */
   async stopCecWait() {
     clientLog("[cec] stop-waiting requested");
-    this.cecAutoOpenNode = null;
+    this.cecAwaitingApproval = null;
     await cecCancelDial();
     void this.loadCec();
   }

@@ -1,25 +1,18 @@
 <script lang="ts">
-  // The body of a popped-out CEC customer chat window (opened with
-  // `?chat=<peer node id>`, routed here by App.svelte). Like the other host
-  // windows it boots its own store, unlocks the CEC surface, loads the chat
-  // history for its one customer and then rides the live `cec://chat` plane.
-  //
-  // The top action bar reuses the *exact* store calls behind the NodeDrawer /
-  // CEC tab — Control = toggle keyboard/mouse on the live session, Connect =
-  // reconnect to the customer, Rename = the private CEC alias, Remove = forget
-  // the customer — so this window drives the same session, not a parallel one.
+  // Chat lives beside the Toolbox and can also render in its own window.
   import { onMount, tick } from "svelte";
   import { app } from "../store.svelte";
   import { closeThisWindow, setWindowTitle } from "../tauri";
 
   // The customer this window is a chat for — their node id, the key the whole
   // chat plane (`cec_chat_send` / `cec://chat`) is keyed by.
-  let { peer, embedded = false }: { peer: string; embedded?: boolean } = $props();
+  let { peer, embedded = false, onClose }: { peer: string; embedded?: boolean; onClose?: () => void } = $props();
 
   // The dialed-customer row behind this chat: the display name, their number
   // (for Rename) and node id (for Connect / Remove). Absent for a beat until
   // loadCec lands — everything degrades to the bare peer id meanwhile.
   const cust = $derived(app.cecPeerFor(peer));
+  const device = $derived(app.machineByAnyId(peer));
   const title = $derived(cust ? app.cecCustomerName(cust) : "Device");
   const online = $derived(cust?.online === true);
   const thread = $derived(app.chatThread(peer));
@@ -45,7 +38,7 @@
   }
 
   onMount(() => {
-    void app.init();
+    if (!embedded) void app.init();
     void app.loadCec();
     void app.loadChatHistory(peer).then(scrollToEnd);
     app.markChatRead(peer);
@@ -136,41 +129,48 @@
       </div>
     </div>
 
-    {#if !embedded}<div class="actions">
-      {#if liveHere}
+    <div class="actions">
+      {#if embedded || cust}
         <button
           class="act"
-          class:on={app.consoleControl}
-          onclick={control}
-          title="Toggle keyboard &amp; mouse control of the live session"
+          disabled={!device || !cust}
+          onclick={() => app.openSupportRemoteControl(peer)}
+          title="Open the device’s screen and controls in a separate window"
         >
-          Control
+          Remote Control
         </button>
       {/if}
-      {#if cust && !liveHere}
-        <button
-          class="act"
-          disabled={app.cecDialing}
-          onclick={answer}
-          title="Reconnect and open the screen after approval"
-        >
-          {app.cecDialing ? "Dialing…" : "Connect"}
-        </button>
+      {#if onClose}<button class="act" onclick={onClose}>Close</button>{/if}
+      {#if !embedded}
+        {#if liveHere}
+          <button
+            class="act"
+            class:on={app.consoleControl}
+            onclick={control}
+            title="Toggle keyboard &amp; mouse control of the live session"
+          >
+            Control
+          </button>
+        {/if}
+        {#if cust && !liveHere}
+          <button
+            class="act"
+            disabled={app.cecDialing}
+            onclick={answer}
+            title="Reconnect and open the Support workspace after approval"
+          >
+            {app.cecDialing ? "Dialing…" : "Connect"}
+          </button>
+        {/if}
+        {#if cust}
+          <button class="act" onclick={rename} title="Set your private name for this device">Rename</button>
+          <button class="act danger" class:armed={removeArmed} onclick={remove}
+            title="Forget this device and end the session">
+            {removeArmed ? "Confirm?" : "Remove"}
+          </button>
+        {/if}
       {/if}
-      {#if cust}
-        <button class="act" onclick={rename} title="Set your private name for this device">
-          Rename
-        </button>
-        <button
-          class="act danger"
-          class:armed={removeArmed}
-          onclick={remove}
-          title="Forget this device and end the session"
-        >
-          {removeArmed ? "Confirm?" : "Remove"}
-        </button>
-      {/if}
-    </div>{/if}
+    </div>
   </header>
 
   <div class="thread" bind:this={threadEl}>
@@ -211,7 +211,7 @@
   .chat-window {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100dvh;
     min-height: 0;
     background: var(--bg);
     color: var(--ink);
@@ -221,7 +221,8 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.45rem 0.75rem;
     padding: 0.6rem 0.85rem;
     background: oklch(0.135 0.022 285 / 0.74);
     backdrop-filter: blur(14px) saturate(1.2);
@@ -265,9 +266,10 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.35rem;
     margin-left: auto;
-    flex-shrink: 0;
+    min-width: 0;
   }
   .act {
     font: inherit;

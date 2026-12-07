@@ -2470,24 +2470,29 @@ export function deviceSupport(
   return requiredInvoke<DeviceSupportStatus>("device_support", { node, action, technician, sessionId });
 }
 
+interface CecDialResult {
+  node: string;
+  session_id?: string;
+}
+
 /** Resolve the customer's support number in the public directory, then request access. */
 export async function cecDial(
   number: string,
   agentName: string,
-): Promise<{ node: string } | null> {
+): Promise<CecDialResult | null> {
   if (!isTauri()) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("cec_dial", { number, agentName })) as { node: string };
+  return invoke<CecDialResult>("cec_dial", { number, agentName });
 }
 
 /** Reconnect to a customer already saved in the technician's directory. */
 export async function cecDialNode(
   node: string,
   agentName: string,
-): Promise<{ node: string } | null> {
+): Promise<CecDialResult | null> {
   if (!isTauri()) return null;
   const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("cec_dial_node", { node, agentName })) as { node: string };
+  return invoke<CecDialResult>("cec_dial_node", { node, agentName });
 }
 
 /** Customer: take up residence on the shared support area — called at bring-up

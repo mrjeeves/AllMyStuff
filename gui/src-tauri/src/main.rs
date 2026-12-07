@@ -3556,7 +3556,7 @@ async fn open_toolbox_window(
     if peer.is_empty() || peer.len() > 128 {
         return Err("Invalid Toolbox device.".into());
     }
-    let window_kind = if support { "support-toolbox" } else { "toolbox" };
+    let window_kind = if support { "toolbox-support" } else { "toolbox" };
     open_secondary_window(
         &app,
         &format!("{window_kind}-{}", window_slug(&peer)),

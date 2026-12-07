@@ -4,7 +4,6 @@
     performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope, type PerformanceTemperature,
   } from "../performance";
   import { humanBytes } from "../types";
-  import { performancePreferences } from "../performance-settings.svelte";
   import PerformanceChart from "./PerformanceChart.svelte";
   import TemperatureReadout from "./PerformanceTemperature.svelte";
 
@@ -39,7 +38,7 @@
   }));
 </script>
 
-<span class="performance-preview" {id} style:--performance-opacity={`${performancePreferences.current.opacity}%`}
+<span class="performance-preview" {id}
   aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
   {#each tiles as tile (tile.key)}
     <span class="mini" title={`${tile.title} · ${tile.text}${tile.sensor ? ` · ${tile.sensor.label} ${Math.round(tile.sensor.celsius)} °C` : ""}`}
@@ -79,8 +78,7 @@
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 4px;
-    --tile-background: color-mix(in oklab, var(--surface) 90%, var(--metric-ink));
-    background: color-mix(in oklab, var(--tile-background) var(--performance-opacity), transparent);
+    background: color-mix(in oklab, var(--surface) 90%, var(--metric-ink));
   }
   .readout {
     display: flex;

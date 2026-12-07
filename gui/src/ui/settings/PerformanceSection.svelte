@@ -52,10 +52,11 @@
   </fieldset>
   <fieldset>
     <legend>Appearance</legend>
-    <div class="setting"><label for="performance-opacity">Background opacity</label>
+    <div class="setting"><label for="performance-opacity">Popout opacity</label>
       <span class="opacity"><input id="performance-opacity" type="range" min="0" max="100" bind:value={draft.opacity} />
         <output for="performance-opacity">{draft.opacity}%</output></span>
     </div>
+    {#if draft.opacity === 0}<small>0% makes the popout invisible. Use this setting to show it again.</small>{/if}
   </fieldset>
   <fieldset>
     <legend>Temperature colors</legend>

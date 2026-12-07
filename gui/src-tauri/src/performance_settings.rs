@@ -19,7 +19,7 @@ pub(crate) struct TemperatureRange {
 pub(crate) struct Settings {
     pub(crate) foreground_ms: u64,
     pub(crate) background_ms: u64,
-    opacity: u8,
+    pub(crate) opacity: u8,
     cpu: TemperatureRange,
     gpu: TemperatureRange,
     memory: TemperatureRange,
@@ -49,7 +49,7 @@ impl Settings {
             return Err("Choose refresh intervals from 0.5 to 30 seconds.".into());
         }
         if self.opacity > 100 {
-            return Err("Choose a background opacity from 0 to 100 percent.".into());
+            return Err("Choose a popout opacity from 0 to 100 percent.".into());
         }
         if [self.cpu, self.gpu, self.memory, self.storage]
             .into_iter()

@@ -171,6 +171,7 @@ fn set_performance_settings(
         return Err("Performance settings can be saved from the main window.".into());
     }
     let saved = state.performance_settings.set(settings)?;
+    performance_window::refresh_opacity(window.app_handle());
     let _ = window.emit("allmystuff://performance-settings", saved);
     Ok(saved)
 }
@@ -1325,7 +1326,9 @@ async fn open_secondary_window(
     let build_app = app.clone();
     let build_label = label.to_string();
     let build_title = title.to_string();
-    let transparent = label == performance_monitor::WINDOW_LABEL && !cfg!(target_os = "macos");
+    // GTK can paint the entire widget with alpha over a transparent surface.
+    // Windows and macOS apply alpha to the normal native window instead.
+    let transparent = label == performance_monitor::WINDOW_LABEL && cfg!(target_os = "linux");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let window = tauri::WebviewWindowBuilder::new(
             &build_app,
@@ -1363,6 +1366,9 @@ async fn open_secondary_window(
         }
         if let Some(binding) = placement.console {
             consoles.attach(label, binding);
+        }
+        if label == performance_monitor::WINDOW_LABEL {
+            performance_window::refresh_opacity(app);
         }
         window.show().map_err(|e| e.to_string())?;
         if placement.fullscreen {

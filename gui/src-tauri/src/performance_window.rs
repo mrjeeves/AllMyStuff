@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Window, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, Window, WindowEvent};
 use tokio::sync::Notify;
 
 use crate::{
@@ -11,6 +11,96 @@ use crate::{
     secondary_window::{self, Frame},
     window_behavior,
 };
+
+/// Run through the UI thread so the top-level native window, including its
+/// decorations where the platform allows it, is composited as a single layer.
+pub(crate) fn refresh_opacity(app: &AppHandle) {
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(performance_monitor::WINDOW_LABEL) else {
+            return;
+        };
+        let opacity = handle
+            .state::<crate::AppState>()
+            .performance_settings
+            .get()
+            .opacity;
+        if let Err(error) = set_opacity(&window, opacity) {
+            tracing::warn!(%error, "could not apply Performance popout opacity");
+        }
+    }) {
+        tracing::debug!(%error, "could not schedule Performance popout opacity");
+    }
+}
+
+#[cfg(windows)]
+fn set_opacity(window: &WebviewWindow, opacity: u8) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+        WS_EX_LAYERED,
+    };
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?.0;
+    if hwnd.is_null() {
+        return Err("missing native window handle".into());
+    }
+    let layered = WS_EX_LAYERED as i32;
+    let alpha = ((u16::from(opacity) * 255 + 50) / 100) as u8;
+
+    // SAFETY: the UI thread owns this live HWND. Only its layered style
+    // and the constant alpha are changed. A zero style can be valid.
+    unsafe {
+        SetLastError(0);
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if style == 0 && GetLastError() != 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let needs_layer = style & layered == 0;
+        if needs_layer && alpha == u8::MAX {
+            return Ok(());
+        }
+        if needs_layer {
+            SetLastError(0);
+            if SetWindowLongW(hwnd, GWL_EXSTYLE, style | layered) == 0 && GetLastError() != 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        if SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) == 0 {
+            let error = std::io::Error::last_os_error();
+            if needs_layer {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style);
+            }
+            return Err(error.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn set_opacity(window: &WebviewWindow, opacity: u8) -> Result<(), String> {
+    let native = window.ns_window().map_err(|error| error.to_string())?;
+    // SAFETY: Tauri returns the NSWindow for this live popout. It is used
+    // immediately on the main thread while the webview window is held.
+    let native = unsafe { native.cast::<objc2_app_kit::NSWindow>().as_ref() }
+        .ok_or("missing native window handle")?;
+    native.setAlphaValue(f64::from(opacity) / 100.0);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn set_opacity(window: &WebviewWindow, opacity: u8) -> Result<(), String> {
+    use gtk::prelude::WidgetExt;
+
+    let native = window.gtk_window().map_err(|error| error.to_string())?;
+    WidgetExt::set_opacity(&native, f64::from(opacity) / 100.0);
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn set_opacity(_window: &WebviewWindow, _opacity: u8) -> Result<(), String> {
+    Err("native popout opacity is unavailable on this platform".into())
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

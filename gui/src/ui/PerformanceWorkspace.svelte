@@ -6,7 +6,6 @@
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
-  import { performancePreferences } from "../performance-settings.svelte";
   import { app } from "../store.svelte";
   import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
@@ -176,7 +175,7 @@
 {/snippet}
 
 {#if desktop}
-  <div class="dashboard" style:--performance-opacity={`${performancePreferences.current.opacity}%`}>
+  <div class="dashboard">
     <header class="toolbar">
       <div class="device-heading">
         <h2>This device</h2>
@@ -409,9 +408,7 @@
 
 <style>
   .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums;
-    --panel-fill: color-mix(in oklab, var(--surface) var(--performance-opacity), transparent);
-    --plot-fill: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
-    --plot-bg: color-mix(in oklab, var(--plot-fill) var(--performance-opacity), transparent); }
+    --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2)); }
   .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
@@ -425,16 +422,16 @@
   .sample-state.live > span { background: var(--ok); }
   .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.55rem; min-width: 0; }
   .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.3rem; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--panel-fill); color: var(--ink); text-align: left; cursor: pointer; }
-  .metric:hover { background: color-mix(in oklab, var(--surface-2) var(--performance-opacity), transparent); }
-  .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--panel-fill)); box-shadow: inset 2px 0 var(--metric-ink); }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+  .metric:hover { background: var(--surface-2); }
+  .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
   .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
   .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
   .metric-label { display: flex; align-items: baseline; min-width: 0; gap: 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
-  .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel-fill); }
+  .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
   .trend { display: grid; gap: 0.45rem; padding: 0.6rem 0.72rem 0.4rem; }

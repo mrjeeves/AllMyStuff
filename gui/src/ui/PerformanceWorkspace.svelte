@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    busiestGpuEngine, gpuPercent, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
+    busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
     performanceTrendCeiling, performanceTrendValue, processRoles,
     type PerformanceMetric, type PerformanceTemperature, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, performanceTemperatures, type PerformancePawnIo } from "../tauri";
+  import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
@@ -44,22 +44,20 @@
   const scope = $derived(monitor.scope);
   const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
-  let temperatures = $state<PerformanceTemperature[]>([]);
-  const cpuPackage = $derived(temperatures.find((sensor) => sensor.kind === "cpu_package"));
+  const temperatures = $derived(monitor.dashboardTemperatures);
+  const cpuPackage = $derived(hottestPerformanceTemperature(temperatures, "cpu_package"));
   let pawnio = $state<PerformancePawnIo | null>(null);
   let pawnioBusy = $state(false);
   const thermalGroups = [
-    { label: "CPU", kinds: ["cpu_package", "cpu"] },
-    { label: "GPU", kinds: ["gpu"] },
-    { label: "Storage", kinds: ["storage"] },
-    { label: "Memory", kinds: ["memory"] },
-  ];
-  const thermalSummary = $derived(thermalGroups.map(({ label, kinds }) => {
-    const readings = temperatures.filter((sensor) => kinds.includes(sensor.kind));
-    const hottest = readings.reduce<PerformanceTemperature | undefined>((top, sensor) =>
-      !top || sensor.celsius > top.celsius ? sensor : top, undefined);
-    return { label, hottest: label === "CPU" ? cpuPackage ?? hottest : hottest };
-  }));
+    { label: "CPU", kind: "cpu" },
+    { label: "GPU", kind: "gpu" },
+    { label: "Storage", kind: "storage" },
+    { label: "Memory", kind: "memory" },
+  ] as const;
+  const thermalSummary = $derived(thermalGroups.map(({ label, kind }) => ({
+    label,
+    hottest: (kind === "cpu" ? cpuPackage : undefined) ?? hottestPerformanceTemperature(temperatures, kind),
+  })));
   const sample = $derived(reading?.sample);
   const allMyStuff = $derived(reading?.allMyStuff ?? []);
   const myOwnMesh = $derived(reading?.myOwnMesh ?? []);
@@ -130,12 +128,7 @@
     if (pawnioBusy || status === undefined || status === pawnio) return;
     const refreshCpu = status === "installed" && (pawnio === "missing" || pawnio === "download");
     pawnio = status;
-    if (refreshCpu) await refreshPackageTemperature();
-  }
-
-  async function refreshPackageTemperature() {
-    const readings = await performanceTemperatures(true).catch(() => null);
-    if (Array.isArray(readings)) temperatures = readings;
+    if (refreshCpu) await monitor.refreshCpuTemperature();
   }
 
   async function installPawnio() {
@@ -146,7 +139,7 @@
       if (pawnio === "download") {
         await openExternal("https://pawnio.eu/");
       } else if (pawnio === "installed") {
-        await refreshPackageTemperature();
+        await monitor.refreshCpuTemperature();
       }
     } catch (error) {
       app.toast("warn", String(error));
@@ -154,23 +147,6 @@
       pawnioBusy = false;
     }
   }
-
-  $effect(() => {
-    if (!desktop || !monitor.foreground || paused) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-
-    async function refresh() {
-      const readings = await performanceTemperatures().catch(() => []);
-      if (active) {
-        temperatures = Array.isArray(readings) ? readings : [];
-        timer = setTimeout(refresh, 60_000);
-      }
-    }
-
-    void refresh();
-    return () => { active = false; clearTimeout(timer); };
-  });
 
   function popOut() {
     void openPerformanceWindow().catch((error) => app.toast("warn", `Couldn't open Performance window: ${String(error)}`));

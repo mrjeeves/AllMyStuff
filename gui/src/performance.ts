@@ -15,6 +15,16 @@ export interface PerformanceTemperature {
   celsius: number;
   kind: "cpu_package" | "cpu" | "gpu" | "storage" | "memory" | "other";
 }
+
+export function hottestPerformanceTemperature(
+  readings: readonly PerformanceTemperature[],
+  kind: PerformanceTemperature["kind"],
+): PerformanceTemperature | undefined {
+  return readings.reduce<PerformanceTemperature | undefined>((hottest, sensor) =>
+    sensor.kind === kind && Number.isFinite(sensor.celsius) &&
+    (!hottest || sensor.celsius > hottest.celsius) ? sensor : hottest, undefined);
+}
+
 type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
 type ResourceValues = Record<TrendMetric, number | null>;

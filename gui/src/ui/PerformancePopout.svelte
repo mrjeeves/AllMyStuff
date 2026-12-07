@@ -6,11 +6,11 @@
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import PerformanceWorkspace from "./PerformanceWorkspace.svelte";
 
-  const monitor = usePerformanceMonitor(false, () => true, true);
   let activeMetric = $state<PerformanceMetric>("cpu");
   let width = $state(window.innerWidth);
   let height = $state(window.innerHeight);
   const compact = $derived(width <= 530 || height <= 390);
+  const monitor = usePerformanceMonitor(false, () => true, { popout: true, previewVisible: () => compact });
   let error = $state("");
 
   function run(task: Promise<void>) {
@@ -33,7 +33,7 @@
       <button class="btn small" onclick={() => run(resizePerformanceWindow(false))}>Expand</button>
     </header>
     <div class="widget">
-      <PerformancePreview history={monitor.history} scope={monitor.scope} />
+      <PerformancePreview history={monitor.history} temperatures={monitor.temperatures} scope={monitor.scope} />
     </div>
   {:else}
     <PerformanceWorkspace

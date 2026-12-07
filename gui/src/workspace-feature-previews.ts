@@ -1,6 +1,6 @@
 import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
-import type { PerformancePreviewReading } from "./performance";
+import type { PerformancePreviewReading, PerformanceTemperature } from "./performance";
 import type { CecStatus } from "./tauri";
 import { displayName, humanBytes, networkDisplayName, type MachineSpecs } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
@@ -42,6 +42,7 @@ export type FeaturePreviewData = {
   support?: CecStatus | null;
   agents?: readonly AgentSkillIntegration[];
   performance?: readonly PerformancePreviewReading[];
+  performanceTemperatures?: readonly PerformanceTemperature[];
 };
 
 export function featurePreviewRows(

@@ -91,7 +91,9 @@
       style:left={position.left + "px"} style:width={position.width + "px"}
       onpointerenter={() => clearTimeout(closeTimer)} onpointerleave={scheduleClose}>
       {#if anchor.feature === "performance"}
-        <div class="performance-preview-height"><PerformancePreview history={previewData.performance} /></div>
+        <div class="performance-preview-height">
+          <PerformancePreview history={previewData.performance} temperatures={previewData.performanceTemperatures} />
+        </div>
       {:else}
         <FeaturePreviewContent {rows} drives={anchor.feature === "files"}
           emptyLabel={featurePreviewEmptyLabels[anchor.feature] ?? "No live data available"} />

@@ -23,7 +23,7 @@
       aria-labelledby={labelId} aria-describedby={rows.length || emptyLabel || performance ? `${descriptionId} ${previewId}` : descriptionId}>
       <span class="tile-thumbnail">
         {#if performance}
-          <PerformancePreview history={previewData.performance} id={previewId} />
+          <PerformancePreview history={previewData.performance} temperatures={previewData.performanceTemperatures} id={previewId} />
         {:else if rows.length || emptyLabel}
           <FeaturePreviewContent {rows} {emptyLabel} id={previewId} drives={feature.id === "files"} />
         {:else}

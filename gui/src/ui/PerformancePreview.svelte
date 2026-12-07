@@ -1,13 +1,14 @@
 <script lang="ts">
   import {
-    performancePreviewMetrics, performancePercent, performancePreviewWindow,
-    performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope,
+    hottestPerformanceTemperature, performancePreviewMetrics, performancePercent, performancePreviewWindow,
+    performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope, type PerformanceTemperature,
   } from "../performance";
   import { humanBytes } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
 
-  let { history = [], id, scope = "allmystuff" }: {
+  let { history = [], temperatures = [], id, scope = "allmystuff" }: {
     history?: readonly PerformancePreviewReading[];
+    temperatures?: readonly PerformanceTemperature[];
     id?: string;
     scope?: PerformanceScope;
   } = $props();
@@ -20,14 +21,19 @@
 
   const latest = $derived(history.at(-1));
   const system = $derived(scope === "system");
+  const cpuTemperature = $derived(hottestPerformanceTemperature(temperatures, "cpu_package")
+    ?? hottestPerformanceTemperature(temperatures, "cpu"));
+  const gpuTemperature = $derived(hottestPerformanceTemperature(temperatures, "gpu"));
   const tiles = $derived(performancePreviewMetrics.map((key) => {
     const { label, title, color, minimum } = metrics[key];
     const value = performanceTrendValue(latest, key, scope);
     const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, key, scope) }));
     const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
+    const sensor = key === "cpu" ? cpuTemperature : key === "gpu" ? gpuTemperature : undefined;
     return {
       key, label, title: system ? `System ${label}` : title, color, text, series: [{ points, color }],
+      sensorName: sensor?.label, temperature: sensor ? `${Math.round(sensor.celsius)}°C` : undefined,
       ceiling: performanceTrendCeiling(latest, key, scope, points, minimum),
     };
   }));
@@ -35,9 +41,13 @@
 
 <span class="performance-preview" {id} aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
   {#each tiles as tile (tile.key)}
-    <span class="mini" title={tile.title + " · " + tile.text}
+    <span class="mini" title={`${tile.title} · ${tile.text}${tile.temperature ? ` · ${tile.sensorName} ${tile.temperature}` : ""}`}
       style:--metric-ink={tile.color}>
-      <span class="readout"><span>{tile.label}</span><strong>{tile.text}</strong></span>
+      <span class="readout">
+        <span>{tile.label}</span>
+        {#if tile.temperature}<span class="temperature">{tile.temperature}</span>{/if}
+        <strong>{tile.text}</strong>
+      </span>
       <span class="mini-chart">
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
           span={performancePreviewWindow} compact />
@@ -57,6 +67,7 @@
     font-variant-numeric: tabular-nums;
   }
   .mini {
+    container-type: inline-size;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     min-width: 0;
@@ -79,5 +90,13 @@
   }
   .readout strong { color: var(--ink); font-size: 0.65rem; }
   .readout > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .temperature {
+    margin-inline-end: auto;
+    color: color-mix(in oklab, #e9be81 75%, var(--ink-soft));
+    font-size: 0.58rem;
+  }
+  @container (max-width: 4.3rem) {
+    .temperature { display: none; }
+  }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
 </style>

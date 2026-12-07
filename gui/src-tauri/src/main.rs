@@ -373,6 +373,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     let store = app.state::<performance_window::PerformanceWindow>();
     let _launch = store.launch.lock().await;
     if restore && app.get_webview_window(label).is_some() {
+        performance_window::refresh_opacity(app);
         return Ok(());
     }
     let Some((generation, placement)) = store.begin_launch(app, restore) else {
@@ -389,6 +390,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     )
     .await?;
     if let Some(window) = app.get_webview_window(label) {
+        performance_window::refresh_opacity(app);
         store.launched(generation, &window.as_ref().window());
         update_performance_activity(&app.state::<AppState>(), |activity| {
             activity.popout = app.get_webview_window(label).is_some();
@@ -399,13 +401,17 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
 
 fn restore_performance_window(app: &tauri::AppHandle) {
     if app.try_state::<AppState>().is_none()
-        || app
-            .get_webview_window(performance_monitor::WINDOW_LABEL)
-            .is_some()
         || !app
             .state::<performance_window::PerformanceWindow>()
             .should_restore()
     {
+        return;
+    }
+    if app
+        .get_webview_window(performance_monitor::WINDOW_LABEL)
+        .is_some()
+    {
+        performance_window::refresh_opacity(app);
         return;
     }
     let app = app.clone();
@@ -1376,9 +1382,6 @@ async fn open_secondary_window(
         }
         if let Some(binding) = placement.console {
             consoles.attach(label, binding);
-        }
-        if label == performance_monitor::WINDOW_LABEL {
-            performance_window::refresh_opacity(app);
         }
         window.show().map_err(|e| e.to_string())?;
         if placement.fullscreen {

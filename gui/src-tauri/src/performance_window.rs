@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -15,12 +16,38 @@ use crate::{
 /// Run through the UI thread so the top-level native window, including its
 /// decorations where the platform allows it, is composited as a single layer.
 pub(crate) fn refresh_opacity(app: &AppHandle) {
+    schedule_opacity(app, false);
+}
+
+#[cfg(windows)]
+fn refresh_opacity_after_window_event(app: &AppHandle) {
+    if app
+        .state::<PerformanceWindow>()
+        .opacity_queued
+        .swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
     let handle = app.clone();
+    // Post from the runtime so a resize or focus notification emitted inside a
+    // native style transition cannot apply opacity before the transition ends.
+    tauri::async_runtime::spawn(async move {
+        schedule_opacity(&handle, true);
+    });
+}
+
+fn schedule_opacity(app: &AppHandle, from_window_event: bool) {
+    let main = app.clone();
     if let Err(error) = app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window(performance_monitor::WINDOW_LABEL) else {
+        if from_window_event {
+            main.state::<PerformanceWindow>()
+                .opacity_queued
+                .store(false, Ordering::Relaxed);
+        }
+        let Some(window) = main.get_webview_window(performance_monitor::WINDOW_LABEL) else {
             return;
         };
-        let opacity = handle
+        let opacity = main
             .state::<crate::AppState>()
             .performance_settings
             .get()
@@ -29,6 +56,11 @@ pub(crate) fn refresh_opacity(app: &AppHandle) {
             tracing::warn!(%error, "could not apply Performance popout opacity");
         }
     }) {
+        if from_window_event {
+            app.state::<PerformanceWindow>()
+                .opacity_queued
+                .store(false, Ordering::Relaxed);
+        }
         tracing::debug!(%error, "could not schedule Performance popout opacity");
     }
 }
@@ -37,8 +69,8 @@ pub(crate) fn refresh_opacity(app: &AppHandle) {
 fn set_opacity(window: &WebviewWindow, opacity: u8) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
-        WS_EX_LAYERED,
+        GetLayeredWindowAttributes, GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW,
+        GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
     };
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?.0;
@@ -59,6 +91,21 @@ fn set_opacity(window: &WebviewWindow, opacity: u8) -> Result<(), String> {
         let needs_layer = style & layered == 0;
         if needs_layer && alpha == u8::MAX {
             return Ok(());
+        }
+        if !needs_layer {
+            let mut current_alpha = 0;
+            let mut flags = 0;
+            if GetLayeredWindowAttributes(
+                hwnd,
+                std::ptr::null_mut(),
+                &mut current_alpha,
+                &mut flags,
+            ) != 0
+                && flags == LWA_ALPHA
+                && current_alpha == alpha
+            {
+                return Ok(());
+            }
         }
         if needs_layer {
             SetLastError(0);
@@ -122,6 +169,7 @@ pub(crate) struct PerformanceWindow {
     path: Option<PathBuf>,
     state: Mutex<State>,
     changed: Notify,
+    opacity_queued: AtomicBool,
     pub(crate) launch: tokio::sync::Mutex<()>,
 }
 
@@ -146,6 +194,7 @@ impl PerformanceWindow {
                 ..Default::default()
             }),
             changed: Notify::new(),
+            opacity_queued: AtomicBool::new(false),
             launch: tokio::sync::Mutex::new(()),
         }
     }
@@ -197,9 +246,16 @@ impl PerformanceWindow {
 
     pub(crate) fn on_window_event(&self, window: &Window, event: &WindowEvent) {
         match event {
-            WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. } => self.capture(window),
+            WindowEvent::Moved(_) => self.capture(window),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.capture(window);
+                #[cfg(windows)]
+                if matches!(window.is_visible(), Ok(true)) {
+                    refresh_opacity_after_window_event(window.app_handle());
+                }
+            }
+            #[cfg(windows)]
+            WindowEvent::Focused(true) => refresh_opacity_after_window_event(window.app_handle()),
             WindowEvent::CloseRequested { .. } => {
                 self.capture(window);
                 self.closed();

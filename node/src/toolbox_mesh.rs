@@ -277,6 +277,8 @@ mod tests {
         assert!(mesh.sender_may_drive(tech, DrivePlane::Input));
         assert!(mesh.toolbox_operation(tech, "request", operation).is_err());
         assert!(mesh.toolbox.runs.lock().is_empty());
+        mesh.cec.revoke(tech).unwrap();
+        assert!(!mesh.sender_may_drive(tech, DrivePlane::Input));
     }
 
     #[test]

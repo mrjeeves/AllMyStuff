@@ -4026,10 +4026,14 @@ impl Mesh {
                     let room_authorized = mesh.live_route_room_authorizes(&route.id, &peer);
                     let is_screen = matches!(route.media, MediaKind::Display | MediaKind::Video);
                     let screen_lapsed = is_screen
-                        && cec_screen_consent_blocks(
-                            room_authorized || mesh.sender_may_source_media(&peer, &route),
-                            mesh.cec_screen_offer_denied(&peer),
-                        );
+                        && if application_window_host(&route).is_some() {
+                            !mesh.sender_may_source_media(&peer, &route)
+                        } else {
+                            cec_screen_consent_blocks(
+                                room_authorized || mesh.sender_may_source_media(&peer, &route),
+                                mesh.cec_screen_offer_denied(&peer),
+                            )
+                        };
                     let drive_lapsed = plane
                         .is_some_and(|pl| !room_authorized && !mesh.sender_may_drive(&peer, pl));
                     if screen_lapsed || drive_lapsed {
@@ -14086,7 +14090,7 @@ impl Mesh {
                 // capture — it claims the inbound lane so arriving samples
                 // route to its console window.
                 if from_node == me && to_node != me {
-                    if route.from.as_str().ends_with(":application:event_viewer")
+                    if application_window_host(route).is_some()
                         && !self.sender_may_source_media(&to_node, route)
                     {
                         tracing::warn!(
@@ -18848,12 +18852,8 @@ impl Mesh {
         };
         let view = session.active_routes().any(|stream| {
             stream.route.media == MediaKind::Display
-                && stream
-                    .route
-                    .from
-                    .as_str()
-                    .strip_suffix(":application:event_viewer")
-                    == Some(host)
+                && application_window_host(&stream.route)
+                    .is_some_and(|source| same_node(source, host))
                 && pubkey_part(stream.peer.as_str()) == pubkey_part(peer)
         });
         (true, view)
@@ -19114,11 +19114,7 @@ impl Mesh {
     /// that describes the far end, which lives on their machine and is checked
     /// by their catalog.
     fn sender_may_source_media(&self, sender: &str, route: &Route) -> bool {
-        if let Some(node) = route
-            .from
-            .as_str()
-            .strip_suffix(":application:event_viewer")
-        {
+        if let Some(node) = application_window_host(route) {
             if !cfg!(all(windows, feature = "host"))
                 || !self.sender_may_drive(sender, DrivePlane::Input)
             {
@@ -22633,6 +22629,16 @@ enum DrivePlane {
 
 /// The privileged plane a route carries, if any — so the offer screen and the
 /// per-frame gate authorize the same plane for the same route.
+fn application_window_host(route: &Route) -> Option<&str> {
+    if route.media != MediaKind::Display {
+        return None;
+    }
+    route
+        .from
+        .as_str()
+        .strip_suffix(":application:event_viewer")
+}
+
 fn route_drive_plane(route: &Route) -> Option<DrivePlane> {
     if route.media == MediaKind::Input {
         Some(DrivePlane::Input)
@@ -22797,7 +22803,9 @@ fn room_members_authorize_route(
     if !matches!(
         route.media,
         MediaKind::Display | MediaKind::Video | MediaKind::Audio | MediaKind::Input
-    ) {
+    ) || application_window_host(route).is_some()
+        || route.to.as_str().ends_with(":app-control:event_viewer")
+    {
         return false;
     }
     let me = pubkey_part(me);
@@ -22822,6 +22830,9 @@ fn room_members_authorize_route(
 fn privileged_offer_refusal(route: &Route, hosts_here: bool, authorized: bool) -> Option<String> {
     if !hosts_here || authorized {
         return None;
+    }
+    if route.media == MediaKind::Input && route.to.as_str().ends_with(":app-control:event_viewer") {
+        return Some("Remote Control access is required for this application window.".into());
     }
     if is_terminal_route(route) {
         return Some("not authorized: terminal access needs owner/fleet or a share".into());
@@ -25917,6 +25928,16 @@ mod tests {
             term_route("me:terminal", "peer:term-view", MediaKind::Generic),
             term_route("me:files", "peer:files-view", MediaKind::Storage),
             term_route("me:clipboard", "peer:clipboard", MediaKind::Clipboard),
+            term_route(
+                "me:application:event_viewer",
+                "peer:display",
+                MediaKind::Display,
+            ),
+            term_route(
+                "peer:input",
+                "me:app-control:event_viewer",
+                MediaKind::Input,
+            ),
         ] {
             assert!(!room_members_authorize_route(
                 &members, "me", "peer", &route

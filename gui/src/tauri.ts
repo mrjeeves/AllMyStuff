@@ -2890,8 +2890,7 @@ export function videoWindowDecoderPreference(): NativeDecoderPreference {
     : "automatic";
 }
 
-/** Pop the CEC Support console out into its own window. One fixed window —
- *  re-invoking focuses it rather than stacking a second console. */
+/** Open this device's Toolbox, optionally with its support chat. */
 export function openToolboxWindow(peer: string, support = false): Promise<void> {
   return requiredInvoke("open_toolbox_window", { peer, support });
 }
@@ -2920,6 +2919,7 @@ export const toolboxStart = (node: string, tool: string) =>
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
 
+/** Open or focus the Support console. */
 export async function openCecWindow(): Promise<void> {
   if (!isTauri()) return;
   await tryInvoke("open_cec_window", {});

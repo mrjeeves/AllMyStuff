@@ -3546,26 +3546,30 @@ struct ConsoleVideoOpen {
     restore: bool,
 }
 
-/// Pop the CEC Support console out into its own window (`?cec=1`). A single
-/// fixed label so re-opening focuses the existing console instead of stacking
-/// a second one. The technician's whole help-desk surface, off on its own
-/// screen while the main window keeps the device graph.
+/// Keep one standalone Toolbox and one support workspace per device.
 #[tauri::command]
-async fn open_toolbox_window(app: tauri::AppHandle, peer: String, support: bool) -> Result<(), String> {
+async fn open_toolbox_window(
+    app: tauri::AppHandle,
+    peer: String,
+    support: bool,
+) -> Result<(), String> {
     if peer.is_empty() || peer.len() > 128 {
         return Err("Invalid Toolbox device.".into());
     }
+    let window_kind = if support { "support-toolbox" } else { "toolbox" };
     open_secondary_window(
         &app,
-        &format!("toolbox-{}", window_slug(&peer)),
+        &format!("{window_kind}-{}", window_slug(&peer)),
         format!("index.html?toolbox={}&support={}", query_encode(&peer), u8::from(support)),
         "AllMyStuff Toolbox",
         (1030.0, 730.0),
         (620.0, 460.0),
         AUMID_CEC,
-    ).await
+    )
+    .await
 }
 
+/// Pop the Support console out into its own window (`?cec=1`).
 #[tauri::command]
 async fn open_cec_window(app: tauri::AppHandle) -> Result<(), String> {
     open_secondary_window(

@@ -1,7 +1,7 @@
 //! Captures a single compositor window without sending repaint messages to it.
 use std::io::{self, BufReader, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_PIN};
 use windows::Win32::System::WinRT::{
     Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess},
     Graphics::Capture::IGraphicsCaptureItemInterop,
@@ -33,6 +34,7 @@ const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const MAX_FRAME_BYTES: usize = 256 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 4096;
+static KEEP_CAPTURE_LOADED: Once = Once::new();
 
 pub(super) enum Capture {
     InProcess(Box<Compositor>),
@@ -129,6 +131,21 @@ impl Compositor {
         // window, including its current text, resize, and custom shapes.
         let _ = capture.session.SetIsCursorCaptureEnabled(true);
         capture.session.StartCapture()?;
+        // Windows can still have compositor callbacks queued after the
+        // session closes. Keep their code mapped past the last WinRT object.
+        KEEP_CAPTURE_LOADED.call_once(|| {
+            let mut module = HMODULE::default();
+            let result = unsafe {
+                GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_PIN,
+                    windows::core::w!("GraphicsCapture.dll"),
+                    &mut module,
+                )
+            };
+            if let Err(error) = result {
+                tracing::debug!(%error, "could not retain the Windows capture module");
+            }
+        });
         Ok(capture)
     }
 

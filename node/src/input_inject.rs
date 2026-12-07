@@ -390,7 +390,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     _ => false,
                 };
                 if accepted
-                    && (matches!(action, InputAction::MouseButton { button: 0, down: false })
+                    && (matches!(action, InputAction::MouseButton { button: 0, down: true })
                         || matches!(&action, InputAction::Key { key, down: true, .. } if matches!(key.as_str(), "Enter" | " ")))
                 {
                     target.note_control_panel_activation(&_peer);

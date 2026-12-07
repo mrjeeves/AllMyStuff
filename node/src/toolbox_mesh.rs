@@ -30,6 +30,7 @@ struct Call {
 
 struct Run {
     tool: String,
+    started: Instant,
     output: Arc<crate::toolbox::Output>,
     done: Option<(Instant, Value)>,
 }
@@ -224,16 +225,15 @@ impl Mesh {
                     }
                 }
                 let output = Arc::new(crate::toolbox::Output::default());
-                runs.insert(
-                    key.clone(),
-                    Run {
-                        tool: tool.clone(),
-                        output: output.clone(),
-                        done: None,
-                    },
-                );
+                let job = Run {
+                    tool: tool.clone(),
+                    started: Instant::now(),
+                    output: output.clone(),
+                    done: None,
+                };
+                let started = toolbox_status(request, &job);
+                runs.insert(key.clone(), job);
                 drop(runs);
-                let started = json!({ "run": request, "tool": tool, "result": null });
                 let mesh = self.clone();
                 crate::spawn(async move {
                     let result = match crate::toolbox::run(&tool, remote, &output).await {
@@ -255,9 +255,11 @@ impl Mesh {
 }
 
 fn toolbox_status(run: &str, job: &Run) -> Value {
+    let observed = job.done.as_ref().map_or_else(Instant::now, |(end, _)| *end);
     json!({
         "run": run,
         "tool": job.tool,
+        "elapsed_ms": observed.duration_since(job.started).as_millis(),
         "output": job.done.is_none().then(|| job.output.snapshot()),
         "result": job.done.as_ref().map(|(_, result)| result)
     })

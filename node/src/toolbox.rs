@@ -222,16 +222,21 @@ pub(crate) struct Output {
 impl Output {
     async fn read_pipe(&self, mut pipe: impl AsyncReadExt + Unpin) -> std::io::Result<()> {
         let mut buf = [0; 4096];
+        let mut decoder = PipeText::default();
         loop {
             let count = pipe.read(&mut buf).await?;
+            let text = decoder.decode(&buf[..count], count == 0);
+            let mut state = self.bytes.lock();
+            let excess = (state.0.len() + text.len()).saturating_sub(OUTPUT_LIMIT);
+            state.0.extend(text.bytes());
+            state.1 |= excess != 0;
+            state.0.drain(..excess);
+            while state.0.front().is_some_and(|byte| byte & 0xc0 == 0x80) {
+                state.0.pop_front();
+            }
             if count == 0 {
                 return Ok(());
             }
-            let mut state = self.bytes.lock();
-            let excess = (state.0.len() + count).saturating_sub(OUTPUT_LIMIT);
-            state.1 |= excess != 0;
-            state.0.drain(..excess);
-            state.0.extend(&buf[..count]);
         }
     }
 
@@ -247,9 +252,117 @@ impl Output {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PipeEncoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
+
+#[derive(Default)]
+struct PipeText {
+    encoding: Option<PipeEncoding>,
+    pending: Vec<u8>,
+}
+
+impl PipeText {
+    fn decode(&mut self, bytes: &[u8], eof: bool) -> String {
+        self.pending.extend_from_slice(bytes);
+        let encoding = match self.encoding {
+            Some(encoding) => encoding,
+            None if self.pending.len() < 4 && !eof => return String::new(),
+            None => {
+                let (encoding, skip) = match self.pending.as_slice() {
+                    [0xff, 0xfe, ..] => (PipeEncoding::Utf16Le, 2),
+                    [0xfe, 0xff, ..] => (PipeEncoding::Utf16Be, 2),
+                    [0xef, 0xbb, 0xbf, ..] => (PipeEncoding::Utf8, 3),
+                    // SFC redirects UTF-16LE, with no byte order mark.
+                    [a, 0, b, 0, ..] if a.is_ascii() && b.is_ascii() && (*a != 0 || *b != 0) => {
+                        (PipeEncoding::Utf16Le, 0)
+                    }
+                    _ => (PipeEncoding::Utf8, 0),
+                };
+                self.pending.drain(..skip);
+                self.encoding = Some(encoding);
+                encoding
+            }
+        };
+        let len = self.pending.len();
+        let (length, text) = match encoding {
+            PipeEncoding::Utf8 => {
+                let mut end = len;
+                if !eof {
+                    if let Some(start) = self.pending.iter().rposition(|byte| byte & 0xc0 != 0x80) {
+                        if std::str::from_utf8(&self.pending[start..])
+                            .is_err_and(|error| error.error_len().is_none())
+                        {
+                            end = start;
+                        }
+                    }
+                }
+                (
+                    end,
+                    String::from_utf8_lossy(&self.pending[..end]).into_owned(),
+                )
+            }
+            PipeEncoding::Utf16Le | PipeEncoding::Utf16Be => {
+                let code_unit = |pair: &[u8]| match encoding {
+                    PipeEncoding::Utf16Le => u16::from_le_bytes([pair[0], pair[1]]),
+                    _ => u16::from_be_bytes([pair[0], pair[1]]),
+                };
+                let mut end = len & !1;
+                if !eof
+                    && end >= 2
+                    && (0xd800..=0xdbff).contains(&code_unit(&self.pending[end - 2..end]))
+                {
+                    end -= 2;
+                }
+                let units: Vec<_> = self.pending[..end].chunks_exact(2).map(code_unit).collect();
+                let mut text = String::from_utf16_lossy(&units);
+                if eof && end != len {
+                    text.push(char::REPLACEMENT_CHARACTER);
+                    end = len;
+                }
+                (end, text)
+            }
+        };
+        self.pending.drain(..length);
+        text
+    }
+}
+
 fn text_tail(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .chars()
         .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\r' | '\t'))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_windows_progress_split_across_pipe_chunks() {
+        let transcript = "\r\r\nVérification 37% complète.\rRapport 📋";
+        let utf16: Vec<_> = transcript
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut decoder = PipeText::default();
+        let mut decoded: String = utf16
+            .chunks(3)
+            .map(|chunk| decoder.decode(chunk, false))
+            .collect();
+        decoded.push_str(&decoder.decode(&[], true));
+        assert_eq!(decoded, transcript);
+    }
+
+    #[test]
+    fn retains_a_partial_utf8_character_until_the_next_read() {
+        let mut decoder = PipeText::default();
+        assert_eq!(decoder.decode(b"Report: caf\xc3", false), "Report: caf");
+        assert_eq!(decoder.decode(b"\xa9\n", false), "é\n");
+        assert_eq!(decoder.decode(&[], true), "");
+    }
 }

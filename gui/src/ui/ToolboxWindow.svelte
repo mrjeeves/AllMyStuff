@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { openVideoWindow, setWindowTitle, toolboxCatalog, toolboxStart, toolboxStatus, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import { describeToolboxRun } from "../toolbox-progress";
   import CecChatWindow from "./CecChatWindow.svelte";
 
   let { peer, support }: { peer: string; support: boolean } = $props();
@@ -17,6 +18,7 @@
   ] as const;
   let tools = $state<ToolboxTool[]>([]);
   let runs = $state<ToolboxRun[]>([]);
+  let statusErrors = $state<Record<string, { message: string; unavailable: boolean }>>({});
   let starting = $state<string[]>([]);
   let loading = $state(true);
   let error = $state("");
@@ -43,27 +45,32 @@
 
   $effect(() => { void setWindowTitle(`${support ? "Support" : "Toolbox"} · ${name}`); });
 
+  const pendingRun = (run: ToolboxRun) => !run.result && !statusErrors[run.run]?.unavailable;
+
   function scheduleStatus() {
-    if (!disposed && statusTimer === undefined && runs.some((run) => !run.result)) {
+    if (!disposed && statusTimer === undefined && runs.some(pendingRun)) {
       statusTimer = setTimeout(refreshStatus, 1800);
     }
   }
 
   async function refreshStatus() {
     try {
-      const pending = runs.filter((run) => !run.result);
+      const pending = runs.filter(pendingRun);
       const statuses = await Promise.allSettled(pending.map((run) => toolboxStatus(peer, run.run)));
       if (disposed) return;
-      for (const item of statuses) {
+      for (const [index, item] of statuses.entries()) {
+        const id = pending[index].run;
         if (item.status === "fulfilled") {
           runs = runs.map((run) => run.run === item.value.run ? item.value : run);
+          delete statusErrors[id];
         } else {
-          error = String(item.reason);
+          const message = String(item.reason);
+          statusErrors[id] = { message, unavailable: message.includes("This Toolbox run is no longer available.") };
         }
       }
     } finally {
       statusTimer = undefined;
-      if (!error) scheduleStatus();
+      scheduleStatus();
     }
   }
 
@@ -79,7 +86,8 @@
         }
       } else {
         const run = await toolboxStart(peer, tool.id);
-        runs = [run, ...runs].filter((entry, index) => index < 12 || !entry.result);
+        runs = [run, ...runs].filter((entry, index) => index < 12 || pendingRun(entry));
+        statusErrors = Object.fromEntries(runs.flatMap(({ run }) => statusErrors[run] ? [[run, statusErrors[run]]] : []));
         scheduleStatus();
       }
     } catch (reason) {
@@ -134,11 +142,45 @@
           <h2>{group.label}</h2>
           <div class="tools">
             {#each available as tool (tool.id)}
-              {@const busy = starting.includes(tool.id) || runs.some((run) => run.tool === tool.id && !run.result)}
-              <button class="tool" disabled={busy} onclick={() => void launch(tool)}>
-                <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
-                <span class="verb">{busy ? "Working…" : tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" : tool.report ? "Report" : "Run"}</span>
-              </button>
+              {@const run = runs.find((entry) => entry.tool === tool.id)}
+              {@const status = run && describeToolboxRun(run)}
+              {@const waiting = run && statusErrors[run.run]}
+              {@const isStarting = starting.includes(tool.id)}
+              {@const busy = isStarting || (run && pendingRun(run))}
+              <div class="tool">
+                <button class="tool-action" disabled={busy} onclick={() => void launch(tool)}>
+                  <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
+                  <span class="verb">
+                    {#if isStarting}
+                      Starting…
+                    {:else if busy}
+                      {#if status?.percent != null}{status.percent}%{/if}
+                    {:else}
+                      {tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" : tool.report ? "Report" : "Run"}
+                    {/if}
+                  </span>
+                </button>
+                {#if run && status && !isStarting}
+                  <div class="tool-status">
+                    <div class="status-line">
+                      <span class:failed={run.result?.success === false || waiting?.unavailable} role="status">
+                        {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : status.phase}
+                      </span>
+                      {#if status.elapsed}<small>{status.elapsed} elapsed</small>{/if}
+                    </div>
+                    {#if pendingRun(run)}
+                      {#if status.percent === null}
+                        <progress aria-label={tool.title}></progress>
+                      {:else}
+                        <progress aria-label={tool.title} max={100} value={status.percent}></progress>
+                      {/if}
+                    {/if}
+                    {#if waiting || status.detail}
+                      <small class="status-detail" title={waiting?.message ?? status.detail}>{waiting?.message ?? status.detail}</small>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
             {/each}
           </div>
         </section>
@@ -148,11 +190,12 @@
       <section class="group">
         <h2>Activity</h2>
         {#each runs as run, index (run.run)}
-          <details open={index === 0 || !run.result}>
+          {@const waiting = statusErrors[run.run]}
+          <details open={index === 0 || pendingRun(run)}>
             <summary>
               <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
               <span class:failed={run.result?.success === false}>
-                {run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
+                {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
               </span>
             </summary>
             {#if run.result?.output || run.output}
@@ -180,10 +223,16 @@
   .actions label { color: var(--ink-soft); font-size: 0.83rem; display: flex; gap: 0.3rem; align-items: center; }
   .group { display: grid; gap: 0.48rem; margin-top: 1rem; }
   h2 { font-size: 0.94rem; }
-  .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.44rem; }
-  .tool { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); padding: 0.62rem 0.68rem; display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; text-align: start; }
-  .tool:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-2); }
-  .tool:disabled { cursor: wait; opacity: 0.7; }
+  .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.44rem; align-items: start; }
+  .tool { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); }
+  .tool-action { width: 100%; color: inherit; background: transparent; border: 0; border-radius: inherit; padding: 0.62rem 0.68rem; display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; text-align: start; }
+  .tool:has(.tool-action:hover:not(:disabled)) { border-color: var(--accent); background: var(--surface-2); }
+  .tool-action:disabled { cursor: wait; }
+  .tool-status { display: grid; gap: 0.25rem; border-top: 1px solid var(--line); padding: 0.42rem 0.68rem 0.55rem; }
+  .status-line { display: flex; justify-content: space-between; gap: 0.4rem; font-size: 0.78rem; font-weight: 600; }
+  .status-line small { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .tool-status progress { width: 100%; height: 0.35rem; accent-color: var(--accent); }
+  .status-detail { font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .copy { display: grid; gap: 0.18rem; }
   .verb { color: var(--accent-ink); font-size: 0.76rem; font-weight: 650; text-align: end; }
   details { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; background: var(--surface); }

@@ -2914,6 +2914,7 @@ export interface ToolboxTool {
 export interface ToolboxRun {
   run: string;
   tool: string;
+    elapsed_ms?: number;
   output?: string | null;
   result: { success: boolean; output: string } | null;
 }

@@ -77,6 +77,7 @@
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || performanceTarget);
+  if (mainWindow) app.restoreWorkspaceFeature();
 
   // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
   // (kept in sync by scripts/bump-version.sh); empty in the in-browser
@@ -131,7 +132,10 @@
   });
 
   function closeTour(restoreMode: boolean) {
-    if (restoreMode) app.setUiMode(modeBeforeTour, false);
+    if (restoreMode) {
+      app.setUiMode(modeBeforeTour, false);
+      app.restoreWorkspaceFeature();
+    }
     tourStep = null;
     practiceOpen = false;
     practiceComplete = false;
@@ -268,7 +272,7 @@
 </script>
 
 <svelte:window onkeydown={(event) => {
-  if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
+  if (mainWindow && event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
     selectFeature("support");
   }

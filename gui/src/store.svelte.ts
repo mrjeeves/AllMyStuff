@@ -19,7 +19,7 @@ import {
   type GrantRequest,
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
-import type { WorkspaceFeatureId } from "./workspace-features";
+import { workspaceFeatures, type WorkspaceFeatureId } from "./workspace-features";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { ActiveStreamTune } from "./stream-tune";
@@ -663,6 +663,7 @@ type UiMode = "normal" | "features" | "advanced";
 type DeviceMode = Exclude<UiMode, "features">;
 const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
 const DEVICE_MODE_STORE_KEY = "allmystuff.deviceMode.v1";
+const WORKSPACE_FEATURE_STORE_KEY = "allmystuff.workspaceFeature.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
 export interface FilesSettings {
@@ -2828,6 +2829,30 @@ class AppStore {
   }
 
   // ---- selection ---------------------------------------------------
+  restoreWorkspaceFeature() {
+    let saved: string | null;
+    try {
+      saved = localStorage.getItem(WORKSPACE_FEATURE_STORE_KEY);
+    } catch {
+      return;
+    }
+    const feature = workspaceFeatures.find(({ id }) => id === saved)?.id;
+    if (feature === "files") {
+      this.openFilesWorkspace();
+    } else if (feature && this.uiMode === "features") {
+      this.openFeature(feature);
+    }
+  }
+
+  private saveWorkspaceFeature(feature: WorkspaceFeatureId | null) {
+    try {
+      if (feature) localStorage.setItem(WORKSPACE_FEATURE_STORE_KEY, feature);
+      else localStorage.removeItem(WORKSPACE_FEATURE_STORE_KEY);
+    } catch {
+      /* private mode — the feature stays selected for this session */
+    }
+  }
+
   setUiMode(mode: UiMode, persist = true) {
     this.uiMode = mode;
     this.workspaceFeature = null;
@@ -2840,6 +2865,7 @@ class AppStore {
       this.kvmRevealed = null;
     }
     if (!persist) return;
+    this.saveWorkspaceFeature(null);
     if (mode !== "features") this.lastDeviceMode = mode;
     try {
       localStorage.setItem(UI_MODE_STORE_KEY, mode);
@@ -2859,12 +2885,14 @@ class AppStore {
     if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
     this.workspaceFeature = feature;
     this.sidebarOpen = feature === "sites" || feature === "support";
+    this.saveWorkspaceFeature(feature);
   }
 
   openFilesWorkspace(directory?: string) {
     if (!this.filesWorkspaceOpen) this.filesWorkspaceDirectory = directory ?? null;
     this.filesWorkspaceOpen = true;
     this.sidebarOpen = true;
+    this.saveWorkspaceFeature("files");
   }
 
   openDevices() {

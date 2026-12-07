@@ -41,6 +41,7 @@ mod desktop {
     struct Sampler {
         system: System,
         host: HostSampler,
+        gpu: crate::gpu_performance::Sampler,
         targets: HashMap<Pid, (Role, u64)>,
         discovered_at: Option<Instant>,
         sample: Option<(Instant, Sample)>,
@@ -295,6 +296,7 @@ mod desktop {
         node_pid: u32,
         logical_cpus: usize,
         host: HostUsage,
+        gpu: crate::gpu_performance::Sample,
         process_io_includes_network: bool,
         process_io: ProcessIo,
         processes: Vec<ProcessCounters>,
@@ -319,9 +321,14 @@ mod desktop {
             name,
             "msedgewebview2"
                 | "webkitwebprocess"
+                | "webkitwebproces"
                 | "webkitnetworkprocess"
                 | "webkitnetworkpr"
                 | "webkitgpuprocess"
+                | "webkitgpuproces"
+                | "com.apple.webkit.webcontent"
+                | "com.apple.webkit.networking"
+                | "com.apple.webkit.gpu"
         )
     }
 
@@ -424,11 +431,19 @@ mod desktop {
             sampler.io = Some(IoReading::new(now, io_counters, sampler.io.as_ref()));
         }
         let host = sampler.host.sample();
+        let gpu = sampler.gpu.sample(
+            now,
+            &processes
+                .iter()
+                .map(|p| (p.pid, p.started_at))
+                .collect::<Vec<_>>(),
+        );
         let sample = Sample {
             elapsed_ms: elapsed_ms(),
             node_pid,
             logical_cpus: std::thread::available_parallelism().map_or(1, usize::from),
             host,
+            gpu,
             process_io_includes_network: cfg!(windows),
             process_io: sampler.io.as_ref().map(|io| io.rates).unwrap_or_default(),
             processes,

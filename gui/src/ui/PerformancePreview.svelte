@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    performanceMetrics, performancePercent, performancePreviewWindow, performanceStorageUsed,
+    performancePreviewMetrics, performancePercent, performancePreviewWindow, performanceStorageUsed,
     performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope,
   } from "../performance";
   import { humanBytes } from "../types";
@@ -21,7 +21,7 @@
   const latest = $derived(history.at(-1));
   const system = $derived(scope === "system");
   const storageUsed = $derived(performanceStorageUsed(latest?.fleetfiles, scope));
-  const tiles = $derived(performanceMetrics.map((key) => {
+  const tiles = $derived(performancePreviewMetrics.map((key) => {
     if (key === "fleetfiles") return { key };
     const { label, title, color, minimum } = metrics[key];
     const value = performanceTrendValue(latest, key, scope);

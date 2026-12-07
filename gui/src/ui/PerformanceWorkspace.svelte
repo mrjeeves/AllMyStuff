@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
+    busiestGpuEngine, gpuPercent, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
     performanceTrendCeiling, performanceTrendValue, processRoles,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
@@ -30,9 +30,11 @@
 
   const amsColor = "#ef8cce";
   const meshColor = "#65d7c2";
+  const gpuColors = ["#69c3fb", "#d5a3fa", "#76d4b0", "#e9be81"];
   const metrics = {
     cpu: { name: "CPU", detail: "Share of device capacity", minimum: 0.2, ink: "#94a9ff" },
     memory: { name: "Memory", detail: "Resident memory", minimum: 8 * 1024 ** 2, ink: "#bf9dfb" },
+    gpu: { name: "GPU", detail: "GPU activity for each process group", minimum: 0.2, ink: "#69c3fb" },
     fleetfiles: { name: "Fleetfiles", detail: "Local storage and Fleetfiles allocation", minimum: 1, ink: "#e9be81" },
     network: { name: "Network", detail: "Mesh frames and live media", minimum: 64, ink: "#65d7c2" },
   };
@@ -58,14 +60,24 @@
   const metricDetail = $derived(system ? {
     cpu: "Whole-device CPU usage",
     memory: "Physical memory in use",
+    gpu: "Graphics adapter utilization",
     network: "System network interface traffic",
     fleetfiles: "Usage across local writable volumes",
   }[activeMetric] : metrics[activeMetric].detail);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
+  const gpuAdapters = $derived((latest?.gpuAdapters ?? []).map((adapter, index) => ({
+    ...adapter, color: gpuColors[index % gpuColors.length],
+  })));
   const activeSeries = $derived.by(() => {
     const metric = activeMetric;
     if (metric === "fleetfiles") return [];
+    if (system && metric === "gpu") return gpuAdapters.map((adapter) => ({
+      color: adapter.color,
+      points: history.map(({ time, gpuAdapters }) => ({
+        time, value: gpuAdapters.find(({ id }) => id === adapter.id)?.percent ?? null,
+      })),
+    }));
     if (system) return [{ color: metrics[metric].ink, points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
     return [
       { color: amsColor, points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
@@ -106,7 +118,7 @@
   }
 
   function metricValue(id: PerformanceMetric, value: number | null): string {
-    if (id === "cpu") return performancePercent(value);
+    if (id === "cpu" || id === "gpu") return performancePercent(value);
     if (id === "memory" || id === "fleetfiles") return size(value);
     return rate(value);
   }
@@ -170,7 +182,11 @@
           <div><h2>{metricName}</h2><p>{metricDetail}</p></div>
           {#if activeMetric !== "fleetfiles"}
           <dl class="legend">
-            {#if system}
+            {#if system && activeMetric === "gpu"}
+              {#each gpuAdapters as adapter (adapter.id)}
+                <div style:--series={adapter.color} title={adapter.engine}><dt>{adapter.name}</dt><dd>{performancePercent(adapter.percent)}</dd></div>
+              {/each}
+            {:else if system}
             <div style:--series={metrics[activeMetric].ink}><dt>System</dt><dd>{metricValue(activeMetric, performanceTrendValue(latest, activeMetric, scope))}</dd></div>
             {:else}
             <div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>
@@ -185,7 +201,9 @@
         <div class="plot-layout">
           <div class="plot">
             <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
-            {#if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
+            {#if activeMetric === "gpu" && latest && !hasReading && !paused}
+              <span class="plot-status" role="status">GPU readings unavailable</span>
+            {:else if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
               <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
             {/if}
           </div>
@@ -205,20 +223,21 @@
         <header><h2>Processes</h2></header>
         <div class="table-wrap">
           <table aria-label="Process group usage">
-            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th></tr></thead>
+            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">GPU</th></tr></thead>
             {#each [{ name: "AllMyStuff", status: serviceLabel, rows: allMyStuff, color: amsColor },
               { name: "MyOwnMesh", status: meshLabel, rows: myOwnMesh, color: meshColor }] as product (product.name)}
               <tbody>
                 <tr class="group-row" style:--series={product.color}>
-                  <th scope="rowgroup" colspan="3"><span>{product.name}</span><small>{product.status}</small></th>
+                  <th scope="rowgroup" colspan="4"><span>{product.name}</span><small>{product.status}</small></th>
                 </tr>
                 {#each product.rows as row (row.role)}
                   <tr>
                     <th scope="row">{processRoles[row.role]} <small>· {row.count}</small></th>
                     <td>{performancePercent(row.cpu)}</td><td>{size(row.memory)}</td>
+                    <td title={busiestGpuEngine(row.gpu)?.name ?? (row.gpu === null ? "GPU readings unavailable" : undefined)}>{performancePercent(gpuPercent(row.gpu))}</td>
                   </tr>
                 {:else}
-                  <tr><td colspan="3" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
+                  <tr><td colspan="4" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
                 {/each}
               </tbody>
             {/each}
@@ -303,7 +322,7 @@
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
   .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.55rem; min-width: 0; }
-  .metric-list { min-width: 0; display: grid; grid-template-rows: repeat(4, 1fr); gap: 0.3rem; }
+  .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.3rem; }
   .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
   .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
@@ -369,7 +388,7 @@
   @media (max-width: 680px) {
     .toolbar { display: flex; }
     .overview { grid-template-columns: minmax(0, 1fr); }
-    .metric-list { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto; }
+    .metric-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .metric { grid-template-columns: minmax(0, 1fr); }
     .sparkline { height: 1.1rem; }
   }

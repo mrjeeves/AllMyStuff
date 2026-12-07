@@ -6,13 +6,18 @@ export const performancePreviewInterval = 30_000;
 export const performancePreviewWindow = 5 * 60_000;
 export const performanceChartGrid = { divisions: 4, inset: 5 } as const;
 
-export const performanceMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
+export const performancePreviewMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
+export const performanceMetrics = ["cpu", "memory", "gpu", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
 export type PerformanceScope = "allmystuff" | "system";
 type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
 type ResourceValues = Record<TrendMetric, number | null>;
-export type PerformanceReading = PerformancePreviewReading & { ams: ResourceValues; mesh: ResourceValues };
+export type PerformanceReading = PerformancePreviewReading & {
+  ams: ResourceValues;
+  mesh: ResourceValues;
+  gpuAdapters: GpuAdapter[];
+};
 export type ChartPoint = { time: number; value: number | null };
 
 export interface CapturedTransfer {
@@ -57,7 +62,7 @@ export function performanceTrendCeiling(
   points: readonly ChartPoint[], minimum: number,
 ): number {
   if (scope === "system") {
-    if (metric === "cpu") return 100;
+    if (metric === "cpu" || metric === "gpu") return 100;
     if (metric === "memory" && reading?.systemMemoryTotal) return reading.systemMemoryTotal;
   }
   return performanceChartCeiling(points, minimum);
@@ -112,6 +117,16 @@ interface ProcessCounters {
   memory_bytes: number;
 }
 
+interface GpuEngine {
+  id: string;
+  name: string;
+  percent: number;
+}
+
+interface GpuAdapter extends GpuEngine {
+  engine?: string;
+}
+
 export interface PerformanceSample {
   elapsed_ms: number;
   node_pid: number;
@@ -129,6 +144,7 @@ export interface PerformanceSample {
     write_bytes_per_second: number | null;
   };
   processes: ProcessCounters[];
+  gpu?: { adapters: GpuAdapter[]; processes: Record<string, GpuEngine[]> };
   media_sent_bytes: number;
   media_received_bytes: number;
 }
@@ -146,6 +162,7 @@ export interface PerformancePreviewReading {
   memory: number | null;
   fleetfiles: FleetfilesCapacity | null;
   network: number | null;
+  gpu: number | null;
   system: ResourceValues;
   systemMemoryTotal: number;
 }
@@ -163,6 +180,7 @@ export interface ProcessUsage {
   count: number;
   cpu: number | null;
   memory: number | null;
+  gpu: GpuEngine[] | null;
 }
 
 function perSecond(current: number | undefined, previous: number | undefined, seconds: number): number | null {
@@ -180,7 +198,29 @@ function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
     count: rows.reduce((total, row) => total + row.count, 0),
     cpu: sumReadings(rows.map((row) => row.cpu)),
     memory: sumReadings(rows.map((row) => row.memory)),
+    gpu: combineGpuEngines(rows.map((row) => row.gpu)),
   };
+}
+
+function combineGpuEngines(readings: readonly (GpuEngine[] | null)[]): GpuEngine[] | null {
+  if (readings.every((reading) => reading === null)) return null;
+  const totals = new Map<string, GpuEngine>();
+  for (const reading of readings) {
+    for (const engine of reading ?? []) {
+      const previous = totals.get(engine.id)?.percent ?? 0;
+      totals.set(engine.id, { ...engine, percent: Math.min(100, previous + engine.percent) });
+    }
+  }
+  return [...totals.values()];
+}
+
+export function busiestGpuEngine(engines: readonly GpuEngine[] | null) {
+  return engines?.reduce<GpuEngine | undefined>((peak, engine) =>
+    !peak || engine.percent > peak.percent ? engine : peak, undefined);
+}
+
+export function gpuPercent(engines: readonly GpuEngine[] | null): number | null {
+  return engines === null ? null : busiestGpuEngine(engines)?.percent ?? 0;
 }
 
 function processKey(process: ProcessCounters): string {
@@ -207,6 +247,7 @@ export function processUsage(current: PerformanceSample, previous?: PerformanceS
       count: 1,
       cpu: cpu === null ? null : cpu / (10 * Math.max(1, current.logical_cpus)),
       memory: process.memory_bytes || null,
+      gpu: current.gpu?.processes?.[process.pid] ?? null,
     });
     rows.set(process.role, group);
   }
@@ -266,17 +307,21 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const meshTraffic = sumReadings([transferTotal(applications), transferTotal(background)]);
   const ams = sumUsage(allMyStuff);
   const mesh = sumUsage(myOwnMesh);
+  const gpuAdapters = sample?.gpu?.adapters ?? [];
   const point: PerformanceReading = {
     time: current.time,
-    ams: { cpu: ams.cpu, memory: ams.memory, network: amsTraffic },
-    mesh: { cpu: mesh.cpu, memory: mesh.memory, network: meshTraffic },
+    ams: { cpu: ams.cpu, memory: ams.memory, gpu: gpuPercent(ams.gpu), network: amsTraffic },
+    mesh: { cpu: mesh.cpu, memory: mesh.memory, gpu: gpuPercent(mesh.gpu), network: meshTraffic },
     cpu: sumReadings([ams.cpu, mesh.cpu]),
     memory: sumReadings([ams.memory, mesh.memory]),
+    gpu: gpuPercent(combineGpuEngines([ams.gpu, mesh.gpu])),
+    gpuAdapters,
     fleetfiles: sample?.fleetfiles_storage ?? null,
     network: sumReadings([amsTraffic, meshTraffic]),
     system: {
       cpu: sample?.host?.cpu_percent ?? null,
       memory: sample?.host?.memory_used_bytes ?? null,
+      gpu: busiestGpuEngine(gpuAdapters)?.percent ?? null,
       network: sample?.host?.network_bytes_per_second ?? null,
     },
     systemMemoryTotal: sample?.host?.memory_total_bytes ?? 0,

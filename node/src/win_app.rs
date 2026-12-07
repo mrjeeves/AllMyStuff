@@ -1,32 +1,23 @@
 //! An Event Viewer window hosted on the signed-in Windows desktop.
-//! Capture asks the target window to render itself. Input is scoped to that window.
+//! Input is scoped to the exact captured window.
 
 use parking_lot::Mutex;
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::ptr::{null_mut, NonNull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, WAIT_TIMEOUT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
-};
-use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
 };
-use windows_sys::Win32::UI::HiDpi::{
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowRect,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, SetForegroundWindow, ShowWindow,
-    WindowFromPhysicalPoint, GA_ROOT, SW_RESTORE,
+    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowThreadProcessId, IsIconic,
+    SetForegroundWindow, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, SW_RESTORE,
 };
-use xcap::image::RgbaImage;
+mod capture;
+pub(crate) use capture::run_if_requested;
 
 static WINDOW: Mutex<Option<Arc<Target>>> = Mutex::new(None);
 static LAUNCH: Mutex<()> = Mutex::new(());
@@ -35,7 +26,6 @@ pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
     process: OwnedHandle,
-    rendering: Mutex<()>,
 }
 
 impl Target {
@@ -112,150 +102,26 @@ impl Target {
         (result >= 0 && rect.right > rect.left && rect.bottom > rect.top).then_some(rect)
     }
 
-    pub(crate) fn capture(&self) -> Result<RgbaImage, String> {
-        let _rendering = self
-            .rendering
-            .try_lock()
-            .ok_or("Event Viewer is still drawing.")?;
-        if !self.alive() || unsafe { IsHungAppWindow(self.hwnd()) != 0 } {
-            return Err("Event Viewer is closed or unresponsive.".into());
-        }
-        // GetWindowRect is DPI-virtualized, while the DWM bounds used by both
-        // capture and input are physical. Use physical pixels for both.
-        let previous =
-            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        if previous.is_null() {
-            return Err("Windows could not select physical window coordinates.".into());
-        }
-        let frame = self.capture_physical();
-        unsafe { SetThreadDpiAwarenessContext(previous) };
-        frame
+    pub(crate) fn capture(
+        &self,
+    ) -> Result<impl FnMut() -> Result<Option<xcap::image::RgbaImage>, String>, String> {
+        let mut capture = capture::Capture::open(self)?;
+        Ok(move || capture.next())
     }
 
-    fn capture_physical(&self) -> Result<RgbaImage, String> {
-        let visible = self
-            .visible_bounds()
-            .ok_or("Event Viewer has no visible frame.")?;
-        let mut full = RECT::default();
-        if unsafe { GetWindowRect(self.hwnd(), &mut full) } == 0
-            || visible.left < full.left
-            || visible.top < full.top
-            || visible.right > full.right
-            || visible.bottom > full.bottom
-        {
-            return Err("Windows could not resolve Event Viewer's window bounds.".into());
+    fn from_window(pid: u32, hwnd: usize) -> Result<Self, String> {
+        // Keep the process handle so a recycled PID or HWND cannot continue
+        // an already authorized stream after the original application exits.
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if raw.is_null() {
+            return Err("The Event Viewer process did not stay open.".into());
         }
-        let width = full
-            .right
-            .checked_sub(full.left)
-            .ok_or("Invalid window width.")?;
-        let height = full
-            .bottom
-            .checked_sub(full.top)
-            .ok_or("Invalid window height.")?;
-        let stride = (width as usize)
-            .checked_mul(4)
-            .ok_or("Invalid window stride.")?;
-        let bytes = stride
-            .checked_mul(height as usize)
-            .filter(|size| *size <= 256 * 1024 * 1024)
-            .ok_or("Event Viewer exceeds the supported capture size.")?;
-        let bitmap = WindowBitmap::new(width, height)?;
-
-        // Windows Graphics Capture depends on a per-user service that the
-        // LocalSystem session agent cannot open. PrintWindow asks the MMC
-        // window to render into our memory DC, with no desktop readback.
-        const PW_RENDER_FULL_CONTENT: u32 = 2;
-        // SAFETY: The DIB owns these bytes. Initialize even the pixels that
-        // the target might leave uncovered.
-        unsafe { std::ptr::write_bytes(bitmap.pixels.as_ptr(), 0, bytes) };
-        if unsafe { PrintWindow(self.hwnd(), bitmap.dc, PW_RENDER_FULL_CONTENT) } == 0
-            && unsafe { PrintWindow(self.hwnd(), bitmap.dc, 0) } == 0
-        {
-            return Err("Windows could not render the Event Viewer window.".into());
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let target = Self { hwnd, pid, process };
+        if !target.alive() {
+            return Err("The Event Viewer window closed.".into());
         }
-        // SAFETY: PrintWindow is synchronous, and the selected 32-bit DIB
-        // owns the stride × height bytes until bitmap is dropped.
-        unsafe { GdiFlush() };
-        let pixels = unsafe { std::slice::from_raw_parts(bitmap.pixels.as_ptr(), bytes) };
-        let offset =
-            (visible.top - full.top) as usize * stride + (visible.left - full.left) as usize * 4;
-        let width = (visible.right - visible.left) as u32;
-        let height = (visible.bottom - visible.top) as u32;
-        let mut rgba = Vec::new();
-        allmystuff_pixels::bgra_to_rgba_into(
-            &pixels[offset..],
-            stride,
-            width as usize,
-            height as usize,
-            &mut rgba,
-        );
-        RgbaImage::from_raw(width, height, rgba).ok_or("Invalid Event Viewer pixels.".into())
-    }
-}
-
-struct WindowBitmap {
-    dc: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-    pixels: NonNull<u8>,
-}
-
-impl WindowBitmap {
-    fn new(width: i32, height: i32) -> Result<Self, String> {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        // SAFETY: The initialized header describes a top-down 32-bit DIB.
-        // Store the returned handles with their matching cleanup operations.
-        unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            if dc.is_null() {
-                return Err("Windows could not allocate a window capture context.".into());
-            }
-            let mut pixels = null_mut();
-            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
-            let previous = if bitmap.is_null() || pixels.is_null() {
-                null_mut()
-            } else {
-                SelectObject(dc, bitmap)
-            };
-            let Some(pixels) = NonNull::new(pixels.cast::<u8>()).filter(|_| !previous.is_null())
-            else {
-                if !bitmap.is_null() {
-                    DeleteObject(bitmap);
-                }
-                DeleteDC(dc);
-                return Err("Windows could not allocate the window capture pixels.".into());
-            };
-            Ok(Self {
-                dc,
-                bitmap,
-                previous,
-                pixels,
-            })
-        }
-    }
-}
-
-impl Drop for WindowBitmap {
-    fn drop(&mut self) {
-        // SAFETY: Both handles are owned by this bitmap and the original
-        // GDI object is still valid for its memory DC.
-        unsafe {
-            SelectObject(self.dc, self.previous);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.dc);
-        }
+        Ok(target)
     }
 }
 
@@ -274,25 +140,11 @@ pub(crate) fn open(stop: &AtomicBool) -> Result<Arc<Target>, String> {
         return Ok(target);
     }
     let pid = crate::toolbox::open_event_viewer()?;
-    // SAFETY: The handle is checked for null and moved into a single owner.
-    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if raw.is_null() {
-        return Err("The Event Viewer process did not stay open.".into());
-    }
-    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
     let started = Instant::now();
     while !stop.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(15) {
-        if unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } != WAIT_TIMEOUT {
-            break;
-        }
         if let Some(window) = find_window(pid)? {
             let hwnd = window.id().map_err(|error| error.to_string())? as usize;
-            let target = Arc::new(Target {
-                hwnd,
-                pid,
-                process,
-                rendering: Mutex::new(()),
-            });
+            let target = Arc::new(Target::from_window(pid, hwnd)?);
             *WINDOW.lock() = Some(target.clone());
             target.focus();
             return Ok(target);
@@ -317,7 +169,10 @@ mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        PostMessageW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+        WM_CLOSE,
+    };
 
     #[test]
     #[ignore = "opens and captures Event Viewer in a signed-in Windows desktop"]
@@ -326,20 +181,50 @@ mod tests {
         desktop.follow();
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
         let target = open(&AtomicBool::new(false)).expect("open Event Viewer");
-        let frame = target.capture();
+        let verify = (|| {
+            let mut capture = target.capture()?;
+            let mut wait_for_frame = |different_from| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    if let Some(frame) = capture()? {
+                        let first = frame.get_pixel(0, 0);
+                        if frame.width() >= 320
+                            && frame.height() >= 240
+                            && Some(frame.dimensions()) != different_from
+                            && frame.pixels().any(|pixel| pixel != first)
+                        {
+                            return Ok(frame.dimensions());
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                Err("Timed out waiting for a nonblank Event Viewer compositor frame.".to_string())
+            };
+            let original = wait_for_frame(None)?;
+            let width = if original.0 > 1000 { 900 } else { 1100 };
+            let resized = unsafe {
+                SetWindowPos(
+                    target.hwnd(),
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    width,
+                    640,
+                    SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+                )
+            };
+            if resized == 0 {
+                return Err("Could not resize the test window.".into());
+            }
+            wait_for_frame(Some(original))
+        })();
         if target.alive() {
             // Close only the Event Viewer process started by this test.
             unsafe {
                 PostMessageW(target.hwnd(), WM_CLOSE, 0, 0);
             }
         }
-        let frame = frame.expect("capture the Event Viewer window");
-        assert!(frame.width() >= 320 && frame.height() >= 240);
-        let first = frame.get_pixel(0, 0);
-        assert!(
-            frame.pixels().any(|pixel| pixel != first),
-            "Event Viewer returned a blank frame"
-        );
+        verify.expect("capture Event Viewer before and after resizing the window");
     }
 
     #[test]

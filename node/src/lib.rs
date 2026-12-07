@@ -151,13 +151,19 @@ pub(crate) mod smb_drives;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix_smb_mount;
 
-/// Dispatch the one-shot native mount operation before starting a desktop node.
-pub fn native_smb_helper_if_requested() -> Option<std::process::ExitCode> {
+/// Dispatch an internal native helper before starting a desktop node.
+pub fn native_helper_if_requested() -> Option<std::process::ExitCode> {
+    #[cfg(all(windows, feature = "host"))]
+    return win_app::run_if_requested();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         unix_smb_mount::run_helper_if_requested()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        all(windows, feature = "host")
+    )))]
     None
 }
 

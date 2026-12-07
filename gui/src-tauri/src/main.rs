@@ -5821,7 +5821,7 @@ fn main() {
         print!("{}", allmystuff_node::pawnio::LICENSE_NOTICES);
         return;
     }
-    if let Some(code) = allmystuff_node::native_smb_helper_if_requested() {
+    if let Some(code) = allmystuff_node::native_helper_if_requested() {
         std::process::exit(if code == std::process::ExitCode::SUCCESS {
             0
         } else {

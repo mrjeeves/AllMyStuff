@@ -1621,6 +1621,8 @@ fn run_capture(
         let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
         let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
         let mut stats = StreamStats::new(route_id, encoder.mode());
+        let mut capture = None;
+        let mut last_frame: Option<(Instant, xcap::image::RgbaImage)> = None;
         while !stop.load(Ordering::Acquire) {
             let began = Instant::now();
             if !target.alive() {
@@ -1632,26 +1634,49 @@ fn run_capture(
             }
             desktop.follow();
             if desktop.on_secure_desktop() {
+                capture = None;
+                last_frame = None;
                 reporter.report(
                     VideoStatusState::GrabFailed,
                     Some("Sign in to Windows to resume Event Viewer.".into()),
                 );
             } else if target.minimized() {
+                capture = None;
+                last_frame = None;
                 reporter.report(
                     VideoStatusState::GrabFailed,
                     Some("Event Viewer is minimized on the host.".into()),
                 );
             } else {
-                match target.capture() {
-                    Ok(image) if target.alive() => {
+                if capture.is_none() {
+                    capture = Some(target.capture().inspect_err(|error| {
+                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+                    })?);
+                }
+                let result = capture.as_mut().expect("capture started")();
+                match result {
+                    Ok(Some(image)) => last_frame = Some((began - Duration::from_secs(1), image)),
+                    Ok(None) => {}
+                    Err(error) => {
+                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
+                        return Err(error);
+                    }
+                }
+                if let Some((last_sent, image)) = &mut last_frame {
+                    // Compositor updates need no traffic when the UI is idle,
+                    // but a decoder feeding on a static window still needs to
+                    // recover after packet loss or when the popout rewatches.
+                    if target.alive()
+                        && (began.saturating_duration_since(*last_sent) >= Duration::from_secs(1)
+                            || refresh.load(Ordering::Relaxed))
+                    {
                         let (width, height) = image.dimensions();
                         let packets =
-                            encoder.encode(image.into_raw(), width, height, &mut stats)?;
+                            encoder.encode(image.as_raw().clone(), width, height, &mut stats)?;
+                        *last_sent = began;
                         reporter.report(VideoStatusState::Ok, None);
                         emit_packets(packets, on_packet, &mut stats);
                     }
-                    Err(error) => reporter.report(VideoStatusState::GrabFailed, Some(error)),
-                    Ok(_) => break,
                 }
             }
             std::thread::sleep(interval.saturating_sub(began.elapsed()));

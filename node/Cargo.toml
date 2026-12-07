@@ -230,6 +230,8 @@ tempfile = "3"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = [
     "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Storage",
     "Storage_Provider",
     "Storage_Search",
@@ -256,6 +258,8 @@ windows = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_Variant",
     "Win32_System_Ole",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_Shell",
     # NVENC SDK backend (nvenc.rs): runtime-loads nvEncodeAPI64.dll.
     "Win32_System_LibraryLoader",
@@ -263,8 +267,6 @@ windows = { version = "0.61", features = [
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
-    "Win32_Storage_Xps",
-    "Win32_UI_HiDpi",
     # timeBeginPeriod/timeEndPeriod — the stream's 1 ms timer-resolution
     # guard (os_perf.rs); without it the pacing sleeps quantize at ~15.6 ms.
     "Win32_Media",

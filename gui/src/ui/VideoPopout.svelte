@@ -69,6 +69,7 @@
    *  stream to shape. */
   const ownsRoute = $derived(!!capId);
   let hasFrame = $state(false);
+  let hostStatus = $state<VideoHostStatus | null>(null);
   // The window keeps its application chrome even if the peer disappears
   // from the catalog during a disconnect.
   const application = $derived(capId?.includes(":application:") === true || sourceCap?.origin === "application");
@@ -78,7 +79,7 @@
    *  frame maps back onto the remote desktop (a camera feed has no
    *  sensible mapping, so it stays a pure viewing surface). */
   const controlActive = $derived(!!controlRoute && sourceCap?.media === "display" &&
-    (!application || (hasFrame && app.routeStates[controlRoute]?.state === "active")));
+    (!application || (hasFrame && !hostStatus && app.routeStates[controlRoute]?.state === "active")));
   // Which remote monitor coordinates normalize over (a `screen:<id>`
   // input); undefined = the primary, and what camera streams send.
   const controlScreen = $derived.by(() => {
@@ -205,7 +206,6 @@
   // effective panel shows it beside the sender's target when co-located.
   let recvMbps = $state(0);
   let inBytes = 0;
-  let hostStatus = $state<VideoHostStatus | null>(null);
   let fullscreen = $state(false);
   let windowFocused = $state(false);
 

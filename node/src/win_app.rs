@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_THICKFRAME,
 };
 mod capture;
+mod dialogs;
 mod frame;
 mod popups;
 mod settings;
@@ -33,7 +34,7 @@ mod shell;
 pub(crate) use capture::run_if_requested;
 use frame::{PhysicalCoordinates, WindowFrame};
 
-static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
+static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Application>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static LAUNCH: Mutex<()> = Mutex::new(());
 
@@ -41,7 +42,7 @@ static LAUNCH: Mutex<()> = Mutex::new(());
 pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
-    process: OwnedHandle,
+    process: Arc<OwnedHandle>,
     identity: Identity,
     closing: AtomicBool,
 }
@@ -102,11 +103,121 @@ impl Identity {
     }
 }
 
-/// Close intent and the exact native window attached to one video route.
+#[derive(Debug)]
+pub(crate) struct Application {
+    target: Mutex<Arc<Target>>,
+    follows_dialogs: bool,
+    closing: AtomicBool,
+}
+
+pub(crate) enum ApplicationWindow {
+    Showing(Arc<Target>),
+    BetweenDialogs,
+    Closed,
+}
+
+impl Application {
+    fn new(target: Target, follows_dialogs: bool) -> Self {
+        Self {
+            target: Mutex::new(Arc::new(target)),
+            follows_dialogs,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    fn running(&self) -> bool {
+        if self.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let target = self.target.lock();
+        if self.follows_dialogs {
+            target.process_alive()
+        } else {
+            target.alive() && target.shares_view()
+        }
+    }
+
+    /// Resolve a handoff within the exact process we launched. Capture and
+    /// input continue to use a separate, immutable HWND for each dialog.
+    fn resolve(&self) -> ApplicationWindow {
+        let mut target = self.target.lock();
+        if !self.follows_dialogs {
+            return if target.alive() {
+                ApplicationWindow::Showing(target.clone())
+            } else {
+                ApplicationWindow::Closed
+            };
+        }
+        if !target.process_alive() {
+            return ApplicationWindow::Closed;
+        }
+        let Some(hwnd) = dialogs::current(target.hwnd(), target.pid) else {
+            return ApplicationWindow::BetweenDialogs;
+        };
+        if hwnd != target.hwnd() {
+            *target = Arc::new(Target {
+                hwnd: hwnd as usize,
+                pid: target.pid,
+                process: target.process.clone(),
+                identity: target.identity,
+                closing: AtomicBool::new(false),
+            });
+        }
+        ApplicationWindow::Showing(target.clone())
+    }
+
+    pub(crate) fn window(&self) -> ApplicationWindow {
+        if self.closing.load(Ordering::Acquire) {
+            return ApplicationWindow::Closed;
+        }
+        self.resolve()
+    }
+
+    fn displayed_target(&self) -> Option<Arc<Target>> {
+        let target = self.target.lock().clone();
+        (!self.closing.load(Ordering::Acquire)
+            && target.alive()
+            && (!self.follows_dialogs || dialogs::is_ready(target.hwnd(), target.pid)))
+        .then_some(target)
+    }
+
+    fn focus(&self) {
+        if let ApplicationWindow::Showing(target) = self.window() {
+            target.focus();
+        }
+    }
+
+    fn request_close(self: &Arc<Self>) {
+        if self.closing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if !self.follows_dialogs {
+            self.target.lock().request_close();
+            return;
+        }
+
+        // Closing a confirmation first can reveal its owner again. Use
+        // normal window closes, including if we caught a gap between dialogs.
+        let application = self.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                match application.resolve() {
+                    ApplicationWindow::Showing(target) => target.request_close(),
+                    ApplicationWindow::BetweenDialogs => {}
+                    ApplicationWindow::Closed => break,
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
+}
+
+/// Close intent and the application attached to one video route.
 /// A viewer may close while Windows is still starting the application.
 #[derive(Debug, Default)]
 pub(crate) struct ApplicationClose {
-    state: Mutex<(bool, Option<Arc<Target>>)>,
+    state: Mutex<(bool, Option<Arc<Application>>)>,
 }
 
 impl ApplicationClose {
@@ -120,7 +231,7 @@ impl ApplicationClose {
         }
     }
 
-    pub(crate) fn attach(&self, target: &Arc<Target>) -> bool {
+    pub(crate) fn attach(&self, target: &Arc<Application>) -> bool {
         let mut state = self.state.lock();
         if state.0 {
             drop(state);
@@ -141,15 +252,16 @@ impl Target {
         self.hwnd as HWND
     }
 
+    fn process_alive(&self) -> bool {
+        unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+
     fn same_process(&self) -> bool {
         let mut pid = 0;
-        // SAFETY: The owned process handle stays live, and Win32 validates
-        // the window handle before writing its process ID.
-        unsafe {
-            WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT
-                && GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0
-                && self.pid == pid
-        }
+        // The process handle pins the launch identity across dialog changes.
+        self.process_alive()
+            && unsafe { GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0 }
+            && self.pid == pid
     }
 
     pub(crate) fn alive(&self) -> bool {
@@ -355,7 +467,7 @@ impl Target {
         let target = Self {
             hwnd,
             pid,
-            process,
+            process: Arc::new(process),
             identity,
             closing: AtomicBool::new(false),
         };
@@ -427,19 +539,24 @@ fn frame_pixel(normalized: f64, extent: i32) -> i32 {
 }
 
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
-    let window = WINDOWS.lock().get(tool).cloned()?;
-    (!window.closing.load(Ordering::Acquire) && window.alive()).then_some(window)
+    let application = WINDOWS.lock().get(tool).cloned()?;
+    application.displayed_target()
+}
+
+fn running_application(tool: &str) -> Option<Arc<Application>> {
+    let application = WINDOWS.lock().get(tool).cloned()?;
+    application.running().then_some(application)
 }
 
 pub(crate) fn open(
     tool: &str,
     stop: &AtomicBool,
     close: &ApplicationClose,
-) -> Result<Arc<Target>, String> {
+) -> Result<Arc<Application>, String> {
     if stop.load(Ordering::Acquire) || close.requested() {
         return Err("The application console closed before opening.".into());
     }
-    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
+    if let Some(target) = running_application(tool) {
         target.focus();
         return Ok(target);
     }
@@ -448,7 +565,7 @@ pub(crate) fn open(
     if stop.load(Ordering::Acquire) || close.requested() {
         return Err("The application console closed before opening.".into());
     }
-    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
+    if let Some(target) = running_application(tool) {
         target.focus();
         return Ok(target);
     }
@@ -464,7 +581,8 @@ pub(crate) fn open(
             identity,
             tool == "crucible_tests",
         )? {
-            let target = Arc::new(Target::from_window(pid, hwnd, identity)?);
+            let target = Target::from_window(pid, hwnd, identity)?;
+            let target = Arc::new(Application::new(target, tool == "disk_cleanup"));
             WINDOWS.lock().insert(tool.to_owned(), target.clone());
             target.focus();
             return Ok(target);
@@ -605,9 +723,10 @@ mod tests {
         desktop.follow();
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
         let close = ApplicationClose::default();
-        let target =
+        let application =
             open("event_viewer", &AtomicBool::new(false), &close).expect("open Event Viewer");
-        assert!(close.attach(&target));
+        assert!(close.attach(&application));
+        let target = application.displayed_target().expect("Event Viewer window");
         let verify = (|| {
             let geometry = WindowFrame::read(target.hwnd()).ok_or("read Event Viewer frame")?;
             let bounds = geometry.captured();
@@ -683,9 +802,10 @@ mod tests {
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
         for tool in ["control_panel", "reliability_monitor"] {
             let close = ApplicationClose::default();
-            let target = open(tool, &AtomicBool::new(false), &close)
+            let application = open(tool, &AtomicBool::new(false), &close)
                 .unwrap_or_else(|error| panic!("{tool}: {error}"));
-            assert!(close.attach(&target));
+            assert!(close.attach(&application));
+            let target = application.displayed_target().expect("shell tool window");
             let verify = verify_nonblank_frame(&target);
             close.request();
             verify.unwrap_or_else(|error| panic!("{tool}: {error}"));
@@ -711,9 +831,10 @@ mod tests {
             .unwrap();
         crate::set_runtime(runtime.handle().clone());
         let close = ApplicationClose::default();
-        let target =
+        let application =
             open("crucible_tests", &AtomicBool::new(false), &close).expect("open Crucible");
-        assert!(close.attach(&target));
+        assert!(close.attach(&application));
+        let target = application.displayed_target().expect("Crucible window");
         let verify = verify_nonblank_frame(&target);
         close.request();
         verify.expect("capture Crucible's interactive console");

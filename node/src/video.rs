@@ -1661,10 +1661,12 @@ fn run_capture(
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
             return Err(error);
         }
-        let target = crate::win_app::open(tool, stop, close).inspect_err(|error| {
+        use crate::win_app::ApplicationWindow;
+
+        let application = crate::win_app::open(tool, stop, close).inspect_err(|error| {
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
         })?;
-        if !close.attach(&target) {
+        if !close.attach(&application) {
             return Ok(());
         }
         let fps = tune.fps().clamp(1, 15);
@@ -1672,16 +1674,10 @@ fn run_capture(
         let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
         let mut stats = StreamStats::new(route_id, encoder.mode());
         let mut capture = None;
+        let mut captured_window = None;
         let mut last_frame: Option<(Instant, xcap::image::RgbaImage)> = None;
         while !stop.load(Ordering::Acquire) {
             let began = Instant::now();
-            if !target.alive() {
-                reporter.report(
-                    VideoStatusState::GrabFailed,
-                    Some("The application was closed on the host.".into()),
-                );
-                return Ok(());
-            }
             desktop.follow();
             if desktop.on_secure_desktop() {
                 capture = None;
@@ -1690,7 +1686,45 @@ fn run_capture(
                     VideoStatusState::GrabFailed,
                     Some("Sign in to Windows to resume this application.".into()),
                 );
-            } else if target.minimized() {
+                std::thread::sleep(interval);
+                continue;
+            }
+            let target = match application.window() {
+                ApplicationWindow::Showing(window) => window,
+                ApplicationWindow::BetweenDialogs => {
+                    capture = None;
+                    last_frame = None;
+                    reporter.report(
+                        VideoStatusState::GrabFailed,
+                        Some("Waiting for the next Disk Cleanup window…".into()),
+                    );
+                    std::thread::sleep(interval);
+                    continue;
+                }
+                ApplicationWindow::Closed => {
+                    reporter.report(
+                        VideoStatusState::GrabFailed,
+                        Some("The application was closed on the host.".into()),
+                    );
+                    return Ok(());
+                }
+            };
+            if captured_window
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, &target))
+            {
+                capture = None;
+                last_frame = None;
+                if captured_window.is_some() {
+                    reporter.report(
+                        VideoStatusState::GrabFailed,
+                        Some("Opening the next Disk Cleanup window…".into()),
+                    );
+                }
+                captured_window = Some(target.clone());
+                refresh.store(true, Ordering::Relaxed);
+            }
+            if target.minimized() {
                 capture = None;
                 last_frame = None;
                 reporter.report(
@@ -1698,16 +1732,23 @@ fn run_capture(
                     Some("The application is minimized on the host.".into()),
                 );
             } else {
-                if capture.is_none() {
-                    capture = Some(target.capture().inspect_err(|error| {
-                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
-                    })?);
-                }
-                let result = capture.as_mut().expect("capture started")();
+                let result = (|| {
+                    if capture.is_none() {
+                        capture = Some(target.capture()?);
+                    }
+                    capture.as_mut().expect("capture started")()
+                })();
                 match result {
                     Ok(Some(image)) => last_frame = Some((began - Duration::from_secs(1), image)),
                     Ok(None) => {}
                     Err(error) => {
+                        // The previous HWND can close while its capture worker
+                        // is returning a frame. Rebind only if the dialog changed.
+                        if !matches!(application.window(), ApplicationWindow::Showing(window) if Arc::ptr_eq(&window, &target))
+                        {
+                            std::thread::sleep(interval);
+                            continue;
+                        }
                         reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
                         return Err(error);
                     }

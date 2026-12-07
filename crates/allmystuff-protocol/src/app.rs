@@ -947,6 +947,7 @@ pub enum AppControl {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ToolboxOperation {
     Catalog,
+    Health,
     Start {
         tool: String,
     },

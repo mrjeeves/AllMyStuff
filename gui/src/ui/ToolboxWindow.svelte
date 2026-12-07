@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { openVideoWindow, setWindowTitle, toolboxCatalog, toolboxStart, toolboxStatus, type ToolboxRun, type ToolboxTool } from "../tauri";
-  import { describeToolboxRun } from "../toolbox-progress";
+  import { openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxRun, type ToolboxTool } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
+  import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
 
   let { peer, support }: { peer: string; support: boolean } = $props();
   const remote = $derived(peer !== "local");
@@ -14,24 +14,72 @@
     { id: "checks", label: "Checks" },
     { id: "repairs", label: "Repairs" },
     { id: "desktop", label: "Desktop tools" },
-    { id: "advanced", label: "Advanced" },
+    { id: "advanced", label: "System utilities" },
   ] as const;
+  const indicators = {
+    passed: { symbol: "✓", label: "Passed" },
+    attention: { symbol: "!", label: "Needs attention" },
+    issue: { symbol: "!", label: "Action needed" },
+    unknown: { symbol: "?", label: "Unavailable" },
+  } as const;
+  const timestamps = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   let tools = $state<ToolboxTool[]>([]);
+  let checks = $state<ToolboxCheck[]>([]);
   let runs = $state<ToolboxRun[]>([]);
   let statusErrors = $state<Record<string, { message: string; unavailable: boolean }>>({});
   let starting = $state<string[]>([]);
   let loading = $state(true);
   let error = $state("");
+  let healthError = $state("");
+  let canElevate = $state(true);
+  let healthLoading = $state(false);
+  let wizard = $state<boolean | undefined>();
   let advanced = $state(false);
+  const passed = $derived(checks.filter((check) => check.state === "passed").length);
+  const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
+  const needsElevation = $derived(!canElevate && checks.some((check) =>
+    tools.some((tool) => tool.elevated && (tool.id === check.action?.tool || tool.id === check.fix?.tool))));
   let disposed = false;
+  let refreshAfterHealth = false;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function loadCatalog() {
     loading = true;
     error = "";
-    try { tools = (await toolboxCatalog(peer)).tools; }
+    try {
+      const catalog = await toolboxCatalog(peer);
+      if (disposed) return;
+      tools = catalog.tools;
+      wizard = catalog.wizard === true;
+      if (wizard) void refreshHealth();
+      else if (tools.length) advanced = true;
+    }
     catch (reason) { error = String(reason); }
     finally { loading = false; }
+  }
+
+  async function refreshHealth(afterRun = false) {
+    if (!wizard || disposed) return;
+    if (healthLoading) {
+      refreshAfterHealth ||= afterRun;
+      return;
+    }
+    healthLoading = true;
+    healthError = "";
+    try {
+      const snapshot = await toolboxHealth(peer);
+      if (disposed) return;
+      checks = snapshot.checks;
+      canElevate = snapshot.elevated;
+    } catch (reason) {
+      if (!disposed) healthError = String(reason);
+    } finally {
+      healthLoading = false;
+      if (refreshAfterHealth) {
+        refreshAfterHealth = false;
+        void refreshHealth();
+      }
+    }
   }
 
   onMount(() => {
@@ -46,6 +94,7 @@
   $effect(() => { void setWindowTitle(`${support ? "Support" : "Toolbox"} · ${name}`); });
 
   const pendingRun = (run: ToolboxRun) => !run.result && !statusErrors[run.run]?.unavailable;
+  const toolBusy = (id: string) => starting.includes(id) || runs.some((run) => run.tool === id && pendingRun(run));
 
   function scheduleStatus() {
     if (!disposed && statusTimer === undefined && runs.some(pendingRun)) {
@@ -58,9 +107,11 @@
       const pending = runs.filter(pendingRun);
       const statuses = await Promise.allSettled(pending.map((run) => toolboxStatus(peer, run.run)));
       if (disposed) return;
+      let completed = false;
       for (const [index, item] of statuses.entries()) {
         const id = pending[index].run;
         if (item.status === "fulfilled") {
+          completed ||= !!item.value.result;
           runs = runs.map((run) => run.run === item.value.run ? item.value : run);
           delete statusErrors[id];
         } else {
@@ -68,6 +119,7 @@
           statusErrors[id] = { message, unavailable: message.includes("This Toolbox run is no longer available.") };
         }
       }
+      if (completed) void refreshHealth(true);
     } finally {
       statusTimer = undefined;
       scheduleStatus();
@@ -75,6 +127,7 @@
   }
 
   async function launch(tool: ToolboxTool) {
+    if (toolBusy(tool.id) || (tool.elevated && !canElevate)) return;
     error = "";
     starting = [...starting, tool.id];
     try {
@@ -120,8 +173,11 @@
         {#if !support && remote && device}
           <button class="btn small" onclick={() => app.openConsole(device.id)}>Remote Control</button>
         {/if}
-        {#if tools.some((tool) => tool.group === "advanced")}
-          <label><input type="checkbox" bind:checked={advanced} /> Advanced</label>
+        {#if tools.length}
+          <button class="btn small advanced-toggle" class:active={advanced} aria-expanded={advanced}
+            aria-controls="advanced-toolbox" onclick={() => { advanced = !advanced; }}>
+            Advanced <span aria-hidden="true">{advanced ? "▾" : "▸"}</span>
+          </button>
         {/if}
       </div>
     </header>
@@ -132,81 +188,137 @@
       <p>Update AllMyStuff on this device to use its Toolbox.</p>
     {:else if loading}
       <p role="status">Loading tools…</p>
-    {:else if !error && !tools.length}
+    {:else if !error && !tools.length && !wizard}
       <p>This device has no supported Toolbox tools.</p>
     {/if}
-    {#each groups as group (group.id)}
-      {@const available = tools.filter((tool) => tool.group === group.id)}
-      {#if available.length && (group.id !== "advanced" || advanced)}
-        <section class="group">
-          <h2>{group.label}</h2>
-          <div class="tools">
-            {#each available as tool (tool.id)}
-              {@const run = runs.find((entry) => entry.tool === tool.id)}
-              {@const status = run && describeToolboxRun(run)}
-              {@const waiting = run && statusErrors[run.run]}
-              {@const isStarting = starting.includes(tool.id)}
-              {@const busy = isStarting || (run && pendingRun(run))}
-              <div class="tool">
-                <button class="tool-action" disabled={busy} onclick={() => void launch(tool)}>
-                  <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
-                  <span class="verb">
-                    {#if isStarting}
-                      Starting…
-                    {:else if busy}
-                      {#if status?.percent != null}{status.percent}%{/if}
-                    {:else}
-                      {tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" : tool.report ? "Report" : "Run"}
-                    {/if}
-                  </span>
-                </button>
-                {#if run && status && !isStarting}
-                  <div class="tool-status">
-                    <div class="status-line">
-                      <span class:failed={run.result?.success === false || waiting?.unavailable} role="status">
-                        {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : status.phase}
-                      </span>
-                      {#if status.elapsed}<small>{status.elapsed} elapsed</small>{/if}
+    {#if wizard !== undefined}
+      <div class="workspace" class:split={advanced}>
+        <section class="pane wizard" aria-label="Health Wizard">
+          <div class="pane-heading">
+            <div>
+              <h2>Wizard</h2>
+              {#if checks.length}
+                <div class="totals" aria-label="Health overview">
+                  <span class="passed">{passed} of {checks.length} passed</span>
+                  {#if needsAttention}<span class="attention">{needsAttention} need attention</span>{/if}
+                </div>
+              {/if}
+            </div>
+            {#if wizard}
+              <button class="btn small" disabled={healthLoading} onclick={() => void refreshHealth()}>
+                {healthLoading ? "Checking…" : "Refresh status"}
+              </button>
+            {/if}
+          </div>
+          {#if !wizard}
+            <p class="notice">Update AllMyStuff on this device to use Wizard.</p>
+          {:else if healthError}
+            <p class="notice error" role="status">{healthError}{checks.length ? " Showing the last reading." : ""}</p>
+          {:else if healthLoading && !checks.length}
+            <p class="notice" role="status">Reading system health…</p>
+          {/if}
+          {#if needsElevation}
+            <p class="notice">Start Always On or run AMS as administrator to run system scans and repairs.</p>
+          {/if}
+          <ul class="checklist" aria-busy={healthLoading}>
+            {#each checks as check (check.id)}
+              {@const indicator = indicators[check.state]}
+              {@const actions = [check.action, check.fix]}
+              {@const run = runs.find((entry) => actions.some((action) => action?.tool === entry.tool))}
+              <li class="check">
+                <div class="check-body">
+                  <span class="indicator {check.state}" aria-hidden="true">{indicator.symbol}</span>
+                  <div class="check-copy">
+                    <div class="check-title">
+                      <h3>{check.title}</h3>
+                      <span class="check-state {check.state}">{indicator.label}</span>
                     </div>
-                    {#if pendingRun(run)}
-                      {#if status.percent === null}
-                        <progress aria-label={tool.title}></progress>
-                      {:else}
-                        <progress aria-label={tool.title} max={100} value={status.percent}></progress>
-                      {/if}
+                    <p>{check.summary}</p>
+                    {#if check.checked_at !== null}
+                      <small>Checked {timestamps.format(check.checked_at * 1000)}</small>
                     {/if}
-                    {#if waiting || status.detail}
-                      <small class="status-detail" title={waiting?.message ?? status.detail}>{waiting?.message ?? status.detail}</small>
+                    {#if check.last_update_at !== undefined}
+                      <small>Windows updated {timestamps.format(check.last_update_at * 1000)}</small>
                     {/if}
                   </div>
+                  <div class="check-actions">
+                    {#each actions as action}
+                      {#if action}
+                        {@const tool = tools.find((tool) => tool.id === action.tool)}
+                        {#if tool}
+                          <button class="btn small" class:fix={action === check.fix} title={tool.description}
+                            aria-label={`${action.label} · ${check.title}`}
+                            disabled={toolBusy(tool.id) || (tool.elevated && !canElevate)}
+                            onclick={() => void launch(tool)}>
+                            {starting.includes(tool.id) ? "Starting…" : toolBusy(tool.id) ? "Running…" : action.label}
+                          </button>
+                        {/if}
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
+                {#if run}
+                  <ToolboxRunStatus {run} title={check.title} waiting={statusErrors[run.run]} />
                 {/if}
-              </div>
+              </li>
             {/each}
-          </div>
+          </ul>
+          {#if runs.length}
+            <section class="group activity">
+              <h3>Activity</h3>
+              {#each runs as run, index (run.run)}
+                {@const waiting = statusErrors[run.run]}
+                <details open={index === 0 || pendingRun(run)}>
+                  <summary>
+                    <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
+                    <span class:failed={run.result?.success === false}>
+                      {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
+                    </span>
+                  </summary>
+                  {#if run.result?.output || run.output}
+                    <pre>{run.result?.output ?? run.output}</pre>
+                  {/if}
+                  {#if run.result}
+                    <button class="btn small" onclick={() => exportOutput(run)}>Export output</button>
+                  {/if}
+                </details>
+              {/each}
+            </section>
+          {/if}
         </section>
-      {/if}
-    {/each}
-    {#if runs.length}
-      <section class="group">
-        <h2>Activity</h2>
-        {#each runs as run, index (run.run)}
-          {@const waiting = statusErrors[run.run]}
-          <details open={index === 0 || pendingRun(run)}>
-            <summary>
-              <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
-              <span class:failed={run.result?.success === false}>
-                {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
-              </span>
-            </summary>
-            {#if run.result?.output || run.output}
-              <pre>{run.result?.output ?? run.output}</pre>
-            {/if}
-            {#if run.result}
-              <button class="btn small" onclick={() => exportOutput(run)}>Export output</button>
-            {/if}
-          </details>
-        {/each}
-      </section>
+        {#if advanced}
+          <section class="pane advanced" id="advanced-toolbox" aria-label="Advanced Toolbox">
+            <div class="pane-heading"><h2>Advanced</h2></div>
+            {#each groups as group (group.id)}
+              {@const available = tools.filter((tool) => tool.group === group.id)}
+              {#if available.length}
+                <section class="group">
+                  <h3>{group.label}</h3>
+                  <div class="tools">
+                    {#each available as tool (tool.id)}
+                      {@const run = runs.find((entry) => entry.tool === tool.id)}
+                      <div class="tool">
+                        <button class="tool-action" disabled={toolBusy(tool.id) || (tool.elevated && !canElevate)}
+                          onclick={() => void launch(tool)}>
+                          <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
+                          <span class="verb">
+                            {starting.includes(tool.id) ? "Starting…" : toolBusy(tool.id) ? "Running…" :
+                              tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" :
+                              tool.report ? "Report" : "Run"}
+                          </span>
+                        </button>
+                        {#if run && !starting.includes(tool.id)}
+                          <ToolboxRunStatus {run} title={tool.title} waiting={statusErrors[run.run]} />
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                </section>
+              {/if}
+            {/each}
+          </section>
+        {/if}
+      </div>
     {/if}
   </section>
 </main>
@@ -215,24 +327,51 @@
   .toolbox { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
   .with-chat { grid-template-columns: clamp(15rem, 30%, 22rem) minmax(0, 1fr); }
   aside { min-height: 0; border-inline-end: 1px solid var(--line); }
-  .content { min-width: 0; min-height: 0; padding: 1.2rem; overflow: auto; }
+  .content { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
   header, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
-  h1, h2, p { margin: 0; }
+  header { padding: 0.82rem 1.1rem; border-bottom: 1px solid var(--line); }
+  h1, h2, h3, p { margin: 0; }
   h1 { font-size: 1.55rem; }
   p, small { color: var(--ink-soft); }
-  .actions label { color: var(--ink-soft); font-size: 0.83rem; display: flex; gap: 0.3rem; align-items: center; }
-  .group { display: grid; gap: 0.48rem; margin-top: 1rem; }
-  h2 { font-size: 0.94rem; }
-  .tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.44rem; align-items: start; }
+  .advanced-toggle { display: inline-flex; align-items: center; gap: 0.45rem; }
+  .advanced-toggle.active { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent); }
+  .workspace { display: grid; flex: 1; min-height: 0; }
+  .workspace.split { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .pane { min-width: 0; overflow: auto; padding: 1rem 1.1rem; }
+  .wizard > * { max-width: 52rem; margin-inline: auto; }
+  .advanced { background: var(--surface); border-inline-start: 1px solid var(--line); }
+  .pane-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0.45rem; margin-bottom: 0.8rem; }
+  h2 { font-size: 1.11rem; }
+  .totals { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; font-size: 0.78rem; margin-top: 0.22rem; }
+  .checklist { display: grid; gap: 0.48rem; list-style: none; padding: 0; margin-block: 0; }
+  .check { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); min-width: 0; }
+  .check-body { padding: 0.68rem 0.72rem; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0.48rem 0.62rem; }
+  .indicator { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--surface-2); font-weight: 750; }
+  .passed { color: var(--ok); }
+  .attention { color: var(--warn); }
+  .issue { color: var(--danger); }
+  .unknown { color: var(--ink-soft); }
+  .indicator.passed { background: var(--ok-soft); }
+  .indicator.attention { background: var(--warn-soft); }
+  .indicator.issue { background: var(--danger-soft); }
+  .check-copy { display: grid; gap: 0.25rem; }
+  .check-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.18rem 0.55rem; }
+  .check-title h3 { font-size: 0.97rem; font-weight: 680; }
+  .check-state { font-size: 0.72rem; font-weight: 650; }
+  .check-copy p { font-size: 0.83rem; line-height: 1.4; }
+  .check-copy small { font-size: 0.72rem; }
+  .check-actions { display: grid; justify-items: end; gap: 0.28rem; max-width: 10rem; }
+  .check-actions .fix { color: var(--accent-ink); }
+  .notice { font-size: 0.8rem; margin-bottom: 0.65rem; color: var(--ink-soft); }
+  .content > p, .content > .error { padding: 0.7rem 1.1rem; }
+  .group { display: grid; gap: 0.48rem; margin-top: 0.9rem; }
+  .group h3 { font-size: 0.86rem; }
+  .tools { display: grid; gap: 0.38rem; }
   .tool { min-width: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); }
+  .advanced .tool { background: var(--bg); }
   .tool-action { width: 100%; color: inherit; background: transparent; border: 0; border-radius: inherit; padding: 0.62rem 0.68rem; display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; text-align: start; }
   .tool:has(.tool-action:hover:not(:disabled)) { border-color: var(--accent); background: var(--surface-2); }
-  .tool-action:disabled { cursor: wait; }
-  .tool-status { display: grid; gap: 0.25rem; border-top: 1px solid var(--line); padding: 0.42rem 0.68rem 0.55rem; }
-  .status-line { display: flex; justify-content: space-between; gap: 0.4rem; font-size: 0.78rem; font-weight: 600; }
-  .status-line small { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-  .tool-status progress { width: 100%; height: 0.35rem; accent-color: var(--accent); }
-  .status-detail { font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-action:disabled { opacity: 0.7; }
   .copy { display: grid; gap: 0.18rem; }
   .verb { color: var(--accent-ink); font-size: 0.76rem; font-weight: 650; text-align: end; }
   details { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0.45rem 0.65rem; background: var(--surface); }
@@ -240,5 +379,14 @@
   summary > span { float: inline-end; color: var(--ink-soft); }
   pre { background: var(--bg); padding: 0.65rem; border-radius: var(--r-sm); overflow: auto; max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .error, .failed { color: var(--danger); }
-  .error { margin-top: 0.7rem; }
+  @container (max-width: 42rem) {
+    .workspace { overflow: auto; align-content: start; }
+    .workspace.split { grid-template-columns: minmax(0, 1fr); }
+    .pane { overflow: visible; }
+    .advanced { border-inline-start: 0; border-top: 1px solid var(--line); }
+  }
+  @container (max-width: 27rem) {
+    .check-body { grid-template-columns: auto minmax(0, 1fr); }
+    .check-actions { grid-column: 2; display: flex; flex-wrap: wrap; max-width: none; }
+  }
 </style>

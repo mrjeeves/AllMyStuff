@@ -220,6 +220,8 @@ const TOOLS: &[Tool] = &[
             "--type=service",
             "--state=failed",
             "--no-pager",
+            "--no-legend",
+            "--plain",
             "--full",
         ],
     )

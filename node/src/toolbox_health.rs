@@ -1,0 +1,516 @@
+//! Small, device-local health snapshots for the Toolbox wizard. Scans still
+//! run through Toolbox jobs and keep their normal progress and permissions.
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    Passed,
+    Attention,
+    Issue,
+    Unknown,
+}
+
+#[derive(Clone, Serialize)]
+pub(crate) struct Check {
+    id: &'static str,
+    title: &'static str,
+    state: State,
+    summary: String,
+    checked_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_update_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<Action>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Action {
+    tool: &'static str,
+    label: &'static str,
+}
+
+impl Check {
+    fn new(
+        id: &'static str,
+        title: &'static str,
+        state: State,
+        summary: impl Into<String>,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            state,
+            summary: summary.into(),
+            checked_at: None,
+            last_update_at: None,
+            action: None,
+            fix: None,
+        }
+    }
+
+    fn action(mut self, tool: &'static str, label: &'static str) -> Self {
+        self.action = Some(Action { tool, label });
+        self
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Health {
+    snapshot: Mutex<Option<(Instant, Vec<Check>)>>,
+}
+
+impl Health {
+    pub(crate) async fn snapshot(&self) -> Vec<Check> {
+        // Coalesce health reads from more than one console on the same device.
+        let mut snapshot = self.snapshot.lock().await;
+        if let Some((at, checks)) = &*snapshot {
+            if at.elapsed() < Duration::from_secs(3) {
+                return checks.clone();
+            }
+        }
+        #[allow(unused_mut)]
+        let mut checks = vec![storage().await];
+        #[cfg(windows)]
+        {
+            let (history, native) = tokio::join!(
+                async {
+                    tokio::task::spawn_blocking(read_history)
+                        .await
+                        .unwrap_or_default()
+                },
+                windows_evidence(),
+            );
+            checks.splice(0..0, windows_checks(history, native));
+        }
+        #[cfg(target_os = "linux")]
+        if super::catalog(false)
+            .iter()
+            .any(|tool| tool.id == "linux_failed_services")
+        {
+            checks.push(linux_services().await);
+        }
+        *snapshot = Some((Instant::now(), checks.clone()));
+        checks
+    }
+
+    pub(crate) async fn record(&self, tool: &str, started_at: u64, result: &super::ResultSummary) {
+        let Some(outcome) = result
+            .exit_code
+            .and_then(|code| scan_outcome(tool, code, &result.output))
+        else {
+            return;
+        };
+        let record = Scan {
+            started_at,
+            finished_at: now(),
+            outcome,
+        };
+        let mut snapshot = self.snapshot.lock().await;
+        if let Err(error) = tokio::task::spawn_blocking({
+            let tool = tool.to_owned();
+            move || save_scan(&tool, record)
+        })
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error)))
+        {
+            tracing::warn!(%error, "could not save Toolbox check result");
+        }
+        *snapshot = None;
+    }
+}
+
+pub(crate) fn conflicts(active: &str, requested: &str) -> bool {
+    matches!(
+        (active, requested),
+        ("sfc" | "dism", "sfc" | "dism") | ("chkdsk", "chkdsk")
+    )
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+pub(crate) fn can_run_elevated() -> bool {
+    #[cfg(windows)]
+    return crate::win_privilege::current_posture().integrity
+        >= crate::win_privilege::Integrity::High;
+    #[cfg(not(windows))]
+    false
+}
+
+async fn storage() -> Check {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let measured = tokio::task::spawn_blocking(|| {
+        #[cfg(windows)]
+        let path = super::windows::system_directory();
+        #[cfg(target_os = "macos")]
+        let path = if std::path::Path::new("/System/Volumes/Data").is_dir() {
+            PathBuf::from("/System/Volumes/Data")
+        } else {
+            PathBuf::from("/")
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let path = PathBuf::from("/");
+        fs2::statvfs(path).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    let measured = measured.filter(|info| info.total_space() > 0);
+    let mut check = if let Some(info) = &measured {
+        let total = info.total_space();
+        let free = info.available_space();
+        let low = free < GIB || (free < 10 * GIB && free.saturating_mul(10) < total);
+        let summary = format!(
+            "{:.1} GiB available of {:.1} GiB.",
+            free as f64 / GIB as f64,
+            total as f64 / GIB as f64
+        );
+        Check::new(
+            "storage",
+            "System storage",
+            if low { State::Attention } else { State::Passed },
+            summary,
+        )
+    } else {
+        Check::new(
+            "storage",
+            "System storage",
+            State::Unknown,
+            "Free space could not be measured.",
+        )
+    };
+    check.checked_at = measured.map(|_| now());
+    #[cfg(windows)]
+    if check.state == State::Attention {
+        check.fix = Some(Action {
+            tool: "disk_cleanup",
+            label: "Open Disk Cleanup",
+        });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        check = check.action("linux_disk_space", "Inspect volumes");
+    }
+    check
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_services() -> Check {
+    let output = super::Output::default();
+    let read = tokio::time::timeout(
+        Duration::from_secs(4),
+        super::run("linux_failed_services", false, &output),
+    )
+    .await;
+    let mut check = match read {
+        Ok(Ok(result)) if result.success => {
+            let count = output
+                .snapshot()
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count();
+            let summary = match count {
+                0 => "No failed systemd services.".into(),
+                1 => "1 systemd service has failed.".into(),
+                count => format!("{count} systemd services have failed."),
+            };
+            let mut check = Check::new(
+                "services",
+                "System services",
+                if count == 0 {
+                    State::Passed
+                } else {
+                    State::Issue
+                },
+                summary,
+            );
+            check.checked_at = Some(now());
+            check
+        }
+        _ => Check::new(
+            "services",
+            "System services",
+            State::Unknown,
+            "Could not read systemd status.",
+        ),
+    };
+    check = check.action("linux_failed_services", "View services");
+    check
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Clean,
+    Repaired,
+    Issues,
+    Inconclusive,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+struct Scan {
+    started_at: u64,
+    finished_at: u64,
+    outcome: Outcome,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct History {
+    sfc: Option<Scan>,
+    chkdsk: Option<Scan>,
+}
+
+fn history_path() -> Option<PathBuf> {
+    Some(allmystuff_protocol::myownmesh_state_dir()?.join("allmystuff-toolbox-health.json"))
+}
+
+fn read_history() -> History {
+    history_path().map_or_else(History::default, |path| crate::persist::load_json(&path))
+}
+
+fn save_scan(tool: &str, record: Scan) -> std::io::Result<()> {
+    let path = history_path().ok_or_else(|| std::io::Error::other("no node state directory"))?;
+    let mut history = read_history();
+    match tool {
+        "sfc" => history.sfc = Some(record),
+        "chkdsk" => history.chkdsk = Some(record),
+        _ => return Ok(()),
+    }
+    crate::persist::write_atomic(&path, &serde_json::to_vec(&history)?)
+}
+
+fn scan_outcome(tool: &str, code: i32, output: &str) -> Option<Outcome> {
+    match tool {
+        "chkdsk" => Some(match code {
+            0 => Outcome::Clean,
+            1 => Outcome::Repaired,
+            // CHKDSK uses code 2 for several different outcomes.
+            2 => Outcome::Inconclusive,
+            _ => Outcome::Issues,
+        }),
+        "sfc" => {
+            let text = output.to_ascii_lowercase();
+            Some(
+                if text.contains("unable to fix some") || text.contains("unable to repair some") {
+                    Outcome::Issues
+                } else if code != 0 {
+                    Outcome::Inconclusive
+                } else if text.contains("did not find any integrity violations") {
+                    Outcome::Clean
+                } else if text.contains("successfully repaired them") {
+                    Outcome::Repaired
+                } else {
+                    Outcome::Inconclusive
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn run_succeeded(tool: &str, code: Option<i32>, output: &str, fallback: bool) -> bool {
+    match code.and_then(|code| scan_outcome(tool, code, output)) {
+        Some(Outcome::Clean | Outcome::Repaired) => true,
+        Some(Outcome::Issues) => false,
+        _ => fallback,
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Default, Deserialize)]
+struct WindowsEvidence {
+    update_history_read: bool,
+    last_update_at: Option<u64>,
+    reboot_required: Option<bool>,
+    sfc: Option<Scan>,
+}
+
+#[cfg(windows)]
+async fn windows_evidence() -> WindowsEvidence {
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let mut command = tokio::process::Command::new(
+        super::windows::system_directory().join("WindowsPowerShell/v1.0/powershell.exe"),
+    );
+    command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("toolbox_health_windows.ps1"),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(7), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
+            serde_json::from_slice(&output.stdout).unwrap_or_default()
+        }
+        _ => WindowsEvidence::default(),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn windows_checks(history: History, native: WindowsEvidence) -> [Check; 3] {
+    let sfc = match (history.sfc, native.sfc) {
+        (Some(known), Some(external))
+            if external.finished_at >= known.started_at
+                && (known.outcome == Outcome::Inconclusive
+                    || external.finished_at > known.finished_at) =>
+        {
+            Some(external)
+        }
+        (known, external) => known.or(external),
+    };
+    let update = native.last_update_at;
+    let (state, message) = match sfc {
+        Some(scan) if update.is_some_and(|updated| scan.started_at <= updated) => (
+            State::Attention,
+            "Run a scan after the latest Windows update.",
+        ),
+        Some(Scan {
+            outcome: Outcome::Issues,
+            ..
+        }) => (State::Issue, "Some system files could not be repaired."),
+        Some(Scan {
+            outcome: Outcome::Inconclusive,
+            ..
+        }) => (
+            State::Attention,
+            "The last scan did not confirm that system files are healthy.",
+        ),
+        Some(_) if native.reboot_required == Some(true) => (
+            State::Attention,
+            "Windows Update is waiting for a restart. Recheck system files afterward.",
+        ),
+        Some(_) if !native.update_history_read => (
+            State::Attention,
+            "A scan finished, but Windows Update history is unavailable.",
+        ),
+        Some(Scan {
+            outcome: Outcome::Repaired,
+            ..
+        }) => (
+            State::Passed,
+            "System File Checker repaired the files it found.",
+        ),
+        Some(_) => (State::Passed, "No integrity violations found."),
+        None => (
+            State::Attention,
+            "No completed scan was found. Check the protected Windows system files.",
+        ),
+    };
+    let mut files =
+        Check::new("system_files", "System File Checker", state, message).action("sfc", "Recheck");
+    files.checked_at = sfc.map(|scan| scan.finished_at);
+    files.last_update_at = update;
+    if state == State::Issue {
+        files.fix = Some(Action {
+            tool: "dism",
+            label: "Repair Windows image",
+        });
+    }
+
+    let (state, summary) = match history.chkdsk.map(|scan| scan.outcome) {
+        Some(Outcome::Clean) => (
+            State::Passed,
+            "The online system drive scan found no errors.",
+        ),
+        Some(Outcome::Repaired) => (State::Passed, "The last online scan repaired drive errors."),
+        Some(Outcome::Issues) => (
+            State::Issue,
+            "The online scan could not check or repair the drive.",
+        ),
+        Some(Outcome::Inconclusive) => (
+            State::Attention,
+            "Review the last scan output or run it again.",
+        ),
+        None => (
+            State::Attention,
+            "No online system drive scan recorded in AllMyStuff.",
+        ),
+    };
+    let mut disk =
+        Check::new("system_drive", "System drive scan", state, summary).action("chkdsk", "Recheck");
+    disk.checked_at = history.chkdsk.map(|scan| scan.finished_at);
+
+    let (state, summary) = match native.reboot_required {
+        Some(false) => (
+            State::Passed,
+            "Windows Update is not waiting for a restart.",
+        ),
+        Some(true) => (
+            State::Attention,
+            "Restart Windows to finish installing updates.",
+        ),
+        None => (
+            State::Unknown,
+            "Could not read the Windows Update restart status.",
+        ),
+    };
+    let mut restart = Check::new("update_restart", "Windows Update restart", state, summary)
+        .action("windows_settings", "Open Settings");
+    restart.checked_at = native.reboot_required.map(|_| now());
+    [files, disk, restart]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_completed_sfc_scan_must_start_after_the_last_update() {
+        let history = || History {
+            sfc: Some(Scan {
+                started_at: 110,
+                finished_at: 130,
+                outcome: Outcome::Clean,
+            }),
+            chkdsk: None,
+        };
+        let evidence = |at| WindowsEvidence {
+            update_history_read: true,
+            last_update_at: Some(at),
+            ..WindowsEvidence::default()
+        };
+        assert_eq!(
+            windows_checks(history(), evidence(109))[0].state,
+            State::Passed
+        );
+        assert_eq!(
+            windows_checks(history(), evidence(120))[0].state,
+            State::Attention
+        );
+        assert_eq!(
+            windows_checks(history(), WindowsEvidence::default())[0].state,
+            State::Attention
+        );
+    }
+
+    #[test]
+    fn sfc_does_not_treat_a_zero_exit_status_as_a_clean_scan() {
+        assert_eq!(
+            scan_outcome("sfc", 0, "Verification 100% complete."),
+            Some(Outcome::Inconclusive)
+        );
+        assert_eq!(
+            scan_outcome(
+                "sfc",
+                0,
+                "Windows Resource Protection did not find any integrity violations."
+            ),
+            Some(Outcome::Clean)
+        );
+        assert_eq!(scan_outcome("sfc", 0, "Windows Resource Protection found corrupt files but was unable to fix some of them."), Some(Outcome::Issues));
+    }
+}

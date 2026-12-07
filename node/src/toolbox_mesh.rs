@@ -21,6 +21,7 @@ pub(super) struct Toolbox {
     calls: Mutex<HashMap<String, Call>>,
     runs: Mutex<HashMap<(String, String), Run>>,
     sequence: AtomicU64,
+    health: crate::toolbox::health::Health,
 }
 
 struct Call {
@@ -52,7 +53,11 @@ impl Mesh {
                 .local_node_id()
                 .is_some_and(|local| super::same_node(node, &local))
         {
-            return self.toolbox_operation("local", &request, operation);
+            return if operation == ToolboxOperation::Health {
+                Ok(self.toolbox_health().await)
+            } else {
+                self.toolbox_operation("local", &request, operation)
+            };
         }
         if !self.peer_supports_feature(node, FEATURE) {
             return Err("Update AllMyStuff on this device to use its Toolbox.".into());
@@ -116,17 +121,35 @@ impl Mesh {
                 if request.is_empty() || request.len() > 96 {
                     return true;
                 }
-                let result = if self.sender_may_drive(from, DrivePlane::Input) {
-                    self.toolbox_operation(pubkey_part(from), request, operation.clone())
+                let result = if !self.sender_may_drive(from, DrivePlane::Input) {
+                    Some(Err(
+                        "Remote Control access is required for this device's Toolbox.".into(),
+                    ))
+                } else if *operation == ToolboxOperation::Health {
+                    None
                 } else {
-                    Err("Remote Control access is required for this device's Toolbox.".into())
-                };
-                let (result, error) = match result {
-                    Ok(value) => (Some(value), None),
-                    Err(error) => (None, Some(error)),
+                    Some(self.toolbox_operation(pubkey_part(from), request, operation.clone()))
                 };
                 let (mesh, peer, request) = (self.clone(), from.to_owned(), request.clone());
                 crate::spawn(async move {
+                    let result = match result {
+                        Some(result) => result,
+                        None => {
+                            let snapshot = mesh.toolbox_health().await;
+                            if mesh.sender_may_drive(&peer, DrivePlane::Input) {
+                                Ok(snapshot)
+                            } else {
+                                Err(
+                                    "Remote Control access is required for this device's Toolbox."
+                                        .into(),
+                                )
+                            }
+                        }
+                    };
+                    let (result, error) = match result {
+                        Ok(value) => (Some(value), None),
+                        Err(error) => (None, Some(error)),
+                    };
                     let _ = mesh
                         .send_control(
                             &peer,
@@ -144,6 +167,13 @@ impl Mesh {
         true
     }
 
+    async fn toolbox_health(&self) -> Value {
+        json!({
+            "checks": self.toolbox.health.snapshot().await,
+            "elevated": crate::toolbox::health::can_run_elevated(),
+        })
+    }
+
     fn toolbox_operation(
         self: &Arc<Self>,
         peer: &str,
@@ -151,9 +181,10 @@ impl Mesh {
         operation: ToolboxOperation,
     ) -> Result<Value, String> {
         match operation {
-            ToolboxOperation::Catalog => {
-                Ok(json!({ "tools": crate::toolbox::catalog(peer != "local") }))
-            }
+            ToolboxOperation::Catalog => Ok(json!({
+                "tools": crate::toolbox::catalog(peer != "local"),
+                "wizard": true,
+            })),
             ToolboxOperation::ResizeWindow {
                 tool,
                 width,
@@ -211,6 +242,13 @@ impl Mesh {
                 if let Some(job) = runs.get(&key) {
                     return Ok(toolbox_status(request, job));
                 }
+                if runs.values().any(|job| {
+                    job.done.is_none() && crate::toolbox::health::conflicts(&job.tool, &tool)
+                }) {
+                    return Err(
+                        "A scan or repair of this kind is already running on this device.".into(),
+                    );
+                }
                 if runs.values().filter(|job| job.done.is_none()).count() >= MAX_ACTIVE {
                     return Err("This device is already running several Toolbox tasks.".into());
                 }
@@ -236,8 +274,12 @@ impl Mesh {
                 drop(runs);
                 let mesh = self.clone();
                 crate::spawn(async move {
+                    let started_at = crate::toolbox::health::now();
                     let result = match crate::toolbox::run(&tool, remote, &output).await {
-                        Ok(result) => json!(result),
+                        Ok(result) => {
+                            mesh.toolbox.health.record(&tool, started_at, &result).await;
+                            json!(result)
+                        }
                         Err(error) => {
                             let transcript = output.snapshot();
                             json!({ "success": false, "output": format!("{error}\n{transcript}") })
@@ -249,7 +291,9 @@ impl Mesh {
                 });
                 Ok(started)
             }
-            ToolboxOperation::Unknown => Err("Unrecognized Toolbox operation.".into()),
+            ToolboxOperation::Health | ToolboxOperation::Unknown => {
+                Err("Unrecognized Toolbox operation.".into())
+            }
         }
     }
 }

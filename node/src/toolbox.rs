@@ -11,6 +11,9 @@ use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+#[path = "toolbox_health.rs"]
+pub(crate) mod health;
+
 #[cfg(target_os = "linux")]
 #[path = "toolbox_linux.rs"]
 mod linux;
@@ -81,6 +84,8 @@ const OUTPUT_LIMIT: usize = 24 * 1024;
 pub(crate) struct ResultSummary {
     pub success: bool,
     pub output: String,
+    #[serde(skip)]
+    pub exit_code: Option<i32>,
 }
 
 pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<ResultSummary, String> {
@@ -98,6 +103,7 @@ pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<Resul
         return Ok(ResultSummary {
             success: true,
             output: "Crucible Tests opened.".into(),
+            exit_code: None,
         });
     }
     let mut command = Command::new(&invocation.program);
@@ -118,6 +124,7 @@ pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<Resul
             return Ok(ResultSummary {
                 success: true,
                 output: format!("{} opened.", invocation.tool.title),
+                exit_code: None,
             });
         }
         let mut child = command
@@ -140,6 +147,7 @@ pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<Resul
         return Ok(ResultSummary {
             success: true,
             output: format!("{} opened.", invocation.tool.title),
+            exit_code: None,
         });
     }
 
@@ -172,8 +180,9 @@ pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<Resul
         output = format!("{}: {status}\n{output}", invocation.tool.title);
     }
     Ok(ResultSummary {
-        success: status.success(),
+        success: health::run_succeeded(id, status.code(), &output, status.success()),
         output: output.trim().into(),
+        exit_code: status.code(),
     })
 }
 

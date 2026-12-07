@@ -2914,13 +2914,31 @@ export interface ToolboxTool {
 export interface ToolboxRun {
   run: string;
   tool: string;
-    elapsed_ms?: number;
+  elapsed_ms?: number;
   output?: string | null;
   result: { success: boolean; output: string } | null;
 }
 
+export interface ToolboxHealthAction {
+  tool: string;
+  label: string;
+}
+
+export interface ToolboxCheck {
+  id: string;
+  title: string;
+  state: "passed" | "attention" | "issue" | "unknown";
+  summary: string;
+  checked_at: number | null;
+  last_update_at?: number;
+  action?: ToolboxHealthAction;
+  fix?: ToolboxHealthAction;
+}
+
 export const toolboxCatalog = (node: string) =>
-  requiredInvoke<{ tools: ToolboxTool[] }>("toolbox", { node, operation: { kind: "catalog" } });
+  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
+export const toolboxHealth = (node: string) =>
+  requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
 export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>

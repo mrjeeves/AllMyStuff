@@ -6,8 +6,8 @@ export const performancePreviewInterval = 30_000;
 export const performancePreviewWindow = 5 * 60_000;
 export const performanceChartGrid = { divisions: 4, inset: 5 } as const;
 
-export const performancePreviewMetrics = ["cpu", "memory", "fleetfiles", "network"] as const;
-export const performanceMetrics = ["cpu", "memory", "gpu", "fleetfiles", "network"] as const;
+export const performancePreviewMetrics = ["cpu", "gpu", "memory", "network"] as const;
+export const performanceMetrics = ["cpu", "gpu", "memory", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
 export type PerformanceScope = "allmystuff" | "system";
 export interface PerformanceTemperature {

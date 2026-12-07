@@ -135,6 +135,8 @@ pub mod operations;
 /// thread priority) — Windows-real, no-op elsewhere.
 pub(crate) mod os_perf;
 pub mod ownership;
+#[cfg(windows)]
+pub mod pawnio;
 mod performance;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod performance_temperatures;

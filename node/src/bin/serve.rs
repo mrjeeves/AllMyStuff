@@ -169,6 +169,11 @@ fn run_cli_verb() -> Option<ExitCode> {
             print!("{}", allmystuff_node::smb_license_notices());
             Some(ExitCode::SUCCESS)
         }
+        #[cfg(windows)]
+        Some("--pawnio-license-notices") => {
+            print!("{}", allmystuff_node::pawnio::LICENSE_NOTICES);
+            Some(ExitCode::SUCCESS)
+        }
         _ => None,
     }
 }

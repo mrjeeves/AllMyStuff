@@ -184,15 +184,135 @@ fn performance_history(
 async fn performance_temperatures(
     window: tauri::Window,
     state: State<'_, AppState>,
+    refresh_cpu: Option<bool>,
 ) -> Result<Value, String> {
     if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
         return Err("Temperatures are available in the Performance workspace.".into());
     }
     state
         .node
-        .request("performance_temperatures", json!({}))
+        .request(
+            "performance_temperatures",
+            json!({ "refresh_cpu": refresh_cpu.unwrap_or(false) }),
+        )
         .await
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn performance_pawnio(
+    window: tauri::Window,
+    install: bool,
+) -> Result<Option<&'static str>, String> {
+    if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return Err("PawnIO setup is available in the Performance workspace.".into());
+    }
+    #[cfg(windows)]
+    return tokio::task::spawn_blocking(move || performance_pawnio_blocking(install))
+        .await
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(windows))]
+    {
+        let _ = install;
+        Ok(None)
+    }
+}
+
+#[cfg(windows)]
+fn performance_pawnio_blocking(install: bool) -> Result<Option<&'static str>, String> {
+    use std::io::Read as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    use allmystuff_node::pawnio;
+
+    const INSTALLER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/PawnIO_setup.exe"));
+    static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    if !pawnio::processor_supported() {
+        return Ok(None);
+    }
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    if !install {
+        return Ok(Some(if INSTALLER.is_empty() {
+            "download"
+        } else {
+            "missing"
+        }));
+    }
+    if INSTALLER.is_empty() {
+        return Ok(Some("download"));
+    }
+
+    let _guard = INSTALL_LOCK
+        .try_lock()
+        .map_err(|_| "PawnIO setup is already open.")?;
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let exe = dir.path().join("PawnIO_setup.exe");
+    std::fs::write(&exe, INSTALLER).map_err(|error| error.to_string())?;
+
+    // Deny writes and deletion while Windows is elevating and running setup.
+    let mut protected = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&exe)
+        .map_err(|error| error.to_string())?;
+    let mut bytes = Vec::with_capacity(INSTALLER.len());
+    protected
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes != INSTALLER {
+        return Err("The staged PawnIO installer did not match the bundled copy.".into());
+    }
+
+    let code = run_windows_elevated(&exe, "", SW_SHOWNORMAL)?;
+    if code == 3010 {
+        return Ok(Some("restart"));
+    }
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    if code == 0 {
+        return Ok(Some("missing"));
+    }
+    Err(format!("PawnIO setup ended with exit code {code}."))
+}
+
+#[cfg(windows)]
+fn pawnio_installed() -> Result<bool, String> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+
+    // The official installer registers this value for all users. A desktop
+    // process may lack permission to query the driver's service handle.
+    let mut size = 0;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows_sys::w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"),
+            windows_sys::w!("InstallLocation"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    match result {
+        ERROR_SUCCESS => Ok(size > 2),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+        error => Err(format!(
+            "Checking PawnIO installation: {}",
+            std::io::Error::from_raw_os_error(error as i32)
+        )),
+    }
 }
 
 #[tauri::command]
@@ -4758,14 +4878,6 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
 /// status.
 #[cfg(windows)]
 fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_FAILED};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, WaitForSingleObject, INFINITE,
-    };
-    use windows_sys::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     let exe = std::env::current_exe().map_err(|e| format!("locating AllMyStuff: {e}"))?;
@@ -4800,6 +4912,28 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
         .map(|arg| windows_quote_argument(arg))
         .collect::<Vec<_>>()
         .join(" ");
+    let code = run_windows_elevated(&exe, &parameters, SW_HIDE)?;
+    Ok(json!({
+        "ok": code == 0,
+        "output": if code == 0 {
+            format!("service {verb}: done")
+        } else {
+            format!("service {verb} failed (exit {code})")
+        },
+    }))
+}
+
+#[cfg(windows)]
+fn run_windows_elevated(exe: &std::path::Path, parameters: &str, show: i32) -> Result<u32, String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_FAILED};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+
     let verb_wide: Vec<u16> = "runas\0".encode_utf16().collect();
     let exe_wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let parameters_wide: Vec<u16> = parameters.encode_utf16().chain(Some(0)).collect();
@@ -4809,14 +4943,14 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
     info.lpVerb = verb_wide.as_ptr();
     info.lpFile = exe_wide.as_ptr();
     info.lpParameters = parameters_wide.as_ptr();
-    info.nShow = SW_HIDE;
+    info.nShow = show;
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         let error = unsafe { GetLastError() };
         if error == ERROR_CANCELLED {
             return Err("Administrator approval was declined.".to_string());
         }
         return Err(format!(
-            "launching elevated AllMyStuff failed: {}",
+            "launching elevated process failed: {}",
             std::io::Error::from_raw_os_error(error as i32)
         ));
     }
@@ -4827,25 +4961,16 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
     if wait == WAIT_FAILED {
         let error = std::io::Error::last_os_error();
         unsafe { CloseHandle(info.hProcess) };
-        return Err(format!("waiting for elevated AllMyStuff failed: {error}"));
+        return Err(format!("waiting for elevated process failed: {error}"));
     }
     let mut code = 0u32;
     if unsafe { GetExitCodeProcess(info.hProcess, &mut code) } == 0 {
         let error = std::io::Error::last_os_error();
         unsafe { CloseHandle(info.hProcess) };
-        return Err(format!(
-            "reading elevated AllMyStuff status failed: {error}"
-        ));
+        return Err(format!("reading elevated process status failed: {error}"));
     }
     unsafe { CloseHandle(info.hProcess) };
-    Ok(json!({
-        "ok": code == 0,
-        "output": if code == 0 {
-            format!("service {verb}: done")
-        } else {
-            format!("service {verb} failed (exit {code})")
-        },
-    }))
+    Ok(code)
 }
 
 /// Quote one argument using the parsing rules used by CommandLineToArgvW.
@@ -5614,6 +5739,11 @@ fn main() {
         print!("{}", allmystuff_node::smb_license_notices());
         return;
     }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--pawnio-license-notices") {
+        print!("{}", allmystuff_node::pawnio::LICENSE_NOTICES);
+        return;
+    }
     if let Some(code) = allmystuff_node::native_smb_helper_if_requested() {
         std::process::exit(if code == std::process::ExitCode::SUCCESS {
             0
@@ -5753,6 +5883,7 @@ fn main() {
             set_performance_foreground,
             performance_history,
             performance_temperatures,
+            performance_pawnio,
             traffic_capture,
             open_performance_window,
             resize_performance_window,

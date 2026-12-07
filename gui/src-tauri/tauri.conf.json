@@ -36,7 +36,9 @@
     "longDescription": "AllMyStuff is a personal mesh for your own machines — remote desktop, screen and file sharing, and CEC remote support, peer-to-peer over your MyOwnMesh network.",
     "externalBin": ["binaries/myownmesh", "binaries/allmystuff-serve"],
     "resources": {
-      "../../docs/THIRD-PARTY-SMB-NOTICES.txt": "licenses/THIRD-PARTY-SMB-NOTICES.txt"
+      "../../docs/THIRD-PARTY-SMB-NOTICES.txt": "licenses/THIRD-PARTY-SMB-NOTICES.txt",
+      "../../node/vendor/pawnio/NOTICE.txt": "licenses/pawnio/NOTICE.txt",
+      "../../node/vendor/pawnio/COPYING": "licenses/pawnio/COPYING"
     },
     "icon": [
       "icons/32x32.png",

@@ -7,7 +7,7 @@
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri, openPerformanceWindow, performanceTemperatures } from "../tauri";
+  import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, performanceTemperatures, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
@@ -46,6 +46,8 @@
   const paused = $derived(monitor.paused);
   let temperatures = $state<PerformanceTemperature[]>([]);
   const cpuPackage = $derived(temperatures.find((sensor) => sensor.kind === "cpu_package"));
+  let pawnio = $state<PerformancePawnIo | null>(null);
+  let pawnioBusy = $state(false);
   const thermalGroups = [
     { label: "CPU", kinds: ["cpu_package", "cpu"] },
     { label: "GPU", kinds: ["gpu"] },
@@ -115,8 +117,43 @@
     : sampleTime ? `${networkRates.length} joined mesh${networkRates.length === 1 ? "" : "es"}` : "Checking daemon");
 
   onMount(() => {
-    if (desktop) void app.loadServiceStatus();
+    if (!desktop) return;
+    void app.loadServiceStatus();
+    void checkPawnio();
+    window.addEventListener("focus", checkPawnio);
+    return () => window.removeEventListener("focus", checkPawnio);
   });
+
+  async function checkPawnio() {
+    if (!desktop || pawnioBusy || pawnio === "restart") return;
+    const status = await performancePawnIo().catch(() => undefined);
+    if (pawnioBusy || status === undefined || status === pawnio) return;
+    const refreshCpu = status === "installed" && (pawnio === "missing" || pawnio === "download");
+    pawnio = status;
+    if (refreshCpu) await refreshPackageTemperature();
+  }
+
+  async function refreshPackageTemperature() {
+    const readings = await performanceTemperatures(true).catch(() => null);
+    if (Array.isArray(readings)) temperatures = readings;
+  }
+
+  async function installPawnio() {
+    if (pawnioBusy) return;
+    pawnioBusy = true;
+    try {
+      pawnio = await performancePawnIo(true);
+      if (pawnio === "download") {
+        await openExternal("https://pawnio.eu/");
+      } else if (pawnio === "installed") {
+        await refreshPackageTemperature();
+      }
+    } catch (error) {
+      app.toast("warn", String(error));
+    } finally {
+      pawnioBusy = false;
+    }
+  }
 
   $effect(() => {
     if (!desktop || !monitor.foreground || paused) return;
@@ -258,7 +295,9 @@
       </section>
     </div>
 
-    <details class="panel thermal-panel">
+    <details class="panel thermal-panel" ontoggle={(event) => {
+      if (event.currentTarget.open) void checkPawnio();
+    }}>
       <summary>
         <span class="thermal-heading">Temperatures</span>
         <span class="thermal-summary">
@@ -269,11 +308,27 @@
           {/each}
         </span>
       </summary>
-      {#if temperatures.length}
+      {#if temperatures.length || pawnio}
         <div class="table-wrap">
           <table aria-label="Hardware temperature readings">
             <thead><tr><th scope="col">Sensor</th><th scope="col">Temperature</th></tr></thead>
             <tbody>
+              {#if pawnio && !cpuPackage}
+                <tr>
+                  <th scope="row">CPU package</th>
+                  <td>
+                    {#if pawnio === "missing" || pawnio === "download"}
+                      <button class="btn small" type="button" onclick={() => void installPawnio()} disabled={pawnioBusy}>
+                        {pawnioBusy ? "Opening setup…" : pawnio === "download" ? "Get PawnIO" : "Install PawnIO"}
+                      </button>
+                    {:else if pawnio === "restart"}
+                      Restart Windows to finish setup
+                    {:else}
+                      <span title="The CPU sensor could not be read. Try with Always On running.">Unavailable</span>
+                    {/if}
+                  </td>
+                </tr>
+              {/if}
               {#each temperatures as sensor}
                 <tr><th scope="row">{sensor.label}</th><td>{temperature(sensor)}</td></tr>
               {/each}

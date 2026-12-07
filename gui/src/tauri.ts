@@ -3310,7 +3310,12 @@ export const setPerformanceForeground = (foreground: boolean) =>
   requiredInvoke<void>("set_performance_foreground", { foreground });
 
 export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
-export const performanceTemperatures = () => requiredInvoke<PerformanceTemperature[]>("performance_temperatures");
+export const performanceTemperatures = (refreshCpu = false) =>
+  requiredInvoke<PerformanceTemperature[]>("performance_temperatures", { refreshCpu });
+
+export type PerformancePawnIo = "missing" | "download" | "installed" | "restart";
+export const performancePawnIo = (install = false) =>
+  requiredInvoke<PerformancePawnIo | null>("performance_pawnio", { install });
 export const trafficCapture = (action?: "start" | "stop") =>
   requiredInvoke<TrafficCaptureStatus>("traffic_capture", { action });
 

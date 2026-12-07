@@ -6,9 +6,12 @@ use std::time::{Duration, Instant};
 
 use super::{percent_from_time, Adapter, Engine, Sample};
 
+type ClientId = (String, u64);
+type EngineTimes = HashMap<String, (u64, u64)>;
+
 #[derive(Default)]
 pub(crate) struct Sampler {
-    drm: BTreeMap<(String, u64), Client>,
+    drm: BTreeMap<ClientId, Client>,
     sampled_at: Option<Instant>,
     devices: Vec<(String, PathBuf)>,
     discovered_at: Option<Instant>,
@@ -17,7 +20,7 @@ pub(crate) struct Sampler {
 
 struct Client {
     owner: (u32, u64),
-    engines: HashMap<String, (u64, u64)>,
+    engines: EngineTimes,
 }
 
 impl Sampler {
@@ -103,7 +106,7 @@ fn amd_devices() -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-fn drm_clients(targets: &[(u32, u64)]) -> BTreeMap<(String, u64), Client> {
+fn drm_clients(targets: &[(u32, u64)]) -> BTreeMap<ClientId, Client> {
     let mut clients = BTreeMap::new();
     for &owner in targets {
         let root = PathBuf::from(format!("/proc/{}", owner.0));
@@ -117,19 +120,17 @@ fn drm_clients(targets: &[(u32, u64)]) -> BTreeMap<(String, u64), Client> {
             let Ok(info) = fs::read_to_string(root.join("fdinfo").join(fd.file_name())) else {
                 continue;
             };
-            if let Some((device, id, engines)) = parse_fdinfo(&info) {
+            if let Some((id, engines)) = parse_fdinfo(&info) {
                 // Duplicate and inherited descriptors account for one DRM
                 // client. The caller supplies the tracked PIDs in stable order.
-                clients
-                    .entry((device, id))
-                    .or_insert(Client { owner, engines });
+                clients.entry(id).or_insert(Client { owner, engines });
             }
         }
     }
     clients
 }
 
-fn parse_fdinfo(info: &str) -> Option<(String, u64, HashMap<String, (u64, u64)>)> {
+fn parse_fdinfo(info: &str) -> Option<(ClientId, EngineTimes)> {
     let fields: HashMap<_, _> = info
         .lines()
         .filter_map(|line| line.split_once(':'))
@@ -157,7 +158,7 @@ fn parse_fdinfo(info: &str) -> Option<(String, u64, HashMap<String, (u64, u64)>)
             Some((name.to_owned(), (time, capacity)))
         })
         .collect();
-    Some((device.to_owned(), id, engines))
+    Some(((device.to_owned(), id), engines))
 }
 
 type Device = *mut c_void;
@@ -336,7 +337,7 @@ mod tests {
 
     #[test]
     fn reads_drm_time_and_capacity_without_treating_capacity_as_an_engine() {
-        let (_, id, engines) = parse_fdinfo(
+        let ((_, id), engines) = parse_fdinfo(
             "drm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t6\n\
              drm-engine-video:\t1500000000 ns\ndrm-engine-capacity-video:\t2\n",
         )

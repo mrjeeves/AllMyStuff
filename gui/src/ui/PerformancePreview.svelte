@@ -1,11 +1,10 @@
 <script lang="ts">
   import {
-    performancePreviewMetrics, performancePercent, performancePreviewWindow, performanceStorageUsed,
+    performancePreviewMetrics, performancePercent, performancePreviewWindow,
     performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope,
   } from "../performance";
   import { humanBytes } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
-  import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
 
   let { history = [], id, scope = "allmystuff" }: {
     history?: readonly PerformancePreviewReading[];
@@ -14,19 +13,18 @@
   } = $props();
   const metrics = {
     cpu: { label: "CPU", title: "AllMyStuff and MyOwnMesh CPU", color: "#94a9ff", minimum: 0.2 },
+    gpu: { label: "GPU", title: "AllMyStuff and MyOwnMesh GPU", color: "#69c3fb", minimum: 0.2 },
     memory: { label: "RAM", title: "AllMyStuff and MyOwnMesh resident memory", color: "#bf9dfb", minimum: 8 * 1024 ** 2 },
     network: { label: "Traffic", title: "MyOwnMesh frames and AllMyStuff live media sent and received", color: "#65d7c2", minimum: 64 },
   };
 
   const latest = $derived(history.at(-1));
   const system = $derived(scope === "system");
-  const storageUsed = $derived(performanceStorageUsed(latest?.fleetfiles, scope));
   const tiles = $derived(performancePreviewMetrics.map((key) => {
-    if (key === "fleetfiles") return { key };
     const { label, title, color, minimum } = metrics[key];
     const value = performanceTrendValue(latest, key, scope);
     const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, key, scope) }));
-    const text = value === null ? "—" : key === "cpu" ? performancePercent(value)
+    const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
     return {
       key, label, title: system ? `System ${label}` : title, color, text, series: [{ points, color }],
@@ -37,15 +35,6 @@
 
 <span class="performance-preview" {id} aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
   {#each tiles as tile (tile.key)}
-    {#if tile.key === "fleetfiles"}
-      <span class="mini" style:--metric-ink="#e9be81">
-        <span class="readout">
-          <span>{system ? "Storage" : "Fleetfiles"}</span>
-          <strong>{storageUsed === null ? "—" : humanBytes(storageUsed)}{!system && storageUsed !== null && latest?.fleetfiles?.recorded_only ? "*" : ""}</strong>
-        </span>
-        <span class="mini-capacity"><FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} labels /></span>
-      </span>
-    {:else}
     <span class="mini" title={tile.title + " · " + tile.text}
       style:--metric-ink={tile.color}>
       <span class="readout"><span>{tile.label}</span><strong>{tile.text}</strong></span>
@@ -54,7 +43,6 @@
           span={performancePreviewWindow} compact />
       </span>
     </span>
-    {/if}
   {/each}
 </span>
 
@@ -92,5 +80,4 @@
   .readout strong { color: var(--ink); font-size: 0.65rem; }
   .readout > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
-  .mini-capacity { display: grid; align-items: center; min-height: 0; padding-inline: 0.25rem; }
 </style>

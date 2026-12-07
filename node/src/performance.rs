@@ -450,7 +450,8 @@ mod desktop {
             media_sent_bytes: MEDIA_SENT.load(Ordering::Relaxed),
             media_received_bytes: MEDIA_RECEIVED.load(Ordering::Relaxed),
         };
-        sampler.sample = Some((now, sample.clone()));
+        // A cold GPU probe may take longer than the cache interval.
+        sampler.sample = Some((Instant::now(), sample.clone()));
         sample
     }
 

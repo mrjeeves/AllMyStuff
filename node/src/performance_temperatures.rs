@@ -27,12 +27,16 @@ pub(crate) struct Temperature {
 type Snapshot = (Instant, Vec<Temperature>);
 static LAST_SAMPLE: LazyLock<Mutex<Option<Snapshot>>> = LazyLock::new(|| Mutex::new(None));
 
-pub(crate) fn sample() -> Vec<Temperature> {
+pub(crate) fn sample(_refresh_cpu: bool) -> Vec<Temperature> {
     // This runs on a blocking worker dedicated to this request. Sharing the
     // cache avoids duplicate probes when both dashboard windows are visible.
     let mut cached = LAST_SAMPLE.lock();
-    if let Some((at, readings)) = cached.as_ref() {
+    if let Some((at, readings)) = cached.as_mut() {
         if at.elapsed() < INTERVAL {
+            #[cfg(windows)]
+            if _refresh_cpu {
+                add_windows_cpu_package(readings);
+            }
             return readings.clone();
         }
     }
@@ -45,10 +49,26 @@ pub(crate) fn sample() -> Vec<Temperature> {
         })
         .collect::<Vec<_>>();
     #[cfg(windows)]
-    readings.extend(windows_gpu_temperatures());
+    {
+        readings.extend(windows_gpu_temperatures());
+        add_windows_cpu_package(&mut readings);
+    }
     readings.sort_by(|a, b| a.label.cmp(&b.label));
     *cached = Some((Instant::now(), readings.clone()));
     readings
+}
+
+#[cfg(windows)]
+fn add_windows_cpu_package(readings: &mut Vec<Temperature>) {
+    readings.retain(|sensor| sensor.kind != Kind::CpuPackage);
+    if let Some(celsius) = crate::pawnio::package_temperature() {
+        readings.push(Temperature {
+            label: "CPU package".into(),
+            celsius,
+            kind: Kind::CpuPackage,
+        });
+        readings.sort_by(|a, b| a.label.cmp(&b.label));
+    }
 }
 
 fn kind(label: &str) -> Kind {

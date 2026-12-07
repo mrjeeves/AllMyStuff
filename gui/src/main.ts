@@ -23,7 +23,12 @@ function showFatal(label: string, err: unknown): void {
   el.textContent = `${label}\n\n${detail}`;
 }
 
-window.addEventListener("error", (e) => showFatal("Uncaught error", e.error ?? e.message));
+window.addEventListener("error", (e) => {
+  // The browser delivers deferred resize notifications on a later frame.
+  // Leave its diagnostic in the console and keep the app visible.
+  if (!e.error && e.message === "ResizeObserver loop completed with undelivered notifications.") return;
+  showFatal("Uncaught error", e.error ?? e.message);
+});
 window.addEventListener("unhandledrejection", (e) =>
   showFatal("Unhandled promise rejection", e.reason),
 );

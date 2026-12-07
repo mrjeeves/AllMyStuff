@@ -95,8 +95,11 @@
   });
 </script>
 
-<canvas bind:this={canvas} bind:clientWidth={width} bind:clientHeight={height} aria-hidden="true"></canvas>
+<span class="surface" bind:clientWidth={width} bind:clientHeight={height} aria-hidden="true">
+  <canvas bind:this={canvas}></canvas>
+</span>
 
 <style>
-  canvas { display: block; width: 100%; height: 100%; min-width: 0; }
+  .surface { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+  canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 </style>

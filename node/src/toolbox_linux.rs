@@ -175,23 +175,6 @@ impl Tool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_desktop_tools_report_even_without_a_graphical_session() {
-        for id in ["linux_settings", "linux_system_monitor", "linux_disks"] {
-            let spec = TOOLS.iter().find(|entry| entry.id == id).unwrap();
-            let invocation = spec
-                .invocation("", true)
-                .expect("headless report available");
-            assert!(invocation.tool.report);
-            assert!(!invocation.tool.open);
-        }
-    }
-}
-
 const TOOLS: &[Tool] = &[
     Tool::check(
         "linux_disk_space",
@@ -410,6 +393,23 @@ pub(super) fn configure(command: &mut Command) {
             "GIO_MODULE_DIR",
         ] {
             command.env_remove(name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_desktop_tools_report_even_without_a_graphical_session() {
+        for id in ["linux_settings", "linux_system_monitor", "linux_disks"] {
+            let spec = TOOLS.iter().find(|entry| entry.id == id).unwrap();
+            let invocation = spec
+                .invocation("", true)
+                .expect("headless report available");
+            assert!(invocation.tool.report);
+            assert!(!invocation.tool.open);
         }
     }
 }

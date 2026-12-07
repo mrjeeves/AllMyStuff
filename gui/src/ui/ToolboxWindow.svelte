@@ -374,6 +374,16 @@
                       <span class="check-state {check.state}">{indicator.label}</span>
                     </div>
                     {#if !check.graphics?.length}<p>{check.summary}</p>{/if}
+                    {#if check.meter}
+                      {@const value = `${Math.round(check.meter.percent)}% ${check.meter.label}`}
+                      <div class="check-meter {check.state}">
+                        <div class="meter-track" role="meter" aria-label={check.title}
+                          aria-valuemin={0} aria-valuemax={100} aria-valuenow={check.meter.percent} aria-valuetext={value}>
+                          <span style:width={`${check.meter.percent}%`}></span>
+                        </div>
+                        <span class="meter-value" aria-hidden="true">{value}</span>
+                      </div>
+                    {/if}
                     {#if check.checked_at !== null}
                       <small>Checked {timestamps.format(check.checked_at * 1000)}</small>
                     {/if}
@@ -572,6 +582,17 @@
   .check-state { font-size: 0.72rem; font-weight: 650; }
   .check-copy p { font-size: 0.83rem; line-height: 1.4; }
   .check-copy small { font-size: 0.72rem; }
+  .check-meter {
+    --meter-color: var(--accent);
+    display: flex; align-items: center; gap: 0.55rem; width: min(100%, 24rem);
+  }
+  .check-meter.attention { --meter-color: var(--warn); }
+  .meter-track {
+    flex: 1; height: 0.42rem; overflow: hidden;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  }
+  .meter-track span { display: block; height: 100%; border-radius: inherit; background: var(--meter-color); }
+  .meter-value { font-size: 0.73rem; font-weight: 650; white-space: nowrap; color: var(--ink-soft); }
   .health-details {
     display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 0.28rem 0.72rem;
     margin: 0; padding: 0.5rem 0.95rem 0.66rem; border-top: 1px solid var(--line);

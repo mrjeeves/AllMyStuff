@@ -278,23 +278,27 @@ impl PipeText {
                 )
             }
             PipeEncoding::Utf16Le | PipeEncoding::Utf16Be => {
-                let code_unit = |pair: &[u8]| match encoding {
-                    PipeEncoding::Utf16Le => u16::from_le_bytes([pair[0], pair[1]]),
-                    _ => u16::from_be_bytes([pair[0], pair[1]]),
+                let code_unit = |pair: &[u8; 2]| match encoding {
+                    PipeEncoding::Utf16Le => u16::from_le_bytes(*pair),
+                    _ => u16::from_be_bytes(*pair),
                 };
-                let mut end = len & !1;
+                let (pairs, tail) = self.pending.as_chunks::<2>();
+                let mut pairs = pairs;
                 if !eof
-                    && end >= 2
-                    && (0xd800..=0xdbff).contains(&code_unit(&self.pending[end - 2..end]))
+                    && pairs
+                        .last()
+                        .is_some_and(|pair| (0xd800..=0xdbff).contains(&code_unit(pair)))
                 {
-                    end -= 2;
+                    pairs = &pairs[..pairs.len() - 1];
                 }
-                let units: Vec<_> = self.pending[..end].chunks_exact(2).map(code_unit).collect();
+                let units: Vec<_> = pairs.iter().map(code_unit).collect();
                 let mut text = String::from_utf16_lossy(&units);
-                if eof && end != len {
+                let end = if eof && !tail.is_empty() {
                     text.push(char::REPLACEMENT_CHARACTER);
-                    end = len;
-                }
+                    len
+                } else {
+                    pairs.len() * 2
+                };
                 (end, text)
             }
         };

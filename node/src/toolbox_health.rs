@@ -36,6 +36,8 @@ pub(crate) struct Check {
     action: Option<Action>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fix: Option<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meter: Option<CheckMeter>,
     #[cfg(windows)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     graphics: Vec<crate::gpu_diagnostics::GpuObservation>,
@@ -48,6 +50,12 @@ struct CheckDetail {
     label: &'static str,
     value: String,
     state: State,
+}
+
+#[derive(Clone, Serialize)]
+struct CheckMeter {
+    percent: f64,
+    label: &'static str,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -74,6 +82,7 @@ impl Check {
             last_update_at: None,
             action: None,
             fix: None,
+            meter: None,
             #[cfg(windows)]
             graphics: Vec::new(),
             details: Vec::new(),
@@ -86,6 +95,11 @@ impl Check {
             label,
             automatic: false,
         });
+        self
+    }
+
+    fn meter(mut self, percent: f64, label: &'static str) -> Self {
+        self.meter = Some(CheckMeter { percent, label });
         self
     }
 
@@ -241,7 +255,7 @@ async fn storage() -> Check {
     let measured = measured.filter(|info| info.total_space() > 0);
     let mut check = if let Some(info) = &measured {
         let total = info.total_space();
-        let free = info.available_space();
+        let free = info.available_space().min(total);
         let low = free < GIB || (free < 10 * GIB && free.saturating_mul(10) < total);
         let summary = format!(
             "{:.1} GiB available of {:.1} GiB.",
@@ -254,6 +268,7 @@ async fn storage() -> Check {
             if low { State::Attention } else { State::Passed },
             summary,
         )
+        .meter(100.0 * (total - free) as f64 / total as f64, "used")
     } else {
         Check::new(
             "storage",
@@ -638,6 +653,11 @@ mod tests {
         let cleanup = storage.fix.unwrap();
         assert_eq!(cleanup.tool, "disk_cleanup");
         assert!(!cleanup.automatic);
+        if storage.state != State::Unknown {
+            let meter = storage.meter.as_ref().unwrap();
+            assert_eq!(meter.label, "used");
+            assert!((0.0..=100.0).contains(&meter.percent));
+        }
     }
 
     #[cfg(windows)]

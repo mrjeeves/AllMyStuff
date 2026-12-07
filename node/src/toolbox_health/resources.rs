@@ -55,7 +55,7 @@ fn temperatures() -> Check {
                 .max_by(f32::total_cmp)
         };
         // These review points match the default hot thresholds in Performance.
-        return temperature_check([
+        temperature_check([
             (
                 "CPU",
                 peak(Kind::CpuPackage).or_else(|| peak(Kind::Cpu)),
@@ -64,7 +64,7 @@ fn temperatures() -> Check {
             ("GPU", peak(Kind::Gpu), 85.0),
             ("Memory", peak(Kind::Memory), 75.0),
             ("Storage", peak(Kind::Storage), 70.0),
-        ]);
+        ])
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     temperatures_unavailable()
@@ -141,7 +141,7 @@ fn memory_check(values: Option<(u64, u64)>) -> Check {
     );
     let state = if low { State::Attention } else { State::Passed };
     #[allow(unused_mut)]
-    let mut check = Check::new("memory", "Memory usage", state, summary);
+    let mut check = Check::new("memory", "Memory usage", state, summary).meter(percent, "used");
     check.checked_at = Some(now());
     #[cfg(windows)]
     {
@@ -164,7 +164,7 @@ fn disk_check(reading: Option<(String, f64)>) -> Check {
                 State::Passed
             };
             let summary = format!("{device} was the busiest drive at {busy:.0}% active time during a two-second sample.");
-            let mut check = Check::new("disk_io", "Disk I/O", state, summary);
+            let mut check = Check::new("disk_io", "Disk I/O", state, summary).meter(busy, "active");
             check.checked_at = Some(now());
             check
         }
@@ -290,6 +290,22 @@ mod tests {
             disk_check(Some(("Disk 0".into(), 98.0))).state,
             State::Attention
         );
-        assert_eq!(disk_check(None).state, State::Unknown);
+        let disk = disk_check(None);
+        assert_eq!(disk.state, State::Unknown);
+        assert!(disk.meter.is_none());
+        assert_eq!(
+            disk_check(Some(("Disk 0".into(), 0.0)))
+                .meter
+                .unwrap()
+                .percent,
+            0.0
+        );
+        assert_eq!(
+            memory_check(Some((64 * GIB, 32 * GIB)))
+                .meter
+                .unwrap()
+                .percent,
+            50.0
+        );
     }
 }

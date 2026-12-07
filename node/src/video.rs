@@ -7054,7 +7054,7 @@ mod tests {
                     peer: String::new(),
                 },
                 on_packet: Arc::new(|_| true),
-                on_status: Arc::new(|_, _| {}),
+                on_status: Arc::new(|_| {}),
                 refresh: Arc::new(AtomicBool::new(false)),
                 idr_ms: idr_ms.clone(),
                 tune: Tune::default(),
@@ -7101,7 +7101,7 @@ mod tests {
                     peer: String::new(),
                 },
                 on_packet: Arc::new(|_| true),
-                on_status: Arc::new(|_, _| {}),
+                on_status: Arc::new(|_| {}),
                 refresh: Arc::new(AtomicBool::new(false)),
                 idr_ms: Arc::new(AtomicU64::new(IDR_MS_TIGHT)),
                 tune: Tune::default(),
@@ -7151,7 +7151,7 @@ mod tests {
         let (_tx, rx) = mpsc::channel::<(Vec<u8>, u32, u32)>();
         let mut stats = StreamStats::new("r", VideoMode::Mjpeg);
         let mut enc = healing_with(StreamEncoder::Mjpeg(test_frame_encoder()));
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         let err = pump_frames_with_stall(
             &stop,
             30,
@@ -7546,7 +7546,7 @@ mod tests {
         )))));
         let sent = Arc::new(Mutex::new(0u32));
         let sent_cb = sent.clone();
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         tx.send((vec![128u8; 64 * 64 * 4], 64, 64)).unwrap();
         let stopper = stop.clone();
         let killer = std::thread::spawn(move || {
@@ -7594,7 +7594,7 @@ mod tests {
         let mut enc = healing_with(StreamEncoder::Mjpeg(test_frame_encoder()));
         let sent = Arc::new(Mutex::new(0u32));
         let sent_cb = sent.clone();
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         tx.send((vec![128u8; 8 * 8 * 4], 8, 8)).unwrap();
         let stopper = stop.clone();
         let killer = std::thread::spawn(move || {

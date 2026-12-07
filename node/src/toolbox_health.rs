@@ -264,7 +264,7 @@ async fn storage() -> Check {
     };
     check.checked_at = measured.map(|_| now());
     #[cfg(windows)]
-    if check.state == State::Attention {
+    {
         check.fix = Some(Action {
             tool: "disk_cleanup",
             label: "Open Disk Cleanup",
@@ -622,6 +622,7 @@ mod tests {
                 println!("  {}: {}", detail.label, detail.value);
             }
             if id == "windows_security" {
+                assert_eq!(check.action.unwrap().tool, "windows_security");
                 assert!(check.details.iter().all(|detail| {
                     matches!(
                         detail.label,
@@ -633,6 +634,10 @@ mod tests {
         assert!(checks
             .iter()
             .any(|check| check.id == "memory" && check.checked_at.is_some()));
+        let storage = checks.iter().find(|check| check.id == "storage").unwrap();
+        let cleanup = storage.fix.unwrap();
+        assert_eq!(cleanup.tool, "disk_cleanup");
+        assert!(!cleanup.automatic);
     }
 
     #[cfg(windows)]

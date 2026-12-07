@@ -145,3 +145,29 @@ fn find_window(pid: u32, hwnd: Option<u32>) -> Result<Option<xcap::Window>, Stri
                 && window.title().is_ok_and(|title| !title.trim().is_empty())
         }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+    #[test]
+    #[ignore = "opens and captures Event Viewer in a signed-in Windows desktop"]
+    fn event_viewer_has_a_capturable_window() {
+        let (target, window) = open(&AtomicBool::new(false)).expect("open Event Viewer");
+        let frame = window.capture_image();
+        if target.alive() {
+            // Close only the Event Viewer process started by this test.
+            unsafe {
+                PostMessageW(target.hwnd(), WM_CLOSE, 0, 0);
+            }
+        }
+        let frame = frame.expect("capture the Event Viewer window");
+        assert!(frame.width() >= 320 && frame.height() >= 240);
+        let first = frame.get_pixel(0, 0);
+        assert!(
+            frame.pixels().any(|pixel| pixel != first),
+            "Event Viewer returned a blank frame"
+        );
+    }
+}

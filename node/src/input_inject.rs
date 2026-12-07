@@ -380,14 +380,21 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                             window_position = target.position(x, y);
                             window_position.is_some()
                         }
-                        InputAction::MouseButton { .. } | InputAction::Wheel { .. } =>
-                            target.cursor_is_inside(),
+                        InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
+                            target.cursor_is_inside()
+                        }
                         InputAction::Key { .. } => true,
                         _ => false,
                     }
                 });
                 if !accepted {
-                    release_native_route(&mut enigo, &mut keys, &mut buttons, &route, lease.generation);
+                    release_native_route(
+                        &mut enigo,
+                        &mut keys,
+                        &mut buttons,
+                        &route,
+                        lease.generation,
+                    );
                     continue;
                 }
             }
@@ -1125,7 +1132,13 @@ mod tests {
     }
 
     fn queue_event(injector: &Injector, route: &str) {
-        injector.apply(route, "peer", InputAction::Unknown, false, Arc::new(|_, _| {}));
+        injector.apply(
+            route,
+            "peer",
+            InputAction::Unknown,
+            false,
+            Arc::new(|_, _| {}),
+        );
     }
 
     #[test]
@@ -1291,7 +1304,13 @@ mod tests {
             "revoked 'a' was never injected"
         );
         injector.begin_route("waiting");
-        injector.apply("waiting", "startup-target", event("c", true), false, on_error);
+        injector.apply(
+            "waiting",
+            "startup-target",
+            event("c", true),
+            false,
+            on_error,
+        );
         assert_eq!(
             target_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             (u32::from('c'), true)

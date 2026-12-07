@@ -172,12 +172,12 @@ pub mod storage_plan;
 /// the same line on NVIDIA, AMD, and Intel boxes.
 #[cfg(windows)]
 pub mod telemetry;
-pub(crate) mod toolbox;
 #[cfg(feature = "host")]
 pub mod terminal;
 #[cfg(not(feature = "host"))]
 #[path = "stubs/terminal.rs"]
 pub mod terminal;
+pub(crate) mod toolbox;
 #[cfg(feature = "host")]
 pub mod video;
 #[cfg(not(feature = "host"))]
@@ -207,9 +207,9 @@ pub(crate) mod windows_cloud_files;
 // Windows screen capture (in-house DXGI). Declared on every target — the
 // module is internally `cfg`-gated to a stub off Windows, exactly as it was
 // when it lived in the GUI binary.
-pub mod win_capture;
 #[cfg(all(windows, feature = "host"))]
 mod win_app;
+pub mod win_capture;
 // Windows privilege posture + desktop following: whether a support session can
 // actually reach elevated repair tooling (Event Viewer, Services, regedit) and
 // the UAC secure desktop, and why not when it can't. Declared on every target

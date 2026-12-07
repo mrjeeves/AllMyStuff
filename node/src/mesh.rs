@@ -14089,7 +14089,9 @@ impl Mesh {
                     if route.from.as_str().ends_with(":application:event_viewer")
                         && !self.sender_may_source_media(&to_node, route)
                     {
-                        tracing::warn!("refused to launch an application without Remote Control access");
+                        tracing::warn!(
+                            "refused to launch an application without Remote Control access"
+                        );
                         return;
                     }
                     let mode = self.pick_outbound_video_mode(route, &to_node);
@@ -14516,8 +14518,22 @@ impl Mesh {
         #[cfg(all(windows, feature = "host"))]
         {
             use allmystuff_graph::{Capability, Flow};
-            caps.push(Capability::new(node.clone(), format!("{node}:application:event_viewer"), "Event Viewer", MediaKind::Display, Flow::Source, "application"));
-            caps.push(Capability::new(node.clone(), format!("{node}:app-control:event_viewer"), "Event Viewer control", MediaKind::Input, Flow::Sink, "application"));
+            caps.push(Capability::new(
+                node.clone(),
+                format!("{node}:application:event_viewer"),
+                "Event Viewer",
+                MediaKind::Display,
+                Flow::Source,
+                "application",
+            ));
+            caps.push(Capability::new(
+                node.clone(),
+                format!("{node}:app-control:event_viewer"),
+                "Event Viewer control",
+                MediaKind::Input,
+                Flow::Sink,
+                "application",
+            ));
         }
         #[cfg(not(feature = "host"))]
         caps.retain(|c| c.origin != "screen" && c.origin != "camera");
@@ -18816,14 +18832,28 @@ impl Mesh {
 
     fn application_input(&self, input: &str, peer: &str) -> (bool, bool) {
         let state = self.state.lock();
-        let Some(session) = state.session.as_ref() else { return (false, false) };
-        let Some(route) = session.route(input) else { return (false, false) };
-        let Some(host) = route.route.to.as_str().strip_suffix(":app-control:event_viewer") else {
+        let Some(session) = state.session.as_ref() else {
+            return (false, false);
+        };
+        let Some(route) = session.route(input) else {
+            return (false, false);
+        };
+        let Some(host) = route
+            .route
+            .to
+            .as_str()
+            .strip_suffix(":app-control:event_viewer")
+        else {
             return (false, false);
         };
         let view = session.active_routes().any(|stream| {
             stream.route.media == MediaKind::Display
-                && stream.route.from.as_str().strip_suffix(":application:event_viewer") == Some(host)
+                && stream
+                    .route
+                    .from
+                    .as_str()
+                    .strip_suffix(":application:event_viewer")
+                    == Some(host)
                 && pubkey_part(stream.peer.as_str()) == pubkey_part(peer)
         });
         (true, view)
@@ -19084,8 +19114,14 @@ impl Mesh {
     /// that describes the far end, which lives on their machine and is checked
     /// by their catalog.
     fn sender_may_source_media(&self, sender: &str, route: &Route) -> bool {
-        if let Some(node) = route.from.as_str().strip_suffix(":application:event_viewer") {
-            if !cfg!(all(windows, feature = "host")) || !self.sender_may_drive(sender, DrivePlane::Input) {
+        if let Some(node) = route
+            .from
+            .as_str()
+            .strip_suffix(":application:event_viewer")
+        {
+            if !cfg!(all(windows, feature = "host"))
+                || !self.sender_may_drive(sender, DrivePlane::Input)
+            {
                 return false;
             }
             // A window source is a narrower form of the existing screen share.

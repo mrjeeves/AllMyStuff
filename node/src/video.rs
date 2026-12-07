@@ -1624,20 +1624,29 @@ fn run_capture(
         while !stop.load(Ordering::Acquire) {
             let began = Instant::now();
             if !target.alive() {
-                reporter.report(VideoStatusState::GrabFailed, Some("Event Viewer was closed on the host.".into()));
+                reporter.report(
+                    VideoStatusState::GrabFailed,
+                    Some("Event Viewer was closed on the host.".into()),
+                );
                 return Ok(());
             }
             if window.is_minimized().unwrap_or(true) {
-                reporter.report(VideoStatusState::GrabFailed, Some("Event Viewer is minimized on the host.".into()));
+                reporter.report(
+                    VideoStatusState::GrabFailed,
+                    Some("Event Viewer is minimized on the host.".into()),
+                );
             } else {
                 match window.capture_image() {
                     Ok(image) if target.alive() => {
                         let (width, height) = image.dimensions();
-                        let packets = encoder.encode(image.into_raw(), width, height, &mut stats)?;
+                        let packets =
+                            encoder.encode(image.into_raw(), width, height, &mut stats)?;
                         reporter.report(VideoStatusState::Ok, None);
                         emit_packets(packets, on_packet, &mut stats);
                     }
-                    Err(error) => reporter.report(VideoStatusState::GrabFailed, Some(error.to_string())),
+                    Err(error) => {
+                        reporter.report(VideoStatusState::GrabFailed, Some(error.to_string()))
+                    }
                     Ok(_) => break,
                 }
             }

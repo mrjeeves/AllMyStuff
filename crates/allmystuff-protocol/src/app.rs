@@ -750,7 +750,10 @@ pub enum SiteControl {
 pub enum AppControl {
     /// A typed Toolbox request, admitted by the receiving device's existing
     /// Remote Control permission.
-    Toolbox { request: String, operation: ToolboxOperation },
+    Toolbox {
+        request: String,
+        operation: ToolboxOperation,
+    },
     ToolboxResult {
         request: String,
         result: Option<serde_json::Value>,
@@ -944,8 +947,12 @@ pub enum AppControl {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ToolboxOperation {
     Catalog,
-    Start { tool: String },
-    Status { run: String },
+    Start {
+        tool: String,
+    },
+    Status {
+        run: String,
+    },
     #[serde(other)]
     Unknown,
 }

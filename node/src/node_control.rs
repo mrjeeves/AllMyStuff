@@ -1969,7 +1969,8 @@ pub async fn dispatch(
         // ---- CEC Support -------------------------------------------------
         "toolbox" => {
             let node: String = try_arg!(arg(a, "node"));
-            let operation: allmystuff_protocol::app::ToolboxOperation = try_arg!(arg(a, "operation"));
+            let operation: allmystuff_protocol::app::ToolboxOperation =
+                try_arg!(arg(a, "operation"));
             json_result(mesh.call_toolbox(&node, operation).await)
         }
         "device_support" => {

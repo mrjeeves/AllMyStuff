@@ -199,10 +199,12 @@ mod imp {
         TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{GetLogicalDrives, QueryDosDeviceW};
-    use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
     use windows_sys::Win32::System::RemoteDesktop::{
-        WTSEnumerateProcessesW, WTSFreeMemory, WTSGetActiveConsoleSessionId,
-        WTSQueryUserToken, WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
+        WTSEnumerateProcessesW, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQueryUserToken,
+        WTS_CURRENT_SERVER_HANDLE, WTS_PROCESS_INFOW,
     };
     use windows_sys::Win32::System::StationsAndDesktops::{
         CloseDesktop, GetThreadDesktop, GetUserObjectInformationW, OpenInputDesktop,
@@ -871,7 +873,10 @@ mod imp {
         // function owns the token, environment and returned process handles.
         unsafe {
             if WTSQueryUserToken(session, &mut token) == 0 {
-                return Err(format!("Finding the signed-in user: {}", std::io::Error::last_os_error()));
+                return Err(format!(
+                    "Finding the signed-in user: {}",
+                    std::io::Error::last_os_error()
+                ));
             }
             let mut environment = std::ptr::null_mut();
             if CreateEnvironmentBlock(&mut environment, token, FALSE) == 0 {
@@ -880,23 +885,39 @@ mod imp {
                 return Err(format!("Loading the user's environment: {error}"));
             }
             let program: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-            let mut command: Vec<u16> = super::quote_command(exe, args).encode_utf16().chain([0]).collect();
+            let mut command: Vec<u16> = super::quote_command(exe, args)
+                .encode_utf16()
+                .chain([0])
+                .collect();
             let mut desktop: Vec<u16> = "WinSta0\\Default".encode_utf16().chain([0]).collect();
             let mut startup: STARTUPINFOW = std::mem::zeroed();
             startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
             startup.lpDesktop = desktop.as_mut_ptr();
             let mut process: PROCESS_INFORMATION = std::mem::zeroed();
-            let directory: Option<Vec<u16>> = exe.parent().map(|path| path.as_os_str().encode_wide().chain([0]).collect());
+            let directory: Option<Vec<u16>> = exe
+                .parent()
+                .map(|path| path.as_os_str().encode_wide().chain([0]).collect());
             let ok = CreateProcessAsUserW(
-                token, program.as_ptr(), command.as_mut_ptr(), std::ptr::null(), std::ptr::null(),
-                FALSE, CREATE_UNICODE_ENVIRONMENT, environment,
-                directory.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()),
-                &startup, &mut process,
+                token,
+                program.as_ptr(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                FALSE,
+                CREATE_UNICODE_ENVIRONMENT,
+                environment,
+                directory
+                    .as_ref()
+                    .map_or(std::ptr::null(), |path| path.as_ptr()),
+                &startup,
+                &mut process,
             );
             let error = std::io::Error::last_os_error();
             DestroyEnvironmentBlock(environment);
             CloseHandle(token);
-            if ok == 0 { return Err(format!("Opening the Windows tool: {error}")); }
+            if ok == 0 {
+                return Err(format!("Opening the Windows tool: {error}"));
+            }
             CloseHandle(process.hThread);
             CloseHandle(process.hProcess);
             Ok(process.dwProcessId)

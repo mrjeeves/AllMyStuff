@@ -1134,7 +1134,12 @@ pub async fn dispatch(
         }
         "disconnect_route" => {
             let route_id: String = try_arg!(arg(a, "route_id"));
-            json_result(mesh.disconnect(route_id).await)
+            let close_application: Option<bool> = try_arg!(opt(a, "close_application"));
+            if close_application.unwrap_or(false) {
+                json_result(mesh.disconnect_application(route_id).await)
+            } else {
+                json_result(mesh.disconnect(route_id).await)
+            }
         }
         "claim_node" => {
             let node: String = try_arg!(arg(a, "node"));

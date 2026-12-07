@@ -335,7 +335,7 @@
     // window, so without the lift the far machine keeps the modifier.
     void onThisWindowClose(() => {
       keys.releaseAll();
-      void app.closeVideoPopout();
+      void app.closeVideoPopout(true);
     }).then((u) => (unlistenClose = u));
     return () => {
       unlistenClose?.();

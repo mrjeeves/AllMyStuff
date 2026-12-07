@@ -760,6 +760,8 @@ impl StatusReporter {
 struct RouteVideo {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    #[cfg(windows)]
+    application_close: Option<Arc<crate::win_app::ApplicationClose>>,
     /// Everything needed to restart this capture on a retune.
     mode: VideoMode,
     source: VideoSource,
@@ -1044,6 +1046,8 @@ impl VideoBridge {
         } else {
             tune
         };
+        #[cfg(windows)]
+        let application_close = matches!(&source, VideoSource::Application(_)).then(Arc::default);
         self.spawn_route(
             route_id,
             mode,
@@ -1051,6 +1055,8 @@ impl VideoBridge {
             tune,
             Arc::new(on_packet),
             Arc::new(on_status),
+            #[cfg(windows)]
+            application_close,
         );
     }
 
@@ -1062,6 +1068,14 @@ impl VideoBridge {
     /// when a peer's link class changes.
     pub fn route_ids(&self) -> Vec<String> {
         self.routes.lock().keys().cloned().collect()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn application_close(
+        &self,
+        route_id: &str,
+    ) -> Option<Arc<crate::win_app::ApplicationClose>> {
+        self.routes.lock().get(route_id)?.application_close.clone()
     }
 
     /// A viewer's Tune (the console pills/slider): the dials change, the
@@ -1140,6 +1154,7 @@ impl VideoBridge {
         tune: Tune,
         on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
         on_status: OnStatus,
+        #[cfg(windows)] application_close: Option<Arc<crate::win_app::ApplicationClose>>,
     ) {
         let stop = Arc::new(AtomicBool::new(false));
         let refresh = Arc::new(AtomicBool::new(false));
@@ -1155,6 +1170,8 @@ impl VideoBridge {
         let status_cb = on_status.clone();
         let id = route_id.clone();
         let src = source.clone();
+        #[cfg(windows)]
+        let capture_close = application_close.clone();
         let thread = std::thread::spawn(move || {
             // This thread exists for the moments the machine is loaded, and
             // its sleeps pace a 60 fps budget — hold the 1 ms timer quantum
@@ -1179,6 +1196,8 @@ impl VideoBridge {
                 tune,
                 cb,
                 status_cb,
+                #[cfg(windows)]
+                capture_close.as_deref(),
             ) {
                 tracing::warn!("{what} capture for {id} stopped: {e}");
             }
@@ -1190,6 +1209,8 @@ impl VideoBridge {
                 RouteVideo {
                     stop,
                     thread: Some(thread),
+                    #[cfg(windows)]
+                    application_close,
                     mode,
                     source,
                     on_packet,
@@ -1563,6 +1584,8 @@ impl VideoBridge {
             old.on_packet.clone(),
             old.on_status.clone(),
         );
+        #[cfg(windows)]
+        let application_close = old.application_close.clone();
         drop(old); // joins the old capture thread; its session releases
         let posture = match tune.posture() {
             Posture::Balanced => "balanced",
@@ -1585,6 +1608,8 @@ impl VideoBridge {
             tune,
             on_packet,
             on_status,
+            #[cfg(windows)]
+            application_close,
         );
     }
 
@@ -1615,12 +1640,14 @@ fn run_capture(
     tune: Tune,
     on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
     on_status: OnStatus,
+    #[cfg(windows)] application_close: Option<&crate::win_app::ApplicationClose>,
 ) -> Result<(), String> {
     let on_packet = &*on_packet;
     let mut reporter = StatusReporter::new(on_status);
 
     #[cfg(windows)]
     if let VideoSource::Application(tool) = source {
+        let close = application_close.expect("application capture has window close state");
         let _awake = wake::DisplayAwake::hold("hosting an application window");
         let mut desktop = crate::win_privilege::DesktopFollower::new();
         desktop.follow();
@@ -1629,9 +1656,12 @@ fn run_capture(
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
             return Err(error);
         }
-        let target = crate::win_app::open(tool, stop).inspect_err(|error| {
+        let target = crate::win_app::open(tool, stop, close).inspect_err(|error| {
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
         })?;
+        if !close.attach(&target) {
+            return Ok(());
+        }
         let fps = tune.fps().clamp(1, 15);
         let interval = Duration::from_secs_f64(1.0 / f64::from(fps));
         let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
@@ -6966,6 +6996,8 @@ mod tests {
             RouteVideo {
                 stop: Arc::new(AtomicBool::new(false)),
                 thread: None,
+                #[cfg(windows)]
+                application_close: None,
                 mode: VideoMode::Mjpeg,
                 source: VideoSource::Screen {
                     monitor: None,
@@ -7011,6 +7043,8 @@ mod tests {
             RouteVideo {
                 stop,
                 thread: Some(thread),
+                #[cfg(windows)]
+                application_close: None,
                 mode: VideoMode::Mjpeg,
                 source: VideoSource::Screen {
                     monitor: None,

@@ -452,6 +452,7 @@ impl Session {
         let _ = peer;
         Some(ControlMessage::Route(RouteControl::Teardown {
             route_id: route_id.to_string(),
+            close_application: false,
         }))
     }
 
@@ -715,7 +716,7 @@ impl Session {
                 }
                 Vec::new()
             }
-            RouteControl::Teardown { route_id } => {
+            RouteControl::Teardown { route_id, .. } => {
                 let mut effects = Vec::new();
                 if let Some(r) = self.routes.get_mut(&route_id) {
                     let was_active = r.is_active();
@@ -1151,6 +1152,7 @@ mod tests {
             "this".into(),
             ControlMessage::Route(RouteControl::Teardown {
                 route_id: "r1".into(),
+                close_application: false,
             }),
         );
         assert_eq!(s.route("r1").unwrap().state, RouteState::TornDown);
@@ -1164,7 +1166,7 @@ mod tests {
 
         assert!(matches!(
             s.teardown("r1"),
-            Some(ControlMessage::Route(RouteControl::Teardown { route_id }))
+            Some(ControlMessage::Route(RouteControl::Teardown { route_id, close_application: false }))
                 if route_id == "r1"
         ));
         assert_eq!(s.route("r1").unwrap().state, RouteState::TornDown);
@@ -1457,6 +1459,7 @@ mod tests {
             "this".into(),
             ControlMessage::Route(RouteControl::Teardown {
                 route_id: "r1".into(),
+                close_application: false,
             }),
         );
         let fx = s.handle(

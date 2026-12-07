@@ -1105,8 +1105,8 @@ export function sendVideoFeedback(
   });
 }
 
-export function disconnectRoute(routeId: string): Promise<null> {
-  return tryInvoke("disconnect_route", { routeId });
+export function disconnectRoute(routeId: string, closeApplication = false): Promise<null> {
+  return tryInvoke("disconnect_route", { routeId, closeApplication });
 }
 
 export function retainRoute(routeId: string): Promise<null> {

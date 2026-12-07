@@ -24,9 +24,10 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER, GWL_STYLE,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WS_THICKFRAME,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
+    GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
+    WS_THICKFRAME,
 };
 mod capture;
 mod settings;
@@ -36,11 +37,47 @@ static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static LAUNCH: Mutex<()> = Mutex::new(());
 
+#[derive(Debug)]
 pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
     process: OwnedHandle,
     settings: bool,
+    closing: AtomicBool,
+}
+
+/// Close intent and the exact native window attached to one video route.
+/// A viewer may close while Windows is still starting the application.
+#[derive(Debug, Default)]
+pub(crate) struct ApplicationClose {
+    state: Mutex<(bool, Option<Arc<Target>>)>,
+}
+
+impl ApplicationClose {
+    pub(crate) fn request(&self) {
+        let mut state = self.state.lock();
+        state.0 = true;
+        let target = state.1.take();
+        drop(state);
+        if let Some(target) = target {
+            target.request_close();
+        }
+    }
+
+    pub(crate) fn attach(&self, target: &Arc<Target>) -> bool {
+        let mut state = self.state.lock();
+        if state.0 {
+            drop(state);
+            target.request_close();
+            return false;
+        }
+        state.1 = Some(target.clone());
+        true
+    }
+
+    fn requested(&self) -> bool {
+        self.state.lock().0
+    }
 }
 
 impl Target {
@@ -78,6 +115,20 @@ impl Target {
 
     pub(crate) fn minimized(&self) -> bool {
         unsafe { IsIconic(self.hwnd()) != 0 }
+    }
+
+    fn request_close(&self) {
+        if self.alive() && !self.closing.swap(true, Ordering::AcqRel) {
+            // Close the same window as the title bar would. Windows and the
+            // app still handle any save prompt and decide when to exit.
+            if unsafe { PostMessageW(self.hwnd(), WM_CLOSE, 0, 0) } == 0 {
+                self.closing.store(false, Ordering::Release);
+                tracing::warn!(
+                    "Windows could not send the application’s close message: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
     }
 
     pub(crate) fn resize(&self, width: u32, height: u32, logical: bool) -> Result<(), String> {
@@ -219,6 +270,7 @@ impl Target {
             pid,
             process,
             settings,
+            closing: AtomicBool::new(false),
         };
         if !target.alive() || (settings && !settings::matches(pid, target.hwnd())) {
             return Err("The application window closed.".into());
@@ -241,12 +293,19 @@ pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
     WINDOWS
         .lock()
         .get(tool)
-        .filter(|window| window.alive())
+        .filter(|window| !window.closing.load(Ordering::Acquire) && window.alive())
         .cloned()
 }
 
-pub(crate) fn open(tool: &str, stop: &AtomicBool) -> Result<Arc<Target>, String> {
+pub(crate) fn open(
+    tool: &str,
+    stop: &AtomicBool,
+    close: &ApplicationClose,
+) -> Result<Arc<Target>, String> {
     let _launch = LAUNCH.lock();
+    if stop.load(Ordering::Acquire) || close.requested() {
+        return Err("The application console closed before opening.".into());
+    }
     if let Some(target) = current(tool) {
         target.focus();
         return Ok(target);
@@ -254,7 +313,9 @@ pub(crate) fn open(tool: &str, stop: &AtomicBool) -> Result<Arc<Target>, String>
     let (pid, spec, singleton) = crate::toolbox::open_window(tool)?;
     let settings = tool == "windows_settings";
     let started = Instant::now();
-    while !stop.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(15) {
+    while (!stop.load(Ordering::Acquire) || close.requested())
+        && started.elapsed() < Duration::from_secs(15)
+    {
         if let Some((pid, hwnd)) = find_window(pid, singleton.as_deref(), settings)? {
             let target = Arc::new(Target::from_window(pid, hwnd, settings)?);
             WINDOWS.lock().insert(tool.to_owned(), target.clone());
@@ -320,7 +381,6 @@ mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
     #[test]
     fn application_viewport_uses_host_scale_and_fits_the_work_area() {
@@ -341,7 +401,10 @@ mod tests {
         let mut desktop = crate::win_privilege::DesktopFollower::new();
         desktop.follow();
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
-        let target = open("event_viewer", &AtomicBool::new(false)).expect("open Event Viewer");
+        let close = ApplicationClose::default();
+        let target =
+            open("event_viewer", &AtomicBool::new(false), &close).expect("open Event Viewer");
+        assert!(close.attach(&target));
         let verify = (|| {
             let mut capture = target.capture()?;
             let mut wait_for_frame = |different_from| {
@@ -372,13 +435,16 @@ mod tests {
             }
             Ok(actual)
         })();
-        if target.alive() {
-            // Close only the Event Viewer process started by this test.
-            unsafe {
-                PostMessageW(target.hwnd(), WM_CLOSE, 0, 0);
-            }
-        }
+        close.request();
         verify.expect("capture Event Viewer before and after resizing the window");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while target.alive() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !target.alive(),
+            "close the window attached to the capture route"
+        );
     }
 
     #[test]

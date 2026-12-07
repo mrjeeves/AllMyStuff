@@ -1245,7 +1245,12 @@ pub enum RouteControl {
     /// "No" — with a human reason ("not authorized", "device busy").
     Reject { route_id: String, reason: String },
     /// "Stop" — either side can tear a live route down.
-    Teardown { route_id: String },
+    Teardown {
+        route_id: String,
+        /// An application viewer deliberately closed its dedicated console.
+        #[serde(default, skip_serializing_if = "is_false")]
+        close_application: bool,
+    },
     /// "Give me a clean decode entry *now*" — the viewer's decoder lost
     /// its place (a decode error, a rebuilt decoder) and shouldn't sit
     /// out the rest of the periodic IDR interval. The streaming side

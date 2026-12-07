@@ -502,6 +502,7 @@ async fn disconnect_route(
     window: tauri::Window,
     state: State<'_, AppState>,
     route_id: String,
+    close_application: Option<bool>,
 ) -> Result<(), String> {
     if !state
         .window_routes
@@ -512,7 +513,10 @@ async fn disconnect_route(
     }
     state
         .node
-        .request("disconnect_route", json!({ "route_id": route_id }))
+        .request(
+            "disconnect_route",
+            json!({ "route_id": route_id, "close_application": close_application.unwrap_or(false) }),
+        )
         .await
         .map_err(|e| e.to_string())?;
     Ok(())

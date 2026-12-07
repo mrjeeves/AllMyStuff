@@ -3599,8 +3599,8 @@ class AppStore {
    *  returned promise settles when the backend disconnect has been sent —
    *  callers that must outlive the call (a closing console window) await
    *  it, everyone else ignores it. */
-  disconnect(routeId: string): Promise<unknown> {
-    const sent = this.backendConnected ? disconnectRoute(routeId) : Promise.resolve(null);
+  disconnect(routeId: string, closeApplication = false): Promise<unknown> {
+    const sent = this.backendConnected ? disconnectRoute(routeId, closeApplication) : Promise.resolve(null);
     this.catalog.routes = this.catalog.routes.filter((r) => r.id !== routeId);
     return sent;
   }
@@ -4499,14 +4499,15 @@ class AppStore {
       const cap = this.capability(key.slice(4));
       const sink = cap ? matchEndpoint(this.catalog, this.localId, cap.media, "consume") : null;
       const leg = cap && sink ? this.wirePopoutLeg(cap.id, sink.id) : null;
+      const application = cap?.origin === "application" && cap.id.includes(":application:");
       this.videoPopoutLive = leg?.id ?? null;
-      this.videoPopoutRouteId = leg?.created ? leg.id : null;
-      if (cap?.origin === "application" && cap.id.includes(":application:")) {
+      this.videoPopoutRouteId = leg && (leg.created || application) ? leg.id : null;
+      if (application && cap) {
         const input = matchEndpoint(this.catalog, this.localId, "input", "provide");
         const control = this.capability(cap.id.replace(":application:", ":app-control:"));
         const inputLeg = input && control ? this.wirePopoutLeg(input.id, control.id) : null;
         this.videoPopoutAppControl = inputLeg?.id ?? null;
-        this.videoPopoutOwnAppControl = inputLeg?.created ? inputLeg.id : null;
+        this.videoPopoutOwnAppControl = inputLeg?.id ?? null;
       }
     } else if (key.startsWith("share:")) {
       this.videoPopoutLive = key.slice(6);
@@ -4518,7 +4519,7 @@ class AppStore {
    *  route it created (never one it merely watched), tell the lane, and
    *  close the window. The await keeps the teardown ahead of the console's
    *  re-wire — `closed` is only emitted once it's on the wire. */
-  async closeVideoPopout() {
+  async closeVideoPopout(closeApplication = false) {
     const key = this.videoPopoutKey;
     if (!key) return;
     this.videoPopoutKey = null;
@@ -4529,7 +4530,7 @@ class AppStore {
     this.videoPopoutAppControl = null;
     this.videoPopoutOwnAppControl = null;
     if (control) await this.disconnect(control);
-    if (owned) await this.disconnect(owned);
+    if (owned) await this.disconnect(owned, closeApplication && key.startsWith("cap:") && key.includes(":application:"));
     await emitVideoLocal({ token: this.windowToken, kind: "closed", key });
     void closeThisWindow();
   }

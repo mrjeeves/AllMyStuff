@@ -5297,8 +5297,13 @@ impl Mesh {
                     // and (when committing) Session mutation are one state-lock
                     // transaction, so a same-id replacement cannot enter in
                     // between and be killed by an old peer message.
-                    if let ControlMessage::Route(RouteControl::Teardown { route_id }) = &msg {
-                        let (facts, gate, effects) = {
+                    if let ControlMessage::Route(RouteControl::Teardown {
+                        route_id,
+                        close_application,
+                    }) = &msg
+                    {
+                        let close_host = self.application_close_host(*close_application, &from);
+                        let (facts, gate, effects, close_window) = {
                             let mut st = self.state.lock();
                             let Some(session) = st.session.as_mut() else {
                                 return;
@@ -5333,18 +5338,33 @@ impl Mesh {
                             } else {
                                 InboundVideoTeardownGate::Commit
                             };
-                            let effects = if matches!(gate, InboundVideoTeardownGate::Commit) {
+                            let commit = matches!(gate, InboundVideoTeardownGate::Commit);
+                            let close_window = if commit {
+                                self.application_close_action(
+                                    session,
+                                    close_host.as_deref(),
+                                    &from,
+                                    route_id,
+                                )
+                            } else {
+                                None
+                            };
+                            let effects = if commit {
                                 session.handle(
                                     NodeId::from(from.as_str()),
                                     ControlMessage::Route(RouteControl::Teardown {
                                         route_id: route_id.clone(),
+                                        close_application: false,
                                     }),
                                 )
                             } else {
                                 Vec::new()
                             };
-                            (facts, gate, effects)
+                            (facts, gate, effects, close_window)
                         };
+                        if let Some(close) = close_window {
+                            close();
+                        }
                         let generation = self.video_route_generations.lock().current(route_id);
                         let state_before = facts.as_ref().map(|(_, state, _)| state);
                         let media = facts.as_ref().map(|(_, _, media)| media);
@@ -5372,6 +5392,7 @@ impl Mesh {
                                 );
                                 let mesh = self.clone();
                                 let route_id = route_id.clone();
+                                let close_application = *close_application;
                                 crate::spawn(async move {
                                     mesh.commit_quarantined_video_teardown(
                                         route_id,
@@ -5379,6 +5400,7 @@ impl Mesh {
                                         network,
                                         token,
                                         incarnation,
+                                        close_application,
                                     )
                                     .await;
                                 });
@@ -6013,9 +6035,11 @@ impl Mesh {
         network: String,
         token: u64,
         incarnation: u64,
+        close_application: bool,
     ) {
         tokio::time::sleep(VIDEO_INBOUND_TEARDOWN_QUARANTINE).await;
-        let (effects, state_before, media) = {
+        let close_host = self.application_close_host(close_application, &from);
+        let (effects, state_before, media, close_window) = {
             let mut st = self.state.lock();
             let Some(session) = st.session.as_mut() else {
                 self.video_switch_guards.lock().take_pending_if_current(
@@ -6053,14 +6077,20 @@ impl Mesh {
             }
             let state_before = route.state.clone();
             let media = route.route.media;
+            let close_window =
+                self.application_close_action(session, close_host.as_deref(), &from, &route_id);
             let effects = session.handle(
                 NodeId::from(from.as_str()),
                 ControlMessage::Route(RouteControl::Teardown {
                     route_id: route_id.clone(),
+                    close_application: false,
                 }),
             );
-            (effects, state_before, media)
+            (effects, state_before, media, close_window)
         };
+        if let Some(close) = close_window {
+            close();
+        }
         let generation = self.video_route_generations.lock().current(&route_id);
         tracing::warn!(
             route = %route_id,
@@ -7909,7 +7939,7 @@ impl Mesh {
             {
                 match self.drive_mounts.refresh_transport(self, &route).await {
                     Ok(()) => Ok(()),
-                    Err(_) => match self.disconnect_route(route, None, false).await {
+                    Err(_) => match self.disconnect_route(route, None, false, false).await {
                         Ok(()) => self.restore_drive(&intent).await,
                         Err(error) => Err(error),
                     },
@@ -8254,7 +8284,11 @@ impl Mesh {
     }
 
     pub async fn disconnect(self: &Arc<Self>, route_id: String) -> Result<(), String> {
-        self.disconnect_route(route_id, None, true).await
+        self.disconnect_route(route_id, None, true, false).await
+    }
+
+    pub async fn disconnect_application(self: &Arc<Self>, route_id: String) -> Result<(), String> {
+        self.disconnect_route(route_id, None, true, true).await
     }
 
     async fn disconnect_route(
@@ -8262,6 +8296,7 @@ impl Mesh {
         route_id: String,
         rejection: Option<String>,
         forget_drive: bool,
+        close_application: bool,
     ) -> Result<(), String> {
         // An explicit disconnect means "forget this mapping", not merely
         // "this connection incarnation ended". Automatic peer-restart reaps
@@ -8319,11 +8354,23 @@ impl Mesh {
                     let already_torn_down = session
                         .route(&route_id)
                         .is_some_and(|route| route.state == RouteState::TornDown);
-                    let msg = if already_torn_down {
+                    let close = close_application
+                        && session.route(&route_id).is_some_and(|route| {
+                            route.origin == allmystuff_session::Origin::Outbound
+                                && application_window_host(&route.route).is_some()
+                        });
+                    let mut msg = if already_torn_down {
                         None
                     } else {
                         session.teardown(&route_id)
                     };
+                    if let Some(ControlMessage::Route(RouteControl::Teardown {
+                        close_application,
+                        ..
+                    })) = &mut msg
+                    {
+                        *close_application = close;
+                    }
                     (msg, already_torn_down)
                 }
                 None => (None, false),
@@ -14438,7 +14485,9 @@ impl Mesh {
                                 let rejection = request.is_none().then_some(error);
                                 let retrying =
                                     mesh.drive_reconnect_inflight.lock().contains(&mapping);
-                                let _ = mesh.disconnect_route(route_id, rejection, !retrying).await;
+                                let _ = mesh
+                                    .disconnect_route(route_id, rejection, !retrying, false)
+                                    .await;
                             }
                         }
                     });
@@ -18854,6 +18903,38 @@ impl Mesh {
         (Some(tool.to_owned()), view)
     }
 
+    fn application_close_host(&self, requested: bool, peer: &str) -> Option<String> {
+        if requested
+            && cfg!(all(windows, feature = "host"))
+            && self.sender_may_drive(peer, DrivePlane::Input)
+        {
+            self.local_node_id()
+        } else {
+            None
+        }
+    }
+
+    // Pick the native window's route incarnation before releasing the
+    // session lock. The Windows close message runs outside that lock.
+    fn application_close_action(
+        &self,
+        session: &Session,
+        host: Option<&str>,
+        peer: &str,
+        route: &str,
+    ) -> Option<Box<dyn FnOnce() + Send>> {
+        #[cfg(all(windows, feature = "host"))]
+        {
+            if last_application_view(session, host?, peer, route) {
+                let close = self.video.application_close(route)?;
+                return Some(Box::new(move || close.request()));
+            }
+        }
+        #[cfg(not(all(windows, feature = "host")))]
+        let _ = (session, host, peer, route);
+        None
+    }
+
     #[cfg(all(windows, feature = "host"))]
     fn application_window_open_to(&self, peer: &str, tool: &str) -> bool {
         let Some(host) = self.local_node_id() else {
@@ -22663,6 +22744,24 @@ fn application_view_matches(
         && pubkey_part(&node_of(route.route.to.as_str())) == pubkey_part(peer)
 }
 
+#[cfg(any(all(windows, feature = "host"), test))]
+fn last_application_view(session: &Session, host: &str, peer: &str, route: &str) -> bool {
+    let Some(view) = session.route(route) else {
+        return false;
+    };
+    let Some((_, tool)) = application_endpoint(&view.route, MediaKind::Display) else {
+        return false;
+    };
+    view.is_active()
+        && view.origin == allmystuff_session::Origin::Inbound
+        && application_view_matches(view, host, tool, peer)
+        && !session.routes().any(|other| {
+            other.route.id != route
+                && matches!(other.state, RouteState::Active | RouteState::Incoming)
+                && application_view_matches(other, host, tool, other.peer.as_str())
+        })
+}
+
 fn route_drive_plane(route: &Route) -> Option<DrivePlane> {
     if route.media == MediaKind::Input {
         Some(DrivePlane::Input)
@@ -23114,7 +23213,7 @@ fn control_route_id(message: &ControlMessage) -> Option<&str> {
         ControlMessage::Route(
             RouteControl::Accept { route_id, .. }
             | RouteControl::Reject { route_id, .. }
-            | RouteControl::Teardown { route_id }
+            | RouteControl::Teardown { route_id, .. }
             | RouteControl::Refresh { route_id }
             | RouteControl::Tune { route_id, .. }
             | RouteControl::VideoFeedback { route_id, .. }
@@ -26011,6 +26110,39 @@ mod tests {
             MediaKind::Input,
         );
         assert!(privileged_offer_refusal(&input, true, false).is_some());
+    }
+
+    #[test]
+    fn native_application_close_only_follows_the_last_matching_viewer() {
+        fn offer(session: &mut Session, peer: &str, source: &str) -> String {
+            let route = term_route(source, &format!("{peer}:display-view"), MediaKind::Display);
+            let id = route.id.clone();
+            session.handle(
+                peer.into(),
+                ControlMessage::Route(RouteControl::Offer {
+                    route,
+                    video: vec![],
+                    audio: vec![],
+                    session: None,
+                    drive: None,
+                    room: None,
+                }),
+            );
+            id
+        }
+        let mut session = Session::new("host");
+        let first = offer(&mut session, "first", "host:application:event_viewer");
+        let second = offer(&mut session, "second", "host:application:event_viewer");
+        let separate = offer(&mut session, "first", "host:application:windows_settings");
+        let desktop = offer(&mut session, "first", "host:screen");
+        assert!(!last_application_view(&session, "host", "first", &first));
+        assert!(!last_application_view(&session, "host", "first", &second));
+        assert!(!last_application_view(&session, "host", "first", &desktop));
+        assert!(last_application_view(&session, "host", "first", &separate));
+        session.teardown(&first);
+        assert!(last_application_view(&session, "host", "second", &second));
+        session.teardown(&second);
+        assert!(!last_application_view(&session, "host", "second", &second));
     }
 
     /// The grant role is keyed to the *end of the route being authorized*, not

@@ -33,12 +33,10 @@ impl History {
                 return history.clone();
             }
         }
-        let history: Snapshot = read_windows_json(
-            include_str!("events.ps1"),
-            Duration::from_secs(7),
-        )
-        .await
-        .unwrap_or_default();
+        let history: Snapshot =
+            read_windows_json(include_str!("events.ps1"), Duration::from_secs(7))
+                .await
+                .unwrap_or_default();
         *snapshot = Some((Instant::now(), history.clone()));
         history
     }

@@ -302,15 +302,18 @@ impl Mesh {
                 });
                 Ok(started)
             }
-            ToolboxOperation::Health | ToolboxOperation::RecentEvents | ToolboxOperation::Unknown => {
-                Err("Unrecognized Toolbox operation.".into())
-            }
+            ToolboxOperation::Health
+            | ToolboxOperation::RecentEvents
+            | ToolboxOperation::Unknown => Err("Unrecognized Toolbox operation.".into()),
         }
     }
 }
 
 fn is_snapshot(operation: &ToolboxOperation) -> bool {
-    matches!(operation, ToolboxOperation::Health | ToolboxOperation::RecentEvents)
+    matches!(
+        operation,
+        ToolboxOperation::Health | ToolboxOperation::RecentEvents
+    )
 }
 
 fn toolbox_status(run: &str, job: &Run) -> Value {

@@ -89,6 +89,7 @@ fn main() {
         fleet_owner: "Casey".into(),
         kvm: Some(KvmAdvert {
             attached_to: Some("den-tower".into()),
+            usb_id: String::new(),
             web: "tcp:80".into(),
             // The per-device joining mesh (derived on the KVM from its own
             // identity; this value is just a well-formed example) plus the
@@ -114,6 +115,7 @@ fn main() {
     claimable.fleet_owner = String::new();
     claimable.kvm = Some(KvmAdvert {
         attached_to: None,
+        usb_id: String::new(),
         web: "tcp:80".into(),
         joining_mesh: "cec-kvm-ab3de-fg7hj".into(),
         meshes: vec!["cec-kvm-ab3de-fg7hj".into()],

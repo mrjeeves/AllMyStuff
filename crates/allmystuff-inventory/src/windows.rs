@@ -466,6 +466,21 @@ fn pnp_vid_pid(id: &str) -> Option<String> {
     Some(format!("{vid}:{pid}"))
 }
 
+pub fn collect_kvm_usb_serials() -> Vec<String> {
+    #[derive(Deserialize)]
+    struct PnpDevice {
+        #[serde(rename = "DeviceID")]
+        device_id: String,
+    }
+
+    cimv2::<PnpDevice>(
+        "SELECT DeviceID FROM Win32_PnPEntity WHERE Present = TRUE AND DeviceID LIKE 'USB%'",
+    )
+    .into_iter()
+    .filter_map(|device| crate::windows_usb_device_serial(&device.device_id).map(str::to_owned))
+    .collect()
+}
+
 pub fn collect_usb() -> Vec<UsbDevice> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]

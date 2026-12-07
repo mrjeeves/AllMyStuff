@@ -1026,6 +1026,9 @@ pub struct KvmAdvert {
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<NodeId>,
+    /// SHA-256 of the appliance's managed USB serial, when its gadget exposes it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub usb_id: String,
     /// The [`SiteAdvert::id`] (one of [`NodeProfile::sites`]) that serves the
     /// KVM's own web UI — the "Open KVM" button maps and opens this. Empty
     /// when the KVM hasn't named one; the UI then falls back to the first
@@ -1131,6 +1134,12 @@ pub enum KvmControl {
     /// KVM strips a machine of its out-of-band screen/keyboard, so it never
     /// rides the quick graph drawer.
     Detach,
+    /// Apply a USB-confirmed move only if the KVM still has the expected binding.
+    Reassign {
+        node: NodeId,
+        label: String,
+        previous_host: NodeId,
+    },
     /// "Join this mesh too." Adds `network_id` to the KVM's mesh memberships
     /// ([`KvmAdvert::meshes`]) — the fleet-owner tool for walking a device
     /// onto another venue (a site mesh, a lab mesh) without touching its

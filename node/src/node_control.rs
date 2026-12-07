@@ -1213,6 +1213,12 @@ pub async fn dispatch(
             let target: String = try_arg!(arg(a, "target"));
             json_result(mesh.kvm_attach(node, target).await)
         }
+        "kvm_usb_reassignments" => json_result(Ok::<_, String>(mesh.kvm_usb_reassignments().await)),
+        "kvm_usb_reassign_here" => {
+            let node: String = try_arg!(arg(a, "node"));
+            let previous_host: String = try_arg!(arg(a, "previous_host"));
+            json_result(mesh.kvm_usb_reassign_here(node, previous_host).await)
+        }
         "kvm_detach" => {
             let node: String = try_arg!(arg(a, "node"));
             json_result(mesh.kvm_detach(node).await)

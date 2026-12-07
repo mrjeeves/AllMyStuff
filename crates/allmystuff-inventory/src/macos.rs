@@ -203,6 +203,28 @@ pub fn collect_cameras() -> Vec<Camera> {
     out
 }
 
+pub fn collect_kvm_usb_serials() -> Vec<String> {
+    let Ok(output) = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-p", "IOUSB", "-l", "-w", "0"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            line.trim_start_matches([' ', '|'])
+                .strip_prefix("\"USB Serial Number\" = \"")
+        })
+        .filter_map(|value| value.strip_suffix('"'))
+        .filter_map(crate::managed_kvm_serial)
+        .map(str::to_owned)
+        .collect()
+}
+
 pub fn collect_usb() -> Vec<UsbDevice> {
     let Some(v) = system_profiler("SPUSBDataType") else {
         return Vec::new();

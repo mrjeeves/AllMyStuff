@@ -12309,6 +12309,59 @@ impl Mesh {
         allow
     }
 
+    /// Look for KVMs physically present on this computer whose current
+    /// assignment is another member of this fleet. Only run the USB probe
+    /// when presence includes at least one possible move.
+    pub async fn kvm_usb_reassignments(&self) -> Vec<KvmUsbReassignment> {
+        if self.kvm_usb_candidates().is_empty() {
+            return Vec::new();
+        }
+        let serials = tokio::task::spawn_blocking(allmystuff_inventory::kvm_usb_serials)
+            .await
+            .unwrap_or_default();
+        exact_kvm_usb_matches(self.kvm_usb_candidates(), &serials)
+    }
+
+    fn kvm_usb_candidates(&self) -> Vec<(KvmUsbReassignment, String)> {
+        if self.ownership.fleet_key().is_none() {
+            return Vec::new();
+        }
+        let fleet = self.fleet_siblings();
+        let st = self.state.lock();
+        let Some(session) = &st.session else {
+            return Vec::new();
+        };
+        fleet_kvm_usb_candidates(session, &fleet)
+    }
+
+    pub async fn kvm_usb_reassign_here(
+        self: &Arc<Self>,
+        node: String,
+        previous_host: String,
+    ) -> Result<(), String> {
+        let matches = self.kvm_usb_reassignments().await;
+        let binding = matches
+            .into_iter()
+            .find(|candidate| {
+                same_node(candidate.node.as_str(), &node)
+                    && same_node(candidate.previous_host.as_str(), &previous_host)
+            })
+            .ok_or(
+                "This KVM's USB connection or fleet assignment has changed. Refresh and try again.",
+            )?;
+        let target: NodeId = self
+            .local_node_id()
+            .ok_or("This computer is not ready.")?
+            .into();
+        let label = self.attach_target_label(&target);
+        let msg = ControlMessage::Kvm(KvmControl::Reassign {
+            node: target,
+            label,
+            previous_host: binding.previous_host,
+        });
+        self.send_control(binding.node.as_str(), &msg).await
+    }
+
     /// Front-end command: point a KVM appliance (`node`) at the machine it
     /// controls (`target`). The KVM enforces owner/fleet before applying, then
     /// re-advertises its new binding ([`NodeProfile::kvm`]) — that presence is
@@ -22531,6 +22584,118 @@ fn node_of(cap_id: &str) -> String {
         .split_once(':')
         .map(|(n, _)| n.to_string())
         .unwrap_or_else(|| cap_id.to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct KvmUsbReassignment {
+    node: NodeId,
+    previous_host: NodeId,
+}
+
+fn fleet_kvm_usb_candidates(
+    session: &Session,
+    fleet: &[NodeId],
+) -> Vec<(KvmUsbReassignment, String)> {
+    let in_fleet = |node: &NodeId| {
+        !same_node(node.as_str(), session.me().as_str())
+            && fleet
+                .iter()
+                .any(|member| same_node(node.as_str(), member.as_str()))
+    };
+    let mut counts = HashMap::new();
+    for profile in session.peers().filter(|profile| in_fleet(&profile.node)) {
+        if let Some(kvm) = &profile.kvm {
+            *counts.entry(kvm.usb_id.as_str()).or_insert(0) += 1;
+        }
+    }
+    session
+        .peers()
+        .filter_map(|profile| {
+            let usb = profile.kvm.as_ref()?;
+            let owner = profile.owner.as_ref()?;
+            let previous = usb.attached_to.as_ref()?;
+            if usb.usb_id.is_empty()
+                || counts.get(usb.usb_id.as_str()) != Some(&1)
+                || !in_fleet(&profile.node)
+                || !in_fleet(previous)
+                || same_node(previous.as_str(), profile.node.as_str())
+                || !(same_node(owner.as_str(), session.me().as_str()) || in_fleet(owner))
+            {
+                return None;
+            }
+            Some((
+                KvmUsbReassignment {
+                    node: profile.node.clone(),
+                    previous_host: previous.clone(),
+                },
+                usb.usb_id.clone(),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn kvm_usb_candidates_require_verified_membership_and_unambiguous_identity() {
+    let mut session = Session::new("here");
+    let profile = |node: &str, owner: &str, host: &str| {
+        serde_json::from_value::<NodeProfile>(json!({
+            "node": node, "owner": owner,
+            "kvm": { "attached_to": host, "usb_id": "b31e0f18f6d822bfafdedc063bdf0e5a73f6c47d2f3419965f1dea342a173fe2" }
+        })).unwrap()
+    };
+    let fleet = ["kvm".into(), "oldpc".into(), "founder".into()];
+    session.apply_presence(profile("kvm-ABCDE", "founder", "oldpc-ABCDE"));
+    assert_eq!(fleet_kvm_usb_candidates(&session, &fleet).len(), 1);
+    assert!(fleet_kvm_usb_candidates(&session, &fleet[1..]).is_empty());
+    session.apply_presence(profile("kvm-ABCDE", "founder", "otherpc"));
+    assert!(fleet_kvm_usb_candidates(&session, &fleet).is_empty());
+    session.apply_presence(profile("kvm-ABCDE", "other", "oldpc"));
+    assert!(fleet_kvm_usb_candidates(&session, &fleet).is_empty());
+    session.apply_presence(profile("kvm-ABCDE", "founder", "here"));
+    assert!(fleet_kvm_usb_candidates(&session, &fleet).is_empty());
+    session.apply_presence(profile("kvm-ABCDE", "founder", "oldpc"));
+    session.apply_presence(profile("kvm2", "founder", "here"));
+    assert_eq!(fleet_kvm_usb_candidates(&session, &fleet).len(), 1);
+    let fleet_with_duplicate = [fleet.as_slice(), &["kvm2".into()]].concat();
+    assert!(fleet_kvm_usb_candidates(&session, &fleet_with_duplicate).is_empty());
+}
+
+fn exact_kvm_usb_matches(
+    candidates: Vec<(KvmUsbReassignment, String)>,
+    serials: &[String],
+) -> Vec<KvmUsbReassignment> {
+    use sha2::{Digest, Sha256};
+
+    let mut counts = std::collections::HashMap::new();
+    for serial in serials {
+        let digest = format!("{:x}", Sha256::digest(serial.as_bytes()));
+        *counts.entry(digest).or_insert(0) += 1;
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(binding, digest)| (counts.get(&digest) == Some(&1)).then_some(binding))
+        .collect()
+}
+
+#[test]
+fn kvm_usb_matches_only_one_physical_serial() {
+    let candidate = || {
+        vec![(
+            KvmUsbReassignment {
+                node: "kvm".into(),
+                previous_host: "old-pc".into(),
+            },
+            "b31e0f18f6d822bfafdedc063bdf0e5a73f6c47d2f3419965f1dea342a173fe2".to_string(),
+        )]
+    };
+    let serial = "CEC0123456789ABCDEF0123456789ABCDEF".to_string();
+    assert_eq!(
+        exact_kvm_usb_matches(candidate(), std::slice::from_ref(&serial)).len(),
+        1
+    );
+    assert!(exact_kvm_usb_matches(candidate(), &[]).is_empty());
+    assert!(exact_kvm_usb_matches(candidate(), &[serial.clone(), serial]).is_empty());
+    assert!(exact_kvm_usb_matches(candidate(), &["0123456789ABCDEF".into()]).is_empty());
 }
 
 /// Whether two node ids name the **same machine**, ignoring the display

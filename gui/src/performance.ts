@@ -43,7 +43,7 @@ export const defaultPerformanceSettings: PerformanceSettings = {
   backgroundMs: performancePreviewInterval,
   opacity: 70,
   alwaysOnTop: true,
-  overallFontScale: 100,
+  overallFontScale: 110,
   featureFontScale: 100,
   graphFontScale: 100,
   popoutFontScale: 100,

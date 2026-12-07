@@ -3,7 +3,9 @@ use std::{path::PathBuf, time::Duration};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewWindow, Window, WindowEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, Window, WindowEvent,
+};
 use tokio::sync::{oneshot, Notify};
 
 use crate::{
@@ -79,10 +81,37 @@ impl MainWindow {
                 let (width, height) = placement.inner_size;
                 let _ = window.set_size(tauri::LogicalSize::new(width, height));
             }
+        } else if !layout.maximized {
+            Self::place_default(window);
         }
         if layout.maximized {
             let _ = window.maximize();
         }
+    }
+
+    fn place_default(window: &WebviewWindow) {
+        let Some(monitor) = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .or_else(|| window.app_handle().primary_monitor().ok().flatten())
+        else {
+            return;
+        };
+        let Ok(inner) = window.inner_size() else {
+            return;
+        };
+        let outer = window.outer_size().unwrap_or(inner);
+        let area = monitor.work_area();
+        let (position, size) = default_bounds(
+            area.position,
+            area.size,
+            inner,
+            outer,
+            monitor.scale_factor(),
+        );
+        let _ = window.set_size(size);
+        let _ = window.set_position(position);
     }
 
     pub(crate) fn on_event(&self, window: &Window, event: &WindowEvent) {
@@ -191,10 +220,62 @@ impl MainWindow {
     }
 }
 
+fn default_bounds(
+    origin: PhysicalPosition<i32>,
+    available: PhysicalSize<u32>,
+    inner: PhysicalSize<u32>,
+    outer: PhysicalSize<u32>,
+    scale: f64,
+) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+    let width = available
+        .width
+        .saturating_sub(outer.width.saturating_sub(inner.width));
+    let height = available
+        .height
+        .saturating_sub(outer.height.saturating_sub(inner.height));
+    let size = PhysicalSize::new(
+        inner.width.min(width.max(1)),
+        inner.height.min(height.max(1)),
+    );
+    let offset_x = ((51.0 * scale).round() as u32).min(width.saturating_sub(size.width));
+    let offset_y = ((55.0 * scale).round() as u32).min(height.saturating_sub(size.height));
+    let position = PhysicalPosition::new(
+        origin.x.saturating_add(offset_x as i32),
+        origin.y.saturating_add(offset_y as i32),
+    );
+    (position, size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::secondary_window::test_frame;
+
+    #[test]
+    fn first_run_window_keeps_its_default_inset_when_it_fits() {
+        let inner = PhysicalSize::new(1335, 946);
+        let bounds = default_bounds(
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(1920, 1040),
+            inner,
+            PhysicalSize::new(1351, 985),
+            1.0,
+        );
+        assert_eq!(bounds, (PhysicalPosition::new(51, 55), inner));
+    }
+
+    #[test]
+    fn first_run_window_fits_a_smaller_work_area() {
+        let origin = PhysicalPosition::new(-1024, 40);
+        let bounds = default_bounds(
+            origin,
+            PhysicalSize::new(1024, 728),
+            PhysicalSize::new(1335, 946),
+            PhysicalSize::new(1351, 985),
+            1.0,
+        );
+        assert_eq!(bounds, (origin, PhysicalSize::new(1008, 689)));
+    }
 
     #[test]
     fn restart_restores_maximization_and_the_last_windowed_frame() {

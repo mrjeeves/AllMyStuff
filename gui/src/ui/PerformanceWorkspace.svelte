@@ -18,11 +18,10 @@
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
-  let { onSelect, monitor, onCompact, onStorage = () => app.openSettings("files"), activeMetric = $bindable<PerformanceMetric>("cpu") }: {
+  let { onSelect, monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
     monitor: PerformanceMonitor;
     onCompact?: () => void;
-    onStorage?: () => void;
     activeMetric?: PerformanceMetric;
   } = $props();
 
@@ -381,15 +380,7 @@
             <div><dt>Read</dt><dd>{rate(sample?.process_io?.read_bytes_per_second ?? null)}</dd></div>
             <div><dt>Write</dt><dd>{rate(sample?.process_io?.write_bytes_per_second ?? null)}</dd></div>
           </dl>
-          <p>Updated about once a minute.{#if sample?.process_io_includes_network} Windows also counts network and device operations.{/if}</p>
         </details>
-        <footer class="panel-footer">
-          <div class="actions">
-            <button class="btn small" onclick={() => onSelect("remote-control")} title="Change resolution or frame rate in the Remote Control quality menu">Remote control</button>
-            <button class="btn small" onclick={() => onSelect("always-on")}>Always On</button>
-            <button class="btn small" onclick={onStorage} title="Adjust storage contributions and maintenance on metered networks">Fleetfiles storage</button>
-          </div>
-        </footer>
       </section>
 
       <section class="panel breakdown-panel">
@@ -449,7 +440,7 @@
     --ink-soft: color-mix(in oklab, var(--ink) 87%, var(--bg));
     --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
   }
-  .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
+  .toolbar, .device-heading, .toolbar-actions, header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
@@ -545,7 +536,6 @@
   .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: calc(0.87 * var(--performance-font-unit, 1rem)); font-weight: 710; }
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
-  .panel-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.38rem; padding: 0.45rem 0.64rem; }
   details { padding: 0.45rem 0.72rem; }
   details + details { border-top: 1px solid var(--line); }
   summary { width: fit-content; cursor: pointer; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); color: var(--ink-soft); }

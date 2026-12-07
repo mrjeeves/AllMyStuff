@@ -48,9 +48,8 @@
       {monitor}
       bind:activeMetric
       onCompact={() => run(resizePerformanceWindow(true))}
-      onStorage={() => go("storage")}
       onSelect={(feature) => {
-        if (feature === "remote-control" || feature === "always-on" || feature === "private-networking") go(feature);
+        if (feature === "private-networking") go(feature);
       }}
     />
   {/if}

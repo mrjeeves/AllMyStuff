@@ -42,7 +42,7 @@ impl Default for Settings {
             background_ms: 30_000,
             opacity: 70,
             always_on_top: true,
-            overall_font_scale: 100,
+            overall_font_scale: 110,
             feature_font_scale: 100,
             graph_font_scale: 100,
             popout_font_scale: 100,
@@ -196,7 +196,7 @@ mod tests {
         assert!(settings.always_on_top);
         assert_eq!(settings.feature_font_scale, 125);
         assert_eq!(settings.popout_font_scale, 90);
-        assert_eq!(settings.overall_font_scale, 100);
+        assert_eq!(settings.overall_font_scale, 110);
         assert_eq!(settings.graph_font_scale, 100);
         assert_eq!(settings.console_font_scale, 100);
     }

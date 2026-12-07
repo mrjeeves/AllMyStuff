@@ -1,25 +1,37 @@
-//! An Event Viewer window hosted on the signed-in Windows desktop.
+//! A Toolbox window hosted on the signed-in Windows desktop.
 //! Input is scoped to the exact captured window.
 
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, WAIT_TIMEOUT};
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+};
+use windows_sys::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowThreadProcessId, IsIconic,
-    SetForegroundWindow, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, SW_RESTORE,
+    GetAncestor, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, SetForegroundWindow,
+    SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER, GWL_STYLE,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WS_THICKFRAME,
 };
 mod capture;
 pub(crate) use capture::run_if_requested;
 
-static WINDOW: Mutex<Option<Arc<Target>>> = Mutex::new(None);
+static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static LAUNCH: Mutex<()> = Mutex::new(());
 
 pub(crate) struct Target {
@@ -62,6 +74,82 @@ impl Target {
 
     pub(crate) fn minimized(&self) -> bool {
         unsafe { IsIconic(self.hwnd()) != 0 }
+    }
+
+    pub(crate) fn resize(&self, width: u32, height: u32) -> Result<(), String> {
+        if !(100..=8192).contains(&width) || !(100..=8192).contains(&height) {
+            return Err("Invalid application viewport size.".into());
+        }
+        if !self.alive() || self.minimized() || unsafe { IsHungAppWindow(self.hwnd()) != 0 } {
+            return Err("The application window is not ready to resize.".into());
+        }
+        if unsafe { GetWindowLongW(self.hwnd(), GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
+            return Ok(());
+        }
+        // DWM bounds are always physical. Keep the monitor, frame and
+        // SetWindowPos geometry in that same space, even on mixed-DPI hosts.
+        let previous =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        if previous.is_null() {
+            return Err("Windows could not select physical window coordinates.".into());
+        }
+        let result = self.resize_physical(width, height);
+        unsafe { SetThreadDpiAwarenessContext(previous) };
+        result
+    }
+
+    fn resize_physical(&self, width: u32, height: u32) -> Result<(), String> {
+        let hwnd = self.hwnd();
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return Err("Windows could not find the application monitor.".into());
+        }
+        if unsafe { IsZoomed(hwnd) } != 0 {
+            unsafe { ShowWindow(hwnd, SW_RESTORE) };
+        }
+        let visible = self
+            .visible_bounds()
+            .ok_or("The application has no visible frame.")?;
+        let mut outer = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut outer) } == 0 {
+            return Err("Windows could not read the application frame.".into());
+        }
+        let work = info.rcWork;
+        let scale = 1.0_f64
+            .min(f64::from(work.right - work.left) / f64::from(width))
+            .min(f64::from(work.bottom - work.top) / f64::from(height));
+        let width = (f64::from(width) * scale).round() as i32;
+        let height = (f64::from(height) * scale).round() as i32;
+        if (width - (visible.right - visible.left)).abs() <= 2
+            && (height - (visible.bottom - visible.top)).abs() <= 2
+        {
+            return Ok(());
+        }
+        let x = visible
+            .left
+            .clamp(work.left, (work.right - width).max(work.left));
+        let y = visible
+            .top
+            .clamp(work.top, (work.bottom - height).max(work.top));
+        if unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                x + outer.left - visible.left,
+                y + outer.top - visible.top,
+                width + (outer.right - outer.left) - (visible.right - visible.left),
+                height + (outer.bottom - outer.top) - (visible.bottom - visible.top),
+                SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        } == 0
+        {
+            return Err("Windows did not accept the application window size.".into());
+        }
+        Ok(())
     }
 
     fn hit(&self, point: POINT) -> bool {
@@ -114,54 +202,83 @@ impl Target {
         // an already authorized stream after the original application exits.
         let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         if raw.is_null() {
-            return Err("The Event Viewer process did not stay open.".into());
+            return Err("The application process did not stay open.".into());
         }
         let process = unsafe { OwnedHandle::from_raw_handle(raw) };
         let target = Self { hwnd, pid, process };
         if !target.alive() {
-            return Err("The Event Viewer window closed.".into());
+            return Err("The application window closed.".into());
         }
         Ok(target)
     }
 }
 
-pub(crate) fn current() -> Option<Arc<Target>> {
-    WINDOW
+pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
+    WINDOWS
         .lock()
-        .as_ref()
+        .get(tool)
         .filter(|window| window.alive())
         .cloned()
 }
 
-pub(crate) fn open(stop: &AtomicBool) -> Result<Arc<Target>, String> {
+pub(crate) fn open(tool: &str, stop: &AtomicBool) -> Result<Arc<Target>, String> {
     let _launch = LAUNCH.lock();
-    if let Some(target) = current() {
+    if let Some(target) = current(tool) {
         target.focus();
         return Ok(target);
     }
-    let pid = crate::toolbox::open_event_viewer()?;
+    let (pid, spec, singleton) = crate::toolbox::open_window(tool)?;
     let started = Instant::now();
     while !stop.load(Ordering::Acquire) && started.elapsed() < Duration::from_secs(15) {
-        if let Some(window) = find_window(pid)? {
-            let hwnd = window.id().map_err(|error| error.to_string())? as usize;
+        if let Some((pid, hwnd)) = find_window(pid, singleton.as_deref())? {
             let target = Arc::new(Target::from_window(pid, hwnd)?);
-            *WINDOW.lock() = Some(target.clone());
+            WINDOWS.lock().insert(tool.to_owned(), target.clone());
             target.focus();
             return Ok(target);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err("Event Viewer did not open a capturable window in the Windows desktop.".into())
+    Err(format!(
+        "{} did not open a capturable window on the Windows desktop.",
+        spec.title
+    ))
 }
 
-fn find_window(pid: u32) -> Result<Option<xcap::Window>, String> {
-    Ok(xcap::Window::all()
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .find(|window| {
-            window.pid().ok() == Some(pid)
-                && window.title().is_ok_and(|title| !title.trim().is_empty())
-        }))
+fn find_window(launched: u32, singleton: Option<&Path>) -> Result<Option<(u32, usize)>, String> {
+    let windows = xcap::Window::all().map_err(|error| error.to_string())?;
+    Ok(windows.into_iter().find_map(|window| {
+        let pid = window.pid().ok()?;
+        let hwnd = window.id().ok()? as usize;
+        // Restrict reuse to the few single-instance tools with their own
+        // system binary. Shared hosts such as MMC always use the launched PID.
+        if (pid != launched && !singleton.is_some_and(|path| process_matches(pid, path)))
+            || unsafe { GetAncestor(hwnd as HWND, GA_ROOTOWNER) } != hwnd as HWND
+            || window.title().ok()?.trim().is_empty()
+        {
+            return None;
+        }
+        Some((pid, hwnd))
+    }))
+}
+
+fn process_matches(pid: u32, expected: &Path) -> bool {
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return false;
+    }
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut path = [0_u16; 1024];
+    let mut size = path.len() as u32;
+    if unsafe {
+        QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &mut size)
+    } == 0
+    {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&path[..size as usize]);
+    let actual = std::fs::canonicalize(path);
+    let expected = std::fs::canonicalize(expected);
+    matches!((actual, expected), (Ok(actual), Ok(expected)) if actual == expected)
 }
 
 #[cfg(test)]
@@ -169,10 +286,7 @@ mod tests {
     use super::*;
     use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        PostMessageW, SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-        WM_CLOSE,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
     #[test]
     #[ignore = "opens and captures Event Viewer in a signed-in Windows desktop"]
@@ -180,7 +294,7 @@ mod tests {
         let mut desktop = crate::win_privilege::DesktopFollower::new();
         desktop.follow();
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
-        let target = open(&AtomicBool::new(false)).expect("open Event Viewer");
+        let target = open("event_viewer", &AtomicBool::new(false)).expect("open Event Viewer");
         let verify = (|| {
             let mut capture = target.capture()?;
             let mut wait_for_frame = |different_from| {
@@ -202,21 +316,14 @@ mod tests {
             };
             let original = wait_for_frame(None)?;
             let width = if original.0 > 1000 { 900 } else { 1100 };
-            let resized = unsafe {
-                SetWindowPos(
-                    target.hwnd(),
-                    std::ptr::null_mut(),
-                    0,
-                    0,
-                    width,
-                    640,
-                    SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
-                )
-            };
-            if resized == 0 {
-                return Err("Could not resize the test window.".into());
+            target.resize(width, 640)?;
+            let actual = wait_for_frame(Some(original))?;
+            if actual.0.abs_diff(width) > 2 || actual.1.abs_diff(640) > 2 {
+                return Err(format!(
+                    "The resized window was {actual:?}, expected {width} × 640."
+                ));
             }
-            wait_for_frame(Some(original))
+            Ok(actual)
         })();
         if target.alive() {
             // Close only the Event Viewer process started by this test.

@@ -4366,6 +4366,8 @@ impl Mesh {
                     f.push(allmystuff_protocol::FEATURE_CLIPBOARD_RECEIPTS.to_string());
                     f.push(allmystuff_protocol::FEATURE_DEVICE_SUPPORT.to_string());
                     f.push(toolbox_mesh::FEATURE.to_string());
+                    #[cfg(all(windows, feature = "host"))]
+                    f.push(toolbox_mesh::WINDOW_FIT.to_string());
                 }
                 if self.daemon_lanes.load(Ordering::SeqCst) > 1 {
                     f.push(allmystuff_protocol::FEATURE_MEDIA_LANES.to_string());
@@ -5674,7 +5676,7 @@ impl Mesh {
                         let room_ok = self.live_route_room_authorizes(&ev.route, &from);
                         let (application, view_live) = self.application_input(&ev.route, &from);
                         if route_ok
-                            && if application {
+                            && if application.is_some() {
                                 view_live && self.sender_may_drive(&from, DrivePlane::Input)
                             } else {
                                 room_ok || self.sender_may_drive_admitted(&from, DrivePlane::Input)
@@ -14121,11 +14123,10 @@ impl Mesh {
                         peer: pubkey_part(&to_node).to_string(),
                     };
                     #[cfg(all(windows, feature = "host"))]
-                    let source = if route.from.as_str().ends_with(":application:event_viewer") {
-                        VideoSource::EventViewer
-                    } else {
-                        source
-                    };
+                    let source = application_endpoint(route, MediaKind::Display)
+                        .map_or(source, |(_, tool)| {
+                            VideoSource::Application(tool.to_owned())
+                        });
                     self.start_video_stream(route, &to_node, mode, source);
                     // Tell the viewer the pinned lane (best-effort, off the
                     // sync start path; the pin is already assigned above).
@@ -14522,22 +14523,24 @@ impl Mesh {
         #[cfg(all(windows, feature = "host"))]
         {
             use allmystuff_graph::{Capability, Flow};
-            caps.push(Capability::new(
-                node.clone(),
-                format!("{node}:application:event_viewer"),
-                "Event Viewer",
-                MediaKind::Display,
-                Flow::Source,
-                "application",
-            ));
-            caps.push(Capability::new(
-                node.clone(),
-                format!("{node}:app-control:event_viewer"),
-                "Event Viewer control",
-                MediaKind::Input,
-                Flow::Sink,
-                "application",
-            ));
+            for tool in crate::toolbox::window_tools() {
+                caps.push(Capability::new(
+                    node.clone(),
+                    format!("{node}:application:{}", tool.id),
+                    tool.title,
+                    MediaKind::Display,
+                    Flow::Source,
+                    "application",
+                ));
+                caps.push(Capability::new(
+                    node.clone(),
+                    format!("{node}:app-control:{}", tool.id),
+                    format!("{} control", tool.title),
+                    MediaKind::Input,
+                    Flow::Sink,
+                    "application",
+                ));
+            }
         }
         #[cfg(not(feature = "host"))]
         caps.retain(|c| c.origin != "screen" && c.origin != "camera");
@@ -18834,29 +18837,34 @@ impl Mesh {
             && pubkey_part(r.peer.as_str()) == pubkey_part(sender)
     }
 
-    fn application_input(&self, input: &str, peer: &str) -> (bool, bool) {
+    fn application_input(&self, input: &str, peer: &str) -> (Option<String>, bool) {
         let state = self.state.lock();
         let Some(session) = state.session.as_ref() else {
-            return (false, false);
+            return (None, false);
         };
         let Some(route) = session.route(input) else {
-            return (false, false);
+            return (None, false);
         };
-        let Some(host) = route
-            .route
-            .to
-            .as_str()
-            .strip_suffix(":app-control:event_viewer")
-        else {
-            return (false, false);
+        let Some((host, tool)) = application_endpoint(&route.route, MediaKind::Input) else {
+            return (None, false);
         };
-        let view = session.active_routes().any(|stream| {
-            stream.route.media == MediaKind::Display
-                && application_window_host(&stream.route)
-                    .is_some_and(|source| same_node(source, host))
-                && pubkey_part(stream.peer.as_str()) == pubkey_part(peer)
-        });
-        (true, view)
+        let view = session
+            .active_routes()
+            .any(|stream| application_view_matches(stream, host, tool, peer));
+        (Some(tool.to_owned()), view)
+    }
+
+    #[cfg(all(windows, feature = "host"))]
+    fn application_window_open_to(&self, peer: &str, tool: &str) -> bool {
+        let Some(host) = self.local_node_id() else {
+            return false;
+        };
+        let state = self.state.lock();
+        state.session.as_ref().is_some_and(|session| {
+            session
+                .active_routes()
+                .any(|stream| application_view_matches(stream, &host, tool, peer))
+        })
     }
 
     /// Classify inbound screen/camera media without conflating the normal
@@ -22630,13 +22638,29 @@ enum DrivePlane {
 /// The privileged plane a route carries, if any — so the offer screen and the
 /// per-frame gate authorize the same plane for the same route.
 fn application_window_host(route: &Route) -> Option<&str> {
-    if route.media != MediaKind::Display {
-        return None;
+    application_endpoint(route, MediaKind::Display).map(|(host, _)| host)
+}
+
+fn application_endpoint(route: &Route, media: MediaKind) -> Option<(&str, &str)> {
+    match (route.media, media) {
+        (MediaKind::Display, MediaKind::Display) => {
+            route.from.as_str().rsplit_once(":application:")
+        }
+        (MediaKind::Input, MediaKind::Input) => route.to.as_str().rsplit_once(":app-control:"),
+        _ => None,
     }
-    route
-        .from
-        .as_str()
-        .strip_suffix(":application:event_viewer")
+}
+
+fn application_view_matches(
+    route: &allmystuff_session::LiveRoute,
+    host: &str,
+    tool: &str,
+    peer: &str,
+) -> bool {
+    application_endpoint(&route.route, MediaKind::Display)
+        .is_some_and(|(source, application)| same_node(source, host) && application == tool)
+        && pubkey_part(route.peer.as_str()) == pubkey_part(peer)
+        && pubkey_part(&node_of(route.route.to.as_str())) == pubkey_part(peer)
 }
 
 fn route_drive_plane(route: &Route) -> Option<DrivePlane> {
@@ -22804,7 +22828,7 @@ fn room_members_authorize_route(
         route.media,
         MediaKind::Display | MediaKind::Video | MediaKind::Audio | MediaKind::Input
     ) || application_window_host(route).is_some()
-        || route.to.as_str().ends_with(":app-control:event_viewer")
+        || application_endpoint(route, MediaKind::Input).is_some()
     {
         return false;
     }
@@ -22831,7 +22855,7 @@ fn privileged_offer_refusal(route: &Route, hosts_here: bool, authorized: bool) -
     if !hosts_here || authorized {
         return None;
     }
-    if route.media == MediaKind::Input && route.to.as_str().ends_with(":app-control:event_viewer") {
+    if application_endpoint(route, MediaKind::Input).is_some() {
         return Some("Remote Control access is required for this application window.".into());
     }
     if is_terminal_route(route) {
@@ -25935,7 +25959,7 @@ mod tests {
             ),
             term_route(
                 "peer:input",
-                "me:app-control:event_viewer",
+                "me:app-control:device_manager",
                 MediaKind::Input,
             ),
         ] {
@@ -25943,6 +25967,50 @@ mod tests {
                 &members, "me", "peer", &route
             ));
         }
+    }
+
+    #[test]
+    fn application_input_and_resize_match_the_tool_and_viewer() {
+        let view = term_route(
+            "me:application:device_manager",
+            "tech:display-view",
+            MediaKind::Display,
+        );
+        let live = allmystuff_session::LiveRoute {
+            route: view,
+            peer: "tech".into(),
+            origin: allmystuff_session::Origin::Inbound,
+            state: RouteState::Active,
+            video: Vec::new(),
+            audio: Vec::new(),
+            term_session: None,
+            drive: None,
+            room: None,
+        };
+        assert!(application_view_matches(
+            &live,
+            "me",
+            "device_manager",
+            "tech"
+        ));
+        assert!(!application_view_matches(
+            &live,
+            "me",
+            "event_viewer",
+            "tech"
+        ));
+        assert!(!application_view_matches(
+            &live,
+            "me",
+            "device_manager",
+            "other"
+        ));
+        let input = term_route(
+            "tech:input",
+            "me:app-control:device_manager",
+            MediaKind::Input,
+        );
+        assert!(privileged_offer_refusal(&input, true, false).is_some());
     }
 
     /// The grant role is keyed to the *end of the route being authorized*, not

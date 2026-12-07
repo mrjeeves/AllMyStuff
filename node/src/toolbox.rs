@@ -18,7 +18,7 @@ mod linux;
 #[path = "toolbox_windows.rs"]
 mod windows;
 #[cfg(all(windows, feature = "host"))]
-pub(crate) use windows::open_event_viewer;
+pub(crate) use windows::open_window;
 
 /// The catalog and the executable binding live together on the machine that
 /// runs the tool. The viewer only sees the descriptive fields.
@@ -31,6 +31,8 @@ pub(crate) struct Tool {
     pub open: bool,
     pub elevated: bool,
     pub remote_window: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub report: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -49,20 +51,28 @@ pub(crate) struct Invocation {
     pub arguments: &'static [&'static str],
 }
 
-pub(crate) fn catalog() -> Vec<Tool> {
-    available()
+pub(crate) fn catalog(remote: bool) -> Vec<Tool> {
+    available(remote)
         .into_iter()
         .map(|invocation| invocation.tool)
         .collect()
 }
 
-fn available() -> Vec<Invocation> {
+fn available(remote: bool) -> Vec<Invocation> {
     #[cfg(windows)]
-    return windows::available();
+    return windows::available(remote);
     #[cfg(target_os = "linux")]
-    return linux::available();
+    return linux::available(remote);
     #[cfg(not(any(windows, target_os = "linux")))]
-    Vec::new()
+    {
+        let _ = remote;
+        Vec::new()
+    }
+}
+
+#[cfg(all(windows, feature = "host"))]
+pub(crate) fn window_tools() -> impl Iterator<Item = Tool> {
+    catalog(true).into_iter().filter(|tool| tool.remote_window)
 }
 
 const OUTPUT_LIMIT: usize = 24 * 1024;
@@ -73,9 +83,16 @@ pub(crate) struct ResultSummary {
     pub output: String,
 }
 
-pub(crate) async fn run(id: &str, output: &Output) -> Result<ResultSummary, String> {
+pub(crate) async fn run(id: &str, remote: bool, output: &Output) -> Result<ResultSummary, String> {
+    let invocation = available(remote)
+        .into_iter()
+        .find(|entry| entry.tool.id == id)
+        .ok_or("This tool is unavailable on this device.")?;
+    if remote && invocation.tool.remote_window {
+        return Err("Open this tool in its application console.".into());
+    }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    if id == "crucible_tests" {
+    if id == "crucible_tests" && !remote {
         let executable = windows::prepare_crucible().await?;
         let mut child = Command::new(&executable)
             .current_dir(
@@ -96,16 +113,36 @@ pub(crate) async fn run(id: &str, output: &Output) -> Result<ResultSummary, Stri
             output: "Crucible Tests opened.".into(),
         });
     }
-    let invocation = available()
-        .into_iter()
-        .find(|entry| entry.tool.id == id)
-        .ok_or("This tool is unavailable on this device.")?;
-    let mut command = Command::new(&invocation.program);
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    let crucible_dir = if remote && windows::crucible_args(id).is_some() {
+        let executable = windows::prepare_crucible().await?;
+        Some((
+            executable,
+            tempfile::tempdir().map_err(|error| error.to_string())?,
+        ))
+    } else {
+        None
+    };
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    let program = crucible_dir
+        .as_ref()
+        .map_or(&invocation.program, |(exe, _)| exe);
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    let program = &invocation.program;
+    let mut command = Command::new(program);
     command.args(invocation.arguments).stdin(Stdio::null());
     #[cfg(target_os = "linux")]
     linux::configure(&mut command);
     #[cfg(windows)]
     windows::configure(&mut command, invocation.tool)?;
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    if let Some((executable, directory)) = &crucible_dir {
+        command.current_dir(executable.parent().expect("Crucible install directory"));
+        command.args(windows::crucible_args(id).expect("Crucible test arguments"));
+        if id == "crucible_storage" {
+            command.arg("--path").arg(directory.path());
+        }
+    }
 
     if invocation.tool.open {
         #[cfg(windows)]

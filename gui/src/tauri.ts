@@ -2908,6 +2908,7 @@ export interface ToolboxTool {
   open: boolean;
   elevated: boolean;
   remote_window: boolean;
+  report?: boolean;
 }
 
 export interface ToolboxRun {
@@ -2923,6 +2924,8 @@ export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
+export const toolboxResizeWindow = (node: string, tool: string, width: number, height: number) =>
+  requiredInvoke<object>("toolbox", { node, operation: { kind: "resize_window", tool, width, height } });
 
 /** Open or focus the Support console. */
 export async function openCecWindow(): Promise<void> {

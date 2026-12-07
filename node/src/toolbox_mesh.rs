@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 pub(super) const FEATURE: &str = "toolbox-v1";
+#[cfg(all(windows, feature = "host"))]
+pub(super) const WINDOW_FIT: &str = "toolbox-window-fit-v1";
 const MAX_PENDING: usize = 24;
 const MAX_ACTIVE: usize = 4;
 const RETENTION: Duration = Duration::from_secs(30 * 60);
@@ -146,7 +148,30 @@ impl Mesh {
         operation: ToolboxOperation,
     ) -> Result<Value, String> {
         match operation {
-            ToolboxOperation::Catalog => Ok(json!({ "tools": crate::toolbox::catalog() })),
+            ToolboxOperation::Catalog => {
+                Ok(json!({ "tools": crate::toolbox::catalog(peer != "local") }))
+            }
+            ToolboxOperation::ResizeWindow {
+                tool,
+                width,
+                height,
+            } => {
+                #[cfg(all(windows, feature = "host"))]
+                {
+                    if !self.application_window_open_to(peer, &tool) {
+                        return Err("The application console is no longer connected.".into());
+                    }
+                    let target = crate::win_app::current(&tool)
+                        .ok_or("The application is no longer open.")?;
+                    target.resize(width, height)?;
+                    Ok(json!({}))
+                }
+                #[cfg(not(all(windows, feature = "host")))]
+                {
+                    let _ = (tool, width, height);
+                    Err("Application window resizing is unavailable on this device.".into())
+                }
+            }
             ToolboxOperation::Status { run } => {
                 if run.len() > 96 {
                     return Err("Invalid Toolbox run.".into());
@@ -163,11 +188,13 @@ impl Mesh {
                 Ok(toolbox_status(&run, job))
             }
             ToolboxOperation::Start { tool } => {
-                if !crate::toolbox::catalog()
-                    .iter()
-                    .any(|entry| entry.id == tool)
-                {
-                    return Err("This tool is unavailable on this device.".into());
+                let remote = peer != "local";
+                let spec = crate::toolbox::catalog(remote)
+                    .into_iter()
+                    .find(|entry| entry.id == tool)
+                    .ok_or("This tool is unavailable on this device.")?;
+                if remote && spec.remote_window {
+                    return Err("Open this tool in its application console.".into());
                 }
                 let key = (peer.into(), request.to_owned());
                 let mut runs = self.toolbox.runs.lock();
@@ -205,7 +232,7 @@ impl Mesh {
                 let started = json!({ "run": request, "tool": tool, "result": null });
                 let mesh = self.clone();
                 crate::spawn(async move {
-                    let result = match crate::toolbox::run(&tool, &output).await {
+                    let result = match crate::toolbox::run(&tool, remote, &output).await {
                         Ok(result) => json!(result),
                         Err(error) => {
                             let transcript = output.snapshot();

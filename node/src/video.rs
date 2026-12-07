@@ -96,7 +96,7 @@ pub enum VideoSource {
     /// [`crate::camera_capture`].
     Camera(String),
     #[cfg(windows)]
-    EventViewer,
+    Application(String),
 }
 
 /// One capture tick's output, headed for the forwarder. (H.264 units
@@ -669,7 +669,7 @@ impl Tune {
         // slam the full pipe wherever they want it. The env override still
         // promotes a bare Balanced to Game node-wide.
         match p {
-            Posture::Balanced if game_mode() => Posture::ExperimentalGame,
+            Posture::Balanced if self.mode.is_none() && game_mode() => Posture::ExperimentalGame,
             p => p,
         }
     }
@@ -1034,6 +1034,16 @@ impl VideoBridge {
             tracing::warn!("replacing prior video capture worker for same-id route {route_id}");
         }
         drop(displaced);
+        #[cfg(windows)]
+        let tune = if matches!(&source, VideoSource::Application(_)) {
+            Tune {
+                mode: Some(Posture::Balanced),
+                link: tune.link,
+                ..Tune::default()
+            }
+        } else {
+            tune
+        };
         self.spawn_route(
             route_id,
             mode,
@@ -1066,12 +1076,17 @@ impl VideoBridge {
         game: bool,
         mode: Option<&str>,
     ) {
-        let link = self
-            .routes
-            .lock()
-            .get(route_id)
-            .map(|r| r.tune.link)
-            .unwrap_or_default();
+        let link = {
+            let routes = self.routes.lock();
+            let Some(route) = routes.get(route_id) else {
+                return;
+            };
+            #[cfg(windows)]
+            if matches!(&route.source, VideoSource::Application(_)) {
+                return;
+            }
+            route.tune.link
+        };
         self.retune(
             route_id,
             Tune {
@@ -1151,7 +1166,7 @@ impl VideoBridge {
                 VideoSource::Screen { .. } => "screen",
                 VideoSource::Camera(_) => "camera",
                 #[cfg(windows)]
-                VideoSource::EventViewer => "Event Viewer",
+                VideoSource::Application(_) => "Application",
             };
             if let Err(e) = run_capture(
                 &stop_thread,
@@ -1605,16 +1620,16 @@ fn run_capture(
     let mut reporter = StatusReporter::new(on_status);
 
     #[cfg(windows)]
-    if matches!(source, VideoSource::EventViewer) {
+    if let VideoSource::Application(tool) = source {
         let _awake = wake::DisplayAwake::hold("hosting an application window");
         let mut desktop = crate::win_privilege::DesktopFollower::new();
         desktop.follow();
         if desktop.on_secure_desktop() {
-            let error = "Sign in to Windows before opening Event Viewer.".to_string();
+            let error = "Sign in to Windows before opening this application.".to_string();
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
             return Err(error);
         }
-        let target = crate::win_app::open(stop).inspect_err(|error| {
+        let target = crate::win_app::open(tool, stop).inspect_err(|error| {
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
         })?;
         let fps = tune.fps().clamp(1, 15);
@@ -1628,7 +1643,7 @@ fn run_capture(
             if !target.alive() {
                 reporter.report(
                     VideoStatusState::GrabFailed,
-                    Some("Event Viewer was closed on the host.".into()),
+                    Some("The application was closed on the host.".into()),
                 );
                 return Ok(());
             }
@@ -1638,14 +1653,14 @@ fn run_capture(
                 last_frame = None;
                 reporter.report(
                     VideoStatusState::GrabFailed,
-                    Some("Sign in to Windows to resume Event Viewer.".into()),
+                    Some("Sign in to Windows to resume this application.".into()),
                 );
             } else if target.minimized() {
                 capture = None;
                 last_frame = None;
                 reporter.report(
                     VideoStatusState::GrabFailed,
-                    Some("Event Viewer is minimized on the host.".into()),
+                    Some("The application is minimized on the host.".into()),
                 );
             } else {
                 if capture.is_none() {
@@ -1745,7 +1760,7 @@ fn run_capture(
         VideoSource::Screen { monitor, .. } => *monitor,
         VideoSource::Camera(_) => unreachable!("camera handled above"),
         #[cfg(windows)]
-        VideoSource::EventViewer => unreachable!("application handled above"),
+        VideoSource::Application(_) => unreachable!("application handled above"),
     };
 
     // A hosted screen is active use the OS can't see: hold the display

@@ -92,12 +92,39 @@ impl Tool {
         matches!(self.execution, Execution::Capture(_))
     }
 
-    fn invocation(&self, desktop: &str) -> Option<Invocation> {
+    fn invocation(&self, desktop: &str, remote: bool) -> Option<Invocation> {
         if self.requires.is_some_and(|path| !Path::new(path).exists()) {
             return None;
         }
+        let report = remote && !self.captures_output();
+        let reports: &[Program] = match self.id {
+            "linux_settings" if desktop.contains("GNOME") => &[
+                Program::cli(
+                    "gsettings",
+                    &["list-recursively", "org.gnome.desktop.session"],
+                ),
+                Program::cli("hostnamectl", &["status"]),
+            ],
+            "linux_settings" => &[
+                Program::cli("hostnamectl", &["status"]),
+                Program::cli("uname", &["-srm"]),
+            ],
+            "linux_system_monitor" => &[Program::cli(
+                "ps",
+                &["-e", "-o", "pid,stat,pcpu,pmem,comm", "--sort=-pcpu"],
+            )],
+            "linux_disks" => &[Program::cli(
+                "lsblk",
+                &[
+                    "--output",
+                    "NAME,TYPE,MODEL,SIZE,FSTYPE,FSAVAIL,MOUNTPOINTS",
+                ],
+            )],
+            _ => &[],
+        };
         let choices = match &self.execution {
             Execution::Capture(program) => std::slice::from_ref(program),
+            Execution::Open(_) if report => reports,
             Execution::Open(programs) => programs,
         };
         let (program, path) = choices.iter().find_map(|program| {
@@ -115,11 +142,28 @@ impl Tool {
             tool: super::Tool {
                 id: self.id,
                 title: self.label,
-                description: self.description,
+                description: if report {
+                    match self.id {
+                        "linux_settings" if desktop.contains("GNOME") => {
+                            "Read GNOME session settings."
+                        }
+                        "linux_settings" => {
+                            "Read the operating system and desktop host configuration."
+                        }
+                        "linux_system_monitor" => "Report active processes, sorted by CPU usage.",
+                        "linux_disks" => {
+                            "Report local disks, filesystems, free space, and mount points."
+                        }
+                        _ => self.description,
+                    }
+                } else {
+                    self.description
+                },
                 group: self.group,
-                open: !self.captures_output(),
+                open: !self.captures_output() && !report,
                 elevated: false,
                 remote_window: false,
+                report,
             },
             program: path,
             arguments: program.args,
@@ -324,11 +368,11 @@ fn current_desktop() -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn available() -> Vec<Invocation> {
+pub(super) fn available(remote: bool) -> Vec<Invocation> {
     let desktop = current_desktop();
     TOOLS
         .iter()
-        .filter_map(|tool| tool.invocation(&desktop))
+        .filter_map(|tool| tool.invocation(&desktop, remote))
         .collect()
 }
 

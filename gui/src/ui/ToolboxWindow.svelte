@@ -74,7 +74,9 @@
       if (remote && tool.remote_window) {
         const cap = app.capsOf(device?.id ?? peer).find((item) => item.id.endsWith(":application:" + tool.id));
         if (!cap) throw new Error("The remote app window is still connecting.");
-        await openVideoWindow(`cap:${cap.id}`, `${tool.title} · ${name}`);
+        if (!await openVideoWindow(`cap:${cap.id}`, `${tool.title} · ${name}`)) {
+          throw new Error("The application console could not open.");
+        }
       } else {
         const run = await toolboxStart(peer, tool.id);
         runs = [run, ...runs].filter((entry, index) => index < 12 || !entry.result);
@@ -135,7 +137,7 @@
               {@const busy = starting.includes(tool.id) || runs.some((run) => run.tool === tool.id && !run.result)}
               <button class="tool" disabled={busy} onclick={() => void launch(tool)}>
                 <span class="copy"><strong>{tool.title}</strong><small>{tool.description}</small></span>
-                <span class="verb">{busy ? "Working…" : tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" : "Run"}</span>
+                <span class="verb">{busy ? "Working…" : tool.open ? remote ? tool.remote_window ? "Open here" : "Open on device" : "Open" : tool.report ? "Report" : "Run"}</span>
               </button>
             {/each}
           </div>
@@ -145,8 +147,8 @@
     {#if runs.length}
       <section class="group">
         <h2>Activity</h2>
-        {#each runs as run (run.run)}
-          <details open={!run.result}>
+        {#each runs as run, index (run.run)}
+          <details open={index === 0 || !run.result}>
             <summary>
               <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
               <span class:failed={run.result?.success === false}>

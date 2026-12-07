@@ -953,6 +953,11 @@ pub enum ToolboxOperation {
     Status {
         run: String,
     },
+    ResizeWindow {
+        tool: String,
+        width: u32,
+        height: u32,
+    },
     #[serde(other)]
     Unknown,
 }

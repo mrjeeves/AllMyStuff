@@ -60,7 +60,7 @@ enum Cmd {
         route: String,
         peer: String,
         action: InputAction,
-        application: bool,
+        application: Option<String>,
         lease: Arc<RouteLease>,
         on_error: Arc<dyn Fn(String, u64) + Send + Sync>,
     },
@@ -119,7 +119,7 @@ impl Injector {
         route: &str,
         peer: &str,
         action: InputAction,
-        application: bool,
+        application: Option<String>,
         on_error: Arc<dyn Fn(String, u64) + Send + Sync>,
     ) {
         let Some(lease) = self
@@ -362,10 +362,10 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
         }
         #[allow(unused_mut)]
         let mut window_position = None;
-        if application {
+        if let Some(tool) = application {
             #[cfg(windows)]
             {
-                let accepted = crate::win_app::current().is_some_and(|target| {
+                let accepted = crate::win_app::current(&tool).is_some_and(|target| {
                     if desktop.on_secure_desktop() {
                         return false;
                     }
@@ -1136,7 +1136,7 @@ mod tests {
             route,
             "peer",
             InputAction::Unknown,
-            false,
+            None,
             Arc::new(|_, _| {}),
         );
     }

@@ -85,7 +85,7 @@ pub(super) struct Compositor {
 impl Compositor {
     fn open(window: windows_sys::Win32::Foundation::HWND) -> Result<Self, String> {
         Self::open_inner(HWND(window))
-            .map_err(|e| format!("Windows could not start Event Viewer window capture: {e}"))
+            .map_err(|e| format!("Windows could not start application window capture: {e}"))
     }
 
     fn open_inner(window: HWND) -> windows::core::Result<Self> {
@@ -132,7 +132,7 @@ impl Compositor {
 
     fn next(&mut self) -> Result<Option<RgbaImage>, String> {
         self.next_inner()
-            .map_err(|error| format!("Windows could not read the Event Viewer frame: {error}"))
+            .map_err(|error| format!("Windows could not read the application frame: {error}"))
     }
 
     fn next_inner(&mut self) -> windows::core::Result<Option<RgbaImage>> {
@@ -255,7 +255,7 @@ impl DesktopCapture {
             &writer,
         )
         .map_err(|error| {
-            format!("Starting Event Viewer capture in the signed-in session: {error}")
+            format!("Starting application capture in the signed-in session: {error}")
         })?;
         drop(writer);
         let latest: Latest = Arc::default();
@@ -300,7 +300,7 @@ fn read_frame(reader: &mut impl Read) -> io::Result<Option<RgbaImage>> {
     let mut header = [0; 8];
     reader.read_exact(&mut header).map_err(|error| {
         if error.kind() == io::ErrorKind::UnexpectedEof {
-            io::Error::new(error.kind(), "Event Viewer window capture stopped.")
+            io::Error::new(error.kind(), "application window capture stopped.")
         } else {
             error
         }

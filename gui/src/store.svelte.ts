@@ -4501,7 +4501,7 @@ class AppStore {
       const leg = cap && sink ? this.wirePopoutLeg(cap.id, sink.id) : null;
       this.videoPopoutLive = leg?.id ?? null;
       this.videoPopoutRouteId = leg?.created ? leg.id : null;
-      if (cap?.id.endsWith(":application:event_viewer")) {
+      if (cap?.origin === "application" && cap.id.includes(":application:")) {
         const input = matchEndpoint(this.catalog, this.localId, "input", "provide");
         const control = this.capability(cap.id.replace(":application:", ":app-control:"));
         const inputLeg = input && control ? this.wirePopoutLeg(input.id, control.id) : null;

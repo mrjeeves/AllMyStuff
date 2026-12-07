@@ -35,6 +35,7 @@
     onThisWindowClose,
     sendInput,
     setMacRelativePointerCapture,
+    toolboxResizeWindow,
     toggleWindowFullscreen,
     tuneRoute,
     videoWindowDecoderPreference,
@@ -102,6 +103,7 @@
   let fsrEngine: Fsr1 | null = null;
   let fsrDead = false;
   function presentFsr(w: number, h: number) {
+    if (application) return;
     const base = canvasEl;
     const gl = glCanvasEl;
     if (!base || !gl) return;
@@ -228,10 +230,59 @@
   let tune = $state<StreamTune>({});
   const tuneActivation = new ActiveStreamTune();
   $effect(() => {
+    if (application) return;
     const route = app.videoPopoutLive;
     if (tuneActivation.take(
       route, !!route && app.routeStates[route]?.state === "active", tune,
     ) && route) void tuneRoute(route, tune);
+  });
+
+  $effect(() => {
+    const stage = stageEl;
+    const cap = sourceCap;
+    if (!application || !stage || !cap || !hasFrame || routeState !== "active"
+        || !sourceMachine?.features?.includes("toolbox-window-fit-v1")) return;
+    const tool = cap.id.split(":application:").at(-1);
+    if (!tool) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
+    let pending: [number, number] | undefined;
+    let sent = "";
+    let closed = false;
+    async function sendLatestSize() {
+      if (closed || inFlight || !pending) return;
+      const [width, height] = pending;
+      pending = undefined;
+      const size = `${width}x${height}`;
+      if (size === sent) return;
+      inFlight = true;
+      try {
+        await toolboxResizeWindow(cap!.node, tool!, width, height);
+        sent = size;
+      } catch (error) {
+        console.debug("Application window could not resize", error);
+      } finally {
+        inFlight = false;
+        void sendLatestSize();
+      }
+    }
+    const ro = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width < 100 || height < 100) return;
+      const scale = Math.min(window.devicePixelRatio || 1, 8192 / Math.max(width, height));
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pending = [Math.round(width * scale), Math.round(height * scale)];
+        void sendLatestSize();
+      }, 150);
+    });
+    ro.observe(stage);
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      ro.disconnect();
+    };
   });
   let openPill = $state<"res" | "fps" | "rate" | "live" | null>(null);
   const pillLabel = (choices: PillChoice[], v: number | null | undefined) =>
@@ -679,6 +730,7 @@
   bind:this={stageEl}
   class="popout"
   class:driving={controlActive}
+  class:app-console={application}
   role="application"
   aria-label="Popped-out video{sourceCap ? `: ${sourceCap.label}` : ''}"
   tabindex={controlActive ? 0 : -1}
@@ -720,6 +772,7 @@
   <!-- Hover controls: chip + pills along the bottom, fullscreen in the
        corner everyone looks for it. Pointer events stop here so control
        forwarding never sees them. -->
+  {#if !application}
   <footer class="hover-bar">
     {#if hasFrame}
       <span class="chip"
@@ -855,6 +908,7 @@
       }}>{fullscreen ? "⤡" : "⛶"}</button
     >
   </footer>
+  {/if}
 </div>
 
 <style>
@@ -872,6 +926,9 @@
   }
   .popout.driving {
     cursor: crosshair;
+  }
+  .popout.app-console {
+    cursor: default;
   }
   /* The surface is focusable (so keys forward), but it fills the window —
      a focus ring at the window edge would just be noise. */

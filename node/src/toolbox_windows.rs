@@ -253,6 +253,7 @@ const fn tool(
         open,
         elevated,
         remote_window: false,
+        report: false,
     }
 }
 
@@ -271,7 +272,7 @@ pub(super) fn system_directory() -> PathBuf {
     PathBuf::from(String::from_utf16_lossy(&buffer[..copied]))
 }
 
-pub(super) fn available() -> Vec<Invocation> {
+pub(super) fn available(remote: bool) -> Vec<Invocation> {
     let system = system_directory();
     if !system.is_absolute() {
         return Vec::new();
@@ -281,9 +282,27 @@ pub(super) fn available() -> Vec<Invocation> {
         .iter()
         .filter_map(|(tool, executable, arguments)| {
             let program = system.join(executable);
-            program.is_file().then(|| Invocation {
+            if !program.is_file() {
+                return None;
+            }
+            if remote {
+                if let Some((description, script)) = shell_report(tool.id) {
+                    let program = system.join("WindowsPowerShell/v1.0/powershell.exe");
+                    return program.is_file().then_some(Invocation {
+                        tool: Tool {
+                            description,
+                            open: false,
+                            report: true,
+                            ..*tool
+                        },
+                        program,
+                        arguments: script,
+                    });
+                }
+            }
+            Some(Invocation {
                 tool: Tool {
-                    remote_window: tool.id == "event_viewer",
+                    remote_window: tool.open && cfg!(feature = "host"),
                     ..*tool
                 },
                 program,
@@ -292,19 +311,153 @@ pub(super) fn available() -> Vec<Invocation> {
         })
         .collect();
     #[cfg(target_arch = "x86_64")]
-    entries.push(Invocation {
-        tool: tool(
-            "crucible_tests",
-            "Crucible Tests",
-            "Open the interactive hardware-test console.",
-            Group::Advanced,
-            true,
-            true,
-        ),
-        program: PathBuf::new(),
-        arguments: &[],
-    });
+    if remote {
+        entries.extend(
+            CRUCIBLE_REPORTS
+                .iter()
+                .map(|&(id, label, _, description)| Invocation {
+                    tool: Tool {
+                        report: true,
+                        ..tool(id, label, description, Group::Advanced, false, true)
+                    },
+                    program: PathBuf::new(),
+                    arguments: &[],
+                }),
+        );
+    } else {
+        entries.push(Invocation {
+            tool: tool(
+                "crucible_tests",
+                "Crucible Tests",
+                "Open the interactive hardware-test console.",
+                Group::Advanced,
+                true,
+                true,
+            ),
+            program: PathBuf::new(),
+            arguments: &[],
+        });
+    }
     entries
+}
+
+fn shell_report(id: &str) -> Option<(&'static str, &'static [&'static str])> {
+    // Windows can route these launchers through already-running shell
+    // processes. A bounded report keeps their results scoped to this tool.
+    match id {
+        "windows_settings" => Some((
+            "Read system, network, and power settings.",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+$ErrorActionPreference = 'Stop'
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | Format-List
+Get-NetIPConfiguration | Format-List InterfaceAlias,IPv4Address,IPv6Address,IPv4DefaultGateway,DNSServer
+powercfg.exe /getactivescheme
+"#,
+            ],
+        )),
+        "control_panel" => Some((
+            "Report Windows features, startup entries, and local printer status.",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+$ErrorActionPreference = 'Stop'
+Get-CimInstance Win32_OptionalFeature | Where-Object InstallState -eq 1 | Select-Object Name,Caption | Format-Table -AutoSize
+Get-CimInstance Win32_StartupCommand | Select-Object Name,Location | Format-Table -AutoSize
+Get-CimInstance Win32_Printer | Select-Object Name,Default,WorkOffline | Format-Table -AutoSize
+"#,
+            ],
+        )),
+        "reliability_monitor" => Some((
+            "Report recent application failures and Windows reliability events.",
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"
+$ErrorActionPreference = 'Stop'
+Get-CimInstance Win32_ReliabilityRecords | Sort-Object TimeGenerated -Descending |
+    Select-Object -First 40 TimeGenerated,SourceName,ProductName,EventIdentifier,Message | Format-List
+"#,
+            ],
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+const CRUCIBLE_REPORTS: &[(&str, &str, &[&str], &str)] = &[
+    (
+        "crucible_tests",
+        "Crucible CPU test",
+        &["cpu", "--seconds", "30", "--json", "--no-report"],
+        "Stress and verify CPU computation for 30 seconds.",
+    ),
+    (
+        "crucible_memory",
+        "Crucible memory test",
+        &[
+            "mem",
+            "--seconds",
+            "30",
+            "--mb",
+            "256",
+            "--json",
+            "--no-report",
+        ],
+        "Check 256 MB of RAM for 30 seconds.",
+    ),
+    (
+        "crucible_gpu",
+        "Crucible GPU test",
+        &["gpu", "--seconds", "30", "--json", "--no-report"],
+        "Stress and verify the GPU for 30 seconds.",
+    ),
+    (
+        "crucible_vram",
+        "Crucible VRAM test",
+        &["vram", "--seconds", "30", "--json", "--no-report"],
+        "Check GPU memory for errors for 30 seconds.",
+    ),
+    (
+        "crucible_link",
+        "Crucible PCIe test",
+        &["link", "--seconds", "30", "--json", "--no-report"],
+        "Check transfers between the host and GPU for 30 seconds.",
+    ),
+    (
+        "crucible_storage",
+        "Crucible storage test",
+        &[
+            "storage",
+            "--seconds",
+            "30",
+            "--size-mb",
+            "128",
+            "--json",
+            "--no-report",
+        ],
+        "Check the system’s temporary storage with a 128 MB scratch file.",
+    ),
+    (
+        "crucible_sensors",
+        "Crucible sensors",
+        &["sensors", "--all"],
+        "Report available hardware sensors and telemetry.",
+    ),
+];
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn crucible_args(id: &str) -> Option<&'static [&'static str]> {
+    CRUCIBLE_REPORTS
+        .iter()
+        .find(|entry| entry.0 == id)
+        .map(|entry| entry.2)
 }
 
 pub(super) fn configure(command: &mut Command, tool: Tool) -> Result<(), String> {
@@ -340,14 +493,36 @@ pub(super) fn launch_as_desktop_user(exe: &Path, arguments: &[&str]) -> Result<u
 }
 
 #[cfg(feature = "host")]
-pub(crate) fn open_event_viewer() -> Result<u32, String> {
-    let system = system_directory();
-    if !system.is_absolute() {
-        return Err("Windows system folder is unavailable.".into());
-    }
-    let msc = system.join("eventvwr.msc");
-    let argument = msc.to_str().ok_or("Windows system path is not Unicode.")?;
-    launch_as_desktop_user(&system.join("mmc.exe"), &[argument])
+pub(crate) fn open_window(id: &str) -> Result<(u32, Tool, Option<PathBuf>), String> {
+    let invocation = available(true)
+        .into_iter()
+        .find(|entry| entry.tool.id == id && entry.tool.remote_window)
+        .ok_or("This application window is not available in Toolbox.")?;
+    let singleton = matches!(
+        id,
+        "task_manager" | "system_information" | "resource_monitor" | "registry_editor"
+    )
+    .then_some(invocation.program.clone());
+    let pid = if invocation.tool.elevated {
+        if current_posture().integrity < Integrity::High {
+            return Err(
+                "This tool needs an elevated AMS node or the installed Always On service.".into(),
+            );
+        }
+        let mut child = std::process::Command::new(&invocation.program)
+            .args(invocation.arguments)
+            .current_dir(system_directory())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let pid = child.id();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        pid
+    } else {
+        launch_as_desktop_user(&invocation.program, invocation.arguments)?
+    };
+    Ok((pid, invocation.tool, singleton))
 }
 
 #[cfg(target_arch = "x86_64")]

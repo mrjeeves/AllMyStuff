@@ -12,6 +12,12 @@
   let height = $state(window.innerHeight);
   const compact = $derived(width <= 530 || height <= 390);
   const monitor = usePerformanceMonitor(false, () => true, { popout: true });
+  const controlFontUnit = $derived.by(() => {
+    const { overallFontScale, popoutFontScale } = performancePreferences.current;
+    // rem already includes Overall. Blend the popout size with the original
+    // base size so the controls follow half the combined font size change.
+    return `${(100 / overallFontScale + popoutFontScale / 100) / 2}rem`;
+  });
   let error = $state("");
 
   function run(task: Promise<void>) {
@@ -26,7 +32,9 @@
 
 <svelte:window bind:innerWidth={width} bind:innerHeight={height} />
 
-<main class="performance-popout" class:compact style:--performance-font-unit={performancePreferences.fontUnit("popoutFontScale")}>
+<main class="performance-popout" class:compact
+  style:--performance-font-unit={performancePreferences.fontUnit("popoutFontScale")}
+  style:--performance-control-font-unit={controlFontUnit}>
   {#if compact}
     <header>
       <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} compact />
@@ -53,7 +61,11 @@
   .performance-popout { --ui-font-unit: var(--performance-font-unit); height: 100dvh; overflow: auto; padding: 0.72rem; }
   .performance-popout.compact { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0.35rem; }
   header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem; align-items: center; padding: 0.1rem 0.24rem; }
-  header > .btn.small { margin-inline-start: auto; font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
+  header > .btn.small {
+    margin-inline-start: auto;
+    padding: min(0.32rem, 6px) min(0.6rem, 10px);
+    font-size: calc(0.78 * var(--performance-control-font-unit));
+  }
   .widget { min-height: 0; }
   .error { font-size: calc(0.75 * var(--performance-font-unit, 1rem)); color: var(--bad); margin: 0.25rem; }
 </style>

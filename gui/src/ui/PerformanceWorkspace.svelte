@@ -455,6 +455,7 @@
   .toolbar-actions { justify-content: flex-end; }
   .toolbar-actions time { white-space: nowrap; }
   .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
+  .toolbar-actions :global(.btn.small) { font-size: calc(0.78 * var(--performance-control-font-unit, var(--performance-font-unit, 1rem))); }
   h2, p, dd, dl { margin: 0; }
   h2 { font-size: var(--performance-font-unit, 1rem); }
   .device-heading h2 { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); letter-spacing: -0.015em; }

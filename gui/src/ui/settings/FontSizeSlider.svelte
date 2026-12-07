@@ -4,7 +4,19 @@
 
   let { label, setting }: { label: string; setting: FontScaleKey } = $props();
   const id = $props.id();
-  const value = $derived(performancePreferences.current[setting]);
+  let draft = $state<number>();
+  const value = $derived(draft ?? performancePreferences.current[setting]);
+
+  function preview(value: number) {
+    if (setting === "overallFontScale") draft = value;
+    else performancePreferences.update({ [setting]: value });
+  }
+
+  function commit(value: number) {
+    if (setting !== "overallFontScale") return;
+    performancePreferences.update({ [setting]: value });
+    draft = undefined;
+  }
 </script>
 
 <div class="setting">
@@ -12,7 +24,9 @@
   <span class="percentage">
     <input {id} type="range" min={fontSizeLimits.min} max={fontSizeLimits.max} step={fontSizeLimits.step}
       {value} aria-valuetext={`${value} percent`}
-      oninput={(event) => performancePreferences.update({ [setting]: event.currentTarget.valueAsNumber })} />
+      oninput={(event) => preview(event.currentTarget.valueAsNumber)}
+      onchange={(event) => commit(event.currentTarget.valueAsNumber)}
+      onpointercancel={() => { draft = undefined; }} />
     <output for={id}>{value}%</output>
   </span>
 </div>

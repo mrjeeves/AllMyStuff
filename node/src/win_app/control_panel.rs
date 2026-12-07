@@ -1,5 +1,5 @@
 //! Scope a Control Panel applet to a recent action in its verified shell view.
-use super::{dialogs, window_has_class, ApplicationWindow, Identity, Target};
+use super::{dialogs, window_has_class, Identity, Target};
 use parking_lot::Mutex;
 use std::ffi::OsString;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -18,6 +18,7 @@ const ACTIVATION_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 struct Activation {
+    viewer: String,
     at: u64,
     expires: Instant,
     seen: usize,
@@ -37,52 +38,30 @@ impl Handoff {
         }
     }
 
-    pub(super) fn arm(&self, target: &Target) {
+    pub(super) fn arm(&self, target: &Target, viewer: &str) {
         if !std::ptr::eq(target, self.root.as_ref()) {
             return;
         }
         let mut now = FILETIME::default();
         unsafe { GetSystemTimeAsFileTime(&mut now) };
         *self.activation.lock() = Some(Activation {
+            viewer: viewer.to_owned(),
             at: ticks(now),
             expires: Instant::now() + ACTIVATION_WINDOW,
             seen: 0,
         });
     }
 
-    pub(super) fn resolve(&self, target: &mut Arc<Target>, closing: bool) -> ApplicationWindow {
-        if !Arc::ptr_eq(target, &self.root) {
-            if target.process_alive() {
-                if let Some(window) = dialogs::current(target.hwnd(), target.pid) {
-                    if window != target.hwnd() {
-                        *target = Arc::new(target.rebind(window));
-                    }
-                    return ApplicationWindow::Showing(target.clone());
-                }
-                if unsafe { GetForegroundWindow() } != self.root.hwnd() && !closing {
-                    return ApplicationWindow::BetweenDialogs;
-                }
-            }
-            *target = self.root.clone();
+    pub(super) fn take_applet(&self, viewer: &str) -> Option<Target> {
+        let mut activation = self.activation.lock();
+        let armed = activation.as_mut()?;
+        if Instant::now() >= armed.expires {
+            *activation = None;
+            return None;
         }
-
-        if !self.root.alive() {
-            return ApplicationWindow::Closed;
+        if armed.viewer != viewer {
+            return None;
         }
-        if !closing {
-            if let Some(applet) = self.take_applet() {
-                *target = Arc::new(applet);
-            }
-        }
-        // The capture and input paths independently verify the shell namespace.
-        ApplicationWindow::Showing(target.clone())
-    }
-
-    pub(super) fn is_applet(&self, target: &Target) -> bool {
-        target.pid != self.root.pid
-    }
-
-    fn take_applet(&self) -> Option<Target> {
         let hwnd = unsafe { GetForegroundWindow() };
         if !window_has_class(hwnd, "#32770") {
             return None;
@@ -91,18 +70,22 @@ impl Handoff {
         if unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } == 0 || pid == self.root.pid {
             return None;
         }
-        let mut activation = self.activation.lock();
-        let armed = activation.as_mut()?;
-        if Instant::now() >= armed.expires {
-            *activation = None;
-            return None;
-        }
         if armed.seen == hwnd as usize {
             return None;
         }
         armed.seen = hwnd as usize;
-        let process = applet_process(pid, self.root.pid, armed.at)?;
+        let at = armed.at;
+        drop(activation);
+
+        let process = applet_process(pid, self.root.pid, at)?;
         if !self.root.shares_view() || !dialogs::is_ready(hwnd, pid) {
+            return None;
+        }
+        let mut activation = self.activation.lock();
+        if !activation
+            .as_ref()
+            .is_some_and(|armed| armed.at == at && armed.viewer == viewer)
+        {
             return None;
         }
         *activation = None;

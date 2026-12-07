@@ -68,6 +68,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use allmystuff_session::{VideoFrame, VideoStatusState};
+use crate::VideoCaptureEvent;
 
 use crate::wake;
 
@@ -96,7 +97,7 @@ pub enum VideoSource {
     /// [`crate::camera_capture`].
     Camera(String),
     #[cfg(windows)]
-    Application(String),
+    Application { tool: String, peer: String },
 }
 
 /// One capture tick's output, headed for the forwarder. (H.264 units
@@ -736,7 +737,7 @@ fn mjpeg_quality_for(bps: u32) -> u8 {
 
 /// The host side of a capture-status report: state + optional OS error
 /// text, forwarded to the viewer as a `vstat` media frame by the mesh.
-pub type OnStatus = Arc<dyn Fn(VideoStatusState, Option<String>) + Send + Sync>;
+pub type OnStatus = Arc<dyn Fn(VideoCaptureEvent) + Send + Sync>;
 
 /// Dedupe wrapper over [`OnStatus`]: only state *transitions* hit the
 /// wire, so a failing grab loop costs one frame, not one per tick.
@@ -758,7 +759,7 @@ impl StatusReporter {
         // The injector pulses the display awake on inbound clicks only
         // while a stream is dark — this transition is what tells it.
         wake::set_stream_dark(!matches!(state, VideoStatusState::Ok));
-        (self.cb)(state, detail);
+        (self.cb)(VideoCaptureEvent::Status(state, detail));
     }
 }
 
@@ -1028,7 +1029,7 @@ impl VideoBridge {
         on_status: S,
     ) where
         F: Fn(VideoPacket) -> bool + Send + Sync + 'static,
-        S: Fn(VideoStatusState, Option<String>) + Send + Sync + 'static,
+        S: Fn(VideoCaptureEvent) + Send + Sync + 'static,
     {
         // `Effect::StartMedia` is deduplicated by the session state machine,
         // so reaching this boundary means a real incarnation. A same-id
@@ -1042,7 +1043,7 @@ impl VideoBridge {
         }
         drop(displaced);
         #[cfg(windows)]
-        let tune = if matches!(&source, VideoSource::Application(_)) {
+        let tune = if matches!(&source, VideoSource::Application { .. }) {
             Tune {
                 mode: Some(Posture::Balanced),
                 link: tune.link,
@@ -1052,7 +1053,7 @@ impl VideoBridge {
             tune
         };
         #[cfg(windows)]
-        let application_close = matches!(&source, VideoSource::Application(_)).then(Arc::default);
+        let application_close = matches!(&source, VideoSource::Application { .. }).then(Arc::default);
         self.spawn_route(
             route_id,
             mode,
@@ -1101,7 +1102,7 @@ impl VideoBridge {
                 return;
             };
             #[cfg(windows)]
-            if matches!(&route.source, VideoSource::Application(_)) {
+            if matches!(&route.source, VideoSource::Application { .. }) {
                 return;
             }
             route.tune.link
@@ -1188,7 +1189,7 @@ impl VideoBridge {
                 VideoSource::Screen { .. } => "screen",
                 VideoSource::Camera(_) => "camera",
                 #[cfg(windows)]
-                VideoSource::Application(_) => "Application",
+                VideoSource::Application { .. } => "Application",
             };
             if let Err(e) = run_capture(
                 &stop_thread,
@@ -1651,7 +1652,7 @@ fn run_capture(
     let mut reporter = StatusReporter::new(on_status);
 
     #[cfg(windows)]
-    if let VideoSource::Application(tool) = source {
+    if let VideoSource::Application { tool, peer } = source {
         let close = application_close.expect("application capture has window close state");
         let _awake = wake::DisplayAwake::hold("hosting an application window");
         let mut desktop = crate::win_privilege::DesktopFollower::new();
@@ -1703,12 +1704,15 @@ fn run_capture(
                 }
                 ApplicationWindow::Closed => {
                     reporter.report(
-                        VideoStatusState::GrabFailed,
+                        VideoStatusState::ApplicationClosed,
                         Some("The application was closed on the host.".into()),
                     );
                     return Ok(());
                 }
             };
+            if let Some((tool, title)) = application.take_control_panel_applet(peer) {
+                (reporter.cb)(VideoCaptureEvent::ControlPanelApplet { tool, title });
+            }
             if captured_window
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, &target))
@@ -1836,7 +1840,7 @@ fn run_capture(
         VideoSource::Screen { monitor, .. } => *monitor,
         VideoSource::Camera(_) => unreachable!("camera handled above"),
         #[cfg(windows)]
-        VideoSource::Application(_) => unreachable!("application handled above"),
+        VideoSource::Application { .. } => unreachable!("application handled above"),
     };
 
     // A hosted screen is active use the OS can't see: hold the display

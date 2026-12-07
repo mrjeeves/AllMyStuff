@@ -1621,6 +1621,7 @@ export type VideoHostStatus = {
     | "display_asleep"
     | "no_monitor"
     | "grab_failed"
+    | "application_closed"
     | "no_camera"
     | "camera_failed";
   detail?: string | null;
@@ -1642,6 +1643,20 @@ export async function watchVideoStatus(
     },
   );
   return () => unlisten();
+}
+
+export async function watchControlPanelApplets(
+  routeId: string,
+  open: (key: string, title: string) => void,
+): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ route: string; key: string; title: string }>(
+    "allmystuff://control-panel-applet",
+    ({ payload }) => {
+      if (payload.route === routeId) open(payload.key, payload.title);
+    },
+  );
 }
 
 // ---- terminal (the mesh-native shell) ----------------------------------
@@ -3001,8 +3016,8 @@ export interface FixedApplicationSize {
   scale_milli: number;
 }
 
-export const setApplicationWindowSize = (fixed: FixedApplicationSize | null, restore?: FixedApplicationSize) =>
-  requiredInvoke<void>("set_application_window_size", { fixed, restore });
+export const setApplicationWindowSize = (fixed: FixedApplicationSize | null) =>
+  requiredInvoke<void>("set_application_window_size", { fixed });
 
 export const toolboxResizeWindow = (
   node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,

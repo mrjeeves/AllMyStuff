@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
     SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
     GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
     WS_THICKFRAME,
@@ -109,6 +109,7 @@ pub(crate) struct Application {
     target: Mutex<Arc<Target>>,
     follows_dialogs: bool,
     control_panel: Option<control_panel::Handoff>,
+    applet_viewer: Option<String>,
     closing: AtomicBool,
 }
 
@@ -127,6 +128,7 @@ impl Application {
             target: Mutex::new(target),
             follows_dialogs,
             control_panel,
+            applet_viewer: None,
             closing: AtomicBool::new(false),
         }
     }
@@ -147,9 +149,6 @@ impl Application {
     /// input continue to use a separate, immutable HWND for each dialog.
     fn resolve(&self) -> ApplicationWindow {
         let mut target = self.target.lock();
-        if let Some(panel) = &self.control_panel {
-            return panel.resolve(&mut target, self.closing.load(Ordering::Acquire));
-        }
         if !self.follows_dialogs {
             return if target.alive() {
                 ApplicationWindow::Showing(target.clone())
@@ -169,6 +168,31 @@ impl Application {
         ApplicationWindow::Showing(target.clone())
     }
 
+    // Only the existing Control Panel capture worker checks for children.
+    // Without an armed action, this returns before inspecting any windows.
+    pub(crate) fn take_control_panel_applet(&self, viewer: &str) -> Option<(String, String)> {
+        let target = self.control_panel.as_ref()?.take_applet(viewer)?;
+        let mut name = [0; 161];
+        let len = unsafe { GetWindowTextW(target.hwnd(), name.as_mut_ptr(), name.len() as i32) };
+        let title = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+        let title = match title.trim() {
+            "" => "Control Panel applet",
+            title => title,
+        };
+        let mut id = [0u8; 16];
+        getrandom::getrandom(&mut id).ok()?;
+        let tool = format!("cpl-{:032x}", u128::from_ne_bytes(id));
+        let mut application = Self::new(target, false);
+        application.applet_viewer = Some(viewer.to_owned());
+        let mut windows = WINDOWS.lock();
+        windows.retain(|_, app| {
+            app.applet_viewer.is_none()
+                || (!app.closing.load(Ordering::Acquire) && app.target.lock().alive())
+        });
+        windows.insert(tool.clone(), Arc::new(application));
+        Some((tool, title.to_owned()))
+    }
+
     pub(crate) fn window(&self) -> ApplicationWindow {
         if self.closing.load(Ordering::Acquire) {
             return ApplicationWindow::Closed;
@@ -178,14 +202,9 @@ impl Application {
 
     fn displayed_target(&self) -> Option<Arc<Target>> {
         let target = self.target.lock().clone();
-        let native_dialog = self.follows_dialogs
-            || self
-                .control_panel
-                .as_ref()
-                .is_some_and(|panel| panel.is_applet(&target));
         (!self.closing.load(Ordering::Acquire)
             && target.alive()
-            && (!native_dialog || dialogs::is_ready(target.hwnd(), target.pid)))
+            && (!self.follows_dialogs || dialogs::is_ready(target.hwnd(), target.pid)))
         .then_some(target)
     }
 
@@ -199,7 +218,7 @@ impl Application {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
-        if !self.follows_dialogs && self.control_panel.is_none() {
+        if !self.follows_dialogs {
             self.target.lock().request_close();
             return;
         }
@@ -266,14 +285,14 @@ impl Target {
         }
     }
 
-    pub(crate) fn note_control_panel_activation(&self) {
+    pub(crate) fn note_control_panel_activation(&self, viewer: &str) {
         if matches!(self.identity, Identity::ControlPanel) {
             let application = WINDOWS.lock().get("control_panel").cloned();
             if let Some(panel) = application
                 .as_ref()
                 .and_then(|app| app.control_panel.as_ref())
             {
-                panel.arm(self);
+                panel.arm(self, viewer);
             }
         }
     }
@@ -568,6 +587,11 @@ fn frame_pixel(normalized: f64, extent: i32) -> i32 {
     ((normalized.clamp(0.0, 1.0) * f64::from(extent)) as i32).min(extent - 1)
 }
 
+pub(crate) fn applet_allowed(tool: &str, viewer: &str) -> bool {
+    let app = WINDOWS.lock().get(tool).cloned();
+    app.is_some_and(|app| app.applet_viewer.as_deref() == Some(viewer) && app.running())
+}
+
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
     let application = WINDOWS.lock().get(tool).cloned()?;
     application.displayed_target()
@@ -589,6 +613,9 @@ pub(crate) fn open(
     if let Some(target) = running_application(tool) {
         target.focus();
         return Ok(target);
+    }
+    if tool.starts_with("cpl-") {
+        return Err("This Control Panel applet is no longer open.".into());
     }
     let prepared = crate::toolbox::prepare_window(tool)?;
     let _launch = LAUNCH.lock();

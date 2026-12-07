@@ -937,6 +937,13 @@ pub enum AppControl {
     /// rules. Its presence dropping and returning is the confirmation. An
     /// older receiver decodes this as [`AppControl::Unknown`] and ignores it.
     RestartDevice,
+    /// A native applet opened by the viewer of this Control Panel route.
+    /// The token is scoped to that peer and is never advertised in discovery.
+    ControlPanelApplet {
+        route: String,
+        tool: String,
+        title: String,
+    },
     /// An app-level command a newer build introduced. Ignored here rather
     /// than failing the enclosing [`ControlMessage`].
     #[serde(other)]

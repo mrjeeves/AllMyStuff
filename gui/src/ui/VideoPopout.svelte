@@ -35,6 +35,7 @@
     observeWindowFullscreen,
     onThisWindowClose,
     onThisWindowResize,
+    openVideoWindow,
     sendInput,
     setApplicationWindowSize,
     setMacRelativePointerCapture,
@@ -42,6 +43,7 @@
     toggleWindowFullscreen,
     tuneRoute,
     videoWindowDecoderPreference,
+    watchControlPanelApplets,
     watchVideo,
     watchVideoStatus,
     type FixedApplicationSize,
@@ -278,18 +280,11 @@
   } | null>(null);
   const fixedLayout = $derived(fixedWindow?.route === app.videoPopoutLive ? fixedWindow : null);
   let lockedViewer = false;
-  let resizableViewport: FixedApplicationSize | undefined;
   $effect(() => {
     const size = fixedLayout?.size;
     if (!size && !lockedViewer) return;
-    if (size && !lockedViewer && stageEl) {
-      const { width, height } = stageEl.getBoundingClientRect();
-      if (width > 0 && height > 0) {
-        resizableViewport = { width: Math.round(width), height: Math.round(height), scale_milli: 1000 };
-      }
-    }
     lockedViewer = !!size;
-    void setApplicationWindowSize(size ?? null, size ? undefined : resizableViewport)
+    void setApplicationWindowSize(size ?? null)
       .catch((error) => console.debug("Could not set the application viewer size", error));
   });
   $effect(() => {
@@ -424,6 +419,27 @@
     return () => clearTimeout(t);
   });
 
+  // Only the parent Control Panel viewer acts on its route's applet notices.
+  $effect(() => {
+    const route = app.videoPopoutLive;
+    if (fitTool !== "control_panel" || !route) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void watchControlPanelApplets(route, (key, title) => {
+      if (disposed) return;
+      void openVideoWindow(key, title).then((opened) => {
+        if (!opened) app.toast("warn", "Could not open the Control Panel applet.");
+      });
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
   // Follow the stream: watch its packets while the window lives. The
   // rewatch counter re-runs this when a console window booting briefly
   // claimed the same route's watch slot (claims replace each other; the
@@ -449,6 +465,11 @@
 
     void watchVideoStatus(route, (s) => {
       if (cancelled) return;
+      if (fitTool?.startsWith("cpl-") && s.state === "application_closed") {
+        keys.releaseAll();
+        void app.closeVideoPopout();
+        return;
+      }
       hostStatus = s.state === "ok" ? null : s;
     }).then((u) => {
       if (cancelled) u();

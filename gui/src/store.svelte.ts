@@ -1698,8 +1698,20 @@ class AppStore {
     );
   }
 
+  private appletCaps = $state<Capability[]>([]);
+
+  setControlPanelApplet(capId: string, label: string) {
+    const match = /^(.+):application:cpl-[a-f0-9]{32}$/.exec(capId);
+    if (!match || !label || label.length > 160) return;
+    const node = match[1];
+    this.appletCaps = [
+      { id: capId, node, label, media: "display", flow: "source", origin: "application" },
+      { id: capId.replace(":application:", ":app-control:"), node, label, media: "input", flow: "sink", origin: "application" },
+    ];
+  }
+
   capability(id: string): Capability | undefined {
-    return this.catalog.capabilities.find((c) => c.id === id);
+    return this.appletCaps.find((c) => c.id === id) ?? this.catalog.capabilities.find((c) => c.id === id);
   }
 
   /** Like `capability`, but synthesizes display stand-ins for terminal
@@ -4502,6 +4514,12 @@ class AppStore {
     if (capId && this.consoleNodeId && this.consoleInput === capId) {
       void this.applyConsoleVideo();
     }
+  }
+
+  canStartAppletPopout(): boolean {
+    return this.backendConnected
+      && !!matchEndpoint(this.catalog, this.localId, "display", "consume")
+      && !!matchEndpoint(this.catalog, this.localId, "input", "provide");
   }
 
   /** Boot this window as the popout for `key` — called by the popout host

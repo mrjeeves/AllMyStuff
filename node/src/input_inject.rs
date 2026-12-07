@@ -312,10 +312,10 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        let (route, action, application, lease, on_error) = match cmd {
+        let (route, _peer, action, application, lease, on_error) = match cmd {
             Cmd::Event {
                 route,
-                peer: _peer,
+                peer,
                 action,
                 application,
                 lease,
@@ -340,7 +340,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                         );
                     }
                 }
-                (route, action, application, lease, on_error)
+                (route, peer, action, application, lease, on_error)
             }
             Cmd::ReleaseRoute { route, generation } => {
                 release_native_route(&mut enigo, &mut keys, &mut buttons, &route, generation);
@@ -393,7 +393,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     && (matches!(action, InputAction::MouseButton { button: 0, down: false })
                         || matches!(&action, InputAction::Key { key, down: true, .. } if matches!(key.as_str(), "Enter" | " ")))
                 {
-                    target.note_control_panel_activation();
+                    target.note_control_panel_activation(&_peer);
                 }
                 accepted
             });

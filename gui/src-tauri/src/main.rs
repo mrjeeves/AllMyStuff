@@ -3502,6 +3502,18 @@ async fn open_video_window(
         }
     };
     let application = key.starts_with("cap:") && key.contains(":application:");
+    let mut location = format!("index.html?video={}&decoder={decoder}", query_encode(&key));
+    if key
+        .strip_prefix("cap:")
+        .and_then(|source| source.rsplit_once(":application:cpl-"))
+        .is_some_and(|(node, id)| {
+            !node.is_empty()
+                && id.len() == 32
+                && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
+        location.push_str(&format!("&applet={}", query_encode(&title)));
+    }
     let mut placement = secondary_window::InitialPlacement::from((880.0, 560.0));
     let label = if let Some(console) = console {
         let source = key
@@ -3537,7 +3549,7 @@ async fn open_video_window(
         &label,
         // The key carries capability/route ids (colons, the route arrow) —
         // percent-encode so the query survives; URLSearchParams decodes.
-        format!("index.html?video={}&decoder={decoder}", query_encode(&key)),
+        location,
         &title,
         placement,
         VIDEO_WINDOW_MIN_SIZE,
@@ -3554,28 +3566,26 @@ const VIDEO_WINDOW_MIN_SIZE: (f64, f64) = (380.0, 260.0);
 async fn set_application_window_size(
     window: tauri::Window,
     fixed: Option<allmystuff_protocol::app::FixedApplicationSize>,
-    restore: Option<allmystuff_protocol::app::FixedApplicationSize>,
 ) -> Result<(), String> {
     if !window.label().starts_with("video-app-") {
         return Err("Only application viewers can follow a fixed tool window.".into());
     }
-    let size = fixed.or(restore);
-    if size.is_some_and(|size| {
-        !(1..=32768).contains(&size.width)
-            || !(1..=32768).contains(&size.height)
-            || !(100..=8000).contains(&size.scale_milli)
-    }) {
-        return Err("Invalid application size.".into());
-    }
-    if fixed.is_none() {
+    let Some(fixed) = fixed else {
         window.set_resizable(true).map_err(|e| e.to_string())?;
-        window
+        return window
             .set_min_size(Some(tauri::LogicalSize::new(
                 VIDEO_WINDOW_MIN_SIZE.0,
                 VIDEO_WINDOW_MIN_SIZE.1,
             )))
-            .map_err(|e| e.to_string())?;
-    } else if window.is_resizable().map_err(|e| e.to_string())? {
+            .map_err(|e| e.to_string());
+    };
+    if !(1..=32768).contains(&fixed.width)
+        || !(1..=32768).contains(&fixed.height)
+        || !(100..=8000).contains(&fixed.scale_milli)
+    {
+        return Err("Invalid fixed application size.".into());
+    }
+    if window.is_resizable().map_err(|e| e.to_string())? {
         if window.is_fullscreen().map_err(|e| e.to_string())? {
             window.set_fullscreen(false).map_err(|e| e.to_string())?;
         }
@@ -3587,10 +3597,7 @@ async fn set_application_window_size(
             .map_err(|e| e.to_string())?;
         window.set_resizable(false).map_err(|e| e.to_string())?;
     }
-    if let Some(size) = size {
-        secondary_window::fit_fixed_application_window(&window, size).await?;
-    }
-    Ok(())
+    secondary_window::fit_fixed_application_window(&window, fixed).await
 }
 
 #[derive(serde::Deserialize)]

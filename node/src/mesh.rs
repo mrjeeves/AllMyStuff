@@ -5258,9 +5258,18 @@ impl Mesh {
                                 .await;
                             return;
                         }
-                        if let Some(reason) =
-                            privileged_offer_refusal(route, hosts_here, authorized)
-                        {
+                        let refusal = privileged_offer_refusal(route, hosts_here, authorized);
+                        #[cfg(all(windows, feature = "host"))]
+                        let refusal = refusal.or_else(|| {
+                            let (_, tool) = application_endpoint(route, route.media)?;
+                            (hosts_here
+                                && tool.starts_with("cpl-")
+                                && !crate::win_app::applet_allowed(tool, pubkey_part(&from)))
+                            .then(|| {
+                                "This Control Panel applet is no longer available to this viewer.".into()
+                            })
+                        });
+                        if let Some(reason) = refusal {
                             tracing::warn!(
                                 "privileged offer {} from {} refused: not owner/fleet/share",
                                 route.id,
@@ -10593,6 +10602,38 @@ impl Mesh {
         if self.handle_device_support_control(from.as_str(), &message) {
             return;
         }
+        if let AppControl::ControlPanelApplet { route, tool, title } = &message {
+            // Only the authenticated host of this viewer's live Control Panel
+            // route can announce a child. Derive its source from that route.
+            let valid_tool = tool.strip_prefix("cpl-").is_some_and(|id| {
+                id.len() == 32 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            });
+            if !valid_tool
+                || title.is_empty()
+                || title.len() > 640
+                || !self.inbound_video_ok(route, from.as_str())
+            {
+                return;
+            }
+            let source = {
+                let state = self.state.lock();
+                state.session.as_ref().and_then(|session| {
+                    let live = session.route(route)?;
+                    let (host, application) = application_endpoint(&live.route, MediaKind::Display)?;
+                    (live.is_active()
+                        && application == "control_panel"
+                        && same_node(host, from.as_str()))
+                    .then(|| format!("cap:{host}:application:{tool}"))
+                })
+            };
+            if let Some(key) = source {
+                self.sink.emit(
+                    "allmystuff://control-panel-applet",
+                    serde_json::json!({ "route": route, "key": key, "title": title }),
+                );
+            }
+            return;
+        }
         if let AppControl::KvmSupportAvailable { kvm, expires_in } = &message {
             // This announcement is meaningful only from a customer with whom
             // we have an active support session. It is not an authority claim:
@@ -11066,6 +11107,7 @@ impl Mesh {
             | AppControl::KvmSupportGrant { .. }
             | AppControl::KvmSupportAvailable { .. }
             | AppControl::StageKvmMediaResult { .. }
+            | AppControl::ControlPanelApplet { .. }
             | AppControl::Unknown => {}
         }
     }
@@ -14175,7 +14217,10 @@ impl Mesh {
                     #[cfg(all(windows, feature = "host"))]
                     let source = application_endpoint(route, MediaKind::Display)
                         .map_or(source, |(_, tool)| {
-                            VideoSource::Application(tool.to_owned())
+                            VideoSource::Application {
+                                tool: tool.to_owned(),
+                                peer: pubkey_part(&to_node).to_owned(),
+                            }
                         });
                     self.start_video_stream(route, &to_node, mode, source);
                     // Tell the viewer the pinned lane (best-effort, off the
@@ -15008,7 +15053,7 @@ impl Mesh {
                     tx.try_send(item).is_ok()
                 }
             },
-            move |state, detail| {
+            move |event| {
                 // Capture-state transitions travel to the viewer in-band
                 // (`vstat`), so its console can explain a black stage
                 // instead of just showing one.
@@ -15022,6 +15067,28 @@ impl Mesh {
                     );
                     return;
                 }
+                let (state, detail) = match event {
+                    crate::VideoCaptureEvent::Status(state, detail) => (state, detail),
+                    #[cfg(all(windows, feature = "host"))]
+                    crate::VideoCaptureEvent::ControlPanelApplet { tool, title } => {
+                        let peer = status_peer.clone();
+                        crate::spawn(async move {
+                            if mesh.video_generation_is_current(&route, generation)
+                                && mesh.sender_may_drive(&peer, DrivePlane::Input)
+                                && mesh.application_window_open_to(&peer, "control_panel")
+                            {
+                                let applet = AppControl::ControlPanelApplet { route, tool, title };
+                                if let Err(error) = mesh
+                                    .send_control(&peer, &ControlMessage::App(applet))
+                                    .await
+                                {
+                                    tracing::debug!("Control Panel applet announcement failed: {error}");
+                                }
+                            }
+                        });
+                        return;
+                    }
+                };
                 let frame = VideoStatusFrame::new(route.clone(), state, detail);
                 let peer = status_peer.clone();
                 crate::spawn(async move {

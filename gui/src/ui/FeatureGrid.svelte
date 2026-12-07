@@ -23,7 +23,7 @@
       aria-labelledby={labelId} aria-describedby={rows.length || emptyLabel || performance ? `${descriptionId} ${previewId}` : descriptionId}>
       <span class="tile-thumbnail">
         {#if performance}
-          <PerformancePreview history={previewData.performance} id={previewId} />
+          <PerformancePreview history={previewData.performance} temperatures={previewData.performanceTemperatures} id={previewId} />
         {:else if rows.length || emptyLabel}
           <FeaturePreviewContent {rows} {emptyLabel} id={previewId} drives={feature.id === "files"} />
         {:else}
@@ -65,11 +65,11 @@
     box-shadow: inset 0 1px color-mix(in oklab, var(--ok) 40%, transparent);
   }
   .tile-body { display: grid; gap: 0.32rem; width: 100%; padding: 0.66rem 0.75rem 0.76rem; }
-  .tile-title { display: flex; justify-content: space-between; gap: 0.4rem; font-size: 1.03rem; font-weight: 740; line-height: 1.18; }
+  .tile-title { display: flex; justify-content: space-between; gap: 0.4rem; font-size: calc(1.03 * var(--ui-font-unit, 1rem)); font-weight: 740; line-height: 1.18; }
   .tile-meta { display: inline-flex; align-items: center; gap: 0.45rem; align-self: start; }
   .live-mark { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--ok-soft); }
-  .tile-arrow { color: var(--accent); font-size: 0.9rem; }
-  .tile-description { color: var(--ink-soft); font-size: 0.77rem; line-height: 1.43; }
+  .tile-arrow { color: var(--accent); font-size: calc(0.9 * var(--ui-font-unit, 1rem)); }
+  .tile-description { color: var(--ink-soft); font-size: calc(0.77 * var(--ui-font-unit, 1rem)); line-height: 1.43; }
   @media (max-width: 950px) { .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 640px) { .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (prefers-reduced-motion: reduce) { .tile { transition: none; } }

@@ -82,6 +82,8 @@ mod fleetfiles_storage;
 /// live. The id→path resolution a folder share turns on: the path never
 /// crosses the wire, so a peer names only the minted id.
 pub mod folders;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod gpu_performance;
 /// The GPU frame lane — D3D11 VideoProcessor colour conversion + a DXGI
 /// device-manager encoder feed, keeping frames on the GPU end to end.
 /// Proven by its own end-to-end test; the capture/pump integration slice
@@ -133,7 +135,11 @@ pub mod operations;
 /// thread priority) — Windows-real, no-op elsewhere.
 pub(crate) mod os_perf;
 pub mod ownership;
+#[cfg(windows)]
+pub mod pawnio;
 mod performance;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod performance_temperatures;
 pub(crate) mod persist;
 /// OS-level reboot of this machine — behind the gear menu's "Restart this
 /// device" and the fleet's `RestartDevice` command.

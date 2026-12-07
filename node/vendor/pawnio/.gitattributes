@@ -1,0 +1,2 @@
+# Keep the upstream license's original line endings.
+COPYING -text whitespace=cr-at-eol

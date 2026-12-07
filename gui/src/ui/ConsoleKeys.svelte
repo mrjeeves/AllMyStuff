@@ -245,7 +245,7 @@
     color: var(--ink-soft);
     border-radius: var(--r-sm);
     padding: 0.5rem 0.65rem;
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     line-height: 1;
     cursor: pointer;
@@ -271,7 +271,7 @@
   @media (max-width: 420px) {
     .k {
       padding: 0.5rem 0.5rem;
-      font-size: 0.78rem;
+      font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     }
   }
   .ghost {

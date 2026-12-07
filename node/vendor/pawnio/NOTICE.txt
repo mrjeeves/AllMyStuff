@@ -1,0 +1,9 @@
+IntelMSR is part of PawnIO Modules.
+Copyright (C) 2025 namazso <admin@namazso.eu>
+Licensed under the GNU Lesser General Public License, version 2.1 or later.
+The license text is in COPYING.
+
+AllMyStuff includes the unmodified signed IntelMSR.bin from release 0.2.12.
+Release: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12
+Corresponding source and build files: https://github.com/namazso/PawnIO.Modules/tree/0.2.12
+IntelMSR.bin SHA-256: 30a5a302283de1e080dfee99e686eca91d7e53e911095cb91a320fb961f1ce12

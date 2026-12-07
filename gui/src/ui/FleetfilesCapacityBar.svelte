@@ -53,16 +53,16 @@
   .marker { z-index: 1; inset-block: -1px; inset-inline-start: clamp(0px, var(--percent), calc(100% - 1px)); width: 1px; background: var(--storage-ink); opacity: 0.8; }
   .scale { display: flex; justify-content: space-between; gap: 0.25rem; color: var(--ink-soft); white-space: nowrap; }
   .labels { gap: 0.14rem; }
-  .labels .scale { font-size: 0.55rem; line-height: 1.1; }
+  .labels .scale { font-size: calc(0.55 * var(--performance-font-unit, 1rem)); line-height: 1.1; }
   .details { align-self: center; gap: 0.52rem; padding-block: 0.5rem; }
   .details .track { height: 1rem; }
   .details .marker { inset-block: -3px; width: 2px; }
-  .details .scale { font-size: 0.68rem; }
+  .details .scale { font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
   .values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
   .values.system { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .values > span { display: grid; align-content: space-between; gap: 0.16rem; }
   .values > span:last-child { text-align: right; }
-  .values small { color: var(--ink-soft); font-size: 0.7rem; }
-  .values strong { font-size: 1rem; white-space: nowrap; }
+  .values small { color: var(--ink-soft); font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
+  .values strong { font-size: calc(1.12 * var(--performance-font-unit, 1rem)); white-space: nowrap; }
   .values .used strong { color: var(--storage-ink); }
 </style>

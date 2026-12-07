@@ -310,7 +310,7 @@
     color: #e7e2fa;
     border-radius: var(--r-pill, 999px);
     padding: 0.28rem 0.65rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
@@ -324,7 +324,7 @@
     color: #fff;
   }
   .caret {
-    font-size: 0.6rem;
+    font-size: calc(0.6 * var(--ui-font-unit, 1rem));
     opacity: 0.85;
   }
   .mode-menu {
@@ -395,7 +395,7 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     font-weight: 650;
     color: #e8ebf0;
   }
@@ -403,7 +403,7 @@
     color: #fff;
   }
   .mi-tag {
-    font-size: 0.6rem;
+    font-size: calc(0.6 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     letter-spacing: 0.02em;
     text-transform: uppercase;
@@ -422,7 +422,7 @@
     background: #322c47;
   }
   .mi-blurb {
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     line-height: 1.3;
     color: #9a93b8;
   }
@@ -446,12 +446,12 @@
   }
   .studio-dialog h3 {
     margin: 0 0 0.5rem;
-    font-size: 1.05rem;
+    font-size: calc(1.05 * var(--ui-font-unit, 1rem));
     font-weight: 640;
   }
   .studio-dialog p {
     margin: 0 0 1.1rem;
-    font-size: 0.9rem;
+    font-size: calc(0.9 * var(--ui-font-unit, 1rem));
     line-height: 1.5;
     color: #b6bdc8;
   }
@@ -468,7 +468,7 @@
   .studio-btn {
     padding: 0.45rem 0.85rem;
     border-radius: 7px;
-    font-size: 0.85rem;
+    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
     font-weight: 560;
     cursor: pointer;
     border: 1px solid transparent;

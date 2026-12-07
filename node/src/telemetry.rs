@@ -21,8 +21,7 @@
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{FILETIME, HANDLE};
 use windows::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    PdhAddEnglishCounterW, PdhCollectQueryData, PdhOpenQueryW, PDH_HCOUNTER, PDH_HQUERY,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
 
@@ -37,51 +36,18 @@ fn ft_100ns(ft: FILETIME) -> u64 {
 /// Sum a wildcard counter's formatted array, bucketing GPU-engine
 /// instances by `engtype_*` substring. Returns (3d, encode, decode,
 /// copy) percentages, or the flat sum for non-engine counters.
-unsafe fn read_engine_counter(counter: PDH_HCOUNTER) -> Option<(f64, f64, f64, f64)> {
-    let mut buf_len = 0u32;
-    let mut count = 0u32;
-    // Size call: PDH_MORE_DATA expected.
-    let _ = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut buf_len, &mut count, None);
-    if buf_len == 0 {
-        return None;
-    }
-    let mut buf = vec![0u8; buf_len as usize];
-    let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-    let status = PdhGetFormattedCounterArrayW(
-        counter,
-        PDH_FMT_DOUBLE,
-        &mut buf_len,
-        &mut count,
-        Some(items),
-    );
-    if status != 0 {
-        return None;
-    }
+fn read_engine_counter(counter: PDH_HCOUNTER) -> Option<(f64, f64, f64, f64)> {
     let (mut d3, mut enc, mut dec, mut copy) = (0.0, 0.0, 0.0, 0.0);
-    for i in 0..count as usize {
-        let item = &*items.add(i);
-        let name = {
-            let mut p = item.szName.0;
-            let mut s = String::new();
-            while !p.is_null() && *p != 0 {
-                s.push(char::from_u32(u32::from(*p)).unwrap_or('?'));
-                p = p.add(1);
-            }
-            s
-        };
-        let v = item.FmtValue.Anonymous.doubleValue;
-        if name.contains("engtype_3D") {
-            d3 += v;
-        } else if name.contains("engtype_VideoEncode") {
-            enc += v;
+    for (name, value) in crate::gpu_performance::platform::read_counter(counter)? {
+        if name.contains("engtype_VideoEncode") {
+            enc += value;
         } else if name.contains("engtype_VideoDecode") {
-            dec += v;
+            dec += value;
         } else if name.contains("engtype_Copy") {
-            copy += v;
+            copy += value;
         } else {
-            // Non-engine wildcard counters (VRAM) land here: the caller
-            // reads the flat sum across all four buckets.
-            d3 += v;
+            // Non-engine wildcard counters (VRAM) also land here.
+            d3 += value;
         }
     }
     Some((d3, enc, dec, copy))

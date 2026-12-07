@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, performanceChartCeiling,
+  fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, nearestPerformanceSample, performanceChartCeiling,
   performancePreviewInterval, performancePreviewWindow, performanceSampleInterval,
   performanceTrendCeiling, performanceTrendValue, processUsage, summarizePerformance,
 } from "./performance.ts";
+
+test("scrubbing selects the nearest recorded time across mixed sample intervals", () => {
+  const samples = [0, 2_000, 32_000, 32_500].map((time) => ({ time }));
+  assert.equal(nearestPerformanceSample([], 2_000), -1);
+  assert.equal(nearestPerformanceSample(samples, -800), 0);
+  assert.equal(nearestPerformanceSample(samples, 17_000), 1);
+  assert.equal(nearestPerformanceSample(samples, 18_000), 2);
+  assert.equal(nearestPerformanceSample(samples, 32_300), 3);
+  assert.equal(nearestPerformanceSample(samples, 40_000), 3);
+});
 
 function sample(elapsed, counters = {}) {
   return {
@@ -21,7 +31,7 @@ test("process rates use elapsed sample time and total CPU capacity", () => {
   const before = sample(0);
   const after = sample(30_000, { cpu_ms: 31_000 });
   assert.deepEqual(processUsage(after, before), [
-    { role: "ams_node", count: 1, cpu: 25, memory: 200 },
+    { role: "ams_node", count: 1, cpu: 25, memory: 200, gpu: null },
   ]);
   assert.equal(processUsage(after)[0].cpu, null);
   assert.equal(processUsage(after, after)[0].cpu, null);
@@ -32,6 +42,34 @@ test("a restarted process has no misleading rate", () => {
   const restarted = sample(30_000, { started_at: 2, cpu_ms: 42_000 });
   assert.equal(processUsage(restarted, before)[0].cpu, null);
   assert.deepEqual(mediaRate(restarted, before), { received: null, sent: null });
+});
+
+test("GPU usage groups shared engines and keeps system load separate", () => {
+  const engine = (id, percent) => ({ id, name: id, percent });
+  const current = sample(2_000);
+  current.processes.push(
+    { ...current.processes[0], pid: 12, role: "ams_desktop" },
+    { ...current.processes[0], pid: 14, role: "mesh_daemon" },
+  );
+  current.gpu = {
+    adapters: [engine("iGPU", 96), engine("dGPU", 82)],
+    processes: {
+      10: [engine("dGPU/encode", 35), engine("dGPU/3D", 50)],
+      12: [engine("dGPU/encode", 45)],
+      14: [],
+    },
+  };
+  const observation = { time: 2_000, sampledAt: 2_000, sample: current, networks: null };
+  const { point } = summarizePerformance(observation);
+  assert.equal(point.gpu, 80);
+  assert.equal(point.ams.gpu, 80);
+  assert.equal(point.mesh.gpu, 0);
+  assert.equal(point.system.gpu, 96);
+  assert.equal(point.gpuAdapters.length, 2);
+  const lowUsage = [{ time: 2_000, value: 0.3 }];
+  assert.equal(performanceTrendCeiling(point, "gpu", "allmystuff", lowUsage, 0.2), 0.5);
+  assert.equal(performanceTrendCeiling(point, "gpu", "system", lowUsage, 0.2), 100);
+  assert.equal(summarizePerformance({ ...observation, sample: sample(2_000) }).point.gpu, null);
 });
 
 test("mesh app and background rates stay distinct and reset independently", () => {

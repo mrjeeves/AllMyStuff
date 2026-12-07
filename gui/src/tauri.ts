@@ -4,7 +4,9 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformanceObservation, TrafficCaptureStatus } from "./performance";
+import type {
+  PerformanceHistory, PerformanceObservation, PerformanceTemperature, TemperatureObservation, TrafficCaptureStatus,
+} from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3309,7 +3311,33 @@ export async function meshNetworks(): Promise<NetworkSummary[]> {
 export const setPerformanceForeground = (foreground: boolean) =>
   requiredInvoke<void>("set_performance_foreground", { foreground });
 
-export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
+export const performanceHistory = () => requiredInvoke<PerformanceHistory>("performance_history");
+export const performanceTemperatures = (refreshCpu = false) =>
+  requiredInvoke<PerformanceTemperature[]>("performance_temperatures", { refreshCpu });
+
+export const loadPerformanceSettings = () =>
+  requiredInvoke<import("./performance").PerformanceSettings>("performance_settings");
+
+export const setPerformanceSettings = (settings: import("./performance").PerformanceSettings) =>
+  requiredInvoke<import("./performance").PerformanceSettings>("set_performance_settings", { settings });
+
+export async function onPerformanceSettings(callback: (settings: import("./performance").PerformanceSettings) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<import("./performance").PerformanceSettings>(
+    "allmystuff://performance-settings", ({ payload }) => callback(payload),
+  );
+}
+
+export async function onPerformanceSettingsSaved(callback: (error: string | null) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<string | null>(
+    "allmystuff://performance-settings-saved", ({ payload }) => callback(payload), { target: "main" },
+  );
+}
+
+export type PerformancePawnIo = "missing" | "download" | "installed" | "restart";
+export const performancePawnIo = (install = false) =>
+  requiredInvoke<PerformancePawnIo | null>("performance_pawnio", { install });
 export const trafficCapture = (action?: "start" | "stop") =>
   requiredInvoke<TrafficCaptureStatus>("traffic_capture", { action });
 
@@ -3330,6 +3358,13 @@ export async function onPerformance(popout: boolean, callback: (reading: Perform
   const { listen } = await import("@tauri-apps/api/event");
   return listen<PerformanceObservation>(
     "allmystuff://performance", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
+  );
+}
+
+export async function onPerformanceTemperatures(popout: boolean, callback: (reading: TemperatureObservation) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<TemperatureObservation>(
+    "allmystuff://performance-temperatures", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
   );
 }
 

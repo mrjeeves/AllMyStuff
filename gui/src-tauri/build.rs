@@ -56,7 +56,42 @@ fn main() {
             println!("cargo:warning=could not write serve sidecar stub: {stub_err}");
         }
     }
+    if target_triple().contains("windows") {
+        bundle_pawnio_setup().expect("staging optional PawnIO installer");
+    }
     tauri_build::build();
+}
+
+fn bundle_pawnio_setup() -> Result<(), String> {
+    println!("cargo:rerun-if-env-changed=ALLMYSTUFF_PAWNIO_SETUP");
+    let script = Path::new("../../scripts/download-pawnio-setup.ps1");
+    println!("cargo:rerun-if-changed={}", script.display());
+    let destination = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("PawnIO_setup.exe");
+    fs::write(&destination, []).map_err(|error| error.to_string())?;
+
+    let source = env::var_os("ALLMYSTUFF_PAWNIO_SETUP");
+    let release = env::var("PROFILE").as_deref() == Ok("release");
+    if source.is_none() && (!release || env_flag("ALLMYSTUFF_SKIP_SIDECAR")) {
+        return Ok(());
+    }
+    let mut stage = Command::new("pwsh");
+    stage
+        .args(["-NoProfile", "-NonInteractive", "-File"])
+        .arg(script)
+        .arg("-Destination")
+        .arg(&destination);
+    if let Some(path) = source {
+        println!("cargo:rerun-if-changed={}", Path::new(&path).display());
+        stage.arg("-Source").arg(path);
+    }
+    let result = stage.output().map_err(|error| error.to_string())?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().into());
+    }
+    if fs::metadata(&destination).is_ok_and(|file| file.len() == 0) {
+        println!("cargo:warning=PawnIO setup unavailable. AMS will link to the official download.");
+    }
+    Ok(())
 }
 
 fn target_triple() -> String {

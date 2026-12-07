@@ -213,7 +213,7 @@
   }
   h3 {
     margin: 0;
-    font-size: 1.2rem;
+    font-size: calc(1.2 * var(--ui-font-unit, 1rem));
   }
   .block {
     border-top: 1px solid var(--line);
@@ -233,11 +233,11 @@
     min-width: 0;
   }
   .title {
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
     font-weight: 600;
   }
   .hint {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
     margin: 0.2rem 0 0;
     line-height: 1.45;
@@ -245,7 +245,7 @@
   }
   .pill {
     flex-shrink: 0;
-    font-size: 0.72rem;
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     padding: 0.2rem 0.55rem;
     border-radius: var(--r-pill);
@@ -280,16 +280,16 @@
     flex-wrap: wrap;
     gap: 1.2rem;
     margin-top: 0.8rem;
-    font-size: 0.8rem;
+    font-size: calc(0.8 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
   }
   .fineprint {
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     margin: 0.5rem 0 0;
   }
   .notice {
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
     background: var(--surface-2);
     border-radius: var(--r-sm);
@@ -299,7 +299,7 @@
   }
   code {
     font-family: var(--mono);
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     background: var(--surface-2);
     padding: 0.05rem 0.3rem;
     border-radius: var(--r-sm);

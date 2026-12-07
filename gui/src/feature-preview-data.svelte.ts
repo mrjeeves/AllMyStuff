@@ -7,8 +7,12 @@ import type { WorkspaceFeatureId } from "./workspace-features";
 export function useFeaturePreviewData(
   needed: (feature: WorkspaceFeatureId) => boolean,
   performanceHistory: () => FeaturePreviewData["performance"],
+  performanceTemperatures: () => FeaturePreviewData["performanceTemperatures"],
 ): FeaturePreviewData {
-  const data = $state<FeaturePreviewData>({ get performance() { return performanceHistory(); } });
+  const data = $state<FeaturePreviewData>({
+    get performance() { return performanceHistory(); },
+    get performanceTemperatures() { return performanceTemperatures(); },
+  });
 
   $effect(() => {
     if (!needed("support") || !isTauri() || !app.backendConnected) return;

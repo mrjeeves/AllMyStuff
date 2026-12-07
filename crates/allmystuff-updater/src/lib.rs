@@ -57,6 +57,8 @@
 #[cfg(any(target_os = "macos", test))]
 mod macos_bundle;
 pub mod policy;
+#[cfg(windows)]
+mod windows_installed_version;
 
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -629,6 +631,8 @@ fn apply_pending() -> Result<Option<String>> {
     // mutation so each role can acknowledge only the artifacts it can
     // actually reach without racing another role's rewrite.
     let _pending_lock = lock_pending_state()?;
+    #[cfg(windows)]
+    windows_installed_version::sync_running_desktop();
     let pending = updates_dir()?.join("pending.json");
     if !pending.exists() {
         return Ok(None);
@@ -1113,6 +1117,10 @@ fn record_artifact_version(kind: ArtifactKind, version: &str) {
     let Some(installed) = artifact_target_path(kind) else {
         return;
     };
+    #[cfg(windows)]
+    if kind == ArtifactKind::Gui {
+        windows_installed_version::sync(&installed, version);
+    }
     let Ok(sha256) = sha256_file(&installed) else {
         return;
     };

@@ -60,6 +60,8 @@ mod host_wifi;
 mod local_file_operations;
 mod mapped_file_drives;
 mod performance_monitor;
+mod performance_settings;
+mod main_window;
 mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
@@ -113,6 +115,7 @@ struct LocalDirectoryWatch {
 struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
     performance_activity: tokio::sync::watch::Sender<Option<performance_monitor::Activity>>,
+    performance_settings: performance_settings::Store,
     performance_history: performance_monitor::History,
     traffic_capture: traffic_capture::Control,
     upgrade_notify: Arc<tokio::sync::Notify>,
@@ -154,6 +157,31 @@ fn set_performance_foreground(window: tauri::Window, state: State<'_, AppState>,
     }
 }
 
+#[tauri::command]
+fn performance_settings(state: State<'_, AppState>) -> performance_settings::Settings {
+    state.performance_settings.get()
+}
+
+#[tauri::command]
+fn set_performance_settings(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    settings: performance_settings::Settings,
+) -> Result<performance_settings::Settings, String> {
+    if window.label() != "main" {
+        return Err("Performance settings can be changed from the main window.".into());
+    }
+    let before = state.performance_settings.get();
+    let applied = state.performance_settings.set(settings)?;
+    if before.opacity != applied.opacity || before.always_on_top != applied.always_on_top {
+        performance_window::refresh_appearance(window.app_handle());
+    }
+    if before != applied {
+        let _ = window.emit("allmystuff://performance-settings", applied);
+    }
+    Ok(applied)
+}
+
 fn update_performance_activity(
     state: &AppState,
     update: impl FnOnce(&mut performance_monitor::Activity),
@@ -173,11 +201,146 @@ fn update_performance_activity(
 fn performance_history(
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> Vec<performance_monitor::Observation> {
+) -> performance_monitor::HistorySnapshot {
     if matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
-        return state.performance_history.lock().iter().cloned().collect();
+        return state.performance_history.lock().snapshot();
     }
-    Vec::new()
+    performance_monitor::HistorySnapshot::default()
+}
+
+#[tauri::command]
+async fn performance_temperatures(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    refresh_cpu: Option<bool>,
+) -> Result<Value, String> {
+    if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return Err("Temperatures are available in the Performance workspace.".into());
+    }
+    state
+        .node
+        .request(
+            "performance_temperatures",
+            json!({ "refresh_cpu": refresh_cpu.unwrap_or(false) }),
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn performance_pawnio(
+    window: tauri::Window,
+    install: bool,
+) -> Result<Option<&'static str>, String> {
+    if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return Err("PawnIO setup is available in the Performance workspace.".into());
+    }
+    #[cfg(windows)]
+    return tokio::task::spawn_blocking(move || performance_pawnio_blocking(install))
+        .await
+        .map_err(|error| error.to_string())?;
+    #[cfg(not(windows))]
+    {
+        let _ = install;
+        Ok(None)
+    }
+}
+
+#[cfg(windows)]
+fn performance_pawnio_blocking(install: bool) -> Result<Option<&'static str>, String> {
+    use std::io::Read as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    use allmystuff_node::pawnio;
+
+    const INSTALLER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/PawnIO_setup.exe"));
+    static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    if !pawnio::processor_supported() {
+        return Ok(None);
+    }
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    if !install {
+        return Ok(Some(if INSTALLER.is_empty() {
+            "download"
+        } else {
+            "missing"
+        }));
+    }
+    if INSTALLER.is_empty() {
+        return Ok(Some("download"));
+    }
+
+    let _guard = INSTALL_LOCK
+        .try_lock()
+        .map_err(|_| "PawnIO setup is already open.")?;
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let exe = dir.path().join("PawnIO_setup.exe");
+    std::fs::write(&exe, INSTALLER).map_err(|error| error.to_string())?;
+
+    // Deny writes and deletion while Windows is elevating and running setup.
+    let mut protected = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&exe)
+        .map_err(|error| error.to_string())?;
+    let mut bytes = Vec::with_capacity(INSTALLER.len());
+    protected
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes != INSTALLER {
+        return Err("The staged PawnIO installer did not match the bundled copy.".into());
+    }
+
+    let code = run_windows_elevated(&exe, "", SW_SHOWNORMAL)?;
+    if code == 3010 {
+        return Ok(Some("restart"));
+    }
+    if pawnio_installed()? {
+        return Ok(Some("installed"));
+    }
+    if code == 0 {
+        return Ok(Some("missing"));
+    }
+    Err(format!("PawnIO setup ended with exit code {code}."))
+}
+
+#[cfg(windows)]
+fn pawnio_installed() -> Result<bool, String> {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    };
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+
+    // The official installer registers this value for all users. A desktop
+    // process may lack permission to query the driver's service handle.
+    let mut size = 0;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            windows_sys::w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"),
+            windows_sys::w!("InstallLocation"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    match result {
+        ERROR_SUCCESS => Ok(size > 2),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+        error => Err(format!(
+            "Checking PawnIO installation: {}",
+            std::io::Error::from_raw_os_error(error as i32)
+        )),
+    }
 }
 
 #[tauri::command]
@@ -206,6 +369,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     let store = app.state::<performance_window::PerformanceWindow>();
     let _launch = store.launch.lock().await;
     if restore && app.get_webview_window(label).is_some() {
+        performance_window::refresh_appearance(app);
         return Ok(());
     }
     let Some((generation, placement)) = store.begin_launch(app, restore) else {
@@ -222,6 +386,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     )
     .await?;
     if let Some(window) = app.get_webview_window(label) {
+        performance_window::refresh_appearance(app);
         store.launched(generation, &window.as_ref().window());
         update_performance_activity(&app.state::<AppState>(), |activity| {
             activity.popout = app.get_webview_window(label).is_some();
@@ -232,13 +397,17 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
 
 fn restore_performance_window(app: &tauri::AppHandle) {
     if app.try_state::<AppState>().is_none()
-        || app
-            .get_webview_window(performance_monitor::WINDOW_LABEL)
-            .is_some()
         || !app
             .state::<performance_window::PerformanceWindow>()
             .should_restore()
     {
+        return;
+    }
+    if app
+        .get_webview_window(performance_monitor::WINDOW_LABEL)
+        .is_some()
+    {
+        performance_window::refresh_appearance(app);
         return;
     }
     let app = app.clone();
@@ -1169,8 +1338,11 @@ async fn open_secondary_window(
     let build_app = app.clone();
     let build_label = label.to_string();
     let build_title = title.to_string();
+    let performance_popout = label == performance_monitor::WINDOW_LABEL;
     let window = tauri::async_runtime::spawn_blocking(move || {
-        let window = tauri::WebviewWindowBuilder::new(
+        let always_on_top = performance_popout
+            && build_app.state::<AppState>().performance_settings.get().always_on_top;
+        let builder = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
             tauri::WebviewUrl::App(url.into()),
@@ -1179,9 +1351,14 @@ async fn open_secondary_window(
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
+        .always_on_top(always_on_top)
         // Do not flash a native window that has no working app inside it.
-        .visible(false)
-        .build()?;
+        .visible(false);
+        // GTK paints alpha over a transparent surface. macOS and Windows
+        // apply opacity to the native window after it is created.
+        #[cfg(target_os = "linux")]
+        let builder = builder.transparent(performance_popout);
+        let window = builder.build()?;
         if let Some((position, size)) = placement.bounds {
             let _ = window.set_position(position);
             let _ = window.set_size(size);
@@ -4743,14 +4920,6 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
 /// status.
 #[cfg(windows)]
 fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
-    use std::os::windows::ffi::OsStrExt as _;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_FAILED};
-    use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, WaitForSingleObject, INFINITE,
-    };
-    use windows_sys::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
     let exe = std::env::current_exe().map_err(|e| format!("locating AllMyStuff: {e}"))?;
@@ -4785,6 +4954,28 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
         .map(|arg| windows_quote_argument(arg))
         .collect::<Vec<_>>()
         .join(" ");
+    let code = run_windows_elevated(&exe, &parameters, SW_HIDE)?;
+    Ok(json!({
+        "ok": code == 0,
+        "output": if code == 0 {
+            format!("service {verb}: done")
+        } else {
+            format!("service {verb} failed (exit {code})")
+        },
+    }))
+}
+
+#[cfg(windows)]
+fn run_windows_elevated(exe: &std::path::Path, parameters: &str, show: i32) -> Result<u32, String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED, WAIT_FAILED};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+
     let verb_wide: Vec<u16> = "runas\0".encode_utf16().collect();
     let exe_wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let parameters_wide: Vec<u16> = parameters.encode_utf16().chain(Some(0)).collect();
@@ -4794,14 +4985,14 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
     info.lpVerb = verb_wide.as_ptr();
     info.lpFile = exe_wide.as_ptr();
     info.lpParameters = parameters_wide.as_ptr();
-    info.nShow = SW_HIDE;
+    info.nShow = show;
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         let error = unsafe { GetLastError() };
         if error == ERROR_CANCELLED {
             return Err("Administrator approval was declined.".to_string());
         }
         return Err(format!(
-            "launching elevated AllMyStuff failed: {}",
+            "launching elevated process failed: {}",
             std::io::Error::from_raw_os_error(error as i32)
         ));
     }
@@ -4812,25 +5003,16 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
     if wait == WAIT_FAILED {
         let error = std::io::Error::last_os_error();
         unsafe { CloseHandle(info.hProcess) };
-        return Err(format!("waiting for elevated AllMyStuff failed: {error}"));
+        return Err(format!("waiting for elevated process failed: {error}"));
     }
     let mut code = 0u32;
     if unsafe { GetExitCodeProcess(info.hProcess, &mut code) } == 0 {
         let error = std::io::Error::last_os_error();
         unsafe { CloseHandle(info.hProcess) };
-        return Err(format!(
-            "reading elevated AllMyStuff status failed: {error}"
-        ));
+        return Err(format!("reading elevated process status failed: {error}"));
     }
     unsafe { CloseHandle(info.hProcess) };
-    Ok(json!({
-        "ok": code == 0,
-        "output": if code == 0 {
-            format!("service {verb}: done")
-        } else {
-            format!("service {verb} failed (exit {code})")
-        },
-    }))
+    Ok(code)
 }
 
 /// Quote one argument using the parsing rules used by CommandLineToArgvW.
@@ -5251,12 +5433,19 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 /// Bring the main window back from the tray (or a minimized state) and focus it.
 fn reveal_main_window(app: &tauri::AppHandle) {
+    show_main_window(app);
+    restore_performance_window(app);
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        app.state::<main_window::MainWindow>().restore_once(&w);
         let _ = w.show();
-        let _ = w.unminimize();
+        if w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+        }
         let _ = w.set_focus();
     }
-    restore_performance_window(app);
 }
 
 /// Bring the per-machine node back up if it has gone away, storing the child we
@@ -5320,9 +5509,8 @@ fn apply_startup_behavior(app: &tauri::AppHandle) {
     let start_hidden = launched_minimized && wb.start_minimized() && !show_after_update;
     if start_hidden {
         tracing::info!("starting minimized to the tray (login item)");
-    } else if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.set_focus();
+    } else {
+        show_main_window(app);
     }
 
     // Record the new opt-in policy without touching the OS login item. Keeping
@@ -5570,6 +5758,9 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    window
+        .state::<main_window::MainWindow>()
+        .on_event(window, event);
     match event {
         tauri::WindowEvent::Focused(true) => restore_performance_window(window.app_handle()),
         tauri::WindowEvent::CloseRequested { api, .. }
@@ -5597,6 +5788,11 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--smb-license-notices") {
         print!("{}", allmystuff_node::smb_license_notices());
+        return;
+    }
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("--pawnio-license-notices") {
+        print!("{}", allmystuff_node::pawnio::LICENSE_NOTICES);
         return;
     }
     if let Some(code) = allmystuff_node::native_smb_helper_if_requested() {
@@ -5697,6 +5893,7 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(window_behavior::WindowBehavior::load())
+        .manage(main_window::MainWindow::load())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
@@ -5736,7 +5933,11 @@ fn main() {
             share_grant,
             fleet_storage_status,
             set_performance_foreground,
+            performance_settings,
+            set_performance_settings,
             performance_history,
+            performance_temperatures,
+            performance_pawnio,
             traffic_capture,
             open_performance_window,
             resize_performance_window,
@@ -5925,11 +6126,15 @@ fn main() {
                 }
             };
             let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
+            let performance_settings = performance_settings::Store::load();
+            let performance_preferences = performance_settings.subscribe();
+            let performance_writes = performance_settings.subscribe();
             let performance_history = performance_monitor::History::default();
             let (traffic_capture, capture, capture_requests) = traffic_capture::channel();
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
                 performance_activity,
+                performance_settings,
                 performance_history: performance_history.clone(),
                 traffic_capture,
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
@@ -5947,10 +6152,13 @@ fn main() {
                 node.clone(),
                 performance_history,
                 performance_mode,
+                performance_preferences,
                 capture,
                 capture_requests,
             ));
             tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
+            tauri::async_runtime::spawn(main_window::MainWindow::save_changes(handle.clone()));
+            tauri::async_runtime::spawn(performance_settings::Store::save_changes(handle.clone(), performance_writes));
             tauri::async_runtime::spawn(console_window::ConsoleWindows::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
             // Repair only services the user already installed. A missing
@@ -6115,14 +6323,19 @@ fn main() {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => restore_performance_window(app),
             RunEvent::ExitRequested { .. } => {
+                app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
                 app.state::<console_window::ConsoleWindows>().begin_exit();
             }
             RunEvent::Exit => {
                 // Flush any last move before shutdown and release the GUI-owned node.
+                app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
                 app.state::<console_window::ConsoleWindows>().begin_exit();
                 if let Some(state) = app.try_state::<AppState>() {
+                    if let Err(error) = state.performance_settings.flush() {
+                        tracing::warn!(%error, "saving Performance settings before exit");
+                    }
                     state.node_child.lock().take();
                 }
             }

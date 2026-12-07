@@ -34,6 +34,71 @@ fn cimv2<T: DeserializeOwned>(statement: &str) -> Vec<T> {
     query("ROOT\\CIMV2", statement)
 }
 
+pub fn windows_disk_models() -> Vec<(u32, String)> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Disk {
+        index: u32,
+        model: Option<String>,
+    }
+
+    cimv2::<Disk>("SELECT Index, Model FROM Win32_DiskDrive")
+        .into_iter()
+        .map(|disk| {
+            (
+                disk.index,
+                clean_string(disk.model).unwrap_or_else(|| format!("Disk {}", disk.index)),
+            )
+        })
+        .collect()
+}
+
+/// Use the read-only WMI provider when a hardware monitor is already running.
+pub fn windows_hardware_temperatures() -> Vec<(String, Option<String>, TempSensor)> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Sensor {
+        identifier: String,
+        parent: String,
+        name: String,
+        value: Option<f32>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Hardware {
+        identifier: String,
+        name: String,
+    }
+
+    let namespace = "ROOT\\LibreHardwareMonitor";
+    let sensors = query::<Sensor>(
+        namespace,
+        "SELECT Identifier, Parent, Name, Value FROM Sensor WHERE SensorType = 'Temperature'",
+    );
+    if sensors.is_empty() {
+        return Vec::new();
+    }
+    let models: std::collections::HashMap<_, _> =
+        query::<Hardware>(namespace, "SELECT Identifier, Name FROM Hardware")
+            .into_iter()
+            .map(|device| (device.identifier, device.name))
+            .collect();
+    sensors
+        .into_iter()
+        .filter_map(|s| {
+            Some((
+                s.identifier,
+                models.get(&s.parent).cloned(),
+                TempSensor {
+                    label: s.name,
+                    celsius: s.value?,
+                },
+            ))
+        })
+        .collect()
+}
+
 /// Resolve a mounted drive through the native Windows Storage provider.
 /// `BusType == 7` is `BusTypeUsb` from `STORAGE_BUS_TYPE`.
 pub fn windows_disk_for_drive_letter(letter: char) -> Option<WindowsDiskInfo> {

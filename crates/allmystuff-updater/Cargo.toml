@@ -30,3 +30,6 @@ zip = { workspace = true }
 dirs = { workspace = true }
 fs2 = { workspace = true }
 tempfile = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"

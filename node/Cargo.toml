@@ -93,7 +93,7 @@ host = [
 # a working mic source) while every other plane stays stubbed. `host`
 # includes it, so desktop builds are unchanged. libloading rides along for
 # the Linux PulseAudio system-audio loopback (target-gated to Linux).
-audio-io = ["dep:cpal", "dep:libloading"]
+audio-io = ["dep:cpal"]
 
 [dependencies]
 # Hardware H.264 (and later HEVC/AV1) encode across every vendor behind one
@@ -206,12 +206,12 @@ libc = "0.2"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 # PR_SET_PDEATHSIG for the daemon lifetime tie (daemon_spawn). libloading
-# dlopens libpulse-simple at runtime for system-audio capture; zbus drives
+# loads libpulse-simple and NVML at runtime when available; zbus drives
 # the ScreenCast portal (wayland_capture) and the keep-awake inhibitor
 # (wake); pipewire consumes the portal's stream; xcb makes the DPMS
 # "light the panel" call.
 [target.'cfg(target_os = "linux")'.dependencies]
-libloading = { version = "0.8", optional = true }
+libloading = "0.8"
 zbus = { version = "5", optional = true }
 pipewire = { version = "0.9", optional = true }
 xcb = { version = "1", features = ["dpms"], optional = true }
@@ -231,6 +231,7 @@ windows = { version = "0.61", features = [
     "Storage",
     "Storage_Provider",
     "Storage_Search",
+    "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
     # PDH — the vendor-neutral WDDM counters behind the telemetry line
     # (per-engine GPU utilization + VRAM: same counters on NVIDIA/AMD/
@@ -269,6 +270,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_Storage_CloudFilters",
     "Win32_System_CorrelationVector",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_JobObjects",
     "Win32_System_Power",
     # GetSystemCpuSetInformation + SYSTEM_CPU_SET_INFORMATION — the hybrid

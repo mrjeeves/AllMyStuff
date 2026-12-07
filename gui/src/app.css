@@ -152,7 +152,7 @@ button {
   color: var(--ink);
   padding: 0.5rem 0.9rem;
   border-radius: var(--r-pill);
-  font-size: 0.86rem;
+  font-size: calc(0.86 * var(--ui-font-unit, 1rem));
   font-weight: 550;
   display: inline-flex;
   align-items: center;
@@ -197,7 +197,7 @@ button {
 }
 .btn.small {
   padding: 0.32rem 0.6rem;
-  font-size: 0.78rem;
+  font-size: calc(0.78 * var(--ui-font-unit, 1rem));
 }
 .btn:disabled {
   opacity: 0.5;
@@ -213,7 +213,7 @@ button {
   gap: 0.35rem;
   padding: 0.18rem 0.6rem;
   border-radius: var(--r-pill);
-  font-size: 0.74rem;
+  font-size: calc(0.74 * var(--ui-font-unit, 1rem));
   font-weight: 600;
   background: var(--surface-2);
   color: var(--ink-soft);

@@ -54,7 +54,10 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{windows_disk_for_drive_letter, WindowsDiskInfo};
+pub use windows::{
+    windows_disk_for_drive_letter, windows_disk_models, windows_hardware_temperatures,
+    WindowsDiskInfo,
+};
 
 pub mod report;
 

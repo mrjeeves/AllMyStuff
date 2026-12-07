@@ -269,7 +269,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-md);
   }
-  .workspace .block-head { color: var(--ink); font-size: 0.83rem; text-transform: none; letter-spacing: 0; }
+  .workspace .block-head { color: var(--ink); font-size: calc(0.83 * var(--ui-font-unit, 1rem)); text-transform: none; letter-spacing: 0; }
   .workspace .row-actions { flex: 0 1 auto; }
   .workspace .ports .row-actions { flex: 1 1 10rem; }
   /* The transient "✓ Copied" state on a row's Copy button. */
@@ -280,14 +280,14 @@
   }
   .block-head {
     margin: 0 0 0.4rem;
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
     color: var(--ink-faint);
   }
   .hint {
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     color: var(--ink-soft);
     margin: 0;
     line-height: 1.4;
@@ -302,7 +302,7 @@
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     color: var(--ink-soft);
     margin-bottom: 0.3rem;
@@ -338,7 +338,7 @@
     box-shadow: inset 0 0 0 1px var(--accent);
   }
   .s-icon {
-    font-size: 0.95rem;
+    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
     flex-shrink: 0;
   }
   .s-main {
@@ -358,7 +358,7 @@
     min-width: 0;
   }
   .s-name {
-    font-size: 0.82rem;
+    font-size: calc(0.82 * var(--ui-font-unit, 1rem));
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -369,10 +369,10 @@
     font-weight: 500;
     margin-left: 0.2rem;
     font-family: var(--mono);
-    font-size: 0.76rem;
+    font-size: calc(0.76 * var(--ui-font-unit, 1rem));
   }
   .s-sub {
-    font-size: 0.68rem;
+    font-size: calc(0.68 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
     display: flex;
     align-items: center;
@@ -390,7 +390,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-pill);
     padding: 0 0.32rem;
-    font-size: 0.62rem;
+    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     color: var(--ink-faint);
   }
@@ -429,7 +429,7 @@
     border: 1px solid var(--line-strong);
     border-radius: var(--r-sm);
     padding: 0.25rem 0.4rem;
-    font-size: 0.74rem;
+    font-size: calc(0.74 * var(--ui-font-unit, 1rem));
     font-family: inherit;
     background: var(--surface);
     color: var(--ink);
@@ -443,7 +443,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
@@ -456,13 +456,13 @@
   }
   .ports-chevron {
     transition: transform 0.12s ease;
-    font-size: 0.7rem;
+    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
   }
   .ports-chevron.open {
     transform: rotate(90deg);
   }
   .count {
-    font-size: 0.62rem;
+    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
     font-weight: 700;
     text-transform: none;
     letter-spacing: 0;

@@ -6,6 +6,7 @@
   import type { WorkspaceFeatureId } from "../workspace-features";
   import { useFeaturePreviewData } from "../feature-preview-data.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
+  import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -77,6 +78,16 @@
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || performanceTarget);
+  if (mainWindow) app.restoreWorkspaceFeature();
+
+  onMount(() => connectPerformanceSettings(mainWindow));
+  $effect(() => {
+    const root = document.documentElement;
+    root.style.fontSize = `${performancePreferences.current.overallFontScale}%`;
+    root.style.setProperty("--features-font-unit", performancePreferences.fontUnit("featureFontScale"));
+    root.style.setProperty("--graph-font-unit", performancePreferences.fontUnit("graphFontScale"));
+    root.style.setProperty("--console-font-unit", performancePreferences.fontUnit("consoleFontScale"));
+  });
 
   // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
   // (kept in sync by scripts/bump-version.sh); empty in the in-browser
@@ -99,6 +110,7 @@
   const previewData = useFeaturePreviewData(
     (feature) => gridVisible || navigationPreview === feature,
     () => performanceMonitor.history,
+    () => performanceMonitor.temperatures,
   );
   const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   let filesStorageReady = $state(false);
@@ -128,7 +140,10 @@
   });
 
   function closeTour(restoreMode: boolean) {
-    if (restoreMode) app.setUiMode(modeBeforeTour, false);
+    if (restoreMode) {
+      app.setUiMode(modeBeforeTour, false);
+      app.restoreWorkspaceFeature();
+    }
     tourStep = null;
     practiceOpen = false;
     practiceComplete = false;
@@ -265,7 +280,7 @@
 </script>
 
 <svelte:window onkeydown={(event) => {
-  if (event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
+  if (mainWindow && event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
     selectFeature("support");
   }
@@ -519,6 +534,7 @@
 
 <style>
   .shell {
+    --performance-font-unit: var(--features-font-unit, 1rem);
     display: flex;
     flex-direction: column;
     height: 100vh;

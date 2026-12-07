@@ -12,11 +12,14 @@
   import FilesSection from "./settings/FilesSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
+  import PerformanceSection from "./settings/PerformanceSection.svelte";
+  import FontSizeSection from "./settings/FontSizeSection.svelte";
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
   const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
     { id: "this_device", label: "This Device", icon: "💻" },
+    { id: "font_size", label: "Font Size", icon: "Aa" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "networks", label: "Meshes", icon: "🌐" },
@@ -28,7 +31,10 @@
     // the whole tab there rather than show controls that can never answer.
     ...(isMobile()
       ? []
-      : [{ id: "always_on" as SettingsTab, label: "Always On", icon: "♾️" }]),
+      : [
+        { id: "always_on" as SettingsTab, label: "Always On", icon: "♾️" },
+        { id: "performance" as SettingsTab, label: "Performance", icon: "◷" },
+      ]),
     // On the phone/tablet the App Store owns updates, so the pane is a plain
     // "About" (see UpdatesSection) - the nav entry matches.
     { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
@@ -71,6 +77,8 @@
     <section class="content">
       {#if app.settingsTab === "this_device"}
         <ThisDeviceSection />
+      {:else if app.settingsTab === "font_size"}
+        <FontSizeSection />
       {:else if app.settingsTab === "networks"}
         <NetworksSection />
       {:else if app.settingsTab === "fleet"}
@@ -81,6 +89,8 @@
         <DevicesSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}
         <AlwaysOnSection />
+      {:else if app.settingsTab === "performance" && !isMobile()}
+        <PerformanceSection />
       {:else if app.settingsTab === "updates"}
         <UpdatesSection />
       {:else if app.settingsTab === "danger" && !isMobile()}
@@ -138,6 +148,7 @@
   .rail {
     width: 12rem;
     flex-shrink: 0;
+    overflow-y: auto;
     background: var(--surface-2);
     border-right: 1px solid var(--line);
     padding: 1rem 0.6rem;
@@ -155,6 +166,7 @@
   }
   .tab {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 0.55rem;
     text-align: left;

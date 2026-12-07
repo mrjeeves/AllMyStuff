@@ -6,17 +6,17 @@ use allmystuff_node::node_control::NodeClient;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep_until, timeout_at, Instant};
 
+use crate::performance_settings::{Settings, MIN_INTERVAL_MS};
 use crate::traffic_capture::{Action, Capture, Request, Status};
 
-const BACKGROUND_INTERVAL: Duration = Duration::from_secs(30);
-const FOREGROUND_INTERVAL: Duration = Duration::from_secs(2);
+const CAPTURE_INTERVAL: Duration = Duration::from_secs(2);
 const HISTORY_WINDOW_MS: u64 = 5 * 60 * 1000;
 // The extra observation supplies the cumulative-counter baseline at the left edge.
-const MAX_OBSERVATIONS: usize = 152;
+const MAX_OBSERVATIONS: usize = (HISTORY_WINDOW_MS / MIN_INTERVAL_MS) as usize + 2;
 pub(crate) const WINDOW_LABEL: &str = "performance";
 pub(crate) const WIDGET_SIZE: (f64, f64) = (354.0, 180.0);
 pub(crate) const DASHBOARD_SIZE: (f64, f64) = (920.0, 680.0);
@@ -36,7 +36,71 @@ pub(crate) struct Observation {
     networks: Option<Value>,
 }
 
-pub(crate) type History = Arc<Mutex<VecDeque<Observation>>>;
+#[derive(Clone, Serialize)]
+pub(crate) struct TemperatureObservation {
+    time: u64,
+    readings: Option<Value>,
+}
+
+#[derive(Default)]
+pub(crate) struct HistoryBuffer {
+    observations: VecDeque<Observation>,
+    temperatures: VecDeque<TemperatureObservation>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct HistorySnapshot {
+    observations: Vec<Observation>,
+    temperatures: Vec<TemperatureObservation>,
+}
+
+impl HistoryBuffer {
+    pub(crate) fn snapshot(&self) -> HistorySnapshot {
+        HistorySnapshot {
+            observations: self.observations.iter().cloned().collect(),
+            temperatures: self.temperatures.iter().cloned().collect(),
+        }
+    }
+}
+
+pub(crate) type History = Arc<Mutex<HistoryBuffer>>;
+
+fn retain_history<T>(history: &mut VecDeque<T>, now: u64, time: impl Fn(&T) -> u64) {
+    let cutoff = now.saturating_sub(HISTORY_WINDOW_MS);
+    while history.len() > MAX_OBSERVATIONS || history.get(1).is_some_and(|item| time(item) < cutoff)
+    {
+        history.pop_front();
+    }
+}
+
+async fn observe_temperatures(app: AppHandle, node: Arc<NodeClient>, history: History, time: u64) {
+    let readings = tokio::time::timeout(
+        CAPTURE_INTERVAL,
+        node.request("performance_temperatures", json!({})),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .filter(Value::is_array);
+    let observation = TemperatureObservation { time, readings };
+    {
+        let mut history = history.lock();
+        history.temperatures.push_back(observation.clone());
+        retain_history(&mut history.temperatures, time, |item| item.time);
+    }
+    let _ = app.emit_to(
+        "main",
+        "allmystuff://performance-temperatures",
+        &observation,
+    );
+    if app.get_webview_window(WINDOW_LABEL).is_some() {
+        let _ = app.emit_to(
+            WINDOW_LABEL,
+            "allmystuff://performance-temperatures",
+            &observation,
+        );
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -54,6 +118,7 @@ pub(crate) async fn run(
     node: Arc<NodeClient>,
     history: History,
     mut activity: watch::Receiver<Option<Activity>>,
+    mut settings: watch::Receiver<Settings>,
     mut capture: Capture,
     mut capture_requests: mpsc::Receiver<Request>,
 ) {
@@ -61,12 +126,34 @@ pub(crate) async fn run(
         return;
     }
     let epoch = Instant::now();
+    let mut last_temperature_start: Option<Instant> = None;
+    let mut temperature_task: Option<tauri::async_runtime::JoinHandle<()>> = None;
     let mut stop_reply: Option<oneshot::Sender<Status>> = None;
     loop {
         let started = Instant::now();
+        let time = started.duration_since(epoch).as_millis() as u64;
+        let foreground = activity
+            .borrow()
+            .is_some_and(|mode| mode.main || mode.popout);
+        // Share a probe between windows and keep a slow sensor off the resource
+        // sample's critical path. Traffic capture may take extra samples.
+        let interval = settings.borrow().interval(foreground);
+        if last_temperature_start.is_none_or(|last| started.duration_since(last) >= interval)
+            && temperature_task
+                .as_ref()
+                .is_none_or(|task| task.inner().is_finished())
+        {
+            last_temperature_start = Some(started);
+            temperature_task = Some(tauri::async_runtime::spawn(observe_temperatures(
+                app.clone(),
+                node.clone(),
+                history.clone(),
+                time,
+            )));
+        }
         let deadline = capture.deadline();
-        let sample_limit = deadline.map_or(started + FOREGROUND_INTERVAL, |end| {
-            end.min(started + FOREGROUND_INTERVAL)
+        let sample_limit = deadline.map_or(started + CAPTURE_INTERVAL, |end| {
+            end.min(started + CAPTURE_INTERVAL)
         });
         let read_networks = async {
             let result = timeout_at(sample_limit, node.request("mesh_networks", json!({}))).await;
@@ -88,7 +175,7 @@ pub(crate) async fn run(
             let _ = reply.send(capture.status());
         }
         let observation = Observation {
-            time: started.duration_since(epoch).as_millis() as u64,
+            time,
             sampled_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -102,13 +189,8 @@ pub(crate) async fn run(
         };
         {
             let mut history = history.lock();
-            let cutoff = observation.time.saturating_sub(HISTORY_WINDOW_MS);
-            history.push_back(observation.clone());
-            while history.len() > MAX_OBSERVATIONS
-                || history.get(1).is_some_and(|item| item.time < cutoff)
-            {
-                history.pop_front();
-            }
+            history.observations.push_back(observation.clone());
+            retain_history(&mut history.observations, time, |item| item.time);
         }
         let _ = app.emit_to("main", "allmystuff://performance", &observation);
         if activity.borrow().is_some_and(|mode| mode.popout) {
@@ -126,11 +208,10 @@ pub(crate) async fn run(
                 .borrow_and_update()
                 .is_some_and(|mode| mode.main || mode.popout);
             let deadline = capture.deadline();
-            let interval = if foreground || deadline.is_some() {
-                FOREGROUND_INTERVAL
-            } else {
-                BACKGROUND_INTERVAL
-            };
+            let mut interval = settings.borrow_and_update().interval(foreground);
+            if deadline.is_some() {
+                interval = interval.min(CAPTURE_INTERVAL);
+            }
             let next_sample = started + interval;
             let wake_at = capture
                 .next_update()
@@ -145,6 +226,11 @@ pub(crate) async fn run(
                     }
                 }
                 changed = activity.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                changed = settings.changed() => {
                     if changed.is_err() {
                         return;
                     }

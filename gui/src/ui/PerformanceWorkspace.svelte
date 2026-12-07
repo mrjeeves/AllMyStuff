@@ -1,25 +1,27 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import {
-    performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
-    performanceTrendCeiling, performanceTrendValue, processRoles,
+    busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
+    performanceTrendCeiling, performanceTrendValue, processRoles, temperatureColor, temperaturePlotBounds,
     type PerformanceMetric, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
+  import { performancePreferences } from "../performance-settings.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri, openPerformanceWindow } from "../tauri";
+  import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
+  import TemperatureReadout from "./PerformanceTemperature.svelte";
+  import PerformanceThermometer from "./PerformanceThermometer.svelte";
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
-  let { onSelect, monitor, onCompact, onStorage = () => app.openSettings("files"), activeMetric = $bindable<PerformanceMetric>("cpu") }: {
+  let { onSelect, monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onSelect: (feature: WorkspaceFeatureId) => void;
     monitor: PerformanceMonitor;
     onCompact?: () => void;
-    onStorage?: () => void;
     activeMetric?: PerformanceMetric;
   } = $props();
 
@@ -30,9 +32,11 @@
 
   const amsColor = "#ef8cce";
   const meshColor = "#65d7c2";
+  const gpuColors = ["#69c3fb", "#d5a3fa", "#76d4b0", "#e9be81"];
   const metrics = {
     cpu: { name: "CPU", detail: "Share of device capacity", minimum: 0.2, ink: "#94a9ff" },
     memory: { name: "Memory", detail: "Resident memory", minimum: 8 * 1024 ** 2, ink: "#bf9dfb" },
+    gpu: { name: "GPU", detail: "GPU activity for each process group", minimum: 0.2, ink: "#69c3fb" },
     fleetfiles: { name: "Fleetfiles", detail: "Local storage and Fleetfiles allocation", minimum: 1, ink: "#e9be81" },
     network: { name: "Network", detail: "Mesh frames and live media", minimum: 64, ink: "#65d7c2" },
   };
@@ -42,6 +46,23 @@
   const scope = $derived(monitor.scope);
   const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
+  const temperatures = $derived(monitor.dashboardTemperatures);
+  const plotTemperatureMetric = $derived(activeMetric === "network" ? null
+    : activeMetric === "fleetfiles" ? "storage" : activeMetric);
+  const plotTemperature = $derived(plotTemperatureMetric ? performanceTemperature(temperatures, plotTemperatureMetric) : undefined);
+  const cpuPackage = $derived(hottestPerformanceTemperature(temperatures, "cpu_package"));
+  let pawnio = $state<PerformancePawnIo | null>(null);
+  let pawnioBusy = $state(false);
+  const thermalGroups = [
+    { label: "CPU", kind: "cpu" },
+    { label: "GPU", kind: "gpu" },
+    { label: "Storage", kind: "storage" },
+    { label: "Memory", kind: "memory" },
+  ] as const;
+  const thermalSummary = $derived(thermalGroups.map(({ label, kind }) => ({
+    label,
+    hottest: performanceTemperature(temperatures, kind),
+  })));
   const sample = $derived(reading?.sample);
   const allMyStuff = $derived(reading?.allMyStuff ?? []);
   const myOwnMesh = $derived(reading?.myOwnMesh ?? []);
@@ -58,18 +79,50 @@
   const metricDetail = $derived(system ? {
     cpu: "Whole-device CPU usage",
     memory: "Physical memory in use",
+    gpu: "Graphics adapter utilization",
     network: "System network interface traffic",
     fleetfiles: "Usage across local writable volumes",
   }[activeMetric] : metrics[activeMetric].detail);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
+  const thermal = $derived.by(() => {
+    const metric = plotTemperatureMetric;
+    if (!metric) return undefined;
+    const range = performancePreferences.current[metric];
+    const points = monitor.dashboardThermalHistory
+      .filter(({ time }) => time >= chartEnd - performanceHistoryWindow && time <= chartEnd)
+      .map(({ time, readings }) => {
+        const sensor = readings && performanceTemperature(readings, metric);
+        return {
+          time,
+          value: sensor ? sensor.celsius : null,
+          color: sensor ? temperatureColor(sensor.celsius, range) : undefined,
+          sensor: sensor?.label ?? undefined,
+        };
+      });
+    return { ...temperaturePlotBounds(range), points };
+  });
+  const scrubber = $derived({
+    samples: history,
+    format: (value: number | null) => metricValue(activeMetric, value),
+  });
+  const gpuAdapters = $derived((latest?.gpuAdapters ?? []).map((adapter, index) => ({
+    ...adapter, color: gpuColors[index % gpuColors.length],
+  })));
   const activeSeries = $derived.by(() => {
     const metric = activeMetric;
     if (metric === "fleetfiles") return [];
-    if (system) return [{ color: metrics[metric].ink, points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
+    if (system && metric === "gpu") return gpuAdapters.map((adapter) => ({
+      color: adapter.color,
+      label: adapter.name,
+      points: history.map(({ time, gpuAdapters }) => ({
+        time, value: gpuAdapters.find(({ id }) => id === adapter.id)?.percent ?? null,
+      })),
+    }));
+    if (system) return [{ color: metrics[metric].ink, label: "System", points: history.map(({ time, system }) => ({ time, value: system[metric] })) }];
     return [
-      { color: amsColor, points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
-      { color: meshColor, points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
+      { color: amsColor, label: "AllMyStuff", points: history.map(({ time, ams }) => ({ time, value: ams[metric] })) },
+      { color: meshColor, label: "MyOwnMesh", points: history.map(({ time, mesh }) => ({ time, value: mesh[metric] })) },
     ];
   });
   const activeCeiling = $derived(activeMetric === "fleetfiles" ? 1 : performanceTrendCeiling(
@@ -89,8 +142,38 @@
     : sampleTime ? `${networkRates.length} joined mesh${networkRates.length === 1 ? "" : "es"}` : "Checking daemon");
 
   onMount(() => {
-    if (desktop) void app.loadServiceStatus();
+    if (!desktop) return;
+    void app.loadServiceStatus();
+    void checkPawnio();
+    window.addEventListener("focus", checkPawnio);
+    return () => window.removeEventListener("focus", checkPawnio);
   });
+
+  async function checkPawnio() {
+    if (!desktop || pawnioBusy || pawnio === "restart") return;
+    const status = await performancePawnIo().catch(() => undefined);
+    if (pawnioBusy || status === undefined || status === pawnio) return;
+    const refreshCpu = status === "installed" && (pawnio === "missing" || pawnio === "download");
+    pawnio = status;
+    if (refreshCpu) await monitor.refreshCpuTemperature();
+  }
+
+  async function installPawnio() {
+    if (pawnioBusy) return;
+    pawnioBusy = true;
+    try {
+      pawnio = await performancePawnIo(true);
+      if (pawnio === "download") {
+        await openExternal("https://pawnio.eu/");
+      } else if (pawnio === "installed") {
+        await monitor.refreshCpuTemperature();
+      }
+    } catch (error) {
+      app.toast("warn", String(error));
+    } finally {
+      pawnioBusy = false;
+    }
+  }
 
   function popOut() {
     void openPerformanceWindow().catch((error) => app.toast("warn", `Couldn't open Performance window: ${String(error)}`));
@@ -106,7 +189,7 @@
   }
 
   function metricValue(id: PerformanceMetric, value: number | null): string {
-    if (id === "cpu") return performancePercent(value);
+    if (id === "cpu" || id === "gpu") return performancePercent(value);
     if (id === "memory" || id === "fleetfiles") return size(value);
     return rate(value);
   }
@@ -123,15 +206,18 @@
       <div class="device-heading">
         <h2>This device</h2>
         <span class="sample-state" class:live={monitor.foreground}>
-          <span aria-hidden="true"></span>{paused ? "Paused" : monitor.foreground ? "2 s refresh" : "30 s refresh"}
+          <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}
         </span>
       </div>
       <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
       <div class="toolbar-actions">
         {#if sampleTime}
-          <time datetime={sampleTime.toISOString()} title="Last sample">Updated {sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
+          <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
+        {#if !onCompact}
+          <button class="btn small" onclick={() => app.openSettings("performance")}>Settings</button>
+        {/if}
         {#if onCompact}
           <button class="btn small" onclick={onCompact}>Compact</button>
         {:else}
@@ -148,10 +234,14 @@
       <div class="metric-list" role="group" aria-label="Performance metrics">
         {#each sparklines as spark (spark.id)}
           {@const id = spark.id}
+          {@const sensor = id === "network" ? undefined : performanceTemperature(temperatures, id === "fleetfiles" ? "storage" : id)}
           <button class="metric" class:active={activeMetric === id} aria-pressed={activeMetric === id}
             style:--metric-ink={metrics[id].ink} onclick={() => (activeMetric = id)}>
             <span class="metric-copy">
-              <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
+              <span class="metric-label">
+                <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
+                {#if sensor}<TemperatureReadout {sensor} />{/if}
+              </span>
               <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
             </span>
             <span class="sparkline" class:storage-track={id === "fleetfiles"} aria-hidden="true">
@@ -170,7 +260,11 @@
           <div><h2>{metricName}</h2><p>{metricDetail}</p></div>
           {#if activeMetric !== "fleetfiles"}
           <dl class="legend">
-            {#if system}
+            {#if system && activeMetric === "gpu"}
+              {#each gpuAdapters as adapter (adapter.id)}
+                <div style:--series={adapter.color} title={adapter.engine}><dt>{adapter.name}</dt><dd>{performancePercent(adapter.percent)}</dd></div>
+              {/each}
+            {:else if system}
             <div style:--series={metrics[activeMetric].ink}><dt>System</dt><dd>{metricValue(activeMetric, performanceTrendValue(latest, activeMetric, scope))}</dd></div>
             {:else}
             <div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>
@@ -179,46 +273,102 @@
           </dl>
           {/if}
         </header>
-        {#if activeMetric === "fleetfiles"}
-          <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
-        {:else}
-        <div class="plot-layout">
-          <div class="plot">
-            <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} />
-            {#if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
-              <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
-            {/if}
-          </div>
-          <div class="y-axis" style:--plot-inset={`${performanceChartGrid.inset}px`} aria-hidden="true">
-            {#each axisTicks as fraction (fraction)}
-              <span>{metricValue(activeMetric, activeCeiling * fraction)}</span>
-            {/each}
-          </div>
-          <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
+        <div class="plot-layout" class:capacity-view={activeMetric === "fleetfiles"} class:with-temperature={plotTemperature}>
+          {#if plotTemperature && plotTemperatureMetric}
+            <div class="plot-temperature">
+              <PerformanceThermometer sensor={plotTemperature} range={performancePreferences.current[plotTemperatureMetric]} />
+            </div>
+          {/if}
+          {#if activeMetric === "fleetfiles"}
+            <div class="plot-capacity">
+              <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
+            </div>
+          {:else}
+            <div class="plot">
+              <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} {thermal} {scrubber} />
+              {#if activeMetric === "gpu" && latest && !hasReading && !paused}
+                <span class="plot-status" role="status">GPU readings unavailable</span>
+              {:else if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
+                <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
+              {/if}
+            </div>
+            <div class="y-axis" style:--plot-inset={`${performanceChartGrid.inset}px`} aria-hidden="true">
+              {#each axisTicks as fraction (fraction)}
+                <span>{metricValue(activeMetric, activeCeiling * fraction)}</span>
+              {/each}
+            </div>
+            <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
+          {/if}
         </div>
-        {/if}
       </section>
     </div>
+
+    <details class="panel thermal-panel" ontoggle={(event) => {
+      if (event.currentTarget.open) void checkPawnio();
+    }}>
+      <summary>
+        <span class="thermal-heading">Temperatures</span>
+        <span class="thermal-summary">
+          {#each thermalSummary as { label, hottest } (label)}
+            <span class="thermal-reading" class:unavailable={!hottest} title={hottest?.label ?? `${label} temperature unavailable`}>
+              <span>{label}</span><strong>{#if hottest}<TemperatureReadout sensor={hottest} />{:else}—{/if}</strong>
+            </span>
+          {/each}
+        </span>
+      </summary>
+      {#if temperatures.length || pawnio}
+        <div class="table-wrap">
+          <table aria-label="Hardware temperature readings">
+            <thead><tr><th scope="col">Sensor</th><th scope="col">Source</th><th scope="col">Temperature</th></tr></thead>
+            <tbody>
+              {#if pawnio && !cpuPackage}
+                <tr>
+                  <th scope="row">CPU package</th>
+                  <td>PawnIO</td>
+                  <td>
+                    {#if pawnio === "missing" || pawnio === "download"}
+                      <button class="btn small" type="button" onclick={() => void installPawnio()} disabled={pawnioBusy}>
+                        {pawnioBusy ? "Opening setup…" : pawnio === "download" ? "Get PawnIO" : "Install PawnIO"}
+                      </button>
+                    {:else if pawnio === "restart"}
+                      Restart Windows to finish setup
+                    {:else}
+                      <span title="The CPU sensor could not be read. Try with Always On running.">Unavailable</span>
+                    {/if}
+                  </td>
+                </tr>
+              {/if}
+              {#each temperatures as sensor}
+                <tr><th scope="row">{sensor.label}</th><td>{sensor.source ?? "System"}</td><td><TemperatureReadout {sensor} /></td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p class="thermal-empty">No temperature readings available.</p>
+      {/if}
+    </details>
 
     <div class="breakdown">
       <section class="panel breakdown-panel">
         <header><h2>Processes</h2></header>
         <div class="table-wrap">
           <table aria-label="Process group usage">
-            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th></tr></thead>
+            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">GPU</th></tr></thead>
             {#each [{ name: "AllMyStuff", status: serviceLabel, rows: allMyStuff, color: amsColor },
               { name: "MyOwnMesh", status: meshLabel, rows: myOwnMesh, color: meshColor }] as product (product.name)}
               <tbody>
                 <tr class="group-row" style:--series={product.color}>
-                  <th scope="rowgroup" colspan="3"><span>{product.name}</span><small>{product.status}</small></th>
+                  <th scope="rowgroup" colspan="4"><span>{product.name}</span><small>{product.status}</small></th>
                 </tr>
                 {#each product.rows as row (row.role)}
                   <tr>
                     <th scope="row">{processRoles[row.role]} <small>· {row.count}</small></th>
                     <td>{performancePercent(row.cpu)}</td><td>{size(row.memory)}</td>
+                    <td title={busiestGpuEngine(row.gpu)?.name ?? (row.gpu === null ? "GPU readings unavailable" : undefined)}>{performancePercent(gpuPercent(row.gpu))}</td>
                   </tr>
                 {:else}
-                  <tr><td colspan="3" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
+                  <tr><td colspan="4" class="empty">{sample ? "No matching local processes" : "Waiting for process readings"}</td></tr>
                 {/each}
               </tbody>
             {/each}
@@ -230,15 +380,7 @@
             <div><dt>Read</dt><dd>{rate(sample?.process_io?.read_bytes_per_second ?? null)}</dd></div>
             <div><dt>Write</dt><dd>{rate(sample?.process_io?.write_bytes_per_second ?? null)}</dd></div>
           </dl>
-          <p>Updated about once a minute.{#if sample?.process_io_includes_network} Windows also counts network and device operations.{/if}</p>
         </details>
-        <footer class="panel-footer">
-          <div class="actions">
-            <button class="btn small" onclick={() => onSelect("remote-control")} title="Change resolution or frame rate in the Remote Control quality menu">Remote control</button>
-            <button class="btn small" onclick={() => onSelect("always-on")}>Always On</button>
-            <button class="btn small" onclick={onStorage} title="Adjust storage contributions and maintenance on metered networks">Fleetfiles storage</button>
-          </div>
-        </footer>
       </section>
 
       <section class="panel breakdown-panel">
@@ -290,78 +432,117 @@
 {/if}
 
 <style>
-  .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums; --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2)); }
-  .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
+  .dashboard {
+    display: grid;
+    gap: 0.78rem;
+    font-size: var(--performance-font-unit, 1rem);
+    font-variant-numeric: tabular-nums;
+    --ink-soft: color-mix(in oklab, var(--ink) 87%, var(--bg));
+    --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
+  }
+  .toolbar, .device-heading, .toolbar-actions, header { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
+  .toolbar-actions time { white-space: nowrap; }
+  .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
+  .toolbar-actions :global(.btn.small) { font-size: calc(0.78 * var(--performance-control-font-unit, var(--performance-font-unit, 1rem))); }
   h2, p, dd, dl { margin: 0; }
-  h2 { font-size: 0.9rem; }
-  .device-heading h2 { font-size: 1.03rem; letter-spacing: -0.015em; }
-  .sample-state, time, p, small { color: var(--ink-soft); font-size: 0.73rem; }
+  h2 { font-size: var(--performance-font-unit, 1rem); }
+  .device-heading h2 { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); letter-spacing: -0.015em; }
+  .sample-state, time, p, small { color: var(--ink-soft); font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
   .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
-  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.55rem; min-width: 0; }
-  .metric-list { min-width: 0; display: grid; grid-template-rows: repeat(4, 1fr); gap: 0.3rem; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+  .overview { display: grid; grid-template-columns: minmax(10rem, calc(11.5 * var(--performance-font-unit, 1rem))) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
+  .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.36rem; }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
   .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
-  .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
-  .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
+  .metric-copy > span { color: var(--ink-soft); font-size: calc(0.76 * var(--performance-font-unit, 1rem)); }
+  .metric-copy strong { font-size: calc(1.04 * var(--performance-font-unit, 1rem)); overflow-wrap: anywhere; }
+  .metric-label { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 0.12rem 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
   .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
-  .trend { display: grid; gap: 0.45rem; padding: 0.6rem 0.72rem 0.4rem; }
-  .trend-head h2 { font-size: 1.14rem; letter-spacing: -0.02em; }
-  .trend-head p { margin-top: 0.12rem; }
+  .trend { display: grid; grid-template-rows: auto 1fr; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
+  .trend-head h2 { font-size: calc(1.28 * var(--performance-font-unit, 1rem)); letter-spacing: -0.02em; }
+  .trend-head p { margin-top: 0.18rem; }
   .legend { display: flex; flex-wrap: wrap; align-items: end; gap: 0.32rem 1.05rem; }
   .legend > div { display: grid; gap: 0.14rem; }
-  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: 0.68rem; }
+  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
   .legend dt::before, .group-row th > span::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 2px; background: var(--series); flex: none; }
-  .legend dd { font-size: 1.02rem; font-weight: 720; }
+  .legend dd { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); font-weight: 720; }
   .plot-layout {
+    --temperature-gutter: calc(4.75 * var(--performance-font-unit, 1rem));
     display: grid;
+    grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: clamp(7rem, 15vh, 10.75rem) auto;
-    gap: 0.18rem 0.35rem;
+    grid-template-rows: minmax(clamp(7rem, 24dvh, 24rem), 1fr) auto;
+    gap: 0.18rem 0.3rem;
   }
-  .plot { position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
-  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.76rem; pointer-events: none; }
-  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-faint); font-size: 0.66rem; }
+  .plot-layout.with-temperature {
+    grid-template-areas: "temp plot axis" ". time .";
+    grid-template-columns: var(--temperature-gutter) minmax(0, 1fr) auto;
+  }
+  .plot-layout.capacity-view {
+    grid-template: "plot" minmax(7rem, 1fr) / minmax(0, 1fr);
+  }
+  .plot-layout.capacity-view.with-temperature {
+    grid-template-areas: "temp plot";
+    grid-template-columns: var(--temperature-gutter) minmax(0, 1fr);
+  }
+  .plot-capacity { grid-area: plot; display: grid; align-items: center; }
+  .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
+  .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
+  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: calc(0.81 * var(--performance-font-unit, 1rem)); pointer-events: none; }
+  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
+  .x-axis { grid-area: time; }
   .y-axis {
+    grid-area: axis;
     align-items: start;
     flex-direction: column;
     /* Center the end labels on the canvas inset plus the plot's 1px border. */
     line-height: calc(2 * (var(--plot-inset) + 1px));
     white-space: nowrap;
   }
-  .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.55rem; align-items: start; }
+  .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.68rem; align-items: start; }
+  .thermal-panel { padding: 0; overflow: hidden; }
+  .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.35rem; padding: 0.34rem 0.72rem; gap: 0.35rem 0.75rem; list-style: none; }
+  .thermal-panel > summary::-webkit-details-marker { display: none; }
+  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: calc(0.9 * var(--performance-font-unit, 1rem)); font-weight: 650; }
+  .thermal-heading::before { content: ""; width: 0.33rem; height: 0.33rem; border: solid var(--ink-soft); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+  .thermal-panel[open] .thermal-heading::before { transform: rotate(45deg); }
+  .thermal-summary { display: flex; flex-wrap: wrap; gap: 0.25rem 0.4rem; }
+  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
+  .thermal-reading strong { color: var(--ink); font-weight: 650; }
+  .thermal-reading.unavailable strong { color: var(--ink-soft); }
+  .thermal-panel .table-wrap { margin: 0; }
+  .thermal-empty { padding: 0 0.65rem 0.55rem; }
   .breakdown-panel { overflow: hidden; }
-  .breakdown-panel > header { min-height: 2.25rem; padding: 0.32rem 0.64rem; }
+  .breakdown-panel > header { min-height: 2.5rem; padding: 0.38rem 0.72rem; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: 0.27rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: 0.73rem; }
-  th:first-child { text-align: left; padding-left: 0.65rem; }
+  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
+  th:first-child { text-align: left; padding-left: 0.72rem; }
   td { white-space: nowrap; }
-  thead th { color: var(--ink-soft); font-size: 0.68rem; font-weight: 600; background: var(--plot-bg); }
+  thead th { color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); font-weight: 600; background: var(--plot-bg); }
   tbody th { font-weight: 580; }
   tbody tr:not(.group-row):hover { background: color-mix(in oklab, var(--surface-2) 60%, var(--surface)); }
   .group-row th { background: color-mix(in oklab, var(--series) 6%, var(--surface)); }
-  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 710; }
+  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: calc(0.87 * var(--performance-font-unit, 1rem)); font-weight: 710; }
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
-  .panel-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.38rem; padding: 0.45rem 0.64rem; }
-  details { padding: 0.4rem 0.65rem; }
+  details { padding: 0.45rem 0.72rem; }
   details + details { border-top: 1px solid var(--line); }
-  summary { width: fit-content; cursor: pointer; font-size: 0.74rem; color: var(--ink-soft); }
+  summary { width: fit-content; cursor: pointer; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); color: var(--ink-soft); }
   summary:hover { color: var(--ink); }
   details .table-wrap, details p { margin-top: 0.3rem; }
   details p { line-height: 1.4; }
-  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.38rem; font-size: 0.75rem; }
+  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
   .process-io dl div { display: flex; align-items: baseline; gap: 0.38rem; }
   .process-io dt { color: var(--ink-soft); }
   .process-io dd { font-weight: 650; }
@@ -369,7 +550,7 @@
   @media (max-width: 680px) {
     .toolbar { display: flex; }
     .overview { grid-template-columns: minmax(0, 1fr); }
-    .metric-list { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto; }
+    .metric-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .metric { grid-template-columns: minmax(0, 1fr); }
     .sparkline { height: 1.1rem; }
   }

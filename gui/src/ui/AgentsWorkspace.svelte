@@ -126,9 +126,9 @@
   header, .harness-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
   .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
   h2, h3, p { margin: 0; }
-  h2 { font-size: 1rem; }
-  h3 { font-size: 0.92rem; }
-  p, .harness header span { font-size: 0.78rem; color: var(--ink-soft); line-height: 1.45; }
+  h2 { font-size: calc(1 * var(--ui-font-unit, 1rem)); }
+  h3 { font-size: calc(0.92 * var(--ui-font-unit, 1rem)); }
+  p, .harness header span { font-size: calc(0.78 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); line-height: 1.45; }
   .setup p { margin-top: 0.2rem; }
   .prompt, .path { display: block; overflow-wrap: anywhere; font: 0.72rem/1.5 var(--mono); }
   .prompt { user-select: text; padding: 0.7rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }

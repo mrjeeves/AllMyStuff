@@ -117,9 +117,11 @@ dependencies = [
  "clipboard-win",
  "core-foundation 0.10.1",
  "dirs 5.0.1",
+ "gtk",
  "libc",
  "libloading 0.8.9",
  "notify",
+ "objc2-app-kit",
  "parking_lot",
  "pipewire",
  "png 0.18.1",
@@ -269,6 +271,7 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "winreg 0.55.0",
  "zip",
 ]
 

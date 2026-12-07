@@ -1,11 +1,9 @@
 //! On-demand Windows GPU wiring diagnostics, based on the CECSupport probe.
 //! Keep hardware facts separate from the inventory scan and from GPU utilization.
-use parking_lot::Mutex;
-use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use serde::Serialize;
+use std::sync::OnceLock;
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct GpuObservation {
     pub(crate) name: String,
     pub(crate) integrated: Option<bool>,
@@ -20,57 +18,8 @@ impl GpuObservation {
     }
 }
 
-// The Support card and Wizard often ask at the same time. One short cache
-// keeps them in agreement without doing graphics work on the sampling loop.
-pub(crate) fn snapshot() -> Arc<[GpuObservation]> {
-    static LATEST: Mutex<Option<(Instant, Arc<[GpuObservation]>)>> = Mutex::new(None);
-    let mut latest = LATEST.lock();
-    if let Some((at, values)) = &*latest {
-        if at.elapsed() < Duration::from_secs(2) {
-            return values.clone();
-        }
-    }
-    let values: Arc<[GpuObservation]> = collect().unwrap_or_default().into();
-    *latest = Some((Instant::now(), values.clone()));
-    values
-}
-
-pub(crate) fn augment_specs(gpus: &mut [Value], observations: &[GpuObservation]) {
-    let primary = observations.iter().find(|gpu| gpu.owns_primary_monitor);
-    let names: Vec<_> = gpus
-        .iter()
-        .map(|gpu| normalized_name(gpu["name"].as_str().unwrap_or_default()))
-        .collect();
-    for (gpu, name) in gpus.iter_mut().zip(&names) {
-        let mut matching = observations
-            .iter()
-            .filter(|adapter| normalized_name(&adapter.name) == *name);
-        let Some(adapter) = matching.next() else {
-            continue;
-        };
-        if name.is_empty()
-            || matching.next().is_some()
-            || names.iter().filter(|candidate| *candidate == name).count() != 1
-        {
-            continue;
-        }
-        gpu["kind"] = json!(match adapter.integrated {
-            Some(true) => "integrated",
-            Some(false) => "discrete",
-            None => "unknown",
-        });
-        gpu["link_width"] = json!(adapter.current_link_width);
-        gpu["max_link_width"] = json!(adapter.maximum_link_width);
-        gpu["primary_monitor"] = json!(primary.map(|_| adapter.owns_primary_monitor));
-        gpu["primary_monitor_adapter"] = json!(primary.map(|adapter| &adapter.name));
-    }
-}
-
-fn normalized_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+pub(crate) fn snapshot() -> Vec<GpuObservation> {
+    collect().unwrap_or_default()
 }
 
 use std::ffi::c_void;
@@ -398,44 +347,5 @@ mod tests {
         for gpu in adapters.iter() {
             println!("{gpu:?}");
         }
-    }
-
-    #[test]
-    fn specs_keep_pcie_and_primary_display_on_the_matching_adapter() {
-        let adapters = [
-            GpuObservation {
-                name: "Intel Graphics".into(),
-                integrated: Some(true),
-                current_link_width: None,
-                maximum_link_width: None,
-                owns_primary_monitor: true,
-            },
-            GpuObservation {
-                name: "NVIDIA GeForce RTX 3090".into(),
-                integrated: Some(false),
-                current_link_width: Some(8),
-                maximum_link_width: Some(16),
-                owns_primary_monitor: false,
-            },
-        ];
-        let mut gpus = [
-            json!({"name":"NVIDIA GeForce RTX 3090"}),
-            json!({"name":"Intel Graphics"}),
-        ];
-        augment_specs(&mut gpus, &adapters);
-        assert_eq!(gpus[0]["link_width"], 8);
-        assert_eq!(gpus[0]["max_link_width"], 16);
-        assert_eq!(gpus[0]["primary_monitor"], false);
-        assert_eq!(gpus[0]["primary_monitor_adapter"], "Intel Graphics");
-        assert_eq!(gpus[1]["primary_monitor"], true);
-
-        let mut duplicates = [
-            json!({"name":"Intel Graphics"}),
-            json!({"name":"Intel Graphics"}),
-        ];
-        augment_specs(&mut duplicates, &adapters);
-        assert!(duplicates
-            .iter()
-            .all(|gpu| gpu.get("primary_monitor").is_none()));
     }
 }

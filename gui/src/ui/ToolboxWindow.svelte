@@ -255,7 +255,7 @@
                       <h3>{check.title}</h3>
                       <span class="check-state {check.state}">{indicator.label}</span>
                     </div>
-                    <p>{check.summary}</p>
+                    {#if !check.graphics?.length}<p>{check.summary}</p>{/if}
                     {#if check.checked_at !== null}
                       <small>Checked {timestamps.format(check.checked_at * 1000)}</small>
                     {/if}
@@ -279,6 +279,33 @@
                     {/each}
                   </div>
                 </div>
+                {#if check.graphics?.length}
+                  {@const primary = check.graphics.find((gpu) => gpu.owns_primary_monitor)}
+                  <ul class="graphics-adapters" aria-label="Graphics adapters">
+                    {#each check.graphics as gpu}
+                      {@const width = gpu.current_link_width}
+                      {@const maximum = gpu.maximum_link_width}
+                      {@const reduced = gpu.integrated !== true && width !== null && maximum !== null && width < maximum}
+                      <li>
+                        <div class="graphics-name">
+                          <strong>{gpu.name}</strong>
+                          {#if gpu.integrated !== null}<small>{gpu.integrated ? "Integrated" : "Discrete"}</small>{/if}
+                        </div>
+                        <dl>
+                          {#if gpu.integrated !== true || width !== null}
+                            <dt>PCIe link</dt>
+                            <dd class:attention={reduced}>
+                              {width === null ? "Unavailable" : `PCIe x${width}`}{reduced ? ` of x${maximum} maximum` : ""}
+                            </dd>
+                          {/if}
+                          <dt>Monitor</dt>
+                          <dd>{gpu.owns_primary_monitor ? "Primary monitor connected"
+                            : primary ? `Primary monitor on ${primary.name}` : "Primary monitor unavailable"}</dd>
+                        </dl>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
                 {#if run}
                   <ToolboxRunStatus {run} title={check.title} waiting={statusErrors[run.run]} />
                 {/if}
@@ -382,6 +409,14 @@
   .check-state { font-size: 0.72rem; font-weight: 650; }
   .check-copy p { font-size: 0.83rem; line-height: 1.4; }
   .check-copy small { font-size: 0.72rem; }
+  .graphics-adapters { margin: 0; padding: 0.15rem 0.72rem 0.58rem; list-style: none; border-top: 1px solid var(--line); }
+  .graphics-adapters li { padding: 0.48rem 0.25rem; font-size: 0.8rem; }
+  .graphics-adapters li + li { border-top: 1px solid var(--line); }
+  .graphics-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.18rem 0.5rem; }
+  .graphics-name small { font-size: 0.7rem; }
+  .graphics-adapters dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.18rem 0.65rem; margin: 0.3rem 0 0; }
+  .graphics-adapters dt { color: var(--ink-soft); }
+  .graphics-adapters dd { margin: 0; overflow-wrap: anywhere; }
   .check-actions { display: grid; justify-items: end; gap: 0.28rem; max-width: 10rem; }
   .check-actions .fix { color: var(--accent-ink); }
   .notice { font-size: 0.8rem; margin-bottom: 0.65rem; color: var(--ink-soft); }

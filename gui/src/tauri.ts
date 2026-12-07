@@ -2942,6 +2942,13 @@ export interface ToolboxCheck {
   last_update_at?: number;
   action?: ToolboxHealthAction;
   fix?: ToolboxHealthAction;
+  graphics?: Array<{
+    name: string;
+    integrated: boolean | null;
+    current_link_width: number | null;
+    maximum_link_width: number | null;
+    owns_primary_monitor: boolean;
+  }>;
 }
 
 export const toolboxCatalog = (node: string) =>

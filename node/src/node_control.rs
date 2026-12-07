@@ -946,23 +946,9 @@ pub async fn dispatch(
         // often nothing on consumer Windows boards — and the card hides the
         // row rather than invent readings.
         "machine_specs" => {
-            let (inv, gpus) = try_arg!(tokio::task::spawn_blocking(|| {
-                let inv = allmystuff_inventory::scan();
-                #[allow(unused_mut)]
-                let mut gpus = inv
-                    .gpus
-                    .iter()
-                    .map(|gpu| json!({ "name": gpu.name, "vram_bytes": gpu.vram_bytes }))
-                    .collect::<Vec<_>>();
-                #[cfg(windows)]
-                crate::gpu_diagnostics::augment_specs(
-                    &mut gpus,
-                    &crate::gpu_diagnostics::snapshot(),
-                );
-                (inv, gpus)
-            })
-            .await
-            .map_err(|e| format!("inventory scan failed: {e}")));
+            let inv = try_arg!(tokio::task::spawn_blocking(allmystuff_inventory::scan)
+                .await
+                .map_err(|e| format!("inventory scan failed: {e}")));
             DispatchOut::Json(json!({
                 "hostname": inv.host.hostname,
                 "os": match &inv.host.os_version {
@@ -989,7 +975,16 @@ pub async fn dispatch(
                     "total_bytes": inv.memory.total_bytes,
                     "available_bytes": inv.memory.available_bytes,
                 },
-                "gpus": gpus,
+                "gpus": inv
+                    .gpus
+                    .iter()
+                    .map(|g| {
+                        json!({
+                            "name": g.name,
+                            "vram_bytes": g.vram_bytes,
+                        })
+                    })
+                    .collect::<Vec<_>>(),
                 "disks": inv
                     .storage
                     .iter()

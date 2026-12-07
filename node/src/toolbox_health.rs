@@ -27,6 +27,9 @@ pub(crate) struct Check {
     action: Option<Action>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fix: Option<Action>,
+    #[cfg(windows)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    graphics: Vec<crate::gpu_diagnostics::GpuObservation>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -51,6 +54,8 @@ impl Check {
             last_update_at: None,
             action: None,
             fix: None,
+            #[cfg(windows)]
+            graphics: Vec::new(),
         }
     }
 
@@ -522,6 +527,7 @@ fn graphics_check(adapters: &[crate::gpu_diagnostics::GpuObservation]) -> Option
     let mut check = Check::new("graphics", "GPU and display", state, facts.join(" "))
         .action("device_manager", "Inspect hardware");
     check.checked_at = Some(now());
+    check.graphics = adapters.to_vec();
     Some(check)
 }
 
@@ -554,6 +560,9 @@ mod tests {
         assert!(hybrid
             .summary
             .contains("Primary monitor on Integrated graphics"));
+        let details = serde_json::to_value(&hybrid).unwrap();
+        assert_eq!(details["graphics"][0]["owns_primary_monitor"], true);
+        assert_eq!(details["graphics"][1]["current_link_width"], 16);
         adapters[1].current_link_width = Some(8);
         let reduced = graphics_check(&adapters).unwrap();
         assert_eq!(reduced.state, State::Attention);

@@ -416,41 +416,46 @@
 {/if}
 
 <style>
-  .dashboard { display: grid; gap: 0.65rem; font-variant-numeric: tabular-nums;
-    --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2)); }
+  .dashboard {
+    display: grid;
+    gap: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    --ink-soft: color-mix(in oklab, var(--ink) 87%, var(--bg));
+    --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
+  }
   .toolbar, .device-heading, .toolbar-actions, header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.65rem; }
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
   h2, p, dd, dl { margin: 0; }
-  h2 { font-size: 0.9rem; }
-  .device-heading h2 { font-size: 1.03rem; letter-spacing: -0.015em; }
-  .sample-state, time, p, small { color: var(--ink-soft); font-size: 0.73rem; }
+  h2 { font-size: 1rem; }
+  .device-heading h2 { font-size: 1.14rem; letter-spacing: -0.015em; }
+  .sample-state, time, p, small { color: var(--ink-soft); font-size: 0.79rem; }
   .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
-  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.55rem; min-width: 0; }
-  .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.3rem; }
-  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 38%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.38rem 0.52rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
+  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.68rem; min-width: 0; }
+  .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.36rem; }
+  .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
   .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
-  .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
-  .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
-  .metric-label { display: flex; align-items: baseline; min-width: 0; gap: 0.4rem; }
+  .metric-copy > span { color: var(--ink-soft); font-size: 0.76rem; }
+  .metric-copy strong { font-size: 1.04rem; white-space: nowrap; }
+  .metric-label { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 0.12rem 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
   .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
-  .trend { display: grid; gap: 0.45rem; padding: 0.6rem 0.72rem 0.4rem; }
-  .trend-head h2 { font-size: 1.14rem; letter-spacing: -0.02em; }
-  .trend-head p { margin-top: 0.12rem; }
+  .trend { display: grid; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
+  .trend-head h2 { font-size: 1.28rem; letter-spacing: -0.02em; }
+  .trend-head p { margin-top: 0.18rem; }
   .legend { display: flex; flex-wrap: wrap; align-items: end; gap: 0.32rem 1.05rem; }
   .legend > div { display: grid; gap: 0.14rem; }
-  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: 0.68rem; }
+  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: 0.75rem; }
   .legend dt::before, .group-row th > span::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 2px; background: var(--series); flex: none; }
-  .legend dd { font-size: 1.02rem; font-weight: 720; }
+  .legend dd { font-size: 1.14rem; font-weight: 720; }
   .plot-layout {
     display: grid;
     grid-template-areas: "plot axis" "time .";
@@ -460,12 +465,12 @@
   }
   .plot-layout.with-temperature {
     grid-template-areas: "temp plot axis" ". time .";
-    grid-template-columns: 2.35rem minmax(0, 1fr) auto;
+    grid-template-columns: 5.25rem minmax(0, 1fr) auto;
   }
   .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
   .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
-  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.76rem; pointer-events: none; }
-  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-faint); font-size: 0.66rem; }
+  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.81rem; pointer-events: none; }
+  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: 0.75rem; }
   .x-axis { grid-area: time; }
   .y-axis {
     grid-area: axis;
@@ -475,41 +480,41 @@
     line-height: calc(2 * (var(--plot-inset) + 1px));
     white-space: nowrap;
   }
-  .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.55rem; align-items: start; }
+  .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.68rem; align-items: start; }
   .thermal-panel { padding: 0; overflow: hidden; }
-  .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.15rem; padding: 0.3rem 0.65rem; gap: 0.35rem 0.75rem; list-style: none; }
+  .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.35rem; padding: 0.34rem 0.72rem; gap: 0.35rem 0.75rem; list-style: none; }
   .thermal-panel > summary::-webkit-details-marker { display: none; }
-  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-weight: 650; }
+  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: 0.9rem; font-weight: 650; }
   .thermal-heading::before { content: ""; width: 0.33rem; height: 0.33rem; border: solid var(--ink-soft); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
   .thermal-panel[open] .thermal-heading::before { transform: rotate(45deg); }
   .thermal-summary { display: flex; flex-wrap: wrap; gap: 0.25rem 0.4rem; }
-  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 0.66rem; }
+  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 0.75rem; }
   .thermal-reading strong { color: var(--ink); font-weight: 650; }
   .thermal-reading.unavailable strong { color: var(--ink-soft); }
   .thermal-panel .table-wrap { margin: 0; }
   .thermal-empty { padding: 0 0.65rem 0.55rem; }
   .breakdown-panel { overflow: hidden; }
-  .breakdown-panel > header { min-height: 2.25rem; padding: 0.32rem 0.64rem; }
+  .breakdown-panel > header { min-height: 2.5rem; padding: 0.38rem 0.72rem; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: 0.27rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: 0.73rem; }
-  th:first-child { text-align: left; padding-left: 0.65rem; }
+  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: 0.81rem; }
+  th:first-child { text-align: left; padding-left: 0.72rem; }
   td { white-space: nowrap; }
-  thead th { color: var(--ink-soft); font-size: 0.68rem; font-weight: 600; background: var(--plot-bg); }
+  thead th { color: var(--ink-soft); font-size: 0.75rem; font-weight: 600; background: var(--plot-bg); }
   tbody th { font-weight: 580; }
   tbody tr:not(.group-row):hover { background: color-mix(in oklab, var(--surface-2) 60%, var(--surface)); }
   .group-row th { background: color-mix(in oklab, var(--series) 6%, var(--surface)); }
-  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 710; }
+  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.87rem; font-weight: 710; }
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
   .panel-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.38rem; padding: 0.45rem 0.64rem; }
-  details { padding: 0.4rem 0.65rem; }
+  details { padding: 0.45rem 0.72rem; }
   details + details { border-top: 1px solid var(--line); }
-  summary { width: fit-content; cursor: pointer; font-size: 0.74rem; color: var(--ink-soft); }
+  summary { width: fit-content; cursor: pointer; font-size: 0.81rem; color: var(--ink-soft); }
   summary:hover { color: var(--ink); }
   details .table-wrap, details p { margin-top: 0.3rem; }
   details p { line-height: 1.4; }
-  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.38rem; font-size: 0.75rem; }
+  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; font-size: 0.81rem; }
   .process-io dl div { display: flex; align-items: baseline; gap: 0.38rem; }
   .process-io dt { color: var(--ink-soft); }
   .process-io dd { font-weight: 650; }

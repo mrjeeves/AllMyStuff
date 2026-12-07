@@ -57,12 +57,12 @@
   .details { align-self: center; gap: 0.52rem; padding-block: 0.5rem; }
   .details .track { height: 1rem; }
   .details .marker { inset-block: -3px; width: 2px; }
-  .details .scale { font-size: 0.68rem; }
+  .details .scale { font-size: 0.75rem; }
   .values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
   .values.system { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .values > span { display: grid; align-content: space-between; gap: 0.16rem; }
   .values > span:last-child { text-align: right; }
-  .values small { color: var(--ink-soft); font-size: 0.7rem; }
-  .values strong { font-size: 1rem; white-space: nowrap; }
+  .values small { color: var(--ink-soft); font-size: 0.79rem; }
+  .values strong { font-size: 1.12rem; white-space: nowrap; }
   .values .used strong { color: var(--storage-ink); }
 </style>

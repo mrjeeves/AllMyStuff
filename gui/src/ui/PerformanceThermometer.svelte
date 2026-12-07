@@ -23,70 +23,63 @@
   style:--gradient={gradient} style:--level={`${percent(clamped)}%`}
   style:--reading-ink={temperatureColor(sensor.celsius, range)}>
   <span class="limit" aria-hidden="true">{upper}°</span>
-  <span class="tube" aria-hidden="true">
+  <span class="track" aria-hidden="true">
     <span class="fill"></span>
-    <span class="marker"></span>
+    <span class="reading"><span class="marker"></span><strong>{reading}°C</strong></span>
   </span>
   <span class="limit" aria-hidden="true">{lower}°</span>
-  <strong aria-hidden="true">{reading}°C</strong>
 </div>
 
 <style>
   .thermometer {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: 1.65rem 1fr;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     justify-items: center;
-    gap: 0.12rem;
+    row-gap: 0.22rem;
     height: 100%;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .limit { color: var(--ink-soft); font-size: 0.62rem; line-height: 1; }
-  strong { color: var(--reading-ink); font-size: 0.68rem; line-height: 1.25; }
-  .tube {
+  .limit, .track { grid-column: 1; }
+  .limit { color: var(--ink-soft); font-size: 0.72rem; line-height: 1; }
+  strong { color: var(--reading-ink); font-size: 0.88rem; line-height: 1; }
+  .track {
     position: relative;
-    width: 0.38rem;
-    margin: 0.18rem 0 0.38rem;
-    border-radius: 1rem;
+    width: 0.52rem;
+    border-radius: 3px;
     box-shadow: 0 0 0 1px var(--line-strong);
   }
-  .tube::before, .fill {
+  .track::before, .fill {
     position: absolute;
     inset: 0;
     border-radius: inherit;
     background: var(--gradient);
   }
-  .tube::before { content: ""; opacity: 0.48; }
+  .track::before { content: ""; opacity: 0.45; }
   .fill { clip-path: inset(calc(100% - var(--level)) 0 0); }
-  .tube::after {
-    content: "";
+  .reading {
     position: absolute;
-    bottom: -0.19rem;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 0.65rem;
-    height: 0.65rem;
-    border-radius: 50%;
-    background: var(--reading-ink);
-    box-shadow: 0 0 0 1px var(--bg);
-  }
-  .marker {
-    position: absolute;
-    z-index: 1;
-    left: calc(100% + 0.16rem);
+    left: calc(100% + 0.24rem);
     bottom: var(--level);
     transform: translateY(50%);
+    display: flex;
+    align-items: center;
+    gap: 0.27rem;
+  }
+  .marker {
+    flex: none;
     width: 0.44rem;
     height: 0.56rem;
     clip-path: polygon(0 50%, 100% 0, 100% 100%);
     background: var(--ink);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .fill, .marker {
+    .fill, .reading {
       transition-duration: 450ms;
       transition-timing-function: ease-out;
     }
     .fill { transition-property: clip-path; }
-    .marker { transition-property: bottom; }
+    .reading { transition-property: bottom; }
   }
 </style>

@@ -82,7 +82,11 @@
     background: var(--ink);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .fill { transition: clip-path 140ms ease-out; }
-    .marker { transition: bottom 140ms ease-out; }
+    .fill, .marker {
+      transition-duration: 450ms;
+      transition-timing-function: ease-out;
+    }
+    .fill { transition-property: clip-path; }
+    .marker { transition-property: bottom; }
   }
 </style>

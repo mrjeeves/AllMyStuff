@@ -61,6 +61,7 @@ mod local_file_operations;
 mod mapped_file_drives;
 mod performance_monitor;
 mod performance_settings;
+mod main_window;
 mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
@@ -5429,12 +5430,19 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 /// Bring the main window back from the tray (or a minimized state) and focus it.
 fn reveal_main_window(app: &tauri::AppHandle) {
+    show_main_window(app);
+    restore_performance_window(app);
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        app.state::<main_window::MainWindow>().restore_once(&w);
         let _ = w.show();
-        let _ = w.unminimize();
+        if w.is_minimized().unwrap_or(false) {
+            let _ = w.unminimize();
+        }
         let _ = w.set_focus();
     }
-    restore_performance_window(app);
 }
 
 /// Bring the per-machine node back up if it has gone away, storing the child we
@@ -5498,9 +5506,8 @@ fn apply_startup_behavior(app: &tauri::AppHandle) {
     let start_hidden = launched_minimized && wb.start_minimized() && !show_after_update;
     if start_hidden {
         tracing::info!("starting minimized to the tray (login item)");
-    } else if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.set_focus();
+    } else {
+        show_main_window(app);
     }
 
     // Record the new opt-in policy without touching the OS login item. Keeping
@@ -5748,6 +5755,9 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() != "main" {
         return;
     }
+    window
+        .state::<main_window::MainWindow>()
+        .on_event(window, event);
     match event {
         tauri::WindowEvent::Focused(true) => restore_performance_window(window.app_handle()),
         tauri::WindowEvent::CloseRequested { api, .. }
@@ -5880,6 +5890,7 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(window_behavior::WindowBehavior::load())
+        .manage(main_window::MainWindow::load())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
         .on_window_event(handle_window_event)
@@ -6143,6 +6154,7 @@ fn main() {
                 capture_requests,
             ));
             tauri::async_runtime::spawn(performance_window::PerformanceWindow::save_changes(handle.clone()));
+            tauri::async_runtime::spawn(main_window::MainWindow::save_changes(handle.clone()));
             tauri::async_runtime::spawn(performance_settings::Store::save_changes(handle.clone(), performance_writes));
             tauri::async_runtime::spawn(console_window::ConsoleWindows::save_changes(handle.clone()));
             tauri::async_runtime::spawn(run_desktop_update_worker(handle.clone()));
@@ -6308,11 +6320,13 @@ fn main() {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => restore_performance_window(app),
             RunEvent::ExitRequested { .. } => {
+                app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
                 app.state::<console_window::ConsoleWindows>().begin_exit();
             }
             RunEvent::Exit => {
                 // Flush any last move before shutdown and release the GUI-owned node.
+                app.state::<main_window::MainWindow>().begin_exit(app);
                 app.state::<performance_window::PerformanceWindow>().begin_exit();
                 app.state::<console_window::ConsoleWindows>().begin_exit();
                 if let Some(state) = app.try_state::<AppState>() {

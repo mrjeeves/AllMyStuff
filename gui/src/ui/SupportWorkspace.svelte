@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { app } from "../store.svelte";
   import { clipboardWrite, deviceSupport, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
+
+  let { performance }: { performance?: Snippet } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
@@ -178,6 +180,7 @@
       {/if}
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
+    {@render performance?.()}
   </section>
 </div>
 

@@ -6,7 +6,7 @@
   import { featureGraph } from "../workspace-feature-graph";
   import type { FeaturePreviewData } from "../workspace-feature-previews";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
-  import { workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
+  import { performanceFeature, workspaceFeatures, type WorkspaceFeatureId } from "../workspace-features";
   import { isMobile, isTauri } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
@@ -20,6 +20,7 @@
   import PerformanceWorkspace from "./PerformanceWorkspace.svelte";
   import MappedDrivesWorkspace from "./MappedDrivesWorkspace.svelte";
   import FeatureGrid from "./FeatureGrid.svelte";
+  import FeatureTile from "./FeatureTile.svelte";
   import FleetRows from "./FleetRows.svelte";
 
   let { onSelect, previewData, performanceMonitor }: {
@@ -121,7 +122,11 @@
         {/if}
 
         {#if selected.id === "support"}
-          <SupportWorkspace />
+          <SupportWorkspace>
+            {#snippet performance()}
+              <FeatureTile feature={performanceFeature} {onSelect} {previewData} compact />
+            {/snippet}
+          </SupportWorkspace>
         {:else if selected.id === "always-on"}
           {#if isMobile()}<p>Always On controls are available on desktop devices.</p>
           {:else}<AlwaysOnSection featureView />{/if}

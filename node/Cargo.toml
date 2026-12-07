@@ -237,6 +237,9 @@ windows = { version = "0.61", features = [
     "Storage_Search",
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Graphics_DXCore",
     # PDH — the vendor-neutral WDDM counters behind the telemetry line
     # (per-engine GPU utilization + VRAM: same counters on NVIDIA/AMD/
     # Intel, which is what makes the field logs comparable across boxes).

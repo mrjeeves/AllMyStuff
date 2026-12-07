@@ -1006,7 +1006,15 @@ export interface MachineSpecs {
   product?: string | null;
   cpu: { brand: string; cores: number | null; threads: number };
   memory: { total_bytes: number; available_bytes: number };
-  gpus: Array<{ name: string; vram_bytes: number | null }>;
+  gpus: Array<{
+    name: string;
+    vram_bytes: number | null;
+    kind?: "integrated" | "discrete" | "unknown";
+    link_width?: number | null;
+    max_link_width?: number | null;
+    primary_monitor?: boolean | null;
+    primary_monitor_adapter?: string | null;
+  }>;
   disks: Array<{ name: string; mount: string | null; total_bytes: number; available_bytes: number; removable: boolean }>;
 }
 

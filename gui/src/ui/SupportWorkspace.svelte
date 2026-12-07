@@ -149,7 +149,26 @@
         {/if}
         {#each specs?.gpus ?? [] as gpu, index}
           <dt>{specs && specs.gpus.length > 1 ? `GPU ${index + 1}` : "GPU"}</dt>
-          <dd>{gpu.name}{gpu.vram_bytes ? ` · ${humanBytes(gpu.vram_bytes)}` : ""}</dd>
+          <dd>
+            {gpu.name}{gpu.vram_bytes ? ` · ${humanBytes(gpu.vram_bytes)}` : ""}
+            {#if gpu.kind === "discrete" || gpu.link_width != null || gpu.primary_monitor === true}
+              {@const reduced = gpu.link_width != null && gpu.max_link_width != null && gpu.link_width < gpu.max_link_width}
+              <div class="gpu-details">
+                {#if gpu.kind === "discrete" || gpu.link_width != null}
+                  <div class:reduced>
+                    <span>PCIe link</span>
+                    <span>{gpu.link_width == null ? "Unavailable" : `PCIe ×${gpu.link_width}`}{reduced ? ` of ×${gpu.max_link_width}` : ""}</span>
+                  </div>
+                {/if}
+                <div>
+                  <span>Monitor</span>
+                  <span>{gpu.primary_monitor === true ? "Primary monitor connected"
+                    : gpu.primary_monitor_adapter ? `Primary monitor on ${gpu.primary_monitor_adapter}`
+                    : "Primary monitor unavailable"}</span>
+                </div>
+              </div>
+            {/if}
+          </dd>
         {/each}
         {#if specs?.board}<dt>Board</dt><dd>{specs.board}</dd>{/if}
         {#if specs?.product || local?.summary?.product}<dt>Model</dt><dd>{specs?.product || local?.summary?.product}</dd>{/if}
@@ -216,6 +235,14 @@
   .specs { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 0.32rem 0.8rem; }
   dt, .storage h3 { font-size: calc(0.7 * var(--ui-font-unit, 1rem)); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); }
   dd { min-width: 0; }
+  .gpu-details {
+    display: grid; gap: 0.22rem; margin-top: 0.25rem; padding-inline-start: 0.62rem;
+    border-inline-start: 1px solid var(--line); color: var(--ink-soft);
+    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
+  }
+  .gpu-details > div { display: grid; grid-template-columns: 5.1em minmax(0, 1fr); gap: 0.45rem; }
+  .gpu-details > div > :first-child { color: var(--ink-faint); font-weight: 600; }
+  .gpu-details .reduced > :last-child { color: var(--warn); }
   .storage { display: grid; gap: 0.45rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }
   .disk { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.2rem 0.5rem; }
   .disk-name { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

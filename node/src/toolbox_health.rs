@@ -78,15 +78,23 @@ impl Health {
         let mut checks = vec![storage().await];
         #[cfg(windows)]
         {
-            let (history, native) = tokio::join!(
+            let (history, native, graphics) = tokio::join!(
                 async {
                     tokio::task::spawn_blocking(read_history)
                         .await
                         .unwrap_or_default()
                 },
                 windows_evidence(),
+                async {
+                    tokio::task::spawn_blocking(crate::gpu_diagnostics::snapshot)
+                        .await
+                        .ok()
+                },
             );
             checks.splice(0..0, windows_checks(history, native));
+            if let Some(graphics) = graphics.as_deref().and_then(graphics_check) {
+                checks.push(graphics);
+            }
         }
         #[cfg(target_os = "linux")]
         if super::catalog(false)
@@ -471,9 +479,89 @@ fn windows_checks(history: History, native: WindowsEvidence) -> [Check; 3] {
     [files, disk, restart]
 }
 
+#[cfg(windows)]
+fn graphics_check(adapters: &[crate::gpu_diagnostics::GpuObservation]) -> Option<Check> {
+    let primary = adapters.iter().find(|gpu| gpu.owns_primary_monitor);
+    let links = || {
+        adapters
+            .iter()
+            .filter(|gpu| gpu.integrated != Some(true))
+            .filter_map(|gpu| {
+                let (current, maximum) = gpu.link()?;
+                Some((gpu, current, maximum))
+            })
+    };
+    let reduced = links().find(|(_, current, maximum)| current < maximum);
+    let link = reduced
+        .or_else(|| links().find(|(gpu, _, _)| gpu.owns_primary_monitor))
+        .or_else(|| links().next());
+    if primary.is_none() && link.is_none() {
+        return None;
+    }
+    let mut facts = Vec::new();
+    if let Some(gpu) = primary {
+        facts.push(format!("Primary monitor on {}.", gpu.name));
+    }
+    if let Some((gpu, current, maximum)) = link {
+        facts.push(if current < maximum {
+            format!(
+                "{} negotiates PCIe x{current} of its x{maximum} maximum.",
+                gpu.name
+            )
+        } else if gpu.owns_primary_monitor {
+            format!("PCIe x{current}.")
+        } else {
+            format!("{} negotiates PCIe x{current}.", gpu.name)
+        });
+    }
+    let state = if reduced.is_some() {
+        State::Attention
+    } else {
+        State::Passed
+    };
+    let mut check = Check::new("graphics", "GPU and display", state, facts.join(" "))
+        .action("device_manager", "Inspect hardware");
+    check.checked_at = Some(now());
+    Some(check)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn graphics_check_reports_reduced_lanes_without_flagging_a_hybrid_display() {
+        use crate::gpu_diagnostics::GpuObservation;
+        let mut adapters = [
+            GpuObservation {
+                name: "Integrated graphics".into(),
+                integrated: Some(true),
+                current_link_width: None,
+                maximum_link_width: None,
+                owns_primary_monitor: true,
+            },
+            GpuObservation {
+                name: "Discrete graphics".into(),
+                integrated: Some(false),
+                current_link_width: Some(16),
+                maximum_link_width: Some(16),
+                owns_primary_monitor: false,
+            },
+        ];
+        let hybrid = graphics_check(&adapters).unwrap();
+        assert_eq!(hybrid.state, State::Passed);
+        assert!(hybrid
+            .summary
+            .contains("Primary monitor on Integrated graphics"));
+        adapters[1].current_link_width = Some(8);
+        let reduced = graphics_check(&adapters).unwrap();
+        assert_eq!(reduced.state, State::Attention);
+        assert!(reduced.summary.contains("PCIe x8 of its x16 maximum"));
+        adapters[0].owns_primary_monitor = false;
+        adapters[1].current_link_width = None;
+        assert!(graphics_check(&adapters).is_none());
+    }
 
     #[test]
     fn a_completed_sfc_scan_must_start_after_the_last_update() {

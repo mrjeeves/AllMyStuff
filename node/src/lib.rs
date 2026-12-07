@@ -82,6 +82,8 @@ mod fleetfiles_storage;
 /// live. The id→path resolution a folder share turns on: the path never
 /// crosses the wire, so a peer names only the minted id.
 pub mod folders;
+#[cfg(windows)]
+mod gpu_diagnostics;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod gpu_performance;
 /// The GPU frame lane — D3D11 VideoProcessor colour conversion + a DXGI

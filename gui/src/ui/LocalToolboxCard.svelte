@@ -2,7 +2,8 @@
   import { app } from "../store.svelte";
   import { onToolboxHealthChanged, toolboxHealth } from "../tauri";
 
-  const statusId = $props.id();
+  const titleId = $props.id();
+  const statusId = titleId + "-status";
   let count = $state(0);
   let issue = $state(false);
   const description = $derived(count === 1 ? "1 Wizard check needs review" : `${count} Wizard checks need review`);
@@ -57,32 +58,50 @@
   });
 </script>
 
-<button class="btn primary toolbox-launch" onclick={() => app.openToolbox()}
-  aria-describedby={count ? statusId : undefined} title={count ? description : undefined}>
-  <span aria-hidden="true">🧰</span>
-  Open Local Toolbox
-  <span class="toolbox-arrow" aria-hidden="true">↗</span>
-  {#if count}<span class="attention-dot" class:issue aria-hidden="true"></span>{/if}
-</button>
-{#if count}<span id={statusId} hidden>{description}</span>{/if}
+<section class="toolbox-card" aria-labelledby={titleId}>
+  <div class="card-heading">
+    <span class="toolbox-icon" aria-hidden="true">⚒</span>
+    <div class="card-copy">
+      <h2 id={titleId}>Toolbox</h2>
+      <p>Run system checks and open diagnostic tools for this computer.</p>
+    </div>
+    {#if count}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
+  </div>
+  <button class="btn toolbox-launch" onclick={() => app.openToolbox()} aria-describedby={count ? statusId : undefined}>
+    Open Toolbox
+    <span class="toolbox-arrow" aria-hidden="true">→</span>
+  </button>
+  {#if count}<span id={statusId} hidden>{description}</span>{/if}
+</section>
 
 <style>
-  .toolbox-launch.primary {
-    position: relative;
-    min-height: 2.75rem; min-width: min(100%, 14rem); justify-content: center;
-    gap: 0.6rem; padding: 0.55rem 0.95rem;
-    font-size: calc(0.96 * var(--ui-font-unit, 1rem)); font-weight: 720;
-    border-color: var(--accent);
-    background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 72%, var(--bg)),
-      color-mix(in oklab, var(--accent) 52%, var(--bg)));
+  .toolbox-card {
+    display: grid; gap: 0.8rem; min-width: 0; padding: 0.84rem 0.9rem;
+    background: color-mix(in oklab, var(--surface-2) 58%, var(--surface));
+    border: 1px solid var(--line-strong); border-radius: var(--r-lg);
   }
-  .toolbox-launch.primary:hover { filter: brightness(1.17); }
+  .card-heading { display: flex; align-items: flex-start; gap: 0.64rem; }
+  .toolbox-icon {
+    display: grid; place-items: center; flex: none; width: 2.05rem; height: 2.05rem;
+    color: var(--accent-ink); background: var(--accent-soft); font-size: 1.05rem;
+    border: 1px solid color-mix(in oklab, var(--accent) 42%, var(--line)); border-radius: var(--r-md);
+  }
+  .card-copy { flex: 1; min-width: 0; }
+  h2, p { margin: 0; }
+  h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); }
+  p { margin-top: 0.24rem; color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; }
+  .toolbox-launch {
+    min-height: 2.75rem; justify-content: space-between; text-align: start;
+    border-radius: var(--r-md); background: var(--surface-2);
+    font-size: calc(0.91 * var(--ui-font-unit, 1rem)); font-weight: 720;
+  }
+  .toolbox-launch:hover { border-color: var(--accent); color: var(--accent-ink); }
   .toolbox-launch:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
   .toolbox-arrow { margin-inline-start: 0.25rem; }
   .attention-dot {
     --status-color: var(--warn);
-    position: absolute; inset-block-start: 0.4rem; inset-inline-end: 0.76rem;
-    width: 0.4rem; aspect-ratio: 1; border-radius: 50%; background: var(--status-color);
+    position: relative; flex: none; margin: 0.36rem 0.2rem 0;
+    width: 0.44rem; aspect-ratio: 1; border-radius: 50%; background: var(--status-color);
   }
   .attention-dot.issue { --status-color: var(--danger); }
   .attention-dot::after {

@@ -10,7 +10,6 @@
   import { isMobile, isTauri } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
-  import LocalToolboxButton from "./LocalToolboxButton.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
@@ -102,8 +101,6 @@
                 onchange={(event) => changeAutoHideMouse(event.currentTarget)} />
               Auto-Hide Mouse
             </label>
-          {:else if selected.id === "support" && isTauri() && !isMobile()}
-            <LocalToolboxButton />
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
               <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>

@@ -1343,6 +1343,7 @@ async fn open_secondary_window(
     let build_label = label.to_string();
     let build_title = title.to_string();
     let performance_popout = label == performance_monitor::WINDOW_LABEL;
+    let application_popout = label.starts_with("video-app-");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
             && build_app.state::<AppState>().performance_settings.get().always_on_top;
@@ -1355,6 +1356,7 @@ async fn open_secondary_window(
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
+        .accept_first_mouse(application_popout)
         .always_on_top(always_on_top)
         // Do not flash a native window that has no working app inside it.
         .visible(false);

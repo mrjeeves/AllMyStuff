@@ -4370,6 +4370,7 @@ impl Mesh {
                     {
                         f.push(toolbox_mesh::WINDOW_FIT.to_string());
                         f.push(toolbox_mesh::WINDOW_FIT_PIXELS.to_string());
+                        f.push(toolbox_mesh::POSITIONED_WINDOW_INPUT.to_string());
                     }
                 }
                 if self.daemon_lanes.load(Ordering::SeqCst) > 1 {

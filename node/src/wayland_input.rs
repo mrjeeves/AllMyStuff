@@ -277,7 +277,7 @@ impl Injector {
                 control.absolute(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))
             }
             InputAction::MouseMoveRel { dx, dy } => control.relative(dx, dy),
-            InputAction::MouseButton { button, down } => {
+            InputAction::MouseButton { button, down, .. } => {
                 let Some(button) = evdev_button(button) else {
                     return Ok(());
                 };
@@ -582,6 +582,7 @@ mod tests {
                 InputAction::MouseButton {
                     button: 0,
                     down: true,
+                    position: None,
                 },
             )
             .unwrap();
@@ -663,6 +664,7 @@ mod tests {
                 InputAction::MouseButton {
                     button: 2,
                     down: true,
+                    position: None,
                 },
             )
             .unwrap();

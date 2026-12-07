@@ -682,7 +682,7 @@ export interface UpdatePrefs {
 export type InputAction =
   | { kind: "mouse_move"; x: number; y: number; screen?: number }
   | { kind: "mouse_move_rel"; dx: number; dy: number }
-  | { kind: "mouse_button"; button: number; down: boolean }
+  | { kind: "mouse_button"; button: number; down: boolean; position?: [number, number] }
   | { kind: "wheel"; dx: number; dy: number }
   | { kind: "key"; key: string; code?: string; down: boolean };
 

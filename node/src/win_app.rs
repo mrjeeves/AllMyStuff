@@ -21,9 +21,9 @@ use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
     GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
-    GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
-    WS_THICKFRAME,
+    SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint,
+    GA_ROOT, GA_ROOTOWNER, GWL_STYLE, SMTO_ABORTIFHUNG, SMTO_BLOCK, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE, WM_NULL, WS_THICKFRAME,
 };
 mod capture;
 mod control_panel;
@@ -323,16 +323,40 @@ impl Target {
         self.identity.still_matches(self.hwnd())
     }
 
-    pub(crate) fn focus(&self) {
+    pub(crate) fn focus(&self) -> bool {
         if self.alive() && self.shares_view() {
             // SAFETY: The window has been checked against the launched process.
             unsafe {
                 if IsIconic(self.hwnd()) != 0 {
                     ShowWindow(self.hwnd(), SW_RESTORE);
                 }
-                SetForegroundWindow(self.hwnd());
+                SetForegroundWindow(self.hwnd()) != 0
+            }
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn focus_for_click(&self) -> Option<FocusedTarget<'_>> {
+        if unsafe { GetForegroundWindow() } != self.hwnd() {
+            if !self.focus() {
+                return None;
+            }
+            // The activation may be queued on another thread. Give Windows
+            // one bounded opportunity to process it before checking focus.
+            unsafe {
+                SendMessageTimeoutW(
+                    self.hwnd(),
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                    50,
+                    std::ptr::null_mut(),
+                );
             }
         }
+        self.focused()
     }
 
     pub(crate) fn focused(&self) -> Option<FocusedTarget<'_>> {

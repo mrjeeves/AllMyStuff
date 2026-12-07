@@ -767,8 +767,12 @@
     const p = norm(e);
     if (!p) return;
     e.preventDefault();
-    send({ kind: "mouse_move", ...p, screen: controlScreen });
-    send({ kind: "mouse_button", button: e.button, down });
+    if (application && sourceMachine?.features?.includes("toolbox-positioned-input-v1")) {
+      send({ kind: "mouse_button", button: e.button, down, position: [p.x, p.y] });
+    } else {
+      send({ kind: "mouse_move", ...p, screen: controlScreen });
+      send({ kind: "mouse_button", button: e.button, down });
+    }
   }
   function onWheel(e: WheelEvent) {
     if (!controlActive || !norm(e)) return;

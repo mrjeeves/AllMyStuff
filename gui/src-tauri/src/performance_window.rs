@@ -13,17 +13,16 @@ use crate::{
     window_behavior,
 };
 
-/// Run through the UI thread so the top-level native window, including its
-/// decorations where the platform allows it, is composited as a single layer.
-pub(crate) fn refresh_opacity(app: &AppHandle) {
-    schedule_opacity(app, false);
+/// Apply stacking and opacity to the native popout on the UI thread.
+pub(crate) fn refresh_appearance(app: &AppHandle) {
+    schedule_appearance(app, false);
 }
 
 #[cfg(windows)]
-fn refresh_opacity_after_window_event(app: &AppHandle) {
+fn refresh_appearance_after_window_event(app: &AppHandle) {
     if app
         .state::<PerformanceWindow>()
-        .opacity_queued
+        .appearance_queued
         .swap(true, Ordering::Relaxed)
     {
         return;
@@ -32,36 +31,38 @@ fn refresh_opacity_after_window_event(app: &AppHandle) {
     // Post from the runtime so a resize or focus notification emitted inside a
     // native style transition cannot apply opacity before the transition ends.
     tauri::async_runtime::spawn(async move {
-        schedule_opacity(&handle, true);
+        schedule_appearance(&handle, true);
     });
 }
 
-fn schedule_opacity(app: &AppHandle, from_window_event: bool) {
+fn schedule_appearance(app: &AppHandle, from_window_event: bool) {
     let main = app.clone();
     if let Err(error) = app.run_on_main_thread(move || {
         if from_window_event {
             main.state::<PerformanceWindow>()
-                .opacity_queued
+                .appearance_queued
                 .store(false, Ordering::Relaxed);
         }
         let Some(window) = main.get_webview_window(performance_monitor::WINDOW_LABEL) else {
             return;
         };
-        let opacity = main
-            .state::<crate::AppState>()
-            .performance_settings
-            .get()
-            .opacity;
-        if let Err(error) = set_opacity(&window, opacity) {
+        let settings = main.state::<crate::AppState>().performance_settings.get();
+        if !matches!(window.is_always_on_top(), Ok(current) if current == settings.always_on_top) {
+            if let Err(error) = window.set_always_on_top(settings.always_on_top) {
+                tracing::warn!(%error, "could not change Performance popout stacking");
+            }
+        }
+        // Changing stacking can replace the Windows layered style.
+        if let Err(error) = set_opacity(&window, settings.opacity) {
             tracing::warn!(%error, "could not apply Performance popout opacity");
         }
     }) {
         if from_window_event {
             app.state::<PerformanceWindow>()
-                .opacity_queued
+                .appearance_queued
                 .store(false, Ordering::Relaxed);
         }
-        tracing::debug!(%error, "could not schedule Performance popout opacity");
+        tracing::debug!(%error, "could not schedule Performance popout appearance");
     }
 }
 
@@ -169,7 +170,7 @@ pub(crate) struct PerformanceWindow {
     path: Option<PathBuf>,
     state: Mutex<State>,
     changed: Notify,
-    opacity_queued: AtomicBool,
+    appearance_queued: AtomicBool,
     pub(crate) launch: tokio::sync::Mutex<()>,
 }
 
@@ -194,7 +195,7 @@ impl PerformanceWindow {
                 ..Default::default()
             }),
             changed: Notify::new(),
-            opacity_queued: AtomicBool::new(false),
+            appearance_queued: AtomicBool::new(false),
             launch: tokio::sync::Mutex::new(()),
         }
     }
@@ -251,11 +252,13 @@ impl PerformanceWindow {
                 self.capture(window);
                 #[cfg(windows)]
                 if matches!(window.is_visible(), Ok(true)) {
-                    refresh_opacity_after_window_event(window.app_handle());
+                    refresh_appearance_after_window_event(window.app_handle());
                 }
             }
             #[cfg(windows)]
-            WindowEvent::Focused(true) => refresh_opacity_after_window_event(window.app_handle()),
+            WindowEvent::Focused(true) => {
+                refresh_appearance_after_window_event(window.app_handle())
+            }
             WindowEvent::CloseRequested { .. } => {
                 self.capture(window);
                 self.closed();

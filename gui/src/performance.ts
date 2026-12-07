@@ -33,12 +33,14 @@ export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & 
   foregroundMs: number;
   backgroundMs: number;
   opacity: number;
+  alwaysOnTop: boolean;
 };
 
 export const defaultPerformanceSettings: PerformanceSettings = {
   foregroundMs: performanceSampleInterval,
   backgroundMs: performancePreviewInterval,
   opacity: 70,
+  alwaysOnTop: true,
   cpu: { cool: 45, hot: 95 },
   gpu: { cool: 40, hot: 85 },
   memory: { cool: 35, hot: 75 },

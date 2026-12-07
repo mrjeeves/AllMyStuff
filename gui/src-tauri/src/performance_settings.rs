@@ -22,6 +22,7 @@ pub(crate) struct Settings {
     pub(crate) foreground_ms: u64,
     pub(crate) background_ms: u64,
     pub(crate) opacity: u8,
+    pub(crate) always_on_top: bool,
     cpu: TemperatureRange,
     gpu: TemperatureRange,
     memory: TemperatureRange,
@@ -34,6 +35,7 @@ impl Default for Settings {
             foreground_ms: 2_000,
             background_ms: 30_000,
             opacity: 70,
+            always_on_top: true,
             cpu: TemperatureRange { cool: 45, hot: 95 },
             gpu: TemperatureRange { cool: 40, hot: 85 },
             memory: TemperatureRange { cool: 35, hot: 75 },
@@ -163,6 +165,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn older_settings_keep_the_saved_opacity_and_default_to_topmost() {
+        let settings: Settings = serde_json::from_str(r#"{"opacity": 74}"#).unwrap();
+        assert_eq!(settings.opacity, 74);
+        assert!(settings.always_on_top);
+    }
+
+    #[test]
     fn intervals_are_independent_and_bounded() {
         let settings = Settings {
             foreground_ms: 500,
@@ -194,6 +203,7 @@ mod tests {
         assert_eq!(store.get().opacity, 70);
         let settings = Settings {
             opacity: 42,
+            always_on_top: false,
             foreground_ms: 500,
             ..store.get()
         };

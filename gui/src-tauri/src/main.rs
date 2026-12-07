@@ -173,8 +173,8 @@ fn set_performance_settings(
     }
     let before = state.performance_settings.get();
     let applied = state.performance_settings.set(settings)?;
-    if before.opacity != applied.opacity {
-        performance_window::refresh_opacity(window.app_handle());
+    if before.opacity != applied.opacity || before.always_on_top != applied.always_on_top {
+        performance_window::refresh_appearance(window.app_handle());
     }
     if before != applied {
         let _ = window.emit_to(
@@ -373,7 +373,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     let store = app.state::<performance_window::PerformanceWindow>();
     let _launch = store.launch.lock().await;
     if restore && app.get_webview_window(label).is_some() {
-        performance_window::refresh_opacity(app);
+        performance_window::refresh_appearance(app);
         return Ok(());
     }
     let Some((generation, placement)) = store.begin_launch(app, restore) else {
@@ -390,7 +390,7 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     )
     .await?;
     if let Some(window) = app.get_webview_window(label) {
-        performance_window::refresh_opacity(app);
+        performance_window::refresh_appearance(app);
         store.launched(generation, &window.as_ref().window());
         update_performance_activity(&app.state::<AppState>(), |activity| {
             activity.popout = app.get_webview_window(label).is_some();
@@ -411,7 +411,7 @@ fn restore_performance_window(app: &tauri::AppHandle) {
         .get_webview_window(performance_monitor::WINDOW_LABEL)
         .is_some()
     {
-        performance_window::refresh_opacity(app);
+        performance_window::refresh_appearance(app);
         return;
     }
     let app = app.clone();
@@ -1344,8 +1344,11 @@ async fn open_secondary_window(
     let build_title = title.to_string();
     // GTK can paint the entire widget with alpha over a transparent surface.
     // Windows and macOS apply alpha to the normal native window instead.
-    let transparent = label == performance_monitor::WINDOW_LABEL && cfg!(target_os = "linux");
+    let performance_popout = label == performance_monitor::WINDOW_LABEL;
+    let transparent = performance_popout && cfg!(target_os = "linux");
     let window = tauri::async_runtime::spawn_blocking(move || {
+        let always_on_top = performance_popout
+            && build_app.state::<AppState>().performance_settings.get().always_on_top;
         let window = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
@@ -1355,6 +1358,7 @@ async fn open_secondary_window(
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
+        .always_on_top(always_on_top)
         .transparent(transparent)
         // Do not flash a native window that has no working app inside it.
         .visible(false)

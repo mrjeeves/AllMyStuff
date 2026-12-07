@@ -66,6 +66,11 @@
   </fieldset>
   <fieldset disabled={!performancePreferences.ready}>
     <legend>Appearance</legend>
+    <label class="setting">
+      Always on top
+      <input type="checkbox" role="switch" checked={settings.alwaysOnTop}
+        onchange={(e) => performancePreferences.update({ alwaysOnTop: e.currentTarget.checked })} />
+    </label>
     <div class="setting"><label for="performance-opacity">Popout opacity</label>
       <span class="opacity"><input id="performance-opacity" type="range" min="0" max="100" value={settings.opacity}
         oninput={(e) => performancePreferences.update({ opacity: e.currentTarget.valueAsNumber })} />
@@ -98,6 +103,7 @@
   legend { padding: 0 0.3rem; font-weight: 650; }
   .setting { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
   .setting span, .range-head { color: var(--ink-soft); font-size: 0.8rem; }
+  .setting input[type="checkbox"] { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
   .interval-setting { display: grid; gap: 0.17rem; }
   .interval-setting + .interval-setting { margin-top: 0.3rem; }
   .interval-setting input { display: block; width: 100%; margin: 0; accent-color: var(--accent); }

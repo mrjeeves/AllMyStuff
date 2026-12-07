@@ -99,12 +99,18 @@ impl Health {
         checks
     }
 
-    pub(crate) async fn record(&self, tool: &str, started_at: u64, result: &super::ResultSummary) {
+    /// Returns whether this run invalidated the cached Wizard snapshot.
+    pub(crate) async fn record(
+        &self,
+        tool: &str,
+        started_at: u64,
+        result: &super::ResultSummary,
+    ) -> bool {
         let Some(outcome) = result
             .exit_code
             .and_then(|code| scan_outcome(tool, code, &result.output))
         else {
-            return;
+            return false;
         };
         let record = Scan {
             started_at,
@@ -122,6 +128,7 @@ impl Health {
             tracing::warn!(%error, "could not save Toolbox check result");
         }
         *snapshot = None;
+        true
     }
 }
 

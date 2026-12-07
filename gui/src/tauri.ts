@@ -2939,6 +2939,10 @@ export const toolboxCatalog = (node: string) =>
   requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
 export const toolboxHealth = (node: string) =>
   requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
+export async function onToolboxHealthChanged(callback: () => void): Promise<() => void> {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("allmystuff://toolbox-health", () => callback());
+}
 export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>

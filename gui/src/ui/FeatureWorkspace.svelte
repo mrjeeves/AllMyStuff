@@ -10,6 +10,7 @@
   import { isMobile, isTauri } from "../tauri";
   import { isOlderVersion } from "../types";
   import SupportWorkspace from "./SupportWorkspace.svelte";
+  import LocalToolboxButton from "./LocalToolboxButton.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import NetworkingWorkspace from "./NetworkingWorkspace.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
@@ -102,11 +103,7 @@
               Auto-Hide Mouse
             </label>
           {:else if selected.id === "support" && isTauri() && !isMobile()}
-            <button class="btn primary toolbox-launch" onclick={() => app.openToolbox()}>
-              <span aria-hidden="true">🧰</span>
-              Open Local Toolbox
-              <span class="toolbox-arrow" aria-hidden="true">↗</span>
-            </button>
+            <LocalToolboxButton />
           {:else if selected.id === "always-on" && !isMobile()}
             <div class="feature-actions">
               <span class="update-status" class:current={updateLabel === "Up to date"}>{updateLabel}</span>
@@ -233,17 +230,6 @@
   .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
   .feature-setting { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--ink); font-size: calc(0.83 * var(--ui-font-unit, 1rem)); }
   .feature-setting input { accent-color: var(--accent); }
-  .toolbox-launch.primary {
-    min-height: 2.75rem; min-width: min(100%, 14rem); justify-content: center;
-    gap: 0.6rem; padding: 0.55rem 0.95rem;
-    font-size: calc(0.96 * var(--ui-font-unit, 1rem)); font-weight: 720;
-    border-color: var(--accent);
-    background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 72%, var(--bg)),
-      color-mix(in oklab, var(--accent) 52%, var(--bg)));
-  }
-  .toolbox-launch.primary:hover { filter: brightness(1.17); }
-  .toolbox-launch:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
-  .toolbox-arrow { margin-inline-start: 0.25rem; }
   .new-share.primary {
     background: linear-gradient(180deg, var(--c-share-ink), var(--c-share));
     border-color: var(--c-share);

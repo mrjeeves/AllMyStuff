@@ -277,7 +277,9 @@ impl Mesh {
                     let started_at = crate::toolbox::health::now();
                     let result = match crate::toolbox::run(&tool, remote, &output).await {
                         Ok(result) => {
-                            mesh.toolbox.health.record(&tool, started_at, &result).await;
+                            if mesh.toolbox.health.record(&tool, started_at, &result).await {
+                                mesh.sink.emit("allmystuff://toolbox-health", Value::Null);
+                            }
                             json!(result)
                         }
                         Err(error) => {

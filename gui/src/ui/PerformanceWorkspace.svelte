@@ -448,7 +448,7 @@
   .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
-  .trend { display: grid; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
+  .trend { display: grid; grid-template-rows: auto 1fr; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
   .trend-head h2 { font-size: 1.28rem; letter-spacing: -0.02em; }
   .trend-head p { margin-top: 0.18rem; }
   .legend { display: flex; flex-wrap: wrap; align-items: end; gap: 0.32rem 1.05rem; }
@@ -460,7 +460,7 @@
     display: grid;
     grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: clamp(7rem, 15vh, 10.75rem) auto;
+    grid-template-rows: minmax(clamp(7rem, 24dvh, 24rem), 1fr) auto;
     gap: 0.18rem 0.35rem;
   }
   .plot-layout.with-temperature {

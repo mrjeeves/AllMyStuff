@@ -25,7 +25,8 @@
   <span class="limit" aria-hidden="true">{upper}°</span>
   <span class="track" aria-hidden="true">
     <span class="fill"></span>
-    <span class="reading"><span class="marker"></span><strong>{reading}°C</strong></span>
+    <strong class="reading">{reading}°C</strong>
+    <span class="marker"></span>
   </span>
   <span class="limit" aria-hidden="true">{lower}°</span>
 </div>
@@ -33,7 +34,7 @@
 <style>
   .thermometer {
     display: grid;
-    grid-template-columns: 1.65rem 1fr;
+    grid-template-columns: 1fr 1.65rem 0.78rem;
     grid-template-rows: auto minmax(0, 1fr) auto;
     justify-items: center;
     row-gap: 0.22rem;
@@ -41,9 +42,8 @@
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .limit, .track { grid-column: 1; }
+  .limit, .track { grid-column: 2; }
   .limit { color: var(--ink-soft); font-size: 0.72rem; line-height: 1; }
-  strong { color: var(--reading-ink); font-size: 0.88rem; line-height: 1; }
   .track {
     position: relative;
     width: 0.52rem;
@@ -58,28 +58,30 @@
   }
   .track::before { content: ""; opacity: 0.45; }
   .fill { clip-path: inset(calc(100% - var(--level)) 0 0); }
-  .reading {
+  .reading, .marker {
     position: absolute;
-    left: calc(100% + 0.24rem);
     bottom: var(--level);
     transform: translateY(50%);
-    display: flex;
-    align-items: center;
-    gap: 0.27rem;
+  }
+  .reading {
+    right: calc(100% + 0.24rem);
+    color: var(--reading-ink);
+    font-size: 0.88rem;
+    line-height: 1;
   }
   .marker {
-    flex: none;
+    left: calc(100% + 0.24rem);
     width: 0.44rem;
     height: 0.56rem;
     clip-path: polygon(0 50%, 100% 0, 100% 100%);
     background: var(--ink);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .fill, .reading {
-      transition-duration: 450ms;
-      transition-timing-function: ease-out;
+    .fill, .reading, .marker {
+      transition-duration: 900ms;
+      transition-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
     }
     .fill { transition-property: clip-path; }
-    .reading { transition-property: bottom; }
+    .reading, .marker { transition-property: bottom; }
   }
 </style>

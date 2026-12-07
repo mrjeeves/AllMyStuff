@@ -362,44 +362,44 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
         }
         #[allow(unused_mut)]
         let mut window_position = None;
-        if let Some(tool) = application {
-            #[cfg(windows)]
-            {
-                let accepted = crate::win_app::current(&tool).is_some_and(|target| {
-                    if desktop.on_secure_desktop() {
-                        return false;
-                    }
-                    if !target.focused() {
-                        if matches!(action, InputAction::MouseButton { down: true, .. }) {
-                            target.focus();
-                        }
-                        return false;
-                    }
-                    match action {
-                        InputAction::MouseMove { x, y, .. } => {
-                            window_position = target.position(x, y);
-                            window_position.is_some()
-                        }
-                        InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
-                            target.cursor_is_inside()
-                        }
-                        InputAction::Key { .. } => true,
-                        _ => false,
-                    }
-                });
-                if !accepted {
-                    release_native_route(
-                        &mut enigo,
-                        &mut keys,
-                        &mut buttons,
-                        &route,
-                        lease.generation,
-                    );
-                    continue;
-                }
-            }
-            #[cfg(not(windows))]
+        #[cfg(not(windows))]
+        if application.is_some() {
             continue;
+        }
+        #[cfg(windows)]
+        if let Some(tool) = application {
+            let accepted = crate::win_app::current(&tool).is_some_and(|target| {
+                if desktop.on_secure_desktop() {
+                    return false;
+                }
+                if !target.focused() {
+                    if matches!(action, InputAction::MouseButton { down: true, .. }) {
+                        target.focus();
+                    }
+                    return false;
+                }
+                match action {
+                    InputAction::MouseMove { x, y, .. } => {
+                        window_position = target.position(x, y);
+                        window_position.is_some()
+                    }
+                    InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
+                        target.cursor_is_inside()
+                    }
+                    InputAction::Key { .. } => true,
+                    _ => false,
+                }
+            });
+            if !accepted {
+                release_native_route(
+                    &mut enigo,
+                    &mut keys,
+                    &mut buttons,
+                    &route,
+                    lease.generation,
+                );
+                continue;
+            }
         }
         let state_key = (route, lease.generation);
         let result = match action {
@@ -1268,7 +1268,7 @@ mod tests {
             "waiting",
             "startup-target",
             event("a", true),
-            false,
+            None,
             on_error.clone(),
         );
         injector.begin_route("barrier");
@@ -1276,7 +1276,7 @@ mod tests {
             "barrier",
             "startup-barrier",
             event("b", true),
-            false,
+            None,
             on_error.clone(),
         );
         assert_eq!(
@@ -1292,7 +1292,7 @@ mod tests {
             "barrier",
             "startup-barrier",
             event("b", false),
-            false,
+            None,
             on_error.clone(),
         );
         assert_eq!(
@@ -1308,7 +1308,7 @@ mod tests {
             "waiting",
             "startup-target",
             event("c", true),
-            false,
+            None,
             on_error,
         );
         assert_eq!(

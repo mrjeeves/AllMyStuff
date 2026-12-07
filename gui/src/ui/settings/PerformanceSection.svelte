@@ -44,10 +44,10 @@
   <fieldset>
     <legend>Sampling interval</legend>
     <div class="setting"><label for="performance-foreground">Performance view open</label>
-      <span><input id="performance-foreground" type="number" min="0.5" max="30" step="0.5" required bind:value={foreground} /> s</span>
+      <span><input id="performance-foreground" type="number" min="0.5" max="30" step="0.5" required bind:value={foreground} /> seconds</span>
     </div>
     <div class="setting"><label for="performance-background">Passive background collection</label>
-      <span><input id="performance-background" type="number" min="0.5" max="30" step="0.5" required bind:value={background} /> s</span>
+      <span><input id="performance-background" type="number" min="0.5" max="30" step="0.5" required bind:value={background} /> seconds</span>
     </div>
   </fieldset>
   <fieldset>

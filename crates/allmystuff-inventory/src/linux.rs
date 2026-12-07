@@ -696,6 +696,16 @@ fn classify_input(name: &str, handlers: &str) -> InputKind {
 // usb: /sys/bus/usb/devices
 // =======================================================================
 
+pub fn collect_kvm_usb_serials() -> Vec<String> {
+    std::fs::read_dir("/sys/bus/usb/devices")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("serial")).ok())
+        .filter_map(|value| crate::managed_kvm_serial(&value).map(str::to_owned))
+        .collect()
+}
+
 pub fn collect_usb() -> Vec<UsbDevice> {
     let mut out = Vec::new();
     let dir = match fs::read_dir("/sys/bus/usb/devices") {

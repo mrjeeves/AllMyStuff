@@ -4,7 +4,7 @@
 // without the Rust side or a running `myownmesh` daemon.
 
 import type { AgentHarnessId, AgentSkillIntegration } from "./agent-skills";
-import type { PerformanceObservation, TrafficCaptureStatus } from "./performance";
+import type { PerformanceObservation, PerformanceTemperature, TrafficCaptureStatus } from "./performance";
 import type {
   Capability,
   CheckOutcome,
@@ -3310,6 +3310,7 @@ export const setPerformanceForeground = (foreground: boolean) =>
   requiredInvoke<void>("set_performance_foreground", { foreground });
 
 export const performanceHistory = () => requiredInvoke<PerformanceObservation[]>("performance_history");
+export const performanceTemperatures = () => requiredInvoke<PerformanceTemperature[]>("performance_temperatures");
 export const trafficCapture = (action?: "start" | "stop") =>
   requiredInvoke<TrafficCaptureStatus>("traffic_capture", { action });
 

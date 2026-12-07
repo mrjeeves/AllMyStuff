@@ -3,11 +3,11 @@
   import {
     busiestGpuEngine, gpuPercent, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed,
     performanceTrendCeiling, performanceTrendValue, processRoles,
-    type PerformanceMetric, type TransferRate,
+    type PerformanceMetric, type PerformanceTemperature, type TransferRate,
   } from "../performance";
   import type { PerformanceMonitor } from "../performance-monitor.svelte";
   import { app } from "../store.svelte";
-  import { isMobile, isTauri, openPerformanceWindow } from "../tauri";
+  import { isMobile, isTauri, openPerformanceWindow, performanceTemperatures } from "../tauri";
   import { humanBytes } from "../types";
   import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
@@ -44,6 +44,20 @@
   const scope = $derived(monitor.scope);
   const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
+  let temperatures = $state<PerformanceTemperature[]>([]);
+  const cpuPackage = $derived(temperatures.find((sensor) => sensor.kind === "cpu_package"));
+  const thermalGroups = [
+    { label: "CPU", kinds: ["cpu_package", "cpu"] },
+    { label: "GPU", kinds: ["gpu"] },
+    { label: "Storage", kinds: ["storage"] },
+    { label: "Memory", kinds: ["memory"] },
+  ];
+  const thermalSummary = $derived(thermalGroups.map(({ label, kinds }) => {
+    const readings = temperatures.filter((sensor) => kinds.includes(sensor.kind));
+    const hottest = readings.reduce<PerformanceTemperature | undefined>((top, sensor) =>
+      !top || sensor.celsius > top.celsius ? sensor : top, undefined);
+    return { label, hottest: label === "CPU" ? cpuPackage ?? hottest : hottest };
+  }));
   const sample = $derived(reading?.sample);
   const allMyStuff = $derived(reading?.allMyStuff ?? []);
   const myOwnMesh = $derived(reading?.myOwnMesh ?? []);
@@ -104,6 +118,23 @@
     if (desktop) void app.loadServiceStatus();
   });
 
+  $effect(() => {
+    if (!desktop || !monitor.foreground || paused) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function refresh() {
+      const readings = await performanceTemperatures().catch(() => []);
+      if (active) {
+        temperatures = Array.isArray(readings) ? readings : [];
+        timer = setTimeout(refresh, 60_000);
+      }
+    }
+
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  });
+
   function popOut() {
     void openPerformanceWindow().catch((error) => app.toast("warn", `Couldn't open Performance window: ${String(error)}`));
   }
@@ -121,6 +152,10 @@
     if (id === "cpu" || id === "gpu") return performancePercent(value);
     if (id === "memory" || id === "fleetfiles") return size(value);
     return rate(value);
+  }
+
+  function temperature(sensor: PerformanceTemperature | undefined) {
+    return sensor ? `${Math.round(sensor.celsius)} °C` : "—";
   }
 
 </script>
@@ -163,7 +198,12 @@
           <button class="metric" class:active={activeMetric === id} aria-pressed={activeMetric === id}
             style:--metric-ink={metrics[id].ink} onclick={() => (activeMetric = id)}>
             <span class="metric-copy">
-              <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
+              <span class="metric-label">
+                <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
+                {#if id === "cpu" && cpuPackage}
+                  <span class="package-temp" title={cpuPackage.label} aria-label={`CPU package temperature ${temperature(cpuPackage)}`}>{temperature(cpuPackage)}</span>
+                {/if}
+              </span>
               <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
             </span>
             <span class="sparkline" class:storage-track={id === "fleetfiles"} aria-hidden="true">
@@ -217,6 +257,33 @@
         {/if}
       </section>
     </div>
+
+    <details class="panel thermal-panel">
+      <summary>
+        <span class="thermal-heading">Temperatures</span>
+        <span class="thermal-summary">
+          {#each thermalSummary as { label, hottest } (label)}
+            <span class="thermal-reading" class:unavailable={!hottest} title={hottest?.label ?? `${label} temperature unavailable`}>
+              <span>{label}</span><strong>{temperature(hottest)}</strong>
+            </span>
+          {/each}
+        </span>
+      </summary>
+      {#if temperatures.length}
+        <div class="table-wrap">
+          <table aria-label="Hardware temperature readings">
+            <thead><tr><th scope="col">Sensor</th><th scope="col">Temperature</th></tr></thead>
+            <tbody>
+              {#each temperatures as sensor}
+                <tr><th scope="row">{sensor.label}</th><td>{temperature(sensor)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p class="thermal-empty">No temperature readings available.</p>
+      {/if}
+    </details>
 
     <div class="breakdown">
       <section class="panel breakdown-panel">
@@ -329,6 +396,8 @@
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
   .metric-copy > span { color: var(--ink-soft); font-size: 0.7rem; }
   .metric-copy strong { font-size: 0.95rem; white-space: nowrap; }
+  .metric-label { display: flex; align-items: baseline; min-width: 0; gap: 0.4rem; }
+  .metric-copy .package-temp { font-size: 0.65rem; color: var(--ink-faint); white-space: nowrap; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
   .panel, .notice { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
@@ -359,6 +428,18 @@
     white-space: nowrap;
   }
   .breakdown { display: grid; grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr); gap: 0.55rem; align-items: start; }
+  .thermal-panel { padding: 0; overflow: hidden; }
+  .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.15rem; padding: 0.3rem 0.65rem; gap: 0.35rem 0.75rem; list-style: none; }
+  .thermal-panel > summary::-webkit-details-marker { display: none; }
+  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-weight: 650; }
+  .thermal-heading::before { content: ""; width: 0.33rem; height: 0.33rem; border: solid var(--ink-soft); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+  .thermal-panel[open] .thermal-heading::before { transform: rotate(45deg); }
+  .thermal-summary { display: flex; flex-wrap: wrap; gap: 0.25rem 0.4rem; }
+  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 0.66rem; }
+  .thermal-reading strong { color: var(--ink); font-weight: 650; }
+  .thermal-reading.unavailable strong { color: var(--ink-soft); }
+  .thermal-panel .table-wrap { margin: 0; }
+  .thermal-empty { padding: 0 0.65rem 0.55rem; }
   .breakdown-panel { overflow: hidden; }
   .breakdown-panel > header { min-height: 2.25rem; padding: 0.32rem 0.64rem; }
   .table-wrap { overflow-x: auto; }

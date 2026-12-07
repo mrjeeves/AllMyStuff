@@ -181,6 +181,21 @@ fn performance_history(
 }
 
 #[tauri::command]
+async fn performance_temperatures(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
+        return Err("Temperatures are available in the Performance workspace.".into());
+    }
+    state
+        .node
+        .request("performance_temperatures", json!({}))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn traffic_capture(
     window: tauri::Window,
     state: State<'_, AppState>,
@@ -5737,6 +5752,7 @@ fn main() {
             fleet_storage_status,
             set_performance_foreground,
             performance_history,
+            performance_temperatures,
             traffic_capture,
             open_performance_window,
             resize_performance_window,

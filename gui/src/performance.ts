@@ -10,6 +10,11 @@ export const performancePreviewMetrics = ["cpu", "memory", "fleetfiles", "networ
 export const performanceMetrics = ["cpu", "memory", "gpu", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
 export type PerformanceScope = "allmystuff" | "system";
+export interface PerformanceTemperature {
+  label: string;
+  celsius: number;
+  kind: "cpu_package" | "cpu" | "gpu" | "storage" | "memory" | "other";
+}
 type TrendMetric = Exclude<PerformanceMetric, "fleetfiles">;
 
 type ResourceValues = Record<TrendMetric, number | null>;

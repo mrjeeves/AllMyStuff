@@ -900,6 +900,15 @@ pub async fn dispatch(
             .map_err(|error| format!("Couldn't sample device resources: {error}")));
             DispatchOut::Json(response)
         }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_temperatures" => {
+            let readings = try_arg!(tokio::task::spawn_blocking(
+                crate::performance_temperatures::sample
+            )
+            .await
+            .map_err(|error| format!("Couldn't read temperatures: {error}")));
+            DispatchOut::Json(json!(readings))
+        }
         "yield_runtime" => {
             let requested: RuntimeOwner = try_arg!(arg(a, "requested_owner"));
             DispatchOut::Json(runtime.request_takeover(requested))

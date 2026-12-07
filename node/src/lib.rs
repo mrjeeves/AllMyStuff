@@ -136,6 +136,8 @@ pub mod operations;
 pub(crate) mod os_perf;
 pub mod ownership;
 mod performance;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod performance_temperatures;
 pub(crate) mod persist;
 /// OS-level reboot of this machine — behind the gear menu's "Restart this
 /// device" and the fleet's `RestartDevice` command.

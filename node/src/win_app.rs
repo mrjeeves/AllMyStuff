@@ -140,16 +140,19 @@ impl Target {
         self.hwnd as HWND
     }
 
-    pub(crate) fn alive(&self) -> bool {
+    fn same_process(&self) -> bool {
         let mut pid = 0;
         // SAFETY: The owned process handle stays live, and Win32 validates
         // the window handle before writing its process ID.
-        let same_process = unsafe {
+        unsafe {
             WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT
                 && GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0
                 && self.pid == pid
-        };
-        same_process
+        }
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        self.same_process()
             && (!matches!(self.identity, Identity::Settings)
                 || settings::still_matches(self.hwnd()))
     }
@@ -170,8 +173,16 @@ impl Target {
         }
     }
 
-    pub(crate) fn focused(&self) -> bool {
-        self.alive() && self.shares_view() && unsafe { GetForegroundWindow() == self.hwnd() }
+    pub(crate) fn focused(&self) -> Option<FocusedTarget<'_>> {
+        let still_focused = || unsafe { GetForegroundWindow() == self.hwnd() };
+        // Revalidate the HWND and focus after the potentially blocking shell
+        // lookup. One current identity verdict covers this input event only.
+        (still_focused()
+            && self.same_process()
+            && self.shares_view()
+            && self.same_process()
+            && still_focused())
+        .then_some(FocusedTarget(self))
     }
 
     pub(crate) fn minimized(&self) -> bool {
@@ -312,24 +323,6 @@ impl Target {
         window == self.hwnd() || menus::is_attached(self.hwnd(), window)
     }
 
-    pub(crate) fn cursor_is_inside(&self) -> bool {
-        let mut point = POINT::default();
-        (unsafe { GetPhysicalCursorPos(&mut point) != 0 })
-            && WindowFrame::read(self.hwnd()).is_some_and(|frame| self.hit(frame.captured(), point))
-    }
-
-    pub(crate) fn position(&self, x: f64, y: f64) -> Option<(i32, i32)> {
-        if !x.is_finite() || !y.is_finite() || !self.focused() {
-            return None;
-        }
-        let rect = WindowFrame::read(self.hwnd())?.captured();
-        let point = POINT {
-            x: rect.left + frame_pixel(x, rect.right - rect.left),
-            y: rect.top + frame_pixel(y, rect.bottom - rect.top),
-        };
-        self.hit(rect, point).then_some((point.x, point.y))
-    }
-
     pub(crate) fn capture(
         &self,
     ) -> Result<impl FnMut() -> Result<Option<xcap::image::RgbaImage>, String>, String> {
@@ -368,6 +361,29 @@ impl Target {
             return Err("The application window closed.".into());
         }
         Ok(target)
+    }
+}
+
+pub(crate) struct FocusedTarget<'a>(&'a Target);
+
+impl FocusedTarget<'_> {
+    pub(crate) fn cursor_is_inside(&self) -> bool {
+        let mut point = POINT::default();
+        (unsafe { GetPhysicalCursorPos(&mut point) != 0 })
+            && WindowFrame::read(self.0.hwnd())
+                .is_some_and(|frame| self.0.hit(frame.captured(), point))
+    }
+
+    pub(crate) fn position(&self, x: f64, y: f64) -> Option<(i32, i32)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let rect = WindowFrame::read(self.0.hwnd())?.captured();
+        let point = POINT {
+            x: rect.left + frame_pixel(x, rect.right - rect.left),
+            y: rect.top + frame_pixel(y, rect.bottom - rect.top),
+        };
+        self.0.hit(rect, point).then_some((point.x, point.y))
     }
 }
 

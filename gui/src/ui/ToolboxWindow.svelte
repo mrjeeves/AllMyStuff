@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { app } from "../store.svelte";
-  import { onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus, type ToolboxCheck, type ToolboxEventHistory, type ToolboxRun, type ToolboxTool } from "../tauri";
+  import {
+    onToolboxOpened, openVideoWindow, setWindowTitle, toolboxCatalog, toolboxFixAll, toolboxFixAllStatus,
+    toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus,
+    type ToolboxCheck, type ToolboxEventHistory, type ToolboxFixAll, type ToolboxRun, type ToolboxTool,
+  } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
 
@@ -33,8 +37,12 @@
   let healthError = $state("");
   let canElevate = $state(true);
   let healthLoading = $state(false);
-  let fixing = $state(false);
-  let fixMessage = $state("");
+  let fixAllAvailable = $state(false);
+  let startingFixAll = $state(false);
+  let checkingFixAll = $state(false);
+  let fixAll = $state<ToolboxFixAll | null>(null);
+  let fixStatusError = $state("");
+  const fixing = $derived(startingFixAll || fixAll?.running === true);
   let wizard = $state<boolean | undefined>();
   let recentEventsAvailable = $state(false);
   let recentEventsLoading = $state(false);
@@ -54,24 +62,12 @@
   const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
   const needsElevation = $derived(!canElevate && checks.some((check) =>
     tools.some((tool) => tool.elevated && (tool.id === check.action?.tool || tool.id === check.fix?.tool))));
-  const automaticSteps = $derived(checks.flatMap((check) => {
-    if (check.state === "passed") return [];
-    return [check.fix, check.action].flatMap((action) => {
-      if (!action?.automatic) return [];
-      const tool = tools.find((tool) => tool.id === action.tool);
-      return tool && !tool.open && !tool.remote_window && (!tool.elevated || canElevate)
-        ? [{ tool, repair: action === check.fix, recheck: check.action?.tool }]
-        : [];
-    });
-  }));
+  const automaticStepsAvailable = $derived(checks.some((check) => check.state !== "passed"
+    && [check.fix, check.action].some((action) => action?.automatic
+      && tools.some((tool) => tool.id === action.tool && !tool.open && !tool.remote_window && (!tool.elevated || canElevate)))));
   let disposed = false;
   let refreshAfterHealth = false;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
-  let fixJob: {
-    id: string;
-    failedReads: number;
-    resolve: (result: ToolboxRun["result"]) => void;
-  } | undefined;
 
   function toggleAdvanced() {
     advanced = !advanced;
@@ -89,6 +85,8 @@
       tools = catalog.tools;
       wizard = catalog.wizard === true;
       if (wizard && !fixing) void refreshHealth();
+      fixAllAvailable = catalog.fix_all === true;
+      if (fixAllAvailable) void refreshFixAllStatus().finally(scheduleStatus);
       recentEventsAvailable = catalog.recent_events === true;
       if (recentEventsAvailable) void refreshRecentEvents();
     }
@@ -137,8 +135,8 @@
   }
 
   function refreshWizard() {
-    fixMessage = "";
     void refreshHealth();
+    if (fixAllAvailable) void refreshFixAllStatus().finally(scheduleStatus);
     if (recentEventsAvailable) void refreshRecentEvents();
   }
 
@@ -154,7 +152,6 @@
     return () => {
       disposed = true;
       clearTimeout(statusTimer);
-      finishFixJob(null);
       stopWatching();
     };
   });
@@ -167,86 +164,80 @@
 
   const pendingRun = (run: ToolboxRun) => !run.result && !statusErrors[run.run]?.unavailable;
   const toolBusy = (id: string) => starting.includes(id) || runs.some((run) => run.tool === id && pendingRun(run));
-  const canFix = $derived(automaticSteps.length > 0 && !fixing && !healthLoading && !healthError
+  const canFix = $derived(fixAllAvailable && automaticStepsAvailable && !fixing && !checkingFixAll && !healthLoading && !healthError
     && !starting.length && !runs.some(pendingRun));
 
-  function finishFixJob(result: ToolboxRun["result"]) {
-    const waiting = fixJob;
-    fixJob = undefined;
-    waiting?.resolve(result);
-  }
-
-  async function fixAll() {
-    if (!canFix || disposed) return;
-    fixing = true;
-    fixMessage = "Rechecking Wizard…";
-    const checksRun = new Set<string>();
-    const repairsRun = new Set<string>();
+  async function refreshFixAllStatus() {
+    if (checkingFixAll || disposed) return;
+    checkingFixAll = true;
     try {
-      while (await refreshHealth()) {
-        const next = automaticSteps.find(({ tool, repair }) =>
-          !(repair ? repairsRun : checksRun).has(tool.id));
-        if (!next) {
-          const remaining = checks.length - passed;
-          fixMessage = remaining === 0 ? "All Wizard checks passed."
-            : `Automatic checks finished. ${remaining} ${remaining === 1 ? "check still needs" : "checks still need"} review.`;
-          return;
-        }
-        const { tool, repair, recheck } = next;
-        (repair ? repairsRun : checksRun).add(tool.id);
-        fixMessage = `Running ${tool.title}…`;
-        const run = await launch(tool);
-        if (disposed) return;
-        if (!run) {
-          fixMessage = `Couldn’t confirm ${tool.title} started. Check Activity before retrying.`;
-          return;
-        }
-        const result = run.result ?? await new Promise<ToolboxRun["result"]>((resolve) => {
-          fixJob = { id: run.run, failedReads: 0, resolve };
-        });
-        if (disposed) return;
-        if (!result) {
-          fixMessage = `Couldn’t confirm ${tool.title} finished. Check Activity before retrying.`;
-          return;
-        }
-        if (repair && result.success && recheck) checksRun.delete(recheck);
-        fixMessage = "Rechecking Wizard…";
-      }
-      if (!disposed) fixMessage = "Couldn’t refresh Wizard to verify the remaining checks.";
+      const current = await toolboxFixAllStatus(peer);
+      if (disposed) return;
+      const finished = fixAll?.running && current?.running === false;
+      fixAll = current;
+      fixStatusError = "";
+      if (finished) void refreshHealth(true);
+    } catch {
+      if (!disposed) fixStatusError = "Couldn’t read Fix All status.";
     } finally {
-      fixing = false;
+      checkingFixAll = false;
     }
   }
 
+  async function startFixAll() {
+    if (!canFix || disposed) return;
+    startingFixAll = true;
+    fixStatusError = "";
+    try {
+      const started = await toolboxFixAll(peer);
+      if (!disposed) fixAll = started;
+    } catch (reason) {
+      if (disposed) return;
+      await refreshFixAllStatus();
+      if (!disposed && !fixAll?.running) fixStatusError = String(reason);
+    } finally {
+      startingFixAll = false;
+      scheduleStatus();
+    }
+  }
+
+  function unreadBatchRuns(): string[] {
+    return (fixAll?.runs ?? []).filter((id) =>
+      !statusErrors[id]?.unavailable && !runs.some((run) => run.run === id));
+  }
+
   function scheduleStatus() {
-    if (!disposed && statusTimer === undefined && runs.some(pendingRun)) {
+    if (!disposed && statusTimer === undefined && (fixAll?.running || runs.some(pendingRun) || unreadBatchRuns().length)) {
       statusTimer = setTimeout(refreshStatus, 1800);
     }
   }
 
   async function refreshStatus() {
     try {
-      const pending = runs.filter(pendingRun);
-      const statuses = await Promise.allSettled(pending.map((run) => toolboxStatus(peer, run.run)));
+      if (fixAll?.running) await refreshFixAllStatus();
+      if (disposed) return;
+      const pending = [...unreadBatchRuns(), ...runs.filter(pendingRun).map((run) => run.run)];
+      const statuses = await Promise.allSettled(pending.map((id) => toolboxStatus(peer, id)));
       if (disposed) return;
       let completed = false;
+      const discovered: ToolboxRun[] = [];
       for (const [index, item] of statuses.entries()) {
-        const id = pending[index].run;
+        const id = pending[index];
         if (item.status === "fulfilled") {
-          completed ||= !!item.value.result;
-          runs = runs.map((run) => run.run === item.value.run ? item.value : run);
+          completed ||= !!item.value.result && !fixAll?.runs.includes(id);
+          const previous = runs.findIndex((run) => run.run === id);
+          if (previous >= 0) runs[previous] = item.value;
+          else discovered.push(item.value);
           delete statusErrors[id];
-          if (fixJob?.id === id) {
-            fixJob.failedReads = 0;
-            if (item.value.result) finishFixJob(item.value.result);
-          }
         } else {
           const message = String(item.reason);
           statusErrors[id] = { message, unavailable: message.includes("This Toolbox run is no longer available.") };
-          if (fixJob?.id === id && (statusErrors[id].unavailable || ++fixJob.failedReads >= 3)) {
-            finishFixJob(null);
-          }
         }
+      }
+      if (discovered.length) {
+        runs = [...discovered, ...runs].filter((run, index) => index < 12 || pendingRun(run));
+        const visibleIds = new Set([...runs.map((run) => run.run), ...(fixAll?.runs ?? [])]);
+        statusErrors = Object.fromEntries(Object.entries(statusErrors).filter(([id]) => visibleIds.has(id)));
       }
       if (completed && !fixing) void refreshHealth(true);
     } finally {
@@ -255,7 +246,7 @@
     }
   }
 
-  async function launch(tool: ToolboxTool): Promise<ToolboxRun | undefined> {
+  async function launch(tool: ToolboxTool) {
     if (toolBusy(tool.id) || (tool.elevated && !canElevate)) return;
     error = "";
     starting = [...starting, tool.id];
@@ -272,14 +263,12 @@
         runs = [run, ...runs].filter((entry, index) => index < 12 || pendingRun(entry));
         statusErrors = Object.fromEntries(runs.flatMap(({ run }) => statusErrors[run] ? [[run, statusErrors[run]]] : []));
         scheduleStatus();
-        return run;
       }
     } catch (reason) {
       error = String(reason);
     } finally {
       starting = starting.filter((id) => id !== tool.id);
     }
-    return undefined;
   }
 
   function exportOutput(run: ToolboxRun) {
@@ -341,15 +330,19 @@
                 <button class="btn small" disabled={healthLoading || recentEventsLoading || fixing} onclick={refreshWizard}>
                   {healthLoading || recentEventsLoading ? "Checking…" : "Refresh status"}
                 </button>
-                <button class="btn primary fix-all" disabled={!canFix}
-                  title={automaticSteps.length ? "Run the available automatic checks and repairs" : "No automatic checks or repairs are available"}
-                  onclick={() => void fixAll()}>
-                  {fixing ? "Fixing…" : "Fix All"}
-                </button>
+                {#if fixAllAvailable}
+                  <button class="btn primary fix-all" disabled={!canFix}
+                    title={automaticStepsAvailable ? "Run the available automatic checks and repairs" : "No automatic checks or repairs are available"}
+                    onclick={() => void startFixAll()}>
+                    {fixing ? "Fixing…" : "Fix All"}
+                  </button>
+                {/if}
               </div>
             {/if}
           </div>
-          {#if fixMessage}<p class="fix-summary" role="status">{fixMessage}</p>{/if}
+          {#if fixStatusError || fixAll}
+            <p class="fix-summary" role="status">{fixStatusError || fixAll?.message}</p>
+          {/if}
           {#if !wizard}
             <p class="notice">Update AllMyStuff on this device to use Wizard.</p>
           {:else if healthError}

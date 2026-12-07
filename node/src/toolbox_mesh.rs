@@ -7,6 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+#[path = "toolbox_mesh/batch.rs"]
+mod batch;
+use batch::FixAll;
+
 pub(super) const FEATURE: &str = "toolbox-v1";
 #[cfg(all(windows, feature = "host"))]
 pub(super) const WINDOW_FIT: &str = "toolbox-window-fit-v1";
@@ -23,6 +27,7 @@ pub(super) struct Toolbox {
     runs: Mutex<HashMap<(String, String), Run>>,
     sequence: AtomicU64,
     health: crate::toolbox::health::Health,
+    fix_all: Mutex<Option<FixAll>>,
     #[cfg(windows)]
     events: crate::toolbox::health::events::History,
 }
@@ -40,17 +45,21 @@ struct Run {
 }
 
 impl Mesh {
+    fn toolbox_request_id(&self) -> String {
+        format!(
+            "tool-{}-{}-{}",
+            std::process::id(),
+            self.boot_id.load(Ordering::Relaxed),
+            self.toolbox.sequence.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
     pub(crate) async fn call_toolbox(
         self: &Arc<Self>,
         node: &str,
         operation: ToolboxOperation,
     ) -> Result<Value, String> {
-        let request = format!(
-            "tool-{}-{}-{}",
-            std::process::id(),
-            self.boot_id.load(Ordering::Relaxed),
-            self.toolbox.sequence.fetch_add(1, Ordering::Relaxed)
-        );
+        let request = self.toolbox_request_id();
         if matches!(node, "local" | "this" | "")
             || self
                 .local_node_id()
@@ -129,7 +138,7 @@ impl Mesh {
                 } else if is_snapshot(operation) {
                     None
                 } else {
-                    Some(self.toolbox_operation(pubkey_part(from), request, operation.clone()))
+                    Some(self.toolbox_operation(from, request, operation.clone()))
                 };
                 let operation = operation.clone();
                 let (mesh, peer, request) = (self.clone(), from.to_owned(), request.clone());
@@ -166,10 +175,18 @@ impl Mesh {
         true
     }
 
+    async fn refresh_toolbox_health(&self) -> Vec<crate::toolbox::health::Check> {
+        let (checks, refreshed) = self.toolbox.health.snapshot().await;
+        if refreshed {
+            self.sink.emit("allmystuff://toolbox-health", Value::Null);
+        }
+        checks
+    }
+
     async fn toolbox_snapshot(&self, operation: ToolboxOperation) -> Result<Value, String> {
         match operation {
             ToolboxOperation::Health => Ok(json!({
-                "checks": self.toolbox.health.snapshot().await,
+                "checks": self.refresh_toolbox_health().await,
                 "elevated": crate::toolbox::health::can_run_elevated(),
             })),
             ToolboxOperation::RecentEvents => {
@@ -184,16 +201,21 @@ impl Mesh {
 
     fn toolbox_operation(
         self: &Arc<Self>,
-        peer: &str,
+        viewer: &str,
         request: &str,
         operation: ToolboxOperation,
     ) -> Result<Value, String> {
+        let peer = pubkey_part(viewer);
         match operation {
             ToolboxOperation::Catalog => Ok(json!({
                 "tools": crate::toolbox::catalog(peer != "local"),
                 "wizard": true,
                 "recent_events": cfg!(windows),
+                "fix_all": true,
             })),
+            ToolboxOperation::CachedHealth => Ok(json!({ "checks": self.toolbox.health.cached() })),
+            ToolboxOperation::FixAll => self.start_fix_all(viewer, request),
+            ToolboxOperation::FixAllStatus => Ok(self.fix_all_status(peer)),
             ToolboxOperation::ResizeWindow {
                 tool,
                 width,
@@ -241,71 +263,94 @@ impl Mesh {
                 if remote && spec.remote_window {
                     return Err("Open this tool in its application console.".into());
                 }
-                let key = (peer.into(), request.to_owned());
-                let mut runs = self.toolbox.runs.lock();
-                runs.retain(|_, job| {
-                    job.done
-                        .as_ref()
-                        .is_none_or(|(end, _)| end.elapsed() < RETENTION)
-                });
-                if let Some(job) = runs.get(&key) {
-                    return Ok(toolbox_status(request, job));
-                }
-                if runs.values().any(|job| {
-                    job.done.is_none() && crate::toolbox::health::conflicts(&job.tool, &tool)
-                }) {
-                    return Err(
-                        "A scan or repair of this kind is already running on this device.".into(),
-                    );
-                }
-                if runs.values().filter(|job| job.done.is_none()).count() >= MAX_ACTIVE {
-                    return Err("This device is already running several Toolbox tasks.".into());
-                }
-                if runs.len() >= MAX_PENDING {
-                    if let Some(oldest) = runs
-                        .iter()
-                        .filter_map(|(id, job)| job.done.as_ref().map(|(end, _)| (id, end)))
-                        .min_by_key(|(_, end)| *end)
-                        .map(|(id, _)| id.clone())
-                    {
-                        runs.remove(&oldest);
-                    }
-                }
-                let output = Arc::new(crate::toolbox::Output::default());
-                let job = Run {
-                    tool: tool.clone(),
-                    started: Instant::now(),
-                    output: output.clone(),
-                    done: None,
-                };
-                let started = toolbox_status(request, &job);
-                runs.insert(key.clone(), job);
-                drop(runs);
-                let mesh = self.clone();
-                crate::spawn(async move {
-                    let started_at = crate::toolbox::health::now();
-                    let result = match crate::toolbox::run(&tool, remote, &output).await {
-                        Ok(result) => {
-                            if mesh.toolbox.health.record(&tool, started_at, &result).await {
-                                mesh.sink.emit("allmystuff://toolbox-health", Value::Null);
-                            }
-                            json!(result)
+                let key = (peer.to_owned(), request.to_owned());
+                let (started, output) = self.reserve_toolbox_run(&key, &tool)?;
+                if let Some(output) = output {
+                    let mesh = self.clone();
+                    crate::spawn(async move {
+                        let (_, changed) = mesh.execute_toolbox_run(&key, &tool, output).await;
+                        if changed {
+                            mesh.refresh_toolbox_health().await;
                         }
-                        Err(error) => {
-                            let transcript = output.snapshot();
-                            json!({ "success": false, "output": format!("{error}\n{transcript}") })
-                        }
-                    };
-                    if let Some(job) = mesh.toolbox.runs.lock().get_mut(&key) {
-                        job.done = Some((Instant::now(), result));
-                    }
-                });
+                    });
+                }
                 Ok(started)
             }
             ToolboxOperation::Health
             | ToolboxOperation::RecentEvents
             | ToolboxOperation::Unknown => Err("Unrecognized Toolbox operation.".into()),
         }
+    }
+
+    fn reserve_toolbox_run(
+        &self,
+        key: &(String, String),
+        tool: &str,
+    ) -> Result<(Value, Option<Arc<crate::toolbox::Output>>), String> {
+        let mut runs = self.toolbox.runs.lock();
+        runs.retain(|_, job| {
+            job.done
+                .as_ref()
+                .is_none_or(|(end, _)| end.elapsed() < RETENTION)
+        });
+        if let Some(job) = runs.get(key) {
+            return Ok((toolbox_status(&key.1, job), None));
+        }
+        if runs
+            .values()
+            .any(|job| job.done.is_none() && crate::toolbox::health::conflicts(&job.tool, tool))
+        {
+            return Err("A scan or repair of this kind is already running on this device.".into());
+        }
+        if runs.values().filter(|job| job.done.is_none()).count() >= MAX_ACTIVE {
+            return Err("This device is already running several Toolbox tasks.".into());
+        }
+        if runs.len() >= MAX_PENDING {
+            if let Some(oldest) = runs
+                .iter()
+                .filter_map(|(id, job)| job.done.as_ref().map(|(end, _)| (id, end)))
+                .min_by_key(|(_, end)| *end)
+                .map(|(id, _)| id.clone())
+            {
+                runs.remove(&oldest);
+            }
+        }
+        let output = Arc::new(crate::toolbox::Output::default());
+        let job = Run {
+            tool: tool.to_owned(),
+            started: Instant::now(),
+            output: output.clone(),
+            done: None,
+        };
+        let status = toolbox_status(&key.1, &job);
+        runs.insert(key.clone(), job);
+        Ok((status, Some(output)))
+    }
+
+    async fn execute_toolbox_run(
+        &self,
+        key: &(String, String),
+        tool: &str,
+        output: Arc<crate::toolbox::Output>,
+    ) -> (bool, bool) {
+        let started_at = crate::toolbox::health::now();
+        let (success, changed, result) = match crate::toolbox::run(tool, key.0 != "local", &output)
+            .await
+        {
+            Ok(result) => {
+                let changed = self.toolbox.health.record(tool, started_at, &result).await;
+                (result.success, changed, json!(result))
+            }
+            Err(error) => (
+                false,
+                false,
+                json!({ "success": false, "output": format!("{error}\n{}", output.snapshot()) }),
+            ),
+        };
+        if let Some(job) = self.toolbox.runs.lock().get_mut(key) {
+            job.done = Some((Instant::now(), result));
+        }
+        (success, changed)
     }
 }
 

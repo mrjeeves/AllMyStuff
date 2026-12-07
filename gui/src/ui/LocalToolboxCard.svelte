@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from "../store.svelte";
-  import { onToolboxHealthChanged, toolboxHealth, type ToolboxCheck } from "../tauri";
+  import { onToolboxHealthChanged, toolboxCachedHealth, type ToolboxCheck } from "../tauri";
 
   const titleId = $props.id();
   const statusId = titleId + "-status";
@@ -28,7 +28,7 @@
       }
       reading = true;
       try {
-        const { checks } = await toolboxHealth("local");
+        const { checks } = await toolboxCachedHealth();
         if (!active) return;
         alerts = checks.filter((check) => check.state !== "passed")
           .sort((a, b) => priority[a.state] - priority[b.state]);
@@ -48,12 +48,10 @@
       if (active) unsubscribe = stop;
       else stop();
     }).catch(() => {}).finally(refresh);
-    window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       active = false;
       unsubscribe?.();
-      window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
   });

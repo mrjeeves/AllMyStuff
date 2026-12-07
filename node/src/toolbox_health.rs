@@ -116,24 +116,68 @@ impl Check {
 
 #[derive(Default)]
 pub(crate) struct Health {
-    snapshot: Mutex<Option<(Instant, Vec<Check>)>>,
+    refresh: Mutex<()>,
+    snapshot: parking_lot::Mutex<Option<Snapshot>>,
+}
+
+struct Snapshot {
+    at: Instant,
+    checks: Vec<Check>,
+    dirty: bool,
+}
+
+pub(crate) struct FixStep {
+    pub tool: &'static str,
+    pub repair: bool,
+    pub recheck: Option<&'static str>,
+}
+
+impl Check {
+    pub(crate) fn automatic_steps(&self) -> impl Iterator<Item = FixStep> + '_ {
+        [(self.fix, true), (self.action, false)]
+            .into_iter()
+            .filter_map(|(action, repair)| {
+                let action =
+                    action.filter(|action| action.automatic && self.state != State::Passed)?;
+                Some(FixStep {
+                    tool: action.tool,
+                    repair,
+                    recheck: self.action.map(|action| action.tool),
+                })
+            })
+    }
+
+    pub(crate) fn passed(&self) -> bool {
+        self.state == State::Passed
+    }
 }
 
 impl Health {
-    pub(crate) async fn snapshot(&self) -> Vec<Check> {
+    pub(crate) fn cached(&self) -> Vec<Check> {
+        self.snapshot
+            .lock()
+            .as_ref()
+            .map_or_else(Vec::new, |snapshot| snapshot.checks.clone())
+    }
+
+    pub(crate) async fn snapshot(&self) -> (Vec<Check>, bool) {
         // Coalesce health reads from more than one console on the same device.
-        let mut snapshot = self.snapshot.lock().await;
-        if let Some((at, checks)) = &*snapshot {
-            if at.elapsed() < Duration::from_secs(3) {
-                return checks.clone();
+        let _refresh = self.refresh.lock().await;
+        if let Some(snapshot) = &*self.snapshot.lock() {
+            if !snapshot.dirty && snapshot.at.elapsed() < Duration::from_secs(3) {
+                return (snapshot.checks.clone(), false);
             }
         }
         let (mut checks, space, resources) =
             tokio::join!(platform_checks(), storage(), resources::checks());
         checks.push(space);
         checks.extend(resources);
-        *snapshot = Some((Instant::now(), checks.clone()));
-        checks
+        *self.snapshot.lock() = Some(Snapshot {
+            at: Instant::now(),
+            checks: checks.clone(),
+            dirty: false,
+        });
+        (checks, true)
     }
 
     /// Returns whether this run invalidated the cached Wizard snapshot.
@@ -154,7 +198,7 @@ impl Health {
             finished_at: now(),
             outcome,
         };
-        let mut snapshot = self.snapshot.lock().await;
+        let _refresh = self.refresh.lock().await;
         if let Err(error) = tokio::task::spawn_blocking({
             let tool = tool.to_owned();
             move || save_scan(&tool, record)
@@ -164,7 +208,9 @@ impl Health {
         {
             tracing::warn!(%error, "could not save Toolbox check result");
         }
-        *snapshot = None;
+        if let Some(snapshot) = self.snapshot.lock().as_mut() {
+            snapshot.dirty = true;
+        }
         true
     }
 }
@@ -625,11 +671,24 @@ fn graphics_check(adapters: &[crate::gpu_diagnostics::GpuObservation]) -> Option
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn cached_snapshot_is_readable_during_refresh_after_invalidation() {
+        let health = Health::default();
+        assert!(health.cached().is_empty());
+        *health.snapshot.lock() = Some(Snapshot {
+            at: Instant::now() - Duration::from_secs(60),
+            checks: vec![Check::new("memory", "Memory usage", State::Passed, "OK")],
+            dirty: true,
+        });
+        let _refresh = health.refresh.lock().await;
+        assert_eq!(health.cached()[0].id, "memory");
+    }
+
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "reads the host's live resource and Windows Security counters"]
     async fn reads_native_wizard_health() {
-        let checks = Health::default().snapshot().await;
+        let (checks, _) = Health::default().snapshot().await;
         for id in ["temperatures", "memory", "disk_io", "windows_security"] {
             let check = checks.iter().find(|check| check.id == id).unwrap();
             println!("{id} {:?}: {}", check.state, check.summary);

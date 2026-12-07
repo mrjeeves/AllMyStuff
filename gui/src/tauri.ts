@@ -2928,6 +2928,13 @@ export interface ToolboxRun {
   result: { success: boolean; output: string } | null;
 }
 
+export interface ToolboxFixAll {
+  id: string;
+  running: boolean;
+  message: string;
+  runs: string[];
+}
+
 export interface ToolboxHealthAction {
   tool: string;
   label: string;
@@ -2969,9 +2976,15 @@ export interface ToolboxEventHistory {
 }
 
 export const toolboxCatalog = (node: string) =>
-  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
+  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean; fix_all?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
 export const toolboxHealth = (node: string) =>
   requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
+export const toolboxCachedHealth = () =>
+  requiredInvoke<{ checks: ToolboxCheck[] }>("toolbox", { node: "local", operation: { kind: "cached_health" } });
+export const toolboxFixAll = (node: string) =>
+  requiredInvoke<ToolboxFixAll>("toolbox", { node, operation: { kind: "fix_all" } });
+export const toolboxFixAllStatus = (node: string) =>
+  requiredInvoke<ToolboxFixAll | null>("toolbox", { node, operation: { kind: "fix_all_status" } });
 export const toolboxRecentEvents = (node: string) =>
   requiredInvoke<ToolboxEventHistory>("toolbox", { node, operation: { kind: "recent_events" } });
 export async function onToolboxHealthChanged(callback: () => void): Promise<() => void> {

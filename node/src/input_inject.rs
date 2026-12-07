@@ -372,19 +372,19 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 if desktop.on_secure_desktop() {
                     return false;
                 }
-                if !target.focused() {
+                let Some(focused) = target.focused() else {
                     if matches!(action, InputAction::MouseButton { down: true, .. }) {
                         target.focus();
                     }
                     return false;
-                }
+                };
                 match action {
                     InputAction::MouseMove { x, y, .. } => {
-                        window_position = target.position(x, y);
+                        window_position = focused.position(x, y);
                         window_position.is_some()
                     }
                     InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
-                        target.cursor_is_inside()
+                        focused.cursor_is_inside()
                     }
                     InputAction::Key { .. } => true,
                     _ => false,

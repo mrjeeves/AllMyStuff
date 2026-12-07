@@ -3638,16 +3638,7 @@ class AppStore {
     });
   }
 
-  /** App windows need the same display and control access as the host's
-   *  dedicated window path. A screen-only share leaves this group hidden. */
-  consoleApplicationSources(node: MeshNode): Capability[] {
-    const access = this.consoleAccess(node);
-    if (this.isKvm(node) || !access.remote || !access.control) return [];
-    return this.capsOf(node.id).filter(isApplicationSource)
-      .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
-  }
-
-  /** Use the same window key from Toolbox and Remote Control so an existing
+  /** Use a stable Toolbox window key so an existing
    *  application window is focused and stays outside monitor restoration. */
   async openApplicationWindow(cap: Capability): Promise<void> {
     if (!isApplicationSource(cap)) throw new Error("This tool does not offer an application window.");

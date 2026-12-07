@@ -185,14 +185,14 @@
 <style>
   .capture-panel { display: grid; gap: 0.55rem; padding-top: 0.55rem; }
   .capture-toolbar, header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-  p, header span { margin: 0; color: var(--ink-soft); font-size: 0.79rem; }
+  p, header span { margin: 0; color: var(--ink-soft); font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
   .recording { display: inline-block; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: #ef8cce; vertical-align: 0.05em; }
   .partial { color: #e9be81; }
   .captured-mesh { min-width: 0; border: 1px solid var(--line); border-radius: 0.45rem; }
   header, .captured-mesh p { padding: 0.35rem 0.45rem; }
-  header { font-size: 0.88rem; }
+  header { font-size: calc(0.88 * var(--performance-font-unit, 1rem)); }
   header strong { overflow-wrap: anywhere; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.79rem; }
+  table { width: 100%; border-collapse: collapse; font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
   th, td { padding: 0.27rem 0.45rem; border-top: 1px solid var(--line); text-align: right; }
   th:first-child { text-align: left; }
   thead, td { color: var(--ink-soft); }

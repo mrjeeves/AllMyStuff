@@ -34,6 +34,8 @@ export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & 
   backgroundMs: number;
   opacity: number;
   alwaysOnTop: boolean;
+  fontScale: number;
+  popoutFontScale: number;
 };
 
 export const defaultPerformanceSettings: PerformanceSettings = {
@@ -41,6 +43,8 @@ export const defaultPerformanceSettings: PerformanceSettings = {
   backgroundMs: performancePreviewInterval,
   opacity: 70,
   alwaysOnTop: true,
+  fontScale: 100,
+  popoutFontScale: 100,
   cpu: { cool: 45, hot: 95 },
   gpu: { cool: 40, hot: 85 },
   memory: { cool: 35, hot: 75 },

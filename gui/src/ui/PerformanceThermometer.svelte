@@ -36,7 +36,7 @@
 <style>
   .thermometer {
     display: grid;
-    grid-template-columns: 1fr 1.55rem 1.1rem;
+    grid-template-columns: 1fr calc(1.55 * var(--performance-font-unit, 1rem)) calc(1.1 * var(--performance-font-unit, 1rem));
     grid-template-rows: auto minmax(0, 1fr) auto;
     justify-items: center;
     row-gap: 0.22rem;
@@ -46,7 +46,7 @@
     white-space: nowrap;
   }
   .limit, .track { grid-column: 2; }
-  .limit { color: var(--ink-soft); font-size: 0.72rem; line-height: 1; }
+  .limit { color: var(--ink-soft); font-size: calc(0.72 * var(--performance-font-unit, 1rem)); line-height: 1; }
   .track {
     position: relative;
     width: 0.52rem;
@@ -74,7 +74,7 @@
   .reading {
     right: calc(100% + 0.18rem);
     color: var(--reading-ink);
-    font-size: 0.88rem;
+    font-size: calc(0.88 * var(--performance-font-unit, 1rem));
     line-height: 1;
   }
   .marker {

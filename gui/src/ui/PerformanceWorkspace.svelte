@@ -48,7 +48,8 @@
   const system = $derived(scope === "system");
   const paused = $derived(monitor.paused);
   const temperatures = $derived(monitor.dashboardTemperatures);
-  const plotTemperatureMetric = $derived(activeMetric === "fleetfiles" || activeMetric === "network" ? null : activeMetric);
+  const plotTemperatureMetric = $derived(activeMetric === "network" ? null
+    : activeMetric === "fleetfiles" ? "storage" : activeMetric);
   const plotTemperature = $derived(plotTemperatureMetric ? performanceTemperature(temperatures, plotTemperatureMetric) : undefined);
   const cpuPackage = $derived(hottestPerformanceTemperature(temperatures, "cpu_package"));
   let pawnio = $state<PerformancePawnIo | null>(null);
@@ -273,31 +274,33 @@
           </dl>
           {/if}
         </header>
-        {#if activeMetric === "fleetfiles"}
-          <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
-        {:else}
-        <div class="plot-layout" class:with-temperature={plotTemperature}>
+        <div class="plot-layout" class:capacity-view={activeMetric === "fleetfiles"} class:with-temperature={plotTemperature}>
           {#if plotTemperature && plotTemperatureMetric}
             <div class="plot-temperature">
               <PerformanceThermometer sensor={plotTemperature} range={performancePreferences.current[plotTemperatureMetric]} />
             </div>
           {/if}
-          <div class="plot">
-            <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} {thermal} {scrubber} />
-            {#if activeMetric === "gpu" && latest && !hasReading && !paused}
-              <span class="plot-status" role="status">GPU readings unavailable</span>
-            {:else if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
-              <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
-            {/if}
-          </div>
-          <div class="y-axis" style:--plot-inset={`${performanceChartGrid.inset}px`} aria-hidden="true">
-            {#each axisTicks as fraction (fraction)}
-              <span>{metricValue(activeMetric, activeCeiling * fraction)}</span>
-            {/each}
-          </div>
-          <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
+          {#if activeMetric === "fleetfiles"}
+            <div class="plot-capacity">
+              <FleetfilesCapacityBar storage={latest?.fleetfiles} {scope} details />
+            </div>
+          {:else}
+            <div class="plot">
+              <PerformanceChart series={activeSeries} end={chartEnd} ceiling={activeCeiling} {thermal} {scrubber} />
+              {#if activeMetric === "gpu" && latest && !hasReading && !paused}
+                <span class="plot-status" role="status">GPU readings unavailable</span>
+              {:else if !latest || (!hasReading && !paused && !processUnavailable && (system || !meshUnavailable))}
+                <span class="plot-status" role="status">{paused ? "Paused" : sampleTime ? "Waiting for a rate sample…" : "Reading local counters…"}</span>
+              {/if}
+            </div>
+            <div class="y-axis" style:--plot-inset={`${performanceChartGrid.inset}px`} aria-hidden="true">
+              {#each axisTicks as fraction (fraction)}
+                <span>{metricValue(activeMetric, activeCeiling * fraction)}</span>
+              {/each}
+            </div>
+            <div class="x-axis"><span>60 seconds ago</span><span>{paused ? "Last sample" : "Now"}</span></div>
+          {/if}
         </div>
-        {/if}
       </section>
     </div>
 
@@ -441,6 +444,7 @@
   .dashboard {
     display: grid;
     gap: 0.78rem;
+    font-size: var(--performance-font-unit, 1rem);
     font-variant-numeric: tabular-nums;
     --ink-soft: color-mix(in oklab, var(--ink) 87%, var(--bg));
     --plot-bg: color-mix(in oklab, var(--bg) 88%, var(--surface-2));
@@ -449,21 +453,22 @@
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
+  .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
   h2, p, dd, dl { margin: 0; }
-  h2 { font-size: 1rem; }
-  .device-heading h2 { font-size: 1.14rem; letter-spacing: -0.015em; }
-  .sample-state, time, p, small { color: var(--ink-soft); font-size: 0.79rem; }
+  h2 { font-size: var(--performance-font-unit, 1rem); }
+  .device-heading h2 { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); letter-spacing: -0.015em; }
+  .sample-state, time, p, small { color: var(--ink-soft); font-size: calc(0.79 * var(--performance-font-unit, 1rem)); }
   .sample-state { display: inline-flex; align-items: center; gap: 0.3rem; }
   .sample-state > span { width: 5px; height: 5px; border-radius: 50%; background: var(--ink-faint); }
   .sample-state.live > span { background: var(--ok); }
-  .overview { display: grid; grid-template-columns: minmax(10rem, 11.5rem) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
+  .overview { display: grid; grid-template-columns: minmax(10rem, calc(11.5 * var(--performance-font-unit, 1rem))) minmax(0, 1fr); gap: 0.54rem; min-width: 0; }
   .metric-list { min-width: 0; display: grid; grid-auto-rows: 1fr; gap: 0.36rem; }
   .metric { display: grid; grid-template-columns: minmax(0, 1fr) minmax(2.25rem, 36%); align-items: center; gap: 0.35rem; min-width: 0; padding: 0.42rem 0.56rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); text-align: left; cursor: pointer; }
   .metric:hover { background: var(--surface-2); }
   .metric.active { border-color: color-mix(in oklab, var(--metric-ink) 42%, var(--line)); background: color-mix(in oklab, var(--metric-ink) 9%, var(--surface)); box-shadow: inset 2px 0 var(--metric-ink); }
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
-  .metric-copy > span { color: var(--ink-soft); font-size: 0.76rem; }
-  .metric-copy strong { font-size: 1.04rem; white-space: nowrap; }
+  .metric-copy > span { color: var(--ink-soft); font-size: calc(0.76 * var(--performance-font-unit, 1rem)); }
+  .metric-copy strong { font-size: calc(1.04 * var(--performance-font-unit, 1rem)); overflow-wrap: anywhere; }
   .metric-label { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 0.12rem 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }
@@ -471,14 +476,15 @@
   .notice { padding: 0.55rem 0.7rem; }
   .panel { min-width: 0; }
   .trend { display: grid; grid-template-rows: auto 1fr; gap: 0.56rem; padding: 0.72rem 0.85rem 0.52rem; }
-  .trend-head h2 { font-size: 1.28rem; letter-spacing: -0.02em; }
+  .trend-head h2 { font-size: calc(1.28 * var(--performance-font-unit, 1rem)); letter-spacing: -0.02em; }
   .trend-head p { margin-top: 0.18rem; }
   .legend { display: flex; flex-wrap: wrap; align-items: end; gap: 0.32rem 1.05rem; }
   .legend > div { display: grid; gap: 0.14rem; }
-  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: 0.75rem; }
+  .legend dt { display: flex; align-items: center; gap: 0.3rem; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
   .legend dt::before, .group-row th > span::before { content: ""; width: 0.45rem; height: 0.45rem; border-radius: 2px; background: var(--series); flex: none; }
-  .legend dd { font-size: 1.14rem; font-weight: 720; }
+  .legend dd { font-size: calc(1.14 * var(--performance-font-unit, 1rem)); font-weight: 720; }
   .plot-layout {
+    --temperature-gutter: calc(4.75 * var(--performance-font-unit, 1rem));
     display: grid;
     grid-template-areas: "plot axis" "time .";
     grid-template-columns: minmax(0, 1fr) auto;
@@ -487,12 +493,20 @@
   }
   .plot-layout.with-temperature {
     grid-template-areas: "temp plot axis" ". time .";
-    grid-template-columns: 4.75rem minmax(0, 1fr) auto;
+    grid-template-columns: var(--temperature-gutter) minmax(0, 1fr) auto;
   }
+  .plot-layout.capacity-view {
+    grid-template: "plot" minmax(7rem, 1fr) / minmax(0, 1fr);
+  }
+  .plot-layout.capacity-view.with-temperature {
+    grid-template-areas: "temp plot";
+    grid-template-columns: var(--temperature-gutter) minmax(0, 1fr);
+  }
+  .plot-capacity { grid-area: plot; display: grid; align-items: center; }
   .plot-temperature { grid-area: temp; min-height: 0; padding-block-start: 0.12rem; }
   .plot { grid-area: plot; position: relative; min-width: 0; background: var(--plot-bg); border: 1px solid var(--line); border-radius: var(--r-sm); }
-  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: 0.81rem; pointer-events: none; }
-  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: 0.75rem; }
+  .plot-status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); font-size: calc(0.81 * var(--performance-font-unit, 1rem)); pointer-events: none; }
+  .x-axis, .y-axis { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
   .x-axis { grid-area: time; }
   .y-axis {
     grid-area: axis;
@@ -506,11 +520,11 @@
   .thermal-panel { padding: 0; overflow: hidden; }
   .thermal-panel > summary { display: flex; flex-wrap: wrap; align-items: center; width: auto; min-height: 2.35rem; padding: 0.34rem 0.72rem; gap: 0.35rem 0.75rem; list-style: none; }
   .thermal-panel > summary::-webkit-details-marker { display: none; }
-  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: 0.9rem; font-weight: 650; }
+  .thermal-heading { display: inline-flex; align-items: center; gap: 0.38rem; color: var(--ink); font-size: calc(0.9 * var(--performance-font-unit, 1rem)); font-weight: 650; }
   .thermal-heading::before { content: ""; width: 0.33rem; height: 0.33rem; border: solid var(--ink-soft); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
   .thermal-panel[open] .thermal-heading::before { transform: rotate(45deg); }
   .thermal-summary { display: flex; flex-wrap: wrap; gap: 0.25rem 0.4rem; }
-  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 0.75rem; }
+  .thermal-reading { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.42rem; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); }
   .thermal-reading strong { color: var(--ink); font-weight: 650; }
   .thermal-reading.unavailable strong { color: var(--ink-soft); }
   .thermal-panel .table-wrap { margin: 0; }
@@ -519,24 +533,24 @@
   .breakdown-panel > header { min-height: 2.5rem; padding: 0.38rem 0.72rem; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; }
-  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: 0.81rem; }
+  th, td { padding: 0.32rem 0.55rem; border-bottom: 1px solid var(--line); text-align: right; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
   th:first-child { text-align: left; padding-left: 0.72rem; }
   td { white-space: nowrap; }
-  thead th { color: var(--ink-soft); font-size: 0.75rem; font-weight: 600; background: var(--plot-bg); }
+  thead th { color: var(--ink-soft); font-size: calc(0.75 * var(--performance-font-unit, 1rem)); font-weight: 600; background: var(--plot-bg); }
   tbody th { font-weight: 580; }
   tbody tr:not(.group-row):hover { background: color-mix(in oklab, var(--surface-2) 60%, var(--surface)); }
   .group-row th { background: color-mix(in oklab, var(--series) 6%, var(--surface)); }
-  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.87rem; font-weight: 710; }
+  .group-row th > span { display: inline-flex; align-items: center; gap: 0.4rem; font-size: calc(0.87 * var(--performance-font-unit, 1rem)); font-weight: 710; }
   .group-row small { float: right; margin-left: 0.35rem; font-weight: 500; }
   td.empty { text-align: left; padding-left: 0.65rem; color: var(--ink-soft); }
   .panel-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.38rem; padding: 0.45rem 0.64rem; }
   details { padding: 0.45rem 0.72rem; }
   details + details { border-top: 1px solid var(--line); }
-  summary { width: fit-content; cursor: pointer; font-size: 0.81rem; color: var(--ink-soft); }
+  summary { width: fit-content; cursor: pointer; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); color: var(--ink-soft); }
   summary:hover { color: var(--ink); }
   details .table-wrap, details p { margin-top: 0.3rem; }
   details p { line-height: 1.4; }
-  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; font-size: 0.81rem; }
+  .process-io dl { display: flex; gap: 1.2rem; margin-top: 0.42rem; font-size: calc(0.81 * var(--performance-font-unit, 1rem)); }
   .process-io dl div { display: flex; align-items: baseline; gap: 0.38rem; }
   .process-io dt { color: var(--ink-soft); }
   .process-io dd { font-weight: 650; }

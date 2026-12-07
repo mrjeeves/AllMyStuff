@@ -6,6 +6,7 @@
   import type { WorkspaceFeatureId } from "../workspace-features";
   import { useFeaturePreviewData } from "../feature-preview-data.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
+  import { performancePreferences } from "../performance-settings.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
   // phone shell (fixed notch clearances) without catching narrow desktop
@@ -296,7 +297,7 @@
 {:else if chatTarget}
   <CecChatWindow peer={chatTarget} />
 {:else}
-<div class="shell">
+<div class="shell" style:--performance-font-unit={performancePreferences.fontUnit}>
   <header class="topbar">
     <div class="brand">
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">

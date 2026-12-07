@@ -258,7 +258,7 @@
     border-radius: var(--r-sm);
     background: var(--surface);
     color: var(--ink);
-    font-size: 0.73rem;
+    font-size: calc(0.73 * var(--performance-font-unit, 1rem));
     overflow-wrap: anywhere;
     pointer-events: none;
   }

@@ -35,6 +35,15 @@
   }
 </script>
 
+{#snippet fontSlider(id: string, label: string, key: "fontScale" | "popoutFontScale")}
+  <div class="setting"><label for={id}>{label}</label>
+    <span class="percentage"><input {id} type="range" min="80" max="150" step="5"
+      value={settings[key]} aria-valuetext={`${settings[key]} percent`}
+      oninput={(e) => performancePreferences.update({ [key]: e.currentTarget.valueAsNumber })} />
+      <output for={id}>{settings[key]}%</output></span>
+  </div>
+{/snippet}
+
 {#snippet intervalSlider(id: string, label: string, key: IntervalKey)}
   {@const interval = settings[key]}
   {@const seconds = interval / 1000}
@@ -72,11 +81,13 @@
         onchange={(e) => performancePreferences.update({ alwaysOnTop: e.currentTarget.checked })} />
     </label>
     <div class="setting"><label for="performance-opacity">Popout opacity</label>
-      <span class="opacity"><input id="performance-opacity" type="range" min="0" max="100" value={settings.opacity}
+      <span class="percentage"><input id="performance-opacity" type="range" min="0" max="100" value={settings.opacity}
         oninput={(e) => performancePreferences.update({ opacity: e.currentTarget.valueAsNumber })} />
         <output for="performance-opacity">{settings.opacity}%</output></span>
     </div>
     {#if settings.opacity === 0}<small>0% makes the popout invisible. Use this setting to show it again.</small>{/if}
+    {@render fontSlider("performance-font-size", "Main window font size", "fontScale")}
+    {@render fontSlider("performance-popout-font-size", "Popout font size", "popoutFontScale")}
   </fieldset>
   <fieldset disabled={!performancePreferences.ready}>
     <legend>Temperature colors</legend>
@@ -114,8 +125,8 @@
   .interval-notches .selected { color: var(--ink); font-weight: 750; }
   .interval-notches .selected::before { background: var(--accent); }
   input[type="number"] { width: 5rem; max-width: 100%; padding: 0.25rem 0.4rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); color: var(--ink); }
-  .opacity { display: flex; align-items: center; gap: 0.5rem; }
-  .opacity output { min-width: 3em; text-align: end; font-variant-numeric: tabular-nums; }
+  .percentage { display: flex; align-items: center; gap: 0.5rem; }
+  .percentage output { min-width: 3em; text-align: end; font-variant-numeric: tabular-nums; }
   .range-head, .range-row { display: grid; grid-template-columns: 1fr minmax(0, 5rem) minmax(0, 5rem); gap: 0.5rem; align-items: center; }
   .range-head span:nth-child(2) { color: oklch(0.8 0.14 145); }
   .range-head span:nth-child(3) { color: oklch(0.72 0.18 25); }

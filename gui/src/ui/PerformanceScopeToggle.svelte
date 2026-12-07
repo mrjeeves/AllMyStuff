@@ -32,7 +32,7 @@
     background: transparent;
     color: var(--ink-soft);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: calc(0.78 * var(--performance-font-unit, 1rem));
     font-weight: 680;
     line-height: 1.2;
     white-space: nowrap;
@@ -55,5 +55,5 @@
   }
   button:active { box-shadow: inset 0 1px 3px oklch(0 0 0 / 0.4); }
   button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
-  .compact button { min-height: 1.65rem; padding-inline: 0.48rem; font-size: 0.72rem; }
+  .compact button { min-height: 1.65rem; padding-inline: 0.48rem; font-size: calc(0.72 * var(--performance-font-unit, 1rem)); }
 </style>

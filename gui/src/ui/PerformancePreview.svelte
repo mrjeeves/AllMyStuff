@@ -88,18 +88,18 @@
     gap: 0.18rem;
     padding: 0.14rem 0.25rem 0;
     color: var(--ink-soft);
-    font-size: 0.61rem;
+    font-size: calc(0.61 * var(--performance-font-unit, 1rem));
     white-space: nowrap;
   }
-  .readout strong { color: var(--ink); font-size: 0.65rem; }
+  .readout strong { color: var(--ink); font-size: calc(0.65 * var(--performance-font-unit, 1rem)); }
   .readout > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .thermal-caption {
     margin-inline-end: auto;
-    font-size: 0.58rem;
+    font-size: calc(0.58 * var(--performance-font-unit, 1rem));
   }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
   .mini-chart.with-storage { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .storage-temperature { align-self: end; padding: 0 0.2rem 0.08rem; font-size: 0.55rem; line-height: 1; }
+  .storage-temperature { align-self: end; padding: 0 0.2rem 0.08rem; font-size: calc(0.55 * var(--performance-font-unit, 1rem)); line-height: 1; }
   @container (max-width: 4.3rem) {
     .thermal-caption, .storage-temperature { display: none; }
     .mini-chart.with-storage { grid-template-columns: minmax(0, 1fr); }

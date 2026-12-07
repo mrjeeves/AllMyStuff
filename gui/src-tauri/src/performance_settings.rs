@@ -23,6 +23,8 @@ pub(crate) struct Settings {
     pub(crate) background_ms: u64,
     pub(crate) opacity: u8,
     pub(crate) always_on_top: bool,
+    pub(crate) font_scale: u8,
+    pub(crate) popout_font_scale: u8,
     cpu: TemperatureRange,
     gpu: TemperatureRange,
     memory: TemperatureRange,
@@ -36,6 +38,8 @@ impl Default for Settings {
             background_ms: 30_000,
             opacity: 70,
             always_on_top: true,
+            font_scale: 100,
+            popout_font_scale: 100,
             cpu: TemperatureRange { cool: 45, hot: 95 },
             gpu: TemperatureRange { cool: 40, hot: 85 },
             memory: TemperatureRange { cool: 35, hot: 75 },
@@ -54,6 +58,12 @@ impl Settings {
         }
         if self.opacity > 100 {
             return Err("Choose a popout opacity from 0 to 100 percent.".into());
+        }
+        if [self.font_scale, self.popout_font_scale]
+            .into_iter()
+            .any(|scale| !(80..=150).contains(&scale))
+        {
+            return Err("Choose a Performance font size from 80 to 150 percent.".into());
         }
         if [self.cpu, self.gpu, self.memory, self.storage]
             .into_iter()
@@ -165,10 +175,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn older_settings_keep_the_saved_opacity_and_default_to_topmost() {
+    fn older_settings_keep_the_saved_opacity_and_use_new_defaults() {
         let settings: Settings = serde_json::from_str(r#"{"opacity": 74}"#).unwrap();
         assert_eq!(settings.opacity, 74);
         assert!(settings.always_on_top);
+        assert_eq!(settings.font_scale, 100);
+        assert_eq!(settings.popout_font_scale, 100);
     }
 
     #[test]
@@ -204,6 +216,8 @@ mod tests {
         let settings = Settings {
             opacity: 42,
             always_on_top: false,
+            font_scale: 125,
+            popout_font_scale: 90,
             foreground_ms: 500,
             ..store.get()
         };

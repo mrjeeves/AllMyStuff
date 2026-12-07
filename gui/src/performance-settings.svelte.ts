@@ -27,6 +27,8 @@ async function applyPending() {
 
 export const performancePreferences = {
   get current() { return current; },
+  get fontUnit() { return `${current.fontScale / 100}rem`; },
+  get popoutFontUnit() { return `${current.popoutFontScale / 100}rem`; },
   get ready() { return ready; },
   get error() { return applyError || saveError; },
   update(patch: Partial<PerformanceSettings>) {

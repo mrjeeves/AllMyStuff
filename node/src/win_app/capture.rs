@@ -28,7 +28,7 @@ use windows::Win32::System::WinRT::{
 use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 use xcap::image::RgbaImage;
 
-use super::{frame, menus::Menus, Identity, Target, WindowFrame};
+use super::{frame, popups::Popups, Identity, Target, WindowFrame};
 
 const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -82,7 +82,7 @@ pub(super) struct Compositor {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     staging: Option<ID3D11Texture2D>,
-    menu_painted: bool,
+    popup_painted: bool,
     size: SizeInt32,
     _apartment: Apartment,
 }
@@ -129,7 +129,7 @@ impl Compositor {
             device,
             context,
             staging: None,
-            menu_painted: false,
+            popup_painted: false,
             size,
             _apartment: apartment,
         };
@@ -162,10 +162,10 @@ impl Compositor {
 
     fn next_inner(&mut self) -> windows::core::Result<Option<RgbaImage>> {
         let fresh = self.update_texture()?;
-        let menus = Menus::find(self.window.0);
-        // Menus can open, change highlights or close without producing a
+        let popups = Popups::find(self.window.0);
+        // Popups can open, change highlights or close without producing a
         // new compositor frame. Reuse the last clean texture in that case.
-        if !fresh && menus.is_none() && !self.menu_painted {
+        if !fresh && popups.is_none() && !self.popup_painted {
             return Ok(None);
         }
         // A Control Panel window can navigate while keeping the same HWND.
@@ -222,9 +222,9 @@ impl Compositor {
             self.context.Unmap(staging, 0);
         }
         let mut image = RgbaImage::from_raw(width, height, rgba);
-        self.menu_painted = menus
+        self.popup_painted = popups
             .zip(image.as_mut())
-            .is_some_and(|(menus, frame)| menus.paint(bounds, frame));
+            .is_some_and(|(popups, frame)| popups.paint(bounds, frame));
         Ok(image.filter(|_| self.identity.still_matches(self.window.0)))
     }
 

@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 mod capture;
 mod frame;
-mod menus;
+mod popups;
 mod settings;
 mod shell;
 pub(crate) use capture::run_if_requested;
@@ -315,12 +315,12 @@ impl Target {
     }
 
     fn hit(&self, bounds: RECT, point: POINT) -> bool {
-        if !menus::contains(bounds, point) {
+        if !popups::contains(bounds, point) {
             return false;
         }
         // SAFETY: Both functions accept ordinary screen coordinates or HWNDs.
         let window = unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) };
-        window == self.hwnd() || menus::is_attached(self.hwnd(), window)
+        window == self.hwnd() || popups::is_attached(self.hwnd(), window)
     }
 
     pub(crate) fn capture(

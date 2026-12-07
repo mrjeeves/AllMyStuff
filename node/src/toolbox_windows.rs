@@ -141,6 +141,18 @@ const WINDOWS_TOOLS: &[(Tool, &str, &[&str])] = &[
     ),
     (
         tool(
+            "windows_security",
+            "Windows Security",
+            "Review protection alerts and security settings.",
+            Group::Desktop,
+            true,
+            false,
+        ),
+        "../explorer.exe",
+        &["windowsdefender:"],
+    ),
+    (
+        tool(
             "control_panel",
             "Control Panel",
             "Open the original Control Panel.",
@@ -280,12 +292,16 @@ pub(super) fn available(remote: bool) -> Vec<Invocation> {
     #[allow(unused_mut)]
     let mut entries: Vec<_> = WINDOWS_TOOLS
         .iter()
-        .filter(|(tool, _, _)| !remote || !tool.open || cfg!(feature = "host"))
+        .filter(|(tool, _, _)| {
+            !remote || (tool.id != "windows_security" && (!tool.open || cfg!(feature = "host")))
+        })
         .filter_map(|(tool, executable, arguments)| {
             let program = system.join(executable);
             program.is_file().then_some(Invocation {
                 tool: Tool {
-                    remote_window: tool.open && cfg!(feature = "host"),
+                    remote_window: tool.open
+                        && tool.id != "windows_security"
+                        && cfg!(feature = "host"),
                     ..*tool
                 },
                 program,

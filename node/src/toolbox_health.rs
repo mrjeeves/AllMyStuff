@@ -5,6 +5,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
+#[path = "toolbox_health/resources.rs"]
+mod resources;
+#[cfg(windows)]
+#[path = "toolbox_health/security.rs"]
+mod security;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
@@ -30,6 +36,15 @@ pub(crate) struct Check {
     #[cfg(windows)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     graphics: Vec<crate::gpu_diagnostics::GpuObservation>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    details: Vec<CheckDetail>,
+}
+
+#[derive(Clone, Serialize)]
+struct CheckDetail {
+    label: &'static str,
+    value: String,
+    state: State,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -56,6 +71,7 @@ impl Check {
             fix: None,
             #[cfg(windows)]
             graphics: Vec::new(),
+            details: Vec::new(),
         }
     }
 
@@ -79,35 +95,10 @@ impl Health {
                 return checks.clone();
             }
         }
-        #[allow(unused_mut)]
-        let mut checks = vec![storage().await];
-        #[cfg(windows)]
-        {
-            let (history, native, graphics) = tokio::join!(
-                async {
-                    tokio::task::spawn_blocking(read_history)
-                        .await
-                        .unwrap_or_default()
-                },
-                windows_evidence(),
-                async {
-                    tokio::task::spawn_blocking(crate::gpu_diagnostics::snapshot)
-                        .await
-                        .ok()
-                },
-            );
-            checks.splice(0..0, windows_checks(history, native));
-            if let Some(graphics) = graphics.as_deref().and_then(graphics_check) {
-                checks.push(graphics);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if super::catalog(false)
-            .iter()
-            .any(|tool| tool.id == "linux_failed_services")
-        {
-            checks.push(linux_services().await);
-        }
+        let (mut checks, space, resources) =
+            tokio::join!(platform_checks(), storage(), resources::checks());
+        checks.push(space);
+        checks.extend(resources);
         *snapshot = Some((Instant::now(), checks.clone()));
         checks
     }
@@ -143,6 +134,49 @@ impl Health {
         *snapshot = None;
         true
     }
+}
+
+async fn platform_checks() -> Vec<Check> {
+    #[cfg(windows)]
+    {
+        let (history, native, graphics, security) = tokio::join!(
+            async {
+                tokio::task::spawn_blocking(read_history)
+                    .await
+                    .unwrap_or_default()
+            },
+            windows_evidence(),
+            async {
+                tokio::task::spawn_blocking(crate::gpu_diagnostics::snapshot)
+                    .await
+                    .ok()
+            },
+            async {
+                tokio::time::timeout(
+                    Duration::from_secs(4),
+                    tokio::task::spawn_blocking(security::read_categories),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+            },
+        );
+        let security = security::check(security, native.defender_active_threats);
+        let mut checks = Vec::from(windows_checks(history, native));
+        checks.extend(graphics.as_deref().and_then(graphics_check));
+        checks.push(security);
+        return checks;
+    }
+    #[cfg(target_os = "linux")]
+    if super::catalog(false)
+        .iter()
+        .any(|tool| tool.id == "linux_failed_services")
+    {
+        return vec![linux_services().await];
+    }
+    #[cfg(not(windows))]
+    Vec::new()
 }
 
 pub(crate) fn conflicts(active: &str, requested: &str) -> bool {
@@ -353,6 +387,8 @@ struct WindowsEvidence {
     last_update_at: Option<u64>,
     reboot_required: Option<bool>,
     sfc: Option<Scan>,
+    #[cfg(windows)]
+    defender_active_threats: Option<u32>,
 }
 
 #[cfg(windows)]
@@ -534,6 +570,31 @@ fn graphics_check(adapters: &[crate::gpu_diagnostics::GpuObservation]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "reads the host's live resource and Windows Security counters"]
+    async fn reads_native_wizard_health() {
+        let checks = Health::default().snapshot().await;
+        for id in ["temperatures", "memory", "disk_io", "windows_security"] {
+            let check = checks.iter().find(|check| check.id == id).unwrap();
+            println!("{id} {:?}: {}", check.state, check.summary);
+            for detail in &check.details {
+                println!("  {}: {}", detail.label, detail.value);
+            }
+            if id == "windows_security" {
+                assert!(check.details.iter().all(|detail| {
+                    matches!(
+                        detail.label,
+                        "Antivirus" | "Firewall" | "Defender active threats"
+                    )
+                }));
+            }
+        }
+        assert!(checks
+            .iter()
+            .any(|check| check.id == "memory" && check.checked_at.is_some()));
+    }
 
     #[cfg(windows)]
     #[test]

@@ -38,7 +38,7 @@ fn ft_100ns(ft: FILETIME) -> u64 {
 /// copy) percentages, or the flat sum for non-engine counters.
 fn read_engine_counter(counter: PDH_HCOUNTER) -> Option<(f64, f64, f64, f64)> {
     let (mut d3, mut enc, mut dec, mut copy) = (0.0, 0.0, 0.0, 0.0);
-    for (name, value) in crate::gpu_performance::platform::read_counter(counter)? {
+    for (name, value) in crate::pdh::read_counter(counter)? {
         if name.contains("engtype_VideoEncode") {
             enc += value;
         } else if name.contains("engtype_VideoDecode") {

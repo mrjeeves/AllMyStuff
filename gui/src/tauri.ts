@@ -2942,6 +2942,7 @@ export interface ToolboxCheck {
   last_update_at?: number;
   action?: ToolboxHealthAction;
   fix?: ToolboxHealthAction;
+  details?: Array<{ label: string; value: string; state: ToolboxCheck["state"] }>;
   graphics?: Array<{
     name: string;
     integrated: boolean | null;

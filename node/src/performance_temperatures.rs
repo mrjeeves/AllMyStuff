@@ -12,7 +12,7 @@ const DISCOVERY_CACHE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
+pub(crate) enum Kind {
     CpuPackage,
     Cpu,
     Gpu,
@@ -24,8 +24,8 @@ enum Kind {
 #[derive(Clone, Serialize)]
 pub(crate) struct Temperature {
     label: String,
-    celsius: f32,
-    kind: Kind,
+    pub(crate) celsius: f32,
+    pub(crate) kind: Kind,
     source: &'static str,
 }
 

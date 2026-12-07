@@ -139,6 +139,8 @@ pub(crate) mod os_perf;
 pub mod ownership;
 #[cfg(windows)]
 pub mod pawnio;
+#[cfg(windows)]
+mod pdh;
 mod performance;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod performance_temperatures;

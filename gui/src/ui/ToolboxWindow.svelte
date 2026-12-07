@@ -279,6 +279,14 @@
                     {/each}
                   </div>
                 </div>
+                {#if check.details?.length}
+                  <dl class="health-details">
+                    {#each check.details as detail (detail.label)}
+                      <dt>{detail.label}</dt>
+                      <dd class={detail.state}>{detail.value}</dd>
+                    {/each}
+                  </dl>
+                {/if}
                 {#if check.graphics?.length}
                   {@const primary = check.graphics.find((gpu) => gpu.owns_primary_monitor)}
                   <ul class="graphics-adapters" aria-label="Graphics adapters">
@@ -409,6 +417,13 @@
   .check-state { font-size: 0.72rem; font-weight: 650; }
   .check-copy p { font-size: 0.83rem; line-height: 1.4; }
   .check-copy small { font-size: 0.72rem; }
+  .health-details {
+    display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 0.28rem 0.72rem;
+    margin: 0; padding: 0.5rem 0.95rem 0.66rem; border-top: 1px solid var(--line);
+    font-size: 0.79rem;
+  }
+  .health-details dt { color: var(--ink-soft); }
+  .health-details dd { margin: 0; overflow-wrap: anywhere; }
   .graphics-adapters { margin: 0; padding: 0.15rem 0.72rem 0.58rem; list-style: none; border-top: 1px solid var(--line); }
   .graphics-adapters li { padding: 0.48rem 0.25rem; font-size: 0.8rem; }
   .graphics-adapters li + li { border-top: 1px solid var(--line); }

@@ -5,6 +5,7 @@ $result = @{
     last_update_at = $null
     reboot_required = $null
     sfc = $null
+    defender_active_threats = $null
 }
 
 try {
@@ -58,6 +59,19 @@ try {
             $repairCount = $null
         }
     }
+} catch {}
+
+try {
+    # Return only a count. This provider can be unavailable when Defender is absent.
+    $parameters = @{
+        Namespace = 'root\Microsoft\Windows\Defender'
+        ClassName = 'MSFT_MpThreat'
+        Filter = 'IsActive = TRUE'
+        Property = 'IsActive'
+        OperationTimeoutSec = 2
+        ErrorAction = 'Stop'
+    }
+    $result.defender_active_threats = @(Get-CimInstance @parameters).Count
 } catch {}
 
 $result | ConvertTo-Json -Compress -Depth 4

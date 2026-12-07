@@ -300,6 +300,7 @@ windows-sys = { version = "0.60", features = [
     # WTSGetActiveConsoleSessionId (win_privilege) names the session a human is
     # actually sitting at, which is where a privileged session must be hosted.
     "Win32_System_RemoteDesktop",
+    "Win32_System_SecurityCenter",
     "Win32_System_Environment",
     # OpenInputDesktop/SetThreadDesktop/GetUserObjectInformationW — the desktop
     # following in win_privilege that lets capture and input track the UAC

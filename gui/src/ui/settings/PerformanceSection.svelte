@@ -17,7 +17,7 @@
 
   function setIntervalNotch(input: HTMLInputElement, key: IntervalKey) {
     const interval = performanceIntervalPresets[input.valueAsNumber];
-    if (interval !== undefined) performancePreferences.update({ [key]: interval });
+    if (interval !== undefined) performancePreferences.updateSampling({ [key]: interval });
   }
 
   function setTemperature(input: HTMLInputElement, metric: TemperatureMetric, point: keyof TemperatureRange) {
@@ -61,8 +61,9 @@
 
 <h2>Performance</h2>
 <div class="preferences">
-  <fieldset disabled={!performancePreferences.ready}>
-    <legend>Sampling interval (seconds)</legend>
+  <fieldset disabled={!performancePreferences.samplingReady}>
+    <legend>Shared sampling interval (seconds)</legend>
+    <small>Applies to AllMyStuff and CEC Support on this computer.</small>
     {@render intervalSlider("performance-foreground", "Performance view open", "foregroundMs")}
     {@render intervalSlider("performance-background", "Passive background collection", "backgroundMs")}
   </fieldset>

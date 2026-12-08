@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
-pub(crate) const MIN_INTERVAL_MS: u64 = 500;
-const MAX_INTERVAL_MS: u64 = 60_000;
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,8 +17,10 @@ pub(crate) struct TemperatureRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Settings {
-    pub(crate) foreground_ms: u64,
-    pub(crate) background_ms: u64,
+    // Retained on disk so the node can import existing AMS timing even if
+    // the desktop saves appearance before the upgraded node first starts.
+    foreground_ms: u64,
+    background_ms: u64,
     pub(crate) opacity: u8,
     pub(crate) always_on_top: bool,
     pub(crate) overall_font_scale: u8,
@@ -57,12 +57,6 @@ impl Default for Settings {
 
 impl Settings {
     fn validate(self) -> Result<Self, String> {
-        if [self.foreground_ms, self.background_ms]
-            .into_iter()
-            .any(|value| !(MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&value))
-        {
-            return Err("Choose refresh intervals from 0.5 to 60 seconds.".into());
-        }
         if self.opacity > 100 {
             return Err("Choose a popout opacity from 0 to 100 percent.".into());
         }
@@ -85,14 +79,6 @@ impl Settings {
             return Err("Set each cool point below its hot point, from −40 to 150 °C.".into());
         }
         Ok(self)
-    }
-
-    pub(crate) fn interval(self, foreground: bool) -> Duration {
-        Duration::from_millis(if foreground {
-            self.foreground_ms
-        } else {
-            self.background_ms
-        })
     }
 }
 
@@ -132,8 +118,10 @@ impl Store {
     }
 
     pub(crate) fn set(&self, settings: Settings) -> Result<Settings, String> {
-        let settings = settings.validate()?;
+        let mut settings = settings.validate()?;
         self.settings.send_if_modified(|current| {
+            settings.foreground_ms = current.foreground_ms;
+            settings.background_ms = current.background_ms;
             if *current == settings {
                 return false;
             }
@@ -202,27 +190,21 @@ mod tests {
     }
 
     #[test]
-    fn intervals_are_independent_and_bounded() {
-        let settings = Settings {
-            foreground_ms: 500,
-            background_ms: 60_000,
-            ..Settings::default()
-        };
-        assert!(settings.validate().is_ok());
-        assert_eq!(settings.interval(true), Duration::from_millis(500));
-        assert_eq!(settings.interval(false), Duration::from_secs(60));
-        assert!(Settings {
-            background_ms: 499,
-            ..settings
-        }
-        .validate()
-        .is_err());
-        assert!(Settings {
-            foreground_ms: 60_001,
-            ..settings
-        }
-        .validate()
-        .is_err());
+    fn appearance_changes_leave_migratable_intervals_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("performance.json");
+        std::fs::write(&path, r#"{"backgroundMs":60000}"#).unwrap();
+        let store = Store::load_from(Some(path.clone()));
+        store
+            .set(Settings {
+                opacity: 91,
+                ..Settings::default()
+            })
+            .unwrap();
+        store.flush().unwrap();
+        let reloaded = Store::load_from(Some(path)).get();
+        assert_eq!(reloaded.opacity, 91);
+        assert_eq!(reloaded.background_ms, 60_000);
     }
 
     #[test]
@@ -239,7 +221,6 @@ mod tests {
             graph_font_scale: 110,
             popout_font_scale: 90,
             console_font_scale: 115,
-            foreground_ms: 500,
             ..store.get()
         };
         store

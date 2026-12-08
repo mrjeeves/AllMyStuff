@@ -3454,22 +3454,30 @@ export async function meshNetworks(): Promise<NetworkSummary[]> {
   return Array.isArray(r?.networks) ? r.networks : [];
 }
 
-export const setPerformanceForeground = (foreground: boolean) =>
-  requiredInvoke<void>("set_performance_foreground", { foreground });
+export const setPerformanceForeground = (foreground: boolean, observedAt?: number) =>
+  requiredInvoke<void>("set_performance_foreground", { foreground, observedAt });
 
 export const performanceHistory = () => requiredInvoke<PerformanceHistory>("performance_history");
 export const performanceTemperatures = (refreshCpu = false) =>
   requiredInvoke<PerformanceTemperature[]>("performance_temperatures", { refreshCpu });
 
 export const loadPerformanceSettings = () =>
-  requiredInvoke<import("./performance").PerformanceSettings>("performance_settings");
+  requiredInvoke<import("./performance").PerformanceAppearance>("performance_settings");
 
-export const setPerformanceSettings = (settings: import("./performance").PerformanceSettings) =>
-  requiredInvoke<import("./performance").PerformanceSettings>("set_performance_settings", { settings });
+export const setPerformanceSettings = (settings: import("./performance").PerformanceAppearance) =>
+  requiredInvoke<import("./performance").PerformanceAppearance>("set_performance_settings", { settings });
 
-export async function onPerformanceSettings(callback: (settings: import("./performance").PerformanceSettings) => void) {
+export const performanceSampling = (patch?: Partial<import("./performance").PerformanceSampling>) =>
+  requiredInvoke<import("./performance").PerformanceSamplingSnapshot>("performance_sampling", { patch });
+export async function onPerformanceSampling(callback: (settings: import("./performance").PerformanceSamplingSnapshot) => void) {
   const { listen } = await import("@tauri-apps/api/event");
-  return listen<import("./performance").PerformanceSettings>(
+  return listen<import("./performance").PerformanceSamplingSnapshot>(
+    "allmystuff://performance-sampling", ({ payload }) => callback(payload),
+  );
+}
+export async function onPerformanceSettings(callback: (settings: import("./performance").PerformanceAppearance) => void) {
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<import("./performance").PerformanceAppearance>(
     "allmystuff://performance-settings", ({ payload }) => callback(payload),
   );
 }
@@ -3500,17 +3508,17 @@ export type PerformanceDestination = "remote-control" | "always-on" | "private-n
 export const openPerformanceDestination = (destination: PerformanceDestination) =>
   requiredInvoke<void>("open_performance_destination", { destination });
 
-export async function onPerformance(popout: boolean, callback: (reading: PerformanceObservation) => void) {
+export async function onPerformance(_popout: boolean, callback: (reading: PerformanceObservation) => void) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<PerformanceObservation>(
-    "allmystuff://performance", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
+    "allmystuff://performance-observation", ({ payload }) => callback(payload),
   );
 }
 
-export async function onPerformanceTemperatures(popout: boolean, callback: (reading: TemperatureObservation) => void) {
+export async function onPerformanceTemperatures(_popout: boolean, callback: (reading: TemperatureObservation) => void) {
   const { listen } = await import("@tauri-apps/api/event");
   return listen<TemperatureObservation>(
-    "allmystuff://performance-temperatures", ({ payload }) => callback(payload), { target: popout ? "performance" : "main" },
+    "allmystuff://performance-thermal", ({ payload }) => callback(payload),
   );
 }
 

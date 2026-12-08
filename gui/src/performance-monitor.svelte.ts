@@ -3,6 +3,7 @@ import {
   type PerformanceObservation, type PerformanceReading, type PerformanceScope, type PerformanceTemperature,
   type PerformanceHistory, type TemperatureObservation,
 } from "./performance";
+import { untrack } from "svelte";
 import { app } from "./store.svelte";
 import { performancePreferences } from "./performance-settings.svelte";
 import { isMobile, isTauri, onPerformance, onPerformanceTemperatures, performanceHistory, performanceTemperatures, setPerformanceForeground } from "./tauri";
@@ -13,7 +14,8 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   const enabled = (mainWindow || popout) && isTauri() && !isMobile();
   let listening = $state(false);
   let visible = $state(false);
-  let scope = $state<PerformanceScope>("system");
+  let scope = $state<PerformanceScope>("allmystuff");
+  let actualInterval = $state<number>();
   let history = $state.raw<PerformanceReading[]>([]);
   let latest = $state.raw<ReturnType<typeof summarizePerformance>>();
   let temperatures = $state.raw<PerformanceTemperature[]>([]);
@@ -29,9 +31,15 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   function observe(observations: readonly PerformanceObservation[]) {
     const points: PerformanceReading[] = [];
     for (const observation of observations) {
+      if (previous && observation.streamId !== previous.streamId) {
+        history = [];
+        points.length = 0;
+        previous = undefined;
+      }
       if (previous && observation.time <= previous.time) continue;
       const reading = summarizePerformance(observation, previous);
       previous = observation;
+      actualInterval = observation.intervalMs;
       latest = reading;
       points.push(reading.point);
     }
@@ -42,12 +50,18 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   }
 
   function observeTemperatures(observations: readonly TemperatureObservation[]) {
-    let lastTime = thermalHistory.at(-1)?.time ?? -1;
-    const samples = observations.filter(({ time }) => {
-      if (time <= lastTime) return false;
-      lastTime = time;
-      return true;
-    });
+    let lastReading = thermalHistory.at(-1);
+    const samples: TemperatureObservation[] = [];
+    for (const observation of observations) {
+      if (lastReading && observation.streamId !== lastReading.streamId) {
+        thermalHistory = [];
+        samples.length = 0;
+        lastReading = undefined;
+      }
+      if (lastReading && observation.time <= lastReading.time) continue;
+      lastReading = observation;
+      samples.push(observation);
+    }
     const last = samples.pop();
     if (!last) return;
     thermalHistory = keepPerformanceReading(
@@ -64,10 +78,32 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
     let current = true;
     const listeners: Array<() => void> = [];
     let pending: PerformanceHistory | undefined = { observations: [], temperatures: [] };
+    async function loadHistory() {
+      const snapshot = await performanceHistory().catch(() => undefined);
+      if (!current) return;
+      const buffered = pending;
+      pending = undefined;
+      if (snapshot?.observations.length) {
+        // Rebuild the same rate baselines as clients that got every event.
+        previous = undefined;
+        history = [];
+        thermalHistory = [];
+      }
+      observe([...(snapshot?.observations ?? []), ...(buffered?.observations ?? [])].sort((a, b) => a.time - b.time));
+      observeTemperatures([...(snapshot?.temperatures ?? []), ...(buffered?.temperatures ?? [])].sort((a, b) => a.time - b.time));
+    }
     const readings = onPerformance(popout, (observation) => {
       if (!current) return;
-      if (pending) pending.observations.push(observation);
-      else observe([observation]);
+      if (pending) {
+        pending.observations.push(observation);
+      } else if (previous && observation.previousTime !== undefined &&
+        (observation.streamId !== previous.streamId ||
+          (observation.time > previous.time && observation.previousTime !== previous.time))) {
+        pending = { observations: [observation], temperatures: [] };
+        void loadHistory();
+      } else {
+        observe([observation]);
+      }
     });
     const thermal = onPerformanceTemperatures(popout, (observation) => {
       if (!current) return;
@@ -82,14 +118,8 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
       }
       if (!current) return;
       // Subscribe first, then merge events sent while the snapshot was in flight.
-      const snapshot = await performanceHistory().catch((error) => {
-        console.warn("Can't load performance history", error);
-        return undefined;
-      });
+      await loadHistory();
       if (!current) return;
-      observe([...(snapshot?.observations ?? []), ...(pending?.observations ?? [])].sort((a, b) => a.time - b.time));
-      observeTemperatures([...(snapshot?.temperatures ?? []), ...(pending?.temperatures ?? [])].sort((a, b) => a.time - b.time));
-      pending = undefined;
       listening = results[0].status === "fulfilled";
     }).catch((error) => console.warn("Can't listen for performance readings", error));
     return () => {
@@ -99,13 +129,30 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
     };
   });
 
-  const foreground = $derived(popout || (selected() && visible && !frozen && !app.settingsOpen));
-  const interval = $derived(foreground ? performancePreferences.current.foregroundMs : performancePreferences.current.backgroundMs);
+  const foreground = $derived(visible && !frozen && (popout || (selected() && !app.settingsOpen)));
+  const requestedInterval = $derived(foreground ? performancePreferences.current.foregroundMs : performancePreferences.current.backgroundMs);
+  const interval = $derived(actualInterval ?? requestedInterval);
+  let heartbeatInFlight = Promise.resolve();
   $effect(() => {
-    if (!mainWindow || !listening || !app.backendConnected) return;
-    void setPerformanceForeground(foreground).catch((error) => {
-      console.warn("Can't change the performance sampling rate", error);
-    });
+    if (!listening) return;
+    const mode = foreground;
+    let current = true;
+    const renew = () => {
+      heartbeatInFlight = heartbeatInFlight.then(async () => {
+        if (!current) return;
+        try {
+          await setPerformanceForeground(mode, previous?.time);
+        } catch {
+          // The next heartbeat can reacquire the lease after a node restart.
+        }
+      });
+    };
+    untrack(renew);
+    const timer = mode ? setInterval(renew, 5_000) : undefined;
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
   });
 
   $effect(() => {

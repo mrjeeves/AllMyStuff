@@ -911,7 +911,8 @@ pub async fn dispatch(
         "performance_sampling" => DispatchOut::Json(json!(runtime.performance.sampling())),
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "set_performance_sampling" => {
-            let patch = try_arg!(serde_json::from_value(a.clone()).map_err(|error| error.to_string()));
+            let patch =
+                try_arg!(serde_json::from_value(a.clone()).map_err(|error| error.to_string()));
             let stream = runtime.performance.clone();
             match tokio::task::spawn_blocking(move || stream.set_sampling(patch)).await {
                 Ok(result) => json_result(result),

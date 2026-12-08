@@ -195,6 +195,9 @@ clipboard-rs = { version = "0.3.5", optional = true }
 # optimize them — see the crate's manifest.
 allmystuff-pixels = { path = "pixels" }
 
+[dev-dependencies]
+tempfile = "3"
+
 # `libc::kill` for graceful daemon/node teardown (SIGTERM-then-SIGKILL) and
 # for SIGTERM-ing an orphaned daemon we're replacing — needed on every unix,
 # macOS included (it has no PR_SET_PDEATHSIG, so this is its only lever).

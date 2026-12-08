@@ -209,7 +209,9 @@ impl RuntimeControl {
             owner,
             yield_tx,
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-            performance: Arc::default(),
+            performance: Arc::new(crate::performance_stream::Stream::load(
+                allmystuff_protocol::myownmesh_state_dir(),
+            )),
         }
     }
 
@@ -906,16 +908,21 @@ pub async fn dispatch(
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "performance_history" => DispatchOut::Json(runtime.performance.history()),
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_sampling" => DispatchOut::Json(json!(runtime.performance.sampling())),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "set_performance_sampling" => {
+            let patch = try_arg!(serde_json::from_value(a.clone()).map_err(|error| error.to_string()));
+            let stream = runtime.performance.clone();
+            match tokio::task::spawn_blocking(move || stream.set_sampling(patch)).await {
+                Ok(result) => json_result(result),
+                Err(error) => DispatchOut::Err(error.to_string()),
+            }
+        }
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "performance_heartbeat" => match serde_json::from_value(a.clone()) {
             Ok(interest) => json_result(runtime.performance.heartbeat(interest)),
             Err(error) => DispatchOut::Err(format!("Invalid Performance heartbeat: {error}")),
         },
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        "performance_unsubscribe" => {
-            let reader: String = try_arg!(arg(a, "reader"));
-            runtime.performance.unsubscribe(&reader);
-            DispatchOut::Json(Value::Null)
-        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "performance_temperatures" => {
             let refresh_cpu = a

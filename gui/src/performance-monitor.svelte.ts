@@ -136,9 +136,6 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   $effect(() => {
     if (!listening) return;
     const mode = foreground;
-    // When the user adjusts the preferred interval, ask the node to apply it
-    // immediately. The native host reads the current settings on each request.
-    void requestedInterval;
     let current = true;
     const renew = () => {
       heartbeatInFlight = heartbeatInFlight.then(async () => {
@@ -151,7 +148,7 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
       });
     };
     untrack(renew);
-    const timer = setInterval(renew, mode ? 5_000 : 20_000);
+    const timer = mode ? setInterval(renew, 5_000) : undefined;
     return () => {
       current = false;
       clearInterval(timer);

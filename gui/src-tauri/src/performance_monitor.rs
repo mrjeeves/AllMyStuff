@@ -8,7 +8,6 @@ use tauri::AppHandle;
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, timeout, timeout_at, Instant};
 
-use crate::performance_settings::Settings;
 use crate::traffic_capture::{Action, Capture, Request};
 
 const CAPTURE_INTERVAL: Duration = Duration::from_secs(2);
@@ -43,7 +42,6 @@ pub(crate) async fn history(node: &NodeClient) -> Result<Value, String> {
 pub(crate) async fn heartbeat(
     node: &NodeClient,
     label: &str,
-    settings: Settings,
     foreground: bool,
     observed_at: Option<u64>,
 ) -> Result<(), String> {
@@ -53,8 +51,7 @@ pub(crate) async fn heartbeat(
             "performance_heartbeat",
             json!({
                 "reader": reader(label),
-                "background_ms": settings.background_ms,
-                "foreground_ms": foreground.then_some(settings.foreground_ms),
+                "foreground": foreground,
                 "observed_at": observed_at,
             }),
         ),
@@ -65,15 +62,19 @@ pub(crate) async fn heartbeat(
     .map_err(|error| error.to_string())
 }
 
+pub(crate) async fn sampling(node: &NodeClient, patch: Option<Value>) -> Result<Value, String> {
+    let (command, args) = match patch {
+        Some(patch) => ("set_performance_sampling", patch),
+        None => ("performance_sampling", json!({})),
+    };
+    timeout(REQUEST_TIMEOUT, node.request(command, args))
+        .await
+        .map_err(|_| "Performance sampling settings timed out.".to_string())?
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) async fn release(node: &NodeClient, label: &str) {
-    let _ = timeout(
-        REQUEST_TIMEOUT,
-        node.request(
-            "performance_unsubscribe",
-            json!({ "reader": reader(label) }),
-        ),
-    )
-    .await;
+    let _ = heartbeat(node, label, false, None).await;
 }
 
 async fn capture_networks(node: &NodeClient, deadline: Instant) -> Option<Value> {

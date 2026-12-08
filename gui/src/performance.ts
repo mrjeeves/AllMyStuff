@@ -31,12 +31,16 @@ export function temperaturePlotBounds(range: TemperatureRange) {
 }
 export const fontSizeLimits = { min: 80, max: 150, step: 5 } as const;
 export type FontScaleKey = "overallFontScale" | "featureFontScale" | "graphFontScale" | "popoutFontScale" | "consoleFontScale";
-export type PerformanceSettings = Record<TemperatureMetric, TemperatureRange> & Record<FontScaleKey, number> & {
+export type PerformanceSampling = {
   foregroundMs: number;
   backgroundMs: number;
+};
+export type PerformanceSamplingSnapshot = PerformanceSampling & { revision: number };
+export type PerformanceAppearance = Record<TemperatureMetric, TemperatureRange> & Record<FontScaleKey, number> & {
   opacity: number;
   alwaysOnTop: boolean;
 };
+export type PerformanceSettings = PerformanceAppearance & PerformanceSampling;
 
 export const defaultPerformanceSettings: PerformanceSettings = {
   foregroundMs: performanceSampleInterval,

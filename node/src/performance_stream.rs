@@ -1,5 +1,6 @@
 //! One local sampling schedule and history for all desktop clients.
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +14,6 @@ use crate::control_client::{ControlClient, Request};
 use crate::mesh::Mesh;
 use crate::node_control::{publish_event, Broadcaster, NodeEvent};
 
-const BACKGROUND: Duration = Duration::from_secs(30);
 const HEARTBEAT_GRACE: Duration = Duration::from_secs(15);
 const READER_EXPIRY: Duration = Duration::from_secs(90);
 const HISTORY: Duration = Duration::from_secs(300);
@@ -22,6 +22,47 @@ const MAX_INTERVAL_MS: u64 = 60_000;
 const MAX_READERS: usize = 32;
 const RESOURCE_EVENT: &str = "allmystuff://performance-observation";
 const TEMPERATURE_EVENT: &str = "allmystuff://performance-thermal";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Sampling {
+    foreground_ms: u64,
+    background_ms: u64,
+    revision: u64,
+}
+
+impl Default for Sampling {
+    fn default() -> Self {
+        Self {
+            foreground_ms: 2_000,
+            background_ms: 30_000,
+            revision: 0,
+        }
+    }
+}
+
+impl Sampling {
+    fn valid(self) -> bool {
+        [self.foreground_ms, self.background_ms]
+            .into_iter()
+            .all(|ms| (MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&ms))
+    }
+
+    fn interval(self, foreground: bool) -> Duration {
+        Duration::from_millis(if foreground {
+            self.foreground_ms
+        } else {
+            self.background_ms
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SamplingPatch {
+    foreground_ms: Option<u64>,
+    background_ms: Option<u64>,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,20 +87,26 @@ struct Temperature {
 #[derive(Deserialize)]
 pub(crate) struct Interest {
     pub(crate) reader: String,
-    pub(crate) background_ms: u64,
-    pub(crate) foreground_ms: Option<u64>,
+    pub(crate) foreground: bool,
     pub(crate) observed_at: Option<u64>,
 }
 
 struct Reader {
-    expires: Instant,
-    background: Duration,
-    foreground: Option<(Duration, Instant)>,
+    last_heartbeat: Instant,
+    last_progress: Instant,
     observed_at: Option<u64>,
+}
+
+impl Reader {
+    fn foreground_until(&self, sampling: Sampling) -> Instant {
+        (self.last_heartbeat + HEARTBEAT_GRACE)
+            .min(self.last_progress + HEARTBEAT_GRACE.max(sampling.interval(true) * 2))
+    }
 }
 
 #[derive(Default)]
 struct State {
+    sampling: Sampling,
     readers: HashMap<String, Reader>,
     observations: VecDeque<Observation>,
     temperatures: VecDeque<Temperature>,
@@ -76,25 +123,16 @@ impl State {
     }
 
     fn expire(&mut self, now: Instant) {
-        self.readers.retain(|_, reader| reader.expires > now);
+        self.readers
+            .retain(|_, reader| reader.last_heartbeat + READER_EXPIRY > now);
     }
 
     fn interval(&self, now: Instant) -> Duration {
-        let background = self
-            .readers
-            .values()
-            .map(|reader| reader.background)
-            .min()
-            .unwrap_or(BACKGROUND);
-        let foreground = self.readers.values().filter_map(|reader| {
-            reader
-                .foreground
-                .filter(|(_, until)| *until > now)
-                .map(|(interval, _)| interval)
-        });
-        foreground
-            .min()
-            .map_or(background, |rate| rate.min(background))
+        self.sampling.interval(
+            self.readers
+                .values()
+                .any(|reader| reader.foreground_until(self.sampling) > now),
+        )
     }
 
     fn next_expiry(&self, now: Instant) -> Option<Instant> {
@@ -102,23 +140,21 @@ impl State {
             .values()
             .flat_map(|reader| {
                 [
-                    Some(reader.expires),
-                    reader.foreground.map(|(_, until)| until),
+                    reader.last_heartbeat + READER_EXPIRY,
+                    reader.foreground_until(self.sampling),
                 ]
             })
-            .flatten()
             .filter(|until| *until > now)
             .min()
     }
 
     fn heartbeat(&mut self, interest: Interest, now: Instant) -> Result<(), String> {
-        let valid_interval = |ms| (MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&ms);
-        if interest.reader.is_empty()
-            || interest.reader.len() > 64
-            || !valid_interval(interest.background_ms)
-            || interest.foreground_ms.is_some_and(|ms| !valid_interval(ms))
-        {
-            return Err("Invalid Performance reader or interval.".into());
+        if interest.reader.is_empty() || interest.reader.len() > 64 {
+            return Err("Invalid Performance reader.".into());
+        }
+        if !interest.foreground {
+            self.readers.remove(&interest.reader);
+            return Ok(());
         }
         self.expire(now);
         let observed_at = interest.observed_at.filter(|time| {
@@ -130,28 +166,16 @@ impl State {
             return Err("Too many local Performance readers.".into());
         }
         let entry = self.readers.entry(interest.reader).or_insert(Reader {
-            expires: now,
-            background: BACKGROUND,
-            foreground: None,
+            // Opening earns a grace period. Renewals are tied to samples
+            // that made it all the way to a live webview.
+            last_heartbeat: now,
+            last_progress: now,
             observed_at: None,
         });
-        let progressed = observed_at.is_some_and(|time| Some(time) > entry.observed_at);
-        let opening = entry.foreground.is_none();
-        entry.expires = now + READER_EXPIRY;
-        entry.background = Duration::from_millis(interest.background_ms);
-        entry.foreground = interest.foreground_ms.map(|ms| {
-            let interval = Duration::from_millis(ms);
-            // Opening earns a short grace period. Subsequent renewals have to
-            // acknowledge a newer observation that reached the webview.
-            let until = if opening || progressed {
-                now + HEARTBEAT_GRACE.max(interval * 2)
-            } else {
-                entry.foreground.unwrap().1
-            };
-            (interval, until.min(entry.expires))
-        });
-        if progressed {
+        entry.last_heartbeat = now;
+        if observed_at > entry.observed_at {
             entry.observed_at = observed_at;
+            entry.last_progress = now;
         }
         Ok(())
     }
@@ -160,20 +184,70 @@ impl State {
 #[derive(Default)]
 pub(crate) struct Stream {
     state: Mutex<State>,
+    sampling_path: Option<PathBuf>,
+    sampling_write: Mutex<()>,
     changed: Notify,
     updated: Notify,
 }
 
 impl Stream {
+    pub(crate) fn load(directory: Option<PathBuf>) -> Self {
+        fn read(path: PathBuf) -> Option<Sampling> {
+            let settings: Sampling = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+            settings.valid().then_some(settings)
+        }
+        let sampling_path = directory
+            .as_ref()
+            .map(|dir| dir.join("allmystuff-performance-sampling.json"));
+        let sampling = sampling_path
+            .clone()
+            .and_then(read)
+            .or_else(|| directory.and_then(|dir| read(dir.join("allmystuff-performance.json"))))
+            .unwrap_or_default();
+        Self {
+            state: Mutex::new(State {
+                sampling,
+                ..State::default()
+            }),
+            sampling_path,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn sampling(&self) -> Sampling {
+        self.state.lock().sampling
+    }
+
+    pub(crate) fn set_sampling(&self, patch: SamplingPatch) -> Result<Sampling, String> {
+        let _write = self.sampling_write.lock();
+        let current = self.sampling();
+        let mut next = Sampling {
+            foreground_ms: patch.foreground_ms.unwrap_or(current.foreground_ms),
+            background_ms: patch.background_ms.unwrap_or(current.background_ms),
+            ..current
+        };
+        if !next.valid() {
+            return Err("Choose sampling intervals from 0.5 to 60 seconds.".into());
+        }
+        if current == next {
+            return Ok(current);
+        }
+        next.revision = next.revision.saturating_add(1);
+        let path = self
+            .sampling_path
+            .as_deref()
+            .ok_or("Performance settings have no state directory.")?;
+        let bytes = serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?;
+        crate::persist::write_atomic(path, &bytes)
+            .map_err(|error| format!("Couldn't save Performance sampling intervals: {error}"))?;
+        self.state.lock().sampling = next;
+        self.changed.notify_one();
+        Ok(next)
+    }
     pub(crate) fn heartbeat(&self, interest: Interest) -> Result<Value, String> {
         self.state.lock().heartbeat(interest, Instant::now())?;
         self.changed.notify_one();
         Ok(Value::Null)
-    }
-
-    pub(crate) fn unsubscribe(&self, reader: &str) {
-        self.state.lock().readers.remove(reader);
-        self.changed.notify_one();
     }
 
     pub(crate) fn history(&self) -> Value {
@@ -243,10 +317,11 @@ pub(crate) async fn run(
     let stream_id = format!("{}:{epoch_ms}", std::process::id());
     let mut last_started = None;
     let mut previous_time = None;
+    let mut published_sampling = None;
     let mut thermal = None::<tokio::task::JoinHandle<()>>;
     loop {
         let now = Instant::now();
-        let (interval, wake) = {
+        let (interval, wake, sampling) = {
             let mut state = stream.state.lock();
             state.expire(now);
             let interval = state.interval(now);
@@ -257,8 +332,17 @@ pub(crate) async fn run(
             };
             let due = last_started.map(|last| last + delay).unwrap_or(now);
             let wake = state.next_expiry(now).map_or(due, |expiry| expiry.min(due));
-            (interval, wake)
+            (interval, wake, state.sampling)
         };
+        if published_sampling != Some(sampling) {
+            publish(
+                &broadcaster,
+                "allmystuff://performance-sampling",
+                json!(sampling),
+            )
+            .await;
+            published_sampling = Some(sampling);
+        }
         if wake > now {
             tokio::select! {
                 _ = sleep_until(wake) => {}
@@ -353,11 +437,10 @@ fn unix_ms() -> u64 {
 mod tests {
     use super::*;
 
-    fn interest(id: &str, interval: Option<u64>, observed_at: Option<u64>) -> Interest {
+    fn interest(id: &str, foreground: bool, observed_at: Option<u64>) -> Interest {
         Interest {
             reader: id.into(),
-            background_ms: 30_000,
-            foreground_ms: interval,
+            foreground,
             observed_at,
         }
     }
@@ -375,30 +458,31 @@ mod tests {
     }
 
     #[test]
-    fn readers_share_the_fastest_live_rate_until_each_lease_ends() {
+    fn foreground_sampling_continues_until_each_reader_lease_ends() {
         let start = Instant::now();
         let mut state = State::default();
-        assert_eq!(state.interval(start), BACKGROUND);
+        assert_eq!(state.interval(start), Duration::from_secs(30));
+        state.heartbeat(interest("ams", true, None), start).unwrap();
         state
-            .heartbeat(interest("ams", Some(1_000), None), start)
+            .heartbeat(interest("support", true, None), start)
             .unwrap();
-        state
-            .heartbeat(interest("support", Some(2_000), None), start)
-            .unwrap();
-        assert_eq!(state.interval(start), Duration::from_secs(1));
+        assert_eq!(state.interval(start), Duration::from_secs(2));
         state.observations.push_back(reading(2));
         let later = start + Duration::from_secs(10);
         state
-            .heartbeat(interest("support", Some(2_000), Some(2)), later)
+            .heartbeat(interest("support", true, Some(2)), later)
             .unwrap();
         assert_eq!(
             state.interval(start + HEARTBEAT_GRACE),
             Duration::from_secs(2)
         );
         state
-            .heartbeat(interest("support", None, Some(2)), later + HEARTBEAT_GRACE)
+            .heartbeat(interest("support", false, Some(2)), start + HEARTBEAT_GRACE)
             .unwrap();
-        assert_eq!(state.interval(later + HEARTBEAT_GRACE), BACKGROUND);
+        assert_eq!(
+            state.interval(start + HEARTBEAT_GRACE),
+            Duration::from_secs(30)
+        );
     }
 
     #[test]
@@ -407,27 +491,70 @@ mod tests {
         let mut state = State::default();
         state.observations.push_back(reading(1));
         state
-            .heartbeat(interest("ams", Some(2_000), Some(1)), start)
+            .heartbeat(interest("ams", true, Some(1)), start)
             .unwrap();
         let expired = start + HEARTBEAT_GRACE;
         assert_eq!(state.next_expiry(start), Some(expired));
         for seconds in [5, 10, 15, 20] {
             let now = start + Duration::from_secs(seconds);
             state
-                .heartbeat(interest("ams", Some(2_000), Some(1)), now)
+                .heartbeat(interest("ams", true, Some(1)), now)
                 .unwrap();
         }
-        assert_eq!(state.interval(expired), BACKGROUND);
+        assert_eq!(state.interval(expired), Duration::from_secs(30));
         let resumed = start + Duration::from_secs(21);
         state
-            .heartbeat(interest("ams", Some(2_000), Some(2)), resumed)
+            .heartbeat(interest("ams", true, Some(2)), resumed)
             .unwrap();
-        assert_eq!(state.interval(resumed), BACKGROUND);
+        assert_eq!(state.interval(resumed), Duration::from_secs(30));
         state.observations.push_back(reading(2));
         state
-            .heartbeat(interest("ams", Some(2_000), Some(2)), resumed)
+            .heartbeat(interest("ams", true, Some(2)), resumed)
             .unwrap();
         assert_eq!(state.interval(resumed), Duration::from_secs(2));
+    }
+
+    #[test]
+    fn sampling_changes_keep_existing_leases_and_survive_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().to_path_buf();
+        std::fs::write(
+            path.join("allmystuff-performance.json"),
+            br#"{"backgroundMs":60000,"opacity":70}"#,
+        )
+        .unwrap();
+        let stream = Stream::load(Some(path.clone()));
+        assert_eq!(stream.sampling().background_ms, 60_000);
+        let now = Instant::now();
+        stream
+            .state
+            .lock()
+            .heartbeat(interest("ams", true, None), now)
+            .unwrap();
+        let from_support = stream
+            .set_sampling(SamplingPatch {
+                foreground_ms: Some(5_000),
+                background_ms: None,
+            })
+            .unwrap();
+        assert_eq!(from_support.interval(false), Duration::from_secs(60));
+        assert_eq!(stream.state.lock().interval(now), Duration::from_secs(5));
+
+        let from_ams = stream
+            .set_sampling(SamplingPatch {
+                foreground_ms: None,
+                background_ms: Some(15_000),
+            })
+            .unwrap();
+        stream.heartbeat(interest("ams", false, None)).unwrap();
+        assert_eq!(stream.state.lock().interval(now), Duration::from_secs(15));
+        assert!(stream
+            .set_sampling(SamplingPatch {
+                foreground_ms: Some(499),
+                background_ms: None
+            })
+            .is_err());
+        assert_eq!(Stream::load(Some(path)).sampling(), from_ams);
     }
 
     #[tokio::test]

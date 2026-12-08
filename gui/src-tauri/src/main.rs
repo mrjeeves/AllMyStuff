@@ -161,11 +161,24 @@ async fn set_performance_foreground(
     performance_monitor::heartbeat(
         &state.node,
         window.label(),
-        state.performance_settings.get(),
         foreground,
         observed_at,
     )
     .await
+}
+
+#[tauri::command]
+async fn performance_sampling(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    patch: Option<Value>,
+) -> Result<Value, String> {
+    if !performance_monitor::is_reader(window.label())
+        || (patch.is_some() && window.label() != "main")
+    {
+        return Err("Use Performance settings in the main window.".into());
+    }
+    performance_monitor::sampling(&state.node, patch).await
 }
 
 #[tauri::command]
@@ -6026,6 +6039,7 @@ fn main() {
             share_grant,
             fleet_storage_status,
             set_performance_foreground,
+            performance_sampling,
             performance_settings,
             set_performance_settings,
             performance_history,

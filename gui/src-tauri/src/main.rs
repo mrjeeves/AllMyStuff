@@ -1343,6 +1343,7 @@ async fn open_secondary_window(
     let build_label = label.to_string();
     let build_title = title.to_string();
     let performance_popout = label == performance_monitor::WINDOW_LABEL;
+    let application_popout = label.starts_with("video-app-");
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
             && build_app.state::<AppState>().performance_settings.get().always_on_top;
@@ -1355,6 +1356,7 @@ async fn open_secondary_window(
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
+        .accept_first_mouse(application_popout)
         .always_on_top(always_on_top)
         // Do not flash a native window that has no working app inside it.
         .visible(false);
@@ -3501,6 +3503,21 @@ async fn open_video_window(
             ))
         }
     };
+    let application = key.starts_with("cap:") && key.contains(":application:");
+    let mut location = format!("index.html?video={}&decoder={decoder}", query_encode(&key));
+    if key
+        .strip_prefix("cap:")
+        .and_then(|source| source.rsplit_once(":application:cpl-"))
+        .is_some_and(|(node, id)| {
+            !node.is_empty()
+                && id.len() == 32
+                && id
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    {
+        location.push_str(&format!("&applet={}", query_encode(&title)));
+    }
     let mut placement = secondary_window::InitialPlacement::from((880.0, 560.0));
     let label = if let Some(console) = console {
         let source = key
@@ -3526,6 +3543,8 @@ async fn open_video_window(
             },
         );
         label
+    } else if application {
+        format!("video-app-{}", window_slug(&key))
     } else {
         format!("video-{}", window_slug(&key))
     };
@@ -3534,14 +3553,55 @@ async fn open_video_window(
         &label,
         // The key carries capability/route ids (colons, the route arrow) —
         // percent-encode so the query survives; URLSearchParams decodes.
-        format!("index.html?video={}&decoder={decoder}", query_encode(&key)),
+        location,
         &title,
         placement,
-        (380.0, 260.0),
+        VIDEO_WINDOW_MIN_SIZE,
         AUMID_VIDEO,
     )
     .await?;
     Ok(app.get_webview_window(&label).is_some())
+}
+
+const VIDEO_WINDOW_MIN_SIZE: (f64, f64) = (380.0, 260.0);
+
+/// Apply the host dialog's drawable size to the local application viewer.
+#[tauri::command]
+async fn set_application_window_size(
+    window: tauri::Window,
+    fixed: Option<allmystuff_protocol::app::FixedApplicationSize>,
+) -> Result<(), String> {
+    if !window.label().starts_with("video-app-") {
+        return Err("Only application viewers can follow a fixed tool window.".into());
+    }
+    let Some(fixed) = fixed else {
+        window.set_resizable(true).map_err(|e| e.to_string())?;
+        return window
+            .set_min_size(Some(tauri::LogicalSize::new(
+                VIDEO_WINDOW_MIN_SIZE.0,
+                VIDEO_WINDOW_MIN_SIZE.1,
+            )))
+            .map_err(|e| e.to_string());
+    };
+    if !(1..=32768).contains(&fixed.width)
+        || !(1..=32768).contains(&fixed.height)
+        || !(100..=8000).contains(&fixed.scale_milli)
+    {
+        return Err("Invalid fixed application size.".into());
+    }
+    if window.is_resizable().map_err(|e| e.to_string())? {
+        if window.is_fullscreen().map_err(|e| e.to_string())? {
+            window.set_fullscreen(false).map_err(|e| e.to_string())?;
+        }
+        if window.is_maximized().map_err(|e| e.to_string())? {
+            window.unmaximize().map_err(|e| e.to_string())?;
+        }
+        window
+            .set_min_size(None::<tauri::PhysicalSize<u32>>)
+            .map_err(|e| e.to_string())?;
+        window.set_resizable(false).map_err(|e| e.to_string())?;
+    }
+    secondary_window::fit_fixed_application_window(&window, fixed).await
 }
 
 #[derive(serde::Deserialize)]
@@ -6012,6 +6072,7 @@ fn main() {
             saved_console_popouts,
             record_console_window,
             open_video_window,
+            set_application_window_size,
             term_send,
             term_watch,
             fleet_service_profiles,

@@ -1621,6 +1621,7 @@ export type VideoHostStatus = {
     | "display_asleep"
     | "no_monitor"
     | "grab_failed"
+    | "application_closed"
     | "no_camera"
     | "camera_failed";
   detail?: string | null;
@@ -1642,6 +1643,20 @@ export async function watchVideoStatus(
     },
   );
   return () => unlisten();
+}
+
+export async function watchControlPanelApplets(
+  routeId: string,
+  open: (key: string, title: string) => void,
+): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ route: string; key: string; title: string }>(
+    "allmystuff://control-panel-applet",
+    ({ payload }) => {
+      if (payload.route === routeId) open(payload.key, payload.title);
+    },
+  );
 }
 
 // ---- terminal (the mesh-native shell) ----------------------------------
@@ -2928,6 +2943,13 @@ export interface ToolboxRun {
   result: { success: boolean; output: string } | null;
 }
 
+export interface ToolboxFixAll {
+  id: string;
+  running: boolean;
+  message: string;
+  runs: string[];
+}
+
 export interface ToolboxHealthAction {
   tool: string;
   label: string;
@@ -2969,9 +2991,15 @@ export interface ToolboxEventHistory {
 }
 
 export const toolboxCatalog = (node: string) =>
-  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
+  requiredInvoke<{ tools: ToolboxTool[]; wizard?: boolean; recent_events?: boolean; fix_all?: boolean }>("toolbox", { node, operation: { kind: "catalog" } });
 export const toolboxHealth = (node: string) =>
   requiredInvoke<{ checks: ToolboxCheck[]; elevated: boolean }>("toolbox", { node, operation: { kind: "health" } });
+export const toolboxCachedHealth = () =>
+  requiredInvoke<{ checks: ToolboxCheck[] }>("toolbox", { node: "local", operation: { kind: "cached_health" } });
+export const toolboxFixAll = (node: string) =>
+  requiredInvoke<ToolboxFixAll>("toolbox", { node, operation: { kind: "fix_all" } });
+export const toolboxFixAllStatus = (node: string) =>
+  requiredInvoke<ToolboxFixAll | null>("toolbox", { node, operation: { kind: "fix_all_status" } });
 export const toolboxRecentEvents = (node: string) =>
   requiredInvoke<ToolboxEventHistory>("toolbox", { node, operation: { kind: "recent_events" } });
 export async function onToolboxHealthChanged(callback: () => void): Promise<() => void> {
@@ -2982,10 +3010,19 @@ export const toolboxStart = (node: string, tool: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "start", tool } });
 export const toolboxStatus = (node: string, run: string) =>
   requiredInvoke<ToolboxRun>("toolbox", { node, operation: { kind: "status", run } });
+export interface FixedApplicationSize {
+  width: number;
+  height: number;
+  scale_milli: number;
+}
+
+export const setApplicationWindowSize = (fixed: FixedApplicationSize | null) =>
+  requiredInvoke<void>("set_application_window_size", { fixed });
+
 export const toolboxResizeWindow = (
   node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,
 ) =>
-  requiredInvoke<object>("toolbox", {
+  requiredInvoke<{ fixed_window?: FixedApplicationSize | null }>("toolbox", {
     node, operation: {
       kind: "resize_window", tool, width, height,
       logical: viewerScaleMilli === undefined,

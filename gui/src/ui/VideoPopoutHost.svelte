@@ -19,17 +19,19 @@
   let { target }: { target: string } = $props();
 
   let attempted = $state(false);
+  const appletTitle = new URLSearchParams(window.location.search).get("applet");
 
   const capId = $derived(target.startsWith("cap:") ? target.slice(4) : null);
   const routeId = $derived(target.startsWith("share:") ? target.slice(6) : null);
 
   const ready = $derived.by(() => {
-    if (capId) return !!app.capability(capId);
+    if (capId) return !!app.capability(capId) && (!appletTitle || app.canStartAppletPopout());
     if (routeId) return app.catalog.routes.some((r) => r.id === routeId);
     return false;
   });
 
   onMount(() => {
+    if (capId && appletTitle) app.setControlPanelApplet(capId, appletTitle);
     void app.init();
   });
 

@@ -82,7 +82,14 @@ pub enum InputAction {
         screen: Option<u32>,
     },
     /// `button`: 0 left, 1 middle, 2 right (the DOM convention).
-    MouseButton { button: u8, down: bool },
+    MouseButton {
+        button: u8,
+        down: bool,
+        /// Normalized position inside an application capture. Keep the
+        /// pointer and click together even when the click activates it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<[f64; 2]>,
+    },
     /// Scroll in wheel lines (positive = down / right).
     Wheel { dx: f64, dy: f64 },
     /// `key` is the DOM `KeyboardEvent.key` value — a printable character
@@ -883,6 +890,8 @@ pub enum VideoStatusState {
     /// that never granted, a locked session…) — `detail` carries the OS
     /// error text.
     GrabFailed,
+    /// A remote application window ended on its host.
+    ApplicationClosed,
     /// The camera a video route names isn't there (unplugged since the
     /// scan, and no other camera to fall back to).
     NoCamera,
@@ -908,6 +917,7 @@ impl<'de> Deserialize<'de> for VideoStatusState {
             "display_asleep" => VideoStatusState::DisplayAsleep,
             "no_monitor" => VideoStatusState::NoMonitor,
             "grab_failed" => VideoStatusState::GrabFailed,
+            "application_closed" => VideoStatusState::ApplicationClosed,
             "no_camera" => VideoStatusState::NoCamera,
             "camera_failed" => VideoStatusState::CameraFailed,
             _ => VideoStatusState::Unknown,
@@ -1143,6 +1153,12 @@ mod tests {
             InputAction::MouseButton {
                 button: 2,
                 down: true,
+                position: None,
+            },
+            InputAction::MouseButton {
+                button: 0,
+                down: true,
+                position: Some([0.25, 0.75]),
             },
             InputAction::Wheel { dx: 0.0, dy: -3.0 },
             InputAction::Key {

@@ -193,6 +193,16 @@ pub mod video;
 #[cfg(not(feature = "host"))]
 #[path = "stubs/video.rs"]
 pub mod video;
+/// Events the capture worker sends back to its route.
+pub enum VideoCaptureEvent {
+    Status(allmystuff_session::VideoStatusState, Option<String>),
+    #[cfg(all(windows, feature = "host"))]
+    ControlPanelApplet {
+        tool: String,
+        title: String,
+    },
+}
+
 pub mod video_decode;
 pub(crate) mod video_frame_timing;
 pub(crate) mod video_handoff;

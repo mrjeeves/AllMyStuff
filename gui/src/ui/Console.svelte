@@ -34,6 +34,7 @@
   import { makeRelativeMotionForwarder } from "../relative-motion";
   import { makeTouchMouse, type ViewTransform } from "../console-touch";
   import { app } from "../store.svelte";
+  import { isApplicationCapability } from "../catalog";
   import { kvmPowerActions } from "../kvm-power-actions";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
   import {
@@ -99,11 +100,10 @@
   const kvmPowerOn = $derived(consoleKvm ? app.kvmPowerIndicatorOn(consoleKvm.id) : false);
   const inputs = $derived(node ? app.consoleVideoInputs(node.id) : []);
   const selectedId = $derived(app.consoleInput);
-  const selected = $derived<Capability | null>(
-    (selectedId
-      ? inputs.find((input) => input.id === selectedId) ?? app.capability(selectedId)
-      : null) ?? null,
-  );
+  const selected = $derived.by(() => {
+    const cap = selectedId ? inputs.find((input) => input.id === selectedId) ?? app.capability(selectedId) : null;
+    return cap && !isApplicationCapability(cap) ? cap : null;
+  });
   // Auto-select the first input (the screen leads the list) once the remote's
   // video sources land. The console opens before the caps arrive, so the
   // open-time pick can come up empty; pick reactively when they show up. Guarded

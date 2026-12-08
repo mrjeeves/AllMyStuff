@@ -255,7 +255,65 @@ platform_dispatch!(
 platform_dispatch!(platform_cameras, Vec<Camera>, collect_cameras);
 platform_dispatch!(platform_inputs, Vec<InputDevice>, collect_inputs);
 platform_dispatch!(platform_usb, Vec<UsbDevice>, collect_usb);
+platform_dispatch!(
+    platform_kvm_usb_serials,
+    Vec<String>,
+    collect_kvm_usb_serials
+);
 platform_dispatch!(platform_listening, Vec<ListeningService>, collect_listening);
+
+/// Read managed USB serials visible to this computer now, separately from the
+/// general inventory. Keep duplicates so ambiguous matches can be rejected.
+pub fn kvm_usb_serials() -> Vec<String> {
+    platform_kvm_usb_serials()
+}
+
+fn managed_kvm_serial(value: &str) -> Option<&str> {
+    let value = value.trim();
+    let suffix = value.strip_prefix("CEC")?;
+    (suffix.len() == 32
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)))
+    .then_some(value)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_usb_device_serial(id: &str) -> Option<&str> {
+    let (bus, device) = id.split_once('\\')?;
+    let (hardware, serial) = device.split_once('\\')?;
+    // Composite interfaces have their own instance ids and a &MI_ suffix.
+    if !bus.eq_ignore_ascii_case("USB")
+        || hardware.len() != 17
+        || !hardware.starts_with("VID_")
+        || !hardware.get(8..)?.starts_with("&PID_")
+    {
+        return None;
+    }
+    managed_kvm_serial(serial)
+}
+
+#[cfg(test)]
+#[test]
+fn windows_usb_match_only_uses_the_physical_device_serial() {
+    let serial = "CEC0123456789ABCDEF0123456789ABCDEF";
+    assert_eq!(
+        windows_usb_device_serial(&format!(r"USB\VID_3346&PID_1009\{serial}")),
+        Some(serial)
+    );
+    assert_eq!(
+        windows_usb_device_serial(&format!(r"USB\VID_3346&PID_1009&MI_01\{serial}")),
+        None
+    );
+    assert_eq!(
+        windows_usb_device_serial(r"USB\VID_3346&PID_1009\0123456789ABCDEF"),
+        None
+    );
+    assert_eq!(
+        windows_usb_device_serial(r"USB\VID_3346&PID_1009\6&327FFA&0&0002"),
+        None
+    );
+}
 
 /// Fill in NVIDIA VRAM + model from `nvidia-smi` when it's on PATH.
 /// amdgpu reports VRAM through sysfs already (handled in `linux.rs`);

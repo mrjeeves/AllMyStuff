@@ -937,10 +937,25 @@ pub enum AppControl {
     /// rules. Its presence dropping and returning is the confirmation. An
     /// older receiver decodes this as [`AppControl::Unknown`] and ignores it.
     RestartDevice,
+    /// A native applet opened by the viewer of this Control Panel route.
+    /// The token is scoped to that peer and is never advertised in discovery.
+    ControlPanelApplet {
+        route: String,
+        tool: String,
+        title: String,
+    },
     /// An app-level command a newer build introduced. Ignored here rather
     /// than failing the enclosing [`ControlMessage`].
     #[serde(other)]
     Unknown,
+}
+
+/// The native drawable size of a fixed-size remote application window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedApplicationSize {
+    pub width: u32,
+    pub height: u32,
+    pub scale_milli: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -948,6 +963,9 @@ pub enum AppControl {
 pub enum ToolboxOperation {
     Catalog,
     Health,
+    CachedHealth,
+    FixAll,
+    FixAllStatus,
     RecentEvents,
     Start {
         tool: String,
@@ -1008,6 +1026,9 @@ pub struct KvmAdvert {
     /// shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<NodeId>,
+    /// SHA-256 of the appliance's managed USB serial, when its gadget exposes it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub usb_id: String,
     /// The [`SiteAdvert::id`] (one of [`NodeProfile::sites`]) that serves the
     /// KVM's own web UI — the "Open KVM" button maps and opens this. Empty
     /// when the KVM hasn't named one; the UI then falls back to the first
@@ -1113,6 +1134,12 @@ pub enum KvmControl {
     /// KVM strips a machine of its out-of-band screen/keyboard, so it never
     /// rides the quick graph drawer.
     Detach,
+    /// Apply a USB-confirmed move only if the KVM still has the expected binding.
+    Reassign {
+        node: NodeId,
+        label: String,
+        previous_host: NodeId,
+    },
     /// "Join this mesh too." Adds `network_id` to the KVM's mesh memberships
     /// ([`KvmAdvert::meshes`]) — the fleet-owner tool for walking a device
     /// onto another venue (a site mesh, a lab mesh) without touching its

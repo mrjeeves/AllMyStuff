@@ -35,14 +35,18 @@
     observeWindowFullscreen,
     onThisWindowClose,
     onThisWindowResize,
+    openVideoWindow,
     sendInput,
+    setApplicationWindowSize,
     setMacRelativePointerCapture,
     toolboxResizeWindow,
     toggleWindowFullscreen,
     tuneRoute,
     videoWindowDecoderPreference,
+    watchControlPanelApplets,
     watchVideo,
     watchVideoStatus,
+    type FixedApplicationSize,
     type StreamTune,
     type VideoHostStatus,
   } from "../tauri";
@@ -67,6 +71,7 @@
    *  stream to shape. */
   const ownsRoute = $derived(!!capId);
   let hasFrame = $state(false);
+  let hostStatus = $state<VideoHostStatus | null>(null);
   // The window keeps its application chrome even if the peer disappears
   // from the catalog during a disconnect.
   const application = $derived(capId?.includes(":application:") === true || sourceCap?.origin === "application");
@@ -76,7 +81,7 @@
    *  frame maps back onto the remote desktop (a camera feed has no
    *  sensible mapping, so it stays a pure viewing surface). */
   const controlActive = $derived(!!controlRoute && sourceCap?.media === "display" &&
-    (!application || (hasFrame && app.routeStates[controlRoute]?.state === "active")));
+    (!application || (hasFrame && !hostStatus && app.routeStates[controlRoute]?.state === "active")));
   // Which remote monitor coordinates normalize over (a `screen:<id>`
   // input); undefined = the primary, and what camera streams send.
   const controlScreen = $derived.by(() => {
@@ -203,7 +208,6 @@
   // effective panel shows it beside the sender's target when co-located.
   let recvMbps = $state(0);
   let inBytes = 0;
-  let hostStatus = $state<VideoHostStatus | null>(null);
   let fullscreen = $state(false);
   let windowFocused = $state(false);
 
@@ -268,18 +272,51 @@
     ? sourceCap?.node : undefined);
   const fitBackingPixels = $derived(sourceMachine?.features?.includes("toolbox-window-fit-v2") === true);
   const fitTool = $derived(capId?.split(":application:").at(1));
+  let fixedWindow = $state<{
+    route: string;
+    size: FixedApplicationSize;
+    frameWidth: number;
+    frameHeight: number;
+  } | null>(null);
+  const fixedLayout = $derived(fixedWindow?.route === app.videoPopoutLive ? fixedWindow : null);
+  let lockedViewer = false;
+  $effect(() => {
+    const size = fixedLayout?.size;
+    if (!size && !lockedViewer) return;
+    lockedViewer = !!size;
+    void setApplicationWindowSize(size ?? null)
+      .catch((error) => console.debug("Could not set the application viewer size", error));
+  });
   $effect(() => {
     const stage = stageEl;
     if (!stage || !application) return;
     const node = fitNode;
     const tool = fitTool;
     const precise = fitBackingPixels;
-    const resize = node && tool && hasFrame && routeState === "active"
-      ? scheduleApplicationResize((width, height, scale) => precise
-        ? toolboxResizeWindow(node, tool, width, height, scale)
-        : toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale)))
-      : undefined;
+    const route = app.videoPopoutLive;
+    const fixed = fixedLayout;
+    // Fixed windows drive the viewer. Ask for new native geometry only if
+    // the stream's dimensions change, which can also mean an encoder resize.
+    const hostSizeChanged = fixed && (fixed.frameWidth !== frameW || fixed.frameHeight !== frameH);
     let closed = false;
+    const resize = node && tool && route && hasFrame && routeState === "active" && (!fixed || hostSizeChanged)
+      ? scheduleApplicationResize(async (width, height, scale) => {
+        const frameWidth = frameW;
+        const frameHeight = frameH;
+        const { fixed_window: size } = precise
+          ? await toolboxResizeWindow(node, tool, width, height, scale)
+          : await toolboxResizeWindow(node, tool, Math.round(width * 1000 / scale), Math.round(height * 1000 / scale));
+        if (closed) return;
+        if (!size) {
+          if (fixed) fixedWindow = null;
+          return;
+        }
+        const previous = fixed?.size;
+        const sameSize = previous?.width === size.width
+          && previous.height === size.height && previous.scale_milli === size.scale_milli;
+        fixedWindow = { route, size: sameSize ? previous : size, frameWidth, frameHeight };
+      })
+      : undefined;
     let pendingMeasure: number | undefined;
     let unlisten: (() => void) | undefined;
     let displayDensity: MediaQueryList | undefined;
@@ -382,6 +419,27 @@
     return () => clearTimeout(t);
   });
 
+  // Only the parent Control Panel viewer acts on its route's applet notices.
+  $effect(() => {
+    const route = app.videoPopoutLive;
+    if (fitTool !== "control_panel" || !route) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void watchControlPanelApplets(route, (key, title) => {
+      if (disposed) return;
+      void openVideoWindow(key, title).then((opened) => {
+        if (!opened) app.toast("warn", "Could not open the Control Panel applet.");
+      });
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  });
+
   // Follow the stream: watch its packets while the window lives. The
   // rewatch counter re-runs this when a console window booting briefly
   // claimed the same route's watch slot (claims replace each other; the
@@ -407,6 +465,11 @@
 
     void watchVideoStatus(route, (s) => {
       if (cancelled) return;
+      if (fitTool?.startsWith("cpl-") && s.state === "application_closed") {
+        keys.releaseAll();
+        void app.closeVideoPopout();
+        return;
+      }
       hostStatus = s.state === "ok" ? null : s;
     }).then((u) => {
       if (cancelled) u();
@@ -704,8 +767,12 @@
     const p = norm(e);
     if (!p) return;
     e.preventDefault();
-    send({ kind: "mouse_move", ...p, screen: controlScreen });
-    send({ kind: "mouse_button", button: e.button, down });
+    if (application && sourceMachine?.features?.includes("toolbox-positioned-input-v1")) {
+      send({ kind: "mouse_button", button: e.button, down, position: [p.x, p.y] });
+    } else {
+      send({ kind: "mouse_move", ...p, screen: controlScreen });
+      send({ kind: "mouse_button", button: e.button, down });
+    }
   }
   function onWheel(e: WheelEvent) {
     if (!controlActive || !norm(e)) return;

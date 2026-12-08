@@ -67,6 +67,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+use crate::VideoCaptureEvent;
 use allmystuff_session::{VideoFrame, VideoStatusState};
 
 use crate::wake;
@@ -96,7 +97,7 @@ pub enum VideoSource {
     /// [`crate::camera_capture`].
     Camera(String),
     #[cfg(windows)]
-    Application(String),
+    Application { tool: String, peer: String },
 }
 
 /// One capture tick's output, headed for the forwarder. (H.264 units
@@ -736,7 +737,7 @@ fn mjpeg_quality_for(bps: u32) -> u8 {
 
 /// The host side of a capture-status report: state + optional OS error
 /// text, forwarded to the viewer as a `vstat` media frame by the mesh.
-pub type OnStatus = Arc<dyn Fn(VideoStatusState, Option<String>) + Send + Sync>;
+pub type OnStatus = Arc<dyn Fn(VideoCaptureEvent) + Send + Sync>;
 
 /// Dedupe wrapper over [`OnStatus`]: only state *transitions* hit the
 /// wire, so a failing grab loop costs one frame, not one per tick.
@@ -758,7 +759,7 @@ impl StatusReporter {
         // The injector pulses the display awake on inbound clicks only
         // while a stream is dark — this transition is what tells it.
         wake::set_stream_dark(!matches!(state, VideoStatusState::Ok));
-        (self.cb)(state, detail);
+        (self.cb)(VideoCaptureEvent::Status(state, detail));
     }
 }
 
@@ -1028,7 +1029,7 @@ impl VideoBridge {
         on_status: S,
     ) where
         F: Fn(VideoPacket) -> bool + Send + Sync + 'static,
-        S: Fn(VideoStatusState, Option<String>) + Send + Sync + 'static,
+        S: Fn(VideoCaptureEvent) + Send + Sync + 'static,
     {
         // `Effect::StartMedia` is deduplicated by the session state machine,
         // so reaching this boundary means a real incarnation. A same-id
@@ -1042,7 +1043,7 @@ impl VideoBridge {
         }
         drop(displaced);
         #[cfg(windows)]
-        let tune = if matches!(&source, VideoSource::Application(_)) {
+        let tune = if matches!(&source, VideoSource::Application { .. }) {
             Tune {
                 mode: Some(Posture::Balanced),
                 link: tune.link,
@@ -1052,7 +1053,8 @@ impl VideoBridge {
             tune
         };
         #[cfg(windows)]
-        let application_close = matches!(&source, VideoSource::Application(_)).then(Arc::default);
+        let application_close =
+            matches!(&source, VideoSource::Application { .. }).then(Arc::default);
         self.spawn_route(
             route_id,
             mode,
@@ -1101,7 +1103,7 @@ impl VideoBridge {
                 return;
             };
             #[cfg(windows)]
-            if matches!(&route.source, VideoSource::Application(_)) {
+            if matches!(&route.source, VideoSource::Application { .. }) {
                 return;
             }
             route.tune.link
@@ -1188,7 +1190,7 @@ impl VideoBridge {
                 VideoSource::Screen { .. } => "screen",
                 VideoSource::Camera(_) => "camera",
                 #[cfg(windows)]
-                VideoSource::Application(_) => "Application",
+                VideoSource::Application { .. } => "Application",
             };
             if let Err(e) = run_capture(
                 &stop_thread,
@@ -1651,7 +1653,7 @@ fn run_capture(
     let mut reporter = StatusReporter::new(on_status);
 
     #[cfg(windows)]
-    if let VideoSource::Application(tool) = source {
+    if let VideoSource::Application { tool, peer } = source {
         let close = application_close.expect("application capture has window close state");
         let _awake = wake::DisplayAwake::hold("hosting an application window");
         let mut desktop = crate::win_privilege::DesktopFollower::new();
@@ -1661,10 +1663,12 @@ fn run_capture(
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
             return Err(error);
         }
-        let target = crate::win_app::open(tool, stop, close).inspect_err(|error| {
+        use crate::win_app::ApplicationWindow;
+
+        let application = crate::win_app::open(tool, stop, close).inspect_err(|error| {
             reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
         })?;
-        if !close.attach(&target) {
+        if !close.attach(&application) {
             return Ok(());
         }
         let fps = tune.fps().clamp(1, 15);
@@ -1672,16 +1676,10 @@ fn run_capture(
         let mut encoder = HealingEncoder::new(route_id, mode, (0, 0), tune, refresh, idr_ms, auto)?;
         let mut stats = StreamStats::new(route_id, encoder.mode());
         let mut capture = None;
+        let mut captured_window = None;
         let mut last_frame: Option<(Instant, xcap::image::RgbaImage)> = None;
         while !stop.load(Ordering::Acquire) {
             let began = Instant::now();
-            if !target.alive() {
-                reporter.report(
-                    VideoStatusState::GrabFailed,
-                    Some("The application was closed on the host.".into()),
-                );
-                return Ok(());
-            }
             desktop.follow();
             if desktop.on_secure_desktop() {
                 capture = None;
@@ -1690,7 +1688,48 @@ fn run_capture(
                     VideoStatusState::GrabFailed,
                     Some("Sign in to Windows to resume this application.".into()),
                 );
-            } else if target.minimized() {
+                std::thread::sleep(interval);
+                continue;
+            }
+            let target = match application.window() {
+                ApplicationWindow::Showing(window) => window,
+                ApplicationWindow::BetweenDialogs => {
+                    capture = None;
+                    last_frame = None;
+                    reporter.report(
+                        VideoStatusState::GrabFailed,
+                        Some("Waiting for the next application window…".into()),
+                    );
+                    std::thread::sleep(interval);
+                    continue;
+                }
+                ApplicationWindow::Closed => {
+                    reporter.report(
+                        VideoStatusState::ApplicationClosed,
+                        Some("The application was closed on the host.".into()),
+                    );
+                    return Ok(());
+                }
+            };
+            if let Some((tool, title)) = application.take_control_panel_applet(peer) {
+                (reporter.cb)(VideoCaptureEvent::ControlPanelApplet { tool, title });
+            }
+            if captured_window
+                .as_ref()
+                .is_none_or(|old| !Arc::ptr_eq(old, &target))
+            {
+                capture = None;
+                last_frame = None;
+                if captured_window.is_some() {
+                    reporter.report(
+                        VideoStatusState::GrabFailed,
+                        Some("Opening the next application window…".into()),
+                    );
+                }
+                captured_window = Some(target.clone());
+                refresh.store(true, Ordering::Relaxed);
+            }
+            if target.minimized() {
                 capture = None;
                 last_frame = None;
                 reporter.report(
@@ -1698,16 +1737,23 @@ fn run_capture(
                     Some("The application is minimized on the host.".into()),
                 );
             } else {
-                if capture.is_none() {
-                    capture = Some(target.capture().inspect_err(|error| {
-                        reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
-                    })?);
-                }
-                let result = capture.as_mut().expect("capture started")();
+                let result = (|| {
+                    if capture.is_none() {
+                        capture = Some(target.capture()?);
+                    }
+                    capture.as_mut().expect("capture started")()
+                })();
                 match result {
                     Ok(Some(image)) => last_frame = Some((began - Duration::from_secs(1), image)),
                     Ok(None) => {}
                     Err(error) => {
+                        // The previous HWND can close while its capture worker
+                        // is returning a frame. Rebind only if the dialog changed.
+                        if !matches!(application.window(), ApplicationWindow::Showing(window) if Arc::ptr_eq(&window, &target))
+                        {
+                            std::thread::sleep(interval);
+                            continue;
+                        }
                         reporter.report(VideoStatusState::GrabFailed, Some(error.clone()));
                         return Err(error);
                     }
@@ -1795,7 +1841,7 @@ fn run_capture(
         VideoSource::Screen { monitor, .. } => *monitor,
         VideoSource::Camera(_) => unreachable!("camera handled above"),
         #[cfg(windows)]
-        VideoSource::Application(_) => unreachable!("application handled above"),
+        VideoSource::Application { .. } => unreachable!("application handled above"),
     };
 
     // A hosted screen is active use the OS can't see: hold the display
@@ -7009,7 +7055,7 @@ mod tests {
                     peer: String::new(),
                 },
                 on_packet: Arc::new(|_| true),
-                on_status: Arc::new(|_, _| {}),
+                on_status: Arc::new(|_| {}),
                 refresh: Arc::new(AtomicBool::new(false)),
                 idr_ms: idr_ms.clone(),
                 tune: Tune::default(),
@@ -7056,7 +7102,7 @@ mod tests {
                     peer: String::new(),
                 },
                 on_packet: Arc::new(|_| true),
-                on_status: Arc::new(|_, _| {}),
+                on_status: Arc::new(|_| {}),
                 refresh: Arc::new(AtomicBool::new(false)),
                 idr_ms: Arc::new(AtomicU64::new(IDR_MS_TIGHT)),
                 tune: Tune::default(),
@@ -7106,7 +7152,7 @@ mod tests {
         let (_tx, rx) = mpsc::channel::<(Vec<u8>, u32, u32)>();
         let mut stats = StreamStats::new("r", VideoMode::Mjpeg);
         let mut enc = healing_with(StreamEncoder::Mjpeg(test_frame_encoder()));
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         let err = pump_frames_with_stall(
             &stop,
             30,
@@ -7501,7 +7547,7 @@ mod tests {
         )))));
         let sent = Arc::new(Mutex::new(0u32));
         let sent_cb = sent.clone();
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         tx.send((vec![128u8; 64 * 64 * 4], 64, 64)).unwrap();
         let stopper = stop.clone();
         let killer = std::thread::spawn(move || {
@@ -7549,7 +7595,7 @@ mod tests {
         let mut enc = healing_with(StreamEncoder::Mjpeg(test_frame_encoder()));
         let sent = Arc::new(Mutex::new(0u32));
         let sent_cb = sent.clone();
-        let mut reporter = StatusReporter::new(Arc::new(|_, _| {}));
+        let mut reporter = StatusReporter::new(Arc::new(|_| {}));
         tx.send((vec![128u8; 8 * 8 * 4], 8, 8)).unwrap();
         let stopper = stop.clone();
         let killer = std::thread::spawn(move || {

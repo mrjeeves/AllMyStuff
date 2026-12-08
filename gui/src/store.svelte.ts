@@ -11,6 +11,8 @@ import {
   canSink,
   canSource,
   capabilityForDisplay,
+  isApplicationCapability,
+  isApplicationSource,
   matchEndpoint,
   proposeRoomRoute,
   proposeRoute,
@@ -1696,8 +1698,20 @@ class AppStore {
     );
   }
 
+  private appletCaps = $state<Capability[]>([]);
+
+  setControlPanelApplet(capId: string, label: string) {
+    const match = /^(.+):application:cpl-[a-f0-9]{32}$/.exec(capId);
+    if (!match || !label || label.length > 160) return;
+    const node = match[1];
+    this.appletCaps = [
+      { id: capId, node, label, media: "display", flow: "source", origin: "application" },
+      { id: capId.replace(":application:", ":app-control:"), node, label, media: "input", flow: "sink", origin: "application" },
+    ];
+  }
+
   capability(id: string): Capability | undefined {
-    return this.catalog.capabilities.find((c) => c.id === id);
+    return this.appletCaps.find((c) => c.id === id) ?? this.catalog.capabilities.find((c) => c.id === id);
   }
 
   /** Like `capability`, but synthesizes display stand-ins for terminal
@@ -3611,15 +3625,17 @@ class AppStore {
    *  — ordered so the screen leads and the default sits near the front. This
    *  is the console's "video inputs" tab bar. */
   consoleVideoInputs(nodeId: string): Capability[] {
+    const isConsoleInput = (cap: Capability) =>
+      !isApplicationCapability(cap) && (cap.media === "display" || cap.media === "video") && canSource(cap.flow);
     const inputs = this.capsOf(nodeId)
-      .filter((c) => c.origin !== "application" && (c.media === "display" || c.media === "video") && canSource(c.flow))
+      .filter(isConsoleInput)
       .map((c) => ({ ...c }));
     const customer = this.machineByAnyId(nodeId);
     if (customer && this.isCecCustomer(customer.id)) {
       const kvm = this.kvmAttachedTo(customer.id);
       if (kvm && this.kvmPassthroughDoors(kvm, customer)) {
         for (const cap of this.capsOf(kvm.id)) {
-          if ((cap.media === "display" || cap.media === "video") && canSource(cap.flow)) {
+          if (isConsoleInput(cap)) {
             inputs.push({ ...cap, label: `${kvm.label} KVM` });
           }
         }
@@ -3632,6 +3648,16 @@ class AppStore {
         kvm ? 1 : c.origin === "screen" ? 0 : c.default ? 2 : 3;
       return rank(a, aKvm) - rank(b, bKvm) || a.id.localeCompare(b.id);
     });
+  }
+
+  /** Use a stable Toolbox window key so an existing
+   *  application window is focused and stays outside monitor restoration. */
+  async openApplicationWindow(cap: Capability): Promise<void> {
+    if (!isApplicationSource(cap)) throw new Error("This tool does not offer an application window.");
+    const machine = this.machineByAnyId(cap.node);
+    if (!await openVideoWindow(`cap:${cap.id}`, `${cap.label} · ${machine ? displayName(machine) : "AllMyStuff"}`)) {
+      throw new Error("The application console could not open.");
+    }
   }
 
   /** Whether a machine's cameras actually *stream* when selected: its
@@ -3878,6 +3904,8 @@ class AppStore {
   /** Switch which remote source the console is showing. */
   setConsoleInput(capId: string) {
     if (this.consoleInput === capId) return;
+    const cap = this.capability(capId);
+    if (!cap || isApplicationCapability(cap)) return;
     this.consoleInput = capId;
     void this.applyConsoleVideo();
     if (this.consoleControl) this.rewireConsoleControl();
@@ -3903,7 +3931,7 @@ class AppStore {
     this.consoleVideoLive = null;
     if (epoch !== this.consoleVideoEpoch) return; // a newer switch took over
     const inp = this.consoleInput ? this.capability(this.consoleInput) : null;
-    if (!inp) {
+    if (!inp || isApplicationCapability(inp)) {
       // No input to wire — the CEC support-console failure the field saw:
       // the window pops the instant a customer approves, before their
       // display capability lands in this fresh window's catalog, so there
@@ -4488,6 +4516,12 @@ class AppStore {
     }
   }
 
+  canStartAppletPopout(): boolean {
+    return this.backendConnected
+      && !!matchEndpoint(this.catalog, this.localId, "display", "consume")
+      && !!matchEndpoint(this.catalog, this.localId, "input", "provide");
+  }
+
   /** Boot this window as the popout for `key` — called by the popout host
    *  once the stream's facts have landed. A `cap:` key wires (and then
    *  owns) a fresh route from that capability to this machine's matching
@@ -4499,7 +4533,7 @@ class AppStore {
       const cap = this.capability(key.slice(4));
       const sink = cap ? matchEndpoint(this.catalog, this.localId, cap.media, "consume") : null;
       const leg = cap && sink ? this.wirePopoutLeg(cap.id, sink.id) : null;
-      const application = cap?.origin === "application" && cap.id.includes(":application:");
+      const application = !!cap && isApplicationSource(cap);
       this.videoPopoutLive = leg?.id ?? null;
       this.videoPopoutRouteId = leg && (leg.created || application) ? leg.id : null;
       if (application && cap) {

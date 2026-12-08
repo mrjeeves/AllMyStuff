@@ -1,6 +1,7 @@
 //! A Toolbox window hosted on the signed-in Windows desktop.
 //! Input is scoped to the exact captured window.
 
+use allmystuff_protocol::app::FixedApplicationSize;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT, WAIT_TIMEOUT};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
@@ -19,20 +20,22 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
-    SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint, GA_ROOT, GA_ROOTOWNER,
-    GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
-    WS_THICKFRAME,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint,
+    GA_ROOT, GA_ROOTOWNER, GWL_STYLE, SMTO_ABORTIFHUNG, SMTO_BLOCK, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE, WM_NULL, WS_THICKFRAME,
 };
 mod capture;
+mod control_panel;
+mod dialogs;
 mod frame;
-mod menus;
+mod popups;
 mod settings;
 mod shell;
 pub(crate) use capture::run_if_requested;
 use frame::{PhysicalCoordinates, WindowFrame};
 
-static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Target>>>> =
+static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Arc<Application>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static LAUNCH: Mutex<()> = Mutex::new(());
 
@@ -40,7 +43,7 @@ static LAUNCH: Mutex<()> = Mutex::new(());
 pub(crate) struct Target {
     hwnd: usize,
     pid: u32,
-    process: OwnedHandle,
+    process: Arc<OwnedHandle>,
     identity: Identity,
     closing: AtomicBool,
 }
@@ -101,11 +104,147 @@ impl Identity {
     }
 }
 
-/// Close intent and the exact native window attached to one video route.
+#[derive(Debug)]
+pub(crate) struct Application {
+    target: Mutex<Arc<Target>>,
+    follows_dialogs: bool,
+    control_panel: Option<control_panel::Handoff>,
+    applet_viewer: Option<String>,
+    closing: AtomicBool,
+}
+
+pub(crate) enum ApplicationWindow {
+    Showing(Arc<Target>),
+    BetweenDialogs,
+    Closed,
+}
+
+impl Application {
+    fn new(target: Target, follows_dialogs: bool) -> Self {
+        let target = Arc::new(target);
+        let control_panel = matches!(target.identity, Identity::ControlPanel)
+            .then(|| control_panel::Handoff::new(target.clone()));
+        Self {
+            target: Mutex::new(target),
+            follows_dialogs,
+            control_panel,
+            applet_viewer: None,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    fn running(&self) -> bool {
+        if self.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let target = self.target.lock();
+        if self.follows_dialogs {
+            target.process_alive()
+        } else {
+            target.alive() && target.shares_view()
+        }
+    }
+
+    /// Resolve a handoff within the exact process we launched. Capture and
+    /// input continue to use a separate, immutable HWND for each dialog.
+    fn resolve(&self) -> ApplicationWindow {
+        let mut target = self.target.lock();
+        if !self.follows_dialogs {
+            return if target.alive() {
+                ApplicationWindow::Showing(target.clone())
+            } else {
+                ApplicationWindow::Closed
+            };
+        }
+        if !target.process_alive() {
+            return ApplicationWindow::Closed;
+        }
+        let Some(hwnd) = dialogs::current(target.hwnd(), target.pid) else {
+            return ApplicationWindow::BetweenDialogs;
+        };
+        if hwnd != target.hwnd() {
+            *target = Arc::new(target.rebind(hwnd));
+        }
+        ApplicationWindow::Showing(target.clone())
+    }
+
+    // Only the existing Control Panel capture worker checks for children.
+    // Without an armed action, this returns before inspecting any windows.
+    pub(crate) fn take_control_panel_applet(&self, viewer: &str) -> Option<(String, String)> {
+        let target = self.control_panel.as_ref()?.take_applet(viewer)?;
+        let mut name = [0; 161];
+        let len = unsafe { GetWindowTextW(target.hwnd(), name.as_mut_ptr(), name.len() as i32) };
+        let title = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+        let title = match title.trim() {
+            "" => "Control Panel applet",
+            title => title,
+        };
+        let mut id = [0u8; 16];
+        getrandom::getrandom(&mut id).ok()?;
+        let tool = format!("cpl-{:032x}", u128::from_ne_bytes(id));
+        let mut application = Self::new(target, false);
+        application.applet_viewer = Some(viewer.to_owned());
+        let mut windows = WINDOWS.lock();
+        windows.retain(|_, app| {
+            app.applet_viewer.is_none()
+                || (!app.closing.load(Ordering::Acquire) && app.target.lock().alive())
+        });
+        windows.insert(tool.clone(), Arc::new(application));
+        Some((tool, title.to_owned()))
+    }
+
+    pub(crate) fn window(&self) -> ApplicationWindow {
+        if self.closing.load(Ordering::Acquire) {
+            return ApplicationWindow::Closed;
+        }
+        self.resolve()
+    }
+
+    fn displayed_target(&self) -> Option<Arc<Target>> {
+        let target = self.target.lock().clone();
+        (!self.closing.load(Ordering::Acquire)
+            && target.alive()
+            && (!self.follows_dialogs || dialogs::is_ready(target.hwnd(), target.pid)))
+        .then_some(target)
+    }
+
+    fn focus(&self) {
+        if let ApplicationWindow::Showing(target) = self.window() {
+            target.focus();
+        }
+    }
+
+    fn request_close(self: &Arc<Self>) {
+        if self.closing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if !self.follows_dialogs {
+            self.target.lock().request_close();
+            return;
+        }
+
+        // Closing a confirmation first can reveal its owner again. Use
+        // normal window closes, including if we caught a gap between dialogs.
+        let application = self.clone();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                match application.resolve() {
+                    ApplicationWindow::Showing(target) => target.request_close(),
+                    ApplicationWindow::BetweenDialogs => {}
+                    ApplicationWindow::Closed => break,
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+    }
+}
+
+/// Close intent and the application attached to one video route.
 /// A viewer may close while Windows is still starting the application.
 #[derive(Debug, Default)]
 pub(crate) struct ApplicationClose {
-    state: Mutex<(bool, Option<Arc<Target>>)>,
+    state: Mutex<(bool, Option<Arc<Application>>)>,
 }
 
 impl ApplicationClose {
@@ -119,7 +258,7 @@ impl ApplicationClose {
         }
     }
 
-    pub(crate) fn attach(&self, target: &Arc<Target>) -> bool {
+    pub(crate) fn attach(&self, target: &Arc<Application>) -> bool {
         let mut state = self.state.lock();
         if state.0 {
             drop(state);
@@ -136,20 +275,46 @@ impl ApplicationClose {
 }
 
 impl Target {
+    fn rebind(&self, window: HWND) -> Self {
+        Self {
+            hwnd: window as usize,
+            pid: self.pid,
+            process: self.process.clone(),
+            identity: self.identity,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn note_control_panel_activation(&self, viewer: &str) {
+        if matches!(self.identity, Identity::ControlPanel) {
+            let application = WINDOWS.lock().get("control_panel").cloned();
+            if let Some(panel) = application
+                .as_ref()
+                .and_then(|app| app.control_panel.as_ref())
+            {
+                panel.arm(self, viewer);
+            }
+        }
+    }
+
     fn hwnd(&self) -> HWND {
         self.hwnd as HWND
     }
 
-    pub(crate) fn alive(&self) -> bool {
+    fn process_alive(&self) -> bool {
+        unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT }
+    }
+
+    fn same_process(&self) -> bool {
         let mut pid = 0;
-        // SAFETY: The owned process handle stays live, and Win32 validates
-        // the window handle before writing its process ID.
-        let same_process = unsafe {
-            WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT
-                && GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0
-                && self.pid == pid
-        };
-        same_process
+        // The process handle pins the launch identity across dialog changes.
+        self.process_alive()
+            && unsafe { GetWindowThreadProcessId(self.hwnd(), &mut pid) != 0 }
+            && self.pid == pid
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        self.same_process()
             && (!matches!(self.identity, Identity::Settings)
                 || settings::still_matches(self.hwnd()))
     }
@@ -158,20 +323,52 @@ impl Target {
         self.identity.still_matches(self.hwnd())
     }
 
-    pub(crate) fn focus(&self) {
+    pub(crate) fn focus(&self) -> bool {
         if self.alive() && self.shares_view() {
             // SAFETY: The window has been checked against the launched process.
             unsafe {
                 if IsIconic(self.hwnd()) != 0 {
                     ShowWindow(self.hwnd(), SW_RESTORE);
                 }
-                SetForegroundWindow(self.hwnd());
+                SetForegroundWindow(self.hwnd()) != 0
             }
+        } else {
+            false
         }
     }
 
-    pub(crate) fn focused(&self) -> bool {
-        self.alive() && self.shares_view() && unsafe { GetForegroundWindow() == self.hwnd() }
+    pub(crate) fn focus_for_click(&self) -> Option<FocusedTarget<'_>> {
+        if unsafe { GetForegroundWindow() } != self.hwnd() {
+            if !self.focus() {
+                return None;
+            }
+            // The activation may be queued on another thread. Give Windows
+            // one bounded opportunity to process it before checking focus.
+            unsafe {
+                SendMessageTimeoutW(
+                    self.hwnd(),
+                    WM_NULL,
+                    0,
+                    0,
+                    SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                    50,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+        self.focused()
+    }
+
+    pub(crate) fn focused(&self) -> Option<FocusedTarget<'_>> {
+        let still_focused = || unsafe { GetForegroundWindow() == self.hwnd() };
+        // Revalidate the HWND and focus after the potentially blocking shell
+        // lookup. One current identity verdict covers this input event only.
+        (still_focused()
+            && self.same_process()
+            && self.shares_view()
+            && self.same_process()
+            && still_focused())
+        .then_some(FocusedTarget(self))
     }
 
     pub(crate) fn minimized(&self) -> bool {
@@ -198,7 +395,7 @@ impl Target {
         height: u32,
         logical: bool,
         viewer_scale_milli: Option<u32>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<FixedApplicationSize>, String> {
         if !(100..=8192).contains(&width)
             || !(100..=8192).contains(&height)
             || viewer_scale_milli.is_some_and(|scale| !(100..=8000).contains(&scale))
@@ -212,14 +409,23 @@ impl Target {
         {
             return Err("The application window is not ready to resize.".into());
         }
-        if unsafe { GetWindowLongW(self.hwnd(), GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
-            return Ok(());
-        }
-        // DWM bounds are always physical. Keep the monitor, frame and
-        // SetWindowPos geometry in that same space, even on mixed-DPI hosts.
+        // Use the same physical bounds for the captured content and its size
+        // on the viewer, including for DPI-unaware apps on a scaled monitor.
         let _physical =
             PhysicalCoordinates::enter().ok_or("Windows could not select physical coordinates.")?;
-        self.resize_physical(width, height, logical, viewer_scale_milli)
+        let hwnd = self.hwnd();
+        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_THICKFRAME == 0 {
+            let frame = WindowFrame::read(hwnd).ok_or("The application has no visible content.")?;
+            let (width, height) = frame::size(frame.captured());
+            return Ok(Some(FixedApplicationSize {
+                width: width as u32,
+                height: height as u32,
+                scale_milli: monitor_scale_milli(monitor),
+            }));
+        }
+        self.resize_physical(width, height, logical, viewer_scale_milli)?;
+        Ok(None)
     }
 
     fn resize_physical(
@@ -252,17 +458,12 @@ impl Target {
         let border_width = visible_width - content_width;
         let border_height = visible_height - content_height;
         let work = info.rcWork;
-        // Ask the monitor for its scale even when the application itself
-        // is DPI-unaware and Windows scales its composed window for it.
-        let mut scale_percent = 100;
-        if (logical || viewer_scale_milli.is_some())
-            && (unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0
-                || scale_percent < 100)
-        {
-            scale_percent = 100;
-        }
         let viewer_scale = viewer_scale_milli.unwrap_or(1000);
-        let host_scale = scale_percent as u32 * 10;
+        let host_scale = if logical || viewer_scale_milli.is_some() {
+            monitor_scale_milli(monitor)
+        } else {
+            1000
+        };
         let mut work_for_content = RECT {
             right: work.right - border_width,
             bottom: work.bottom - border_height,
@@ -304,30 +505,12 @@ impl Target {
     }
 
     fn hit(&self, bounds: RECT, point: POINT) -> bool {
-        if !menus::contains(bounds, point) {
+        if !popups::contains(bounds, point) {
             return false;
         }
         // SAFETY: Both functions accept ordinary screen coordinates or HWNDs.
         let window = unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) };
-        window == self.hwnd() || menus::is_attached(self.hwnd(), window)
-    }
-
-    pub(crate) fn cursor_is_inside(&self) -> bool {
-        let mut point = POINT::default();
-        (unsafe { GetPhysicalCursorPos(&mut point) != 0 })
-            && WindowFrame::read(self.hwnd()).is_some_and(|frame| self.hit(frame.captured(), point))
-    }
-
-    pub(crate) fn position(&self, x: f64, y: f64) -> Option<(i32, i32)> {
-        if !x.is_finite() || !y.is_finite() || !self.focused() {
-            return None;
-        }
-        let rect = WindowFrame::read(self.hwnd())?.captured();
-        let point = POINT {
-            x: rect.left + frame_pixel(x, rect.right - rect.left),
-            y: rect.top + frame_pixel(y, rect.bottom - rect.top),
-        };
-        self.hit(rect, point).then_some((point.x, point.y))
+        window == self.hwnd() || popups::is_attached(self.hwnd(), window)
     }
 
     pub(crate) fn capture(
@@ -357,7 +540,7 @@ impl Target {
         let target = Self {
             hwnd,
             pid,
-            process,
+            process: Arc::new(process),
             identity,
             closing: AtomicBool::new(false),
         };
@@ -369,6 +552,37 @@ impl Target {
         }
         Ok(target)
     }
+}
+
+pub(crate) struct FocusedTarget<'a>(&'a Target);
+
+impl FocusedTarget<'_> {
+    pub(crate) fn cursor_is_inside(&self) -> bool {
+        let mut point = POINT::default();
+        (unsafe { GetPhysicalCursorPos(&mut point) != 0 })
+            && WindowFrame::read(self.0.hwnd())
+                .is_some_and(|frame| self.0.hit(frame.captured(), point))
+    }
+
+    pub(crate) fn position(&self, x: f64, y: f64) -> Option<(i32, i32)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let rect = WindowFrame::read(self.0.hwnd())?.captured();
+        let point = POINT {
+            x: rect.left + frame_pixel(x, rect.right - rect.left),
+            y: rect.top + frame_pixel(y, rect.bottom - rect.top),
+        };
+        self.0.hit(rect, point).then_some((point.x, point.y))
+    }
+}
+
+fn monitor_scale_milli(monitor: HMONITOR) -> u32 {
+    let mut scale_percent = 100;
+    if unsafe { GetScaleFactorForMonitor(monitor, &mut scale_percent) } < 0 || scale_percent < 100 {
+        return 1000;
+    }
+    scale_percent as u32 * 10
 }
 
 fn fitted_viewport(
@@ -397,29 +611,42 @@ fn frame_pixel(normalized: f64, extent: i32) -> i32 {
     ((normalized.clamp(0.0, 1.0) * f64::from(extent)) as i32).min(extent - 1)
 }
 
+pub(crate) fn applet_allowed(tool: &str, viewer: &str) -> bool {
+    let app = WINDOWS.lock().get(tool).cloned();
+    app.is_some_and(|app| app.applet_viewer.as_deref() == Some(viewer) && app.running())
+}
+
 pub(crate) fn current(tool: &str) -> Option<Arc<Target>> {
-    let window = WINDOWS.lock().get(tool).cloned()?;
-    (!window.closing.load(Ordering::Acquire) && window.alive()).then_some(window)
+    let application = WINDOWS.lock().get(tool).cloned()?;
+    application.displayed_target()
+}
+
+fn running_application(tool: &str) -> Option<Arc<Application>> {
+    let application = WINDOWS.lock().get(tool).cloned()?;
+    application.running().then_some(application)
 }
 
 pub(crate) fn open(
     tool: &str,
     stop: &AtomicBool,
     close: &ApplicationClose,
-) -> Result<Arc<Target>, String> {
+) -> Result<Arc<Application>, String> {
     if stop.load(Ordering::Acquire) || close.requested() {
         return Err("The application console closed before opening.".into());
     }
-    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
+    if let Some(target) = running_application(tool) {
         target.focus();
         return Ok(target);
+    }
+    if tool.starts_with("cpl-") {
+        return Err("This Control Panel applet is no longer open.".into());
     }
     let prepared = crate::toolbox::prepare_window(tool)?;
     let _launch = LAUNCH.lock();
     if stop.load(Ordering::Acquire) || close.requested() {
         return Err("The application console closed before opening.".into());
     }
-    if let Some(target) = current(tool).filter(|target| target.shares_view()) {
+    if let Some(target) = running_application(tool) {
         target.focus();
         return Ok(target);
     }
@@ -435,7 +662,8 @@ pub(crate) fn open(
             identity,
             tool == "crucible_tests",
         )? {
-            let target = Arc::new(Target::from_window(pid, hwnd, identity)?);
+            let target = Target::from_window(pid, hwnd, identity)?;
+            let target = Arc::new(Application::new(target, tool == "disk_cleanup"));
             WINDOWS.lock().insert(tool.to_owned(), target.clone());
             target.focus();
             return Ok(target);
@@ -576,9 +804,10 @@ mod tests {
         desktop.follow();
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
         let close = ApplicationClose::default();
-        let target =
+        let application =
             open("event_viewer", &AtomicBool::new(false), &close).expect("open Event Viewer");
-        assert!(close.attach(&target));
+        assert!(close.attach(&application));
+        let target = application.displayed_target().expect("Event Viewer window");
         let verify = (|| {
             let geometry = WindowFrame::read(target.hwnd()).ok_or("read Event Viewer frame")?;
             let bounds = geometry.captured();
@@ -654,9 +883,10 @@ mod tests {
         assert!(!desktop.on_secure_desktop(), "the desktop must be unlocked");
         for tool in ["control_panel", "reliability_monitor"] {
             let close = ApplicationClose::default();
-            let target = open(tool, &AtomicBool::new(false), &close)
+            let application = open(tool, &AtomicBool::new(false), &close)
                 .unwrap_or_else(|error| panic!("{tool}: {error}"));
-            assert!(close.attach(&target));
+            assert!(close.attach(&application));
+            let target = application.displayed_target().expect("shell tool window");
             let verify = verify_nonblank_frame(&target);
             close.request();
             verify.unwrap_or_else(|error| panic!("{tool}: {error}"));
@@ -682,9 +912,10 @@ mod tests {
             .unwrap();
         crate::set_runtime(runtime.handle().clone());
         let close = ApplicationClose::default();
-        let target =
+        let application =
             open("crucible_tests", &AtomicBool::new(false), &close).expect("open Crucible");
-        assert!(close.attach(&target));
+        assert!(close.attach(&application));
+        let target = application.displayed_target().expect("Crucible window");
         let verify = verify_nonblank_frame(&target);
         close.request();
         verify.expect("capture Crucible's interactive console");

@@ -63,7 +63,11 @@ impl InputEncoder {
 
     /// Press or release a mouse button.
     pub fn button(&mut self, button: u8, down: bool) -> InputEvent {
-        self.next(InputAction::MouseButton { button, down })
+        self.next(InputAction::MouseButton {
+            button,
+            down,
+            position: None,
+        })
     }
 
     /// Scroll, in wheel lines (positive = down / right).

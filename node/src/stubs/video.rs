@@ -10,6 +10,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::VideoCaptureEvent;
 use allmystuff_session::{VideoFrame, VideoStatusState};
 
 /// Which transport a video-carrying route's stream encodes for.
@@ -297,13 +298,13 @@ impl VideoBridge {
         on_status: S,
     ) where
         F: Fn(VideoPacket) -> bool + Send + Sync + 'static,
-        S: Fn(VideoStatusState, Option<String>) + Send + Sync + 'static,
+        S: Fn(VideoCaptureEvent) + Send + Sync + 'static,
     {
         tracing::info!("video capture for {route_id} unavailable: capture-less build");
-        on_status(
+        on_status(VideoCaptureEvent::Status(
             VideoStatusState::GrabFailed,
             Some("this device cannot capture its screen or camera".into()),
-        );
+        ));
     }
 
     pub fn force_idr(&self, _route_id: &str) {}

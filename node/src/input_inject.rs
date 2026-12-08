@@ -312,10 +312,10 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        let (route, action, application, lease, on_error) = match cmd {
+        let (route, _peer, action, application, lease, on_error) = match cmd {
             Cmd::Event {
                 route,
-                peer: _peer,
+                peer,
                 action,
                 application,
                 lease,
@@ -340,7 +340,7 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                         );
                     }
                 }
-                (route, action, application, lease, on_error)
+                (route, peer, action, application, lease, on_error)
             }
             Cmd::ReleaseRoute { route, generation } => {
                 release_native_route(&mut enigo, &mut keys, &mut buttons, &route, generation);
@@ -372,23 +372,39 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 if desktop.on_secure_desktop() {
                     return false;
                 }
-                if !target.focused() {
-                    if matches!(action, InputAction::MouseButton { down: true, .. }) {
-                        target.focus();
+                let focused = match action {
+                    InputAction::MouseButton { down: true, position: Some(_), .. } => {
+                        target.focus_for_click()
                     }
+                    InputAction::MouseButton { down: true, .. } => target.focused().or_else(|| {
+                        // Older viewers send the position separately.
+                        target.focus();
+                        None
+                    }),
+                    _ => target.focused(),
+                };
+                let Some(focused) = focused else {
                     return false;
-                }
-                match action {
-                    InputAction::MouseMove { x, y, .. } => {
-                        window_position = target.position(x, y);
+                };
+                let accepted = match action {
+                    InputAction::MouseMove { x, y, .. }
+                    | InputAction::MouseButton { position: Some([x, y]), .. } => {
+                        window_position = focused.position(x, y);
                         window_position.is_some()
                     }
                     InputAction::MouseButton { .. } | InputAction::Wheel { .. } => {
-                        target.cursor_is_inside()
+                        focused.cursor_is_inside()
                     }
                     InputAction::Key { .. } => true,
                     _ => false,
+                };
+                if accepted
+                    && (matches!(action, InputAction::MouseButton { button: 0, down: true, .. })
+                        || matches!(&action, InputAction::Key { key, down: true, .. } if matches!(key.as_str(), "Enter" | " ")))
+                {
+                    target.note_control_panel_activation(&_peer);
                 }
+                accepted
             });
             if !accepted {
                 release_native_route(
@@ -400,6 +416,9 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 );
                 continue;
             }
+        }
+        if !lease.is_active() {
+            continue;
         }
         let state_key = (route, lease.generation);
         let result = match action {
@@ -424,17 +443,26 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
             InputAction::MouseMoveRel { dx, dy } => enigo
                 .move_mouse(dx.round() as i32, dy.round() as i32, enigo::Coordinate::Rel)
                 .map_err(|e| e.to_string()),
-            InputAction::MouseButton { button, down } => match dom_button(button) {
-                Some(b) => enigo
-                    .button(b, direction(down))
-                    .map_err(|e| e.to_string())
-                    .map(|()| {
+            InputAction::MouseButton { button, down, .. } => match dom_button(button) {
+                Some(b) => {
+                    let click = |enigo: &mut Enigo| {
+                        enigo.button(b, direction(down)).map_err(|e| e.to_string())
+                    };
+                    #[cfg(windows)]
+                    let result = match window_position {
+                        Some((x, y)) => button_at(x, y, screens.virtual_bounds(), b, down),
+                        None => click(&mut enigo),
+                    };
+                    #[cfg(not(windows))]
+                    let result = click(&mut enigo);
+                    result.map(|()| {
                         let held = buttons.entry(state_key.clone()).or_default();
                         held.retain(|button| *button != b);
                         if down {
                             held.push(b);
                         }
-                    }),
+                    })
+                }
                 None => Ok(()),
             },
             InputAction::Wheel { dx, dy } => {
@@ -691,6 +719,40 @@ fn move_mouse_global(
     gy: i32,
     desktop: DesktopRect,
 ) -> Result<(), String> {
+    send_absolute_mouse(gx, gy, desktop, Default::default())
+}
+
+#[cfg(windows)]
+fn button_at(
+    gx: i32,
+    gy: i32,
+    desktop: DesktopRect,
+    button: Button,
+    down: bool,
+) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+        MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    };
+    let flags = match (button, down) {
+        (Button::Left, true) => MOUSEEVENTF_LEFTDOWN,
+        (Button::Left, false) => MOUSEEVENTF_LEFTUP,
+        (Button::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
+        (Button::Middle, false) => MOUSEEVENTF_MIDDLEUP,
+        (Button::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+        (Button::Right, false) => MOUSEEVENTF_RIGHTUP,
+        _ => return Ok(()),
+    };
+    send_absolute_mouse(gx, gy, desktop, flags)
+}
+
+#[cfg(windows)]
+fn send_absolute_mouse(
+    gx: i32,
+    gy: i32,
+    desktop: DesktopRect,
+    flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS,
+) -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
         MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
@@ -704,7 +766,10 @@ fn move_mouse_global(
                     dx: nx,
                     dy: ny,
                     mouseData: 0,
-                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    dwFlags: MOUSEEVENTF_MOVE
+                        | MOUSEEVENTF_ABSOLUTE
+                        | MOUSEEVENTF_VIRTUALDESK
+                        | flags,
                     time: 0,
                     dwExtraInfo: 0,
                 },
@@ -713,7 +778,7 @@ fn move_mouse_global(
         if SendInput(&[input], std::mem::size_of::<INPUT>() as i32) == 1 {
             Ok(())
         } else {
-            Err("SendInput refused the move".into())
+            Err("SendInput refused the pointer event".into())
         }
     }
 }

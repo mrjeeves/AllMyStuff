@@ -186,6 +186,7 @@ export function fleetfilesBarPercentages(storage: FleetfilesCapacity | null, sco
 
 export const processRoles = {
   ams_desktop: "Desktop and webview",
+  ams_support: "CEC Support and webview",
   ams_node: "Node and service",
   ams_tools: "Command-line tools",
   mesh_desktop: "Desktop and webview",
@@ -235,13 +236,17 @@ export interface PerformanceSample {
 }
 
 export interface PerformanceObservation {
+  streamId?: string;
   time: number;
   sampledAt: number;
+  intervalMs?: number;
+  previousTime?: number | null;
   sample: PerformanceSample | null;
   networks: NetworkSummary[] | null;
 }
 
 export interface TemperatureObservation {
+  streamId?: string;
   time: number;
   readings: PerformanceTemperature[] | null;
 }

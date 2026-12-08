@@ -114,9 +114,7 @@ struct LocalDirectoryWatch {
 
 struct AppState {
     window_routes: Mutex<window_routes::WindowRoutes>,
-    performance_activity: tokio::sync::watch::Sender<Option<performance_monitor::Activity>>,
     performance_settings: performance_settings::Store,
-    performance_history: performance_monitor::History,
     traffic_capture: traffic_capture::Control,
     upgrade_notify: Arc<tokio::sync::Notify>,
     node: Arc<NodeClient>,
@@ -151,10 +149,23 @@ fn scan_full() -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn set_performance_foreground(window: tauri::Window, state: State<'_, AppState>, foreground: bool) {
-    if window.label() == "main" {
-        update_performance_activity(&state, |activity| activity.main = foreground);
+async fn set_performance_foreground(
+    window: tauri::Window,
+    state: State<'_, AppState>,
+    foreground: bool,
+    observed_at: Option<u64>,
+) -> Result<(), String> {
+    if !performance_monitor::is_reader(window.label()) {
+        return Err("Open Performance to change the sampling rate.".into());
     }
+    performance_monitor::heartbeat(
+        &state.node,
+        window.label(),
+        state.performance_settings.get(),
+        foreground,
+        observed_at,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -182,30 +193,15 @@ fn set_performance_settings(
     Ok(applied)
 }
 
-fn update_performance_activity(
-    state: &AppState,
-    update: impl FnOnce(&mut performance_monitor::Activity),
-) {
-    state.performance_activity.send_if_modified(|current| {
-        let mut activity = current.unwrap_or_default();
-        update(&mut activity);
-        if *current == Some(activity) {
-            return false;
-        }
-        *current = Some(activity);
-        true
-    });
-}
-
 #[tauri::command]
-fn performance_history(
+async fn performance_history(
     window: tauri::Window,
     state: State<'_, AppState>,
-) -> performance_monitor::HistorySnapshot {
-    if matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
-        return state.performance_history.lock().snapshot();
+) -> Result<Value, String> {
+    if !performance_monitor::is_reader(window.label()) {
+        return Err("Open Performance to read its history.".into());
     }
-    performance_monitor::HistorySnapshot::default()
+    performance_monitor::history(&state.node).await
 }
 
 #[tauri::command]
@@ -352,10 +348,6 @@ async fn traffic_capture(
     if !matches!(window.label(), "main" | performance_monitor::WINDOW_LABEL) {
         return Err("Traffic capture is available in the Performance workspace.".into());
     }
-    if action.is_some() {
-        // A capture can be requested before the main window connects to the node.
-        update_performance_activity(&state, |_| {});
-    }
     state.traffic_capture.request(action).await
 }
 
@@ -388,9 +380,6 @@ async fn show_performance_window(app: &tauri::AppHandle, restore: bool) -> Resul
     if let Some(window) = app.get_webview_window(label) {
         performance_window::refresh_appearance(app);
         store.launched(generation, &window.as_ref().window());
-        update_performance_activity(&app.state::<AppState>(), |activity| {
-            activity.popout = app.get_webview_window(label).is_some();
-        });
     }
     Ok(())
 }
@@ -5839,12 +5828,12 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         let Some(state) = window.try_state::<AppState>() else {
             return;
         };
-        match window.label() {
-            "main" => update_performance_activity(&state, |activity| activity.main = false),
-            performance_monitor::WINDOW_LABEL => {
-                update_performance_activity(&state, |activity| activity.popout = false)
-            }
-            _ => {}
+        if performance_monitor::is_reader(window.label()) {
+            let node = state.node.clone();
+            let label = window.label().to_owned();
+            tauri::async_runtime::spawn(async move {
+                performance_monitor::release(&node, &label).await
+            });
         }
         let routes = state.window_routes.lock().close(window.label());
         for route in routes {
@@ -6232,17 +6221,12 @@ fn main() {
                     return Err(e.into());
                 }
             };
-            let (performance_activity, performance_mode) = tokio::sync::watch::channel(None);
             let performance_settings = performance_settings::Store::load();
-            let performance_preferences = performance_settings.subscribe();
             let performance_writes = performance_settings.subscribe();
-            let performance_history = performance_monitor::History::default();
             let (traffic_capture, capture, capture_requests) = traffic_capture::channel();
             app.manage(AppState {
                 window_routes: Mutex::new(window_routes::WindowRoutes::default()),
-                performance_activity,
                 performance_settings,
-                performance_history: performance_history.clone(),
                 traffic_capture,
                 upgrade_notify: Arc::new(tokio::sync::Notify::new()),
                 node: node.clone(),
@@ -6254,12 +6238,9 @@ fn main() {
                     local_file_operations::LocalFileOperations::default(),
                 )),
             });
-            tauri::async_runtime::spawn(performance_monitor::run(
+            tauri::async_runtime::spawn(performance_monitor::run_capture(
                 handle.clone(),
                 node.clone(),
-                performance_history,
-                performance_mode,
-                performance_preferences,
                 capture,
                 capture_requests,
             ));

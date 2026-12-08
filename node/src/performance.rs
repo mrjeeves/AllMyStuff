@@ -225,6 +225,7 @@ mod desktop {
     #[serde(rename_all = "snake_case")]
     enum Role {
         AmsDesktop,
+        AmsSupport,
         AmsNode,
         AmsTools,
         MeshDesktop,
@@ -307,6 +308,7 @@ mod desktop {
     fn role_for(name: &str) -> Option<Role> {
         match name {
             "allmystuff-gui" => Some(Role::AmsDesktop),
+            "cec-support" => Some(Role::AmsSupport),
             // On Linux /proc may expose just the 15-character comm name.
             "allmystuff-serve" | "allmystuff-serv" => Some(Role::AmsNode),
             "allmystuff" | "amst" => Some(Role::AmsTools),
@@ -355,7 +357,9 @@ mod desktop {
                 let Some(parent) = helpers.get(&current) else {
                     break;
                 };
-                if let Some(role @ (Role::AmsDesktop | Role::MeshDesktop)) = roles.get(parent) {
+                if let Some(role @ (Role::AmsDesktop | Role::AmsSupport | Role::MeshDesktop)) =
+                    roles.get(parent)
+                {
                     roles.insert(*pid, *role);
                     break;
                 }

@@ -199,11 +199,18 @@ impl RuntimeOwner {
 pub struct RuntimeControl {
     owner: RuntimeOwner,
     yield_tx: mpsc::Sender<()>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    performance: Arc<crate::performance_stream::Stream>,
 }
 
 impl RuntimeControl {
     pub fn new(owner: RuntimeOwner, yield_tx: mpsc::Sender<()>) -> Self {
-        Self { owner, yield_tx }
+        Self {
+            owner,
+            yield_tx,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            performance: Arc::default(),
+        }
     }
 
     /// The installed AllMyStuff process is the canonical runtime and never
@@ -597,13 +604,17 @@ impl UiSink for SocketSink {
 /// stalling every other subscriber; a disconnected one is reaped.
 async fn fan_out(mut rx: mpsc::UnboundedReceiver<NodeEvent>, broadcaster: Broadcaster) {
     while let Some(ev) = rx.recv().await {
-        let mut subs = broadcaster.lock().await;
-        subs.retain(|tx| match tx.try_send(ev.clone()) {
-            Ok(()) => true,
-            Err(mpsc::error::TrySendError::Full(_)) => true, // alive, just behind
-            Err(mpsc::error::TrySendError::Closed(_)) => false, // gone — reap it
-        });
+        publish_event(&broadcaster, ev).await;
     }
+}
+
+pub(crate) async fn publish_event(broadcaster: &Broadcaster, ev: NodeEvent) {
+    let mut subs = broadcaster.lock().await;
+    subs.retain(|tx| match tx.try_send(ev.clone()) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(_)) => true, // alive, just behind
+        Err(mpsc::error::TrySendError::Closed(_)) => false, // gone — reap it
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -719,6 +730,13 @@ pub async fn serve(
 ) -> Result<()> {
     // Drain the engine's ordered event queue out to every subscribed client.
     tokio::spawn(fan_out(event_rx, broadcaster.clone()));
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    tokio::spawn(crate::performance_stream::run(
+        runtime.performance.clone(),
+        mesh.clone(),
+        client.clone(),
+        broadcaster.clone(),
+    ));
     tracing::info!("node control socket listening");
 
     loop {
@@ -884,21 +902,19 @@ pub async fn dispatch(
         // ---- this machine ------------------------------------------------
         "runtime_owner" => DispatchOut::Json(runtime.status()),
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        "performance_sample" => {
-            let mesh = mesh.clone();
-            let response = try_arg!(tokio::task::spawn_blocking(move || {
-                let mut response = json!(crate::performance::sample());
-                let mut storage =
-                    crate::performance::fleetfiles_usage(|| mesh.local_fleetfiles_content_bytes());
-                // The allocation is already in memory. Show it as soon as the
-                // device identity is ready, even on a fresh usage cache hit.
-                storage.allocated_bytes = mesh.local_fleetfiles_budget();
-                response["fleetfiles_storage"] = json!(storage);
-                response
-            })
-            .await
-            .map_err(|error| format!("Couldn't sample device resources: {error}")));
-            DispatchOut::Json(response)
+        "performance_sample" => DispatchOut::Json(runtime.performance.read_sample().await),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_history" => DispatchOut::Json(runtime.performance.history()),
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_heartbeat" => match serde_json::from_value(a.clone()) {
+            Ok(interest) => json_result(runtime.performance.heartbeat(interest)),
+            Err(error) => DispatchOut::Err(format!("Invalid Performance heartbeat: {error}")),
+        },
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        "performance_unsubscribe" => {
+            let reader: String = try_arg!(arg(a, "reader"));
+            runtime.performance.unsubscribe(&reader);
+            DispatchOut::Json(Value::Null)
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         "performance_temperatures" => {
@@ -906,8 +922,11 @@ pub async fn dispatch(
                 .get("refresh_cpu")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let readings = try_arg!(tokio::task::spawn_blocking(move || {
-                crate::performance_temperatures::sample(refresh_cpu)
+            if !refresh_cpu {
+                return DispatchOut::Json(runtime.performance.latest_temperatures());
+            }
+            let readings = try_arg!(tokio::task::spawn_blocking(|| {
+                crate::performance_temperatures::sample(true)
             })
             .await
             .map_err(|error| format!("Couldn't read temperatures: {error}")));

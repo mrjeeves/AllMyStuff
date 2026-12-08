@@ -143,6 +143,8 @@ pub mod pawnio;
 mod pdh;
 mod performance;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod performance_stream;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod performance_temperatures;
 pub(crate) mod persist;
 /// OS-level reboot of this machine — behind the gear menu's "Restart this

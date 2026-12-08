@@ -66,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-bridge"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-inventory",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-cec-consent"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-cec-protocol",
  "serde",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-cec-protocol"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-graph"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-inventory"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-mobile"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-inventory",
  "allmystuff-mobile-core",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-mobile-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-protocol",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-node"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-bridge",
  "allmystuff-cec-consent",
@@ -188,6 +188,7 @@ dependencies = [
  "sha2",
  "smb-server",
  "sysinfo",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
@@ -196,6 +197,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-service",
  "windows-sys 0.60.2",
+ "zip",
 ]
 
 [[package]]
@@ -204,7 +206,7 @@ version = "0.1.0"
 
 [[package]]
 name = "allmystuff-protocol"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-graph",
  "dirs 5.0.1",
@@ -214,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-session"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-protocol",
@@ -225,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-updater"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "dirs 5.0.1",
  "flate2",

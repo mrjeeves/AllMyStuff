@@ -10,7 +10,7 @@ import {
 } from "./device-presence.ts";
 
 test("a sparse reconnect uses the roster name on first sight and the most recent name afterward", () => {
-  const id = "wxqziwz5buxp-example";
+  const id = "synthetic-device-identity-123";
   const rosterName = "File Server";
   const first = friendlyDeviceLabel(id, undefined, undefined, rosterName, " ");
   assert.equal(first, rosterName);

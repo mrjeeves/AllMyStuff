@@ -68,13 +68,10 @@
   // ---- what the graph draws ---------------------------------------------
   //
   // The graph is the WORKING SET, not the archive: every machine that's
-  // reachable right now, plus your own devices even when they're off (a
-  // fleet box being down is exactly what you want to notice here). Anything
-  // else that's merely rostered-but-disconnected — someone's laptop that
-  // joined a mesh once, a shared device that's asleep — stays off the
-  // canvas until it comes back; it's still in Settings → Devices and in
-  // each mesh's own roster pane, which are the places to go looking for
-  // offline members. Ownership reads the same roster-authoritative
+  // reachable now or within the reconnect grace, plus your own devices
+  // even when they're off. Keeping a recently disconnected card in the
+  // layout lets its status change without moving its neighbors. Older
+  // offline peers remain available in Settings → Devices and mesh rosters. Ownership reads the same roster-authoritative
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());

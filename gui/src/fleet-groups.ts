@@ -15,7 +15,7 @@ function ownFleet(): FleetIdentity {
 
 export function graphFleetDevices(): MeshNode[] {
   return app.catalog.nodes.filter((node) => !app.isCecOnlyNode(node)
-    && (node.kind === "this" || node.online || app.standingOf(node).ownedByMe));
+    && (node.kind === "this" || node.online || node.recentlyConnected || app.standingOf(node).ownedByMe));
 }
 
 export function fleetGroupForPerson(person: Person): FleetIdentity {
@@ -81,7 +81,9 @@ export function fleetGroupForDeviceId(id: string): FleetIdentity {
 }
 
 export function compareFleetDevices(a: MeshNode, b: MeshNode): number {
-  return Number(b.kind === "this") - Number(a.kind === "this") || a.label.localeCompare(b.label);
+  return Number(b.kind === "this") - Number(a.kind === "this")
+    || a.label.localeCompare(b.label)
+    || a.id.localeCompare(b.id);
 }
 
 function fleetRank(group: FleetIdentity): number {
@@ -100,5 +102,5 @@ export function groupFleetRows<T>(
     group.rows.push(row);
     groups.set(fleet.key, group);
   }
-  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }

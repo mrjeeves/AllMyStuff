@@ -21,6 +21,7 @@ import {
   type GrantRequest,
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
+import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { workspaceFeatures, type WorkspaceFeatureId } from "./workspace-features";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -410,10 +411,6 @@ function sameServerSet(a: string[], b: string[]): boolean {
   return sa.every((x, i) => x === sb[i]);
 }
 
-function shortId(id: string): string {
-  return id.length > 12 ? `${id.slice(0, 10)}…` : id;
-}
-
 /** The stable machine identity inside a mesh device id: the bare pubkey,
  *  with MyOwnMesh's 5-char display suffix (`-AB12C`) stripped. The daemon's
  *  roster/peer list reports a device by its bare pubkey, while AllMyStuff
@@ -454,15 +451,6 @@ const ROOMS_STORE_KEY = "allmystuff.rooms.v1";
  *  (`sighted` / `handshaking` / `reconnecting`) or terminal
  *  (`offline` / `error`). */
 const CONNECTED_STATUSES = new Set(["active", "shelved"]);
-
-/** How long a machine that was just connected keeps reading online while
- *  its daemon status dips through a transient state (an ICE restart, a
- *  re-handshake after a network blip) or it briefly vanishes from the
- *  peer list (its daemon restarting). Five graph polls' worth: long
- *  enough to swallow every routine transport rebuild, short enough that
- *  a genuinely gone machine isn't painted reachable for long. An
- *  explicit `offline`/`error` status skips the grace entirely. */
-const PRESENCE_GRACE_MS = 45_000;
 
 /** How long a node refresh may spin before we stop waiting. A reachable node's
  *  re-learn round-trip lands in a second or two (then the spinner clears the
@@ -1543,12 +1531,8 @@ class AppStore {
   /** Safety-net poll that keeps the graph's mesh members fresh. */
   private meshPoll: ReturnType<typeof setInterval> | null = null;
 
-  /** When each machine (canonical pubkey) was last seen in a connected
-   *  daemon status — the memory behind [`PRESENCE_GRACE_MS`], so the
-   *  graph holds a recently-live node online through transport blips
-   *  instead of flapping it offline on every 3 s poll that lands
-   *  mid-rebuild. */
-  private lastConnectedAt = new Map<string, number>();
+  /** Recent connections keyed by canonical device ID, across all meshes. */
+  private devicePresence = new Map<string, DevicePresence>();
 
   // ---- derived -----------------------------------------------------
   selectedNode = $derived(
@@ -2084,8 +2068,8 @@ class AppStore {
     const live = new Map<
       string,
       {
-        label: string;
-        online: boolean;
+        label?: string;
+        connectedLabel?: string;
         app: boolean;
         features: string[];
         version?: string;
@@ -2165,14 +2149,9 @@ class AppStore {
         if (cecArea) cecCanons.add(provenanceCanon);
         else ordinaryCanons.add(provenanceCanon);
         addNet(p.device_id, netName);
-        const e = live.get(p.device_id) ?? {
-          label: p.label?.trim() || shortId(p.device_id),
-          online: false,
-          app: false,
-          features: [] as string[],
-          version: undefined as string | undefined,
-        };
-        if (p.label?.trim()) e.label = p.label.trim();
+        const e = live.get(p.device_id) ?? { app: false, features: [] };
+        const label = friendlyDeviceLabel(p.device_id, p.label);
+        e.label ??= label;
         // The daemon's ICE watchdog verdict: this link keeps failing with no
         // relay in play. Any network reporting it marks the machine — the
         // card's "needs relay" chip is how the block becomes visible.
@@ -2197,18 +2176,10 @@ class AppStore {
         }
         const canon = canonicalNodeId(p.device_id);
         if (CONNECTED_STATUSES.has(p.status)) {
-          e.online = true;
+          e.connectedLabel ??= label;
           activeCanons.add(canon);
         } else if (p.status === "offline" || p.status === "error") {
-          // The daemon's explicit verdict on THIS network — recorded, but only
-          // allowed to clear the machine-wide grace if no other network reports
-          // it connected this poll (settled after the loop).
           offlineCanons.add(canon);
-        } else if (this.withinPresenceGrace(canon)) {
-          // Transient (sighted / handshaking / reconnecting): a link
-          // mid-rebuild. Recently-connected machines hold online through
-          // it so an ICE blip doesn't flog the graph offline/online.
-          e.online = true;
         }
         live.set(p.device_id, e);
       }
@@ -2227,12 +2198,15 @@ class AppStore {
       cecCanons,
       ordinaryCanons,
     );
-    // Settle the machine-wide grace once all networks are folded: a connected
-    // reading on any mesh refreshes it; an explicit offline clears it only when
-    // NO mesh reported the machine connected this poll.
-    for (const canon of activeCanons) this.lastConnectedAt.set(canon, Date.now());
-    for (const canon of offlineCanons) {
-      if (!activeCanons.has(canon)) this.lastConnectedAt.delete(canon);
+    // A connected link on any mesh wins. A confirmed disconnect can clear
+    // reachability immediately while the card keeps its slot for the grace.
+    const now = Date.now();
+    for (const canon of new Set([...this.devicePresence.keys(), ...activeCanons])) {
+      const presence = advanceDevicePresence(
+        this.devicePresence.get(canon), activeCanons.has(canon), offlineCanons.has(canon), now,
+      );
+      if (presence) this.devicePresence.set(canon, presence);
+      else this.devicePresence.delete(canon);
     }
     this.pendingJoins = joins;
     // Forget declines for devices that are no longer pending (approved or
@@ -2244,18 +2218,16 @@ class AppStore {
     // The roster stores the bare pubkey; a live peer's id is `{pubkey}-{suffix}`.
     // Only surface a roster entry as its own offline node when no live peer
     // already covers that pubkey — otherwise one machine would show twice.
-    const liveIds = [...live.keys()];
     const known = new Map(live);
+    const liveCanons = new Set([...live.keys()].map(canonicalNodeId));
+    const rosterLabels = new Map<string, string>();
     for (const r of rosterAll) {
-      const covered = liveIds.some((id) => id === r.device_id || id.startsWith(`${r.device_id}-`));
-      if (covered || known.has(r.device_id)) continue;
-      known.set(r.device_id, {
-        label: r.label?.trim() || shortId(r.device_id),
-        online: false,
-        app: false,
-        features: [],
-        version: undefined,
-      });
+      const canon = canonicalNodeId(r.device_id);
+      const label = friendlyDeviceLabel(r.device_id, r.label);
+      if (label && !rosterLabels.has(canon)) rosterLabels.set(canon, label);
+      if (!liveCanons.has(canon) && !known.has(r.device_id)) {
+        known.set(r.device_id, { app: false, features: [] });
+      }
     }
     // Upsert a node per known device (never the local machine). Discovered
     // devices start *unclaimed* — they're on the mesh but not yet yours; you
@@ -2277,15 +2249,27 @@ class AppStore {
       // have created this machine's node under its display id. Resolve by
       // canonical pubkey so we update that one node rather than spawning a
       // bare-pubkey twin that reads as "not on AllMyStuff".
-      const nodeNets = [...(deviceNets.get(canonicalNodeId(id)) ?? [])].sort();
+      const canon = canonicalNodeId(id);
+      const nodeNets = [...(deviceNets.get(canon) ?? [])].sort();
       const node = this.nodeByCanonical(id);
+      // A connecting peer can be only an ID. Keep the cached or roster
+      // name until a connected peer or a full device profile names it.
+      const label = friendlyDeviceLabel(
+        id,
+        node?.hostname ? node.label : info.connectedLabel,
+        node?.label,
+        rosterLabels.get(canon),
+        info.label,
+      ) ?? shortId(id);
+      const { online, recentlyConnected } = devicePresenceState(this.devicePresence.get(canon), now);
       if (!node) {
         this.catalog.nodes.push({
           id,
-          label: info.label,
+          label,
           kind: "machine",
           relationship: { kind: "unclaimed" },
-          online: info.online,
+          online,
+          recentlyConnected,
           app: info.app,
           features: info.features,
           version: info.version,
@@ -2294,12 +2278,13 @@ class AppStore {
           needsTurn: info.needsTurn ?? false,
         });
       } else {
-        node.online = info.online;
+        node.label = label;
+        node.online = online;
+        node.recentlyConnected = recentlyConnected;
         node.networks = nodeNets;
         // Refreshed every sweep (not only widened) so the chip clears once
         // the daemon's watchdog stands down after the link recovers.
         node.needsTurn = info.needsTurn ?? false;
-        if (!node.hostname && info.label) node.label = info.label;
         // The mesh marker can flip a node *on* (app node), but it never
         // downgrades one: presence may have already enriched it with richer
         // detail (owner, sites), so only fill what's still missing.
@@ -2375,12 +2360,10 @@ class AppStore {
       // `standing()`; keying the prune off that pinned departed devices on the
       // graph forever ("fails to update the graph"). Roster + live-this-poll +
       // shares + presence grace are the real keep signals.
-      const keep =
-        n.relationship.kind === "shared" ||
-        this.isFleetMember(n.id) ||
-        this.withinPresenceGrace(canon);
-      if (keep) n.online = this.withinPresenceGrace(canon);
-      return keep;
+      const { online, recentlyConnected } = devicePresenceState(this.devicePresence.get(canon), now);
+      n.online = online;
+      n.recentlyConnected = recentlyConnected;
+      return n.relationship.kind === "shared" || this.isFleetMember(n.id) || recentlyConnected;
     });
     // What pruned machines leave behind, swept the same poll that dropped
     // them (forgetNode does the identical cleanup on the manual path):
@@ -2410,9 +2393,6 @@ class AppStore {
           survivorCanons.has(this.capNodeOf(r.from)) && survivorCanons.has(this.capNodeOf(r.to)),
       );
     }
-    for (const [canon, at] of [...this.lastConnectedAt]) {
-      if (Date.now() - at > PRESENCE_GRACE_MS) this.lastConnectedAt.delete(canon);
-    }
     // A freshly-discovered device may belong to someone we already share
     // with — fold it into that share.
     this.reconcileShares();
@@ -2424,8 +2404,7 @@ class AppStore {
   /** Whether `canon` (a canonical pubkey) was in a connected status
    *  recently enough that a transient dip should not read as offline. */
   private withinPresenceGrace(canon: string): boolean {
-    const seen = this.lastConnectedAt.get(canon);
-    return seen !== undefined && Date.now() - seen < PRESENCE_GRACE_MS;
+    return devicePresenceState(this.devicePresence.get(canon), Date.now()).online;
   }
 
   /** Whether `id` names this machine — by the live local id or the daemon
@@ -2561,13 +2540,15 @@ class AppStore {
       // daemon's roster/peer view created (the bare-pubkey "not on AllMyStuff"
       // twin), rather than a second node keyed by the display id.
       let node = this.nodeByCanonical(p.node);
+      const label = friendlyDeviceLabel(p.node, p.label, node?.label) ?? shortId(p.node);
+      const presence = devicePresenceState(this.devicePresence.get(canonicalNodeId(p.node)), Date.now());
       if (!node) {
         // A freshly-discovered peer starts unclaimed — claim it (only if it
         // offers itself) or mark it shared from its drawer.
         node = {
           id: p.node,
-          label: p.label,
-          hostname: p.hostname,
+          label,
+          hostname: p.hostname?.trim() || undefined,
           kind: "machine",
           relationship: { kind: "unclaimed" },
           // Presence carries DETAIL, not liveness — a peer's NodeProfile
@@ -2576,18 +2557,17 @@ class AppStore {
           // of reachability. Derive online from the same grace memory the
           // mesh poll owns, so the 1s snapshot pull (Terminal/Files windows)
           // can't resurrect an offline node as "online for a second".
-          online: this.withinPresenceGrace(canonicalNodeId(p.node)),
+          ...presence,
         };
         this.catalog.nodes.push(node);
       } else {
         // Adopt the presence display id so this peer's capabilities (keyed by
         // `p.node`) resolve to this node.
         if (node.id !== p.node) node.id = p.node;
-        node.label = p.label;
-        node.hostname = p.hostname;
-        // See above — online is the poll's call (lastConnectedAt + grace), not
-        // the snapshot's; the snapshot only ever merges presence detail.
-        node.online = this.withinPresenceGrace(canonicalNodeId(p.node));
+        node.label = label;
+        node.hostname = p.hostname?.trim() || node.hostname;
+        // A profile updates details, without restarting the connection grace.
+        Object.assign(node, presence);
       }
       node.summary = p.summary;
       // Presence means it's running AllMyStuff — it has wireable stuff.
@@ -9940,6 +9920,7 @@ class AppStore {
       return false;
     }
     // Drop it (and any other view of the same machine) from the local graph.
+    this.devicePresence.delete(canonicalNodeId(nodeId));
     this.catalog.nodes = this.catalog.nodes.filter((n) => !sameMachine(n.id, nodeId));
     this.catalog.capabilities = this.catalog.capabilities.filter(
       (c) => !sameMachine(c.node, nodeId),

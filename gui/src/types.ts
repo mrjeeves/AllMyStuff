@@ -183,6 +183,8 @@ export interface MeshNode {
   kind: NodeKind;
   relationship: Relationship;
   online: boolean;
+  /** Keep the graph card in place through a reconnect even if actions are offline. */
+  recentlyConnected?: boolean;
   /** Hardware thumbnail for the node card (from the peer's presence advert,
    *  or this machine's own scan). Not part of the Rust `MeshNode` — the GUI
    *  carries it alongside for display. */

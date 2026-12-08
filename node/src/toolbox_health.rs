@@ -281,7 +281,6 @@ pub(crate) fn can_run_elevated() -> bool {
 }
 
 async fn storage() -> Check {
-    const GIB: u64 = 1024 * 1024 * 1024;
     let measured = tokio::task::spawn_blocking(|| {
         #[cfg(windows)]
         let path = super::windows::system_directory();
@@ -302,16 +301,15 @@ async fn storage() -> Check {
     let mut check = if let Some(info) = &measured {
         let total = info.total_space();
         let free = info.available_space().min(total);
-        let low = free < GIB || (free < 10 * GIB && free.saturating_mul(10) < total);
         let summary = format!(
             "{:.1} GiB available of {:.1} GiB.",
-            free as f64 / GIB as f64,
-            total as f64 / GIB as f64
+            free as f64 / STORAGE_GIB as f64,
+            total as f64 / STORAGE_GIB as f64
         );
         Check::new(
             "storage",
             "System storage",
-            if low { State::Attention } else { State::Passed },
+            storage_state(total, free),
             summary,
         )
         .meter(100.0 * (total - free) as f64 / total as f64, "used")
@@ -337,6 +335,18 @@ async fn storage() -> Check {
         check = check.action("linux_disk_space", "Inspect volumes");
     }
     check
+}
+
+const STORAGE_GIB: u64 = 1024 * 1024 * 1024;
+
+fn storage_state(total: u64, free: u64) -> State {
+    // Also check the absolute reserve so a large volume with plenty of free
+    // space does not raise an alert solely because its percentage is low.
+    if free < STORAGE_GIB || (free < 50 * STORAGE_GIB && free.saturating_mul(10) < total) {
+        State::Attention
+    } else {
+        State::Passed
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -670,6 +680,16 @@ fn graphics_check(adapters: &[crate::gpu_diagnostics::GpuObservation]) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_storage_uses_both_free_bytes_and_remaining_percentage() {
+        let gib = STORAGE_GIB;
+        assert_eq!(storage_state(931 * gib, 23 * gib), State::Attention);
+        assert_eq!(storage_state(256 * gib, 20 * gib), State::Attention);
+        assert_eq!(storage_state(128 * gib, 20 * gib), State::Passed);
+        assert_eq!(storage_state(4_000 * gib, 75 * gib), State::Passed);
+        assert_eq!(storage_state(2 * gib, gib / 2), State::Attention);
+    }
 
     #[tokio::test]
     async fn cached_snapshot_is_readable_during_refresh_after_invalidation() {

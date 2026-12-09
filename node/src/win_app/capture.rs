@@ -332,7 +332,7 @@ impl DesktopCapture {
                 WORKER,
                 &target.hwnd.to_string(),
                 &target.pid.to_string(),
-                target.identity.argument(),
+                &target.identity.argument(),
             ],
             &writer,
             &target.process,
@@ -456,7 +456,7 @@ pub(crate) fn run_if_requested() -> Option<std::process::ExitCode> {
             "control_panel" => Identity::ControlPanel,
             "reliability_monitor" => Identity::Reliability,
             "process" => Identity::Process,
-            _ => return None,
+            dialog => Identity::OwnedWindow(dialog.strip_prefix("dialog:")?.parse().ok()?),
         };
         let pipe = args
             .next()?

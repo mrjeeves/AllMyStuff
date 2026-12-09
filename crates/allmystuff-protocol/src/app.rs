@@ -937,8 +937,9 @@ pub enum AppControl {
     /// rules. Its presence dropping and returning is the confirmation. An
     /// older receiver decodes this as [`AppControl::Unknown`] and ignores it.
     RestartDevice,
-    /// A native applet opened by the viewer of this Control Panel route.
-    /// The token is scoped to that peer and is never advertised in discovery.
+    /// A native window opened by the viewer of this application route.
+    /// The token is scoped to that peer and never advertised in discovery.
+    /// The wire name is retained for existing Control Panel viewers.
     ControlPanelApplet {
         route: String,
         tool: String,

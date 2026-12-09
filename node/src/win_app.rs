@@ -19,8 +19,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::GetScaleFactorForMonitor;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClassNameW, GetForegroundWindow, GetPhysicalCursorPos, GetWindowLongW,
-    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
+    GetAncestor, GetClassNameW, GetPhysicalCursorPos, GetWindowLongW, GetWindowTextW,
+    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsZoomed, PostMessageW,
     SendMessageTimeoutW, SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPhysicalPoint,
     GA_ROOT, GA_ROOTOWNER, GWL_STYLE, SMTO_ABORTIFHUNG, SMTO_BLOCK, SWP_ASYNCWINDOWPOS,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE, WM_NULL, WS_THICKFRAME,
@@ -51,6 +51,7 @@ pub(crate) struct Target {
 #[derive(Clone, Copy, Debug)]
 enum Identity {
     Process,
+    OwnedWindow(usize),
     Settings,
     ControlPanel,
     Reliability,
@@ -66,12 +67,13 @@ impl Identity {
         }
     }
 
-    fn argument(self) -> &'static str {
+    fn argument(self) -> String {
         match self {
-            Self::Process => "process",
-            Self::Settings => "settings",
-            Self::ControlPanel => "control_panel",
-            Self::Reliability => "reliability_monitor",
+            Self::OwnedWindow(root) => format!("dialog:{root}"),
+            Self::Process => "process".into(),
+            Self::Settings => "settings".into(),
+            Self::ControlPanel => "control_panel".into(),
+            Self::Reliability => "reliability_monitor".into(),
         }
     }
 
@@ -86,6 +88,7 @@ impl Identity {
     fn still_matches(self, window: HWND) -> bool {
         match self {
             Self::Settings => settings::still_matches(window),
+            Self::OwnedWindow(root) => dialogs::belongs_to(window, root as HWND),
             _ => self
                 .shell_view()
                 .is_none_or(|view| view.matches(window as usize, false)),
@@ -108,7 +111,7 @@ impl Identity {
 pub(crate) struct Application {
     target: Mutex<Arc<Target>>,
     follows_dialogs: bool,
-    control_panel: Option<control_panel::Handoff>,
+    handoff: Option<control_panel::Handoff>,
     applet_viewer: Option<String>,
     closing: AtomicBool,
 }
@@ -122,12 +125,11 @@ pub(crate) enum ApplicationWindow {
 impl Application {
     fn new(target: Target, follows_dialogs: bool) -> Self {
         let target = Arc::new(target);
-        let control_panel = matches!(target.identity, Identity::ControlPanel)
-            .then(|| control_panel::Handoff::new(target.clone()));
+        let handoff = (!follows_dialogs).then(|| control_panel::Handoff::new(target.clone()));
         Self {
             target: Mutex::new(target),
             follows_dialogs,
-            control_panel,
+            handoff,
             applet_viewer: None,
             closing: AtomicBool::new(false),
         }
@@ -163,32 +165,33 @@ impl Application {
             return ApplicationWindow::BetweenDialogs;
         };
         if hwnd != target.hwnd() {
-            *target = Arc::new(target.rebind(hwnd));
+            *target = Arc::new(target.rebind(hwnd, target.identity));
         }
         ApplicationWindow::Showing(target.clone())
     }
 
-    // Only the existing Control Panel capture worker checks for children.
-    // Without an armed action, this returns before inspecting any windows.
-    pub(crate) fn take_control_panel_applet(&self, viewer: &str) -> Option<(String, String)> {
-        let target = self.control_panel.as_ref()?.take_applet(viewer)?;
+    pub(crate) fn take_child_window(&self, viewer: &str) -> Option<(String, String)> {
+        let target = self.handoff.as_ref()?.take_window(viewer)?;
         let mut name = [0; 161];
         let len = unsafe { GetWindowTextW(target.hwnd(), name.as_mut_ptr(), name.len() as i32) };
         let title = String::from_utf16_lossy(&name[..len.max(0) as usize]);
         let title = match title.trim() {
-            "" => "Control Panel applet",
+            "" => "Application dialog",
             title => title,
         };
         let mut id = [0u8; 16];
         getrandom::getrandom(&mut id).ok()?;
         let tool = format!("cpl-{:032x}", u128::from_ne_bytes(id));
+        let mut windows = WINDOWS.lock();
+        windows.retain(|_, app| app.applet_viewer.is_none() || app.running());
+        if windows
+            .values()
+            .any(|app| app.target.lock().hwnd() == target.hwnd())
+        {
+            return None;
+        }
         let mut application = Self::new(target, false);
         application.applet_viewer = Some(viewer.to_owned());
-        let mut windows = WINDOWS.lock();
-        windows.retain(|_, app| {
-            app.applet_viewer.is_none()
-                || (!app.closing.load(Ordering::Acquire) && app.target.lock().alive())
-        });
         windows.insert(tool.clone(), Arc::new(application));
         Some((tool, title.to_owned()))
     }
@@ -275,25 +278,20 @@ impl ApplicationClose {
 }
 
 impl Target {
-    fn rebind(&self, window: HWND) -> Self {
+    fn rebind(&self, window: HWND, identity: Identity) -> Self {
         Self {
             hwnd: window as usize,
             pid: self.pid,
             process: self.process.clone(),
-            identity: self.identity,
+            identity,
             closing: AtomicBool::new(false),
         }
     }
 
-    pub(crate) fn note_control_panel_activation(&self, viewer: &str) {
-        if matches!(self.identity, Identity::ControlPanel) {
-            let application = WINDOWS.lock().get("control_panel").cloned();
-            if let Some(panel) = application
-                .as_ref()
-                .and_then(|app| app.control_panel.as_ref())
-            {
-                panel.arm(self, viewer);
-            }
+    pub(crate) fn note_application_activation(&self, tool: &str, viewer: &str) {
+        let application = WINDOWS.lock().get(tool).cloned();
+        if let Some(handoff) = application.as_ref().and_then(|app| app.handoff.as_ref()) {
+            handoff.arm(self, viewer);
         }
     }
 
@@ -315,8 +313,8 @@ impl Target {
 
     pub(crate) fn alive(&self) -> bool {
         self.same_process()
-            && (!matches!(self.identity, Identity::Settings)
-                || settings::still_matches(self.hwnd()))
+            && (!matches!(self.identity, Identity::Settings | Identity::OwnedWindow(_))
+                || self.shares_view())
     }
 
     fn shares_view(&self) -> bool {
@@ -338,7 +336,7 @@ impl Target {
     }
 
     pub(crate) fn focus_for_click(&self) -> Option<FocusedTarget<'_>> {
-        if unsafe { GetForegroundWindow() } != self.hwnd() {
+        if !popups::has_input_focus(self.hwnd()) {
             if !self.focus() {
                 return None;
             }
@@ -360,7 +358,7 @@ impl Target {
     }
 
     pub(crate) fn focused(&self) -> Option<FocusedTarget<'_>> {
-        let still_focused = || unsafe { GetForegroundWindow() == self.hwnd() };
+        let still_focused = || popups::has_input_focus(self.hwnd());
         // Revalidate the HWND and focus after the potentially blocking shell
         // lookup. One current identity verdict covers this input event only.
         (still_focused()
@@ -505,12 +503,12 @@ impl Target {
     }
 
     fn hit(&self, bounds: RECT, point: POINT) -> bool {
-        if !popups::contains(bounds, point) {
-            return false;
-        }
-        // SAFETY: Both functions accept ordinary screen coordinates or HWNDs.
         let window = unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) };
-        window == self.hwnd() || popups::is_attached(self.hwnd(), window)
+        if window == self.hwnd() {
+            popups::contains(bounds, point)
+        } else {
+            popups::is_attached(self.hwnd(), window)
+        }
     }
 
     pub(crate) fn capture(
@@ -545,7 +543,7 @@ impl Target {
             closing: AtomicBool::new(false),
         };
         if !target.alive()
-            || (!matches!(identity, Identity::Process)
+            || (!matches!(identity, Identity::Process | Identity::OwnedWindow(_))
                 && !identity.matches_shell(pid, target.hwnd(), false))
         {
             return Err("The application window closed.".into());
@@ -573,7 +571,14 @@ impl FocusedTarget<'_> {
             x: rect.left + frame_pixel(x, rect.right - rect.left),
             y: rect.top + frame_pixel(y, rect.bottom - rect.top),
         };
-        self.0.hit(rect, point).then_some((point.x, point.y))
+        let root = self.0.hwnd();
+        let (window, point) = popups::Popups::find(root)
+            .and_then(|popups| popups.map_point(rect, point))
+            .unwrap_or((root, point));
+        // Reject points obscured by anything other than the intended window,
+        // including the original position of a relocated menu.
+        (unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) } == window)
+            .then_some((point.x, point.y))
     }
 }
 
@@ -639,7 +644,7 @@ pub(crate) fn open(
         return Ok(target);
     }
     if tool.starts_with("cpl-") {
-        return Err("This Control Panel applet is no longer open.".into());
+        return Err("This application window is no longer open.".into());
     }
     let prepared = crate::toolbox::prepare_window(tool)?;
     let _launch = LAUNCH.lock();

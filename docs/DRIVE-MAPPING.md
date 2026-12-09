@@ -168,14 +168,19 @@ BIOS/UEFI cannot see a drive mounted by an operating-system agent. Instead:
 
 1. The source opens an ISO/IMG, or reads a selected removable USB disk as a raw
    physical disk so its partition table and boot sectors are preserved.
-2. The source streams those bytes directly through the KVM's authenticated
-   mesh site tunnel. Large media never bounces through the controller webview.
-3. NanoKVM or NanoKVM-Pro stages the image under `/data`, configures its Linux
-   USB mass-storage gadget read-only, and presents it to the attached computer.
-4. The KVM advertises the active source, label, and staged file in presence.
+2. The source opens the KVM's advertised web Site. Compatible firmware can
+   use that authenticated route to establish an encrypted direct LAN transfer.
+   If the LAN connection is unavailable, the source transfers through the Site.
+3. NanoKVM, NanoKVM-Pro, or NanoKVM-Go fetches the ranges the attached
+   computer reads and keeps a bounded cache. It presents the media as a
+   read-only USB mass-storage device. Older firmware may require a full upload.
+4. The KVM advertises the active source, label, and file in presence.
    AllMyStuff draws source to KVM as a live media connection while retaining
    the separate KVM to attached-computer physical tether.
 5. Eject clears the gadget backing and presence metadata.
+
+If the attached computer is using an existing USB medium, eject it from that
+computer before mounting another one.
 
 The source may be a fleet machine, an explicit Files share, or a currently
 authorized support technician. It may never be the KVM's attached destination

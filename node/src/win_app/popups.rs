@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, EnumChildWindows, EnumThreadWindows, GetAncestor, GetClassNameW, GetCursorInfo,
     GetForegroundWindow, GetGUIThreadInfo, GetIconInfo, GetWindowRect, GetWindowThreadProcessId,
     IsHungAppWindow, IsWindowVisible, WindowFromPhysicalPoint, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, GA_PARENT, GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, ICONINFO,
+    DI_NORMAL, GA_PARENT, GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, ICONINFO,
 };
 use xcap::image::RgbaImage;
 
@@ -26,6 +26,7 @@ struct ForegroundWindow {
     root: HWND,
     thread: u32,
     gui: GUITHREADINFO,
+    menu: bool,
 }
 
 impl ForegroundWindow {
@@ -34,23 +35,37 @@ impl ForegroundWindow {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
+        // Use the foreground input queue. MMC and other native apps can
+        // track a context menu through a child control or helper window.
         unsafe {
-            if GetForegroundWindow() != root || IsHungAppWindow(root) != 0 {
+            if IsHungAppWindow(root) != 0 || GetGUIThreadInfo(0, &mut gui) == 0 {
                 return None;
             }
-            let thread = GetWindowThreadProcessId(root, null_mut());
-            (thread != 0 && GetGUIThreadInfo(thread, &mut gui) != 0).then_some(Self {
+            let foreground = GetForegroundWindow();
+            let root_thread = GetWindowThreadProcessId(root, null_mut());
+            let menu_thread = if gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE) != 0 {
+                GetWindowThreadProcessId(gui.hwndMenuOwner, null_mut())
+            } else {
+                0
+            };
+            let menu = menu_thread != 0
+                && same_process(gui.hwndMenuOwner, root)
+                && (GetAncestor(gui.hwndMenuOwner, GA_ROOT) == root
+                    || foreground == root && gui.hwndActive == root && menu_thread == root_thread);
+            let thread = if menu {
+                menu_thread
+            } else if foreground == root {
+                root_thread
+            } else {
+                0
+            };
+            (thread != 0).then_some(Self {
                 root,
                 thread,
                 gui,
+                menu,
             })
         }
-    }
-
-    fn owns_menu(&self) -> bool {
-        // Native menus have no Win32 owner. Their GUI thread tracks the owner.
-        self.gui.flags & GUI_INMENUMODE != 0
-            && unsafe { GetAncestor(self.gui.hwndMenuOwner, GA_ROOT) == self.root }
     }
 
     fn combo_list(&self) -> Option<HWND> {
@@ -138,6 +153,21 @@ fn is_menu(window: HWND) -> bool {
     has_class(window, b"#32768") && unsafe { IsWindowVisible(window) != 0 }
 }
 
+fn same_process(first: HWND, second: HWND) -> bool {
+    let mut first_pid = 0;
+    let mut second_pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(first, &mut first_pid) != 0
+            && GetWindowThreadProcessId(second, &mut second_pid) != 0
+            && first_pid == second_pid
+    }
+}
+
+pub(super) fn has_input_focus(parent: HWND) -> bool {
+    (unsafe { GetForegroundWindow() == parent })
+        || ForegroundWindow::read(parent).is_some_and(|foreground| foreground.menu)
+}
+
 pub(super) fn is_attached(parent: HWND, popup: HWND) -> bool {
     let Some(foreground) = ForegroundWindow::read(parent) else {
         return false;
@@ -146,7 +176,7 @@ pub(super) fn is_attached(parent: HWND, popup: HWND) -> bool {
         return false;
     }
     if is_menu(popup) {
-        foreground.owns_menu()
+        foreground.menu
     } else {
         has_class(popup, b"ComboLBox") && foreground.combo_list() == Some(popup)
     }
@@ -165,7 +195,7 @@ impl Popups {
     pub(super) fn find(parent: HWND) -> Option<Self> {
         let foreground = ForegroundWindow::read(parent)?;
         let mut windows = Vec::new();
-        if foreground.owns_menu() {
+        if foreground.menu {
             // SAFETY: The callback is synchronous and has exclusive use of the list.
             unsafe {
                 EnumThreadWindows(
@@ -180,29 +210,80 @@ impl Popups {
         (!windows.is_empty()).then_some(Self { parent, windows })
     }
 
+    fn layout(&self, bounds: RECT) -> Option<PopupLayout> {
+        let windows: Vec<_> = self
+            .windows
+            .iter()
+            .filter_map(|&window| {
+                let mut rect = RECT::default();
+                (unsafe { GetWindowRect(window, &mut rect) } != 0
+                    && rect.right > rect.left
+                    && rect.bottom > rect.top)
+                    .then_some((window, rect))
+            })
+            .collect();
+        let group = windows.iter().map(|&(_, rect)| rect).reduce(|a, b| RECT {
+            left: a.left.min(b.left),
+            top: a.top.min(b.top),
+            right: a.right.max(b.right),
+            bottom: a.bottom.max(b.bottom),
+        })?;
+        Some(PopupLayout {
+            windows,
+            offset: POINT {
+                x: fit_offset(group.left, group.right, bounds.left, bounds.right),
+                y: fit_offset(group.top, group.bottom, bounds.top, bounds.bottom),
+            },
+        })
+    }
+
+    pub(super) fn map_point(&self, bounds: RECT, point: POINT) -> Option<(HWND, POINT)> {
+        let _physical = PhysicalCoordinates::enter()?;
+        let layout = self.layout(bounds)?;
+        let physical = POINT {
+            x: point.x - layout.offset.x,
+            y: point.y - layout.offset.y,
+        };
+        let (popup, _) = layout
+            .windows
+            .iter()
+            .find(|&&(_, rect)| contains(rect, physical))?;
+        is_attached(self.parent, *popup).then_some((*popup, physical))
+    }
+
     pub(super) fn paint(&self, bounds: RECT, frame: &mut RgbaImage) -> bool {
         // GetWindowRect and the cursor must use the same physical coordinates
         // as the DWM frame, including on monitors with different DPI.
         let Some(_physical) = PhysicalCoordinates::enter() else {
             return false;
         };
+        let Some(layout) = self.layout(bounds) else {
+            return false;
+        };
         let mut painted = false;
-        // The topmost popup is enumerated first. Paint it after its parent menu.
-        for &popup in self.windows.iter().rev() {
-            painted |= self.paint_popup(popup, bounds, frame);
+        // Preserve the layout of cascaded menus. The topmost popup is
+        // enumerated first and painted after the parent menu.
+        for &(popup, rect) in layout.windows.iter().rev() {
+            painted |= self.paint_popup(popup, rect, layout.offset, bounds, frame);
         }
         painted
     }
 
-    fn paint_popup(&self, popup: HWND, bounds: RECT, frame: &mut RgbaImage) -> bool {
-        let mut rect = RECT::default();
-        if !is_attached(self.parent, popup) || unsafe { GetWindowRect(popup, &mut rect) } == 0 {
+    fn paint_popup(
+        &self,
+        popup: HWND,
+        rect: RECT,
+        offset: POINT,
+        bounds: RECT,
+        frame: &mut RgbaImage,
+    ) -> bool {
+        if !is_attached(self.parent, popup) {
             return false;
         }
-        let left = rect.left.max(bounds.left);
-        let top = rect.top.max(bounds.top);
-        let right = rect.right.min(bounds.right);
-        let bottom = rect.bottom.min(bounds.bottom);
+        let left = (rect.left + offset.x).max(bounds.left);
+        let top = (rect.top + offset.y).max(bounds.top);
+        let right = (rect.right + offset.x).min(bounds.right);
+        let bottom = (rect.bottom + offset.y).min(bounds.bottom);
         if left >= right || top >= bottom {
             return false;
         }
@@ -217,7 +298,10 @@ impl Popups {
         bitmap.draw_cursor(popup, rect);
         let bgra = bitmap.pixels();
         for y in top..bottom {
-            let src = ((y - rect.top) * (rect.right - rect.left) + left - rect.left) as usize * 4;
+            let src = ((y - offset.y - rect.top) * (rect.right - rect.left) + left
+                - offset.x
+                - rect.left) as usize
+                * 4;
             let dst = ((y - bounds.top) * frame.width() as i32 + left - bounds.left) as usize * 4;
             let len = (right - left) as usize * 4;
             for (out, pixel) in frame.as_mut()[dst..dst + len]
@@ -229,6 +313,17 @@ impl Popups {
         }
         true
     }
+}
+
+struct PopupLayout {
+    // Stored in desktop coordinates, ordered from topmost to bottommost.
+    windows: Vec<(HWND, RECT)>,
+    offset: POINT,
+}
+
+fn fit_offset(start: i32, end: i32, min: i32, max: i32) -> i32 {
+    // If the group is wider/taller than the viewer, keep its leading edge.
+    0.clamp(min - start, (max - end).max(min - start))
 }
 
 unsafe extern "system" fn collect_menu(window: HWND, data: LPARAM) -> BOOL {

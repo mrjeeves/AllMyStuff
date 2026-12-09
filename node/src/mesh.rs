@@ -5267,7 +5267,7 @@ impl Mesh {
                                 && tool.starts_with("cpl-")
                                 && !crate::win_app::applet_allowed(tool, pubkey_part(&from)))
                             .then(|| {
-                                "This Control Panel applet is no longer available to this viewer."
+                                "This application window is no longer available to this viewer."
                                     .into()
                             })
                         });
@@ -10605,8 +10605,8 @@ impl Mesh {
             return;
         }
         if let AppControl::ControlPanelApplet { route, tool, title } = &message {
-            // Only the authenticated host of this viewer's live Control Panel
-            // route can announce a child. Derive its source from that route.
+            // Only the authenticated host of the live application route can
+            // announce a child. Derive its source from that route.
             let valid_tool = tool.strip_prefix("cpl-").is_some_and(|id| {
                 id.len() == 32
                     && id
@@ -10624,12 +10624,9 @@ impl Mesh {
                 let state = self.state.lock();
                 state.session.as_ref().and_then(|session| {
                     let live = session.route(route)?;
-                    let (host, application) =
-                        application_endpoint(&live.route, MediaKind::Display)?;
-                    (live.is_active()
-                        && application == "control_panel"
-                        && same_node(host, from.as_str()))
-                    .then(|| format!("cap:{host}:application:{tool}"))
+                    let (host, _) = application_endpoint(&live.route, MediaKind::Display)?;
+                    (live.is_active() && same_node(host, from.as_str()))
+                        .then(|| format!("cap:{host}:application:{tool}"))
                 })
             };
             if let Some(key) = source {
@@ -15008,6 +15005,9 @@ impl Mesh {
         let tx = self.video_out.clone();
         let status_mesh = Arc::downgrade(self);
         let status_peer = peer.clone();
+        #[cfg(all(windows, feature = "host"))]
+        let parent_tool =
+            application_endpoint(route, MediaKind::Display).map(|(_, tool)| tool.to_owned());
         let status_route = route.id.clone();
         let route_id = route.id.clone();
         let generation = self.begin_video_generation(&route_id);
@@ -15130,18 +15130,21 @@ impl Mesh {
                     crate::VideoCaptureEvent::Status(state, detail) => (state, detail),
                     #[cfg(all(windows, feature = "host"))]
                     crate::VideoCaptureEvent::ControlPanelApplet { tool, title } => {
+                        let Some(parent_tool) = parent_tool.clone() else {
+                            return;
+                        };
                         let peer = status_peer.clone();
                         crate::spawn(async move {
                             if mesh.video_generation_is_current(&route, generation)
                                 && mesh.sender_may_drive(&peer, DrivePlane::Input)
-                                && mesh.application_window_open_to(&peer, "control_panel")
+                                && mesh.application_window_open_to(&peer, &parent_tool)
                             {
                                 let applet = AppControl::ControlPanelApplet { route, tool, title };
                                 if let Err(error) = mesh
                                     .send_control(&peer, &ControlMessage::App(applet))
                                     .await
                                 {
-                                    tracing::debug!("Control Panel applet announcement failed: {error}");
+                                    tracing::debug!("Application window announcement failed: {error}");
                                 }
                             }
                         });

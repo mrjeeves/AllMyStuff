@@ -1711,7 +1711,7 @@ fn run_capture(
                     return Ok(());
                 }
             };
-            if let Some((tool, title)) = application.take_control_panel_applet(peer) {
+            if let Some((tool, title)) = application.take_child_window(peer) {
                 (reporter.cb)(VideoCaptureEvent::ControlPanelApplet { tool, title });
             }
             if captured_window

@@ -373,9 +373,11 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     return false;
                 }
                 let focused = match action {
-                    InputAction::MouseButton { down: true, position: Some(_), .. } => {
-                        target.focus_for_click()
-                    }
+                    InputAction::MouseButton {
+                        down: true,
+                        position: Some(_),
+                        ..
+                    } => target.focus_for_click(),
                     InputAction::MouseButton { down: true, .. } => target.focused().or_else(|| {
                         // Older viewers send the position separately.
                         target.focus();
@@ -388,7 +390,10 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 };
                 let accepted = match action {
                     InputAction::MouseMove { x, y, .. }
-                    | InputAction::MouseButton { position: Some([x, y]), .. } => {
+                    | InputAction::MouseButton {
+                        position: Some([x, y]),
+                        ..
+                    } => {
                         window_position = focused.position(x, y);
                         window_position.is_some()
                     }
@@ -399,10 +404,13 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                     _ => false,
                 };
                 if accepted
-                    && (matches!(action, InputAction::MouseButton { button: 0, down: true, .. })
-                        || matches!(&action, InputAction::Key { key, down: true, .. } if matches!(key.as_str(), "Enter" | " ")))
+                    && matches!(
+                        action,
+                        InputAction::MouseButton { down: true, .. }
+                            | InputAction::Key { down: true, .. }
+                    )
                 {
-                    target.note_control_panel_activation(&_peer);
+                    target.note_application_activation(&tool, &_peer);
                 }
                 accepted
             });

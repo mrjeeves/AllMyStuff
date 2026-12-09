@@ -419,16 +419,16 @@
     return () => clearTimeout(t);
   });
 
-  // Only the parent Control Panel viewer acts on its route's applet notices.
+  // Only the parent application viewer acts on its route's child notices.
   $effect(() => {
     const route = app.videoPopoutLive;
-    if (fitTool !== "control_panel" || !route) return;
+    if (!application || !route) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void watchControlPanelApplets(route, (key, title) => {
       if (disposed) return;
       void openVideoWindow(key, title).then((opened) => {
-        if (!opened) app.toast("warn", "Could not open the Control Panel applet.");
+        if (!opened) app.toast("warn", "Could not open the application window.");
       });
     }).then((stop) => {
       if (disposed) stop();

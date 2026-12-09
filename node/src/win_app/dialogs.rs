@@ -1,11 +1,11 @@
-//! Identify a Disk Cleanup dialog within its existing process.
+//! Identify native dialogs within the launched Toolbox application.
 use std::ptr::null_mut;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetForegroundWindow, GetLastActivePopup, GetWindowThreadProcessId,
-    IsWindowVisible, GA_ROOTOWNER,
+    EnumWindows, GetAncestor, GetForegroundWindow, GetLastActivePopup, GetWindow,
+    GetWindowThreadProcessId, IsWindowVisible, GA_ROOT, GA_ROOTOWNER, GW_OWNER,
 };
 
 pub(super) fn is_ready(window: HWND, pid: u32) -> bool {
@@ -16,6 +16,48 @@ pub(super) fn is_ready(window: HWND, pid: u32) -> bool {
             && IsWindowVisible(window) != 0
             && IsWindowEnabled(windows::Win32::Foundation::HWND(window)).as_bool()
     }) && super::window_has_class(window, "#32770")
+}
+
+pub(super) fn belongs_to(window: HWND, root: HWND) -> bool {
+    let mut pid = 0;
+    let mut root_pid = 0;
+    unsafe {
+        let root_thread = GetWindowThreadProcessId(root, &mut root_pid);
+        if window == root
+            || GetWindowThreadProcessId(window, &mut pid) == 0
+            || root_thread == 0
+            || pid != root_pid
+            || GetAncestor(window, GA_ROOT) != window
+            || IsWindowVisible(window) == 0
+        {
+            return false;
+        }
+        // Nested dialogs belong to the exact shared window, which may
+        // itself be owned by a different window in the same application.
+        let mut owner = GetWindow(window, GW_OWNER);
+        for _ in 0..32 {
+            if owner == root {
+                return true;
+            }
+            let mut owner_pid = 0;
+            let owner_thread = GetWindowThreadProcessId(owner, &mut owner_pid);
+            if owner_thread == 0 || owner_pid != pid {
+                return false;
+            }
+            // MMC property sheets can run on another thread. Device Manager
+            // owns them through a hidden MMCDataWindow on its UI thread.
+            if owner_thread == root_thread
+                && IsWindowVisible(owner) == 0
+                && super::window_has_class(owner, "MMCDataWindow")
+                && super::window_has_class(root, "MMCMainFrame")
+                && super::window_has_class(window, "#32770")
+            {
+                return true;
+            }
+            owner = GetWindow(owner, GW_OWNER);
+        }
+    }
+    false
 }
 
 pub(super) fn current(previous: HWND, pid: u32) -> Option<HWND> {

@@ -1,4 +1,5 @@
-//! Scope a Control Panel applet to a recent action in its verified shell view.
+//! Match native child windows to recent input in the shared window.
+//! Control Panel can also start a verified built-in applet in another process.
 use super::{dialogs, window_has_class, Identity, Target};
 use parking_lot::Mutex;
 use std::ffi::OsString;
@@ -12,7 +13,10 @@ use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
+    GWL_EXSTYLE, WS_EX_NOACTIVATE,
+};
 
 const ACTIVATION_WINDOW: Duration = Duration::from_secs(3);
 
@@ -52,7 +56,7 @@ impl Handoff {
         });
     }
 
-    pub(super) fn take_applet(&self, viewer: &str) -> Option<Target> {
+    pub(super) fn take_window(&self, viewer: &str) -> Option<Target> {
         let mut activation = self.activation.lock();
         let armed = activation.as_mut()?;
         if Instant::now() >= armed.expires {
@@ -63,24 +67,46 @@ impl Handoff {
             return None;
         }
         let hwnd = unsafe { GetForegroundWindow() };
-        if !window_has_class(hwnd, "#32770") {
+        if hwnd.is_null() || hwnd == self.root.hwnd() {
             return None;
         }
         let mut pid = 0;
-        if unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } == 0 || pid == self.root.pid {
+        if unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } == 0 {
             return None;
         }
         if armed.seen == hwnd as usize {
             return None;
         }
-        armed.seen = hwnd as usize;
+        if pid != self.root.pid {
+            armed.seen = hwnd as usize;
+        }
         let at = armed.at;
         drop(activation);
 
-        let process = applet_process(pid, self.root.pid, at)?;
-        if !self.root.shares_view() || !dialogs::is_ready(hwnd, pid) {
+        if !self.root.alive() || !self.root.shares_view() {
             return None;
         }
+        let target = if pid == self.root.pid {
+            // The exact owner and process distinguish a new app window from
+            // another console, a native menu, or a background tool.
+            if !dialogs::belongs_to(hwnd, self.root.hwnd())
+                || unsafe { GetWindowTextLengthW(hwnd) } == 0
+                || unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE != 0
+            {
+                return None;
+            }
+            self.root
+                .rebind(hwnd, Identity::OwnedWindow(self.root.hwnd))
+        } else {
+            if !matches!(self.root.identity, Identity::ControlPanel)
+                || !window_has_class(hwnd, "#32770")
+                || !dialogs::is_ready(hwnd, pid)
+            {
+                return None;
+            }
+            let process = applet_process(pid, self.root.pid, at)?;
+            Target::with_process(pid, hwnd as usize, Identity::Process, process).ok()?
+        };
         let mut activation = self.activation.lock();
         if !activation
             .as_ref()
@@ -89,7 +115,7 @@ impl Handoff {
             return None;
         }
         *activation = None;
-        Target::with_process(pid, hwnd as usize, Identity::Process, process).ok()
+        Some(target)
     }
 }
 

@@ -430,7 +430,7 @@
   <main class="stage">
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">
-      <div class="graph-surface" inert={app.filesWorkspaceOpen || app.uiMode === "features"}>
+      <div class="graph-surface" hidden={app.filesWorkspaceOpen || app.uiMode === "features"}>
         <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
       </div>
@@ -799,6 +799,7 @@
   }
   .workspace { position: relative; flex: 1; min-width: 0; min-height: 0; }
   .graph-surface { display: flex; height: 100%; }
+  .graph-surface[hidden] { display: none; }
   .features-layer, .files-layer { position: absolute; inset: 0; background: var(--bg); }
   .features-layer { z-index: 9; }
   .files-layer { z-index: 10; display: flex; flex-direction: column; }

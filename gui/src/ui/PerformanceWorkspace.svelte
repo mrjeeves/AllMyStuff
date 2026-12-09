@@ -45,6 +45,7 @@
   const reading = $derived(monitor.dashboardLatest);
   const scope = $derived(monitor.scope);
   const system = $derived(scope === "system");
+  const privateResident = $derived(reading?.point.privateResidentMemory ?? false);
   const paused = $derived(monitor.paused);
   const temperatures = $derived(monitor.dashboardTemperatures);
   const plotTemperatureMetric = $derived(activeMetric === "network" ? null
@@ -82,7 +83,7 @@
     gpu: "Graphics adapter utilization",
     network: "System network interface traffic",
     fleetfiles: "Usage across local writable volumes",
-  }[activeMetric] : metrics[activeMetric].detail);
+  }[activeMetric] : activeMetric === "memory" && privateResident ? "Private resident RAM" : metrics[activeMetric].detail);
   const chartEnd = $derived(latest?.time ?? 0);
   const history = $derived(monitor.dashboardHistory.filter(({ time }) => time >= chartEnd - performanceHistoryWindow));
   const thermal = $derived.by(() => {
@@ -354,7 +355,7 @@
         <header><h2>Processes</h2></header>
         <div class="table-wrap">
           <table aria-label="Process group usage">
-            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col">Memory</th><th scope="col">GPU</th></tr></thead>
+            <thead><tr><th scope="col">Process group</th><th scope="col">CPU</th><th scope="col" title={privateResident ? "Private resident RAM" : "Resident memory including shared pages"}>{privateResident ? "Private RAM" : "Memory"}</th><th scope="col">GPU</th></tr></thead>
             {#each [{ name: "AllMyStuff", status: serviceLabel, rows: allMyStuff, color: amsColor },
               { name: "MyOwnMesh", status: meshLabel, rows: myOwnMesh, color: meshColor }] as product (product.name)}
               <tbody>
@@ -421,7 +422,9 @@
         </details>
         <details class="reading-notes">
           <summary>What these readings measure</summary>
-          <p>CPU is a share of device capacity. RAM sums resident memory, including shared pages.</p>
+          <p>CPU is a share of device capacity. {privateResident
+            ? "Private resident RAM counts physical memory private to these processes. A dash indicates an unavailable total."
+            : "Process RAM sums resident memory, including shared pages."}</p>
           <p>AllMyStuff counts encoded screen and audio payloads. MyOwnMesh reports application and background traffic for the daemon AllMyStuff uses. Network rates measure frames and payloads before transport overhead.</p>
         </details>
       </section>

@@ -21,6 +21,7 @@ import {
   type GrantRequest,
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
+import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { workspaceFeatures, type WorkspaceFeatureId } from "./workspace-features";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
@@ -2193,11 +2194,8 @@ class AppStore {
     // a node reached *only* through CEC plumbing is not an ordinary graph
     // device. If that same machine is also present on Local, a fleet, or a
     // user-created mesh, that independent relationship keeps it visible.
-    this.cecOnlyNodeCanons = reconcileCecOnlyCanons(
-      this.cecOnlyNodeCanons,
-      cecCanons,
-      ordinaryCanons,
-    );
+    const cecOnly = reconcileCecOnlyCanons(this.cecOnlyNodeCanons, cecCanons, ordinaryCanons);
+    if (!sameMeshSnapshot(this.cecOnlyNodeCanons, cecOnly)) this.cecOnlyNodeCanons = cecOnly;
     // A connected link on any mesh wins. A confirmed disconnect can clear
     // reachability immediately while the card keeps its slot for the grace.
     const now = Date.now();
@@ -2208,7 +2206,7 @@ class AppStore {
       if (presence) this.devicePresence.set(canon, presence);
       else this.devicePresence.delete(canon);
     }
-    this.pendingJoins = joins;
+    if (!sameMeshSnapshot(this.pendingJoins, joins)) this.pendingJoins = joins;
     // Forget declines for devices that are no longer pending (approved or
     // gone), so a device that comes back later nudges afresh.
     const pendingCanon = new Set(joins.map((j) => canonicalNodeId(j.peer.device_id)));
@@ -2237,6 +2235,15 @@ class AppStore {
     // the bespoke presence advert still enriching the rest — so a device that
     // is a bare daemon (no marker) stays `app: false`, and we never downgrade
     // a node presence already enriched.
+    const nodesById = new Map<string, MeshNode>();
+    const nodesByCanon = new Map<string, MeshNode>();
+    const indexNode = (node: MeshNode) => {
+      if (!nodesById.has(node.id)) nodesById.set(node.id, node);
+      const canon = canonicalNodeId(node.id);
+      if (!nodesByCanon.has(canon)) nodesByCanon.set(canon, node);
+    };
+    this.catalog.nodes.forEach(indexNode);
+    const advertised = new Map<string, readonly Capability[]>();
     for (const [id, info] of known) {
       // "Self" is recognised by the live local id *and* the daemon identity's
       // device id — the latter is known as soon as the socket is up, before a
@@ -2251,7 +2258,7 @@ class AppStore {
       // bare-pubkey twin that reads as "not on AllMyStuff".
       const canon = canonicalNodeId(id);
       const nodeNets = [...(deviceNets.get(canon) ?? [])].sort();
-      const node = this.nodeByCanonical(id);
+      const node = nodesById.get(id) ?? nodesByCanon.get(canon);
       // A connecting peer can be only an ID. Keep the cached or roster
       // name until a connected peer or a full device profile names it.
       const label = friendlyDeviceLabel(
@@ -2277,11 +2284,12 @@ class AppStore {
           networks: nodeNets,
           needsTurn: info.needsTurn ?? false,
         });
+        indexNode(this.catalog.nodes[this.catalog.nodes.length - 1]);
       } else {
         node.label = label;
         node.online = online;
         node.recentlyConnected = recentlyConnected;
-        node.networks = nodeNets;
+        if (!sameMeshSnapshot(node.networks, nodeNets)) node.networks = nodeNets;
         // Refreshed every sweep (not only widened) so the chip clears once
         // the daemon's watchdog stands down after the link recovers.
         node.needsTurn = info.needsTurn ?? false;
@@ -2295,7 +2303,7 @@ class AppStore {
           // The stats now ride the peer list, so keep them fresh from there —
           // this is the reliable source the missed-presence case fell back to
           // nothing on. Only overwrite with a real summary, never blank it.
-          if (info.summary) node.summary = info.summary;
+          if (info.summary && !sameMeshSnapshot(node.summary, info.summary)) node.summary = info.summary;
         }
       }
       // Carry the wireable endpoints from the reliable peer list onto the
@@ -2310,12 +2318,15 @@ class AppStore {
       // (`applySessionSnapshot`), which also stores caps unchanged.
       if (info.app && info.endpoints?.length) {
         const epNode = info.endpoints[0].node;
-        this.catalog.capabilities = [
-          ...this.catalog.capabilities.filter((c) => c.node !== epNode),
-          ...info.endpoints,
-        ];
+        // More than one observed ID can report the same endpoint owner.
+        // Preserve the previous last-report-wins rule.
+        advertised.delete(epNode);
+        advertised.set(epNode, info.endpoints);
       }
     }
+    const capabilities = reconcileMeshCapabilities(this.catalog.capabilities, advertised);
+    if (capabilities !== this.catalog.capabilities) this.catalog.capabilities = capabilities;
+
     // The local machine is on every network we've joined — minus the
     // node-managed CEC area: that's client-support plumbing, and letting it
     // onto this card would split the fleet's mesh sub-bands on a chip no
@@ -2323,10 +2334,11 @@ class AppStore {
     // "CEC Support" chip — there it says something.)
     const me = this.node(this.localId) ?? this.catalog.nodes.find((n) => n.kind === "this");
     if (me) {
-      me.networks = nets
+      const localNets = nets
         .filter((n) => !this.isManagedCecMesh(n))
         .map((n) => this.meshLabel(n))
         .sort();
+      if (!sameMeshSnapshot(me.networks, localNets)) me.networks = localNets;
     }
     // A machine that's no longer in any roster/peer set has dropped offline.
     // Compare by canonical pubkey so a presence node (display id) isn't wrongly
@@ -2348,7 +2360,7 @@ class AppStore {
     // your own machine, your fleet, and anything you've claimed or share;
     // anything else that isn't on an active mesh this poll (past its presence
     // grace) is pruned.
-    this.catalog.nodes = this.catalog.nodes.filter((n) => {
+    const retained = retainCatalogEntries(this.catalog.nodes, (n) => {
       const canon = canonicalNodeId(n.id);
       if (n.kind === "this" || this.isLocalMachine(n.id)) return true;
       if (knownCanon.has(canon)) return true; // seen this poll; online already set
@@ -2365,6 +2377,8 @@ class AppStore {
       n.recentlyConnected = recentlyConnected;
       return n.relationship.kind === "shared" || this.isFleetMember(n.id) || recentlyConnected;
     });
+    if (retained !== this.catalog.nodes) this.catalog.nodes = retained;
+
     // What pruned machines leave behind, swept the same poll that dropped
     // them (forgetNode does the identical cleanup on the manual path):
     // their capabilities and routes — dead sessions can't be re-wired, and a
@@ -9994,7 +10008,7 @@ class AppStore {
     try {
       const r = await ownedRoster();
       if (r) {
-        this.ownedFleet = r;
+        if (!sameMeshSnapshot(this.ownedFleet, r)) this.ownedFleet = r;
         this.reconcileFleetRelationships();
       }
     } catch {

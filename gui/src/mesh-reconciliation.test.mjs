@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createServer } from "vite";
+
+import { PRESENCE_GRACE_MS } from "./device-presence.ts";
+
+function endpoint(node, name) {
+  return { id: `${node}:display:${name}`, node, label: name, media: "display", flow: "source", origin: "screen" };
+}
+
+function peer(deviceId, label, endpoints) {
+  return {
+    device_id: deviceId,
+    label,
+    status: "active",
+    capabilities: {
+      tags: ["allmystuff", "remote"],
+      extra: {
+        summary: {
+          os: "Windows",
+          cpu: "Test CPU",
+          ram_bytes: 8 * 1024 ** 3,
+          device_count: 3,
+          storage: [{
+            id: "system", name: "System", kind: "ssd", removable: false,
+            total_bytes: 512 * 1024 ** 3, available_bytes: 264 * 1024 ** 3,
+          }],
+        },
+        endpoints,
+      },
+    },
+  };
+}
+
+test("mesh polling reuses unchanged catalog state and applies real changes on the next poll", async (t) => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const fleetId = "fixture-member-A0000";
+  const guestId = "fixture-guest-B0000";
+  const fleetPeer = peer(fleetId, "Workstation", [endpoint(fleetId, "Main"), endpoint(fleetId, "Aux"), endpoint(fleetId, "Spare")]);
+  const guestPeer = peer(guestId, "Guest", [endpoint(guestId, "Main")]);
+  const joining = { device_id: "fixture-joining-C0000", label: "Joining", status: "pending_approval" };
+  const rows = { main: [fleetPeer, guestPeer, joining], other: [structuredClone(guestPeer)] };
+  const roster = {
+    key: "fixture", version: 42, in_fleet: true,
+    members: [{ device: "fixture-member", label: "Workstation", role: "member" }],
+  };
+  const unexpectedCommands = [];
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalWindow = globalThis.window;
+  Object.defineProperty(globalThis, "localStorage", {
+    value: { getItem: () => null },
+    configurable: true,
+  });
+  globalThis.window = {
+    location: { search: "" },
+    __TAURI_INTERNALS__: {
+      invoke: async (command, args) => {
+        switch (command) {
+          case "mesh_peers": return { peers: structuredClone(rows[args.network]) };
+          case "mesh_roster_list":
+            return { roster: args.network === "main" ? [{ device_id: "fixture-member", label: "Workstation" }] : [] };
+          case "owned_roster": return structuredClone(roster);
+          case "fleet_mfa_status": return { enrolled: false };
+          default:
+            unexpectedCommands.push(command);
+            throw new Error(`Unexpected bridge command ${command}`);
+        }
+      },
+    },
+  };
+
+  let server;
+  try {
+    server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+    const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
+    app.networks = [
+      { config_id: "main", network_id: "primary-mesh", label: "Main" },
+      { config_id: "other", network_id: "alternate-mesh", label: "Alternate" },
+    ];
+    await app.syncMeshGraph();
+    const { nodes, capabilities } = app.catalog;
+    const [station, guest] = nodes;
+    assert.equal(station.id, fleetId);
+    assert.equal(guest.id, guestId);
+    assert.equal(station.relationship.kind, "mine");
+    assert.deepEqual(guest.networks, ["Alternate", "Main"]);
+    assert.equal(capabilities.length, 4);
+    assert.equal(app.pendingJoins.length, 1);
+    const { summary, networks } = station;
+    const { ownedFleet, pendingJoins } = app;
+
+    await app.syncMeshGraph();
+    assert.strictEqual(app.catalog.nodes, nodes);
+    assert.strictEqual(app.catalog.capabilities, capabilities);
+    assert.strictEqual(app.ownedFleet, ownedFleet);
+    assert.strictEqual(app.pendingJoins, pendingJoins);
+    assert.strictEqual(station.summary, summary);
+    assert.strictEqual(station.networks, networks);
+
+    const [main, aux, spare, guestDisplay] = capabilities;
+    const extra = fleetPeer.capabilities.extra;
+    extra.summary.storage[0].available_bytes -= 1024 ** 3;
+    extra.endpoints = [{ ...extra.endpoints[0], default: true }, extra.endpoints[2], endpoint(fleetId, "Projector")];
+    const alternateDisplay = { ...guestDisplay, label: "Alternate display" };
+    rows.main[1] = { ...guestPeer, status: "offline", capabilities: undefined };
+    rows.other[0].capabilities.extra.endpoints = [alternateDisplay];
+    roster.members[0].role = "controller";
+    await app.syncMeshGraph();
+
+    assert.strictEqual(app.catalog.nodes, nodes);
+    assert.strictEqual(app.catalog.nodes[0], station);
+    assert.equal(station.summary.storage[0].available_bytes, extra.summary.storage[0].available_bytes);
+    assert.equal(app.ownedFleet.members[0].role, "controller");
+    assert.equal(guest.online, true);
+    assert.equal(app.catalog.capabilities.find(({ id }) => id === main.id).default, true);
+    assert.equal(app.catalog.capabilities.some(({ id }) => id === aux.id), false);
+    assert.strictEqual(app.catalog.capabilities.find(({ id }) => id === spare.id), spare);
+    assert.equal(app.catalog.capabilities.some(({ label }) => label === "Projector"), true);
+    assert.equal(app.catalog.capabilities.find(({ id }) => id === guestDisplay.id).label, "Alternate display");
+
+    const freshCapabilities = app.catalog.capabilities;
+    const projector = freshCapabilities.find(({ label }) => label === "Projector");
+    rows.other = [];
+    rows.main.pop(); // Pending join approved or gone.
+    await app.syncMeshGraph();
+    assert.equal(guest.online, false);
+    assert.equal(guest.recentlyConnected, true);
+    assert.equal(app.pendingJoins.length, 0);
+    assert.strictEqual(app.catalog.capabilities, freshCapabilities);
+
+    rows.main = [fleetPeer];
+    now += PRESENCE_GRACE_MS + 1;
+    await app.syncMeshGraph();
+    assert.deepEqual(app.catalog.nodes.map(({ id }) => id), [fleetId]);
+    assert.deepEqual(app.catalog.capabilities.map(({ node }) => node), [fleetId, fleetId, fleetId]);
+    assert.strictEqual(app.catalog.capabilities.find(({ id }) => id === projector.id), projector);
+    assert.deepEqual(unexpectedCommands, []);
+  } finally {
+    await server?.close();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
+    else delete globalThis.localStorage;
+  }
+});

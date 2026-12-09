@@ -44,7 +44,8 @@
     // itself there (it's always laid out). Graph views keep reading the
     // scroller so `width` accounts for any reserved scrollbar gutter.
     const box = isList ? canvas : (scroller ?? canvas);
-    if (!box) return;
+    // Covered workspaces hide the graph without resetting its viewport.
+    if (!box?.clientWidth || !box.clientHeight) return;
     width = Math.max(360, Math.floor(box.clientWidth));
     height = Math.max(320, Math.floor(box.clientHeight));
   }

@@ -292,6 +292,7 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_Ioctl",
     "Win32_System_JobObjects",
     "Win32_System_Power",
+    "Win32_System_ProcessStatus",
     # GetSystemCpuSetInformation + SYSTEM_CPU_SET_INFORMATION — the hybrid
     # P/E-core detection behind the media threads' CPU-set preference
     # (os_perf.rs).

@@ -10,6 +10,9 @@
 :root {
   color-scheme: dark;
 
+  /* The local pointer marks the click point while the remote pointer catches up. */
+  --remote-control-cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAdElEQVR4AQFpAJb/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAUFBTS+vr6/xQUFNIAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5MIJmFHuLsAAAAASUVORK5CYII=") 2 2, default;
+
   --bg: oklch(0.135 0.022 285);
   --bg-grad-a: oklch(0.62 0.2 292 / 0.13);
   --bg-grad-b: oklch(0.64 0.255 350 / 0.08);

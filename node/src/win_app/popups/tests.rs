@@ -117,7 +117,7 @@ fn captures_and_hit_tests_a_native_combo_dropdown() {
         (bounds.right - bounds.left) as u32,
         (bounds.bottom - bounds.top) as u32,
     );
-    assert!(popups.paint(bounds, &mut pixels));
+    assert!(popups.paint(bounds, &mut pixels, |_, _| None));
     let first = *pixels.get_pixel(
         (point.x - bounds.left) as u32,
         (point.y - bounds.top) as u32,
@@ -229,11 +229,22 @@ fn captures_and_maps_a_context_menu_beyond_the_shared_window() {
                 unsafe { GetAncestor(WindowFromPhysicalPoint(point), GA_ROOT) },
                 popup
             );
+            let mut image = Some(super::super::capture::capture_native_popup(
+                windows::Win32::Foundation::HWND(popup),
+                rect,
+            ));
             let mut pixels = RgbaImage::new(
                 (bounds.right - bounds.left) as u32,
                 (bounds.bottom - bounds.top) as u32,
             );
-            assert!(popups.paint(bounds, &mut pixels), "context menu rendered");
+            assert!(
+                popups.paint(bounds, &mut pixels, |window, _| {
+                    assert_eq!(window, popup);
+                    image.take()
+                }),
+                "context menu compositor pixels rendered"
+            );
+            assert!(image.is_none());
             assert!(pixels
                 .pixels()
                 .any(|pixel| pixel.0[3] == 255 && pixel.0[..3] != [0, 0, 0]));

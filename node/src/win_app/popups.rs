@@ -20,7 +20,7 @@ use xcap::image::RgbaImage;
 use super::PhysicalCoordinates;
 
 const MAX_POPUPS: usize = 8;
-const MAX_POPUP_PIXELS: usize = 2 * 1024 * 1024;
+pub(super) const MAX_POPUP_PIXELS: usize = 2 * 1024 * 1024;
 
 struct ForegroundWindow {
     root: HWND,
@@ -251,7 +251,16 @@ impl Popups {
         is_attached(self.parent, *popup).then_some((*popup, physical))
     }
 
-    pub(super) fn paint(&self, bounds: RECT, frame: &mut RgbaImage) -> bool {
+    pub(super) fn has_window(&self, window: usize) -> bool {
+        self.windows.contains(&(window as HWND))
+    }
+
+    pub(super) fn paint(
+        &self,
+        bounds: RECT,
+        frame: &mut RgbaImage,
+        mut capture: impl FnMut(HWND, RECT) -> Option<PopupImage>,
+    ) -> bool {
         // GetWindowRect and the cursor must use the same physical coordinates
         // as the DWM frame, including on monitors with different DPI.
         let Some(_physical) = PhysicalCoordinates::enter() else {
@@ -264,55 +273,70 @@ impl Popups {
         // Preserve the layout of cascaded menus. The topmost popup is
         // enumerated first and painted after the parent menu.
         for &(popup, rect) in layout.windows.iter().rev() {
-            painted |= self.paint_popup(popup, rect, layout.offset, bounds, frame);
+            if !is_attached(self.parent, popup) {
+                continue;
+            }
+            let image = capture(popup, rect).or_else(|| print_popup(popup, rect));
+            if let Some(image) = image.filter(|_| is_attached(self.parent, popup)) {
+                painted |= image.paint(rect, layout.offset, bounds, frame);
+            }
         }
         painted
     }
+}
 
-    fn paint_popup(
-        &self,
-        popup: HWND,
-        rect: RECT,
-        offset: POINT,
-        bounds: RECT,
-        frame: &mut RgbaImage,
-    ) -> bool {
-        if !is_attached(self.parent, popup) {
-            return false;
-        }
-        let left = (rect.left + offset.x).max(bounds.left);
-        let top = (rect.top + offset.y).max(bounds.top);
-        let right = (rect.right + offset.x).min(bounds.right);
-        let bottom = (rect.bottom + offset.y).min(bounds.bottom);
+pub(super) struct PopupImage {
+    pub(super) rect: RECT,
+    pub(super) pixels: RgbaImage,
+}
+
+impl PopupImage {
+    fn paint(&self, expected: RECT, offset: POINT, bounds: RECT, frame: &mut RgbaImage) -> bool {
+        // The compositor can crop invisible window borders. Intersect its
+        // physical bounds with the exact popup rectangle the input path uses.
+        let left = (self.rect.left.max(expected.left) + offset.x).max(bounds.left);
+        let top = (self.rect.top.max(expected.top) + offset.y).max(bounds.top);
+        let right = (self.rect.right.min(expected.right) + offset.x).min(bounds.right);
+        let bottom = (self.rect.bottom.min(expected.bottom) + offset.y).min(bounds.bottom);
         if left >= right || top >= bottom {
             return false;
         }
-        let Some(bitmap) = PopupBitmap::new(rect.right - rect.left, rect.bottom - rect.top) else {
-            return false;
-        };
-        // Ask the verified native popup to draw into our private bitmap. No
-        // desktop pixels or other windows enter the application stream.
-        if unsafe { PrintWindow(popup, bitmap.dc, 0) } == 0 || !is_attached(self.parent, popup) {
-            return false;
-        }
-        bitmap.draw_cursor(popup, rect);
-        let bgra = bitmap.pixels();
+        let len = (right - left) as usize * 4;
+        let stride = self.pixels.width() as i32;
         for y in top..bottom {
-            let src = ((y - offset.y - rect.top) * (rect.right - rect.left) + left
-                - offset.x
-                - rect.left) as usize
+            let src = ((y - offset.y - self.rect.top) * stride + left - offset.x - self.rect.left)
+                as usize
                 * 4;
             let dst = ((y - bounds.top) * frame.width() as i32 + left - bounds.left) as usize * 4;
-            let len = (right - left) as usize * 4;
-            for (out, pixel) in frame.as_mut()[dst..dst + len]
-                .chunks_exact_mut(4)
-                .zip(bgra[src..src + len].chunks_exact(4))
-            {
-                out.copy_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
-            }
+            frame.as_mut()[dst..dst + len].copy_from_slice(&self.pixels.as_raw()[src..src + len]);
         }
         true
     }
+}
+
+fn print_popup(popup: HWND, rect: RECT) -> Option<PopupImage> {
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let bitmap = PopupBitmap::new(width, height)?;
+    // Some native dropdowns cannot be compositor capture targets. Keep the
+    // window-only print path for controls that support it.
+    if unsafe { PrintWindow(popup, bitmap.dc, 0) } == 0 {
+        return None;
+    }
+    bitmap.draw_cursor(popup, rect);
+    let (width, height) = (width as u32, height as u32);
+    let mut pixels = Vec::new();
+    allmystuff_pixels::bgra_to_rgba_into(
+        bitmap.pixels(),
+        width as usize * 4,
+        width as usize,
+        height as usize,
+        &mut pixels,
+    );
+    Some(PopupImage {
+        rect,
+        pixels: RgbaImage::from_raw(width, height, pixels)?,
+    })
 }
 
 struct PopupLayout {

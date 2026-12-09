@@ -35,7 +35,7 @@ pub(super) struct WindowFrame {
 impl WindowFrame {
     pub(super) fn read(window: HWND) -> Option<Self> {
         let _physical = PhysicalCoordinates::enter()?;
-        let visible = dwm_rect(window, DWMWA_EXTENDED_FRAME_BOUNDS)?;
+        let visible = visible_bounds(window)?;
         let mut info = WINDOWINFO {
             cbSize: size_of::<WINDOWINFO>() as u32,
             ..Default::default()
@@ -82,6 +82,10 @@ impl WindowFrame {
             ..self.content
         }
     }
+}
+
+pub(super) fn visible_bounds(window: HWND) -> Option<RECT> {
+    dwm_rect(window, DWMWA_EXTENDED_FRAME_BOUNDS)
 }
 
 fn dwm_rect(window: HWND, attribute: i32) -> Option<RECT> {

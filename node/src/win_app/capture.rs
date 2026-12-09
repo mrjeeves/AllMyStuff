@@ -1,4 +1,5 @@
-//! Captures a single compositor window without sending repaint messages to it.
+//! Captures an application window and its verified native popups.
+use std::collections::HashMap;
 use std::io::{self, BufReader, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, Once};
@@ -25,10 +26,15 @@ use windows::Win32::System::WinRT::{
     Graphics::Capture::IGraphicsCaptureItemInterop,
     RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
 };
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
 use xcap::image::RgbaImage;
 
-use super::{frame, popups::Popups, Identity, Target, WindowFrame};
+use super::{
+    frame,
+    popups::{PopupImage, Popups, MAX_POPUP_PIXELS},
+    Identity, Target, WindowFrame,
+};
 
 const WORKER: &str = "--capture-application-window";
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
@@ -76,28 +82,21 @@ impl Drop for Apartment {
 pub(super) struct Compositor {
     window: HWND,
     identity: Identity,
-    session: GraphicsCaptureSession,
-    pool: Direct3D11CaptureFramePool,
-    runtime_device: IDirect3DDevice,
-    device: ID3D11Device,
-    context: ID3D11DeviceContext,
-    staging: Option<ID3D11Texture2D>,
+    surface: WindowSurface,
+    popup_surfaces: HashMap<usize, Option<WindowSurface>>,
+    device: CaptureDevice,
     popup_painted: bool,
-    size: SizeInt32,
     _apartment: Apartment,
 }
 
-impl Compositor {
-    fn open(target: &Target) -> Result<Self, String> {
-        Self::open_inner(HWND(target.hwnd()), target.identity)
-            .map_err(|e| format!("Windows could not start application window capture: {e}"))
-    }
+struct CaptureDevice {
+    runtime_device: IDirect3DDevice,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+}
 
-    fn open_inner(window: HWND, identity: Identity) -> windows::core::Result<Self> {
-        let apartment = Apartment::initialize()?;
-        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(window)? };
-        let size = item.Size()?;
+impl CaptureDevice {
+    fn open() -> windows::core::Result<Self> {
         let mut device = None;
         let mut context = None;
         unsafe {
@@ -117,26 +116,32 @@ impl Compositor {
         let context = context.ok_or_else(windows::core::Error::empty)?;
         let dxgi = device.cast::<IDXGIDevice>()?;
         let runtime_device = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
-        let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&runtime_device, FORMAT, 2, size)?;
-        let session = pool.CreateCaptureSession(&item)?;
-        let capture = Self {
-            window,
-            identity,
-            session,
-            pool,
+        Ok(Self {
             runtime_device,
             device,
             context,
-            staging: None,
-            popup_painted: false,
-            size,
-            _apartment: apartment,
-        };
-        // The compositor includes the real pointer only over the selected
-        // window, including its current text, resize, and custom shapes.
-        let _ = capture.session.SetIsCursorCaptureEnabled(true);
-        capture.session.StartCapture()?;
+        })
+    }
+}
+
+struct WindowSurface {
+    session: GraphicsCaptureSession,
+    pool: Direct3D11CaptureFramePool,
+    staging: Option<ID3D11Texture2D>,
+    size: SizeInt32,
+    byte_limit: usize,
+}
+
+impl Compositor {
+    fn open(target: &Target) -> Result<Self, String> {
+        Self::open_inner(HWND(target.hwnd()), target.identity)
+            .map_err(|e| format!("Windows could not start application window capture: {e}"))
+    }
+
+    fn open_inner(window: HWND, identity: Identity) -> windows::core::Result<Self> {
+        let apartment = Apartment::initialize()?;
+        let device = CaptureDevice::open()?;
+        let surface = WindowSurface::open(window, &device, MAX_FRAME_BYTES)?;
         // Windows can still have compositor callbacks queued after the
         // session closes. Keep their code mapped past the last WinRT object.
         KEEP_CAPTURE_LOADED.call_once(|| {
@@ -152,7 +157,15 @@ impl Compositor {
                 tracing::debug!(%error, "could not retain the Windows capture module");
             }
         });
-        Ok(capture)
+        Ok(Self {
+            window,
+            identity,
+            device,
+            surface,
+            popup_surfaces: HashMap::new(),
+            popup_painted: false,
+            _apartment: apartment,
+        })
     }
 
     fn next(&mut self) -> Result<Option<RgbaImage>, String> {
@@ -161,8 +174,13 @@ impl Compositor {
     }
 
     fn next_inner(&mut self) -> windows::core::Result<Option<RgbaImage>> {
-        let fresh = self.update_texture()?;
+        let fresh = self.surface.update_texture(&self.device)?;
         let popups = Popups::find(self.window.0);
+        self.popup_surfaces.retain(|&hwnd, _| {
+            popups
+                .as_ref()
+                .is_some_and(|popups| popups.has_window(hwnd))
+        });
         // Popups can open, change highlights or close without producing a
         // new compositor frame. Reuse the last clean texture in that case.
         if !fresh && popups.is_none() && !self.popup_painted {
@@ -173,13 +191,10 @@ impl Compositor {
         if !self.identity.still_matches(self.window.0) {
             return Ok(None);
         }
-        let Some(staging) = &self.staging else {
-            return Ok(None);
-        };
         let Some(window) = WindowFrame::read(self.window.0) else {
             return Ok(None);
         };
-        let capture_size = (self.size.Width, self.size.Height);
+        let capture_size = (self.surface.size.Width, self.surface.size.Height);
         let origin = if frame::size(window.visible) == capture_size {
             window.visible
         } else if frame::size(window.outer) == capture_size {
@@ -196,6 +211,109 @@ impl Compositor {
         {
             return Ok(None);
         }
+        let mut image = self.surface.read(&self.device, origin, bounds)?;
+        self.popup_painted = popups.zip(image.as_mut()).is_some_and(|(popups, image)| {
+            let device = &self.device;
+            let surfaces = &mut self.popup_surfaces;
+            popups.paint(bounds, image, |window, rect| {
+                capture_popup(device, surfaces, HWND(window), rect)
+            })
+        });
+        Ok(image.filter(|_| self.identity.still_matches(self.window.0)))
+    }
+}
+
+fn capture_popup(
+    device: &CaptureDevice,
+    surfaces: &mut HashMap<usize, Option<WindowSurface>>,
+    window: HWND,
+    rect: RECT,
+) -> Option<PopupImage> {
+    // Capture an exact, verified popup through the compositor. PrintWindow
+    // can be refused when the Toolbox app runs as the Always On service user.
+    let surface = surfaces
+        .entry(window.0 as usize)
+        .or_insert_with(|| WindowSurface::open(window, device, MAX_POPUP_PIXELS * 4).ok())
+        .as_mut()?;
+    surface.update_texture(device).ok()?;
+    let dimensions = (surface.size.Width, surface.size.Height);
+    let origin = if frame::size(rect) == dimensions {
+        rect
+    } else {
+        frame::visible_bounds(window.0).filter(|rect| frame::size(*rect) == dimensions)?
+    };
+    Some(PopupImage {
+        rect: origin,
+        pixels: surface.read(device, origin, origin).ok()??,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn capture_native_popup(window: HWND, rect: RECT) -> PopupImage {
+    let _apartment = Apartment::initialize().unwrap();
+    let device = CaptureDevice::open().unwrap();
+    let mut surfaces = HashMap::new();
+    surfaces.insert(
+        window.0 as usize,
+        Some(WindowSurface::open(window, &device, MAX_POPUP_PIXELS * 4).unwrap()),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(image) = capture_popup(&device, &mut surfaces, window, rect) {
+            return image;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "capture native popup pixels"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+impl WindowSurface {
+    fn open(
+        window: HWND,
+        device: &CaptureDevice,
+        byte_limit: usize,
+    ) -> windows::core::Result<Self> {
+        let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(window)? };
+        let size = item.Size()?;
+        if !Self::valid_size(size, byte_limit) {
+            return Err(windows::core::Error::empty());
+        }
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            &device.runtime_device,
+            FORMAT,
+            2,
+            size,
+        )?;
+        let session = pool.CreateCaptureSession(&item)?;
+        // Capture the host pointer when it is over this exact window.
+        let _ = session.SetIsCursorCaptureEnabled(true);
+        session.StartCapture()?;
+        Ok(Self {
+            session,
+            pool,
+            staging: None,
+            size,
+            byte_limit,
+        })
+    }
+
+    fn valid_size(size: SizeInt32, byte_limit: usize) -> bool {
+        frame_bytes(size.Width as u32, size.Height as u32).is_some_and(|bytes| bytes <= byte_limit)
+    }
+
+    fn read(
+        &self,
+        device: &CaptureDevice,
+        origin: RECT,
+        bounds: RECT,
+    ) -> windows::core::Result<Option<RgbaImage>> {
+        let Some(staging) = &self.staging else {
+            return Ok(None);
+        };
         let (width, height) = frame::size(bounds);
         let (width, height) = (width as u32, height as u32);
         let bytes = frame_bytes(width, height).ok_or_else(windows::core::Error::empty)?;
@@ -203,7 +321,8 @@ impl Compositor {
         let mut rgba = Vec::with_capacity(bytes);
         // The mapped bytes are read only until we unmap on this same thread.
         unsafe {
-            self.context
+            device
+                .context
                 .Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
             let stride = mapped.RowPitch as usize;
             let pixels = std::slice::from_raw_parts(
@@ -219,16 +338,12 @@ impl Compositor {
                 height as usize,
                 &mut rgba,
             );
-            self.context.Unmap(staging, 0);
+            device.context.Unmap(staging, 0);
         }
-        let mut image = RgbaImage::from_raw(width, height, rgba);
-        self.popup_painted = popups
-            .zip(image.as_mut())
-            .is_some_and(|(popups, frame)| popups.paint(bounds, frame));
-        Ok(image.filter(|_| self.identity.still_matches(self.window.0)))
+        Ok(RgbaImage::from_raw(width, height, rgba))
     }
 
-    fn update_texture(&mut self) -> windows::core::Result<bool> {
+    fn update_texture(&mut self, device: &CaptureDevice) -> windows::core::Result<bool> {
         // The pool has two slots. Take the newest frame if the window produced
         // two since our last tick, keeping both latency and retries bounded.
         let Some(mut frame) = self.pending_frame()? else {
@@ -238,19 +353,20 @@ impl Compositor {
             frame = newer;
         }
         let size = frame.0.ContentSize()?;
+        if !Self::valid_size(size, self.byte_limit) {
+            return Err(windows::core::Error::empty());
+        }
         // A resize can leave a frame whose content exceeds its old texture.
         if size.Width != self.size.Width || size.Height != self.size.Height {
             drop(frame);
-            self.pool.Recreate(&self.runtime_device, FORMAT, 2, size)?;
+            self.pool
+                .Recreate(&device.runtime_device, FORMAT, 2, size)?;
             self.staging = None;
             self.size = size;
             return Ok(false);
         }
         let width = u32::try_from(size.Width).unwrap_or(0);
         let height = u32::try_from(size.Height).unwrap_or(0);
-        if frame_bytes(width, height).is_none() {
-            return Err(windows::core::Error::empty());
-        }
         let access = frame.0.Surface()?.cast::<IDirect3DDxgiInterfaceAccess>()?;
         let source = unsafe { access.GetInterface::<ID3D11Texture2D>()? };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -265,14 +381,15 @@ impl Compositor {
                 desc.BindFlags = 0;
                 desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
                 desc.MiscFlags = 0;
-                self.device
+                device
+                    .device
                     .CreateTexture2D(&desc, None, Some(&mut self.staging))?;
             }
             let staging = self
                 .staging
                 .as_ref()
                 .ok_or_else(windows::core::Error::empty)?;
-            self.context.CopyResource(staging, &source);
+            device.context.CopyResource(staging, &source);
         }
         Ok(true)
     }
@@ -295,7 +412,7 @@ impl Drop for Frame {
     }
 }
 
-impl Drop for Compositor {
+impl Drop for WindowSurface {
     fn drop(&mut self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();

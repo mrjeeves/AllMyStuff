@@ -6905,6 +6905,28 @@ impl Mesh {
         self.drive_mounts.list()
     }
 
+    async fn kvm_media_site(self: &Arc<Self>, kvm: &str) -> Result<u16, String> {
+        let host_port = self
+            .state
+            .lock()
+            .session
+            .as_ref()
+            .and_then(|session| {
+                let profile = session
+                    .peers()
+                    .find(|profile| same_node(profile.node.as_str(), kvm))?;
+                let web = &profile.kvm.as_ref()?.web;
+                kvm_media_host_port(&profile.sites, web)
+            })
+            .unwrap_or(80);
+        let remember = self
+            .sites
+            .intent(kvm, host_port)
+            .is_some_and(|intent| intent.remembered);
+        self.site_map(kvm.to_owned(), host_port, true, remember)
+            .await
+    }
+
     fn kvm_attached_to(&self, kvm: &str) -> Option<String> {
         self.state
             .lock()
@@ -7053,7 +7075,7 @@ impl Mesh {
                     .into(),
             );
         }
-        let port = self.site_map(kvm.clone(), 80, true, false).await?;
+        let port = self.kvm_media_site(&kvm).await?;
         crate::kvm_media::stage(port, &me, &path, &label).await?;
         // Mount metadata is now part of KVM presence. Ask for a fresh advert
         // so every graph learns the source→KVM relationship immediately.
@@ -7135,7 +7157,7 @@ impl Mesh {
         if kvm.is_empty() {
             return Err("choose a KVM".into());
         }
-        let port = self.site_map(kvm.clone(), 80, true, false).await?;
+        let port = self.kvm_media_site(&kvm).await?;
         crate::kvm_media::unmount(port).await?;
         let _ = self
             .send_control(&kvm, &ControlMessage::ProfileRequest)
@@ -22919,6 +22941,34 @@ fn is_shared_route(route: &Route) -> bool {
 fn is_site_route(route: &Route) -> bool {
     route.media == MediaKind::Generic
         && (route.from.as_str().ends_with(":site") || site_route_port(route).is_some())
+}
+
+fn kvm_media_host_port(sites: &[allmystuff_protocol::SiteAdvert], web_id: &str) -> Option<u16> {
+    let mut web_sites = sites.iter().filter(|site| site.port != 0 && site.is_web());
+    web_sites
+        .clone()
+        .find(|site| site.id == web_id)
+        .or_else(|| web_sites.next())
+        .map(|site| site.port)
+}
+
+#[test]
+fn kvm_media_uses_the_advertised_web_site() {
+    let site = |id: &str, scheme: &str, port| allmystuff_protocol::SiteAdvert {
+        id: id.into(),
+        label: id.into(),
+        port,
+        scheme: scheme.into(),
+        loopback: false,
+    };
+    let sites = [
+        site("tcp:22", "ssh", 22),
+        site("tcp:80", "http", 80),
+        site("tcp:443", "http", 443),
+    ];
+    assert_eq!(kvm_media_host_port(&sites, "tcp:443"), Some(443));
+    assert_eq!(kvm_media_host_port(&sites, ""), Some(80));
+    assert_eq!(kvm_media_host_port(&sites[..1], ""), None);
 }
 
 fn site_route_port(route: &Route) -> Option<u16> {

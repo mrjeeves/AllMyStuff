@@ -686,21 +686,103 @@ struct RemoteHttpRequest<'a> {
     session: &'a str,
     manifest: &'a str,
     len: u64,
+    direct: Option<DirectMedia>,
+}
+
+struct DirectMedia {
+    client: reqwest::Client,
+    base: String,
+}
+
+#[derive(serde::Deserialize)]
+struct DirectMediaOffer {
+    addresses: Vec<std::net::Ipv4Addr>,
+    port: u16,
+    certificate: String,
+    token: String,
+}
+
+/// The authenticated Site provides the certificate and token for a temporary
+/// direct endpoint. Plain Site polling remains available if the LAN path dies.
+async fn connect_direct_media(local_port: u16, session: &str) -> Option<DirectMedia> {
+    let offer: DirectMediaOffer = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .ok()?
+        .post(format!(
+            "http://127.0.0.1:{local_port}/api/storage/remote-media/direct"
+        ))
+        .json(&json!({ "session": session }))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let certificate = reqwest::Certificate::from_pem(offer.certificate.as_bytes()).ok()?;
+    let mut auth =
+        reqwest::header::HeaderValue::from_str(&format!("Bearer {}", offer.token)).ok()?;
+    auth.set_sensitive(true);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::AUTHORIZATION, auth);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(certificate)
+        .default_headers(headers)
+        .connect_timeout(std::time::Duration::from_millis(700))
+        .timeout(std::time::Duration::from_secs(35))
+        .build()
+        .ok()?;
+    let mut probes = futures_util::stream::FuturesUnordered::new();
+    for address in offer
+        .addresses
+        .into_iter()
+        .filter(|address| address.is_private())
+        .take(8)
+    {
+        let client = client.clone();
+        let base = format!(
+            "https://{address}:{}/api/storage/remote-media/session",
+            offer.port
+        );
+        probes.push(async move {
+            let response = client
+                .get(format!("{base}/next"))
+                .query(&[("session", session)])
+                .timeout(std::time::Duration::from_secs(1))
+                .send()
+                .await
+                .ok()?;
+            (response.status() == reqwest::StatusCode::GONE).then_some(DirectMedia { client, base })
+        });
+    }
+    while let Some(ready) = probes.next().await {
+        if ready.is_some() {
+            return ready;
+        }
+    }
+    None
 }
 
 async fn stream_remote_http(
-    request: RemoteHttpRequest<'_>,
+    mut request: RemoteHttpRequest<'_>,
     file: &mut Option<tokio::fs::File>,
     #[cfg(target_os = "macos")] range: &mut Option<MacRangeReader>,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     mounted_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
 ) -> Result<(), String> {
-    let client = reqwest::Client::builder()
+    let mesh_client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(35))
         .build()
         .map_err(|error| format!("couldn't start the KVM media fallback: {error}"))?;
-    let base = format!(
+    let mesh_base = format!(
         "http://127.0.0.1:{}/api/storage/remote-media/session",
         request.local_port
     );
@@ -708,9 +790,15 @@ async fn stream_remote_http(
     let mut retry = std::time::Duration::from_millis(300);
 
     'poll: loop {
+        let (client, base) = request
+            .direct
+            .as_ref()
+            .map_or((&mesh_client, mesh_base.as_str()), |direct| {
+                (&direct.client, direct.base.as_str())
+            });
         if *stop_rx.borrow() {
-            let _ = client
-                .delete(&base)
+            let _ = mesh_client
+                .delete(&mesh_base)
                 .query(&[("session", request.session)])
                 .send()
                 .await;
@@ -720,7 +808,7 @@ async fn stream_remote_http(
             let response = tokio::select! {
                 _ = stop_rx.changed() => continue,
                 response = client
-                    .post(&base)
+                    .post(base)
                     .header(reqwest::header::CONTENT_TYPE, "application/json")
                     .body(request.manifest.to_owned())
                     .send() => response,
@@ -729,6 +817,10 @@ async fn stream_remote_http(
                 Ok(response) if response.status().is_success() => {
                     opened = true;
                     retry = std::time::Duration::from_millis(300);
+                }
+                _ if request.direct.is_some() => {
+                    request.direct = None;
+                    continue;
                 }
                 Ok(response) => {
                     tracing::warn!(
@@ -757,6 +849,10 @@ async fn stream_remote_http(
         let response = match response {
             Ok(response) if response.status() == reqwest::StatusCode::GONE => return Ok(()),
             Ok(response) if response.status().is_success() => response,
+            _ if request.direct.is_some() => {
+                request.direct = None;
+                continue;
+            }
             Ok(response) => {
                 tracing::warn!("KVM remote-media poll returned {}", response.status());
                 tokio::time::sleep(retry).await;
@@ -814,6 +910,12 @@ async fn stream_remote_http(
                 let reply_id = message.id.to_string();
                 let mut reply_retry = std::time::Duration::from_millis(300);
                 loop {
+                    let (client, base) = request
+                        .direct
+                        .as_ref()
+                        .map_or((&mesh_client, mesh_base.as_str()), |direct| {
+                            (&direct.client, direct.base.as_str())
+                        });
                     let response = tokio::select! {
                         _ = stop_rx.changed() => continue 'poll,
                         response = client
@@ -825,6 +927,10 @@ async fn stream_remote_http(
                     };
                     match response {
                         Ok(response) if response.status().is_success() => break,
+                        _ if request.direct.is_some() => {
+                            request.direct = None;
+                            continue;
+                        }
                         // The KVM timed out this request while the route was
                         // absent. Resume polling; it will ask for the page
                         // again and receives the same bytes under a new id.
@@ -906,9 +1012,34 @@ async fn stream_remote(
         let mut mounted_tx = Some(mounted_tx);
         let mut terminal_error: Option<String> = None;
         let mut retry = std::time::Duration::from_millis(300);
+        let mut direct = tokio::select! {
+            _ = stop_rx.changed() => None,
+            direct = connect_direct_media(local_port, &provider_session) => direct,
+        };
         'provider: loop {
             if *stop_rx.borrow() {
                 break;
+            }
+            if let Some(direct) = direct.take() {
+                if let Err(error) = stream_remote_http(
+                    RemoteHttpRequest {
+                        local_port,
+                        session: &provider_session,
+                        manifest: &manifest,
+                        len,
+                        direct: Some(direct),
+                    },
+                    &mut file,
+                    #[cfg(target_os = "macos")]
+                    &mut range,
+                    &mut stop_rx,
+                    &mut mounted_tx,
+                )
+                .await
+                {
+                    terminal_error = Some(error);
+                }
+                break 'provider;
             }
             let connected = tokio::select! {
                 _ = stop_rx.changed() => break,
@@ -931,6 +1062,7 @@ async fn stream_remote(
                                 session: &provider_session,
                                 manifest: &manifest,
                                 len,
+                                direct: None,
                             },
                             &mut file,
                             #[cfg(target_os = "macos")]
@@ -1063,6 +1195,7 @@ async fn stream_remote(
                         session: &provider_session,
                         manifest: &manifest,
                         len,
+                        direct: None,
                     },
                     &mut file,
                     #[cfg(target_os = "macos")]
@@ -1255,7 +1388,6 @@ pub async fn stage(
 }
 
 pub async fn unmount(local_port: u16) -> Result<(), String> {
-    cancel_remote_provider(local_port);
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(std::time::Duration::from_secs(30))
@@ -1272,6 +1404,7 @@ pub async fn unmount(local_port: u16) -> Result<(), String> {
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     response_ok(status, &body, "unmount")?;
+    cancel_remote_provider(local_port);
     Ok(())
 }
 

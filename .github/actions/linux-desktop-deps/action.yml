@@ -33,11 +33,13 @@ runs:
           fi
           # Jammy's stock PipeWire headers predate libspa's required fields.
           # Use builds for Jammy to retain the release's glibc 2.35 floor.
-          sudo add-apt-repository -y --no-update ppa:pipewire-debian/pipewire-upstream
-          # The PPA's HTTPS endpoint can return 503 during CI. Use Canonical's
-          # direct archive endpoint while retaining signed index verification.
+          # Configure the archive directly so setup does not require the
+          # Launchpad metadata API. Pin the PPA key to this APT source.
+          pipewire_keyring=/usr/share/keyrings/allmystuff-pipewire-upstream.asc
           pipewire_source=/etc/apt/sources.list.d/pipewire-debian-ubuntu-pipewire-upstream-jammy.list
-          sudo sed -i -E 's#https?://ppa\.launchpad(content)?\.net/pipewire-debian/pipewire-upstream/ubuntu/?#http://ppa.launchpad.net/pipewire-debian/pipewire-upstream/ubuntu/#g' "$pipewire_source"
+          sudo install -m 0644 "$GITHUB_ACTION_PATH/pipewire-upstream.asc" "$pipewire_keyring"
+          printf 'deb [signed-by=%s] http://ppa.launchpad.net/pipewire-debian/pipewire-upstream/ubuntu/ jammy main\n' "$pipewire_keyring" |
+            sudo tee "$pipewire_source" >/dev/null
         fi
         apt_options=(
           -o "Acquire::Retries=$apt_retries"

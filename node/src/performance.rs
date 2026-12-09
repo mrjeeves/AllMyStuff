@@ -260,22 +260,25 @@ mod desktop {
             return (0, None);
         }
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
         let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
-            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            cb: size,
+            PrivateWorkingSetSize: usize::MAX,
             ..Default::default()
         };
         if unsafe {
             K32GetProcessMemoryInfo(
                 handle.as_raw_handle(),
                 (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX2).cast(),
-                counters.cb,
+                size,
             )
         } != 0
         {
-            return (
-                counters.WorkingSetSize as u64,
-                Some(counters.PrivateWorkingSetSize as u64),
-            );
+            // An older implementation may return a shorter counters record.
+            let private_resident = (counters.cb >= size
+                && counters.PrivateWorkingSetSize != usize::MAX)
+                .then_some(counters.PrivateWorkingSetSize as u64);
+            return (counters.WorkingSetSize as u64, private_resident);
         }
 
         // EX2 is available on recent Windows builds. Older releases still

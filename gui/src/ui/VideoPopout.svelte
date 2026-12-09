@@ -1036,15 +1036,12 @@
     place-items: center;
     overflow: hidden;
   }
-  .popout.driving {
-    cursor: crosshair;
+  .popout.driving,
+  .popout.app-console.remote-cursor {
+    cursor: var(--remote-control-cursor);
   }
   .popout.app-console {
     cursor: default;
-  }
-  .popout.app-console.remote-cursor {
-    /* A one-pixel center at the click point while the remote pointer catches up. */
-    cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAdElEQVR4AQFpAJb/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAUFBTS+vr6/xQUFNIAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5MIJmFHuLsAAAAASUVORK5CYII=") 2 2, default;
   }
   /* The surface is focusable (so keys forward), but it fills the window —
      a focus ring at the window edge would just be noise. */

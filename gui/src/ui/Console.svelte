@@ -2264,9 +2264,8 @@
           {#if hasFrame && stagePointerActive && mobileShell}
             <!-- Thin aiming crosshair at the commanded position (crosshairEl):
                  where the cursor SHOULD be, drawn with no video latency so you
-                 can line things up precisely. Mobile only — on desktop the real
-                 mouse already shows as a crosshair (`.stage.grabbing`), so
-                 drawing our own would be a second one on top of it. -->
+                 can line things up precisely. The desktop console uses
+                 the native dot cursor. -->
             <div class="crosshair" bind:this={crosshairEl} aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24">
                 <g stroke="#fff" stroke-width="1" shape-rendering="crispEdges">
@@ -3000,7 +2999,7 @@
     font-size: calc(0.8125 * var(--ui-font-unit, 1rem));
   }
   .stage.grabbing {
-    cursor: crosshair;
+    cursor: var(--remote-control-cursor);
   }
   /* The stage is focusable (so keys forward) but fills its pane — a focus
      ring around it would just be noise. */

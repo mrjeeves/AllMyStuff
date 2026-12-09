@@ -205,6 +205,7 @@ interface ProcessCounters {
   role: ProcessRole;
   cpu_ms: number;
   memory_bytes: number;
+  private_resident_bytes?: number;
 }
 
 interface GpuEngine {
@@ -269,6 +270,7 @@ export interface PerformancePreviewReading {
   gpu: number | null;
   system: ResourceValues;
   systemMemoryTotal: number;
+  privateResidentMemory?: boolean;
 }
 
 type TrafficClass = "keepalive" | "control" | "gossip" | "app" | "other";
@@ -297,11 +299,22 @@ export function sumReadings(values: readonly (number | null)[]): number | null {
   return known.length ? known.reduce((sum, value) => sum + value, 0) : null;
 }
 
-function sumUsage(rows: readonly ProcessUsage[]): ProcessUsage {
+function sumProcessMemory(rows: readonly ProcessUsage[], privateResident: boolean): number | null {
+  // An unavailable private reading must not turn into a smaller total or
+  // silently add a full working set to the private figure.
+  if (privateResident && rows.some((row) => row.count > 0 && row.memory === null)) return null;
+  return sumReadings(rows.map((row) => row.memory));
+}
+
+function hasPrivateResidentMemory(sample?: PerformanceSample | null): boolean {
+  return sample?.processes.some((process) => process.private_resident_bytes != null) ?? false;
+}
+
+function sumUsage(rows: readonly ProcessUsage[], privateResident: boolean): ProcessUsage {
   return {
     count: rows.reduce((total, row) => total + row.count, 0),
     cpu: sumReadings(rows.map((row) => row.cpu)),
-    memory: sumReadings(rows.map((row) => row.memory)),
+    memory: sumProcessMemory(rows, privateResident),
     gpu: combineGpuEngines(rows.map((row) => row.gpu)),
   };
 }
@@ -343,6 +356,7 @@ export function processUsage(current: PerformanceSample, previous?: PerformanceS
   const seconds = sampleSeconds(current, previous);
   const before = new Map(previous?.processes.map((process) => [processKey(process), process]));
   const rows = new Map<ProcessRole, ProcessUsage[]>();
+  const privateResident = hasPrivateResidentMemory(current);
   for (const process of current.processes) {
     const old = before.get(processKey(process));
     const cpu = perSecond(process.cpu_ms, old?.cpu_ms, seconds);
@@ -350,14 +364,14 @@ export function processUsage(current: PerformanceSample, previous?: PerformanceS
     group.push({
       count: 1,
       cpu: cpu === null ? null : cpu / (10 * Math.max(1, current.logical_cpus)),
-      memory: process.memory_bytes || null,
+      memory: privateResident ? process.private_resident_bytes ?? null : process.memory_bytes || null,
       gpu: current.gpu?.processes?.[process.pid] ?? null,
     });
     rows.set(process.role, group);
   }
   return (Object.keys(processRoles) as ProcessRole[]).flatMap((role) => {
     const group = rows.get(role);
-    return group ? [{ role, ...sumUsage(group) }] : [];
+    return group ? [{ role, ...sumUsage(group, privateResident) }] : [];
   });
 }
 
@@ -409,8 +423,9 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const background = sumTraffic("background");
   const amsTraffic = transferTotal(liveMedia);
   const meshTraffic = sumReadings([transferTotal(applications), transferTotal(background)]);
-  const ams = sumUsage(allMyStuff);
-  const mesh = sumUsage(myOwnMesh);
+  const privateResidentMemory = hasPrivateResidentMemory(sample);
+  const ams = sumUsage(allMyStuff, privateResidentMemory);
+  const mesh = sumUsage(myOwnMesh, privateResidentMemory);
   const gpuAdapters = sample?.gpu?.adapters ?? [];
   const point: PerformanceReading = {
     time: current.time,
@@ -418,7 +433,8 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
     ams: { cpu: ams.cpu, memory: ams.memory, gpu: gpuPercent(ams.gpu), network: amsTraffic },
     mesh: { cpu: mesh.cpu, memory: mesh.memory, gpu: gpuPercent(mesh.gpu), network: meshTraffic },
     cpu: sumReadings([ams.cpu, mesh.cpu]),
-    memory: sumReadings([ams.memory, mesh.memory]),
+    memory: sumProcessMemory([ams, mesh], privateResidentMemory),
+    privateResidentMemory,
     gpu: gpuPercent(combineGpuEngines([ams.gpu, mesh.gpu])),
     gpuAdapters,
     fleetfiles: sample?.fleetfiles_storage ?? null,

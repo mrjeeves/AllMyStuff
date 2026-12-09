@@ -30,8 +30,10 @@
     const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
     const sensor = key === "network" ? undefined : performanceTemperature(temperatures, key);
+    const source = key === "memory" && latest?.privateResidentMemory
+      ? "AllMyStuff and MyOwnMesh private resident RAM" : title;
     return {
-      key, label, title: system ? `System ${label}` : title, color, text, series: [{ points, color }],
+      key, label, title: system ? `System ${label}` : source, color, text, series: [{ points, color }],
       sensor,
       ceiling: performanceTrendCeiling(latest, key, scope, points, minimum),
     };

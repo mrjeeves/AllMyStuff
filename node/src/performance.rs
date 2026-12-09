@@ -239,6 +239,63 @@ mod desktop {
         role: Role,
         cpu_ms: u64,
         memory_bytes: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        private_resident_bytes: Option<u64>,
+    }
+
+    #[cfg(windows)]
+    fn process_memory(process: &sysinfo::Process) -> (u64, Option<u64>) {
+        use std::mem::size_of;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let handle =
+            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process.pid().as_u32()) };
+        if handle.is_null() {
+            return (0, None);
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        if unsafe {
+            K32GetProcessMemoryInfo(
+                handle.as_raw_handle(),
+                (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX2).cast(),
+                counters.cb,
+            )
+        } != 0
+        {
+            return (
+                counters.WorkingSetSize as u64,
+                Some(counters.PrivateWorkingSetSize as u64),
+            );
+        }
+
+        // EX2 is available on recent Windows builds. Older releases still
+        // report the full working set through the original counter structure.
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        if unsafe { K32GetProcessMemoryInfo(handle.as_raw_handle(), &mut counters, counters.cb) }
+            != 0
+        {
+            (counters.WorkingSetSize as u64, None)
+        } else {
+            (0, None)
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn process_memory(process: &sysinfo::Process) -> (u64, Option<u64>) {
+        (process.memory(), None)
     }
 
     #[derive(Clone, Copy, Default, Serialize)]
@@ -402,7 +459,11 @@ mod desktop {
             .io
             .as_ref()
             .is_none_or(|io| now.duration_since(io.at) >= STORAGE_INTERVAL);
-        let mut refresh = discovery.with_cpu().with_memory();
+        let mut refresh = discovery.with_cpu();
+        #[cfg(not(windows))]
+        {
+            refresh = refresh.with_memory();
+        }
         if refresh_io {
             refresh = refresh.with_disk_usage();
         }
@@ -421,12 +482,14 @@ mod desktop {
                 if refresh_io {
                     io_counters.insert((pid.as_u32(), started_at), process.disk_usage());
                 }
+                let (memory_bytes, private_resident_bytes) = process_memory(process);
                 Some(ProcessCounters {
                     pid: pid.as_u32(),
                     started_at,
                     role,
                     cpu_ms: process.accumulated_cpu_time(),
-                    memory_bytes: process.memory(),
+                    memory_bytes,
+                    private_resident_bytes,
                 })
             })
             .collect();

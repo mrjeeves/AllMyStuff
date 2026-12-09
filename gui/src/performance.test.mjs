@@ -37,6 +37,33 @@ test("process rates use elapsed sample time and total CPU capacity", () => {
   assert.equal(processUsage(after, after)[0].cpu, null);
 });
 
+test("process charts prefer private resident memory without mixing it with working sets", () => {
+  const current = sample(2_000, { private_resident_bytes: 80 });
+  current.processes.push(
+    { ...current.processes[0], pid: 11, role: "ams_desktop", memory_bytes: 900, private_resident_bytes: 120 },
+    { ...current.processes[0], pid: 20, role: "mesh_daemon", memory_bytes: 400, private_resident_bytes: 50 },
+  );
+  const observation = { time: 2_000, sampledAt: 2_000, sample: current, networks: null };
+  const privateReading = summarizePerformance(observation);
+  assert.equal(privateReading.point.privateResidentMemory, true);
+  assert.equal(privateReading.point.ams.memory, 200);
+  assert.equal(privateReading.point.mesh.memory, 50);
+  assert.equal(privateReading.point.memory, 250);
+
+  delete current.processes[1].private_resident_bytes;
+  const partialReading = summarizePerformance(observation);
+  assert.equal(partialReading.point.privateResidentMemory, true);
+  assert.equal(partialReading.allMyStuff.find(row => row.role === "ams_desktop").memory, null);
+  assert.equal(partialReading.point.ams.memory, null);
+  assert.equal(partialReading.point.mesh.memory, 50);
+  assert.equal(partialReading.point.memory, null);
+
+  for (const process of current.processes) delete process.private_resident_bytes;
+  const legacyReading = summarizePerformance(observation);
+  assert.equal(legacyReading.point.privateResidentMemory, false);
+  assert.equal(legacyReading.point.memory, 1500);
+});
+
 test("a restarted process has no misleading rate", () => {
   const before = sample(0);
   const restarted = sample(30_000, { started_at: 2, cpu_ms: 42_000 });

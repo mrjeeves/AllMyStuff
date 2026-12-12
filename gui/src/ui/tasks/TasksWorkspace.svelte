@@ -149,7 +149,7 @@
       </button>
       {#if app.netMenuOpen}<NetworkMenu />{/if}
     </div>
-    <button class="local" aria-label="This computer" onclick={() => app.focusNode(app.localId)}>
+    <button class="local" aria-label="This computer" title="Settings → This Device" onclick={() => app.openSettings("this_device")}>
       <Icon name="remote" /><span>This computer<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
     </button>
   </aside>

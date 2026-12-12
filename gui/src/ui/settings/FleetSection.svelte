@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { displayName } from "../../types";
+  import NetworkServers from "./NetworkServers.svelte";
   import {
     fleetMfaStatus,
     fleetMfaEnroll,
@@ -14,6 +15,19 @@
   } from "../../tauri";
 
   const fleet = $derived(app.ownedFleet);
+  const fleetMesh = $derived(app.meshRows.find(row => row.fleet && row.on));
+  let starting = $state(false);
+
+  async function startFleet() {
+    if (starting || !nameDraft.trim() || app.inFleet) return;
+    starting = true;
+    try {
+      await app.startFleet(nameDraft.trim());
+      nameDirty = false;
+    } catch (error) {
+      app.toast("warn", String(error));
+    } finally { starting = false; }
+  }
   const members = $derived(fleet?.members ?? []);
   // One membership truth, shared with the graph and the drawer: the backend's
   // `in_fleet`. So the settings pane can't say "no fleet" while the drawer says
@@ -282,6 +296,11 @@
   <p class="lead">
     Your claimed devices and their fleet roles.
   </p>
+  {#if app.claimables.length}
+    <button class="btn small" onclick={() => { app.settingsOpen = false; app.openClaim(); }}>
+      Ready to claim · {app.claimables.length}
+    </button>
+  {/if}
 
   {#snippet claimingBlock()}
     <!-- Sits under the device list, per the claiming model: LAN-first,
@@ -389,6 +408,13 @@
         {#if !app.isFleetOwner} Only the fleet owner can change it.{/if}
       </p>
     </section>
+
+    {#if app.isFleetOwner && fleetMesh}
+      <details class="block fleet-venue" ontoggle={e => { if (e.currentTarget.open) void app.loadNetworkConfigs(); }}>
+        <summary>Fleet venue and servers</summary>
+        {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
+      </details>
+    {/if}
 
     {#if hasKey}
       <section class="block key-block">
@@ -698,6 +724,12 @@
     <section class="block empty-block">
       <div class="empty-orb">🔗</div>
       <div class="empty-title">No fleet yet</div>
+      <form class="name-row" onsubmit={e => { e.preventDefault(); void startFleet(); }}>
+        <label class="name-label" for="new-fleet-owner">Fleet owner</label>
+        <input id="new-fleet-owner" class="name-input" placeholder="Your name" bind:value={nameDraft}
+          oninput={() => nameDirty = true} disabled={starting} />
+        <button class="btn small primary" disabled={starting || !nameDraft.trim()}>Start fleet</button>
+      </form>
       <p class="hint center">
         Select a claimable device on the graph and choose <b>Claim this device</b>.
       </p>
@@ -710,6 +742,7 @@
 </div>
 
 <style>
+  .fleet-venue summary { font-size:.85rem; font-weight:650; cursor:pointer; margin:.25rem 0; }
   .section {
     display: flex;
     flex-direction: column;

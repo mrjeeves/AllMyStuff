@@ -466,7 +466,7 @@
         disabled={app.cecDialing}
         title="Open chat and Toolbox after approval"
         onclick={() => {
-          if (cecPeer) void app.reconnectCec(cecPeer.node);
+          if (cecPeer) app.openCecSupportFlowFor(cecPeer.node);
         }}
       >
         Open Support

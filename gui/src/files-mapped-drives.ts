@@ -9,6 +9,23 @@ type AmsMapping = {
 
 export type FilesMappedDrive = SystemMappedDrive & { location: string; status?: string };
 
+// The two ends of a mapping can choose independently. Only the mapping ID
+// survives a reconnect without following a reused drive letter or route.
+export const driveAlertsKey = "allmystuff.drives.offlineAlerts.v1";
+
+export function readDriveAlerts(storage?: Pick<Storage, "getItem">): Set<string> {
+  try {
+    const ids = JSON.parse((storage ?? localStorage).getItem(driveAlertsKey) ?? "[]");
+    if (Array.isArray(ids)) return new Set(ids.filter(id => typeof id === "string" && id.length));
+  } catch { /* Unavailable or corrupt preferences default to no alerts. */ }
+  return new Set();
+}
+
+export function writeDriveAlerts(storage: Pick<Storage, "setItem" | "removeItem">, ids: ReadonlySet<string>) {
+  if (ids.size) storage.setItem(driveAlertsKey, JSON.stringify([...ids]));
+  else storage.removeItem(driveAlertsKey);
+}
+
 export function mappedDrivePath(value: string): string | undefined {
   if (/^[a-z]:[\\/]?$/i.test(value)) return value.slice(0, 2).toUpperCase() + "\\";
   if (value.startsWith("/") && value !== "/") return value.replace(/\/+$/, "");

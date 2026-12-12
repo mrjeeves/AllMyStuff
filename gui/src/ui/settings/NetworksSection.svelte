@@ -1,475 +1,227 @@
 <script lang="ts">
-  // Meshes pane: the real, multi-network system.
-  //   • Status: your meshes and their members.
-  //   • Venues: where each mesh calls out.
-  // Meshes here are fully open: any node that joins is admitted automatically,
-  // so there's no approval queue. Who can mesh with you is shaped by private
-  // venues, the Fleet, and Sharing: not by approving devices one by one.
-  // The all-machines roster moved out to its own top-level Devices tab. The
-  // fleet's closed mesh shows here too, but as a link to its Fleet settings -
-  // you manage its devices there, not as a plain mesh roster.
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
-  import { isMobile } from "../../tauri";
-  import { networkDisplayName } from "../../types";
-  import { PUBLIC_VENUE_ID } from "../../venues";
-  import NetworkServers from "./NetworkServers.svelte";
+  import { isTauri } from "../../tauri";
+  import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
+  import MeshSettings from "./MeshSettings.svelte";
+  import VenueSettings from "./VenueSettings.svelte";
 
-  // Export writes through a native save dialog + a desktop-only backend
-  // command; a phone has neither (Copy invite / Import cover its sharing
-  // story), so the button would only ever fail there. Hide it.
-  const canExport = !isMobile();
-
+  type Kind = "venue" | "mesh";
+  type Editor = { id: string; remove: boolean };
+  let managing = $state({ venue: false, mesh: false });
+  let editors = $state<Record<Kind, Editor | null>>({ venue: null, mesh: null });
+  let busy = $state(false);
+  let newVenue = $state<Venue | null>(null);
+  let joining = $state(false);
   let joinId = $state("");
   let joinVenue = $state(PUBLIC_VENUE_ID);
-  let copied = $state("");
-  let exported = $state("");
-
-  const sub = $derived(app.networksSubtab);
-  const rosterNet = $derived(app.networks.find((n) => n.config_id === app.rosterNetwork) ?? null);
+  let importInput = $state<HTMLInputElement>();
+  // Until the roster arrives, a fleet mesh could look like an ordinary mesh.
+  const ready = $derived(!isTauri() || (app.backendConnected && !!app.ownedFleet));
 
   onMount(() => {
-    void app.refreshNetworks();
+    void app.refreshNetworkLists();
     void app.loadNetworkConfigs();
-    if (app.activeNetwork) void app.refreshRoster(app.activeNetwork.config_id);
   });
 
-  async function exportNet(configId: string) {
-    if (await app.exportNetwork(configId)) {
-      exported = configId;
-      setTimeout(() => {
-        if (exported === configId) exported = "";
-      }, 1500);
-    }
+  function manage(kind: Kind) {
+    managing[kind] = !managing[kind];
+    editors[kind] = null;
   }
+
+  function edit(kind: Kind, id: string, remove: boolean) {
+    const current = editors[kind];
+    editors[kind] = current?.id === id && current.remove === remove ? null : { id, remove };
+  }
+
+  async function run(action: () => Promise<unknown>) {
+    if (busy) return;
+    busy = true;
+    try { await action(); }
+    finally { busy = false; }
+  }
+
   async function join() {
-    await app.joinNetwork(joinId, [joinVenue]);
-    joinId = "";
-    joinVenue = PUBLIC_VENUE_ID;
-  }
-  async function copyHandle(networkId: string) {
-    try {
-      // The invite carries the mesh's venue(s) when they aren't Public -
-      // two devices joining the same name on different relay sets never
-      // meet, with no error anywhere, so the handle alone isn't enough.
-      await navigator.clipboard.writeText(app.meshInvite(networkId));
-      copied = networkId;
-      setTimeout(() => (copied = ""), 1500);
-    } catch {
-      app.toast("warn", "Couldn't copy: select it by hand");
+    if (await app.joinNetwork(joinId, [joinVenue])) {
+      joinId = "";
+      joinVenue = PUBLIC_VENUE_ID;
+      joining = false;
     }
   }
 
-  // The fleet is a mesh, but THIS program treats it specially: you don't manage
-  // its devices here as a plain roster: you manage them in Fleet settings
-  // (including leaving the fleet, which is how you leave its mesh). So the fleet
-  // row links there instead of opening a member list.
-  function goToFleet() {
-    app.settingsTab = "fleet";
-    void app.loadOwnedFleet();
-  }
-
-  // Import = the no-typing way onto a network: pick a settings file the other
-  // device exported and the network (handle + servers) is recreated here.
-  let importInput = $state<HTMLInputElement | null>(null);
-  function onImportFile(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0] ?? null;
-    input.value = ""; // so re-picking the same file still fires onchange
-    if (!file) return;
-    file
-      .text()
-      .then((text) => app.importNetworkSettings(text))
-      .catch((err) => app.toast("warn", `Couldn't read that file: ${String(err)}`));
+  function importFile() {
+    if (!importInput) return;
+    const file = importInput.files?.[0];
+    importInput.value = "";
+    if (file) void run(async () => {
+      try { await app.importNetworkSettings(await file.text()); }
+      catch (err) { app.toast("warn", "Couldn't read that file. " + String(err)); }
+    });
   }
 </script>
 
-<div class="section">
-  <div class="head">
-    <h3>Meshes</h3>
-    <div class="subtabs">
-      <button class:active={sub === "status"} onclick={() => (app.networksSubtab = "status")}>Status</button>
-      <button class="venue-tab" class:active={sub === "servers"} onclick={() => { app.networksSubtab = "servers"; void app.loadNetworkConfigs(); }}>Venues</button>
-    </div>
-  </div>
+{#snippet manageButton(kind: Kind)}
+  <button class="btn small" aria-pressed={managing[kind]} disabled={busy}
+    onclick={() => manage(kind)}>{managing[kind] ? "Done" : kind === "venue" ? "Manage venues" : "Manage meshes"}</button>
+{/snippet}
 
-  {#if sub === "servers"}
-    <NetworkServers />
-  {:else}
-    <!-- Your networks (with add/join + per-network handle) -->
-    <section class="block">
-      <div class="sec-head">
-        <h4>Your meshes · {app.normalNetworks.length} joined</h4>
-        <div class="seg">
-          <button class="btn small" title="Add a network from a settings file another device exported" onclick={() => importInput?.click()}>↧ Import</button>
-        </div>
-      </div>
-      <input bind:this={importInput} type="file" accept=".json,application/json" hidden onchange={onImportFile} />
-      <p class="hint">
-        Devices on any joined mesh can appear here. Share an invite to add another device.
-      </p>
-
-      <div class="join-box">
-        <h5>Join or create a mesh</h5>
-        <div class="row">
-          <input
-            class="field"
-            placeholder="Mesh name or invite. Leave blank to generate one"
-            bind:value={joinId}
-            onkeydown={(e) => e.key === "Enter" && join()}
-          />
-          <select class="venue-pick" title="Which venue this mesh calls out at" bind:value={joinVenue}>
-            {#each app.venues as v (v.id)}
-              <option value={v.id}>{v.label}</option>
-            {/each}
-          </select>
-          <button class="btn small primary" onclick={join}>Join</button>
-        </div>
-        <p class="hint">Invites include the mesh's venue.</p>
-      </div>
-
-      <ul class="nets">
-        {#each app.normalNetworks as n (n.config_id)}
-          {#if app.isFleetMesh(n)}
-            <!-- The fleet IS a closed mesh, but this program treats it as its
-                 own thing: no device roster here, just a link to Fleet settings
-                 where you manage its devices, owner, key and security. The
-                 owner-set venue stays (it has no other home); everything else
-                 about the fleet: including leaving it: lives over there. -->
-            <li class="fleet">
-              <button class="net-main" title="Manage your fleet in Fleet settings" onclick={goToFleet}>
-                <span class="net-name">{app.meshLabel(n)}<span class="badge fleet-badge" title="The closed mesh that backs your fleet">🔗 fleet</span>{#if app.sessionNetwork === n.config_id}<span class="badge">active</span>{/if}</span>
-                <span class="net-sub">{n.network_id}{#if n.phase} · {n.phase}{/if}</span>
-              </button>
-              {#if app.isFleetOwner}
-                <button class="btn small" title="Choose where the fleet calls out (its venue): owner only" onclick={() => { app.serversNetwork = n.config_id; app.networksSubtab = "servers"; void app.loadNetworkConfigs(); }}>Venue</button>
-              {/if}
-              <button class="btn small primary" onclick={goToFleet}>Manage in Fleet settings →</button>
-            </li>
-          {:else if app.isLocalClaimMesh(n)}
-            <!-- The node-owned local claiming mesh: the mDNS passthrough for
-                 claiming and local pairing. Not a mesh you manage: no venue
-                 (it's LAN-only by construction), no invites, no member list,
-                 and no Leave (the node would just re-join it). The only
-                 control it has is on/off. -->
-            <li class="claim">
-              <div class="net-main plain">
-                <span class="net-name">{app.meshLabel(n)}<span class="badge claim-badge" title="The built-in LAN-only mesh other devices use to find this one for claiming and pairing: mDNS only, never leaves your network">📡 local</span>{#if app.sessionNetwork === n.config_id}<span class="badge">active</span>{/if}</span>
-                <span class="net-sub">mDNS passthrough for claiming and local pairing: this LAN only, nothing to configure</span>
-              </div>
-              <button class="btn small" title="Switch Local and pairing off (turn it back on here or from the pill menu)" onclick={() => app.toggleNetworkEnabled(n.config_id, false)}>Turn off</button>
-            </li>
-          {:else}
-            <li class:on={app.rosterNetwork === n.config_id}>
-              <button class="net-main" title="Show this mesh's members" onclick={() => app.refreshRoster(n.config_id)}>
-                <span class="net-name">{app.meshLabel(n)}{#if app.sessionNetwork === n.config_id}<span class="badge">active</span>{/if}</span>
-                <span class="net-sub">{n.network_id}{#if n.phase} · {n.phase}{/if}</span>
-              </button>
-              <button class="btn small" title="Copy this mesh's invite to add a device: it carries the mesh's venue, so the other device lands on the same relays" onclick={() => copyHandle(n.network_id)}>{copied === n.network_id ? "Copied ✓" : "Copy invite"}</button>
-              {#if canExport}
-                <button class="btn small" class:saved={exported === n.config_id} title="Save this mesh's full settings to a file to import on another device" onclick={() => exportNet(n.config_id)}>{exported === n.config_id ? "Exported ✓" : "Export"}</button>
-              {/if}
-              <button class="btn small" title="Choose where this mesh calls out (its venue)" onclick={() => { app.serversNetwork = n.config_id; app.networksSubtab = "servers"; void app.loadNetworkConfigs(); }}>Venue</button>
-              <button class="btn small" title="Switch this mesh off without deleting it (the pill menu can turn it back on)" onclick={() => app.toggleNetworkEnabled(n.config_id, false)}>Disable</button>
-              <button class="btn small danger" onclick={() => app.leaveNetwork(n.config_id)}>Leave</button>
-            </li>
-          {/if}
-        {/each}
-        {#each app.disabledNets as c (c.id)}
-          <li class="off">
-            <div class="net-main">
-              <span class="net-name">{app.isLocalClaimMesh(c) ? "Local" : networkDisplayName(c)}<span class="badge off-badge">{app.isLocalClaimMesh(c) ? "off" : "disabled"}</span></span>
-              {#if app.isLocalClaimMesh(c)}
-                <span class="net-sub">switched off: this device can't be found for claiming or local pairing</span>
-              {:else}
-                <span class="net-sub">{c.network_id} · kept for later: devices there can't see you</span>
-              {/if}
-            </div>
-            <button class="btn small primary" onclick={() => app.toggleNetworkEnabled(c.id, true)}>{app.isLocalClaimMesh(c) ? "Turn on" : "Enable"}</button>
-            {#if !app.isLocalClaimMesh(c) && !app.isFleetMesh(c)}
-              <button class="btn small danger" title="Leave this disabled mesh and remove its saved configuration" onclick={() => app.leaveNetwork(c.id)}>Leave</button>
-            {/if}
-          </li>
-        {/each}
-        {#if app.normalNetworks.length === 0 && app.disabledNets.length === 0}
-          <li class="empty">No networks yet: create one, or join with a handle from another device.</li>
+{#snippet controls(kind: Kind, id: string, name: string, enabled: boolean, change: () => Promise<void>,
+  protection: "local" | "fleet" | "builtin" | null)}
+  <div class="controls">
+    {#if !managing[kind] && protection !== "fleet"}
+      <button class="toggle" role="switch" aria-checked={enabled} aria-label={name + " " + kind}
+        disabled={busy || !ready} onclick={() => run(change)}>
+        <span class:on={enabled}>{enabled ? "On" : "Off"}</span><i></i>
+      </button>
+    {:else}
+      <span class:on={enabled}>{protection === "fleet" && enabled ? "Joined" : enabled ? "On" : "Off"}</span>
+      {#if managing[kind]}
+        {#if !protection}
+          <button class="icon trash" title={"Remove " + name} aria-label={"Remove " + name + " " + kind}
+            disabled={busy || !ready} onclick={() => edit(kind, id, true)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+          </button>
         {/if}
-      </ul>
-    </section>
-
-    <!-- Add a device -->
-    <section class="block">
-      <h4>Add a device</h4>
-      <p class="hint">
-        Install AllMyStuff on the other device, then join this mesh with its invite.
-      </p>
-    </section>
-
-    <!-- Members of the selected mesh. Meshes are fully open: any node that
-         joins is admitted automatically: so there's no approval queue here,
-         just who's on it. The fleet mesh never lands here: its row links to
-         Fleet settings rather than selecting a member list. -->
-    {#if rosterNet && !app.isFleetMesh(rosterNet) && !app.isLocalClaimMesh(rosterNet)}
-      <section class="block">
-        <h4>Members of “{app.meshLabel(rosterNet)}”</h4>
-        <ul class="people">
-          {#each app.roster as r (r.device_id)}
-            <li>
-              <div class="p-main">
-                <div class="p-name">{r.label || r.device_id.slice(0, 10)}</div>
-                <div class="p-sub">{r.device_id.slice(0, 12)}…</div>
-              </div>
-              <button class="btn small danger" title="Drop this device from the mesh's member list" onclick={() => app.removeDevice(rosterNet.config_id, r.device_id)}>Remove</button>
-            </li>
-          {/each}
-          {#if app.roster.length === 0}
-            <li class="empty">No devices have joined this mesh.</li>
-          {/if}
-        </ul>
-      </section>
+        {#if protection !== "local"}
+          {@const title = protection === "fleet" ? "Open Fleet settings" : name + " " + kind + " settings"}
+          <button class="icon" {title} aria-label={title} disabled={busy || !ready}
+            aria-expanded={protection === "fleet" ? undefined : editors[kind]?.id === id && !editors[kind]?.remove}
+            onclick={() => protection === "fleet" ? app.openSettings("fleet") : edit(kind, id, false)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10 2h4l.6 2.5 2 .9 2.2-1.3 2.9 3-1.4 2.1.8 1.9 1.9.4v3l-2.4.5-.8 1.9 1.2 2-2.9 2.8-2.1-1.3-1.9.7-.5 1.9h-3.3l-.6-2.3-2-.8-2 1.3-2.8-2.9 1.3-2.1-.8-1.9L1 13.6v-3.3l2.5-.6.8-1.8L3 5.8 5.9 3l2 1.3 1.7-.7z"/></svg>
+          </button>
+        {/if}
+      {/if}
     {/if}
+  </div>
+{/snippet}
+
+{#snippet confirm(kind: Kind, name: string, message: string, remove: () => Promise<void>)}
+  <div class="confirm">
+    <strong>Remove {name}?</strong>
+    <p>{message}</p>
+    <button class="btn small" disabled={busy} onclick={() => editors[kind] = null}>Cancel</button>
+    <button class="btn small danger" disabled={busy || !ready} onclick={() => run(async () => {
+      await remove();
+      editors[kind] = null;
+    })}>Remove {kind}</button>
+  </div>
+{/snippet}
+
+<h3>Networking</h3>
+<section aria-label="Venues">
+  <header>
+    <h4>Venues</h4>
+    <button class="btn small" aria-expanded={!!newVenue} onclick={() => {
+      newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
+    }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
+    {@render manageButton("venue")}
+  </header>
+  <p>Venues are virtual places where devices meet and signal to each other.</p>
+  {#if newVenue}
+    <div class="panel"><VenueSettings venue={newVenue} creating onClose={() => newVenue = null} /></div>
   {/if}
-</div>
+  {#each app.venues as venue (venue.id)}
+    {@const builtin = !!venue.builtin || venue.id === PUBLIC_VENUE_ID}
+    {@const enabled = app.isVenueActive(venue.id)}
+    {@const names = app.meshRows.filter(m => !m.local && app.venuesForNetwork(m.key).some(v => v.id === venue.id)).map(m => m.label).join(", ")}
+    <article>
+      <div class="row">
+        <div class="title"><strong>{venue.label}</strong><p title={names}>{names || "No meshes assigned"}</p></div>
+        {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
+      </div>
+      {#if editors.venue?.id === venue.id}
+        <div class="panel">
+          {#if editors.venue.remove && !builtin}
+            {@render confirm("venue", venue.label, "Meshes using only this venue will reconnect through Public (MyOwnMesh).", () => app.deleteVenue(venue.id))}
+          {:else}
+            <VenueSettings {venue} onClose={() => editors.venue = null} />
+          {/if}
+        </div>
+      {/if}
+    </article>
+  {/each}
+</section>
+
+<section aria-label="Meshes">
+  <header>
+    <h4>Meshes</h4>
+    <button class="btn small" aria-expanded={joining} onclick={() => joining = !joining}>{joining ? "Cancel" : "+ Join mesh"}</button>
+    {@render manageButton("mesh")}
+  </header>
+  <p>Devices on the same mesh can find each other at a shared venue.</p>
+  {#if joining}
+    <div class="panel">
+      <strong>Join or create a mesh</strong>
+      <input aria-label="Mesh name or invite" placeholder="Mesh name or invite, or leave blank to generate a name"
+        bind:value={joinId} onkeydown={e => { if (e.key === "Enter" && ready) void run(join); }} />
+      <div class="join">
+        <select aria-label="Venue for new mesh" bind:value={joinVenue}>
+          {#each app.venues as venue (venue.id)}<option value={venue.id}>{venue.label}</option>{/each}
+        </select>
+        <button class="btn small" disabled={busy || !ready} onclick={() => importInput?.click()}>Import</button>
+        <input bind:this={importInput} type="file" accept=".json,application/json" hidden onchange={importFile} />
+        <button class="btn small primary" disabled={busy || !ready} onclick={() => run(join)}>Join</button>
+      </div>
+      <p>Invites include the mesh’s venue.</p>
+    </div>
+  {/if}
+  {#each app.meshRows as mesh (mesh.key)}
+    {@const detail = mesh.local ? "Local discovery and claiming" : mesh.fleet ? "Private fleet mesh" :
+      app.venuesForNetwork(mesh.key).map(v => v.label).join(", ") || "Custom servers"}
+    <article>
+      <div class="row">
+        <div class="title"><strong>{mesh.label}</strong><p title={detail}>{detail}</p></div>
+        {@render controls("mesh", mesh.configId, mesh.label, mesh.on, () => app.toggleNetworkEnabled(mesh.configId, !mesh.on),
+          mesh.local ? "local" : mesh.fleet ? "fleet" : null)}
+      </div>
+      {#if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === mesh.configId}
+        <div class="panel">
+          {#if editors.mesh.remove}
+            {@render confirm("mesh", mesh.label, "This device will forget the mesh. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
+          {:else}
+            {#key mesh.on}<MeshSettings {mesh} />{/key}
+          {/if}
+        </div>
+      {/if}
+    </article>
+  {:else}
+    <p>No meshes configured on this device.</p>
+  {/each}
+</section>
 
 <style>
-  .section {
-    display: flex;
-    flex-direction: column;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-bottom: 0.3rem;
-  }
-  h3 {
-    margin: 0;
-    font-size: 1.2rem;
-  }
-  .subtabs {
-    display: inline-flex;
-    gap: 0.2rem;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    padding: 0.2rem;
-  }
-  .subtabs button {
-    border: 1px solid transparent;
-    background: none;
-    color: var(--ink-soft);
-    font-size: 0.8rem;
-    font-weight: 600;
-    padding: 0.32rem 0.8rem;
-    border-radius: var(--r-pill);
-    transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
-  }
-  .subtabs button:hover {
-    color: var(--ink);
-    background: var(--surface);
-  }
-  /* The active segment lights in the mesh concept colour (magenta), with the
-     buttony lift the rest of the app uses. */
-  .subtabs button.active {
-    background: linear-gradient(180deg, var(--c-mesh-soft), var(--c-mesh-soft));
-    color: var(--c-mesh-ink);
-    border-color: var(--c-mesh);
-    box-shadow: var(--shadow-sm), inset 0 1px 0 oklch(1 0 0 / 0.06);
-  }
-  .subtabs button.active:hover {
-    background: var(--c-mesh-soft);
-    color: var(--c-mesh-ink);
-  }
-  /* The Venue sub-tab is a venue surface (reached by a mesh's Venue button), so
-     when active it lights in the venue concept colour (gold), not mesh magenta. */
-  .subtabs button.venue-tab.active {
-    background: linear-gradient(180deg, var(--c-venue-soft), var(--c-venue-soft));
-    color: var(--c-venue-ink);
-    border-color: var(--c-venue);
-  }
-  .subtabs button.venue-tab.active:hover {
-    background: var(--c-venue-soft);
-    color: var(--c-venue-ink);
-  }
-  .block {
-    border-top: 1px solid var(--line);
-    padding: 0.9rem 0;
-  }
-  h4 {
-    margin: 0 0 0.4rem;
-    font-size: 0.92rem;
-  }
-  .hint {
-    font-size: 0.78rem;
-    color: var(--ink-soft);
-    margin: 0 0 0.5rem;
-    line-height: 1.45;
-  }
-  .row {
-    display: flex;
-    gap: 0.4rem;
-    margin-bottom: 0.4rem;
-  }
-  .field {
-    flex: 1;
-    min-width: 0;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    padding: 0.45rem 0.6rem;
-    font-size: 0.86rem;
-    font-family: inherit;
-  }
-  .field:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-  .venue-pick {
-    flex-shrink: 0;
-    max-width: 11rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    background: var(--surface);
-    color: var(--ink);
-    padding: 0.45rem 0.5rem;
-    font-size: 0.82rem;
-    font-family: inherit;
-  }
-  .venue-pick:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-  .sec-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-  .seg {
-    display: flex;
-    gap: 0.3rem;
-  }
-  .join-box {
-    margin: 0.75rem 0;
-    padding: 0.7rem;
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    background: var(--surface-2);
-  }
-  .join-box h5 {
-    margin: 0 0 0.45rem;
-    font-size: 0.78rem;
-    color: var(--ink);
-  }
-  .join-box .hint {
-    margin-bottom: 0;
-  }
-  /* Transient "Saved ✓" / "Exported ✓" confirmation (replaces a success toast). */
-  .btn.saved {
-    color: var(--ok);
-    border-color: color-mix(in oklab, var(--ok) 45%, transparent);
-    background: color-mix(in oklab, var(--ok) 14%, transparent);
-  }
-  .nets,
-  .people {
-    list-style: none;
-    margin: 0.5rem 0 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .nets li,
-  .people li {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    background: var(--surface-2);
-    border-radius: var(--r-sm);
-    padding: 0.4rem 0.5rem;
-  }
-  .nets li.on {
-    box-shadow: 0 0 0 1.5px var(--accent);
-  }
-  .nets li.off {
-    opacity: 0.7;
-    border: 1px dashed var(--line-strong);
-    background: transparent;
-  }
-  .nets li.off .net-main {
-    cursor: default;
-  }
-  .off-badge {
-    color: var(--ink-faint);
-    background: var(--surface-2);
-    border: 1px solid var(--line-strong);
-  }
-  .net-main {
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    border: none;
-    background: none;
-    cursor: pointer;
-    padding: 0.1rem;
-  }
-  .net-name,
-  .p-name {
-    font-size: 0.86rem;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .badge {
-    font-size: 0.6rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--ok);
-    background: var(--ok-soft);
-    border-radius: var(--r-pill);
-    padding: 0.05rem 0.4rem;
-  }
-  .net-sub,
-  .p-sub {
-    font-size: 0.72rem;
-    color: var(--ink-faint);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .p-main {
-    flex: 1;
-    min-width: 0;
-  }
-  li.empty {
-    display: block;
-    background: transparent;
-    font-size: 0.78rem;
-    color: var(--ink-faint);
-    line-height: 1.4;
-  }
-  .btn.danger {
-    color: var(--danger);
-  }
-  /* The fleet mesh: marked in the fleet concept's green. */
-  .nets li.fleet {
-    box-shadow: inset 0 0 0 1.5px var(--c-fleet-soft);
-  }
-  .badge.fleet-badge {
-    color: var(--c-fleet-ink);
-    background: var(--c-fleet-soft);
-  }
-  /* The local claiming mesh: node-owned, on/off only, so its main area is
-     informational rather than a roster selector. */
-  .net-main.plain {
-    cursor: default;
-  }
-  .badge.claim-badge {
-    color: var(--accent-ink);
-    background: var(--accent-soft);
-  }
+  h3,h4,p { margin:0; }
+  h3 { font-size:1.2rem; margin-bottom:1rem; }
+  h4 { flex:1; font-size:1rem; }
+  p { font-size:.8rem; line-height:1.4; color:var(--ink-soft); }
+  section { display:grid; gap:.46rem; grid-template-columns:minmax(0,1fr); }
+  section+section { margin-top:1.3rem; }
+  header,.row,.controls,.toggle,.join { display:flex; align-items:center; gap:.4rem; }
+  header,.join { flex-wrap:wrap; }
+  header button[aria-pressed=true] { border-color:var(--accent); color:var(--accent-ink); }
+  article { background:var(--bg); border:1px solid var(--line); border-radius:var(--r-md); }
+  .row { padding:.5rem .65rem; }
+  .title { flex:1; min-width:0; }
+  .title strong,.title p { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  strong { font-size:.9rem; }
+  .title p { font-size:.74rem; }
+  .controls,.toggle { font-size:.76rem; color:var(--ink-soft); }
+  .on { color:var(--ok); }
+  .toggle { border:none; background:none; padding:.4rem .1rem .4rem .5rem; }
+  .toggle i { width:1.95rem; height:1.08rem; background:var(--surface-2); border-radius:var(--r-pill); border:1px solid var(--line-strong); display:flex; align-items:center; padding:2px; }
+  .toggle i::before { content:""; width:.68rem; height:.68rem; background:var(--ink-soft); border-radius:50%; }
+  .toggle[aria-checked=true] i { border-color:var(--ok); background:var(--ok-soft); justify-content:flex-end; }
+  .toggle[aria-checked=true] i::before { background:var(--ok); }
+  .toggle:hover i { box-shadow:0 0 0 2px var(--line-strong); }
+  .icon { display:grid; place-items:center; width:1.85rem; height:1.85rem; padding:0; color:var(--ink-soft); border:1px solid var(--line-strong); background:var(--surface); border-radius:var(--r-sm); }
+  .icon:hover,.icon[aria-expanded=true] { color:var(--accent-ink); border-color:currentColor; background:var(--accent-soft); }
+  .trash:hover { color:var(--danger); background:var(--danger-soft); }
+  svg { width:1rem; height:1rem; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .panel { background:var(--surface-2); border:1px solid var(--line); padding:.8rem; border-radius:var(--r-md); overflow-wrap:anywhere; }
+  article .panel { border-width:1px 0 0; border-radius:0 0 var(--r-md) var(--r-md); }
+  .panel>input,select { display:block; padding:.45rem; min-width:0; font-size:.82rem; border:1px solid var(--line-strong);
+    border-radius:var(--r-sm); background:var(--bg); color:var(--ink); }
+  .panel>input { width:100%; margin:.55rem 0; }
+  select { flex:1; }
+  .panel>p,.confirm p { margin:.4rem 0; }
 </style>

@@ -10,7 +10,6 @@
   import { isTauri } from "../../tauri";
   import AlwaysOnIllustration from "./AlwaysOnIllustration.svelte";
 
-  let { featureView = false }: { featureView?: boolean } = $props();
   const web = !isTauri();
   const svc = $derived(app.serviceInfo);
   const wb = $derived(app.windowBehavior);
@@ -69,10 +68,8 @@
   });
 </script>
 
-<div class="section" class:feature-view={featureView}>
-  {#if !featureView}
-    <h3>Always On</h3>
-  {/if}
+<div class="section">
+  <h3>Always On</h3>
 
   <AlwaysOnIllustration platform={svc?.platform} systemService={svc?.scope === "system"} />
 
@@ -198,18 +195,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.85rem;
-  }
-  .feature-view .controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-    gap: 0.8rem;
-  }
-  .section.feature-view .block {
-    border: 1px solid var(--line);
-    border-top-color: var(--accent);
-    border-radius: var(--r-md);
-    background: var(--surface);
-    padding: 0.9rem;
   }
   h3 {
     margin: 0;

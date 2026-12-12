@@ -1,7 +1,7 @@
 # AllMyStuff GUI
 
-Tauri 2 + Svelte 5. The desktop interface presents the Features workspaces,
-the device graph, and the Files, Sites, Support, and Devices sidebar. It
+Tauri 2 + Svelte 5. The desktop interface has two views, Tasks for everyday
+work and Devices for the graph of computers, rooms and connections. It
 connects to the per-machine node (`allmystuff-serve`) over its control socket.
 The mobile shell embeds the same engine in-process. See
 [docs/MOBILE.md](../docs/MOBILE.md) for the mobile constraints.
@@ -15,7 +15,7 @@ gui/
 │   ├── ui/
 │   │   ├── App.svelte        # shell: top bar + stage + sheets; ?console=/?terminal=/
 │   │   │                     #   ?files=/?room=/?video=/?cec=/?chat= render a popout host
-│   │   ├── FeatureNavigation.svelte / FeatureWorkspace.svelte # feature bar and workspaces
+│   │   ├── tasks/            # Tasks sidebar, Quick access, Recent and task pages
 │   │   ├── FirstRunTour.svelte         # device naming, fleet setup, practice claim
 │   │   ├── Graph.svelte      # the device and room graph (radial/grid/list)
 │   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
@@ -26,8 +26,8 @@ gui/
 │   │   ├── Files.svelte              # direct remote file browser
 │   │   ├── RoomsTab/RoomPanel/RoomTile/RoomHost   # virtual rooms
 │   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support workspace and sidebar
-│   │   ├── NetworkingWorkspace.svelte            # claim devices and manage connectivity
-│   │   ├── SitesTab / LayersSheet / ClaimSheet / ShareSheet / ShareFlow
+│   │   ├── settings/NetworksSection.svelte       # venues and meshes
+│   │   ├── LayersSheet / ClaimSheet / ShareSheet / ShareFlow
 │   │   ├── SettingsPanel.svelte + settings/       # device, service, and app settings
 │   │   └── Toasts.svelte
 │   ├── types.ts              # TS mirror of the graph model + visual helpers

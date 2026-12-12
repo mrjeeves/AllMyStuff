@@ -4,7 +4,9 @@
   import { app, type SharePartner } from "../store.svelte";
   import { displayName, mediaColor, MEDIA } from "../types";
 
+  let { partnerId, selectedGrant }: { partnerId?: string; selectedGrant?: string } = $props();
   const fleets = $derived(groupFleetRows(app.sharePartners
+    .filter(partner => !partnerId || partner.person.id === partnerId)
     .map((partner) => ({ partner, ...sharingConnectionGroup(partner.person) }))
     .sort((a, b) => Number(a.deviceScoped) - Number(b.deviceScoped)), (row) => row.group));
 
@@ -25,10 +27,12 @@
     return `${partnerHeadingId(personId)}-grant-${encodeURIComponent(grantId)}`;
   }
 
-  export async function showPartner(personId: string, grantId?: string) {
+  export async function showPartner(personId: string, grantId?: string, focus = true) {
     const fleet = fleets.find((group) => group.rows.some(({ partner }) => partner.person.id === personId));
     if (!fleet) return;
     if (!open.includes(fleet.key)) open = [...open, fleet.key];
+    // Updating the Tasks detail pane while typing must leave focus on search.
+    if (!focus) return;
     await tick();
     const grant = grantId ? document.getElementById(outgoingGrantId(personId, grantId)) : null;
     const destination = grant ?? document.getElementById(partnerHeadingId(personId))
@@ -82,7 +86,7 @@
         {/if}
         <ul class="grants" aria-label={group.label}>
           {#each group.rows as { node: holder, grant: g } (g.id)}
-            <li id={outgoing ? outgoingGrantId(partner.person.id, g.id) : undefined} tabindex="-1">
+            <li id={outgoing ? outgoingGrantId(partner.person.id, g.id) : undefined} class:chosen={g.id === selectedGrant} tabindex="-1">
               <span class="g-dot" style="background: {mediaColor(g.media)}"></span>
               <span class="g-label">{g.label || `${g.role} ${MEDIA[g.media].label}`}</span>
               {#if outgoing}
@@ -217,7 +221,7 @@
   .p-head:hover {
     background: var(--surface-2);
   }
-  .p-head:focus-visible, .grants li:focus, .scope-heading:focus {
+  .p-head:focus-visible, .grants li:focus, .grants li.chosen, .scope-heading:focus {
     outline: 2px solid var(--c-share-ink);
     outline-offset: -2px;
   }

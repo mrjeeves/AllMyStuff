@@ -24,6 +24,7 @@ export interface Capability {
   media: MediaKind;
   flow: Flow;
   origin: string;
+  screen_bounds?: [number, number, number, number];
   /** `true` when this is the node's current default for its device category
    *  (the mic it captures from, the screen it drives first…). The drawer
    *  badges it and routing prefers it. Mirrors the Rust `Capability.default`;

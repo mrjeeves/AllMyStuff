@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
-  import type { WorkspaceFeatureId } from "../workspace-features";
-  import { useFeaturePreviewData } from "../feature-preview-data.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -31,7 +29,6 @@
   } from "../tauri";
   import Graph from "./Graph.svelte";
   import NodeDrawer from "./NodeDrawer.svelte";
-  import Sidebar from "./Sidebar.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
   import RoomsTab from "./RoomsTab.svelte";
@@ -51,8 +48,7 @@
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
-  import FeatureNavigation from "./FeatureNavigation.svelte";
-  import FeatureWorkspace from "./FeatureWorkspace.svelte";
+  import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
   import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
@@ -81,13 +77,13 @@
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
-  if (mainWindow) app.restoreWorkspaceFeature();
+  if (mainWindow) app.restoreWorkspace();
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {
     const root = document.documentElement;
     root.style.fontSize = `${performancePreferences.current.overallFontScale}%`;
-    root.style.setProperty("--features-font-unit", performancePreferences.fontUnit("featureFontScale"));
+    root.style.setProperty("--tasks-font-unit", performancePreferences.fontUnit("featureFontScale"));
     root.style.setProperty("--graph-font-unit", performancePreferences.fontUnit("graphFontScale"));
     root.style.setProperty("--console-font-unit", performancePreferences.fontUnit("consoleFontScale"));
   });
@@ -104,18 +100,9 @@
   let refreshSpin = $state(false);
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
-  let filesNavigator = $state<Snippet>();
-  let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
-  let navigationPreview = $state<WorkspaceFeatureId | null>(null);
-  const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
-  const performanceMonitor = usePerformanceMonitor(mainWindow, () =>
-    app.uiMode === "features" && !app.filesWorkspaceOpen && app.workspaceFeature === "performance");
-  const previewData = useFeaturePreviewData(
-    (feature) => gridVisible || navigationPreview === feature,
-    () => performanceMonitor.history,
-    () => performanceMonitor.temperatures,
-  );
-  const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
+  const tasks = $derived(app.uiMode === "tasks");
+  const taskPage = $derived(tasks ? app.taskLocation.page : null);
+  const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -134,19 +121,16 @@
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
     modeBeforeTour = app.uiMode;
-    app.setUiMode("normal", false);
+    app.setUiMode("devices", false);
     tourStep = "name";
   });
 
   $effect(() => {
-    if (app.filesWorkspaceOpen) void refreshFleetStorageHealth();
+    if (taskPage === "files") void refreshFleetStorageHealth();
   });
 
   function closeTour(restoreMode: boolean) {
-    if (restoreMode) {
-      app.setUiMode(modeBeforeTour, false);
-      app.restoreWorkspaceFeature();
-    }
+    if (restoreMode) app.setUiMode(modeBeforeTour, false);
     tourStep = null;
     practiceOpen = false;
     practiceComplete = false;
@@ -160,14 +144,7 @@
     app.roomDraftOpen = false;
   }
 
-  function selectFeature(feature: WorkspaceFeatureId | null) {
-    featureWorkspace?.resetScroll();
-    app.openFeature(feature);
-    if (feature === "always-on" && !isMobile()) {
-      void app.loadUpdateStatus();
-      void app.loadLatestRelease();
-    }
-  }
+
   const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
@@ -254,7 +231,9 @@
     if (mainWindow && isTauri() && !isMobile()) {
       void onPerformanceDestination((destination) => {
         if (destination === "storage") app.openSettings("files");
-        else selectFeature(destination);
+        else if (destination === "private-networking") app.openSettings("networks");
+        else if (destination === "always-on") app.openSettings("always_on");
+        else app.openTask("remote");
       }).then((stop) => {
         if (mounted) stopPerformanceDestination = stop;
         else stop();
@@ -285,7 +264,7 @@
 <svelte:window onkeydown={(event) => {
   if (mainWindow && event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
-    selectFeature("support");
+    app.openTask("support");
   }
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
@@ -330,52 +309,49 @@
         </div>
         <div class="tag">everything you own, wired together</div>
       </div>
+      {#if !tasks}
+        <span class="net-anchor">
+          <button
+            class="chip net"
+            class:live={app.backendConnected && app.normalNetworks.length > 0}
+            onclick={(e) => {
+              e.stopPropagation();
+              app.netMenuOpen = !app.netMenuOpen;
+            }}
+            title="Your meshes: switch them on or off, or open mesh settings"
+            aria-haspopup="menu"
+            aria-expanded={app.netMenuOpen}
+          >
+            <span class="net-dot"></span>
+            <span class="net-label">
+              {!app.backendConnected
+                ? "demo mode"
+                : app.normalNetworks.length > 1
+                  ? `${app.normalNetworks.length} meshes`
+                  : app.activeNormalNetwork
+                    ? app.meshLabel(app.activeNormalNetwork)
+                    : app.normalDisabledNets.length > 0
+                      ? "meshes off"
+                      : "no mesh"}
+            </span>
+            {#if app.normalDisabledNets.length > 0}<span class="net-off" title="{app.normalDisabledNets.length} disabled">+{app.normalDisabledNets.length} off</span>{/if}
+            <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
+          </button>
+          {#if app.netMenuOpen}<NetworkMenu />{/if}
+        </span>
+      {/if}
     </div>
-
-    <!-- Meshes stays a first-class interaction surface in both experiences:
-         switch memberships here or jump into the full Meshes settings pane. -->
-    <span class="net-anchor">
-      <button
-        class="chip net"
-        class:live={app.backendConnected && app.normalNetworks.length > 0}
-        onclick={(e) => {
-          e.stopPropagation();
-          app.netMenuOpen = !app.netMenuOpen;
-        }}
-        title="Your meshes: switch them on or off, or open mesh settings"
-        aria-haspopup="menu"
-        aria-expanded={app.netMenuOpen}
-      >
-        <span class="net-dot"></span>
-        {!app.backendConnected
-          ? "demo mode"
-          : app.normalNetworks.length > 1
-            ? `${app.normalNetworks.length} meshes`
-            : app.activeNormalNetwork
-              ? app.meshLabel(app.activeNormalNetwork)
-              : app.normalDisabledNets.length > 0
-                ? "meshes off"
-                : "no mesh"}
-        {#if app.normalDisabledNets.length > 0}<span class="net-off" title="{app.normalDisabledNets.length} disabled">+{app.normalDisabledNets.length} off</span>{/if}
-        <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
-      </button>
-      {#if app.netMenuOpen}<NetworkMenu />{/if}
-    </span>
 
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
       {#each [
-        ["normal", "Normal", "A quiet view of your devices"],
-        ["features", "Features", "Explore AllMyStuff by feature"],
-        ["advanced", "Advanced", "Every connection tool and device panel"],
+        ["tasks", "Tasks", "Quick access and everyday tasks"],
+        ["devices", "Devices", "Device graph and connection tools"],
       ] as choice}
         <button
-          class:lit={activeWorkspaceMode === choice[0]}
-          aria-pressed={activeWorkspaceMode === choice[0]}
+          class:lit={app.uiMode === choice[0]}
+          aria-pressed={app.uiMode === choice[0]}
           title={choice[2]}
-          onclick={() => {
-            featureWorkspace?.resetScroll();
-            app.setUiMode(choice[0] as "normal" | "features" | "advanced");
-          }}
+          onclick={() => app.setUiMode(choice[0] as typeof app.uiMode)}
         >{choice[1]}</button>
       {/each}
     </div>
@@ -406,47 +382,37 @@
       {:else if app.claimables.length > 0}
         <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          {app.claimables.length}
-          {app.claimables.length === 1 ? "device to claim" : "devices to claim"}
+          {app.claimables.length} to claim
         </button>
       {/if}
       <!-- The refresh control: reconnect the live network(s) — leave and
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
-        aria-label="How it works" aria-haspopup="dialog">
-        <span aria-hidden="true">?</span><span class="help-label">How it works</span>
-      </button>
-      <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
-      <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
-        ⚙
-      </button>
+      <div class="tools">
+        <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
+          aria-label="How it works" aria-haspopup="dialog">
+          <span aria-hidden="true">?</span>
+        </button>
+        <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
+        <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
+          ⚙
+        </button>
+      </div>
     </div>
   </header>
 
-  <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
-
   <main class="stage">
-    <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
-    <div class="workspace">
-      <div class="graph-surface" hidden={app.filesWorkspaceOpen || app.uiMode === "features"}>
-        <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
+    {#if tasks}
+      <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+        {performanceMonitor} />
+    {:else}
+      <div class="workspace">
+        <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
       </div>
-      {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
-        <div class="features-layer">
-          <FeatureWorkspace bind:this={featureWorkspace} {previewData} {performanceMonitor} onSelect={selectFeature} />
-        </div>
-      {/if}
-      {#if app.filesWorkspaceOpen}
-        <section class="files-layer" aria-label="Fleetfiles workspace">
-          <FilesWorkspace initialDirectory={app.filesWorkspaceDirectory} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-            onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
-        </section>
-      {/if}
-    </div>
-    {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
+      {#if !tourStep}<NodeDrawer />{/if}
+    {/if}
     <RoomPanel />
   </main>
 
@@ -478,7 +444,7 @@
     <FleetCodePrompt />
   {/if}
   {#if infoOpen}
-    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => selectFeature("private-networking")} />
+    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => app.openSettings("fleet")} />
   {/if}
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
@@ -539,7 +505,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen || app.settingsOpen}
+  {#if app.settingsOpen || taskPage !== "support"}
     <CecApprovalPrompt />
   {/if}
   <Toasts />
@@ -550,14 +516,16 @@
   .mobile-support-chat { position: fixed; inset: 0; z-index: 55; }
 
   .shell {
-    --performance-font-unit: var(--features-font-unit, 1rem);
+    --performance-font-unit: var(--tasks-font-unit, 1rem);
     display: flex;
     flex-direction: column;
     height: 100vh;
     min-height: 0;
   }
   .topbar {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    container: toolbar / inline-size;
     align-items: center;
     gap: 1rem;
     padding: 0.6rem 1rem;
@@ -569,9 +537,11 @@
   }
   .brand {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 0.6rem;
   }
+  .brandtext, .chip.net { white-space: nowrap; }
   .logo {
     width: 1.5rem;
     height: 1.5rem;
@@ -596,11 +566,10 @@
     font-size: 0.72rem;
     color: var(--ink-faint);
   }
-  /* Features sits between the quiet graph and the connection workbench. */
   .experience-toggle {
     margin-left: auto;
     display: inline-grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     align-items: center;
     gap: 0.2rem;
     padding: 0.25rem;
@@ -621,7 +590,7 @@
     font-size: 0.78rem;
     font-weight: 800;
     letter-spacing: 0.02em;
-    opacity: 0.42;
+    opacity: 0.76;
     transition: opacity 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
   }
   .experience-toggle button:hover { opacity: 0.8; }
@@ -634,8 +603,32 @@
   .net-anchor {
     position: relative;
     display: inline-flex;
+    min-width: 0;
+    margin-left: 0.4rem;
+  }
+  .net-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Keep the dropdown inside narrow windows, including at larger font sizes. */
+  @container toolbar (width < 57rem) {
+    .tag, .ver { display: none; }
+    .brand { position: relative; }
+    .net-anchor { position: static; }
+    .net-anchor :global(.net-menu) {
+      inset: calc(100% + 0.45rem) auto auto 0;
+      max-width: calc(100vw - 2rem);
+    }
+  }
+  @container toolbar (width < 45rem) {
+    .brand { flex-wrap: wrap; row-gap: 0.35rem; }
+    .net-anchor { margin-left: 0; max-width: 100%; }
+  }
+  @container toolbar (width < 18rem) {
+    .brand:has(.net-anchor) .brandtext { display: none; }
   }
   .chip.net {
+    min-width: 0;
     cursor: pointer;
     background: var(--danger-soft);
     color: var(--danger);
@@ -682,16 +675,22 @@
   .net-chevron.open {
     transform: rotate(180deg);
   }
-  .actions {
+  .actions, .tools {
     display: flex;
     gap: 0.5rem;
     align-items: center;
+  }
+  .actions {
+    justify-self: end;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   /* The "a device wants to join" nudge — outlined and gently pulsing, with a
      bold exclamation, so a new device asking to join is impossible to miss
      but never alarming. Tapping it opens the code-grid approval popup. */
   .nudge {
     display: inline-flex;
+    white-space: nowrap;
     align-items: center;
     gap: 0.45rem;
     border: 1.5px solid var(--warn);
@@ -766,13 +765,6 @@
     border-color: var(--accent);
     background: var(--accent-soft);
   }
-  .help-label {
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-  @media (max-width: 1040px) {
-    .help-label { display: none; }
-  }
   /* Icon-only refresh — same tighter footprint as the gear so the two
      trailing controls read as a pair. */
   .refresh {
@@ -797,12 +789,7 @@
     min-height: 0;
     display: flex;
   }
-  .workspace { position: relative; flex: 1; min-width: 0; min-height: 0; }
-  .graph-surface { display: flex; height: 100%; }
-  .graph-surface[hidden] { display: none; }
-  .features-layer, .files-layer { position: absolute; inset: 0; background: var(--bg); }
-  .features-layer { z-index: 9; }
-  .files-layer { z-index: 10; display: flex; flex-direction: column; }
+  .workspace { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
   .room-backdrop { position: absolute; inset: 0; background: transparent; border: none; }
   .room-manager { z-index: 76; }
   .room-manager-panel {
@@ -913,14 +900,16 @@
      long fleet or mesh name can't push the row off-screen. */
   @media (max-width: 700px) {
     .topbar {
+      display: flex;
       flex-wrap: wrap;
       gap: 0.5rem;
       row-gap: 0.4rem;
       padding: 0.5rem 0.75rem;
       padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
     }
-    .tag {
-      display: none;
+    .brand {
+      flex: 1 1 17rem;
+      flex-wrap: nowrap;
     }
     .actions {
       margin-left: auto;

@@ -15,21 +15,22 @@ for installers.
 
 ## The main view
 
-**Features** is the default view. It shows the same grid as the website.
-Open a tile to see its devices, connections, and permissions. Use the feature
-bar to switch between views. AllMyStuff remembers the mode you choose.
+**Tasks** opens on first use. Press **/** on Overview to search. The sidebar
+takes you to Remote control, Files & drives, Services, Sharing, Rooms,
+Support, Terminal, and Performance. Open **Meshes** at the bottom of the
+sidebar to manage connections.
 
-**Normal mode** groups your devices by fleet and puts common actions directly
-on each device card.
+In **Quick access**, choose Spotlight for three shortcuts, Grid for four, or
+Compact for six. Select **Edit**, choose any slot, and search for a computer,
+KVM, folder, drive, service, share, or action. You can put the same computer
+in two slots and select a different display in each. Choose **Done** to keep
+your changes or **Cancel** to discard them. Layout and shortcut preferences
+stay on this computer. Switching to a smaller layout keeps the hidden slots.
 
-**Advanced mode** keeps the same fleet grouping and adds the fuller device,
-routing, and graph controls. Use it when you need to inspect hardware, active
-connections, shares, or less common device actions.
-
-The left sidebar starts with **Files**, which opens the Fleetfiles desktop.
-**Sites** and **Support** show their sidebar controls when opened from the
-sidebar or from Features. **Devices** returns to the last graph mode you
-used, Normal or Advanced.
+**Devices** opens the graph. Select a device to inspect its hardware,
+routes, and shares. Switch back to **Tasks** for Files & drives, Services,
+and Support. AllMyStuff remembers your last view and Tasks page. Existing
+shortcuts and Recent entries still work after upgrading.
 
 ## First time setup
 
@@ -38,10 +39,9 @@ or joining a fleet. If you start one, your name is the owner name shown for
 that fleet. The tour teaches claiming with a demo device.
 
 Choose **Skip tour** at any step or interact with another part of the app to
-leave the tour. To set up later, open **Features → Private networking**. Enter
-a **Fleet Owner Name** and choose **Start fleet** to create a fleet with just
-this device. Choose **Join a fleet** if you already have an invitation. Fleet
-owners can edit the owner name here later.
+leave the tour. To set up later, open **Settings → Fleet**, enter your name
+under **Fleet owner**, and choose **Start fleet**. You can edit the name
+here later.
 
 ## Add a computer to your fleet
 
@@ -55,9 +55,9 @@ include their C/C++ runtime, including in portable downloads and self-updates.
 
 1. On the computer being added, find its **This Device** card.
 2. Choose **Make claimable**.
-3. On a computer already in your fleet, open **Features → Private networking**.
-   Find the device under **Ready to claim** and choose **Claim** beside it.
-4. Check that it appears under **Your devices**.
+3. On a computer already in your fleet, open **Tasks → Add device** and
+   choose **Claim** beside the new computer.
+4. Check that it appears in your fleet on the **Devices** graph.
 5. Give it a useful name by editing its label or opening **Settings → This
    Device**.
 
@@ -88,7 +88,7 @@ on one computer does not silently enable it anywhere else.
 
 ## Remote control
 
-Open **Features → Remote control**, or choose **Remote** on a device card.
+Open **Tasks → Remote control**, or choose **Remote** on a device card.
 A durable **Screens** share covers all
 current and future monitors on that machine. Changing a monitor, restarting,
 or moving between monitors does not require another share.
@@ -128,7 +128,7 @@ power menu, and install-media controls when your relationship permits them.
 
 ## Always On
 
-Open **Features → Always On** or **Settings → Always On**. Choose **Install as
+Open **Settings → Always On**. Choose **Install as
 a service** to keep the AllMyStuff node available after you close the app.
 The same screen shows its status and offers **Start**, **Stop**, **Restart**,
 and **Uninstall**. Manage app updates under **Settings → Updates**.
@@ -148,17 +148,17 @@ firmware or a machine's sign-in screen.
 
 ## Sites
 
-Use **Features → Sites** or the **Sites** sidebar to reach a service running on
-another computer. Sites maps TCP services such as web dashboards and PostgreSQL.
+Use **Tasks → Services** to reach a service on another computer. Sites maps
+TCP services such as web dashboards and PostgreSQL.
 
-1. On the host, start the service and find it under **Your ports**.
-2. Give it a name and choose **Expose**. Check **Exposed from this machine**
-   to confirm it was saved and see whether the service is responding.
-3. On an authorized computer, find the service under **Around your fleet**
-   and choose **Map**.
-4. On the receiving computer, use the address shown on that row. Choose
-   **Open** for a website or **Copy** to paste the address into an application.
-   A local port can differ from the service's port on the host.
+1. On the host, start the service and find it under **Local ports**.
+2. Give it a name and choose **Expose to fleet**. Check **Hosted** to
+   confirm the service is available.
+3. On an authorized computer, find the service under **Available**
+   and choose **Map service**.
+4. Under **Mapped**, choose **Open** for a website or **Copy address** to
+   paste the address into an application. The local port can differ from
+   the service's port on the host.
 
 For example, if a PostgreSQL mapping shows `localhost:5432`, point Resolve
 or another PostgreSQL client at `127.0.0.1` on port `5432` and use the server's
@@ -167,13 +167,13 @@ to be mounted on the host and accessible to the account running the service.
 
 AllMyStuff saves exposures and local mappings across node restarts. A saved
 mapping reuses its local port and reconnects when the authorized host and
-service are available. **Waiting to reconnect** can also mean another local
+service are available. **Waiting** can also mean another local
 program is using the saved port. Choose **Unmap** to remove the local mapping
-or **Stop** on the host to withdraw the exposure.
+or **Stop hosting** on the host to withdraw the exposure.
 
 ## Files and drives
 
-**Files** in the left sidebar opens **Fleetfiles**, your
+**Tasks → Files & drives → Browse** opens **Fleetfiles**, your
 fleet-wide logical filesystem. Fleetfiles paths do not name a computer. The app
 keeps namespace and version knowledge on the fleet, places verified file bodies
 on allocated storage, and retrieves only the bodies you open when they are not
@@ -261,17 +261,23 @@ A mapped drive lets native applications work directly with a folder or drive
 on another computer. On Windows, it appears as a drive letter under **This PC**
 in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
 
-1. On the receiving computer, open **Features → Mapped drives**.
-2. Under **Available sources**, choose an online device with an authorized
+1. On the receiving computer, open **Tasks → Files & drives → Drives**.
+2. Under **Available to map**, choose an online device with an authorized
    folder or drive. Browse to the folder or drive you want.
 3. On Windows, type an available drive letter such as `D`, `d`, or `D:`.
    Leave the field blank for **Auto**. On macOS and Linux, keep the suggested
    mount point or choose another one.
 4. Confirm with **Map drive** or **Mount drive**, depending on the source.
-   The result appears under **Mounted here**. Select the row to browse it in
+   The result appears under **Mapped here**. Select the row to browse it in
    Fleetfiles.
 
-From the source computer, use **Shared by you → Share +** to pick a folder or
+Disconnected drives stay listed in **Drives**. To see an alert for a specific
+mapping, open **Manage** (the gear on a mounted drive) and turn on **Notify
+when offline**. This is off by default and applies only to this computer.
+The alert appears under **Overview → Needs attention** and clears when the
+drive reconnects.
+
+From the source computer, use **Share a folder** to pick a folder or
 drive and choose who gets access. You can also start a mapping from **This
 Device → Drives → Map new Drive** on the receiving computer.
 
@@ -305,7 +311,7 @@ details.
 Sharing is directional. **Shared by you** and **Shared with you** are different
 lists.
 
-1. Open **Features → Sharing → New Share**, or choose **Share** on an eligible
+1. Open **Tasks → Sharing → New share**, or choose **Share** on an eligible
    device.
 2. Select the person or fleet.
 3. Choose only the capabilities they should receive.
@@ -322,7 +328,7 @@ their fleet when the device belongs to one.
 
 ## Meshes
 
-Open **Features → Private networking** to see how your devices discover one
+Open **Settings → Networking** to see how your devices discover one
 another and manage their connections.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.
@@ -330,15 +336,14 @@ another and manage their connections.
   can find one another. Access comes from fleet membership, a share, a room,
   or support consent.
 - **Fleet** is the private mesh for your personal devices to find each other
-  across venues. Claim devices in **Fleet setup** at the top of the workspace.
+  across venues. Use **Tasks → Add device** to claim another computer.
 
-Use **Manage venues**, **Manage meshes**, or **Manage** in the Fleet card for
-the full settings. You can leave a mesh from **Settings → Meshes**, even while
-it is disabled.
+Choose **Manage venues** or **Manage meshes** to reveal settings for each
+entry. Open **Settings → Fleet** to manage your own fleet.
 
 ## Rooms
 
-Open **Features → Rooms** and choose **Create room** or **Join with an ID**.
+Open **Tasks → Rooms** and choose **Create room** or **Join with an ID**.
 Known rooms also appear on the device graph. Each shows whether you are in
 it and connects to the devices currently present. Select the room to join or
 reopen it.
@@ -352,15 +357,15 @@ card. AllMyStuff reuses the existing private room for that pair when possible.
 
 ## KVMs
 
-Open **Features → Remote control** and scroll to **Hardware KVM** for the
-KVMs you can use, grouped by fleet.
+Open **Tasks → Remote control → KVMs** to see available KVMs grouped by fleet.
+Select one to connect or use its hardware controls.
 You can also use the controls on a KVM's graph card. A KVM remains useful
 when the attached computer is off, rebooting, in firmware, or unable to run
 AllMyStuff.
 
-- **Remote** opens KVM video and input.
+- **Connect** opens KVM video and input.
 - **Power** offers wake, short press, long press, and reset actions.
-- **Drives** presents ISO, IMG, or removable USB media to the attached computer.
+- **Install media** presents ISO, IMG, or removable USB media to the attached computer.
 - **Settings** contains Wi-Fi, sites, attachment, update, and device controls.
 
 Install media comes from an authorized fleet, shared, or support machine. The
@@ -369,7 +374,7 @@ will reboot into the media.
 
 ## Performance
 
-Open **Features → Performance** on a desktop to see the CPU, resident memory,
+Open **Tasks → Performance** on a desktop to see the CPU, resident memory,
 and traffic used by AllMyStuff and MyOwnMesh. The dashboard compares both apps
 over the last minute. The tile, hover preview, and compact window show their
 combined usage. Fleetfiles shows a capacity bar across local writable storage,
@@ -405,7 +410,7 @@ Use **Manage meshes** to review the networks this device has joined.
 
 ## Support
 
-Open **Support** in the sidebar or select **Features > Support**. To help
+Open **Tasks → Support**. To help
 another person, set your support name and enter the
 nine-digit support number displayed on their device. They review your request
 before a connection opens. Reconnect to a device from **Saved devices** or
@@ -420,8 +425,8 @@ storage in the same workspace.
 
 ### Support-number approval
 
-Choose **Support** on this computer or a PC or KVM in your fleet, in Normal
-or Advanced mode (also available in the device details drawer). The dialog
+In **Devices**, choose **Support** on this computer or a PC or KVM in
+your fleet (also available in the device details drawer). The dialog
 shows **that device's number**. Share it with the person helping you, approve
 or decline a pending request, or choose **Approve current or next request**.
 With no request pending this opens a five-minute wait for one request.
@@ -448,7 +453,7 @@ Settings opens to **This Device**, where you can:
 
 The remaining tabs cover items such as fleet management, meshes, remembered
 devices, Always On, updates, and recovery. Manage sharing and support from
-their workspaces in **Features**.
+their pages in **Tasks**.
 
 ## Headless machines
 
@@ -485,12 +490,12 @@ macOS or Linux, use `allmystuff service --system install` with administrator
 privileges. Run the Windows service installer from an elevated terminal.
 
 Use `amst <machine>` from another authorized device to open a terminal on it.
-In the app, open **Features → Terminal** and choose the device. In the terminal
+In the app, open **Tasks → Terminal** and choose the device. In the terminal
 window, you can start a new shell or attach to an existing session.
 
 ## Agents
 
-If you already have AllMyStuff, open **Features → Agents** and choose **Install
+If you already have AllMyStuff, open **Settings → Agents** and choose **Install
 skill** for a detected agent. **View skill** opens the source and **Copy setup
 prompt** gives you a message you can paste into your agent.
 

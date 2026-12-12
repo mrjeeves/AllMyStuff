@@ -173,6 +173,8 @@ export interface LocalFileLocation {
   label: string;
   path: string;
   kind: "favorite" | "volume";
+  /** Total and free bytes from the same enumeration as the volume. */
+  capacity?: [number, number] | null;
 }
 
 export interface SystemMappedDrive {
@@ -1447,12 +1449,12 @@ export function sessionSnapshot(): Promise<SessionSnapshot | null> {
 
 /** Open (or focus) the dedicated console window for `node`. Desktop only —
  *  the web preview keeps its in-page console. */
-export async function openConsoleWindow(node: string): Promise<void> {
+export async function openConsoleWindow(node: string, source?: string, viewOnly = false): Promise<void> {
   if (!isTauri()) return;
   // A launch failure must reach the graph's toast instead of becoming a
   // successful-looking null result (and a button that appears to do nothing).
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("open_console_window", { node });
+  await invoke("open_console_window", { node, source, viewOnly });
 }
 
 /** Which machine this window is a console for, when the window was opened
@@ -2175,14 +2177,14 @@ export async function pickFilesToShare(): Promise<string[]> {
 }
 
 /** Pick one local drive or folder to expose as a native remote drive. */
-export async function pickDriveFolder(): Promise<string | null> {
+export async function pickDriveFolder(title = "Choose a drive or folder to map"): Promise<string | null> {
   if (!isTauri()) return null;
   try {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({
       multiple: false,
       directory: true,
-      title: "Choose a drive or folder to map",
+      title,
     });
     return typeof picked === "string" ? picked : null;
   } catch (error) {
@@ -3106,11 +3108,11 @@ export async function onVideoLocal(
 // exposed set is empty, and a map/unmap is a no-op — so the Sites sidebar
 // falls back to its demo data and stays interactive.
 
-/** This machine's discovered listening TCP services (the full set, so the
- *  owner can choose which to expose). Empty in web mode. */
-export async function siteScan(): Promise<ListeningService[]> {
+/** This machine's listening TCP services, or null if the scan was unavailable.
+ *  An empty array means the scan succeeded and found no listeners. */
+export async function siteScan(): Promise<ListeningService[] | null> {
   const r = await tryInvoke<ListeningService[]>("site_scan");
-  return Array.isArray(r) ? r : [];
+  return Array.isArray(r) ? r : null;
 }
 
 /** The services this machine currently *advertises* (exposes to the mesh),

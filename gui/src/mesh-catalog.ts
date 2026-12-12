@@ -41,7 +41,8 @@ function sameCapability(before: Capability, after: Capability | undefined): bool
     && before.media === after.media
     && before.flow === after.flow
     && before.origin === after.origin
-    && before.default === after.default;
+    && before.default === after.default
+    && sameMeshSnapshot(before.screen_bounds, after.screen_bounds);
 }
 
 /** Reconcile polled endpoint lists by their advertised node ID. Presence and

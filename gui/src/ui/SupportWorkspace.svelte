@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { clipboardWrite, deviceSupport, isMobile, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
 
-  let { performance }: { performance?: Snippet } = $props();
+  let { directoryOpen = false }: { directoryOpen?: boolean } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
@@ -23,9 +23,9 @@
   };
 
   onMount(() => {
-    // The sidebar refreshes the directory when open. With it collapsed,
-    // refresh here so receiving support can still show current approvals.
-    if (!app.sidebarOpen) void app.loadCec();
+    // HelpTab refreshes the directory in Tasks. The standalone Support
+    // window also needs current approvals.
+    if (!directoryOpen) void app.loadCec();
     if (!desktop) return;
     let mounted = true;
     let stopWatching = () => {};
@@ -182,7 +182,6 @@
       {/if}
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
-    {@render performance?.()}
   </section>
 </div>
 

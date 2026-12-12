@@ -38,6 +38,7 @@ export type Item = {
   warning?: string;
   open?: () => void;
   drive?: typeof app.driveMappings[number];
+  directory?: string;
   capacity?: { total: number; used: number; summary: string };
   folderId?: string;
   site?: SiteAdvert;
@@ -64,18 +65,13 @@ export function matches(item: Item, query: string) {
   return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word));
 }
 
-function filesAt(path: string) {
-  app.setUiMode("features");
-  app.openFilesWorkspace(path);
-}
-
 // Custom folders open only in the Files browser, never in a shell. Neither a
 // remote grant nor a service address can be constructed from a stored path.
 export function folderShortcut(path: string): Item | undefined {
   if (!/^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(path) || path.includes("\0")) return;
   return {
     key: "directory:" + path, title: path.split(/[\\/]/).filter(Boolean).at(-1) || path,
-    kind: "Folders", detail: path, page: "files", filter: "Local", open: () => filesAt(path),
+    kind: "Folders", detail: path, page: "files", filter: "Local", directory: path,
   };
 }
 
@@ -120,7 +116,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
 
   items.push({ key: "files", title: "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
-    detail: "Fleetfiles desktop", open: () => app.openFeature("files") });
+    detail: "Fleetfiles desktop" });
   for (const drive of app.driveMappings) {
     const incoming = drive.direction === "in";
     const mount = incoming && drive.status === "mounted" && mappedDrivePath(drive.mount);
@@ -128,9 +124,10 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     items.push({
       key: "mount:" + drive.id, title: drive.drive, kind: "Drives", page: "files", filter: incoming ? "Mounted" : "Shared",
       detail: [drive.machine, drive.mount].filter(Boolean).join(" · "), drive,
-      status: offline ? "Disconnected" : drive.status, live: !!mount || drive.status === "shared",
+      status: offline ? "Disconnected" : drive.status[0].toUpperCase() + drive.status.slice(1),
+      live: drive.status === "mounted" || drive.status === "shared",
       warning: offline ? "Check the connection to " + drive.machine : undefined,
-      open: mount ? () => filesAt(mount) : undefined,
+      directory: mount || undefined,
     });
   }
   for (const place of locations) {
@@ -141,7 +138,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const [total, free] = place.capacity ?? [0, 0];
     const capacity = total > 0 ? { total, used: Math.max(0, total-free), summary: `${humanBytes(free)} free of ${humanBytes(total)}` } : undefined;
     items.push({ key, title: place.label, kind, detail: place.path, capacity,
-      page: "files", filter: "Local", open: () => filesAt(place.path) });
+      page: "files", filter: "Local", directory: place.path });
   }
   for (const node of app.driveSources.sort(compareFleetDevices)) {
     const host = canonicalNodeId(node.id);
@@ -206,7 +203,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     page: "support", filter: "", detail: "Check this computer", open: () => app.openToolbox() });
   for (const feature of workspaceFeatures) {
     const id = feature.id;
-    const task = id === "performance" || id === "terminal";
+    const task = id === "performance" || id === "terminal" || id === "files" || id === "mapped-drives";
     items.push({ key: "feature:" + id, title: feature.title,
       kind: "Tasks", page: "home", filter: "", detail: task ? "Tasks" : "Features",
       open: task ? undefined : () => app.openFeature(id) });

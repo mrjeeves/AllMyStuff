@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
-  import { groupFilesMappedDrives, type FilesMappedDrive } from "../files-mapped-drives";
+  import type { FilesMappedDrive } from "../files-mapped-drives";
+  import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
+  import Icon from "./tasks/Icon.svelte";
+  import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import {
     clientLog,
     filesCanvasApply,
@@ -25,8 +28,7 @@
     localFileIcon,
     localFileList,
     localFileLocations,
-    localFileMappedDrives,
-    nativeDriveMounts,
+    isTauri,
     watchLocalDirectory,
     localFileTransferScan,
     localFileTransferOperations,
@@ -57,8 +59,6 @@
     type LocalFileConflictChoice,
     type LocalFileConflictResolution,
     type LocalFileLocation,
-    type SystemMappedDrive,
-    type NativeDriveInfo,
     type LocalFileTransferOperation,
     type LocalFilePreview,
     type LocalFileTransferImpact,
@@ -98,7 +98,17 @@
   import type { FilesStorageAttention } from "../files-storage-attention";
   import FilesStorageNotice from "./FilesStorageNotice.svelte";
 
-  let { initialLocation = null, initialDirectory = null, storageAttention = null, onDismissStorageAttention = () => {}, onNavigatorChange }: {
+  let { initialLocation = null, initialDirectory = null, storageAttention = null, onDismissStorageAttention = () => {},
+    onNavigatorChange, task, active = true }: {
+    task?: {
+      drives: FilesDriveList;
+      compact: boolean;
+      places: LocalFileLocation[];
+      refreshPlaces: () => void;
+      remember: (key: string) => void;
+      showDrives: () => void;
+    };
+    active?: boolean;
     initialLocation?: string | null;
     initialDirectory?: string | null;
     storageAttention?: FilesStorageAttention | null;
@@ -142,30 +152,15 @@
     }>;
     directoryChanges: Map<number, (event: DirectoryChangedEvent) => void>;
   };
-  let locations = $state<LocalFileLocation[]>([]);
-  let mountedAmsDrives = $state.raw<NativeDriveInfo[]>([]);
-  let systemMappedDrives = $state.raw<SystemMappedDrive[]>([]);
-  let mappedDrivesReady = $state(false);
+  let ownLocations = $state<LocalFileLocation[]>([]);
+  const locations = $derived(task?.places ?? ownLocations);
+  const driveList = untrack(() => task?.drives) ?? useFilesDriveList();
+  const mappedDrives = $derived(driveList.groups);
+  const mappedDrivesReady = $derived(driveList.ready);
   let resolvedDriveRoots = $state<Record<string, string>>({});
-  let refreshDriveList = () => {};
+  let searchInput = $state<HTMLInputElement>();
   let refreshLogicalView = () => {};
   let logicalListingRefresh: Promise<void> | null = null;
-  const mappedDrives = $derived(groupFilesMappedDrives(app.driveMappings, mountedAmsDrives, systemMappedDrives));
-  $effect(() => {
-    // Drive-state notifications also invalidate the local mount snapshot.
-    void app.driveRelationships;
-    refreshDriveList();
-  });
-  let locationsRequest: Promise<LocalFileLocation[]> | null = null;
-  function requestLocalFileLocations(): Promise<LocalFileLocation[]> {
-    if (!locationsRequest) {
-      locationsRequest = localFileLocations().then(
-        (value) => { locationsRequest = null; return value; },
-        (error) => { locationsRequest = null; throw error; },
-      );
-    }
-    return locationsRequest;
-  }
   let path = $state("");
   let directoryId = $state("");
   let platform = $state("windows");
@@ -226,7 +221,7 @@
   };
   let localCopiesSource = $state<LocalCopiesSource | null>(null);
   let localRootPath = $state("");
-  let fleetfilesRootPath = "";
+  let fleetfilesRootPath = $state("");
   let fleetfilesNamespace = "";
   const remoteSessions = new Map<string, RemoteSession>();
   type FleetDesktopCursor = { deviceId: string; deviceLabel: string; path: string; cursor: string };
@@ -308,6 +303,9 @@
   let placesOpen = $state(true);
   let devicesOpen = $state(false);
   let previewOpen = $state(app.filesSettings.showPreview);
+  let drawer = $state<"places" | "preview" | null>(null);
+  const showPlaces = $derived(task?.compact ? drawer === "places" : placesOpen);
+  const showPreview = $derived(task?.compact ? drawer === "preview" : previewOpen && app.filesSettings.showPreview);
   const previewRequests = new Map<string, Promise<LocalFilePreview>>();
   const thumbnailRequests = new Map<string, Promise<string>>();
   const nativeIconRequests = new Map<string, Promise<string | null>>();
@@ -1600,6 +1598,18 @@
   }
 
   async function navigateFleetHome() {
+    query = "";
+    searchScope = "folder";
+    if (task && !isTauri()) {
+      // Browser preview has sample local listings only, no desktop node.
+      await navigate("/Users/you/Fleetfiles/Desktop", false);
+      if (path === "/Users/you/Fleetfiles/Desktop") {
+        fleetHome = true;
+        address = "Fleetfiles";
+        rememberFleetHome();
+      }
+      return;
+    }
     stopDirectorySubscriptions();
     const generation = ++navigationGeneration;
     loading = true;
@@ -1662,8 +1672,7 @@
       });
       nextCursor = listing.nextCursor ?? null;
       complete = !listing.nextCursor;
-      history = ["fleet://home"];
-      historyIndex = 0;
+      rememberFleetHome();
       thumbnails = {};
       thumbnailOrder = [];
     } catch (error) {
@@ -1919,23 +1928,6 @@
     let backendRefreshPending = false;
     let canvasEventRevision = 0;
     let canvasSnapshotRequest = 0;
-    let scanningDrives = false;
-    refreshDriveList = () => {
-      if (!mounted || document.hidden || scanningDrives) return;
-      scanningDrives = true;
-      void Promise.allSettled([localFileMappedDrives(), nativeDriveMounts()]).then(([system, ams]) => {
-        scanningDrives = false;
-        if (!mounted) return;
-        if (system.status === "fulfilled") systemMappedDrives = system.value ?? [];
-        if (ams.status === "fulfilled") mountedAmsDrives = ams.value ?? [];
-        mappedDrivesReady = true;
-      });
-    };
-    refreshDriveList();
-    const driveTimer = window.setInterval(refreshDriveList, 30_000);
-    window.addEventListener("focus", refreshDriveList);
-    document.addEventListener("visibilitychange", refreshDriveList);
-
     void onNativeFileDrag(handleNativeFileDrag).then((unlisten) => {
       if (!mounted) unlisten();
       else stopNativeFileDrag = unlisten;
@@ -1959,7 +1951,8 @@
     try {
       placesOpen = localStorage.getItem("allmystuff.files.placesOpen") !== "false";
       devicesOpen = localStorage.getItem("allmystuff.files.devicesOpen") === "true";
-      previewOpen = localStorage.getItem("allmystuff.files.previewOpen") !== "false";
+      const savedPreview = localStorage.getItem("allmystuff.files.previewOpen");
+      previewOpen = savedPreview === null ? !task : savedPreview === "true";
       placesWidth = Math.max(160, Math.min(420, Number(localStorage.getItem("allmystuff.files.placesWidth")) || 224));
       previewWidth = Math.max(220, Math.min(520, Number(localStorage.getItem("allmystuff.files.previewWidth")) || 288));
       wallpaperPath = localStorage.getItem("allmystuff.files.wallpaperPath") ?? "";
@@ -1999,7 +1992,7 @@
       try {
         const unlisten = await onBackendReady(() => {
           if (!mounted) return;
-          refreshDriveList();
+          driveList.refresh();
           refreshLogicalView();
           backendRefreshPending = true;
           if (canvasHydrated) void refreshCanvasAfterBackendReconnect();
@@ -2012,14 +2005,15 @@
       } catch (error) {
         console.warn("Could not watch Files backend connection:", error);
       }
-      void requestLocalFileLocations().then((places) => {
-        if (mounted) locations = places;
+      if (!task) void localFileLocations().then((places) => {
+        if (mounted) ownLocations = places;
       }).catch((error) => console.warn("Could not load native file locations:", error));
       const saved = await filesCanvasSnapshot();
       if (!mounted) return;
       records = hydrateCanvasRecords(saved, records);
       canvasHydrated = true;
       if (backendRefreshPending) await refreshCanvasAfterBackendReconnect();
+      if (!mounted || navigationGeneration > 0) return;
       if (initialDirectory) await openMappedDrive(initialDirectory);
       else if (initialLocation) await navigateInitialWorkspaceLocation(initialLocation);
       else await navigateFleetHome();
@@ -2073,9 +2067,6 @@
       workspaceClosed = true;
       finishConflict(null);
       document.removeEventListener("visibilitychange", remoteDirectoryVisibilityChanged);
-      document.removeEventListener("visibilitychange", refreshDriveList);
-      window.removeEventListener("focus", refreshDriveList);
-      window.clearInterval(driveTimer);
       if (logicalRefreshTimer !== null) window.clearTimeout(logicalRefreshTimer);
       stopFleetfiles();
       cancelPendingItemRename();
@@ -2400,7 +2391,11 @@
       const target = absolute
         ? next
         : base.replace(/[\\/]+$/, "") + separator + next.replace(/^[\\/]+/, "");
-      if (!sameOrDescendantNativePath(target, fleetfilesRootPath)) {
+      // A local shortcut or a mounted volume is already in the native
+      // browser. Keep the logical Fleetfiles and remote address rules above.
+      const nativeTaskPath = task && !fleetHome && !computerHome && !currentRemoteDirectory
+        && /^(?:[A-Za-z]:[\\/]|\/(?!\/))/.test(target) && !target.includes("\0");
+      if (!nativeTaskPath && !sameOrDescendantNativePath(target, fleetfilesRootPath)) {
         app.toast("warn", "Fleetfiles paths stay inside Fleetfiles. Use Local copies to inspect a device directly.");
         return;
       }
@@ -2432,6 +2427,10 @@
   }
 
   function togglePlaces() {
+    if (task?.compact) {
+      drawer = showPlaces ? null : "places";
+      return;
+    }
     placesOpen = !placesOpen;
     try { localStorage.setItem("allmystuff.files.placesOpen", String(placesOpen)); } catch {}
   }
@@ -2442,6 +2441,10 @@
   }
 
   function togglePreview() {
+    if (task?.compact) {
+      drawer = showPreview ? null : "preview";
+      return;
+    }
     if (!previewOpen || !app.filesSettings.showPreview) {
       previewOpen = true;
       if (!app.filesSettings.showPreview) app.updateFilesSettings({ showPreview: true });
@@ -2518,11 +2521,24 @@
     else app.toast("warn", "That fleet computer is no longer available");
   }
 
+  function rememberFleetHome() {
+    if (history[historyIndex]?.startsWith("fleet://directory/")) {
+      // A remote session address cannot be replayed as a local path.
+      history = ["fleet://home"];
+      historyIndex = 0;
+      return;
+    }
+    if (history[historyIndex] === "fleet://home") return;
+    history = [...history.slice(0, historyIndex + 1), "fleet://home"];
+    historyIndex = history.length - 1;
+  }
+
   function browseHistory(delta: number) {
     const next = historyIndex + delta;
     if (next < 0 || next >= history.length) return;
     historyIndex = next;
     const target = history[next]!;
+    if (target.startsWith("fleet://directory/")) return;
     if (target === "fleet://home") void navigateFleetHome();
     else if (target.startsWith("fleet://logical/")) {
       try {
@@ -2574,13 +2590,15 @@
       void navigateRemoteParent();
     } else {
       const parent = parentPath(path);
-      if (parent === path) void navigateComputer();
+      if (parent === path && task) task.showDrives();
+      else if (parent === path) void navigateComputer();
       else void navigate(parent);
     }
   }
 
   function refreshWorkspace() {
-    refreshDriveList();
+    driveList.refresh();
+    task?.refreshPlaces();
     if (logicalDirectory || searchingFleet) refreshLogicalView();
     if (logicalDirectory) return;
     if (fleetHome) {
@@ -2616,13 +2634,15 @@
 
   function fallbackPosition(item: WorkspaceEntry) {
     return {
-      ...desktopColumnPosition(layoutIndex.get(item.id) ?? 0, tileSize, canvasHeight, platform),
+      ...desktopColumnPosition(layoutIndex.get(item.id) ?? 0, tileSize,
+        task ? canvasHeight - 24 : canvasHeight, platform, task ? 1 : 8),
       parentId: null,
     };
   }
 
   function measureCanvas(node: HTMLElement) {
     const update = () => {
+      if (!node.clientWidth || !node.clientHeight) return;
       canvasWidth = node.clientWidth;
       canvasHeight = node.clientHeight;
     };
@@ -3073,7 +3093,7 @@
         || sameOrDescendantNativePath(path, resolvedDriveRoots[drive.path] ?? ""));
   }
 
-  async function openMappedDrive(mountPath: string) {
+  export async function openMappedDrive(mountPath: string) {
     query = "";
     searchScope = "folder";
     const resolved = await navigate(mountPath);
@@ -3277,12 +3297,17 @@
   }
 
   function fileCommandKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat ||
+    if (!active || event.defaultPrevented || event.isComposing || event.altKey || event.repeat ||
       map !== "files" || displayLoading || fileOperationBusy ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
     const command = event.ctrlKey || event.metaKey;
+    if (task && !command && event.key === "/") {
+      event.preventDefault();
+      searchInput?.focus();
+      return;
+    }
     const remove = !event.shiftKey && ((!command && event.key === "Delete") ||
       (event.metaKey && !event.ctrlKey && event.key === "Backspace"));
     if (remove) {
@@ -3325,6 +3350,7 @@
   }
 
   function showWorkspaceContextMenu(event: MouseEvent) {
+    if (!active) return;
     if (consumeRightDragContextMenu(event)) return;
     const target = event.target;
     if (!(target instanceof Element) || !target.closest(".browser")) return;
@@ -3788,8 +3814,11 @@ function newTransferId(): string {
 
   function nativeDropTargetAt(clientX: number, clientY: number): WorkspaceEntry | null {
     if (map !== "files") return null;
+    const surface = document.elementFromPoint(clientX, clientY);
+    if (task && !surface?.closest(".task-browser .browser, .task-browser .navigator-content")) return null;
     const explicit = transferTargetAt(clientX, clientY, new Set());
     if (explicit) return explicit;
+    if (task && !surface?.closest(".task-browser .browser")) return null;
     if (currentRemoteDirectory) {
       return navigatorDirectoryTarget(
         currentRemoteDirectory.deviceId,
@@ -3799,7 +3828,8 @@ function newTransferId(): string {
       );
     }
     if (computerHome) return null;
-    const destination = fleetHome ? localRootPath : path;
+    const destination = localOperationDestination();
+    if (!destination) return null;
     return navigatorDirectoryTarget(
       app.localId,
       app.localNode?.label || "This device",
@@ -3820,7 +3850,7 @@ function newTransferId(): string {
   }
 
   function handleNativeFileDrag(event: NativeFileDragEvent) {
-    if (event.type === "leave") {
+    if (!active || event.type === "leave") {
       clearNativeDropTarget();
       return;
     }
@@ -3914,11 +3944,11 @@ function newTransferId(): string {
       const device = element.closest<HTMLElement>("[data-files-device-id]");
       const deviceId = device?.dataset.filesDeviceId;
       if (!deviceId) continue;
-      if (canonicalDeviceId(deviceId) === canonicalDeviceId(app.localId) && localRootPath) {
+      if (canonicalDeviceId(deviceId) === canonicalDeviceId(app.localId) && fleetfilesRootPath) {
         return navigatorDirectoryTarget(
           app.localId,
           app.localNode?.label || "This device",
-          localRootPath,
+          fleetfilesRootPath,
           "Desktop",
           computerEntryId(app.localId),
         );
@@ -4325,7 +4355,8 @@ function newTransferId(): string {
         entries = refreshed;
         created = found;
       } else {
-        const nativeParent = fleetHome ? localRootPath : path;
+        const nativeParent = localOperationDestination();
+        if (!nativeParent) throw new Error("This folder is not available yet.");
         const candidate = localWorkspaceEntry(
           await localFileMkdir(nativeParent, "New Folder", true),
         );
@@ -4474,7 +4505,7 @@ function newTransferId(): string {
           disabled={!drive.available} aria-current={current ? "location" : undefined}
           title={[drive.label, drive.path, drive.status].filter(Boolean).join(" · ")}
           onclick={() => void openMappedDrive(drive.path)}>
-          <span aria-hidden="true">💽</span>
+          {#if task}<Icon name="Drives" size={17}/>{:else}<span aria-hidden="true">💽</span>{/if}
           <span class="mapped-drive-copy">
             <span>{drive.label}</span>
             {#if drive.label !== drive.location || drive.status}
@@ -4500,14 +4531,14 @@ function newTransferId(): string {
       <button
         class="tree-root"
         class:current={!localCopiesView && fleetHome && map === "files"}
-        class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, localRootPath)}
-        data-files-navigator-path={localRootPath}
+        class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, fleetfilesRootPath)}
+        data-files-navigator-path={fleetfilesRootPath || undefined}
         data-files-navigator-device-id={app.localId}
         data-files-navigator-device-label={app.localNode?.label || "This device"}
         data-files-navigator-label="Fleetfiles"
         aria-current={!localCopiesView && fleetHome && map === "files" ? "location" : undefined}
-        onclick={navigateFleetHome}
-      ><span aria-hidden="true">▱</span>Fleetfiles</button>
+        onclick={() => { task?.remember("files"); void navigateFleetHome(); }}
+      >{#if task}<Icon name="files"/>{:else}<span aria-hidden="true">▱</span>{/if}Fleetfiles</button>
     </div>
     {#if fleetTreeOpen}
       <div class="fleet-folder-tree" aria-label="Fleetfiles folders">
@@ -4529,7 +4560,7 @@ function newTransferId(): string {
                 title={displayName(item.node.entry)}
                 aria-current={navigatorFolderCurrent(item.node) ? "location" : undefined}
                 onclick={() => { void openNavigatorFolder(item.node); }}
-              ><span aria-hidden="true">▱</span>{displayName(item.node.entry)}</button>
+              >{#if task}<Icon name="files" size={15}/>{:else}<span aria-hidden="true">▱</span>{/if}{displayName(item.node.entry)}</button>
             </div>
           {:else}
             <button
@@ -4612,8 +4643,36 @@ function newTransferId(): string {
       {/each}
     </div>
     {/if}
+    {#if task}
+      <section class="local-places">
+        <h3>This computer</h3>
+        {#each locations as place (place.id)}
+          {@const volume = place.kind === "volume"}
+          {@const here = !fleetHome && !logicalDirectory && !currentRemoteDirectory && map === "files" && sameNativePath(place.path, path)}
+          {#if !volume || !driveList.hasPath(place.path)}
+            <button class:current={here} class:volume aria-current={here ? "location" : undefined}
+              data-files-navigator-path={place.path} data-files-navigator-device-id={app.localId}
+              data-files-navigator-device-label={app.localNode?.label || "This device"} data-files-navigator-label={place.label}
+              class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, place.path)}
+              title={place.path} onclick={() => {
+                task?.remember(volume ? "volume:" + place.path : "local:" + place.id);
+                void openMappedDrive(place.path);
+              }}>
+              <Icon name={volume ? "Drives" : place.id === "desktop" ? "remote" : place.id === "pictures" ? "picture" : "files"} size={16}/>
+              <span>{place.label}</span>
+              {#if place.capacity && place.capacity[0] > 0}
+                  <small>{humanBytes(place.capacity[1])} free</small>
+                <DriveUsageMeter name={place.label} total={place.capacity[0]} used={Math.max(0,place.capacity[0] - place.capacity[1])}/>
+              {/if}
+            </button>
+          {/if}
+        {/each}
+      </section>
+    {/if}
     <section class="mapped-drives" aria-labelledby="files-mapped-drives">
-      <h3 id="files-mapped-drives">Mapped drives</h3>
+      <h3 id="files-mapped-drives">Mapped drives
+        {#if task}<button title="Manage mapped drives" aria-label="Manage mapped drives" onclick={() => task?.showDrives()}><Icon name="settings" size={15}/></button>{/if}
+      </h3>
       {@render mappedDriveGroup("AllMyStuff", mappedDrives.ams)}
       {@render mappedDriveGroup("Native mappings", mappedDrives.native)}
       {#if !mappedDrives.ams.length && !mappedDrives.native.length}
@@ -4621,7 +4680,7 @@ function newTransferId(): string {
       {/if}
     </section>
     <div class="background-control">
-      <button onclick={chooseWallpaper}><span>▧</span>Background</button>
+      <button onclick={chooseWallpaper}>{#if task}<Icon name="picture" size={16}/>{:else}<span>▧</span>{/if}Background</button>
       {#if wallpaperPath}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
     </div>
   </div>
@@ -4629,28 +4688,38 @@ function newTransferId(): string {
 
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
-<section class="files-workspace" class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange} class:places-hidden={!placesOpen} class:preview-hidden={!previewOpen || !app.filesSettings.showPreview} style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application" aria-label="Files workspace" tabindex="-1" oncontextmenu={(event) => event.preventDefault()} onpointerdown={(event) => {
+<section class="files-workspace" class:task-browser={!!task} class:compact={task?.compact}
+  class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange}
+  class:places-hidden={!showPlaces} class:preview-hidden={!showPreview}
+  style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application"
+  aria-label="Files workspace" tabindex="-1" oncontextmenu={(event) => event.preventDefault()} onpointerdown={(event) => {
   cancelPendingItemRename();
   const target = event.target;
+  if (drawer && target instanceof Element && target.closest(".browser")) drawer = null;
   if (event.button === 0 && target instanceof HTMLElement && target.closest(".browser") &&
     !target.closest("button, input, select, textarea, [role=button]") && !target.isContentEditable) {
     event.currentTarget.focus({ preventScroll: true });
   }
 }}>
   <nav class="filebar" aria-label="File commands">
-    <button title="Back" disabled={fleetHome} onclick={goBack}>‹</button>
-    <button title="Forward" disabled={currentRemoteDirectory !== null || historyIndex < 0 || historyIndex >= history.length - 1} onclick={() => browseHistory(1)}>›</button>
-    <button title="Up one folder" disabled={fleetHome} onclick={goUp}>↑</button>
-    <button onclick={refreshWorkspace} title="Refresh">↻</button>
+    {#if task}
+      <button title="Locations" aria-label="Show or hide Navigator" aria-pressed={showPlaces} onclick={togglePlaces}><Icon name="leftPanel"/></button>
+    {/if}
+    <button title="Back" aria-label="Back" disabled={!currentRemoteDirectory && historyIndex <= 0} onclick={goBack}><Icon name="back"/></button>
+    <button title="Forward" aria-label="Forward" disabled={currentRemoteDirectory !== null || historyIndex < 0 || historyIndex >= history.length - 1} onclick={() => browseHistory(1)}><Icon name="next"/></button>
+    <button title="Up one folder" aria-label="Up one folder" disabled={fleetHome} onclick={goUp}><Icon name="up" size={17}/></button>
+    <button onclick={refreshWorkspace} title="Refresh" aria-label="Refresh"><Icon name="refresh" size={17}/></button>
     {#if openingEntryIds.size > 0}<span class="opening-status" role="status">Opening…</span>{/if}
     <input class="crumb" bind:value={address} onkeydown={navigateAddress} aria-label="Filesystem location" placeholder={computerHome ? "Device roots (not a filesystem directory)" : "Filesystem path"} spellcheck="false" />
     <div class="search-control">
+      {#if task}<Icon name="search" size={15}/>{/if}
       <input
         class="search"
+        bind:this={searchInput}
         bind:value={query}
         disabled={map !== "files"}
-        placeholder={searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this Folder"}
-        aria-label={searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this Folder"}
+        placeholder={searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this folder"}
+        aria-label={searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this folder"}
       />
       <button
         class="search-scope-toggle"
@@ -4670,7 +4739,7 @@ function newTransferId(): string {
             role="menuitemradio"
             aria-checked={searchScope === "folder"}
             onclick={() => chooseSearchScope("folder")}
-          ><span aria-hidden="true">{searchScope === "folder" ? "✓" : ""}</span>Search this Folder</button>
+          ><span aria-hidden="true">{searchScope === "folder" ? "✓" : ""}</span>Search this folder</button>
           <button
             class:active={searchScope === "fleetfiles"}
             role="menuitemradio"
@@ -4680,21 +4749,28 @@ function newTransferId(): string {
         </div>
       {/if}
     </div>
-    <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}>↗</button>
-    <button class:active={operationsOpen} onclick={() => { operationsOpen = !operationsOpen; }} title="Show file operations">⇅{activeOperationCount ? " " + activeOperationCount : ""}</button>
+    <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}><Icon name="popout" size={17}/></button>
+    <button class:active={operationsOpen} onclick={() => { operationsOpen = !operationsOpen; }} aria-label="Show file operations" title="Show file operations"><Icon name="transfer" size={17}/>{activeOperationCount ? " " + activeOperationCount : ""}</button>
     <button class:active={map === "sharing"} aria-pressed={map === "sharing"} aria-label="Sharing lens" title="Sharing lens"
-      onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}>⇄</button>
+      onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}><Icon name="sharing" size={17}/></button>
     {#if map === "files"}
       <div class="switch" role="group" aria-label="View">
-        <button class:active={view === "canvas"} onclick={() => changeView("canvas")} title="Thumbnails">▦</button>
-        <button class:active={view === "details"} onclick={() => changeView("details")} title="Details">☷</button>
+        <button class:active={view === "canvas"} onclick={() => changeView("canvas")} aria-pressed={view === "canvas"} aria-label="Thumbnails" title="Thumbnails"><Icon name="home" size={16}/></button>
+        <button class:active={view === "details"} onclick={() => changeView("details")} aria-pressed={view === "details"} aria-label="Details" title="Details"><Icon name="list" size={16}/></button>
       </div>
       {#if view === "canvas"}
         <select class="icon-size" value={tileSize} onchange={(event) => { tileSize = Number(event.currentTarget.value); app.updateFilesSettings({ thumbnailSize: tileSize }); }} aria-label="Icon size">
           {#each FILE_TILE_SIZES as size}<option value={size}>{fileTileSizeLabel(size)} icons</option>{/each}
         </select>
       {/if}
-      <button class="workspace-menu-button" class:active={workspaceContext !== null} aria-haspopup="menu" aria-expanded={workspaceContext !== null} onclick={showWorkspaceMenuFromToolbar} title="More file commands">···</button>
+      {#if task && !task.compact}
+        <button title="New folder" aria-label="New folder" disabled={computerHome || displayLoading || !path}
+          onclick={() => void createFolder()}><Icon name="newFolder" size={18}/></button>
+      {/if}
+      <button class="workspace-menu-button" class:active={workspaceContext !== null} aria-haspopup="menu" aria-expanded={workspaceContext !== null} onclick={showWorkspaceMenuFromToolbar} aria-label="More file commands" title="More file commands">···</button>
+    {/if}
+    {#if task}
+      <button title="Preview" aria-label="Show or hide Preview" aria-pressed={showPreview} onclick={togglePreview}><Icon name="rightPanel"/></button>
     {/if}
   </nav>
 
@@ -4703,14 +4779,18 @@ function newTransferId(): string {
   {/if}
 
   {#if !onNavigatorChange}
-    <aside class="places" class:collapsed={!placesOpen}>
+    <aside class="places" class:collapsed={!showPlaces} onclickcapture={e => {
+      if (drawer && (e.target as Element).closest(".local-places button,.tree-root,.folder-label,.mapped-drive,.computer-tree button")) drawer = null;
+    }}>
       <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
         onpointerdown={(event) => resizeSidebar(event, "places")}></button>
-      <div class="sidebar-head">
-        <b>Navigator</b>
-        <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
-      </div>
-      {#if placesOpen}
+      {#if !task}
+        <div class="sidebar-head">
+          <b>Navigator</b>
+          <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
+        </div>
+      {/if}
+      {#if showPlaces}
         <div class="sidebar-body">
           {@render navigatorContent()}
         </div>
@@ -4915,7 +4995,6 @@ function newTransferId(): string {
             ></div>
           {/if}
         </div>
-        {#if displayLoading}<div class="empty">{searchingFleet ? "Searching Fleetfiles…" : "Reading folder…"}</div>{:else if visible.length === 0}<div class="empty">No matching items</div>{/if}
         <div class="zoom-control">
           {#if zoomMenu}
             <div class="zoom-menu" role="menu">
@@ -4930,16 +5009,28 @@ function newTransferId(): string {
         </div>
       </div>
     {/if}
+    {#if map === "files" && (displayLoading || (!visible.length && (query || view === "details" || !frames.length)))}
+      <div class="empty" role="status">
+        {#if displayLoading}{searchingFleet ? "Searching Fleetfiles…" : "Reading folder…"}
+        {:else if query}No matching items
+        {:else if !path}Location unavailable
+        {:else}
+          <div><Icon name="files" size={36}/><strong>{fleetHome ? "Your Fleetfiles desktop is empty" : "This folder is empty"}</strong>
+            {#if !currentRemoteDirectory}<span>Drop files here or use the ··· menu to create a folder.</span>{/if}
+          </div>
+        {/if}
+      </div>
+    {/if}
   </main>
 
-  <aside class="preview" class:collapsed={!previewOpen || !app.filesSettings.showPreview}>
+  <aside class="preview" class:collapsed={!showPreview}>
     <button class="resize-edge preview-edge" aria-label="Resize Preview" title="Drag to resize"
       onpointerdown={(event) => resizeSidebar(event, "preview")}></button>
     <div class="sidebar-head preview-head">
       <b>Preview</b>
-      <button class="sidebar-toggle" title="Show or hide Preview" aria-label="Show or hide Preview" onclick={togglePreview}>{previewOpen && app.filesSettings.showPreview ? "›" : "‹"}</button>
+      <button class="sidebar-toggle" title={task ? "Close preview" : "Show or hide Preview"} aria-label={task ? "Close preview" : "Show or hide Preview"} onclick={togglePreview}>{task ? "×" : previewOpen && app.filesSettings.showPreview ? "›" : "‹"}</button>
     </div>
-    {#if previewOpen && app.filesSettings.showPreview}
+    {#if showPreview}
       <div class="sidebar-body">
         {#if selected}
           <div class="preview-art" use:loadNativeIcon={selected}>
@@ -4966,7 +5057,9 @@ function newTransferId(): string {
         {/if}
       </div>
     {/if}
-{#if operationsOpen}
+  </aside>
+
+  {#if operationsOpen}
     <section class="operations-panel" aria-label="File operations">
       <header>
         <div><b>Operations</b><span>{activeOperationCount ? activeOperationCount + " active" : "All caught up"}</span></div>
@@ -5004,7 +5097,7 @@ function newTransferId(): string {
       {/if}
     </section>
   {/if}
-{#if transferDialog}
+  {#if transferDialog}
     <div class="transfer-shade" role="presentation">
       <div class="transfer-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
         <h2 id="transfer-title">
@@ -5048,8 +5141,6 @@ function newTransferId(): string {
       </div>
     </div>
   {/if}
-  </aside>
-
   {#if conflictPrompt}
     <dialog class="transfer-dialog conflict-dialog" use:showConflictDialog aria-labelledby="file-conflict-title"
       oncancel={(event) => { event.preventDefault(); finishConflict(null); }}>
@@ -5311,6 +5402,76 @@ function newTransferId(): string {
   .sharing-canvas { position: absolute; inset: 0; overflow: auto; padding: 2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.2rem; align-items: start; touch-action: none; }.share-map-help { grid-column: 1 / -1; margin: 0; color: var(--ink-faint); font-size: calc(.74 * var(--ui-font-unit, 1rem)); }.share-frame { position: relative; z-index: 2; min-width: 0; min-height: 12rem; overflow: hidden; padding: 1rem; border: 1px solid var(--line-strong); border-radius: 16px; background: oklch(0.18 .025 285 / .92); }.share-frame h2 { margin: 0 0 .35rem; overflow-wrap: anywhere; font-size: calc(1 * var(--ui-font-unit, 1rem)); }.share-frame > p { color: var(--ink-faint); overflow-wrap: anywhere; font-size: calc(.75 * var(--ui-font-unit, 1rem)); line-height: 1.45; }.canvas-frame.user { pointer-events: auto; z-index: 1; }
   @container (max-width: 65rem) { .search-control { display: none; } }
   @container (max-width: 47rem) { .filebar { overflow-x: auto; }.sharing-canvas { grid-template-columns: 1fr; }.switch:first-of-type { display: none; } }
+  .empty div { display:grid; justify-items:center; gap:.6em; text-align:center; color:var(--ink-soft); font-size:.8em; padding:1em; }
+  .empty strong { color:var(--ink); font-size:1.15em; }
+  .empty :global(svg) { color:var(--m-storage); }
+  .filebar > button,.switch button { display:inline-flex; align-items:center; justify-content:center; }
+  .task-browser { --sidebar-cap: max(2.5rem, calc((100% - 17rem) / 2)); }
+  .task-browser.places-hidden { --navigator-track:0px; }
+  .task-browser.preview-hidden { --preview-track:0px; }
+  .task-browser .collapsed { visibility:hidden; }
+  .task-browser .filebar { padding:.56rem .65rem; gap:.23rem; flex-wrap:wrap; overflow:visible; }
+  .task-browser .filebar > button,.task-browser .switch button { min-width:1.95rem; padding:.28rem;
+    color:var(--ink-soft); font-size:.82em; border-color:transparent; background:transparent; }
+  .task-browser .filebar button:enabled:hover { color:var(--ink); background:var(--surface-2); }
+  .task-browser .filebar button.active,.task-browser .filebar button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-ink); }
+  .task-browser .switch { display:inline-flex; border-color:var(--line-strong); }
+  .task-browser .icon-size { font:inherit; font-size:.73em; max-width:8rem; color:var(--ink-soft); }
+  .task-browser .search-control { display:block; min-width:10.5rem; }
+  .task-browser .search-control > :global(svg) { position:absolute; top:50%; left:.58rem; transform:translateY(-50%); color:var(--ink-soft); }
+  .task-browser .search,.task-browser .crumb { font-size:.76em; border-color:var(--line-strong); min-height:2.05rem; color:var(--ink); }
+  .task-browser .search { padding-left:1.8rem; }
+  .task-browser .crumb { margin-inline:.25rem; }
+  .task-browser .search::placeholder { color:var(--ink-soft); }
+  .task-browser .places .sidebar-body { padding:.55rem; font-size:.79em; }
+  .task-browser .tree-root { font-weight:650; color:var(--ink); }
+  .task-browser .folder-label { color:var(--ink-soft); }
+  .task-browser .navigator-content :global(svg) { color:var(--m-storage); }
+  .task-browser .navigator-content button.current { background:color-mix(in srgb,var(--m-storage) 12%,transparent); color:var(--m-storage); }
+  .task-browser .tree-section-toggle { font-size:.9em; text-transform:none; letter-spacing:0; margin:0; color:var(--ink-soft)!important; }
+  .task-browser .navigator-content h3 { display:flex; align-items:center; justify-content:space-between; color:var(--ink-soft);
+    margin:.75em .4em .35em; padding-top:1em; border-top:1px solid var(--line); font-size:.83em; }
+  .task-browser .mapped-drives h3 button { display:flex; background:none; border:none; padding:.2em; border-radius:.35em; }
+  .task-browser .mapped-drives h3 button:hover { background:var(--surface-2); }
+  .local-places button { border:0; width:100%; background:none; display:grid; gap:.28em .6em; align-items:center;
+    grid-template-columns:auto minmax(0,1fr) auto; color:var(--ink); text-align:left; padding:.5em .6em; border-radius:.5em; }
+  .local-places button:hover { background:var(--surface-2); }
+  .local-places button span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .local-places small { color:var(--ink-soft); font-size:.8em; }
+  .local-places :global(meter) { grid-column:2/-1; }
+  .local-places .volume { margin-top:.24em; }
+  .task-browser .browser { container:files-area / inline-size; isolation:isolate; }
+  .task-browser .details { background:var(--bg); }
+  .task-browser .detail-head { color:var(--ink-soft); background:var(--surface); }
+  .task-browser .detail-row .detail-name { color:var(--ink); font-weight:550; }
+  .task-browser .detail-row > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .task-browser .preview dl { grid-template-columns: minmax(4em,auto) minmax(0,1fr); color:var(--ink); }
+  .task-browser .preview dt { color:var(--ink-soft); }
+  @container files-area (max-width:40rem) {
+    .task-browser :is(.detail-row,.detail-head) { grid-template-columns:minmax(0,1fr) 10rem 5.5rem; }
+    .task-browser :is(.detail-row,.detail-head) > span:nth-child(3) { display:none; }
+  }
+  @container files-area (max-width:30rem) {
+    .task-browser :is(.detail-row,.detail-head) { grid-template-columns:minmax(0,1fr) 5em; }
+    .task-browser :is(.detail-row,.detail-head) > span:nth-child(2) { display:none; }
+  }
+  @container (max-width:57rem) {
+    .task-browser .crumb { flex-basis:calc(100% - 12.5rem); }
+    .task-browser .search-control { flex:1; }
+  }
+  .task-browser.compact { grid-template-columns:minmax(0,1fr); }
+  .task-browser.compact :is(.browser,.places,.preview) { grid-area:-2 / 1 / -1 / -1; }
+  .task-browser.compact :is(.places,.preview) { width:min(17rem,88%); z-index:3; box-shadow:var(--shadow-lg); }
+  .task-browser.compact .preview { justify-self:end; }
+  .task-browser.compact .resize-edge { display:none; }
+  .task-browser .context-menu,.task-browser .operations-panel { font-size:.84em; }
+  .task-browser .mapped-drive-copy small,.task-browser .navigator-content p { color:var(--ink-soft); }
+  @container (max-width:39rem) {
+    .task-browser .filebar { padding:.36rem; gap:.18rem; }
+    .task-browser .filebar > button,.task-browser .switch button { min-width:1.7rem; padding:.12rem; }
+    .task-browser .icon-size { max-width:6rem; }
+    .task-browser .search-control { min-width:9rem; }
+  }
   .share-frame.partner { border-color: var(--c-share); }.share-frame h3 { margin: 1rem 0 .45rem; color: var(--ink-faint); font-size: calc(.68 * var(--ui-font-unit, 1rem)); text-transform: uppercase; letter-spacing: .08em; }.share-items { min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: .5rem; }.share-file { min-width: 0; min-height: 5.75rem; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .45rem; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ink); text-align: center; }.share-file:hover { border-color: var(--line-strong); background: var(--surface-2); }.share-file i { font-style: normal; font-size: calc(2 * var(--ui-font-unit, 1rem)); }.share-file span { max-width: 100%; min-height: 2.4em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(.68 * var(--ui-font-unit, 1rem)); line-height: 1.2; }
   .file-tile.transfer-target { border-color: var(--accent); background: color-mix(in oklab, var(--accent-soft) 82%, transparent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 28%, transparent); }
   .operations-panel { position: fixed; right: 1rem; bottom: 1rem; z-index: 120; width: min(25rem, calc(100vw - 2rem)); max-height: min(32rem, calc(100vh - 7rem)); overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: .65rem; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow-lg); color: var(--ink); }

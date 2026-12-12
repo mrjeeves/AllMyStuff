@@ -11,18 +11,22 @@
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import QuickAccess from "./QuickAccess.svelte";
   import TaskDetail from "./TaskDetail.svelte";
+  import FilesTask from "./FilesTask.svelte";
+  import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
 
-  let { storageNotice, performanceMonitor, onPageChange }: {
-    storageNotice?: string;
+  let { storageAttention, onDismissStorageAttention, performanceMonitor, onPageChange }: {
+    storageAttention: FilesStorageAttention | null;
+    onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
     onPageChange: (page: Page | null) => void;
   } = $props();
+  const storageNotice = $derived(storageAttention?.message);
 
   const sections = Object.keys(pages) as Page[];
   const filters: Partial<Record<Page,string[]>> = {
-    remote: ["Computers","KVMs"], files: ["Mounted","Available","Local","Shared"],
+    remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
   };
   let page = $state<Page>("home");
@@ -31,7 +35,7 @@
   let query = $state("");
   let limit = $state(50);
   let locations = $state<LocalFileLocation[]>([]);
-  let field: HTMLInputElement;
+  let field = $state<HTMLInputElement>();
   let viewport: HTMLElement;
   let details = $state<HTMLElement>();
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
@@ -53,11 +57,15 @@
     return () => onPageChange(null);
   });
 
+  let request = 0;
+  function refreshPlaces() {
+    const id = ++request;
+    void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
+  }
   $effect(() => {
     if (isTauri() && !app.backendConnected) return;
-    let mounted = true;
-    void localFileLocations().then(list => { if (mounted) locations = list; }).catch(() => {});
-    return () => { mounted = false; };
+    refreshPlaces();
+    return () => { ++request; };
   });
 
   function chooseFilter(value: string) {
@@ -76,7 +84,7 @@
     if (index >= 50) limit = 50 * Math.ceil((index+1)/50);
     viewport.scrollTop = 0;
     if (next === "sites") void app.loadSites();
-    if (key) void tick().then(() => viewport.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
+    if (key && next !== "files") void tick().then(() => viewport.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
   }
 
   function resolve(key: string) {
@@ -114,6 +122,8 @@
     remember(item.key);
     if (item.key === "feature:performance") return navigate("performance");
     if (item.key === "feature:terminal") return navigate("terminal");
+    if (item.key === "feature:files") return navigate("files");
+    if (item.key === "feature:mapped-drives") return navigate("files", "Drives");
     if ((direct || item.page === "home" || item.page === "support" || item.page === "terminal") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
@@ -129,7 +139,7 @@
   }
 
   function keyboard(e: KeyboardEvent) {
-    if (e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
+    if (page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
       || (e.target as Element)?.closest("input, textarea, select, [contenteditable]")
       || document.querySelector('[aria-modal="true"], .scrim')) return;
     e.preventDefault();
@@ -146,6 +156,10 @@
         <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
           title={pages[section]} onclick={() => {
             if (section === "performance" || section === "terminal") remember("feature:" + section);
+            if (section === "files") {
+              if (page === "files") return;
+              remember("files");
+            }
             navigate(section);
           }}>
           <Icon name={section} /><span>{pages[section]}</span>
@@ -164,7 +178,12 @@
       <Icon name="remote" /><span>This computer<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
     </button>
   </aside>
-  <div class="viewport" bind:this={viewport}>
+  <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
+    {#if page === "files"}
+      <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
+        initialFilter={filter} {storageAttention} {onDismissStorageAttention}
+        onShare={key => navigate("sharing", "By you", key)} />
+    {:else}
     <div class="body">
       <div class="head">
         <div>
@@ -181,9 +200,6 @@
           <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sharing"}
           <button class="action" onclick={() => launch("share")}><Icon name="add" />New share</button>
-        {:else if page === "files"}
-          <button class="btn small" onclick={() => { remember("files"); app.openFeature("files"); }}>Open Fleetfiles</button>
-          <button class="action" onclick={() => launch("map")}><Icon name="add" />Map a drive</button>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
@@ -227,7 +243,7 @@
                 {@render alert(item.title,item.warning!,() => go(item,false))}
               {/each}
               {#if storageNotice}
-                {@render alert("Fleetfiles",storageNotice,() => { remember("files"); app.openFeature("files"); })}
+                {@render alert("Fleetfiles",storageNotice,() => { remember("files"); navigate("files"); })}
               {/if}
               {#if health.alerts.length}
                 {@render alert("Local Toolbox",health.description,() => { remember("toolbox"); app.openToolbox(); })}
@@ -285,7 +301,7 @@
                 <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
                 {#if filter !== "All" || query}
                   <button class="btn small" onclick={() => navigate(page)}>Show all</button>
-                {:else if page === "remote" || page === "files"}
+                {:else if page === "remote"}
                   <button class="btn small" onclick={addDevice}>Add device</button>
                 {/if}
               {/each}
@@ -293,7 +309,7 @@
             </div>
           </section>
           <!-- The first row is selected automatically. Count it only when
-               the user acts on it, including nested drive and share controls. -->
+               the user acts on it, including nested share controls. -->
           <div class="details" bind:this={details} onclickcapture={e => {
             if (active && (e.target as Element).closest("button")) remember(active.key);
           }}>
@@ -302,6 +318,7 @@
         </div>
       {/if}
     </div>
+    {/if}
   </div>
 </div>
 
@@ -350,6 +367,7 @@
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
+  .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div { margin-right:auto; }
   h1,.body :global(h2),h3,p { margin:0; }

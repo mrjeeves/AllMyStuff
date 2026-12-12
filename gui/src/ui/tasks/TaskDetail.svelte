@@ -3,8 +3,6 @@
   import { app } from "../../store.svelte";
   import { isMobile, isTauri } from "../../tauri";
   import { siteIsWeb } from "../../types";
-  import DrivePanel from "../DrivePanel.svelte";
-  import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import SharingConnections from "../SharingConnections.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
@@ -51,22 +49,6 @@
       {#if access.terminal}<button class="btn small" disabled={!node.online} onclick={() => app.openTerminal(node.id)}>Terminal</button>{/if}
       <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
     </div>
-  {:else if item.page === "files"}
-    {#if item.capacity}
-      <DriveUsageMeter name={item.title} used={item.capacity.used} total={item.capacity.total} />
-      <small>{item.capacity.summary}</small>
-    {/if}
-    {#if item.open}<button class="btn primary" onclick={item.open}>Open files ↗</button>{/if}
-    {#if item.drive}
-      {@const drive = item.drive}
-      {#if drive.direction === "in"}
-        <button class="btn" disabled={!app.backendConnected || app.refreshingDrives.has(drive.id) || drive.status === "connecting"}
-          onclick={() => app.refreshDrive(drive.id)}>Refresh mapping</button>
-      {/if}
-      <DrivePanel target={drive.direction === "in" ? drive.host : drive.target} />
-    {:else if node}
-      <DrivePanel target={node.id} sourceOnly folderId={item.folderId} />
-    {/if}
   {:else if item.page === "sites"}
     {#if mapping}
       <strong>{app.siteUrl(mapping)}</strong>

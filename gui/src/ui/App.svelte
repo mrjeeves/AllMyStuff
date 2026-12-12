@@ -143,7 +143,7 @@
   });
 
   $effect(() => {
-    if (app.filesWorkspaceOpen) void refreshFleetStorageHealth();
+    if (app.filesWorkspaceOpen || taskPage === "files") void refreshFleetStorageHealth();
   });
 
   function closeTour(restoreMode: boolean) {
@@ -436,7 +436,8 @@
 
   <main class="stage">
     {#if tasks}
-      <TasksWorkspace storageNotice={filesStorageAttention?.message} {performanceMonitor} onPageChange={page => taskPage = page} />
+      <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+        {performanceMonitor} onPageChange={page => taskPage = page} />
     {:else}
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">

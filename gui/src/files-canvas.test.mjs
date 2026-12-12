@@ -240,6 +240,12 @@ test("drag previews and drops share one zoom-aware coordinate conversion", () =>
   assert.deepEqual(translateCanvasPoint({ x: 20, y: 40 }, { x: 100, y: 200 }, { x: 160, y: 170 }, 0), { x: 80, y: 10 });
 });
 
+test("Tasks wraps unplaced icons within the browser height after allowing for the initial pan", () => {
+  assert.deepEqual(desktopColumnPosition(3, 48, 514, "windows", 1), { x: 24, y: 360 });
+  assert.deepEqual(desktopColumnPosition(4, 48, 514, "windows", 1), { x: 124, y: 24 });
+  assert.deepEqual(desktopColumnPosition(1, 48, 0, "windows", 1), { x: 124, y: 24 });
+});
+
 test("desktop fallback stays column-major across compact canvas measurement", () => {
   const initial = Array.from({ length: 9 }, (_, index) => desktopColumnPosition(index, 48, 720));
   const measured = Array.from({ length: 9 }, (_, index) => desktopColumnPosition(index, 48, 280));

@@ -9,7 +9,7 @@
   import QuickAccess from "./QuickAccess.svelte";
   import TaskDetail from "./TaskDetail.svelte";
   import Icon from "./Icon.svelte";
-  import { actions, pages, catalog, matches, type Page, type Item, type Action } from "./catalog";
+  import { actions, pages, catalog, connectDisplay, matches, type Page, type Item, type Action } from "./catalog";
 
   let { storageNotice, onSupportChange }: { storageNotice?: string; onSupportChange: (active: boolean) => void } = $props();
 
@@ -85,7 +85,7 @@
     if ((direct || item.page === "home" || item.page === "support") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
-      if (access.remote) return app.openConsole(item.node.id,source,!access.control);
+      if (access.remote) return connectDisplay(item.node, source);
       if (access.sites) return app.openConsoleKind(item.node.id,"sites");
     }
     navigate(item.page,"All",item.key);

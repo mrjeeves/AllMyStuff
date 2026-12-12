@@ -1,4 +1,4 @@
-import { app, canonicalNodeId } from "../../store.svelte";
+import { app, canonicalNodeId, consoleVideoLayoutKey } from "../../store.svelte";
 import { compareFleetDevices, fleetGroupForDevice, fleetGroupForPerson } from "../../fleet-groups";
 import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
@@ -43,6 +43,16 @@ export type Item = {
   grant?: string;
   action?: Action;
 };
+
+// Always pass the displayed selection, even if the user never touched the
+// primary picker. A console can already be open on a different monitor.
+export function connectDisplay(node: MeshNode, source?: string, viewOnly = false) {
+  const access = app.consoleAccess(node);
+  if (!node.online || !access.remote) return;
+  const screens = app.consoleVideoInputs(node.id).filter(c => c.media === "display");
+  const selected = screens.find(c => consoleVideoLayoutKey(c.id) === source) ?? screens[0];
+  app.openConsole(node.id, selected && consoleVideoLayoutKey(selected.id), viewOnly || !access.control);
+}
 
 export function matches(item: Item, query: string) {
   const text = [item.kind, item.title, item.detail, item.group, item.filter, item.status, item.node?.label,

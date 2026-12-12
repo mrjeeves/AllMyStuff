@@ -8,7 +8,7 @@
   import SharingConnections from "../SharingConnections.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
-  import type { Item } from "./catalog";
+  import { connectDisplay, type Item } from "./catalog";
 
   let { item }: { item: Item } = $props();
   let source = $state<string>();
@@ -39,7 +39,7 @@
         <button disabled={!access.control} aria-pressed={access.control && !viewOnly} onclick={() => viewOnly = false}>Control</button>
         <button aria-pressed={viewOnly || !access.control} onclick={() => viewOnly = true}>View only</button>
       </div>
-      <button class="btn primary" disabled={!node.online} onclick={() => app.openConsole(node.id, source, viewOnly || !access.control)}>Connect ↗</button>
+      <button class="btn primary" disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>Connect ↗</button>
     {/if}
     <div class="buttons">
       {#if item.kind === "KVMs" && access.sites}

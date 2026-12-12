@@ -4,6 +4,7 @@
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
+  import { monitorToolbox } from "../toolbox-alerts.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
@@ -78,6 +79,7 @@
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
+  monitorToolbox(mainWindow);
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {

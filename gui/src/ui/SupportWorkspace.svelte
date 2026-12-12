@@ -7,6 +7,7 @@
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
   import HelpTab from "./HelpTab.svelte";
+  import SupportNumberTile from "./SupportNumberTile.svelte";
 
   let { directoryOpen = false }: { directoryOpen?: boolean } = $props();
 
@@ -57,33 +58,23 @@
 </script>
 
 <div class="support-workspace" class:directory={directoryOpen} aria-label="Support workspace">
-  {#if directoryOpen}
-    <section class="support-card" aria-label="Offer support"><HelpTab /></section>
-  {/if}
   <section class="column" aria-label="Receive support">
-    <div class="support-card">
-      <div class="card-heading">
+    {#if number}
+      <SupportNumberTile big copy {number} ready onclick={() => void copyNumber()} />
+    {:else}
+      <div class="support-card">
         <h2>Your support number</h2>
-        {#if number}<span class="online">Ready for requests</span>{/if}
+        {#if error}
+          <p class="error" role="alert">{error}</p>
+          <button class="btn small" onclick={support.retry}>Try again</button>
+        {:else if desktop}
+          <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
+        {:else}
+          <p>Open Support in the AllMyStuff app to get your number.</p>
+        {/if}
       </div>
-      <p>Share this number with the person helping you.</p>
-      {#if number}
-        <button class="support-number" onclick={() => void copyNumber()}
-          aria-label={`Copy your support number ${number}`}>
-          <strong>{number}</strong>
-          <span>Copy number</span>
-        </button>
-      {:else if error}
-        <p class="error" role="alert">{error}</p>
-        <button class="btn small" onclick={support.retry}>Try again</button>
-      {:else if desktop}
-        <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
-      {:else}
-        <p>Open Support in the AllMyStuff app to get your number.</p>
-      {/if}
-      <p>Review their name and approve the request when it arrives.</p>
-    </div>
-    <div class="support-card">
+    {/if}
+    <div class="support-card" class:empty-access={!app.cecRequests.length && !app.cecGrantList.length}>
       <h2>Support access</h2>
       {#each app.cecRequests as request (request.session_id)}
         <div class="access-row">
@@ -107,7 +98,7 @@
         </div>
       {/each}
       {#if !app.cecRequests.length && !app.cecGrantList.length}
-        <p>Incoming requests and saved approvals appear here.</p>
+        <p>Share your number with someone you trust. Review their name before approving a request.</p>
       {/if}
     </div>
   </section>
@@ -161,6 +152,9 @@
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
   </section>
+  {#if directoryOpen}
+    <section class="support-card offer" aria-label="Offer support"><HelpTab /></section>
+  {/if}
 </div>
 
 <style>
@@ -171,10 +165,11 @@
   .directory { grid-template-columns:repeat(3, minmax(0, 1fr)); }
   @container tasks (max-width: 54em) {
     .directory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .directory > .column:last-child { grid-column: 1/-1; }
+    .directory > .offer { grid-column: 1/-1; }
   }
   @container tasks (max-width: 38em) {
     .directory { grid-template-columns: minmax(0, 1fr); }
+    .support-card.empty-access { display:none; }
   }
   .column, .support-card { display: grid; gap: 0.65rem; min-width: 0; }
   .support-card {
@@ -185,17 +180,9 @@
   h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); color: var(--ink); }
   p, dd { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; overflow-wrap: anywhere; }
   p { color: var(--ink-soft); }
-  .card-heading, .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
-  .card-heading, .grant { justify-content: space-between; }
+  .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+  .grant { justify-content: space-between; }
   .support-card > .btn { justify-self: start; }
-  .online { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ok); }
-  .support-number {
-    display: grid; justify-items: center; gap: 0.25rem; padding: 0.7rem 0.4rem;
-    background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--ink);
-  }
-  .support-number { container-type: inline-size; width: 100%; min-width: 0; }
-  .support-number strong { white-space: nowrap; font-size: min(15cqi, 2rem); font-variant-numeric: tabular-nums; }
-  .support-number span { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); }
   .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: calc(0.85 * var(--ui-font-unit, 1rem)); }
   .access-row p, .access-row .actions { margin-top: 0.25rem; }
   .device-name { font-size: calc(1 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }

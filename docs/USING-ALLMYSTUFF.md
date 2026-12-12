@@ -418,11 +418,11 @@ Use **Manage meshes** to review the networks this device has joined.
 
 ## Support
 
-Open **Tasks → Support**. To help
-another person, set your support name and enter the
-nine-digit support number displayed on their device. They review your request
-before a connection opens. Reconnect to a device from **Saved devices** or
-remove its saved entry when you no longer need it.
+Open **Tasks → Support**. Your support number comes first. Select it to copy
+the number. **Offer support** is on the right, or at the bottom on narrow
+screens. To help someone, enter your name and their nine-digit support
+number. They review your request before a connection opens. Reconnect from
+**Saved devices** or remove a saved device when you no longer need it.
 
 To receive help, share the number on the **Get help** tile with someone
 you trust. Select the tile to open **Support**. On desktop, displaying the
@@ -431,6 +431,13 @@ Their name and verification code appear under **Support access**.
 Approve the request there, or remove a saved approval with **Forget**.
 **Device information** shows your system, processor, graphics, memory, and
 storage in the same workspace.
+
+On desktop, **Toolbox** checks local status once when the app starts and
+daily at 3 a.m. local time while it runs. If the computer sleeps through
+a check, the app catches up once when it resumes. The Toolbox card shows
+the last successful check time and any alerts. The latest result stays on
+this device. Use **Refresh status** in the Wizard to check again. Scheduled
+checks never run repairs.
 
 ### Support-number approval
 

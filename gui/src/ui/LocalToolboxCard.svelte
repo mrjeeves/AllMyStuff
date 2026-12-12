@@ -8,6 +8,7 @@
   const alerts = $derived(health.alerts);
   const description = $derived(health.description);
   const issue = $derived(health.issue);
+  const timestamps = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
 <section class="toolbox-card" aria-labelledby={titleId}>
@@ -19,6 +20,9 @@
         <p id={statusId} class="alert" class:issue title={description}><strong>Alert:</strong> {description}</p>
       {:else}
         <p>Run system checks and open diagnostic tools for this computer.</p>
+      {/if}
+      {#if health.checkedAt}
+        <time datetime={new Date(health.checkedAt).toISOString()}>Last checked {timestamps.format(health.checkedAt)}</time>
       {/if}
     </div>
     {#if alerts.length}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
@@ -46,6 +50,7 @@
   h2, p { margin: 0; }
   h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); }
   p { margin-top: 0.24rem; color: var(--ink-soft); font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; }
+  time { display:block; margin-top:.38rem; font-size:calc(.73 * var(--ui-font-unit,1rem)); color:var(--ink-soft); }
   .alert {
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
     overflow: hidden; overflow-wrap: anywhere;

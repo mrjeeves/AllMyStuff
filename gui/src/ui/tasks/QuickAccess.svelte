@@ -6,6 +6,7 @@
   import { useSupportNumber } from "../../support-number.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import PerformancePreview from "../PerformancePreview.svelte";
+  import SupportNumberTile from "../SupportNumberTile.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
   import Icon from "./Icon.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
@@ -194,7 +195,7 @@
     {#each visible as pin, i}
       {@const item = pin && resolve(pin.key)}
       {@const big = current.layout === "Spotlight" && i === 0}
-      <article data-kind={item?.kind} class:swap={swapping === i} class:hero={big}
+      <article data-kind={item?.kind} class:swap={swapping === i}
         class:help={item?.action === "help"} class:performance={item?.shortcut?.id === "performance"}
         class:agents={item?.shortcut?.id === "agents"}>
         {#if draft}
@@ -217,18 +218,8 @@
             {#if pin}<small>Unavailable · Change</small>{/if}
           </button>
         {:else if item.action === "help"}
-          <button class="get-help" onclick={() => go(item,true)}>
-            <span class="tile-head"><Icon name="support" size={21} />Get help<Icon name="next" size={16} /></span>
-            <span class="number-block">
-              <small>Your support number</small>
-              {#if support.formatted}
-                <strong>{support.formatted}</strong>
-              {:else}
-                <span>{support.error || !isTauri() ? "Open Support" : "Connecting…"}</span>
-              {/if}
-            </span>
-            {#if big}<small>Share this number with someone you trust.</small>{/if}
-          </button>
+          <SupportNumberTile number={support.formatted} {big} onclick={() => go(item,true)}
+            pending={support.error || !isTauri() ? "Open Support" : "Connecting…"} />
         {:else if item.shortcut?.id === "performance"}
           <button class="performance-link" aria-label="Open Performance" onclick={() => go(item,true)}>
             <span class="tile-head"><Icon name="performance" size={18}/>Performance<Icon name="next" size={15}/></span>
@@ -297,7 +288,7 @@
     border-color:color-mix(in srgb,var(--tone,var(--ink-soft)) 15%,var(--line)); }
   .cards[data-layout=Grid] article { min-height:13em; }
   .cards:not(.editing) article:hover,.cards article.swap { border-color:var(--accent); }
-  .title,.pick,.shortcut,.empty,.get-help,.performance-link { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
+  .title,.pick,.shortcut,.empty,.performance-link { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
   .cards .agents { --tone:#bc9bff; }
   .cards .performance { --tone:#69c3fb; }
   .tile-head { display:flex; align-items:center; gap:.5em; font-weight:700; }
@@ -306,18 +297,6 @@
   .performance-link { flex:1; display:grid; grid-template-rows:auto minmax(5.55em,1fr); gap:.22em; padding:.52em; }
   .performance-link .tile-head { padding:.1em .35em; }
   .performance-link :global(.performance-preview) { height:auto; }
-  .get-help { flex:1; display:flex; flex-direction:column; align-items:stretch; justify-content:space-between;
-    gap:.58em; container-type:inline-size; overflow:hidden; position:relative; isolation:isolate; }
-  .hero .get-help { padding:1.5em; background:linear-gradient(125deg,#fa219612,transparent 75%); }
-  .hero .get-help::before { content:""; position:absolute; right:-26%; bottom:-78%; width:88%; aspect-ratio:1; border-radius:50%;
-    border:1px solid #fc64b222; box-shadow:0 0 0 1.65em #fa329009,0 0 0 3.6em #fa329007,0 0 0 5.8em #fa329005; z-index:-1; }
-  .hero .tile-head { font-size:1.18em; }
-  .get-help small { font-size:.91em; }
-  .number-block { display:grid; gap:.22em; margin-block:auto; }
-  .number-block small { color:var(--accent-ink); font-weight:600; }
-  .number-block strong { font-size:min(14.3cqi,2.1em); font-variant-numeric:tabular-nums; letter-spacing:-.025em; line-height:1.1; white-space:nowrap; }
-  .hero .number-block strong { font-size:min(14.3cqi,3.85em); }
-  .number-block > span { font-weight:600; }
   .device { display:flex; flex-direction:column; gap:.6em; padding:1em; flex:1; min-width:0; }
   .device { color:var(--ink); }
   .title { padding:0; gap:.38em; }

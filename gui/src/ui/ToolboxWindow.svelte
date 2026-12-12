@@ -3,11 +3,12 @@
   import { app } from "../store.svelte";
   import {
     onToolboxOpened, setWindowTitle, toolboxCatalog, toolboxFixAll, toolboxFixAllStatus,
-    toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus,
+    toolboxCachedHealth, toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus,
     type ToolboxCheck, type ToolboxEventHistory, type ToolboxFixAll, type ToolboxRun, type ToolboxTool,
   } from "../tauri";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
+  import { readToolboxStatus, toolboxStatusKey } from "../toolbox-status";
 
   let { peer, support }: { peer: string; support: boolean } = $props();
   const remote = $derived(peer !== "local");
@@ -29,6 +30,7 @@
   const timestamps = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   let tools = $state<ToolboxTool[]>([]);
   let checks = $state<ToolboxCheck[]>([]);
+  let checkedAt = $state<number>();
   let runs = $state<ToolboxRun[]>([]);
   let statusErrors = $state<Record<string, { message: string; unavailable: boolean }>>({});
   let starting = $state<string[]>([]);
@@ -84,7 +86,7 @@
       if (disposed) return;
       tools = catalog.tools;
       wizard = catalog.wizard === true;
-      if (wizard && !fixing) void refreshHealth();
+      if (wizard && !fixing) void refreshHealth(false, "prefer");
       fixAllAvailable = catalog.fix_all === true;
       if (fixAllAvailable) void refreshFixAllStatus().finally(scheduleStatus);
       recentEventsAvailable = catalog.recent_events === true;
@@ -94,7 +96,7 @@
     finally { loading = false; }
   }
 
-  async function refreshHealth(afterRun = false) {
+  async function refreshHealth(afterRun = false, cache: "prefer" | "only" | "skip" = "skip") {
     if (!wizard || disposed) return false;
     if (healthLoading) {
       refreshAfterHealth ||= afterRun;
@@ -103,10 +105,18 @@
     healthLoading = true;
     healthError = "";
     try {
-      const snapshot = await toolboxHealth(peer);
+      // Load action definitions from the live node, never the persisted UI copy.
+      // A fresh node without a snapshot can join the startup check.
+      const saved = cache !== "skip" && !remote ? readToolboxStatus() : undefined;
+      const cached = saved ? await toolboxCachedHealth().catch(() => null) : null;
+      if (cache === "only" && !cached?.checks.length) return false;
+      const snapshot = saved && cached?.checks.length
+        ? { checks: cached.checks, elevated: saved.elevated, at: saved.checkedAt }
+        : { ...await toolboxHealth(peer), at: Date.now() };
       if (disposed) return false;
       checks = snapshot.checks;
       canElevate = snapshot.elevated;
+      checkedAt = snapshot.at;
       return true;
     } catch (reason) {
       if (!disposed) healthError = String(reason);
@@ -143,7 +153,13 @@
   onMount(() => {
     void app.init();
     let stopWatching = () => {};
-    if (remote) {
+    if (!remote) {
+      const sync = (event: StorageEvent) => {
+        if (event.key === toolboxStatusKey && !fixing) void refreshHealth(false, "only");
+      };
+      window.addEventListener("storage", sync);
+      stopWatching = () => window.removeEventListener("storage", sync);
+    } else {
       void onToolboxOpened(() => { advanced = true; }).then((stop) => {
         if (disposed) stop();
         else stopWatching = stop;
@@ -319,6 +335,7 @@
               {#if checks.length}
                 <div class="totals" aria-label="Health overview">
                   <span class="passed">{passed} of {checks.length} passed</span>
+                  {#if checkedAt}<span>Last checked {timestamps.format(checkedAt)}</span>{/if}
                   {#if needsAttention}<span class="attention">{needsAttention} need attention</span>{/if}
                 </div>
               {/if}

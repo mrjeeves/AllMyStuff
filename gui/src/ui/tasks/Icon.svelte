@@ -35,7 +35,7 @@
     add: "M12 4v16M4 12h16",
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
-  const aliases: Record<string, string> = { Computers: "remote", Folders: "files", Shares: "sharing",
+  const aliases: Record<string, string> = { device: "remote", networking: "mesh", Computers: "remote", Folders: "files", Shares: "sharing",
     Support: "support", Terminals: "terminal", share: "sharing", map: "Drives", use: "sites", help: "support" };
 </script>
 

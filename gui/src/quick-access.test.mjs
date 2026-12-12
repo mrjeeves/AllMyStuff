@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import assert from "node:assert/strict";
-import { board, boardKey, starterKeys, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
-import { readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
+import { alwaysOnStatus } from "./always-on.ts";
+import { board, boardKey, starterKeys, overviewKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
+import { pages, primaryTasks, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
 
 function workspaceStorage(mode, feature) {
   const values = new Map();
@@ -52,6 +53,21 @@ test("Tasks and Devices preserve the last page and discard obsolete feature stat
   assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "home" });
 });
 
+test("footer panels restore as Tasks without duplicate sidebar tabs or stale settings links", () => {
+  const storage = workspaceStorage();
+  for (const [id, page, title] of [
+    ["this-device", "device", "This Device"], ["private-networking", "networking", "Networking"],
+  ]) {
+    const shortcut = shortcuts.find(item => item.id === id);
+    assert.equal(shortcut.task, page);
+    assert.equal(shortcut.settings, undefined);
+    assert.equal(pages[page], title);
+    assert.equal(primaryTasks.includes(page), false);
+    saveWorkspace(storage, "tasks", shortcut.task);
+    assert.equal(taskLocation(readWorkspace(storage).task).page, page);
+  }
+});
+
 test("the forced board reset leaves Recent alone and keeps edits made after the upgrade", () => {
   const storage = workspaceStorage();
   const custom = board("Grid", [{ key: "files", title: "Files" }]);
@@ -66,6 +82,68 @@ test("the forced board reset leaves Recent alone and keeps edits made after the 
   assert.equal(shortcuts.find(s => s.id === "agents").settings, "agents");
   writeBoard(storage, custom);
   assert.deepEqual(readBoard(storage), custom);
+});
+
+test("Always On explains lost access on quit separately from opening the app at sign-in", () => {
+  const service = { supported: true, installed: true, running: true, enabled: true, scope: "system" };
+  assert.equal(alwaysOnStatus(service, true).warning, null);
+  const signIn = alwaysOnStatus(service, false);
+  assert.equal(signIn.offline, false);
+  assert.match(signIn.warning, /sign-in/);
+  assert.doesNotMatch(signIn.warning, /unreachable/);
+  for (const startup of [true, false, null]) {
+    for (const installed of [true, false]) {
+      const result = alwaysOnStatus({ ...service, installed, running: installed ? false : null }, startup);
+      assert.equal(result.state, installed ? "stopped" : "missing");
+      assert.match(result.warning, /unreachable.*quit/);
+    }
+  }
+  const manual = { ...service, enabled: false };
+  assert.match(alwaysOnStatus(manual, true).warning, /boot/);
+  assert.match(alwaysOnStatus({ ...manual, scope: "user" }, true).warning, /sign-in/);
+});
+
+test("the Always On tile shows two failures, a partial setup or a confirmed good state", () => {
+  const service = { supported: true, installed: true, running: true, enabled: true };
+  for (const [running, startup, expected] of [
+    [false, false, "off"], [false, true, "partial"], [true, false, "partial"], [true, true, "ready"],
+    [null, false, "partial"], [false, null, "partial"], [null, true, "unknown"], [true, null, "unknown"],
+  ]) {
+    const status = alwaysOnStatus({ ...service, running }, startup);
+    assert.equal(status.severity, expected);
+    assert.equal(!!status.warning, expected === "off" || expected === "partial");
+  }
+  const missing = { supported: true, installed: false };
+  assert.equal(alwaysOnStatus(missing, false).severity, "off");
+  assert.equal(alwaysOnStatus(missing, true).severity, "partial");
+  assert.equal(alwaysOnStatus({ ...service, enabled: false }, true).severity, "partial");
+  assert.equal(alwaysOnStatus(null, null).severity, "unknown");
+});
+
+test("an unavailable status is not treated as a stopped service or a disabled login item", () => {
+  for (const service of [null, { supported: false }, { supported: true, installed: true, running: null }]) {
+    assert.equal(alwaysOnStatus(service, null).warning, null);
+    assert.equal(alwaysOnStatus(service, true).warning, null);
+    assert.match(alwaysOnStatus(service, false).warning, /sign-in/);
+  }
+  assert.equal(alwaysOnStatus({ supported: true, installed: true, running: true }, null).warning, null);
+});
+
+test("the Always On reminder replaces only the default Agents slot without changing stored shortcuts", () => {
+  const storage = workspaceStorage();
+  const agents = { key: "feature:agents", title: "Agents" };
+  assert.equal(shortcuts.find(s => s.id === "always-on").settings, "always_on");
+  for (const layout of ["Spotlight", "Grid", "Compact"]) {
+    const alwaysOn = { key: "feature:always-on", title: "Always On", pinned: true };
+    for (const pin of [agents, { ...agents, pinned: true }, alwaysOn, { key: "files", title: "Files" }]) {
+      writeBoard(storage, board(layout, [null, null, pin]));
+      const saved = readBoard(storage).slots[2];
+      assert.equal(overviewKey(saved, 2, true), pin === agents ? "feature:always-on" : pin.key);
+      assert.equal(overviewKey(saved, 2, false), pin.key);
+      assert.equal(overviewKey(saved, 0, true), pin.key);
+      assert.equal(readBoard(storage).slots[2].key, pin.key);
+    }
+  }
 });
 
 test("Recent keeps six distinct targets in use order independently of pinned slots", () => {

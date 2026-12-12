@@ -5351,8 +5351,9 @@ fn should_migrate_privileged_host(status: &Value) -> bool {
 
 /// Whether "Start with computer" (the OS login item) is currently registered.
 #[tauri::command]
-fn autostart_get(app: tauri::AppHandle) -> bool {
-    app.autolaunch().is_enabled().unwrap_or(false)
+fn autostart_get(app: tauri::AppHandle) -> Option<bool> {
+    // A failed probe is not evidence that startup is disabled.
+    app.autolaunch().is_enabled().ok()
 }
 
 /// Register / unregister the login item, returning the resulting state.

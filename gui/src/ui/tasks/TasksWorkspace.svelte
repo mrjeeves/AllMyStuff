@@ -3,7 +3,9 @@
   import { app } from "../../store.svelte";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import type { TaskDestination } from "../../task-navigation";
+  import { primaryTasks, type TaskDestination } from "../../task-navigation";
+  import ThisDeviceTask from "./ThisDeviceTask.svelte";
+  import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import RoomsTab from "../RoomsTab.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
@@ -25,7 +27,6 @@
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
-  const sections = Object.keys(pages) as Page[];
   const filters: Partial<Record<Page,string[]>> = {
     remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
@@ -160,7 +161,7 @@
 <div class="tasks">
   <aside>
     <nav aria-label="Tasks">
-      {#each sections as section}
+      {#each primaryTasks as section}
         <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
           title={pages[section]} onclick={() => {
             if (section === "performance" || section === "terminal") remember("feature:" + section);
@@ -175,15 +176,17 @@
       {/each}
     </nav>
     <div class="meshes">
-      <button class="chip net" aria-label="Meshes" aria-expanded={app.netMenuOpen} aria-haspopup="menu"
+      <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
+        aria-expanded={app.netMenuOpen} aria-haspopup="menu"
         onclick={() => app.netMenuOpen = !app.netMenuOpen}>
-        <Icon name="mesh" /><span>Meshes<small>{app.normalNetworks.length} on · {app.normalDisabledNets.length} off</small></span>
+        <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
         <Icon name="next" size={14} />
       </button>
-      {#if app.netMenuOpen}<NetworkMenu />{/if}
+      {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
     </div>
-    <button class="local" aria-label="This computer" title="Settings → This Device" onclick={() => app.openSettings("this_device")}>
-      <Icon name="remote" /><span>This computer<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+    <button class="local" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
+      onclick={() => navigate("device")}>
+      <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
     </button>
   </aside>
   <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
@@ -271,10 +274,14 @@
             </div>
           </section>
         </div>
+      {:else if page === "device"}
+        <ThisDeviceTask />
+      {:else if page === "networking"}
+        <NetworkingTask />
       {:else if page === "rooms"}
         <RoomsTab mode="directory" />
       {:else if page === "performance"}
-        <PerformanceWorkspace monitor={performanceMonitor} />
+        <PerformanceWorkspace monitor={performanceMonitor} onNetworking={() => navigate("networking")} />
       {:else if page === "terminal"}
         <div class="terminals">
           {#each visible as item, i (item.key)}
@@ -373,13 +380,14 @@
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
   nav button,.online,.local { color:var(--ink-soft); }
   nav button:hover,.row:hover,.local:hover,.alerts button:hover { background:var(--surface-2); color:var(--ink); }
-  nav button[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
-  .local { border-top:1px solid var(--line); border-radius:0; font-size:.93em; }
+  aside button[aria-current],.meshes .net[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
+  aside button[aria-current] > span { color:inherit; }
+  .local { font-size:.96em; }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
   .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
-    overflow:auto; width:min(19rem,85vw); max-height:calc(100dvh - 17rem); }
+    width:min(19rem,85vw); max-height:max(7rem,calc(100dvh - 17rem)); }
   .local span,.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }

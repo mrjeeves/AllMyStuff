@@ -60,7 +60,9 @@ test("Networking protects Local and Fleet, hides support and keeps one live or p
     { id: "offline", network_id: "home" },
     { id: "room", network_id: "cec-123456789" },
   ];
-  assert.deepEqual(app.meshRows.map(m => m.configId).sort(), ["fleet-config", "lan", "live", "offline"]);
+  assert.deepEqual(app.meshRows.map(m => m.configId), ["lan", "fleet-config", "offline", "live"]);
+  assert.equal(app.activeMeshRows.length, 3);
+  assert.equal(app.offMeshCount, 1);
   assert.equal(app.meshRows.find(m => m.local).configId, "lan");
   assert.equal(app.meshRows.find(m => m.fleet).configId, "fleet-config");
   assert.equal(app.meshRows.find(m => m.key === "home").on, false);
@@ -70,6 +72,15 @@ test("Networking protects Local and Fleet, hides support and keeps one live or p
   app.disabledNets = [{ id: "parked-fleet", network_id: "private" }];
   await app.leaveNetwork("parked-fleet");
   assert.deepEqual(commands, []);
+
+  // With no fleet, Local still leads even when it is switched off.
+  app.ownedFleet = null;
+  app.networks = [{ config_id: "live", network_id: "studio" }];
+  app.disabledNets = [
+    { id: "offline", network_id: "home" },
+    { id: "lan", network_id: "allmystuff-local-claim-v1" },
+  ];
+  assert.deepEqual(app.meshRows.map(m => m.configId), ["lan", "offline", "live"]);
 
   const pending = app.refreshRoster("live");
   app.closeRoster("live");

@@ -1,117 +1,39 @@
 <script lang="ts">
-  let { platform, systemService }: { platform?: string; systemService: boolean } = $props();
+  import type { AlwaysOnSeverity } from "../../always-on";
+
+  let { severity }: { severity: AlwaysOnSeverity } = $props();
+  const alert = $derived(severity === "off" || severity === "partial");
 </script>
 
-<figure>
-  <figcaption>What happens when you quit AllMyStuff?</figcaption>
-  <div class="comparison">
-    <div class="scenario">
-      <strong>App only</strong>
-      <div class="flow">
-        <span class="window-icon" aria-hidden="true">×</span>
-        <span class="link" aria-hidden="true"></span>
-        <span class="device-status"><span aria-hidden="true"></span>Device offline</span>
-      </div>
-      <p>Quitting the app ends connections to this device.</p>
-    </div>
-    <div class="scenario with-service">
-      <strong>With the background service</strong>
-      <div class="flow">
-        <span class="window-icon" aria-hidden="true">×</span>
-        <span class="link" aria-hidden="true"></span>
-        <span class="device-status"><span aria-hidden="true"></span>Device reachable</span>
-      </div>
-      <p>Authorized devices can still connect while the service is running.</p>
-    </div>
-  </div>
-  <p class="note">
-    {#if systemService}
-      The service can start at boot before anyone signs in.
-    {:else if platform === "macos"}
-      The macOS service starts when you sign in and runs until you sign out.
-    {:else if platform === "linux"}
-      On Linux, user lingering lets the service start at boot and keep running after sign-out.
+<svg viewBox="0 0 122 64" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M31 30H92" stroke-dasharray={severity === "ready" ? undefined : "2 5"} opacity=".78"/>
+  <g stroke="var(--ink-soft)" fill="var(--surface-2)">
+    <rect x="3" y="15" width="37" height="28" rx="4"/>
+    <path d="M21.5 43v6m-9 0h18"/>
+    <rect x="85" y="19" width="32" height="23" rx="3"/>
+    <path d="M81 43h40l-3 4H84z"/>
+  </g>
+  <path d="M13 34l8.5-11L30 34z" stroke="var(--accent-ink)" stroke-width="1.5"/>
+  <g fill="var(--accent-ink)" stroke="none">
+    <circle cx="13" cy="34" r="2.4"/><circle cx="21.5" cy="23" r="2.4"/><circle cx="30" cy="34" r="2.4"/>
+  </g>
+  <path d="M94 27l4 4-4 4m8 0h6" stroke="var(--ink-soft)"/>
+  {#if alert}
+    <path d="M59.5 17a2.9 2.9 0 0 1 5 0l13 23a2.9 2.9 0 0 1-2.5 4.3H49a2.9 2.9 0 0 1-2.5-4.3z"
+      fill="var(--surface)" stroke-width="2.3"/>
+    <path d="M62 25v8" stroke-width="3"/>
+    <circle cx="62" cy="38" r="1.65" fill="currentColor" stroke="none"/>
+  {:else}
+    <circle cx="62" cy="30" r="13" fill="var(--surface)"/>
+    {#if severity === "ready"}
+      <path d="M56.5 30l4 4 7-8" stroke-width="2.5"/>
     {:else}
-      Startup and sign-out behavior depend on the operating system.
+      <path d="M56 30h.1m5.9 0h.1m5.9 0h.1" stroke-width="3"/>
     {/if}
-    Remote screen access still requires signing in to the OS.
-  </p>
-</figure>
+  {/if}
+</svg>
 
 <style>
-  figure {
-    margin: 0;
-    padding: 0.85rem;
-    border: 1px solid var(--line);
-    border-radius: var(--r-md);
-    background: var(--surface);
-  }
-  figcaption {
-    margin-bottom: 0.65rem;
-    font-size: 0.96rem;
-    font-weight: 700;
-  }
-  .comparison {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
-    gap: 0.6rem;
-  }
-  .scenario {
-    display: grid;
-    align-content: start;
-    gap: 0.55rem;
-    padding: 0.75rem;
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    background: var(--bg);
-    font-size: 0.82rem;
-  }
-  .with-service {
-    background: linear-gradient(110deg, var(--bg) 40%, var(--ok-soft)), var(--bg);
-    border-color: color-mix(in oklch, var(--line), var(--ok) 30%);
-  }
-  .flow {
-    display: flex;
-    align-items: center;
-    max-width: 25rem;
-    min-height: 2.5rem;
-    color: var(--ink-soft);
-  }
-  .window-icon {
-    display: grid;
-    place-items: center;
-    width: 2.85rem;
-    height: 1.95rem;
-    flex: 0 0 auto;
-    padding-top: 0.2rem;
-    border: 1px solid var(--line-strong);
-    border-radius: 0.32rem;
-    background: linear-gradient(var(--line) 0.32rem, var(--surface-2) 0.32rem);
-    font-size: 1rem;
-  }
-  .link {
-    flex: 1 0 0.8rem;
-    border-top: 1px dashed var(--ink-faint);
-  }
-  .device-status {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-pill);
-    padding: 0.28rem 0.55rem;
-    font-size: 0.73rem;
-    font-weight: 650;
-  }
-  .device-status span {
-    width: 0.45rem;
-    height: 0.45rem;
-    flex: 0 0 auto;
-    border-radius: 50%;
-    background: currentColor;
-  }
-  .with-service .link { border-top: 1px solid var(--ok); }
-  .with-service .device-status { border-color: var(--ok); color: var(--ok); }
-  p { margin: 0; font-size: 0.78rem; line-height: 1.45; color: var(--ink-soft); }
-  .note { margin-top: 0.6rem; }
+  svg { display:block; width:100%; color:var(--always-on-color); }
 </style>

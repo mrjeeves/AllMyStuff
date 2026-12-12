@@ -17,8 +17,8 @@ for installers.
 
 **Tasks** opens on first use. Press **/** on Overview to search. The sidebar
 takes you to Remote control, Files & drives, Services, Sharing, Rooms,
-Support, Terminal, and Performance. Open **Meshes** at the bottom of the
-sidebar to manage connections.
+Support, Terminal, and Performance. At the bottom of the sidebar, open
+**Meshes** for quick switches or **This Device** to manage this computer.
 
 **Quick access** starts with your support number, a four-graph Performance
 preview, and a shortcut to **Settings → Agents**. Upgrading to 0.4.2 resets
@@ -136,10 +136,24 @@ power menu, and install-media controls when your relationship permits them.
 
 ## Always On
 
-Open **Settings → Always On**. Choose **Install as
-a service** to keep the AllMyStuff node available after you close the app.
-The same screen shows its status and offers **Start**, **Stop**, **Restart**,
-and **Uninstall**. Manage app updates under **Settings → Updates**.
+Open **Settings → Always On** or select the **Always On** reminder on
+**Tasks → Overview**. If both the service and app startup are off, the
+default Agents tile turns into a red Always On reminder. Yellow means part
+of the setup needs attention. Agents returns when both options are on.
+
+Pin **Always On** in Quick access to keep the tile visible even when
+everything is green. Any shortcut you choose for that slot stays there.
+
+- **Run as a service** keeps this computer reachable through AllMyStuff
+  after you quit, while it’s awake and online. Choose **Install service**
+  or **Start service** and look for **Running**.
+- **Start with computer** opens the desktop app when you sign in.
+  Turning it off leaves a running service available.
+- **Keep running when I close the window** hides the app in the tray or
+  menu bar. Choose **Quit** there to exit the app.
+
+You can also stop, restart or uninstall the service here. Manage app updates
+under **Settings → Updates**.
 
 | Host | When the service starts |
 | --- | --- |
@@ -336,8 +350,11 @@ their fleet when the device belongs to one.
 
 ## Meshes
 
-Open **Settings → Networking** to see how your devices discover one
-another and manage their connections.
+Open **Meshes** to switch a mesh on or off without leaving your current
+page. Choose **Manage Meshes** to open **Networking**. The join form is
+always visible at the top. Enter a mesh name and choose a venue, paste an
+invite that includes the venue, or choose **Import from file**. To create
+a mesh with a generated name, leave the name blank and select **Join mesh**.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.
 - **Mesh** is a signal name that devices gather under at a venue. Mesh peers
@@ -346,7 +363,7 @@ another and manage their connections.
 - **Fleet** is the private mesh for your personal devices to find each other
   across venues. Use **Tasks → Add device** to claim another computer.
 
-Choose **Manage venues** or **Manage meshes** to reveal settings for each
+Choose **Edit venues** or **Edit meshes** to reveal settings for each
 entry. Open **Settings → Fleet** to manage your own fleet.
 
 ## Rooms
@@ -458,18 +475,19 @@ the appliance's shared approval window.
 
 ## This device and settings
 
-Settings opens to **This Device**, where you can:
+Select **This Device** at the bottom left of **Tasks** to manage the computer
+you’re using.
 
-- Rename the local device.
+- Select the name or pencil to rename the device. Save an empty name to use the hostname.
 - Review its operating system, hardware, version, and identity.
 - See active connections.
 - Rescan the machine.
 - Open a terminal.
 - Restart AllMyStuff or the device.
 
-The remaining tabs cover items such as fleet management, meshes, remembered
-devices, Always On, updates, and recovery. Manage sharing and support from
-their pages in **Tasks**.
+The Settings gear opens **Fleet**. Other tabs cover remembered devices,
+Always On, updates, and recovery. Manage sharing and support from their
+pages in **Tasks**.
 
 ## Headless machines
 

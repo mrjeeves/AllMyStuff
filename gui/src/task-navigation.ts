@@ -1,8 +1,11 @@
-export const pages = {
+const primaryPages = {
   home: "Overview", remote: "Remote control", files: "Files & drives",
   sites: "Services", sharing: "Sharing", rooms: "Rooms", support: "Support",
   terminal: "Terminal", performance: "Performance",
 };
+// The two footer destinations have their own controls below the main task list.
+export const primaryTasks = Object.keys(primaryPages) as (keyof typeof primaryPages)[];
+export const pages = { ...primaryPages, device: "This Device", networking: "Networking" };
 export type Page = keyof typeof pages;
 export type TaskDestination = Page | "drives";
 export type UiMode = "tasks" | "devices";
@@ -11,7 +14,7 @@ export type TaskLocation = { page: Page; filter?: string; selected?: string };
 // The picker, Recent and search share the same persisted shortcut IDs.
 export const shortcuts = [
   { id: "remote-control", title: pages.remote, detail: "Connect to a computer or KVM", task: "remote" },
-  { id: "always-on", title: "Always On", detail: "Manage the background service", settings: "always_on" },
+  { id: "always-on", title: "Always On", detail: "Service and app startup", settings: "always_on" },
   { id: "support", title: pages.support, detail: "Get help or help someone", task: "support" },
   { id: "sites", title: pages.sites, detail: "Host or use a service", task: "sites" },
   { id: "mapped-drives", title: "Mapped drives", detail: "Manage drive mappings", task: "drives" },
@@ -21,7 +24,8 @@ export const shortcuts = [
   { id: "rooms", title: pages.rooms, detail: "Join or create a room", task: "rooms" },
   { id: "performance", title: pages.performance, detail: "Inspect resource usage", task: "performance" },
   { id: "agents", title: "Agents", detail: "Set up the AllMyStuff skill", settings: "agents" },
-  { id: "private-networking", title: "Networking", detail: "Manage venues and meshes", settings: "networks" },
+  { id: "this-device", title: pages.device, detail: "Device name, hardware and connections", task: "device" },
+  { id: "private-networking", title: pages.networking, detail: "Manage venues and meshes", task: "networking" },
 ] as const;
 export type ShortcutTarget = typeof shortcuts[number];
 export type Workspace = { mode: UiMode; task: TaskDestination };

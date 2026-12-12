@@ -1,12 +1,6 @@
 <script lang="ts">
-  // The unified settings panel - the home for everything that used to be
-  // scattered across the "Networks" and "Add machine" sheets, plus the new
-  // Updates and Fleet panes. A left tab rail, a content area on the right;
-  // the top-bar gear opens it, the Networks button deep-links to a pane.
   import { app, type SettingsTab } from "../store.svelte";
   import { isMobile } from "../tauri";
-  import ThisDeviceSection from "./settings/ThisDeviceSection.svelte";
-  import NetworksSection from "./settings/NetworksSection.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
@@ -19,11 +13,9 @@
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
   const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
-    { id: "this_device", label: "This Device", icon: "💻" },
-    { id: "font_size", label: "Font Size", icon: "Aa" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
+    { id: "font_size", label: "Font Size", icon: "Aa" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
-    { id: "networks", label: "Networking", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
     { id: "agents", label: "Agents", icon: "✦" },
     // "Always On" is desktop-only: it manages an OS background service
@@ -50,12 +42,6 @@
   function select(tab: SettingsTab) {
     app.settingsTab = tab;
     if (tab === "updates") void app.loadUpdateStatus();
-    if (tab === "fleet") void app.loadOwnedFleet();
-    if (tab === "always_on") {
-      void app.loadServiceStatus();
-      void app.loadWindowBehavior();
-      void app.loadAutostart();
-    }
   }
 </script>
 
@@ -78,12 +64,8 @@
 
     {#key app.settingsTab}
     <section class="content">
-      {#if app.settingsTab === "this_device"}
-        <ThisDeviceSection />
-      {:else if app.settingsTab === "font_size"}
+      {#if app.settingsTab === "font_size"}
         <FontSizeSection />
-      {:else if app.settingsTab === "networks"}
-        <NetworksSection />
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}

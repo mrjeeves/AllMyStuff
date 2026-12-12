@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { app } from "../../store.svelte";
-  import { board, layouts, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
+  import { board, layouts, overviewKey, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
+  import { alwaysOnStatus } from "../../always-on";
+  import AlwaysOnIllustration from "../settings/AlwaysOnIllustration.svelte";
   import { folderShortcut, kinds, matches, type Item } from "./catalog";
   import { useSupportNumber } from "../../support-number.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
@@ -34,10 +36,23 @@
     const item = resolve(key);
     return item ? { key, title: item.title } : null;
   })));
-  const visible = $derived(current.slots.slice(0, layouts[current.layout]));
+  const desktop = isTauri() && !isMobile();
+  const canPickFolder = desktop;
+  const availability = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
+  const visible = $derived(current.slots.slice(0, layouts[current.layout]).map((pin, index) => {
+    if (!pin) return null;
+    const key = overviewKey(pin, index, desktop && !!availability.warning);
+    return key === pin.key ? pin : { key, title: resolve(key)?.title ?? "Always On" };
+  }));
   const hasHelp = $derived(visible.some(pin => pin?.key === "help"));
   const support = useSupportNumber(() => hasHelp);
-  const canPickFolder = isTauri() && !isMobile();
+  onMount(() => {
+    if (!desktop) return;
+    const refresh = () => { if (!app.settingsOpen) void app.loadAlwaysOn(false); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  });
 
   async function chooseFolder() {
     const slot = picking;
@@ -99,7 +114,7 @@
 
   function select(item: Item) {
     if (draft && picking !== null) {
-      draft.slots[picking] = { key: item.key, title: item.title };
+      draft.slots[picking] = { key: item.key, title: item.title, pinned: true };
       resetPicker();
     } else {
       cancel();
@@ -110,9 +125,12 @@
   async function edit(index: number) {
     draft ??= board(current.layout, current.slots);
     if (swapping !== null) {
-      const a = draft.slots[swapping];
-      draft.slots[swapping] = draft.slots[index];
-      draft.slots[index] = a;
+      // A swap explicitly pins the two shortcuts the user can see.
+      if (swapping !== index) {
+        const a = visible[swapping], b = visible[index];
+        draft.slots[swapping] = b && { ...b, pinned: true };
+        draft.slots[index] = a && { ...a, pinned: true };
+      }
       swapping = null;
       return;
     }
@@ -194,10 +212,11 @@
   <div class="cards" data-layout={current.layout} class:editing={!!draft}>
     {#each visible as pin, i}
       {@const item = pin && resolve(pin.key)}
+      {@const alwaysOn = desktop && item?.shortcut?.id === "always-on"}
       {@const big = current.layout === "Spotlight" && i === 0}
       <article data-kind={item?.kind} class:swap={swapping === i}
         class:help={item?.action === "help"} class:performance={item?.shortcut?.id === "performance"}
-        class:agents={item?.shortcut?.id === "agents"}>
+        class:agents={item?.shortcut?.id === "agents"} data-always-on={alwaysOn ? availability.severity : undefined}>
         {#if draft}
           <div class="tools">
             Slot {i+1}
@@ -216,6 +235,17 @@
             <Icon name={pin ? "edit" : "add"} />
             <span>{pin ? pin.title : "Add shortcut"}</span>
             {#if pin}<small>Unavailable · Change</small>{/if}
+          </button>
+        {:else if alwaysOn}
+          <button class="setup" class:big onclick={() => go(item,true)}>
+            <span class="signal"><AlwaysOnIllustration severity={availability.severity}/></span>
+            <span class="setup-copy">
+              <strong>Always {#if availability.severity === "off"}<s>On</s>{:else if availability.severity === "partial"}On?{:else}On{/if}</strong>
+              <small>{availability.warning ?? (availability.severity === "ready"
+                ? "The service is running and the app opens at sign-in."
+                : "Service or startup status unavailable.")}</small>
+              <span>{availability.warning ? "Review settings" : "Open settings"} <Icon name="next" size={14}/></span>
+            </span>
           </button>
         {:else if item.action === "help"}
           <SupportNumberTile number={support.formatted} {big} onclick={() => go(item,true)}
@@ -289,7 +319,38 @@
   .cards[data-layout=Grid] article { min-height:13em; }
   .cards:not(.editing) article:hover,.cards article.swap { border-color:var(--accent); }
   .title,.pick,.shortcut,.empty,.performance-link { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
-  .cards .agents { --tone:#bc9bff; }
+  .cards article[data-always-on] { --tone:var(--always-on-color); container-type:inline-size; }
+  .cards article.agents { --tone:var(--m-storage); }
+  .cards:not(.editing) article:is([data-always-on],.agents) {
+    background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 14%,transparent),transparent 88%),
+      color-mix(in srgb,var(--tone) 4%,var(--surface));
+    border-color:color-mix(in srgb,var(--tone) 32%,var(--line));
+  }
+  .cards:not(.editing) article:is([data-always-on],.agents):hover { border-color:var(--tone); }
+  .agents .shortcut strong { color:var(--tone); }
+  .setup {
+    flex:1; display:flex; align-items:center; gap:1.1em; padding:.9em 1.1em; width:100%; min-width:0;
+    background:none; border:0; border-radius:inherit; text-align:left; color:var(--tone); font:inherit; cursor:pointer;
+  }
+  .setup:focus-visible { outline:2px solid var(--tone); outline-offset:2px; }
+  .signal { width:min(29%,8em); flex:none; }
+  .setup-copy { display:grid; gap:.28em; }
+  .setup-copy strong { font-size:1.18em; }
+  .setup-copy s { text-decoration-thickness:.12em; }
+  .setup-copy small { line-height:1.35; color:color-mix(in srgb,var(--ink) 55%,var(--ink-soft)); }
+  .setup-copy > span { display:flex; align-items:center; gap:.2em; font-size:.86em; font-weight:650; }
+  .setup:hover .setup-copy > span { text-decoration:underline; text-underline-offset:.2em; }
+  @container (min-width: 24em) {
+    .setup.big { padding:1.5em; font-size:1.16em; }
+    .big .signal { width:33%; }
+    .big .setup-copy strong { font-size:1.45em; }
+  }
+  @container (max-width: 19em) {
+    .setup { display:grid; grid-template-columns:5em 1fr; gap:.35em .65em; padding:.78em; }
+    .signal { width:100%; }
+    .setup-copy { display:contents; }
+    .setup-copy small,.setup-copy > span { grid-column:1/-1; }
+  }
   .cards .performance { --tone:#69c3fb; }
   .tile-head { display:flex; align-items:center; gap:.5em; font-weight:700; }
   .tile-head :global(svg:first-child) { color:var(--tone); }

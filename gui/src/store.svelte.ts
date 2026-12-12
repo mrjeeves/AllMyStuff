@@ -320,8 +320,6 @@ export type SettingsTab =
   | "agents"
   | "font_size"
   | "performance"
-  | "this_device"
-  | "networks"
   | "devices"
   | "fleet"
   | "files"
@@ -709,11 +707,8 @@ class AppStore {
   /** Capability the user is dragging a wire from, if any. */
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
-  /** The unified Settings panel (networks · updates · fleet) and which pane
-   *  it's showing. The top-bar gear opens it; the Networks button deep-links
-   *  to the networks pane. */
   settingsOpen = $state(false);
-  settingsTab = $state<SettingsTab>("this_device");
+  settingsTab = $state<SettingsTab>("fleet");
   // ---- CEC Support (technician-side remote help desk) --------------
   //
   /** The technician's Agent Name — what a customer sees in the connect prompt.
@@ -1211,7 +1206,7 @@ class AppStore {
     this.disabledNets.filter((n) => !this.isManagedCecMesh(n)),
   );
 
-  // The menu and Settings must agree while a toggle moves a mesh between
+  // The menu and Networking must agree while a toggle moves a mesh between
   // live and parked configs. Keep one row per wire ID and prefer live.
   meshRows = $derived.by(() => {
     const rows = new Map<string, {
@@ -1228,8 +1223,15 @@ class AppStore {
     };
     for (const net of this.normalNetworks) add(net, net.config_id, true);
     for (const net of this.normalDisabledNets) add(net, net.id, false);
-    return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+    return [...rows.values()].sort((a, b) => {
+      if (a.local !== b.local) return a.local ? -1 : 1;
+      if (a.fleet !== b.fleet) return a.fleet ? -1 : 1;
+      return a.label.localeCompare(b.label) || a.key.localeCompare(b.key);
+    });
   });
+
+  activeMeshRows = $derived(this.meshRows.filter(mesh => mesh.on));
+  offMeshCount = $derived(this.meshRows.length - this.activeMeshRows.length);
 
   /** The fleet owner's display name, read from the signed roster (the member
    *  whose role is "owner"). Lets every device — member, manager, owner — label
@@ -1512,6 +1514,10 @@ class AppStore {
   /** Whether "Start with computer" (the OS login item) is registered. Null
    *  until read from the backend. */
   autostartEnabled = $state<boolean | null>(null);
+  autostartBusy = $state(false);
+  private lastAlwaysOnRead = 0;
+  private serviceRead = 0;
+  private startupRead = 0;
   /** Opt-in verbose node/GUI logging. Null until the local preference loads. */
   debugLoggingEnabled = $state<boolean | null>(null);
 
@@ -1574,13 +1580,6 @@ class AppStore {
     const nets = Array.isArray(this.networks) ? this.networks : [];
     return nets.find((n) => n.config_id === this.sessionNetwork) ?? nets[0] ?? null;
   });
-  /** Header-facing active mesh. CEC's managed rooms must never replace the
-   *  user's Meshes pill label merely because one became the session primary. */
-  activeNormalNetwork = $derived.by(() =>
-    this.normalNetworks.find((n) => n.config_id === this.sessionNetwork) ??
-    this.normalNetworks[0] ??
-    null,
-  );
   /** Pending joins (across all networks) the user hasn't declined this
    *  session — what the top-bar nudge counts and the popup shows. */
   freshJoins = $derived(
@@ -9420,19 +9419,13 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  /** Networking loads live and parked meshes together when its tab mounts. */
-  openSettings(tab: SettingsTab = "this_device") {
+  openSettings(tab: SettingsTab = "fleet") {
     this.settingsTab = tab;
     this.settingsOpen = true;
-    if (tab !== "networks") void this.refreshNetworks();
-    void this.loadOwnedFleet();
+    void this.refreshNetworks();
+    // FleetSection reads the roster on mount.
+    if (tab !== "fleet") void this.loadOwnedFleet();
     if (tab === "updates") void this.loadUpdateStatus();
-    if (tab === "always_on") {
-      void this.loadServiceStatus();
-      void this.loadWindowBehavior();
-      void this.loadAutostart();
-      void this.loadDebugLogging();
-    }
   }
 
   // ---- CEC Support -------------------------------------------------
@@ -10370,11 +10363,26 @@ class AppStore {
 
   // ---- "Always On": background service ------------------------------
 
-  /** Read the OS background-service status for the Always On tab. */
+  // Both probes are local OS queries. Recheck on demand, but avoid spawning
+  // service tools on every focus change or trip back to Overview.
+  async loadAlwaysOn(force = true) {
+    if (!isTauri() || isMobile()) return;
+    const now = Date.now();
+    if (!force && now - this.lastAlwaysOnRead < 60_000) return;
+    this.lastAlwaysOnRead = now;
+    await Promise.all([this.loadServiceStatus(), this.loadAutostart()]);
+  }
+
   async loadServiceStatus() {
-    if (!isTauri()) return;
+    if (!isTauri() || this.serviceBusy) return;
+    await this.readServiceStatus();
+  }
+
+  private async readServiceStatus() {
+    const request = ++this.serviceRead;
     try {
-      this.serviceInfo = await serviceStatus();
+      const result = await serviceStatus();
+      if (request === this.serviceRead) this.serviceInfo = result;
     } catch (e) {
       this.toast("warn", `Couldn't read service status: ${errMsg(e)}`);
     }
@@ -10393,6 +10401,8 @@ class AppStore {
       this.toast("info", "The background service needs the desktop app");
       return;
     }
+    if (this.serviceBusy) return;
+    this.serviceRead++;
     this.serviceBusy = true;
     try {
       const r = await action();
@@ -10400,12 +10410,12 @@ class AppStore {
         this.toast("warn", r.output || `Couldn't ${label} the service`);
       }
       // No toast on success — the Always On pane's status pill (Running/Stopped)
-      // updates from loadServiceStatus() below.
+      // updates from readServiceStatus() below.
     } catch (e) {
       this.toast("warn", `Couldn't ${label} the service: ${errMsg(e)}`);
     } finally {
-      this.serviceBusy = false;
-      await this.loadServiceStatus();
+      try { await this.readServiceStatus(); }
+      finally { this.serviceBusy = false; }
     }
   }
 
@@ -10485,9 +10495,11 @@ class AppStore {
 
   /** Read whether the OS login item ("Start with computer") is registered. */
   async loadAutostart() {
-    if (!isTauri()) return;
+    if (!isTauri() || this.autostartBusy) return;
+    const request = ++this.startupRead;
     try {
-      this.autostartEnabled = await autostartGet();
+      const result = await autostartGet();
+      if (request === this.startupRead) this.autostartEnabled = result;
     } catch (e) {
       this.toast("warn", `Couldn't read startup setting: ${errMsg(e)}`);
     }
@@ -10495,14 +10507,15 @@ class AppStore {
 
   /** Register / unregister the login item and reflect the resulting state. */
   async setAutostart(enabled: boolean) {
-    if (!isTauri()) return;
-    const prev = this.autostartEnabled;
-    this.autostartEnabled = enabled; // optimistic
+    if (!isTauri() || this.autostartBusy) return;
+    this.startupRead++;
+    this.autostartBusy = true;
     try {
       this.autostartEnabled = await autostartSet(enabled);
     } catch (e) {
-      this.autostartEnabled = prev;
       this.toast("warn", `Couldn't ${enabled ? "enable" : "disable"} Start with computer: ${errMsg(e)}`);
+    } finally {
+      this.autostartBusy = false;
     }
   }
 

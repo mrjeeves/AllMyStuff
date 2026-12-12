@@ -26,7 +26,8 @@ gui/
 │   │   ├── Files.svelte              # direct remote file browser
 │   │   ├── RoomsTab/RoomPanel/RoomTile/RoomHost   # virtual rooms
 │   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support workspace and sidebar
-│   │   ├── settings/NetworksSection.svelte       # venues and meshes
+│   │   ├── tasks/NetworkingTask.svelte           # venues and meshes
+│   │   ├── tasks/ThisDeviceTask.svelte           # local identity and controls
 │   │   ├── LayersSheet / ClaimSheet / ShareSheet / ShareFlow
 │   │   ├── SettingsPanel.svelte + settings/       # device, service, and app settings
 │   │   └── Toasts.svelte

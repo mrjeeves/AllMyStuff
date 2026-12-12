@@ -52,5 +52,16 @@ test("real display arrangement supports negative coordinates and rotation, and f
   assert.deepEqual(layout.boxes[0], { left: 1/3, top: 0.5, width: 2/3, height: 0.5 });
   assert.equal(screenLayout([main, {}]), null);
   assert.equal(screenLayout([main, main]), null);
+  assert.equal(screenLayout([{ screen_bounds: "oops" }]), null);
   assert.equal(screenLayout([{ screen_bounds: [0, 0, 0, 0] }]), null);
+});
+
+test("four displays use the host's two-by-two positions, preserving selection order", () => {
+  const screens = [[0, 0], [-1920, -1080], [0, -1080], [-1920, 0]]
+    .map(([x, y]) => ({ screen_bounds: [x, y, 1920, 1080] }));
+  const layout = screenLayout(screens);
+  assert.equal(layout.aspect, 16 / 9);
+  assert.deepEqual(layout.boxes.map(b => [b.left, b.top]), [[.5,.5], [0,0], [.5,0], [0,.5]]);
+  assert.ok(layout.boxes.every(b => b.width === .5 && b.height === .5));
+  assert.equal(screenLayout(screens.map(() => ({}))), null);
 });

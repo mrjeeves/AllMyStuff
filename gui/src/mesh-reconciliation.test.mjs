@@ -3,10 +3,26 @@ import test from "node:test";
 import { createServer } from "vite";
 
 import { PRESENCE_GRACE_MS } from "./device-presence.ts";
+import { reconcileMeshCapabilities } from "./mesh-catalog.ts";
 
 function endpoint(node, name) {
   return { id: `${node}:display:${name}`, node, label: name, media: "display", flow: "source", origin: "screen" };
 }
+
+test("display position changes reach the viewer even with unchanged monitor ids and names", () => {
+  const screen = endpoint("host", "Primary");
+  const second = endpoint("host", "Second");
+  const poll = (previous, bounds) => reconcileMeshCapabilities(previous, new Map([
+    ["host", [{ ...screen }, { ...second, screen_bounds: bounds }]],
+  ]));
+  const initial = poll([screen, second], [1920, 0, 1920, 1080]);
+  assert.deepEqual(initial[1].screen_bounds, [1920, 0, 1920, 1080]);
+  assert.equal(poll(initial, [1920, 0, 1920, 1080]), initial);
+  const moved = poll(initial, [0, -1080, 1920, 1080]);
+  assert.equal(moved[0], screen);
+  assert.deepEqual(moved[1].screen_bounds, [0, -1080, 1920, 1080]);
+  assert.equal(poll(moved, undefined)[1].screen_bounds, undefined);
+});
 
 test("Networking protects Local and Fleet, hides support and keeps one live or parked row per mesh", async (t) => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

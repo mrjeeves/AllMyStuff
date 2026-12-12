@@ -59,7 +59,7 @@ type Bounds = [number, number, number, number];
 export function screenLayout(inputs: readonly { screen_bounds?: Bounds }[]) {
   const rectangles: Bounds[] = [];
   for (const { screen_bounds: box } of inputs) {
-    if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) return null;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) return null;
     // Mirrored outputs still need separate, selectable targets.
     if (rectangles.some(r => r[0] === box[0] && r[1] === box[1])) return null;
     rectangles.push(box);

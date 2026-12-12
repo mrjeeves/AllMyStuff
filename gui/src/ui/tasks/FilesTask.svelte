@@ -82,7 +82,7 @@
 {/if}
 
 <style>
-  header { flex:none; display:flex; align-items:center; gap:.7em; padding:1.3em 1.55em 1.05em; flex-wrap:wrap; }
+  header { flex:none; display:flex; align-items:center; gap:.7em; padding:.8em 1em; flex-wrap:wrap; }
   h1 { margin:0 .42em 0 0; font-size:1.85em; letter-spacing:-.04em; line-height:1.25; }
   header div,button { display:flex; align-items:center; gap:.5em; }
   header div { padding:.2em; border:1px solid var(--line-strong); border-radius:.84em; background:var(--surface); gap:.16em; }
@@ -93,13 +93,11 @@
   .settings { margin-left:auto; padding:.55em; border-color:var(--line-strong); }
   .map { padding:.6em .9em; color:var(--accent-ink); background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 40%,transparent); }
   .map:hover,.settings:hover { color:var(--ink); border-color:var(--accent); }
-  .workspace { display:flex; flex:1; min-height:0; margin:0 1.45em 1.35em;
-    border:1px solid var(--line-strong); border-radius:1em; overflow:hidden; }
+  .workspace { display:flex; flex:1; min-height:0; border-top:1px solid var(--line); overflow:hidden; }
   .workspace[hidden] { display:none; }
   @container tasks (max-width: 46em) {
     header { padding:.8em .85em; gap:.5em; }
     h1 { font-size:1.5em; }
-    .workspace { margin:0 .65em .65em; }
     button { padding:.5em; }
   }
   @container tasks (max-width: 38em) {

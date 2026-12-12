@@ -4,6 +4,7 @@
   import { isMobile, isTauri } from "../../tauri";
   import { siteIsWeb } from "../../types";
   import SharingConnections from "../SharingConnections.svelte";
+  import KvmControls from "../KvmControls.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
   import { connectDisplay, type Item } from "./catalog";
@@ -39,7 +40,7 @@
       </div>
       <button class="btn primary" disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>Connect ↗</button>
     {/if}
-    <div class="buttons">
+    {#snippet shortcuts()}
       {#if item.kind === "KVMs" && access.sites}
         <button class="btn small" disabled={!node.online} onclick={() => app.openConsoleKind(node.id,"sites")}>Web console</button>
       {/if}
@@ -47,8 +48,15 @@
         <button class="btn small" disabled={!node.online} onclick={() => app.openToolbox(node.id)}>Open Toolbox</button>
       {/if}
       {#if access.terminal}<button class="btn small" disabled={!node.online} onclick={() => app.openTerminal(node.id)}>Terminal</button>{/if}
-      <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
-    </div>
+    {/snippet}
+    {#if item.kind === "KVMs"}
+      <KvmControls {node} children={shortcuts} />
+    {:else}
+      <div class="buttons">
+        {@render shortcuts()}
+        <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
+      </div>
+    {/if}
   {:else if item.page === "sites"}
     {#if mapping}
       <strong>{app.siteUrl(mapping)}</strong>

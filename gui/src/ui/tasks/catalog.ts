@@ -1,5 +1,6 @@
 import { app, canonicalNodeId, consoleVideoLayoutKey } from "../../store.svelte";
-import { compareFleetDevices, fleetGroupForDevice, fleetGroupForPerson } from "../../fleet-groups";
+import { compareFleetDevices, fleetGroupForDevice, sharingConnectionGroup } from "../../fleet-groups";
+import { inFleetOrder, type FleetIdentity } from "../../fleet-order";
 import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
@@ -30,7 +31,7 @@ export type Item = {
   detail: string;
   page: Page;
   filter: string;
-  group?: string;
+  group?: FleetIdentity;
   parent?: string;
   node?: MeshNode;
   status?: string;
@@ -60,7 +61,7 @@ export function connectDisplay(node: MeshNode, source?: string, viewOnly = false
 }
 
 export function matches(item: Item, query: string) {
-  const text = [item.kind, item.title, item.detail, item.group, item.filter, item.status, item.node?.label,
+  const text = [item.kind, item.title, item.detail, item.group?.label, item.filter, item.status, item.node?.label,
     item.mapping && app.siteUrl(item.mapping)].join(" ").toLowerCase();
   return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word));
 }
@@ -87,32 +88,35 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const target = kvm && app.kvmTargetNode(node);
     return {
       key: "remote:" + canonicalNodeId(node.id), title: displayName(node), node, kind,
-      page: "remote", filter: kind, group: parent?.group ?? fleetGroupForDevice(node).label, parent: parent?.key,
+      page: "remote", filter: kind, group: parent?.group ?? fleetGroupForDevice(node), parent: parent?.key,
       detail: kvm ? target ? "Attached to " + displayName(target) : "Hardware KVM" : node.summary?.os || "Computer",
       status: node.online ? "Online" : "Offline", live: node.online,
     };
   };
+  const remote: Item[] = [];
   const nested = new Set<string>();
   for (const node of computers) {
     const parent = device(node);
-    items.push(parent);
+    remote.push(parent);
     for (const kvm of hardware) {
       if (app.kvmTargetNode(kvm)?.id !== node.id) continue;
-      items.push(device(kvm, parent));
+      remote.push(device(kvm, parent));
       nested.add(kvm.id);
     }
   }
-  for (const kvm of hardware) if (!nested.has(kvm.id)) items.push(device(kvm));
+  for (const kvm of hardware) if (!nested.has(kvm.id)) remote.push(device(kvm));
+  items.push(...inFleetOrder(remote));
 
   // Use the same authorized, fleet-sorted hosts as Features, including
   // terminal-only grants that don't appear in Remote control.
   for (const branch of featureGraph("terminal")?.branches ?? []) {
-    for (const host of branch.nodes) items.push({
+    const hosts = branch.nodes.map((host): Item => ({
       key: "terminal:" + canonicalNodeId(host.id), title: host.name, kind: "Terminals",
       page: "terminal", node: host.device, filter: branch.name, detail: host.detail,
-      group: branch.id === "local" ? "This computer" : fleetGroupForDevice(host.device).label,
+      group: branch.id === "local" ? { key: "local", label: "This computer" } : fleetGroupForDevice(host.device),
       status: host.state, live: host.live, open: host.open,
-    });
+    }));
+    items.push(...inFleetOrder(hosts));
   }
 
   items.push({ key: "files", title: "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
@@ -185,15 +189,18 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     items.push({ key: "host:" + port.id, title: app.defaultSiteName(port), kind: "Services", page: "sites",
       filter: "Local ports", detail: [port.process, port.port].filter(Boolean).join(" · "), portId: port.id });
   }
+  const shares: Item[] = [];
   for (const { person, sharedByYou, sharedWithYou } of app.sharePartners) {
+    const { group } = sharingConnectionGroup(person);
     for (const [filter, grants] of [["By you", sharedByYou], ["With you", sharedWithYou]] as const) {
-      for (const { grant } of grants) items.push({
+      for (const { grant } of grants) shares.push({
         key: JSON.stringify(["share", person.id, filter, grant.id]), title: grant.label || MEDIA[grant.media].label,
-        kind: "Shares", page: "sharing", filter, group: fleetGroupForPerson(person).label,
+        kind: "Shares", page: "sharing", filter, group,
         detail: person.name + " · " + MEDIA[grant.media].label, partner: person.id, grant: grant.id,
       });
     }
   }
+  items.push(...inFleetOrder(shares));
   for (const action of Object.keys(actions) as Action[]) {
     const help = actionPage[action] === "support";
     items.push({ key: action, title: actions[action], action, kind: help ? "Support" : "Tasks",

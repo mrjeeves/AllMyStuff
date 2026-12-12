@@ -4,6 +4,7 @@
   import type { FilesDriveList } from "../../files-drive-list.svelte";
   import { mappedDrivePath } from "../../files-mapped-drives";
   import { fleetGroupForDevice, fleetGroupForDeviceId } from "../../fleet-groups";
+  import { inFleetOrder } from "../../fleet-order";
   import { matches, type Item } from "./catalog";
   import DrivePanel from "../DrivePanel.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
@@ -36,8 +37,8 @@
       if (item.filter === "Local") {
         if (item.kind !== "Drives" || !item.directory || drives.hasPath(item.directory)) continue;
       }
-      const group = item.node ? fleetGroupForDevice(item.node).label : item.drive
-        ? fleetGroupForDeviceId(item.drive.direction === "in" ? item.drive.host : item.drive.target).label : "";
+      const group = item.node ? fleetGroupForDevice(item.node) : item.drive
+        ? fleetGroupForDeviceId(item.drive.direction === "in" ? item.drive.host : item.drive.target) : undefined;
       result.push({ ...item, group });
     }
     // Windows may still have a mapping after its AMS route disappears.
@@ -45,15 +46,15 @@
     const known = new Set(result.flatMap(i => i.drive?.direction === "in" ? [mappedDrivePath(i.drive.mount)] : []));
     for (const drive of [...drives.groups.ams.filter(d => !known.has(d.path)), ...native]) {
       result.push({ key:"system:" + drive.path, kind:"Drives", page:"files", filter:"Mounted",
-        title:drive.label, detail:drive.path, group:native.includes(drive) ? "Native mappings" : "AllMyStuff",
+        title:drive.label, detail:drive.path, group:native.includes(drive)
+          ? { key:"native", label:"Native mappings" } : { key:"ams", label:"AllMyStuff" },
         status:drive.available ? "Mounted" : "Disconnected", live:drive.available,
         directory:drive.available ? drive.path : undefined });
     }
     // A disconnected drive loses its browse path. Sort by its stable label
     // so reconnecting never moves a row under the user's pointer.
     const label = (item: Item) => item.filter === "Local" ? item.detail : item.title;
-    return result.sort((a,b) => order.compare(a.group ?? "", b.group ?? "") ||
-      order.compare(label(a),label(b)) || order.compare(a.key,b.key));
+    return inFleetOrder(result.sort((a,b) => order.compare(label(a),label(b)) || order.compare(a.key,b.key)));
   });
   const matching = $derived(rows.filter(item => matches(item, query)));
   const groups = $derived(sections.map(([key, name]) => ({
@@ -134,7 +135,7 @@
               {@const drive = item.drive}
               {@const isOpen = expanded === item.key}
               {@const manageable = !!(drive || item.node)}
-              {#if item.group && group.rows[i-1]?.group !== item.group}<h3>{item.group}</h3>{/if}
+              {#if item.group && group.rows[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
               {#if group.key === "Local"}
                 <button class="volume" onclick={() => open(item)} title={item.detail}>
                   <span class="symbol"><Icon name="Drives" size={23}/></span>

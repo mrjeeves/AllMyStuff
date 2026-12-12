@@ -259,7 +259,7 @@
       {:else if page === "terminal"}
         <div class="terminals">
           {#each visible as item, i (item.key)}
-            {#if visible[i-1]?.group !== item.group}<h3>{item.group}</h3>{/if}
+            {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
             <button class="row" disabled={!item.open} onclick={() => go(item, true)}>
               <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
               <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
@@ -289,7 +289,7 @@
             </div>
             <div class="rows">
               {#each visible as item, i}
-                {#if item.group && visible[i-1]?.group !== item.group}<h3>{item.group}</h3>{/if}
+                {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
                 <button class="row" class:selected={item === active} aria-pressed={item === active}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
                   onclick={() => { selected = item.key; remember(item.key); if (viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>

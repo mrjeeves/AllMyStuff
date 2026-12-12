@@ -146,7 +146,7 @@
       {#each results.slice(0,limit) as item}
         <button class="pick" onclick={() => select(item)}>
           <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={24} /></span>
-          <span class="copy"><strong>{item.title}</strong><small>{[item.group, item.detail, item.status].filter(Boolean).join(" · ")}</small></span>
+          <span class="copy"><strong>{item.title}</strong><small>{[item.group?.label, item.detail, item.status].filter(Boolean).join(" · ")}</small></span>
           <Icon name={picking === null ? "next" : "add"} />
         </button>
       {:else}

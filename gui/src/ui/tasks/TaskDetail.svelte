@@ -25,7 +25,7 @@
 <section class="detail" aria-label="Details">
   <header>
     <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
-    <div><h2>{item.title}</h2><small>{[item.detail, item.group].filter(Boolean).join(" · ")}</small></div>
+    <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
     {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
   </header>
   {#if item.page === "remote" && node}

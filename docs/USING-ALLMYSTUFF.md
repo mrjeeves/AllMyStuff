@@ -36,8 +36,9 @@ computer. Switching to a smaller layout keeps the hidden slots.
 
 **Devices** opens the graph. Select a device to inspect its hardware,
 routes, and shares. Switch back to **Tasks** for Files & drives, Services,
-and Support. AllMyStuff remembers your last view and Tasks page. New installs
-and older Normal, Files, and Features selections start on **Tasks → Overview**.
+and Support. On the first launch after upgrading to 0.4.2, everyone starts
+on **Tasks → Overview**, even if they last used Devices or another Tasks page.
+After that, AllMyStuff remembers your last view and Tasks page as usual.
 
 ## First time setup
 

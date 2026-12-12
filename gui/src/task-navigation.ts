@@ -26,7 +26,9 @@ export const shortcuts = [
 export type ShortcutTarget = typeof shortcuts[number];
 export type Workspace = { mode: UiMode; task: TaskDestination };
 
-const modeKey = "allmystuff.uiMode.v1";
+// 0.4.2 starts every existing profile on Overview once. Only a mode saved
+// after this reset can restore a task, even if a previous task is still stored.
+const modeKey = "allmystuff.uiMode.v2";
 const taskKey = "allmystuff.task.v1";
 const oldFeatureKey = "allmystuff.workspaceFeature.v1";
 type Preferences = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -34,17 +36,13 @@ type Preferences = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export function saveWorkspace(storage: Preferences, mode: UiMode, task: TaskDestination) {
   storage.setItem(taskKey, task);
   storage.setItem(modeKey, mode);
+  storage.removeItem("allmystuff.uiMode.v1");
   storage.removeItem(oldFeatureKey);
 }
 
 export function readWorkspace(storage: Preferences): Workspace {
   const mode = storage.getItem(modeKey);
-  // Only current modes have a saved Tasks destination. Old Files could
-  // overlay Advanced, so check it before translating the old graph mode.
-  if (mode !== "tasks" && mode !== "devices") {
-    const graph = mode === "advanced" && storage.getItem(oldFeatureKey) !== "files";
-    return { mode: graph ? "devices" : "tasks", task: "home" };
-  }
+  if (mode !== "tasks" && mode !== "devices") return { mode: "tasks", task: "home" };
   const saved = storage.getItem(taskKey);
   const task = saved && (saved === "drives" || Object.hasOwn(pages, saved)) ? saved as TaskDestination : "home";
   return { mode, task };

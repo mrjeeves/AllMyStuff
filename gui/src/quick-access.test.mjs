@@ -17,16 +17,25 @@ function workspaceStorage(mode, feature) {
   };
 }
 
-test("new and legacy workspaces open Overview without reopening an old settings panel", () => {
-  for (const mode of [undefined, "normal", "files", "features"]) {
-    for (const feature of [undefined, "agents", "files", "support", "mapped-drives"]) {
-      const storage = workspaceStorage(mode, feature);
-      storage.setItem("allmystuff.task.v1", "performance");
-      assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "home" });
+test("0.4.2 resets every previous view to Tasks Overview only once", () => {
+  for (const mode of [undefined, "normal", "files", "features", "advanced", "devices", "tasks"]) {
+    for (const task of ["performance", "drives", "support", "files", "rooms"]) {
+      const storage = workspaceStorage(mode, "agents");
+      storage.setItem("allmystuff.task.v1", task);
+      storage.setItem(recentKey, JSON.stringify(["files"]));
+      const first = readWorkspace(storage);
+      assert.deepEqual(first, { mode: "tasks", task: "home" });
+      saveWorkspace(storage, first.mode, first.task);
+      assert.equal(storage.getItem("allmystuff.uiMode.v1"), null);
+      assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
+      assert.deepEqual(readRecent(storage), ["files"]);
+      assert.deepEqual(readWorkspace(storage), first);
+      saveWorkspace(storage, "tasks", task);
+      assert.deepEqual(readWorkspace(storage), { mode: "tasks", task });
+      saveWorkspace(storage, "devices", task);
+      assert.deepEqual(readWorkspace(storage), { mode: "devices", task });
     }
   }
-  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "files")), { mode: "tasks", task: "home" });
-  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "rooms")), { mode: "devices", task: "home" });
 });
 
 test("Tasks and Devices preserve the last page and discard obsolete feature state", () => {

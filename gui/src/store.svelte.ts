@@ -7,6 +7,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
+import { driveAlertsKey, readDriveAlerts, writeDriveAlerts } from "./files-mapped-drives";
 import {
   canSink,
   canSource,
@@ -966,6 +967,7 @@ class AppStore {
   driveMounts = $state<Record<string, { label: string; mount: string }>>({});
   /** Durable one-way mapping relationships mirrored by both affected nodes. */
   driveRelationships = $state<DriveMappingState[]>([]);
+  offlineDriveAlerts = $state.raw(readDriveAlerts());
   refreshingDrives = $state(new Set<string>());
   /** The resolved host-side terminal session id per terminal route id, from
    *  the snapshot (the host echoes it on `Accept` for a shared shell). A
@@ -1693,6 +1695,9 @@ class AppStore {
       void this.pushLabsTier();
     };
     window.addEventListener("storage", syncDevTools);
+    window.addEventListener("storage", (event) => {
+      if (event.key === driveAlertsKey || event.key === null) this.offlineDriveAlerts = readDriveAlerts();
+    });
     await onCecSession((event) => {
       const previous = this.cecSessions.find((session) => session.sessionId === event.session_id);
       const session = {
@@ -4942,12 +4947,26 @@ class AppStore {
     }
   }
 
+  setDriveOfflineAlert(mappingId: string, enabled: boolean) {
+    if (this.offlineDriveAlerts.has(mappingId) === enabled) return;
+    const next = new Set(this.offlineDriveAlerts);
+    if (enabled) next.add(mappingId);
+    else next.delete(mappingId);
+    this.offlineDriveAlerts = next;
+    try {
+      writeDriveAlerts(localStorage, next);
+    } catch {
+      this.toast("warn", "Drive notification changes will only last for this session.");
+    }
+  }
+
   async unmapDrive(mappingId: string) {
     const known = this.driveRelationships.find(
       (mapping) => mapping.mapping === mappingId,
     );
     try {
       await unmapNativeDrive(mappingId, known?.source ?? "", known?.target ?? "");
+      this.setDriveOfflineAlert(mappingId, false);
       this.driveRelationships = this.driveRelationships.filter(
         (mapping) => mapping.mapping !== mappingId,
       );

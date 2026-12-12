@@ -271,6 +271,12 @@ in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
    The result appears under **Mapped here**. Select the row to browse it in
    Fleetfiles.
 
+Disconnected drives stay listed in **Drives**. To see an alert for a specific
+mapping, open **Manage** (the gear on a mounted drive) and turn on **Notify
+when offline**. This is off by default and applies only to this computer.
+The alert appears under **Overview → Needs attention** and clears when the
+drive reconnects.
+
 From the source computer, use **Share a folder** to pick a folder or
 drive and choose who gets access. You can also start a mapping from **This
 Device → Drives → Map new Drive** on the receiving computer.

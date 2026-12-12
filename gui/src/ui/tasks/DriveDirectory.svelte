@@ -155,7 +155,7 @@
                         <Icon name={item.node && !item.folderId ? "remote" : item.kind} size={20}/>
                       </span>
                       <span class="copy"><strong>{item.title}</strong><small>{item.detail}</small></span>
-                      {#if item.status}<small class:live={item.live} class:warn={item.status === "Disconnected"}>{item.status}</small>{/if}
+                      {#if item.status}<small class:live={item.live} class:warn={!!item.warning}>{item.status}</small>{/if}
                       {#if item.directory || item.partner || manageable}
                         <span class="link">{item.directory ? "Open" : item.partner ? "View share" : isOpen ? "Close" : item.node ? "Map" : "Manage"}</span>
                       {/if}
@@ -183,7 +183,16 @@
                           <button class="btn small" onclick={() => confirm = ""}>Cancel</button>
                           <button class="btn small danger" onclick={() => { confirm = ""; void app.unmapDrive(drive.id); }}>Remove mapping</button>
                         {:else}
-                          <button class="btn small danger" onclick={() => confirm = item.key}>Unmap drive</button>
+                          <div class="mapping-actions">
+                            {#if app.driveRelationships.some(m => m.mapping === drive.id)}
+                              <label class="notify">
+                                <input type="checkbox" checked={app.offlineDriveAlerts.has(drive.id)}
+                                  onchange={event => app.setDriveOfflineAlert(drive.id, event.currentTarget.checked)} />
+                                <span>Notify when offline<small>Show in Needs attention on this computer’s Overview.</small></span>
+                              </label>
+                            {/if}
+                            <button class="btn small danger" onclick={() => confirm = item.key}>Unmap drive</button>
+                          </div>
                         {/if}
                       {:else if item.node}
                         <DrivePanel target={item.node.id} sourceOnly folderId={item.folderId} />
@@ -212,9 +221,9 @@
   .directory { display:flex; flex:1; min-height:0; flex-direction:column; padding:.1em 1.55em 0; }
   .toolbar,.toolbar label,.toolbar button,.filters,.line,.primary-action,.icon { display:flex; align-items:center; gap:.65em; }
   .toolbar { justify-content:space-between; }
-  label { flex:1; max-width:32em; background:var(--surface); border:1px solid var(--line-strong); border-radius:.7em; padding:0 .8em; color:var(--ink-soft); }
-  input { min-width:0; flex:1; font:inherit; padding:.7em 0; border:0; background:none; color:var(--ink); outline:none; }
-  label:focus-within { border-color:var(--accent); }
+  .toolbar label { flex:1; max-width:32em; background:var(--surface); border:1px solid var(--line-strong); border-radius:.7em; padding:0 .8em; color:var(--ink-soft); }
+  .toolbar input { min-width:0; flex:1; font:inherit; padding:.7em 0; border:0; background:none; color:var(--ink); outline:none; }
+  .toolbar label:focus-within { border-color:var(--accent); }
   .filters { flex-wrap:wrap; border-bottom:1px solid var(--line); margin-top:.7em; gap:0 .6em; }
   .filters button { display:flex; gap:.5em; align-items:center; background:none; color:var(--ink-soft); font:inherit;
     padding:.7em .35em; border:0; border-bottom:2px solid transparent; }
@@ -246,6 +255,11 @@
   .icon[aria-expanded=true],.icon:hover:enabled { color:var(--accent-ink); border-color:var(--accent); }
   .icon[aria-busy=true] { opacity:.45; }
   .inline { padding:.8em 1em; border-top:1px solid var(--line); }
+  .mapping-actions,.notify { display:flex; align-items:center; gap:.7em; }
+  .mapping-actions { flex-wrap:wrap; justify-content:space-between; }
+  .notify,.notify input { cursor:pointer; }
+  .notify input { margin:0; width:1.1em; height:1.1em; accent-color:var(--accent); }
+  .notify small { display:block; margin-top:.15em; }
   .inline :global(.drive-panel .direction-list button strong),.inline :global(.drive-panel .source-list button strong) { font-size:.86rem; }
   .inline :global(.drive-panel .direction-list button small),.inline :global(.drive-panel .source-list button small) { font-size:.74rem; color:var(--ink-soft); }
   @container tasks (max-width:38em) {

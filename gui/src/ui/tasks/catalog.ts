@@ -130,7 +130,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
       detail: [drive.machine, drive.mount].filter(Boolean).join(" · "), drive,
       status: offline ? "Disconnected" : drive.status[0].toUpperCase() + drive.status.slice(1),
       live: drive.status === "mounted" || drive.status === "shared",
-      warning: offline ? "Check the connection to " + drive.machine : undefined,
+      warning: offline && app.offlineDriveAlerts.has(drive.id) ? "Disconnected from " + drive.machine : undefined,
       directory: mount || undefined,
     });
   }
@@ -168,7 +168,6 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
         detail: displayName(node) + " · " + site.port, live: active || (!mapping && node.online),
         status: active ? "Connected" : mapping ? "Waiting" : node.online ? "Available" : "Offline",
         open: mapping && active && siteIsWeb(mapping) ? () => app.openSite(mapping) : undefined,
-        warning: mapping && !active ? "Waiting for " + displayName(node) : undefined,
       });
     }
   }
@@ -176,7 +175,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const key = serviceKey(mapping.node, mapping.site);
     if (!mapping.remembered || represented.has(key)) continue;
     items.push({ key, title: mapping.label, kind: "Services", page: "sites", filter: "Mapped",
-      detail: app.siteUrl(mapping), status: "Waiting", warning: "Waiting for the host", mapping });
+      detail: app.siteUrl(mapping), status: "Waiting", mapping });
   }
   for (const site of app.myExposedSites) items.push({
     key: "host:" + site.id, title: site.name, kind: "Services", page: "sites", filter: "Hosted",

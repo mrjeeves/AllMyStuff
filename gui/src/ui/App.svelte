@@ -29,7 +29,6 @@
   } from "../tauri";
   import Graph from "./Graph.svelte";
   import NodeDrawer from "./NodeDrawer.svelte";
-  import Sidebar from "./Sidebar.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
   import RoomsTab from "./RoomsTab.svelte";
@@ -406,7 +405,6 @@
       <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
         {performanceMonitor} />
     {:else}
-      <Sidebar storageNotice={filesStorageAttention?.message} />
       <div class="workspace">
         <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />

@@ -28,9 +28,9 @@ your changes or **Cancel** to discard them. Layout and shortcut preferences
 stay on this computer. Switching to a smaller layout keeps the hidden slots.
 
 **Devices** opens the graph. Select a device to inspect its hardware,
-routes, and shares. The shortcuts on the left open Files & drives,
-Services, and Support in Tasks. AllMyStuff remembers your last view and
-Tasks page. Existing shortcuts and Recent entries still work after upgrading.
+routes, and shares. Switch back to **Tasks** for Files & drives, Services,
+and Support. AllMyStuff remembers your last view and Tasks page. Existing
+shortcuts and Recent entries still work after upgrading.
 
 ## First time setup
 

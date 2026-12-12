@@ -1,0 +1,30 @@
+<script lang="ts">
+  let { name, size = 18 }: { name: string; size?: number } = $props();
+  const paths: Record<string, string> = {
+    home: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    remote: "M2 4h20v13H2z M12 17v4m-5 0h10",
+    files: "M2 5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11H2z",
+    sites: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2q-9 10 0 20 9-10 0-20",
+    sharing: "M8 11l8-5m-8 7 8 5 M8 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M22 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    support: "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0 M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M5 5l4 4m6 6 4 4M5 19l4-4m6-6 4-4",
+    KVMs: "M4 2v4m3-4v4M2 6h7v5l-3 2v4a4 4 0 0 0 8 0V9a3 3 0 0 1 6 0v6m-2 0h4v6h-4z",
+    Drives: "M2 13l4-9h12l4 9v7H2z M2 13h20M6 16h2m3 0h1",
+    Services: "M3 6a9 4 0 1 0 18 0A9 4 0 1 0 3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0",
+    offer: "M3 3h14v12H7l-4 4z M20 9h2v13l-4-4h-7",
+    host: "M12 9v12 M6 5q-6 6 0 12 M18 5q6 6 0 12 M9 8q-3 3 0 6 M15 8q3 3 0 6",
+    mesh: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6z M5 16v-4h14v4M12 8v4",
+    search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+    edit: "M4 15L17 2l5 5-13 13-6 1z M14 5l5 5",
+    alert: "M12 2L1 21h22zM12 9v4m0 4v.1",
+    next: "M9 5l7 7-7 7",
+    add: "M12 4v16M4 12h16",
+    Tasks: "M4 12h16m-7-7 7 7-7 7",
+  };
+  const aliases: Record<string, string> = { Computers: "remote", Folders: "files", Shares: "sharing",
+    Support: "support", share: "sharing", map: "Drives", use: "sites", help: "support" };
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">
+  <path d={paths[aliases[name] ?? name]} />
+</svg>

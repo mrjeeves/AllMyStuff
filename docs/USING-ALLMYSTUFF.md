@@ -15,21 +15,24 @@ for installers.
 
 ## The main view
 
-**Features** is the default view. It shows the same grid as the website.
-Open a tile to see its devices, connections, and permissions. Use the feature
-bar to switch between views. AllMyStuff remembers the mode you choose.
+**Tasks** opens on first use and replaces Normal mode. Press **/** to search
+from Overview. The sidebar takes you to Remote control, Files & drives,
+Services, Sharing, and Support. Open **Meshes** at the bottom of the sidebar
+to manage connections.
 
-**Normal mode** groups your devices by fleet and puts common actions directly
-on each device card.
+In **Quick access**, choose Spotlight for three shortcuts, Grid for four, or
+Compact for six. Select **Edit**, choose any slot, and search for a computer,
+KVM, folder, drive, service, share, or action. You can put the same computer
+in two slots and select a different display in each. Choose **Done** to keep
+your changes or **Cancel** to discard them. Layout and shortcut preferences
+stay on this computer. Switching to a smaller layout keeps the hidden slots.
 
-**Advanced mode** keeps the same fleet grouping and adds the fuller device,
-routing, and graph controls. Use it when you need to inspect hardware, active
-connections, shares, or less common device actions.
+**Features** shows the feature grid. Open a tile to see its devices,
+connections, and permissions. The feature bar switches between tools.
 
-The left sidebar starts with **Files**, which opens the Fleetfiles desktop.
-**Sites** and **Support** show their sidebar controls when opened from the
-sidebar or from Features. **Devices** returns to the last graph mode you
-used, Normal or Advanced.
+**Devices** opens the former Advanced graph. Select a device to inspect its
+hardware, routes, and shares. In both Features and Devices, the left sidebar
+opens Fleetfiles, Sites, Support, or the graph. AllMyStuff remembers your view.
 
 ## First time setup
 
@@ -420,8 +423,8 @@ storage in the same workspace.
 
 ### Support-number approval
 
-Choose **Support** on this computer or a PC or KVM in your fleet, in Normal
-or Advanced mode (also available in the device details drawer). The dialog
+In **Devices**, choose **Support** on this computer or a PC or KVM in
+your fleet (also available in the device details drawer). The dialog
 shows **that device's number**. Share it with the person helping you, approve
 or decline a pending request, or choose **Approve current or next request**.
 With no request pending this opens a five-minute wait for one request.

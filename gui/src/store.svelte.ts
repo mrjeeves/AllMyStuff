@@ -419,7 +419,7 @@ function sameServerSet(a: string[], b: string[]): boolean {
  *  Keying graph nodes by this canonical form collapses both views of one
  *  machine into a single node. Mirrors `myownmesh-core`'s
  *  `signing::pubkey_part` (suffix = 5 alphanumeric chars after the last `-`). */
-function canonicalNodeId(id: string): string {
+export function canonicalNodeId(id: string): string {
   const dash = id.lastIndexOf("-");
   if (dash > 0) {
     const suffix = id.slice(dash + 1);
@@ -651,10 +651,8 @@ function loadRememberedDevices(): string[] {
   }
 }
 
-type UiMode = "normal" | "features" | "advanced";
-type DeviceMode = Exclude<UiMode, "features">;
+type UiMode = "tasks" | "features" | "advanced";
 const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
-const DEVICE_MODE_STORE_KEY = "allmystuff.deviceMode.v1";
 const WORKSPACE_FEATURE_STORE_KEY = "allmystuff.workspaceFeature.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
@@ -689,22 +687,14 @@ function loadFilesSettings(): FilesSettings {
   }
 }
 
-/** Features is the first-launch view. Keep the user's explicit mode choice. */
+/** Tasks replaces Normal. Keep existing Features and device graph selections. */
 function loadUiMode(): UiMode {
   try {
     const mode = localStorage.getItem(UI_MODE_STORE_KEY);
-    return mode === "normal" || mode === "advanced" ? mode : "features";
+    return mode === "features" || mode === "advanced" ? mode : "tasks";
   } catch {
-    return "features";
+    return "tasks";
   }
-}
-
-function loadDeviceMode(): DeviceMode {
-  try {
-    const mode = localStorage.getItem(DEVICE_MODE_STORE_KEY);
-    if (mode === "normal" || mode === "advanced") return mode;
-  } catch { /* Fall back to the existing mode preference. */ }
-  return loadUiMode() === "advanced" ? "advanced" : "normal";
 }
 
 class AppStore {
@@ -719,7 +709,6 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   uiMode = $state<UiMode>(loadUiMode());
-  lastDeviceMode = $state<DeviceMode>(loadDeviceMode());
   workspaceFeature = $state<WorkspaceFeatureId | null>(null);
   sidebarOpen = $state(false);
   filesWorkspaceOpen = $state(false);
@@ -2676,11 +2665,7 @@ class AppStore {
       // ones — the whole point.
       if (this.consoleNodeId && sameMachine(this.consoleNodeId, p.node)) {
         if (!this.consoleInput) {
-          const first = this.consoleVideoInputs(this.consoleNodeId)[0]?.id ?? null;
-          if (first) {
-            this.consoleInput = first;
-            void this.applyConsoleVideo();
-          }
+          this.ensureConsoleInput();
         }
         const access = this.consoleAccess(this.consoleNode ?? undefined);
         // Skip a leg the user deliberately switched off — otherwise this
@@ -2833,22 +2818,21 @@ class AppStore {
   }
 
   setUiMode(mode: UiMode, persist = true) {
+    this.netMenuOpen = false;
     this.uiMode = mode;
     this.workspaceFeature = null;
     this.sidebarOpen = false;
     this.filesWorkspaceOpen = false;
     if (mode !== "advanced") {
-      // Normal and Features have no device drawer or card drop-outs. Clear their
+      // Tasks and Features have no device drawer or card drop-outs. Clear their
       // latent state so switching back never acts on a stale selection.
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
     if (!persist) return;
     this.saveWorkspaceFeature(null);
-    if (mode !== "features") this.lastDeviceMode = mode;
     try {
       localStorage.setItem(UI_MODE_STORE_KEY, mode);
-      if (mode !== "features") localStorage.setItem(DEVICE_MODE_STORE_KEY, mode);
     } catch {
       /* private mode — keep the choice for this session */
     }
@@ -2875,7 +2859,7 @@ class AppStore {
   }
 
   openDevices() {
-    this.setUiMode(this.lastDeviceMode);
+    this.setUiMode("advanced");
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {
@@ -2904,6 +2888,7 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
+    if (this.uiMode !== "advanced" || this.filesWorkspaceOpen) this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;
@@ -3668,7 +3653,7 @@ class AppStore {
    *  desktop this opens a *dedicated OS window* per machine (so several
    *  consoles can be up side by side); the web preview keeps the in-page
    *  popover. */
-  openConsole(nodeId: string) {
+  openConsole(nodeId: string, source?: string, viewOnly = false) {
     // Resolve under any id form (display id vs bare pubkey): callers hand us
     // whatever id they have. An exact lookup here used to miss, fail
     // `consoleAllowed`, and return without a word — "the console just never
@@ -3681,7 +3666,7 @@ class AppStore {
       this.openCecSupportFlowFor(node.id);
       return;
     }
-    this.openConsoleResolved(nodeId, node);
+    this.openConsoleResolved(nodeId, node, source, viewOnly);
   }
 
   /** The one console-open implementation — a dedicated OS window on
@@ -3693,15 +3678,15 @@ class AppStore {
    *  drift. The ONLY thing that differs between them is authorization —
    *  a CEC customer reaches this after their approval instead of a fleet
    *  relationship — which is upstream of this method, not inside it. */
-  private openConsoleResolved(nodeId: string, node: MeshNode | undefined) {
+  private openConsoleResolved(nodeId: string, node: MeshNode | undefined, source?: string, viewOnly = false) {
     if (!this.consoleAllowed(node, nodeId)) return;
     if (isTauri() && !isMobile()) {
-      void openConsoleWindow(nodeId).catch((error) => {
+      void openConsoleWindow(nodeId, source, viewOnly).catch((error) => {
         this.toast("warn", `Couldn't open Remote Control: ${String(error)}`);
       });
       return;
     }
-    this.openConsoleHere(nodeId);
+    this.openConsoleHere(nodeId, source, viewOnly);
   }
 
   /** Explicit action from the Support chat. The host still enforces consent. */
@@ -3727,7 +3712,7 @@ class AppStore {
    *  other onto the wire at open, but sequencing only ever *delays* them:
    *  a video route that's already live (or a snapshot that never comes)
    *  still ends with control on. The toggles inside are the off-switches. */
-  openConsoleHere(nodeId: string) {
+  openConsoleHere(nodeId: string, source?: string, viewOnly = false) {
     // Same any-form resolve as `openConsole` — this is the web/window body.
     const node = this.machineByAnyId(nodeId);
     if (node) nodeId = node.id;
@@ -3743,10 +3728,10 @@ class AppStore {
     this.consoleVideoLive = null;
     this.consoleControlLive = null;
     this.consoleClipboardLive = null;
-    // A new session starts with no leg suppressed — the auto-legs bring up
-    // everything shared, and only a later user toggle-off re-populates this.
     this.consoleUserOff.clear();
-    this.consoleInput = this.consoleVideoInputs(nodeId)[0]?.id ?? null;
+    if (viewOnly) this.startViewingOnly();
+    this.consoleLaunchSource = source;
+    this.consoleInput = this.launchInput(nodeId);
     this.consoleCodecBySource = {};
     this.consoleTuneBySource = {};
     if (isTauri() && !isMobile()) {
@@ -3896,6 +3881,13 @@ class AppStore {
   }
 
   /** Switch which remote source the console is showing. */
+  startViewingOnly() {
+    if (this.consoleControl) this.toggleConsoleControl();
+    if (this.consoleClipboard) this.toggleConsoleClipboard();
+    this.consoleUserOff.add("control");
+    this.consoleUserOff.add("clipboard");
+  }
+
   setConsoleInput(capId: string) {
     if (this.consoleInput === capId) return;
     const cap = this.capability(capId);
@@ -3972,6 +3964,14 @@ class AppStore {
     if (leg && !leg.created) this.applyActiveConsoleTune();
   }
 
+  // The console webview can become ready before the peer advertises its
+  // inputs. Resolve the requested monitor only against this target's inputs.
+  private consoleLaunchSource?: string;
+  private launchInput(nodeId: string) {
+    const inputs = this.consoleVideoInputs(nodeId);
+    return inputs.find(c => consoleVideoLayoutKey(c.id) === this.consoleLaunchSource)?.id ?? inputs[0]?.id ?? null;
+  }
+
   /** Re-drive the console's video wire once a video input for the open
    *  target becomes available — the path-agnostic fix for the CEC
    *  support console, whose customer capabilities can land after the
@@ -3983,7 +3983,7 @@ class AppStore {
    *  by [`ConsoleHost`]'s effect over `consoleVideoInputs`. */
   ensureConsoleInput() {
     if (!this.consoleNodeId || this.consoleInput) return;
-    const first = this.consoleVideoInputs(this.consoleNodeId)[0]?.id ?? null;
+    const first = this.launchInput(this.consoleNodeId);
     if (first) {
       this.consoleInput = first;
       void this.applyConsoleVideo();

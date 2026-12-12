@@ -1582,6 +1582,7 @@ struct LocalFileLocation {
     label: String,
     path: String,
     kind: String,
+    capacity: Option<[u64; 2]>,
 }
 
 #[cfg(windows)]
@@ -1886,6 +1887,7 @@ fn location(id: &str, label: &str, path: Option<PathBuf>, kind: &str) -> Option<
         label: label.into(),
         path: local_path_for_display(&path),
         kind: kind.into(),
+        capacity: None,
     })
 }
 
@@ -1968,7 +1970,10 @@ async fn local_file_locations(
         .into_iter()
         .flatten(),
     );
-    for (index, volume) in allmystuff_inventory::scan().storage.into_iter().enumerate() {
+    for (index, volume) in allmystuff_inventory::storage_volumes()
+        .into_iter()
+        .enumerate()
+    {
         let Some(path) = volume.mount_point.map(PathBuf::from) else {
             continue;
         };
@@ -1986,7 +1991,8 @@ async fn local_file_locations(
         if out.iter().any(|item| item.path == path.to_string_lossy()) {
             continue;
         }
-        if let Some(item) = location(&format!("volume-{index}"), &shown, Some(path), "volume") {
+        if let Some(mut item) = location(&format!("volume-{index}"), &shown, Some(path), "volume") {
+            item.capacity = Some([volume.total_bytes, volume.available_bytes]);
             out.push(item);
         }
     }
@@ -2014,6 +2020,7 @@ async fn local_file_locations(
             label: normalized.to_string(),
             path: root,
             kind: "volume".into(),
+            capacity: None,
         });
     }
     Ok(out)
@@ -3425,8 +3432,22 @@ async fn site_remote_set_exposed(
 /// loads the same app with `?console=<node>`, which renders just the
 /// console for that machine.
 #[tauri::command]
-async fn open_console_window(app: tauri::AppHandle, node: String) -> Result<(), String> {
+async fn open_console_window(
+    app: tauri::AppHandle,
+    node: String,
+    source: Option<String>,
+    view_only: Option<bool>,
+) -> Result<(), String> {
     let label = console_window::main_label(&node);
+    let mut url = format!("index.html?console={}", query_encode(&node));
+    if let Some(source) = &source {
+        url.push_str("&source=");
+        url.push_str(&query_encode(source));
+    }
+    if view_only == Some(true) {
+        url.push_str("&viewOnly=1");
+    }
+    let refocus = app.get_webview_window(&label).is_some();
     let placement = app.state::<console_window::ConsoleWindows>().placement(
         &app,
         &label,
@@ -3436,13 +3457,22 @@ async fn open_console_window(app: tauri::AppHandle, node: String) -> Result<(), 
     open_secondary_window(
         &app,
         &label,
-        format!("index.html?console={}", query_encode(&node)),
+        url,
         "AllMyStuff console",
         placement,
         (560.0, 380.0),
         AUMID_CONSOLE,
     )
-    .await
+    .await?;
+    if refocus && (source.is_some() || view_only == Some(true)) {
+        app.emit_to(
+            label.as_str(),
+            "allmystuff://console-selection",
+            (source, view_only.unwrap_or(false)),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

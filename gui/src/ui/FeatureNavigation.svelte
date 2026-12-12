@@ -66,7 +66,10 @@
     onSelect(feature);
   }
 
-  onDestroy(() => clearTimeout(closeTimer));
+  onDestroy(() => {
+    clearTimeout(closeTimer);
+    onPreviewChange(null);
+  });
 </script>
 
 <svelte:window onkeydown={(event) => { if (event.key === "Escape" && anchor) closePreview(); }} />

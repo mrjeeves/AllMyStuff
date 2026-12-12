@@ -53,6 +53,7 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import FeatureNavigation from "./FeatureNavigation.svelte";
   import FeatureWorkspace from "./FeatureWorkspace.svelte";
+  import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
   import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
@@ -116,6 +117,8 @@
     () => performanceMonitor.temperatures,
   );
   const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
+  const tasks = $derived(activeWorkspaceMode === "tasks");
+  let taskSupport = $state(false);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -134,7 +137,7 @@
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
     modeBeforeTour = app.uiMode;
-    app.setUiMode("normal", false);
+    app.setUiMode("advanced", false);
     tourStep = "name";
   });
 
@@ -314,7 +317,7 @@
   <Toasts />
 {:else}
 <div class="shell">
-  <header class="topbar">
+  <header class="topbar" class:tasks>
     <div class="brand">
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
@@ -332,8 +335,7 @@
       </div>
     </div>
 
-    <!-- Meshes stays a first-class interaction surface in both experiences:
-         switch memberships here or jump into the full Meshes settings pane. -->
+    {#if !tasks}
     <span class="net-anchor">
       <button
         class="chip net"
@@ -361,12 +363,13 @@
       </button>
       {#if app.netMenuOpen}<NetworkMenu />{/if}
     </span>
+    {/if}
 
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
       {#each [
-        ["normal", "Normal", "A quiet view of your devices"],
+        ["tasks", "Tasks", "Quick access and everyday tasks"],
         ["features", "Features", "Explore AllMyStuff by feature"],
-        ["advanced", "Advanced", "Every connection tool and device panel"],
+        ["advanced", "Devices", "Device graph and connection tools"],
       ] as choice}
         <button
           class:lit={activeWorkspaceMode === choice[0]}
@@ -374,7 +377,7 @@
           title={choice[2]}
           onclick={() => {
             featureWorkspace?.resetScroll();
-            app.setUiMode(choice[0] as "normal" | "features" | "advanced");
+            app.setUiMode(choice[0] as typeof app.uiMode);
           }}
         >{choice[1]}</button>
       {/each}
@@ -407,7 +410,7 @@
         <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
           {app.claimables.length}
-          {app.claimables.length === 1 ? "device to claim" : "devices to claim"}
+          {tasks ? "to claim" : app.claimables.length === 1 ? "device to claim" : "devices to claim"}
         </button>
       {/if}
       <!-- The refresh control: reconnect the live network(s) — leave and
@@ -425,13 +428,18 @@
     </div>
   </header>
 
-  <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
+  {#if !tasks}
+    <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
+  {/if}
 
   <main class="stage">
+    {#if tasks}
+      <TasksWorkspace storageNotice={filesStorageAttention?.message} onSupportChange={active => taskSupport = active} />
+    {:else}
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">
       <div class="graph-surface" hidden={app.filesWorkspaceOpen || app.uiMode === "features"}>
-        <Graph practiceClaim={tourStep === "claim" && !practiceComplete}
+        <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
       </div>
       {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
@@ -446,7 +454,8 @@
         </section>
       {/if}
     </div>
-    {#if app.uiMode === "advanced"}<NodeDrawer />{/if}
+    {#if app.uiMode === "advanced" && !tourStep}<NodeDrawer />{/if}
+    {/if}
     <RoomPanel />
   </main>
 
@@ -539,7 +548,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen || app.settingsOpen}
+  {#if app.settingsOpen || (!(tasks && taskSupport) && (app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen))}
     <CecApprovalPrompt />
   {/if}
   <Toasts />
@@ -596,7 +605,14 @@
     font-size: 0.72rem;
     color: var(--ink-faint);
   }
-  /* Features sits between the quiet graph and the connection workbench. */
+  @media (min-width: 960px) {
+    .topbar.tasks { display: grid; grid-template-columns: 1fr auto 1fr; }
+    .tasks .actions { justify-self: end; }
+  }
+  .tasks .help-label { display:none; }
+  .tasks .actions { flex-wrap:wrap; justify-content:flex-end; }
+  .tasks .nudge { white-space:nowrap; }
+  .tasks .experience-toggle button:not(.lit) { opacity:.76; }
   .experience-toggle {
     margin-left: auto;
     display: inline-grid;

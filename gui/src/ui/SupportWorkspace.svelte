@@ -6,7 +6,7 @@
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
 
-  let { performance }: { performance?: Snippet } = $props();
+  let { performance, directoryOpen = false }: { performance?: Snippet; directoryOpen?: boolean } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
@@ -25,7 +25,7 @@
   onMount(() => {
     // The sidebar refreshes the directory when open. With it collapsed,
     // refresh here so receiving support can still show current approvals.
-    if (!app.sidebarOpen) void app.loadCec();
+    if (!directoryOpen && !app.sidebarOpen) void app.loadCec();
     if (!desktop) return;
     let mounted = true;
     let stopWatching = () => {};

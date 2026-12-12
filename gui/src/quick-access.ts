@@ -1,0 +1,57 @@
+export const layouts = { Spotlight: 3, Grid: 4, Compact: 6 } as const;
+export type Layout = keyof typeof layouts;
+export type Shortcut = { key: string; title: string; source?: string };
+export type Board = { layout: Layout; slots: (Shortcut | null)[] };
+export const boardKey = "allmystuff.tasks.quickAccess.v1";
+
+// Never compact empty slots or truncate the tail when switching layouts.
+// Only IDs and a display label survive. Always resolve actions from live data.
+export function board(layout: Layout, slots: readonly (Shortcut | null)[]): Board {
+  return { layout, slots: Array.from({ length: layouts.Compact }, (_, i) => {
+    const pin = slots[i];
+    return pin ? { key: pin.key, title: pin.title, source: pin.source } : null;
+  }) };
+}
+
+export function readBoard(storage: Pick<Storage, "getItem">): Board | null {
+  try {
+    const saved = JSON.parse(storage.getItem(boardKey) ?? "null");
+    if (!saved || !Array.isArray(saved.slots) || typeof saved.layout !== "string"
+      || !Object.hasOwn(layouts, saved.layout)) return null;
+    return board(saved.layout, saved.slots.slice(0, layouts.Compact).map((pin: Shortcut | null) =>
+      pin && typeof pin.key === "string" && pin.key && typeof pin.title === "string"
+        ? { key: pin.key, title: pin.title, source: typeof pin.source === "string" ? pin.source : undefined }
+        : null));
+  } catch {
+    return null;
+  }
+}
+
+export function writeBoard(storage: Pick<Storage, "setItem">, value: Board) {
+  storage.setItem(boardKey, JSON.stringify(board(value.layout, value.slots)));
+}
+
+type Bounds = [number, number, number, number];
+
+// Rectangles are signed desktop coordinates, including screens above or
+// left of primary. Never invent a physical arrangement on older peers.
+export function screenLayout(inputs: readonly { screen_bounds?: Bounds }[]) {
+  const rectangles: Bounds[] = [];
+  for (const { screen_bounds: box } of inputs) {
+    if (!box || box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0) return null;
+    // Mirrored outputs still need separate, selectable targets.
+    if (rectangles.some(r => r[0] === box[0] && r[1] === box[1])) return null;
+    rectangles.push(box);
+  }
+  if (!rectangles.length) return null;
+  const x = Math.min(...rectangles.map(r => r[0]));
+  const y = Math.min(...rectangles.map(r => r[1]));
+  const width = Math.max(...rectangles.map(r => r[0] + r[2])) - x;
+  const height = Math.max(...rectangles.map(r => r[1] + r[3])) - y;
+  return {
+    aspect: width / height,
+    boxes: rectangles.map(([left, top, w, h]) => ({
+      left: (left - x) / width, top: (top - y) / height, width: w / width, height: h / height,
+    })),
+  };
+}

@@ -23,9 +23,10 @@ AllMyStuff connects the computers you own and the resources people share with
 you. Control a remote screen, open a shell, work with a mapped folder in your
 native file manager, or connect to a local service from another device.
 
-**Features** is the default view. Its tiles show the devices, connections, and
-permissions available for each task. Switch to **Normal** or **Advanced** to
-see your fleet and its connections on the device graph.
+Start in **Tasks** to find a computer, open files, or connect to a service.
+Customize **Quick access** to keep your favorite shortcuts close at hand.
+Explore individual tools in **Features** or inspect connections on the
+**Devices** graph. AllMyStuff remembers the view you choose.
 
 Your data stays on your devices. Connections use end-to-end encrypted
 [MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly

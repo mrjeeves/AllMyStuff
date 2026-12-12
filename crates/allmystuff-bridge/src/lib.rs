@@ -34,7 +34,7 @@ use allmystuff_protocol::{InventorySummary, StorageSummary};
 
 pub mod sites;
 
-/// One additional capturable screen beyond the primary — supplied by the
+/// One capturable screen, supplied by the
 /// caller that actually owns a capture stack (the GUI, from its monitor
 /// enumeration), since the cross-platform inventory can't promise its
 /// display list maps onto what the capturer can grab. `id` must round-trip
@@ -44,6 +44,8 @@ pub mod sites;
 pub struct ScreenSource {
     pub id: u32,
     pub label: String,
+    pub primary: bool,
+    pub bounds: Option<[i32; 4]>,
 }
 
 /// Build every capability `node` should expose, given its scan.
@@ -66,13 +68,15 @@ pub fn capabilities_with_screens(
     };
 
     // ---- synthetic "the machine itself" -----------------------------
-    caps.push(mk(
+    let mut primary = mk(
         format!("{n}:screen"),
         "Screen".into(),
         MediaKind::Display,
         Flow::Source,
         "screen",
-    ));
+    );
+    primary.screen_bounds = screens.iter().find(|s| s.primary).and_then(|s| s.bounds);
+    caps.push(primary);
     // A remote desktop is rendered by the running AllMyStuff app, not by a
     // particular monitor from the hardware inventory. Keep this synthetic so
     // viewing still works when an OS probe cannot enumerate displays (notably
@@ -84,14 +88,16 @@ pub fn capabilities_with_screens(
         Flow::Sink,
         "remote-desktop",
     ));
-    for s in screens {
-        caps.push(mk(
+    for s in screens.iter().filter(|s| !s.primary) {
+        let mut cap = mk(
             format!("{n}:screen:{}", s.id),
             s.label.clone(),
             MediaKind::Display,
             Flow::Source,
             "screen",
-        ));
+        );
+        cap.screen_bounds = s.bounds;
+        caps.push(cap);
     }
     caps.push(mk(
         format!("{n}:control"),
@@ -394,15 +400,26 @@ mod tests {
         let inv = empty_inventory();
         let screens = [
             ScreenSource {
+                id: 2,
+                label: "Primary".into(),
+                primary: true,
+                bounds: Some([0, 0, 1920, 1080]),
+            },
+            ScreenSource {
                 id: 7,
+                primary: false,
+                bounds: Some([-1920, 0, 1920, 1080]),
                 label: "Screen — DELL U2723QE".into(),
             },
             ScreenSource {
                 id: 12,
+                primary: false,
+                bounds: None,
                 label: "Screen 3".into(),
             },
         ];
         let caps = capabilities_with_screens(&inv, &NodeId::this(), &screens);
+        assert_eq!(caps[0].screen_bounds, Some([0, 0, 1920, 1080]));
         let sources: Vec<_> = caps
             .iter()
             .filter(|c| c.origin == "screen")
@@ -419,6 +436,7 @@ mod tests {
             .find(|c| c.id.as_str() == "this:screen:7")
             .unwrap();
         assert_eq!(named.label, "Screen — DELL U2723QE");
+        assert_eq!(named.screen_bounds, Some([-1920, 0, 1920, 1080]));
         assert_eq!(
             (named.media, named.flow),
             (MediaKind::Display, Flow::Source)

@@ -41,6 +41,8 @@ pub struct Monitor {
     pub connector: String,
     pub label: String,
     pub primary: bool,
+    /// Mutter origins use logical coordinates, even for HiDPI monitors.
+    pub bounds: [i32; 4],
     /// Captured pixel dimensions, including the logical monitor's rotation.
     pub width: u32,
     pub height: u32,
@@ -153,6 +155,12 @@ fn monitors_from_state(
                 connector: spec.0.clone(),
                 label,
                 primary: logical.4 && index == 0,
+                bounds: [
+                    logical.0,
+                    logical.1,
+                    (f64::from(width) / logical.2).round() as i32,
+                    (f64::from(height) / logical.2).round() as i32,
+                ],
                 width,
                 height,
             });
@@ -517,6 +525,7 @@ mod tests {
             connector: connector.into(),
             label: connector.into(),
             primary,
+            bounds: [0, 0, 3840, 2160],
             width: 3840,
             height: 2160,
         }

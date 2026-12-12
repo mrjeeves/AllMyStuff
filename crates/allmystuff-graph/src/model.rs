@@ -179,6 +179,10 @@ pub struct Capability {
     /// an older peer (no field) still decodes.
     #[serde(default)]
     pub default: bool,
+    /// Desktop coordinates [left, top, width, height] for arranging screen
+    /// sources. Never used to authorize, capture or route input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_bounds: Option<[i32; 4]>,
 }
 
 impl Capability {
@@ -198,6 +202,7 @@ impl Capability {
             flow,
             origin: origin.into(),
             default: false,
+            screen_bounds: None,
         }
     }
 

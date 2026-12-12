@@ -5,7 +5,9 @@
   import RemoteFolderPicker from "./RemoteFolderPicker.svelte";
   import KvmMediaPanel from "./KvmMediaPanel.svelte";
 
-  let { target, supportSession = false, sourceOnly = false }: { target: string; supportSession?: boolean; sourceOnly?: boolean } = $props();
+  let { target, supportSession = false, sourceOnly = false, folderId }: {
+    target: string; supportSession?: boolean; sourceOnly?: boolean; folderId?: string;
+  } = $props();
   const panelId = $props.id();
   const driveLetterList = `${panelId}-drive-letters`;
   let pending = $state<{ root: string; label: string; mount: string; source?: string } | null>(null);
@@ -18,7 +20,7 @@
 
   const targetNode = $derived(app.machineByAnyId(target));
   const targetLabel = $derived(targetNode?.label || "that computer");
-  const sharedFolders = $derived(app.sharedFoldersFrom(targetNode));
+  const sharedFolders = $derived(app.sharedFoldersFrom(targetNode).filter(folder => !folderId || folder.id === folderId));
   const sharedDestinations = $derived(app.driveTargets.filter((node) =>
     app.isFleetMember(node.id) && !app.isSameMachine(node.id, pendingShared?.source ?? target),
   ));

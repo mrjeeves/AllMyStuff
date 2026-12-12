@@ -48,9 +48,7 @@
       {monitor}
       bind:activeMetric
       onCompact={() => run(resizePerformanceWindow(true))}
-      onSelect={(feature) => {
-        if (feature === "private-networking") go(feature);
-      }}
+      onNetworking={() => go("private-networking")}
     />
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}

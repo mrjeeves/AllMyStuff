@@ -1,8 +1,8 @@
 import { app } from "./store.svelte";
 import { displayName, isAppNode, type MeshNode, type Person } from "./types";
+import type { FleetIdentity } from "./fleet-order";
 
-export type FleetIdentity = { key: string; label: string };
-export type FleetGroup<T> = FleetIdentity & { rows: T[] };
+export { groupFleetRows, type FleetIdentity, type FleetGroup } from "./fleet-order";
 
 const unknownFleet: FleetIdentity = { key: "unknown", label: "Unknown fleet" };
 
@@ -84,23 +84,4 @@ export function compareFleetDevices(a: MeshNode, b: MeshNode): number {
   return Number(b.kind === "this") - Number(a.kind === "this")
     || a.label.localeCompare(b.label)
     || a.id.localeCompare(b.id);
-}
-
-function fleetRank(group: FleetIdentity): number {
-  return group.key === "mine" ? 0 : group.key === "unknown" ? 2 : 1;
-}
-
-export function groupFleetRows<T>(
-  rows: readonly T[],
-  identify: (row: T) => FleetIdentity,
-  rank: (group: FleetIdentity) => number = fleetRank,
-): FleetGroup<T>[] {
-  const groups = new Map<string, FleetGroup<T>>();
-  for (const row of rows) {
-    const fleet = identify(row);
-    const group = groups.get(fleet.key) ?? { ...fleet, rows: [] };
-    group.rows.push(row);
-    groups.set(fleet.key, group);
-  }
-  return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }

@@ -7,6 +7,7 @@
   import { isMobile } from "../tauri";
   import ThisDeviceSection from "./settings/ThisDeviceSection.svelte";
   import NetworksSection from "./settings/NetworksSection.svelte";
+  import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
@@ -22,8 +23,9 @@
     { id: "font_size", label: "Font Size", icon: "Aa" },
     { id: "fleet", label: "Fleet", icon: "🔗" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
-    { id: "networks", label: "Meshes", icon: "🌐" },
+    { id: "networks", label: "Networking", icon: "🌐" },
     { id: "devices", label: "Devices", icon: "🖥" },
+    { id: "agents", label: "Agents", icon: "✦" },
     // "Always On" is desktop-only: it manages an OS background service
     // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
     // which exist on the phone/tablet - where the backend doesn't even register
@@ -74,6 +76,7 @@
       {/each}
     </nav>
 
+    {#key app.settingsTab}
     <section class="content">
       {#if app.settingsTab === "this_device"}
         <ThisDeviceSection />
@@ -81,6 +84,8 @@
         <FontSizeSection />
       {:else if app.settingsTab === "networks"}
         <NetworksSection />
+      {:else if app.settingsTab === "agents"}
+        <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}
         <FleetSection />
       {:else if app.settingsTab === "files" && !isMobile()}
@@ -99,6 +104,7 @@
         <DevToolsSection />
       {/if}
     </section>
+    {/key}
   </div>
 </div>
 

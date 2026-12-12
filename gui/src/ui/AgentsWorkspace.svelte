@@ -64,6 +64,7 @@
 </script>
 
 <div class="agents" aria-label="Agents workspace">
+  <h2 class="title">Agents</h2>
   <section class="setup">
     <header>
       <div>
@@ -117,6 +118,7 @@
 
 <style>
   .agents { display: grid; gap: 0.85rem; }
+  h2.title { font-size:1.2rem; }
   .setup, .harness {
     min-width: 0; display: grid; align-content: start; gap: 0.65rem; padding: 0.9rem;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);

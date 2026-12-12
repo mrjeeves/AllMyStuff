@@ -961,7 +961,7 @@ pub async fn dispatch(
                 "capabilities": allmystuff_bridge::capabilities_with_screens(
                     &inv,
                     &node,
-                    &crate::video::extra_screens(),
+                    &crate::video::screen_sources(),
                 ),
             }))
         }

@@ -82,7 +82,7 @@
     {#if settings.opacity === 0}<small>0% makes the popout invisible. Use this setting to show it again.</small>{/if}
     <FontSizeSlider label="Performance popout font size" setting="popoutFontScale" />
     <div class="setting">
-      <span>Main Performance view uses the Features font size.</span>
+      <span>Main Performance view uses the Tasks font size.</span>
       <button class="btn small" onclick={() => { app.settingsTab = "font_size"; }}>Font Size settings</button>
     </div>
   </fieldset>

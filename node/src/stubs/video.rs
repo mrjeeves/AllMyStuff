@@ -407,6 +407,6 @@ impl VideoBridge {
 /// No monitors to enumerate — the capability list simply carries no
 /// `screen:<id>` entries (and no primary `screen` either; the bridge layer
 /// decides that from the scan, not from here).
-pub fn extra_screens() -> Vec<allmystuff_bridge::ScreenSource> {
+pub fn screen_sources() -> Vec<allmystuff_bridge::ScreenSource> {
     Vec::new()
 }

@@ -10,7 +10,6 @@
   import { app } from "../store.svelte";
   import { isMobile, isTauri, openExternal, openPerformanceWindow, performancePawnIo, type PerformancePawnIo } from "../tauri";
   import { humanBytes } from "../types";
-  import type { WorkspaceFeatureId } from "../workspace-features";
   import PerformanceChart from "./PerformanceChart.svelte";
   import PerformanceScopeToggle from "./PerformanceScopeToggle.svelte";
   import TemperatureReadout from "./PerformanceTemperature.svelte";
@@ -18,8 +17,8 @@
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
-  let { onSelect, monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
-    onSelect: (feature: WorkspaceFeatureId) => void;
+  let { onNetworking = () => app.openSettings("networks"), monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
+    onNetworking?: () => void;
     monitor: PerformanceMonitor;
     onCompact?: () => void;
     activeMetric?: PerformanceMetric;
@@ -385,7 +384,7 @@
       </section>
 
       <section class="panel breakdown-panel">
-        <header><h2>{system ? "App network traffic" : "Network traffic"}</h2><button class="btn small" onclick={() => onSelect("private-networking")}>Manage meshes</button></header>
+        <header><h2>{system ? "App network traffic" : "Network traffic"}</h2><button class="btn small" onclick={onNetworking}>Manage meshes</button></header>
         {#if meshUnavailable}<p role="status">MyOwnMesh traffic readings are unavailable.</p>{/if}
         <div class="table-wrap">
           <table aria-label="Network traffic rates">

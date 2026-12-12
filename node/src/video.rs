@@ -90,7 +90,7 @@ pub enum VideoMode {
 pub enum VideoSource {
     /// A monitor: `None` = the primary (the synthetic `screen`
     /// capability), `Some(id)` = the monitor with that enumeration id
-    /// (a `screen:<id>` capability — see [`extra_screens`]).
+    /// (a `screen:<id>` capability — see [`screen_sources`]).
     Screen { monitor: Option<u32>, peer: String },
     /// A camera, by the inventory device id its capability embeds
     /// (`cam:video0`) — resolved back to the OS device by
@@ -3872,23 +3872,21 @@ fn select_monitor(monitor_id: Option<u32>) -> Result<xcap::Monitor, String> {
     first.ok_or_else(|| "no monitor to capture".to_string())
 }
 
-/// Every monitor beyond the primary, as `(id, label)` for the bridge's
-/// per-monitor `screen:<id>` capabilities — so a multi-monitor machine
-/// gets one console tab per screen. The primary stays the synthetic
-/// `screen` capability (and the universal fallback), so a single-monitor
-/// machine advertises exactly what it did before. Ids are xcap's own
+/// Reuse the capture enumeration for monitor placement. The primary
+/// stays the synthetic `screen` capability. Ids are xcap's own
 /// enumeration ids: stable for this app run, and resolved back to the
 /// same monitor by [`select_monitor`] when a route starts.
-pub fn extra_screens() -> Vec<allmystuff_bridge::ScreenSource> {
+pub fn screen_sources() -> Vec<allmystuff_bridge::ScreenSource> {
     #[cfg(target_os = "linux")]
     if wayland_session() && crate::mutter_remote::available().unwrap_or(false) {
         return match crate::mutter_remote::monitors() {
             Ok(monitors) => monitors
                 .into_iter()
-                .filter(|monitor| !monitor.primary)
                 .map(|monitor| allmystuff_bridge::ScreenSource {
                     id: monitor.id,
                     label: monitor.label,
+                    primary: monitor.primary,
+                    bounds: Some(monitor.bounds),
                 })
                 .collect(),
             Err(error) => {
@@ -3909,7 +3907,6 @@ pub fn extra_screens() -> Vec<allmystuff_bridge::ScreenSource> {
     monitors
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i != primary)
         .filter_map(|(i, m)| {
             let id = m.id().ok()?;
             // Windows reports device paths (`\\.\DISPLAY2`); strip the
@@ -3921,7 +3918,20 @@ pub fn extra_screens() -> Vec<allmystuff_bridge::ScreenSource> {
             } else {
                 format!("Screen — {name}")
             };
-            Some(allmystuff_bridge::ScreenSource { id, label })
+            let bounds = || {
+                Some([
+                    m.x().ok()?,
+                    m.y().ok()?,
+                    i32::try_from(m.width().ok()?).ok()?,
+                    i32::try_from(m.height().ok()?).ok()?,
+                ])
+            };
+            Some(allmystuff_bridge::ScreenSource {
+                id,
+                label,
+                primary: i == primary,
+                bounds: bounds(),
+            })
         })
         .collect()
 }

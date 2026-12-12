@@ -14274,7 +14274,7 @@ impl Mesh {
                     // Which monitor: the synthetic `screen` is the primary;
                     // a `screen:<id>` capability names one of the others
                     // (the ids come from this machine's own monitor
-                    // enumeration — see `video::extra_screens`).
+                    // enumeration — see `video::screen_sources`).
                     let monitor = device_of(route.from.as_str())
                         .and_then(|dev| dev.strip_prefix("screen:").map(str::to_string))
                         .and_then(|id| id.parse::<u32>().ok());
@@ -14693,8 +14693,11 @@ impl Mesh {
         node: &allmystuff_graph::NodeId,
     ) -> Vec<allmystuff_graph::Capability> {
         #[allow(unused_mut)]
-        let mut caps =
-            allmystuff_bridge::capabilities_with_screens(inv, node, &crate::video::extra_screens());
+        let mut caps = allmystuff_bridge::capabilities_with_screens(
+            inv,
+            node,
+            &crate::video::screen_sources(),
+        );
         #[cfg(all(windows, feature = "host"))]
         {
             use allmystuff_graph::{Capability, Flow};

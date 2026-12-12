@@ -7,6 +7,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
+import { driveAlertsKey, readDriveAlerts, writeDriveAlerts } from "./files-mapped-drives";
 import {
   canSink,
   canSource,
@@ -23,7 +24,7 @@ import {
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
-import { workspaceFeatures, type WorkspaceFeatureId } from "./workspace-features";
+import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation, type UiMode } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { ActiveStreamTune } from "./stream-tune";
@@ -316,6 +317,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "agents"
   | "font_size"
   | "performance"
   | "this_device"
@@ -327,12 +329,6 @@ export type SettingsTab =
   | "updates"
   | "danger"
   | "dev_tools";
-
-/** Sub-pane within the Networks settings tab. The all-devices roster used to
- *  live here as a third "Devices" sub-tab; it's now a top-level Devices tab of
- *  its own, so a mesh's sub-panes are just its status and its venue (the latter
- *  reached by clicking a mesh's Venue button). */
-export type NetworksSubtab = "status" | "servers";
 
 /** A capability the Share Flow builder can switch on between two devices.
  *  Audio / Video (the screen feed) / Control all ride the remote-control
@@ -419,7 +415,7 @@ function sameServerSet(a: string[], b: string[]): boolean {
  *  Keying graph nodes by this canonical form collapses both views of one
  *  machine into a single node. Mirrors `myownmesh-core`'s
  *  `signing::pubkey_part` (suffix = 5 alphanumeric chars after the last `-`). */
-function canonicalNodeId(id: string): string {
+export function canonicalNodeId(id: string): string {
   const dash = id.lastIndexOf("-");
   if (dash > 0) {
     const suffix = id.slice(dash + 1);
@@ -651,11 +647,6 @@ function loadRememberedDevices(): string[] {
   }
 }
 
-type UiMode = "normal" | "features" | "advanced";
-type DeviceMode = Exclude<UiMode, "features">;
-const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
-const DEVICE_MODE_STORE_KEY = "allmystuff.deviceMode.v1";
-const WORKSPACE_FEATURE_STORE_KEY = "allmystuff.workspaceFeature.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
 export interface FilesSettings {
@@ -689,24 +680,6 @@ function loadFilesSettings(): FilesSettings {
   }
 }
 
-/** Features is the first-launch view. Keep the user's explicit mode choice. */
-function loadUiMode(): UiMode {
-  try {
-    const mode = localStorage.getItem(UI_MODE_STORE_KEY);
-    return mode === "normal" || mode === "advanced" ? mode : "features";
-  } catch {
-    return "features";
-  }
-}
-
-function loadDeviceMode(): DeviceMode {
-  try {
-    const mode = localStorage.getItem(DEVICE_MODE_STORE_KEY);
-    if (mode === "normal" || mode === "advanced") return mode;
-  } catch { /* Fall back to the existing mode preference. */ }
-  return loadUiMode() === "advanced" ? "advanced" : "normal";
-}
-
 class AppStore {
   // Under the real app the graph is built entirely from the live scan + mesh
   // presence, so it starts empty and fills with *your* stuff. The demo
@@ -718,12 +691,8 @@ class AppStore {
   private durableShares = $state<Share[]>([]);
 
   // ---- interaction state ------------------------------------------
-  uiMode = $state<UiMode>(loadUiMode());
-  lastDeviceMode = $state<DeviceMode>(loadDeviceMode());
-  workspaceFeature = $state<WorkspaceFeatureId | null>(null);
-  sidebarOpen = $state(false);
-  filesWorkspaceOpen = $state(false);
-  filesWorkspaceDirectory = $state<string | null>(null);
+  uiMode = $state<UiMode>("tasks");
+  taskLocation = $state<TaskLocation>({ page: "home" });
   roomsDialog = $state<"join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
@@ -998,6 +967,7 @@ class AppStore {
   driveMounts = $state<Record<string, { label: string; mount: string }>>({});
   /** Durable one-way mapping relationships mirrored by both affected nodes. */
   driveRelationships = $state<DriveMappingState[]>([]);
+  offlineDriveAlerts = $state.raw(readDriveAlerts());
   refreshingDrives = $state(new Set<string>());
   /** The resolved host-side terminal session id per terminal route id, from
    *  the snapshot (the host echoes it on `Accept` for a shared shell). A
@@ -1086,8 +1056,9 @@ class AppStore {
   /** This machine's discovered listening TCP services (the full set), so
    *  the Sites tab can list them under "this machine" with expose toggles.
    *  Seeded with demo data in web mode, replaced by a real scan under the
-   *  backend. */
-  myListening = $state<ListeningService[]>([]);
+   *  backend. Saved exposures can arrive before the first scan. Only a
+   *  successful scan can tell us a listener is missing. */
+  myListening = $state<ListeningService[] | null>(null);
   /** *This* machine's services currently advertised to the mesh, as
    *  id → display name (empty = the classified default). Mirrors the
    *  backend's persisted set; the local node's advertised `sites` follow it. */
@@ -1123,21 +1094,15 @@ class AppStore {
   networks = $state<NetworkSummary[]>([]);
   /** config_id of the network the live session is currently on. */
   sessionNetwork = $state<string | null>(null);
-  /** Which sub-pane of the Networks settings tab is showing. */
-  networksSubtab = $state<NetworksSubtab>("status");
   /** Full per-network configs (signaling/STUN/TURN) from the daemon — the
    *  Servers pane reads + round-trips these. Keyed implicitly by `id`. */
   networkConfigs = $state<NetworkConfigFull[]>([]);
-  /** config_id currently selected in the Servers/Venue pane. */
-  serversNetwork = $state<string | null>(null);
   /** All venues — the named signaling/STUN/TURN sets a mesh "calls out" at,
    *  built-in Public first. App-side only (localStorage); compiled into each
    *  mesh's per-network config as the union of its venues. */
   venues = $state<Venue[]>(loadVenues());
   /** network_id → the venue ids that mesh uses (effective servers = union). */
   networkVenues = $state<Record<string, string[]>>(loadNetworkVenues());
-  /** The venue open in the Venues tab editor (null = list view). */
-  venueDraft = $state<Venue | null>(null);
   /** Networks switched *off* but kept — their full parked configs. The
    *  pill menu lists these under the live ones; enabling re-joins. */
   disabledNets = $state<NetworkConfigFull[]>([]);
@@ -1157,10 +1122,9 @@ class AppStore {
    *  a restart runs. Each step's status drives a red→yellow→green dot:
    *  `wait` (red) → `go` (yellow) → `ok` (green). Null when idle. */
   restartFlow = $state<{ label: string; status: "wait" | "go" | "ok" }[] | null>(null);
-  /** The network whose roster/approvals the Networks panel is showing. */
+  /** The mesh whose members are expanded in Networking. */
   rosterNetwork = $state<string | null>(null);
   roster = $state<RosterPeer[]>([]);
-  livePeers = $state<PeerInfo[]>([]);
   /** Devices waiting to join, gathered across *every* joined network — what
    *  the approval nudge + popup act on. Refreshed by the mesh poll. */
   pendingJoins = $state<PendingJoin[]>([]);
@@ -1244,6 +1208,26 @@ class AppStore {
   normalDisabledNets = $derived.by(() =>
     this.disabledNets.filter((n) => !this.isManagedCecMesh(n)),
   );
+
+  // The menu and Settings must agree while a toggle moves a mesh between
+  // live and parked configs. Keep one row per wire ID and prefer live.
+  meshRows = $derived.by(() => {
+    const rows = new Map<string, {
+      key: string; configId: string; label: string; on: boolean;
+      local: boolean; fleet: boolean; phase?: string;
+    }>();
+    const add = (net: NetworkSummary | NetworkConfigFull, configId: string, live: boolean) => {
+      const key = net.network_id || configId;
+      if (!rows.has(key)) rows.set(key, {
+        key, configId, label: this.meshLabel(net), on: live,
+        local: this.isLocalClaimMesh(net), fleet: this.isFleetMesh(net),
+        phase: typeof net.phase === "string" ? net.phase : undefined,
+      });
+    };
+    for (const net of this.normalNetworks) add(net, net.config_id, true);
+    for (const net of this.normalDisabledNets) add(net, net.id, false);
+    return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+  });
 
   /** The fleet owner's display name, read from the signed roster (the member
    *  whose role is "owner"). Lets every device — member, manager, owner — label
@@ -1595,13 +1579,6 @@ class AppStore {
     this.normalNetworks[0] ??
     null,
   );
-  /** Devices waiting to be let onto the roster network. */
-  pendingPeers = $derived(
-    (Array.isArray(this.livePeers) ? this.livePeers : []).filter(
-      (p) => p.status === "pending_approval",
-    ),
-  );
-
   /** Pending joins (across all networks) the user hasn't declined this
    *  session — what the top-bar nudge counts and the popup shows. */
   freshJoins = $derived(
@@ -1719,6 +1696,9 @@ class AppStore {
       void this.pushLabsTier();
     };
     window.addEventListener("storage", syncDevTools);
+    window.addEventListener("storage", (event) => {
+      if (event.key === driveAlertsKey || event.key === null) this.offlineDriveAlerts = readDriveAlerts();
+    });
     await onCecSession((event) => {
       const previous = this.cecSessions.find((session) => session.sessionId === event.session_id);
       const session = {
@@ -2676,11 +2656,7 @@ class AppStore {
       // ones — the whole point.
       if (this.consoleNodeId && sameMachine(this.consoleNodeId, p.node)) {
         if (!this.consoleInput) {
-          const first = this.consoleVideoInputs(this.consoleNodeId)[0]?.id ?? null;
-          if (first) {
-            this.consoleInput = first;
-            void this.applyConsoleVideo();
-          }
+          this.ensureConsoleInput();
         }
         const access = this.consoleAccess(this.consoleNode ?? undefined);
         // Skip a leg the user deliberately switched off — otherwise this
@@ -2808,74 +2784,43 @@ class AppStore {
   }
 
   // ---- selection ---------------------------------------------------
-  restoreWorkspaceFeature() {
-    let saved: string | null;
+  /** Called only by the main window. Popouts must never migrate or
+   *  overwrite the desktop's last workspace. */
+  restoreWorkspace() {
     try {
-      saved = localStorage.getItem(WORKSPACE_FEATURE_STORE_KEY);
-    } catch {
-      return;
-    }
-    const feature = workspaceFeatures.find(({ id }) => id === saved)?.id;
-    if (feature === "files") {
-      this.openFilesWorkspace();
-    } else if (feature && this.uiMode === "features") {
-      this.openFeature(feature);
-    }
+      const saved = readWorkspace(localStorage);
+      this.uiMode = saved.mode;
+      this.taskLocation = taskLocation(saved.task);
+      if (saved.settings) {
+        this.openSettings(saved.settings === "always_on" && isMobile() ? "this_device" : saved.settings);
+      }
+      saveWorkspace(localStorage, saved.mode, saved.task);
+    } catch { /* Storage may be unavailable in a private session. */ }
   }
 
-  private saveWorkspaceFeature(feature: WorkspaceFeatureId | null) {
-    try {
-      if (feature) localStorage.setItem(WORKSPACE_FEATURE_STORE_KEY, feature);
-      else localStorage.removeItem(WORKSPACE_FEATURE_STORE_KEY);
-    } catch {
-      /* private mode — the feature stays selected for this session */
-    }
+  private rememberWorkspace() {
+    const { page, filter } = this.taskLocation;
+    const task = page === "files" && (filter === "Drives" || filter === "Available") ? "drives" : page;
+    try { saveWorkspace(localStorage, this.uiMode, task); } catch { /* session only */ }
   }
 
   setUiMode(mode: UiMode, persist = true) {
+    this.netMenuOpen = false;
     this.uiMode = mode;
-    this.workspaceFeature = null;
-    this.sidebarOpen = false;
-    this.filesWorkspaceOpen = false;
-    if (mode !== "advanced") {
-      // Normal and Features have no device drawer or card drop-outs. Clear their
-      // latent state so switching back never acts on a stale selection.
+    if (mode === "tasks") {
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
-    if (!persist) return;
-    this.saveWorkspaceFeature(null);
-    if (mode !== "features") this.lastDeviceMode = mode;
-    try {
-      localStorage.setItem(UI_MODE_STORE_KEY, mode);
-      if (mode !== "features") localStorage.setItem(DEVICE_MODE_STORE_KEY, mode);
-    } catch {
-      /* private mode — keep the choice for this session */
-    }
+    if (persist) this.rememberWorkspace();
   }
 
-  openFeature(feature: WorkspaceFeatureId | null) {
-    if (feature === "files") {
-      if (!this.filesWorkspaceOpen && this.uiMode !== "features") this.setUiMode("features");
-      this.workspaceFeature = null;
-      this.openFilesWorkspace();
-      return;
-    }
-    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
-    this.workspaceFeature = feature;
-    this.sidebarOpen = feature === "sites" || feature === "support";
-    this.saveWorkspaceFeature(feature);
-  }
-
-  openFilesWorkspace(directory?: string) {
-    if (!this.filesWorkspaceOpen) this.filesWorkspaceDirectory = directory ?? null;
-    this.filesWorkspaceOpen = true;
-    this.sidebarOpen = true;
-    this.saveWorkspaceFeature("files");
+  openTask(task: TaskDestination, filter?: string, selected?: string) {
+    this.taskLocation = taskLocation(task, filter, selected);
+    this.setUiMode("tasks");
   }
 
   openDevices() {
-    this.setUiMode(this.lastDeviceMode);
+    this.setUiMode("devices");
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {
@@ -2904,6 +2849,7 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
+    if (this.uiMode !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;
@@ -3668,7 +3614,7 @@ class AppStore {
    *  desktop this opens a *dedicated OS window* per machine (so several
    *  consoles can be up side by side); the web preview keeps the in-page
    *  popover. */
-  openConsole(nodeId: string) {
+  openConsole(nodeId: string, source?: string, viewOnly = false) {
     // Resolve under any id form (display id vs bare pubkey): callers hand us
     // whatever id they have. An exact lookup here used to miss, fail
     // `consoleAllowed`, and return without a word — "the console just never
@@ -3681,7 +3627,7 @@ class AppStore {
       this.openCecSupportFlowFor(node.id);
       return;
     }
-    this.openConsoleResolved(nodeId, node);
+    this.openConsoleResolved(nodeId, node, source, viewOnly);
   }
 
   /** The one console-open implementation — a dedicated OS window on
@@ -3693,15 +3639,15 @@ class AppStore {
    *  drift. The ONLY thing that differs between them is authorization —
    *  a CEC customer reaches this after their approval instead of a fleet
    *  relationship — which is upstream of this method, not inside it. */
-  private openConsoleResolved(nodeId: string, node: MeshNode | undefined) {
+  private openConsoleResolved(nodeId: string, node: MeshNode | undefined, source?: string, viewOnly = false) {
     if (!this.consoleAllowed(node, nodeId)) return;
     if (isTauri() && !isMobile()) {
-      void openConsoleWindow(nodeId).catch((error) => {
+      void openConsoleWindow(nodeId, source, viewOnly).catch((error) => {
         this.toast("warn", `Couldn't open Remote Control: ${String(error)}`);
       });
       return;
     }
-    this.openConsoleHere(nodeId);
+    this.openConsoleHere(nodeId, source, viewOnly);
   }
 
   /** Explicit action from the Support chat. The host still enforces consent. */
@@ -3713,9 +3659,9 @@ class AppStore {
 
   /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
-    this.openFeature("support");
-    const c = this.cecCustomers.find((x) => x.node && sameMachine(x.node, nodeId));
-    if (c?.node && !this.cecDialing) void this.reconnectCec(c.node);
+    const peer = this.cecPeerFor(nodeId);
+    this.openTask("support", "Offer");
+    if (peer && !this.cecDialing) void this.reconnectCec(peer.node);
   }
 
   /** Start the console session *in this window* — the body of a console
@@ -3727,7 +3673,7 @@ class AppStore {
    *  other onto the wire at open, but sequencing only ever *delays* them:
    *  a video route that's already live (or a snapshot that never comes)
    *  still ends with control on. The toggles inside are the off-switches. */
-  openConsoleHere(nodeId: string) {
+  openConsoleHere(nodeId: string, source?: string, viewOnly = false) {
     // Same any-form resolve as `openConsole` — this is the web/window body.
     const node = this.machineByAnyId(nodeId);
     if (node) nodeId = node.id;
@@ -3743,10 +3689,10 @@ class AppStore {
     this.consoleVideoLive = null;
     this.consoleControlLive = null;
     this.consoleClipboardLive = null;
-    // A new session starts with no leg suppressed — the auto-legs bring up
-    // everything shared, and only a later user toggle-off re-populates this.
     this.consoleUserOff.clear();
-    this.consoleInput = this.consoleVideoInputs(nodeId)[0]?.id ?? null;
+    if (viewOnly) this.startViewingOnly();
+    this.consoleLaunchSource = source;
+    this.consoleInput = this.launchInput(nodeId);
     this.consoleCodecBySource = {};
     this.consoleTuneBySource = {};
     if (isTauri() && !isMobile()) {
@@ -3896,6 +3842,13 @@ class AppStore {
   }
 
   /** Switch which remote source the console is showing. */
+  startViewingOnly() {
+    if (this.consoleControl) this.toggleConsoleControl();
+    if (this.consoleClipboard) this.toggleConsoleClipboard();
+    this.consoleUserOff.add("control");
+    this.consoleUserOff.add("clipboard");
+  }
+
   setConsoleInput(capId: string) {
     if (this.consoleInput === capId) return;
     const cap = this.capability(capId);
@@ -3972,6 +3925,14 @@ class AppStore {
     if (leg && !leg.created) this.applyActiveConsoleTune();
   }
 
+  // The console webview can become ready before the peer advertises its
+  // inputs. Resolve the requested monitor only against this target's inputs.
+  private consoleLaunchSource?: string;
+  private launchInput(nodeId: string) {
+    const inputs = this.consoleVideoInputs(nodeId);
+    return inputs.find(c => consoleVideoLayoutKey(c.id) === this.consoleLaunchSource)?.id ?? inputs[0]?.id ?? null;
+  }
+
   /** Re-drive the console's video wire once a video input for the open
    *  target becomes available — the path-agnostic fix for the CEC
    *  support console, whose customer capabilities can land after the
@@ -3983,7 +3944,7 @@ class AppStore {
    *  by [`ConsoleHost`]'s effect over `consoleVideoInputs`. */
   ensureConsoleInput() {
     if (!this.consoleNodeId || this.consoleInput) return;
-    const first = this.consoleVideoInputs(this.consoleNodeId)[0]?.id ?? null;
+    const first = this.launchInput(this.consoleNodeId);
     if (first) {
       this.consoleInput = first;
       void this.applyConsoleVideo();
@@ -4987,12 +4948,26 @@ class AppStore {
     }
   }
 
+  setDriveOfflineAlert(mappingId: string, enabled: boolean) {
+    if (this.offlineDriveAlerts.has(mappingId) === enabled) return;
+    const next = new Set(this.offlineDriveAlerts);
+    if (enabled) next.add(mappingId);
+    else next.delete(mappingId);
+    this.offlineDriveAlerts = next;
+    try {
+      writeDriveAlerts(localStorage, next);
+    } catch {
+      this.toast("warn", "Drive notification changes will only last for this session.");
+    }
+  }
+
   async unmapDrive(mappingId: string) {
     const known = this.driveRelationships.find(
       (mapping) => mapping.mapping === mappingId,
     );
     try {
       await unmapNativeDrive(mappingId, known?.source ?? "", known?.target ?? "");
+      this.setDriveOfflineAlert(mappingId, false);
       this.driveRelationships = this.driveRelationships.filter(
         (mapping) => mapping.mapping !== mappingId,
       );
@@ -5414,7 +5389,7 @@ class AppStore {
    *  leaving the "N exposed" count pointing at nothing. Sorted by port for
    *  a stable order. */
   myExposedSites = $derived.by<ExposedSite[]>(() => {
-    const live = new Map(this.myListening.map((s) => [s.id, s]));
+    const live = new Map(this.myListening?.map((s) => [s.id, s]));
     return Object.entries(this.exposedSites)
       .map(([id, name]): ExposedSite => {
         const svc = live.get(id);
@@ -5465,6 +5440,7 @@ class AppStore {
     }
     const revision = this.siteStateRevision;
     const scan = siteScan().then((listening) => {
+      if (listening === null) return;
       this.myListening = listening;
       this.syncLocalSites();
     });
@@ -5533,11 +5509,6 @@ class AppStore {
   /** Whether this machine currently advertises a discovered service. */
   isExposed(siteId: string): boolean {
     return siteId in this.exposedSites;
-  }
-
-  /** The name this machine advertises a service under (empty = default). */
-  exposeName(siteId: string): string {
-    return this.exposedSites[siteId] ?? "";
   }
 
   /** Expose one of this machine's listening services to the mesh under
@@ -6684,8 +6655,8 @@ class AppStore {
   /** A managed machine's full discovered services (this machine: the live
    *  scan; a fleet member: its last reported list). */
   deviceServices(nodeId: string): ListeningService[] {
-    const services = this.isMe(nodeId) ? this.myListening : this.remoteSites[canonicalNodeId(nodeId)]?.services ?? [];
-    const byId = new Map(services.map((service) => [service.id, service]));
+    const services = this.isMe(nodeId) ? this.myListening : this.remoteSites[canonicalNodeId(nodeId)]?.services;
+    const byId = new Map(services?.map((service) => [service.id, service]));
     for (const [id, name] of Object.entries(this.deviceExposed(nodeId))) {
       if (byId.has(id)) continue;
       const port = sitePort(id);
@@ -6912,7 +6883,6 @@ class AppStore {
         turn_servers: [],
       },
     ];
-    this.serversNetwork = "net-home";
     // Spread the demo machines across the two networks — note some are on only
     // one, which is the whole point: you're not on a single "mesh".
     const assign: Record<string, string[]> = {
@@ -8738,7 +8708,7 @@ class AppStore {
     return `${networkId}#${encodeInviteVenues(extra)}`;
   }
 
-  async joinNetwork(rawName: string, venueIds: string[] = [PUBLIC_VENUE_ID]) {
+  async joinNetwork(rawName: string, venueIds: string[] = [PUBLIC_VENUE_ID]): Promise<boolean> {
     let typed = rawName.trim();
     // A compound invite carries the venue(s) the mesh calls out at: adopt
     // them (deduped against venues already here), fetch any remote one so
@@ -8789,7 +8759,7 @@ class AppStore {
     const id = typed ? canonicalNetworkId(typed) : generateNetworkPhrase();
     if (id.length < 3 || id.length > 64) {
       this.toast("warn", "A mesh name needs 3–64 letters, digits or hyphens");
-      return;
+      return false;
     }
     // Compile the chosen venue(s) into the mesh's servers (union); remember
     // the choice so it shows in the Venue pane and survives edits.
@@ -8801,10 +8771,11 @@ class AppStore {
       );
       this.networkVenues[id] = venues.map((v) => v.id);
       this.persistNetworkVenues();
-      // No toast — the new mesh appears as a row in the Meshes list.
-      await this.refreshNetworks();
+      await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
+      return true;
     } catch (e) {
       this.toast("warn", `Couldn't ${typed ? "join" : "set up"} the network: ${errMsg(e)}`);
+      return false;
     }
   }
 
@@ -8889,17 +8860,17 @@ class AppStore {
       this.networks.find((n) => n.config_id === configId || n.network_id === configId) ??
       this.disabledNets.find((n) => n.id === configId || n.network_id === configId) ??
       { network_id: configId };
+    if (this.isFleetMesh(target) || this.isManagedCecMesh(target) || (isTauri() && !this.ownedFleet)) {
+      this.toast("warn", "This mesh cannot be removed from Networking.");
+      return;
+    }
     if (this.isLocalClaimMesh(target)) {
       this.toast("warn", "Local can't be left: switch it off instead.");
       return;
     }
     try {
       await meshNetworkRemove(configId);
-      if (this.rosterNetwork === configId) {
-        this.rosterNetwork = null;
-        this.roster = [];
-        this.livePeers = [];
-      }
+      this.closeRoster(configId);
       // No toast — the mesh's row leaves the Meshes list (and its nodes drop
       // from the graph).
       await this.refreshNetworkLists();
@@ -8948,6 +8919,7 @@ class AppStore {
    *  roster file survives on disk); on = re-join from the parked config.
    *  `key` may be a config id or network id. */
   async toggleNetworkEnabled(key: string, on: boolean) {
+    if (this.meshRows.some(row => row.fleet && (row.configId === key || row.key === key))) return;
     if (!this.backendConnected) {
       this.demoToggleNetwork(key, on);
       return;
@@ -9097,9 +9069,6 @@ class AppStore {
     if (!isTauri()) return;
     try {
       this.networkConfigs = (await meshConfigShow()) ?? [];
-      if (!this.serversNetwork && this.networkConfigs.length > 0) {
-        this.serversNetwork = this.networkConfigs[0].id;
-      }
     } catch (e) {
       if (this.meshStatus !== "disconnected") {
         this.toast("warn", `Couldn't load network settings: ${errMsg(e)}`);
@@ -9305,7 +9274,6 @@ class AppStore {
     }
     this.persistNetworkVenues();
     for (const nid of affected) await this.applyNetworkVenuesByWireId(nid);
-    if (this.venueDraft?.id === id) this.venueDraft = null;
     // No toast — the venue's row leaves the Venues list.
   }
 
@@ -9329,7 +9297,8 @@ class AppStore {
    *  daemon (reconnecting it) and remember the choice. */
   async setNetworkVenues(configId: string, venueIds: string[]) {
     const cfg = this.networkConfig(configId);
-    if (!cfg) return;
+    if (!cfg || this.isLocalClaimMesh(cfg) || this.isManagedCecMesh(cfg)
+        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return;
     const venues = venueIds.map((id) => this.venueById(id)).filter((v): v is Venue => !!v);
     this.networkVenues[cfg.network_id] = venues.map((v) => v.id);
     this.persistNetworkVenues();
@@ -9356,7 +9325,9 @@ class AppStore {
     // edits, drive-mesh reactivation) skips it silently. Without this, the
     // unmapped-defaults-to-Public rule would try to write Public's servers
     // onto it and the node would refuse with an error toast.
-    if (this.isLocalClaimMesh({ network_id: networkId })) return;
+    const mesh = { network_id: networkId };
+    if (this.isLocalClaimMesh(mesh) || this.isManagedCecMesh(mesh)
+        || (this.isFleetMesh(mesh) && !this.isFleetOwner)) return;
     const cfg = this.networkConfigs.find((c) => c.network_id === networkId);
     if (!cfg) return;
     const all = this.venuesForNetwork(networkId);
@@ -9387,26 +9358,26 @@ class AppStore {
     return v;
   }
 
-  /** Load the roster + live peers for one network (the approvals view). */
+  closeRoster(configId: string) {
+    if (this.rosterNetwork !== configId) return;
+    this.rosterNetwork = null;
+    this.roster = [];
+  }
+
+  /** Only the open editor needs members. Approvals use the mesh poll. */
   async refreshRoster(configId: string) {
+    if (this.rosterNetwork !== configId) this.roster = [];
     this.rosterNetwork = configId;
-    try {
-      this.roster = (await meshRosterList(configId)) ?? [];
-    } catch {
-      this.roster = [];
-    }
-    try {
-      this.livePeers = (await meshPeers(configId)) ?? [];
-    } catch {
-      this.livePeers = [];
-    }
+    const roster = await meshRosterList(configId).catch(() => []);
+    if (this.rosterNetwork !== configId) return;
+    this.roster = roster ?? [];
   }
 
   async approveDevice(configId: string, deviceId: string, label?: string) {
     try {
       await meshRosterApprove(configId, deviceId, label);
       // No toast — the device moves from "Waiting for you" to "Approved".
-      await this.refreshRoster(configId);
+      if (this.rosterNetwork === configId) await this.refreshRoster(configId);
     } catch (e) {
       this.toast("warn", `Couldn't approve: ${errMsg(e)}`);
     }
@@ -9416,7 +9387,7 @@ class AppStore {
     try {
       await meshRosterRemove(configId, deviceId);
       // No toast — the device's row leaves the roster list.
-      await this.refreshRoster(configId);
+      if (this.rosterNetwork === configId) await this.refreshRoster(configId);
     } catch (e) {
       this.toast("warn", `Couldn't remove: ${errMsg(e)}`);
     }
@@ -9424,18 +9395,12 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  /** Open the unified settings panel on a given pane. The top-bar gear opens
-   *  it on This Device; the Networks button deep-links to Meshes. Refreshes the
-   *  pane data so it's never stale on open. */
+  /** Networking loads live and parked meshes together when its tab mounts. */
   openSettings(tab: SettingsTab = "this_device") {
     this.settingsTab = tab;
     this.settingsOpen = true;
-    void this.refreshNetworks().then(() => {
-      const net = this.rosterNetwork ?? this.activeNetwork?.config_id ?? null;
-      if (net) void this.refreshRoster(net);
-    });
+    if (tab !== "networks") void this.refreshNetworks();
     void this.loadOwnedFleet();
-    void this.loadNetworkConfigs();
     if (tab === "updates") void this.loadUpdateStatus();
     if (tab === "always_on") {
       void this.loadServiceStatus();

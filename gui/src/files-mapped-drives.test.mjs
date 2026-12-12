@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupFilesMappedDrives } from "./files-mapped-drives.ts";
+import { driveAlertsKey, groupFilesMappedDrives, readDriveAlerts, writeDriveAlerts } from "./files-mapped-drives.ts";
+
+test("offline notices default off and remember individual mappings on this computer", () => {
+  const saved = new Map();
+  const storage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, value),
+    removeItem: key => saved.delete(key),
+  };
+  const choices = readDriveAlerts(storage);
+  assert.equal(choices.size, 0);
+  choices.add("archive").add("projects");
+  writeDriveAlerts(storage, choices);
+  assert.deepEqual(readDriveAlerts(storage), new Set(["archive", "projects"]));
+  choices.delete("archive");
+  writeDriveAlerts(storage, choices);
+  assert.deepEqual(readDriveAlerts(storage), new Set(["projects"]));
+  choices.clear();
+  writeDriveAlerts(storage, choices);
+  assert.equal(saved.has(driveAlertsKey), false);
+});
+
+test("bad or inaccessible drive preferences cannot turn on offline notices", () => {
+  for (const value of ["true", "{", "{}", '[false, null, 3, ""]']) {
+    assert.equal(readDriveAlerts({ getItem: () => value }).size, 0);
+  }
+  assert.equal(readDriveAlerts({ getItem() { throw new Error("blocked"); } }).size, 0);
+});
 
 test("a parked AMS mount keeps its letter and stays disconnected despite a stale system status", () => {
   const { ams, native } = groupFilesMappedDrives(

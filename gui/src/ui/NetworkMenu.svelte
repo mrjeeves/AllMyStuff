@@ -6,56 +6,10 @@
   // seeing this device) but the full config is kept; on = re-join with
   // everything (servers, label, roster) intact.
   import { app } from "../store.svelte";
-  import { networkDisplayName, type NetworkSummary, type NetworkConfigFull } from "../types";
 
   function close() {
     app.netMenuOpen = false;
   }
-
-  // One stably-ordered list of every mesh — live and parked — so flipping a
-  // switch only changes its on/off state, never its place in the list. Keyed
-  // and sorted by the portable network_id (which a mesh keeps whether it's on
-  // or off), so a toggle never makes the row jump between groups.
-  interface MeshRow {
-    key: string;
-    configId: string;
-    label: string;
-    on: boolean;
-    live: NetworkSummary | null;
-  }
-  const meshRows = $derived.by((): MeshRow[] => {
-    const live: MeshRow[] = (Array.isArray(app.normalNetworks) ? app.normalNetworks : []).map((n) => ({
-      key: n.network_id || n.config_id,
-      configId: n.config_id,
-      label: app.meshLabel(n),
-      on: true,
-      live: n,
-    }));
-    const off: MeshRow[] = (Array.isArray(app.normalDisabledNets) ? app.normalDisabledNets : []).map(
-      (c: NetworkConfigFull) => ({
-        key: c.network_id || c.id,
-        configId: c.id,
-        // meshLabel so the parked local claiming mesh keeps its short display
-        // name ("Local claiming") instead of its wire label.
-        label: app.meshLabel(c) || networkDisplayName(c),
-        on: false,
-        live: null,
-      }),
-    );
-    // One row per mesh. While a toggle's live/parked refresh is mid-flight a
-    // mesh can sit in both lists for a beat — enabling adds it to `networks`
-    // before `disabledNets` drops it — keyed identically by its portable
-    // network_id. The keyed {#each} below rejects that duplicate key with
-    // `each_key_duplicate`, which crashes the whole app, so collapse by key
-    // here: each mesh shows once, and the live entry wins (a joined mesh is on).
-    const byKey = new Map<string, MeshRow>();
-    for (const row of [...live, ...off]) {
-      if (!byKey.has(row.key)) byKey.set(row.key, row);
-    }
-    return [...byKey.values()].sort(
-      (a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key),
-    );
-  });
 
   // Close on a click anywhere outside the menu (the pill itself stops
   // propagation so it can toggle).
@@ -80,9 +34,9 @@
     </p>
   {/if}
 
-  {#each meshRows as m (m.key)}
-    {@const fleetMesh = !!m.live && app.isFleetMesh(m.live)}
-    {@const claimMesh = app.isLocalClaimMesh({ network_id: m.key })}
+  {#each app.meshRows as m (m.key)}
+    {@const fleetMesh = m.fleet}
+    {@const claimMesh = m.local}
     <div class="row" class:fleet={fleetMesh} class:off={!m.on}>
       <span class="row-dot" class:live={m.on}></span>
       <div class="row-main">
@@ -91,7 +45,7 @@
           {#if claimMesh}
             {m.on ? "claiming & local pairing: this LAN only" : "off: not discoverable for claiming or pairing"}
           {:else}
-            {m.on ? m.live?.network_id : "disabled: kept for later"}
+            {m.on ? m.key : "disabled: kept for later"}
           {/if}
         </div>
       </div>

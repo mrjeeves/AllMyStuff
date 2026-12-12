@@ -376,10 +376,11 @@ export function desktopColumnPosition(
   tileSize: number,
   canvasHeight: number,
   platform = "windows",
+  minimumRows = 8,
 ): Point {
   const metrics = nativeFileGridMetrics(tileSize, platform);
   const measuredRows = Math.floor(Math.max(metrics.rowHeight, canvasHeight - 48) / metrics.rowHeight);
-  const itemsPerColumn = Math.max(8, measuredRows);
+  const itemsPerColumn = Math.max(1, minimumRows, measuredRows);
   return {
     x: 24 + Math.floor(index / itemsPerColumn) * metrics.columnWidth,
     y: 24 + (index % itemsPerColumn) * metrics.rowHeight,

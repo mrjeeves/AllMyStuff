@@ -10,7 +10,8 @@
   import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
-  let { practiceClaim = false, onPracticeClaim = () => {} }: {
+  let { onboarding = false, practiceClaim = false, onPracticeClaim = () => {} }: {
+    onboarding?: boolean;
     practiceClaim?: boolean;
     onPracticeClaim?: () => void;
   } = $props();
@@ -20,7 +21,8 @@
   // select (the device drawer opens from that). Everything below that touches
   // pointer behaviour is gated on this so desktop stays exactly as it was.
   const mobile = isMobile();
-  const normalMode = $derived(app.uiMode === "normal");
+  // Keep the simplified claim cards exclusively for first-run practice.
+  const normalMode = $derived(onboarding);
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —

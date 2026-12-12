@@ -21,6 +21,9 @@
   let { target }: { target: string } = $props();
 
   let attempted = $state(false);
+  const query = new URLSearchParams(window.location.search);
+  let sourceKey = $state(query.get("source") ?? undefined);
+  let viewOnly = $state(query.get("viewOnly") === "1");
   let savedPopouts = $state<SavedConsolePopout[] | null>(null);
   const restored = new Set<string>();
   const node = $derived(app.machineByAnyId(target));
@@ -42,12 +45,24 @@
   onMount(() => {
     void app.init();
     void savedConsolePopouts(target).then((popouts) => (savedPopouts = popouts));
+    const stop = import("@tauri-apps/api/webviewWindow").then(({ getCurrentWebviewWindow }) =>
+      getCurrentWebviewWindow().listen<[string | null, boolean]>(
+        "allmystuff://console-selection", ({ payload }) => {
+          sourceKey = payload[0] ?? undefined;
+          viewOnly = payload[1];
+          if (!app.consoleNodeId) return;
+          if (viewOnly) app.startViewingOnly();
+          const input = app.consoleVideoInputs(app.consoleNodeId).find(c => consoleVideoLayoutKey(c.id) === sourceKey);
+          if (input) app.setConsoleInput(input.id);
+        },
+      ));
+    return () => { void stop.then(unlisten => unlisten()); };
   });
 
   $effect(() => {
     if (attempted || app.consoleNodeId || stage !== "ready" || savedPopouts === null) return;
     attempted = true;
-    app.openConsoleHere(node!.id);
+    app.openConsoleHere(node!.id, sourceKey, viewOnly);
   });
 
   // Match the saved layout against the console's current sources. A camera
@@ -58,6 +73,10 @@
     for (const cap of app.consoleVideoInputs(id)) {
       const source = consoleVideoLayoutKey(cap.id);
       if (restored.has(source)) continue;
+      if (source === sourceKey) {
+        restored.add(source);
+        continue;
+      }
       const saved = savedPopouts.find((window) => window.source === source);
       if (!saved) continue;
       restored.add(source);

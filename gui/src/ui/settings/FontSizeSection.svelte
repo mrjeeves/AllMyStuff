@@ -23,7 +23,7 @@
 <fieldset disabled={!performancePreferences.ready}>
   <legend>Individual areas</legend>
   <p>Each area scales relative to the overall font size.</p>
-  <FontSizeSlider label="Features" setting="featureFontScale" />
+  <FontSizeSlider label="Tasks" setting="featureFontScale" />
   <FontSizeSlider label="Node graph" setting="graphFontScale" />
   {#if !isMobile()}
     <FontSizeSlider label="Performance popout" setting="popoutFontScale" />

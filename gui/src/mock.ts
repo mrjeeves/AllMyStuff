@@ -219,7 +219,11 @@ export function demoCatalog(): Catalog {
     cap("this", "keyboard", "Magic Keyboard", "input", "source", "keyboard"),
     cap("this", "trackpad", "Trackpad", "input", "source", "touchpad"),
     // Desk PC — the Yeti is the default mic, the Dell the default screen.
-    ...machineCaps("desk"),
+    ...machineCaps("desk").map<Capability>(c => c.origin === "screen"
+      ? { ...c, screen_bounds: [0, 0, 2560, 1440] } : c),
+    { ...cap("desk", "screen:2", "Left", "display", "source", "screen"), screen_bounds: [-1080, -240, 1080, 1920] },
+    { ...cap("desk", "screen:3", "Right", "display", "source", "screen"), screen_bounds: [2560, 0, 1920, 1080] },
+    { ...cap("desk", "screen:4", "Upper", "display", "source", "screen"), screen_bounds: [0, -1440, 2560, 1440] },
     cap("desk", "monitor", "Dell U2720Q", "display", "sink", "display", true),
     cap("desk", "speakers", "Desk speakers", "audio", "sink", "speaker", true),
     cap("desk", "yeti", "Blue Yeti", "audio", "source", "microphone", true),

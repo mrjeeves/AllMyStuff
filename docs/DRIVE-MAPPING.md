@@ -74,9 +74,9 @@ The node and desktop shell also embed the notices; `allmystuff-serve
 
 ## User contract
 
-- **Features → Mapped drives** lists mountable devices in **Available sources**.
-  **Mounted here** opens an active mount in the Files workspace. **Shared by
-  you → Share +** starts the share flow with a source and a recipient.
+- **Tasks → Files & drives → Drives** lists devices under **Available to map**.
+  **Mapped here** opens an active mount in Files. **Share a folder** starts
+  the share flow with a source and a recipient.
 - From another machine's card or remote-control console, **Drives → Map new
   Drive** opens the local OS folder picker. The user may choose a whole drive
   or one folder.

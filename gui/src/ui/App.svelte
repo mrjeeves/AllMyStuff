@@ -293,7 +293,7 @@
   <Toasts />
 {:else}
 <div class="shell">
-  <header class="topbar" class:tasks>
+  <header class="topbar">
     <div class="brand">
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
@@ -309,37 +309,38 @@
         </div>
         <div class="tag">everything you own, wired together</div>
       </div>
+      {#if !tasks}
+        <span class="net-anchor">
+          <button
+            class="chip net"
+            class:live={app.backendConnected && app.normalNetworks.length > 0}
+            onclick={(e) => {
+              e.stopPropagation();
+              app.netMenuOpen = !app.netMenuOpen;
+            }}
+            title="Your meshes: switch them on or off, or open mesh settings"
+            aria-haspopup="menu"
+            aria-expanded={app.netMenuOpen}
+          >
+            <span class="net-dot"></span>
+            <span class="net-label">
+              {!app.backendConnected
+                ? "demo mode"
+                : app.normalNetworks.length > 1
+                  ? `${app.normalNetworks.length} meshes`
+                  : app.activeNormalNetwork
+                    ? app.meshLabel(app.activeNormalNetwork)
+                    : app.normalDisabledNets.length > 0
+                      ? "meshes off"
+                      : "no mesh"}
+            </span>
+            {#if app.normalDisabledNets.length > 0}<span class="net-off" title="{app.normalDisabledNets.length} disabled">+{app.normalDisabledNets.length} off</span>{/if}
+            <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
+          </button>
+          {#if app.netMenuOpen}<NetworkMenu />{/if}
+        </span>
+      {/if}
     </div>
-
-    {#if !tasks}
-    <span class="net-anchor">
-      <button
-        class="chip net"
-        class:live={app.backendConnected && app.normalNetworks.length > 0}
-        onclick={(e) => {
-          e.stopPropagation();
-          app.netMenuOpen = !app.netMenuOpen;
-        }}
-        title="Your meshes: switch them on or off, or open mesh settings"
-        aria-haspopup="menu"
-        aria-expanded={app.netMenuOpen}
-      >
-        <span class="net-dot"></span>
-        {!app.backendConnected
-          ? "demo mode"
-          : app.normalNetworks.length > 1
-            ? `${app.normalNetworks.length} meshes`
-            : app.activeNormalNetwork
-              ? app.meshLabel(app.activeNormalNetwork)
-              : app.normalDisabledNets.length > 0
-                ? "meshes off"
-                : "no mesh"}
-        {#if app.normalDisabledNets.length > 0}<span class="net-off" title="{app.normalDisabledNets.length} disabled">+{app.normalDisabledNets.length} off</span>{/if}
-        <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
-      </button>
-      {#if app.netMenuOpen}<NetworkMenu />{/if}
-    </span>
-    {/if}
 
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
       {#each [
@@ -381,22 +382,23 @@
       {:else if app.claimables.length > 0}
         <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          {app.claimables.length}
-          {tasks ? "to claim" : app.claimables.length === 1 ? "device to claim" : "devices to claim"}
+          {app.claimables.length} to claim
         </button>
       {/if}
       <!-- The refresh control: reconnect the live network(s) — leave and
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
-        aria-label="How it works" aria-haspopup="dialog">
-        <span aria-hidden="true">?</span><span class="help-label">How it works</span>
-      </button>
-      <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
-      <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
-        ⚙
-      </button>
+      <div class="tools">
+        <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
+          aria-label="How it works" aria-haspopup="dialog">
+          <span aria-hidden="true">?</span>
+        </button>
+        <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
+        <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
+          ⚙
+        </button>
+      </div>
     </div>
   </header>
 
@@ -521,7 +523,9 @@
     min-height: 0;
   }
   .topbar {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    container: toolbar / inline-size;
     align-items: center;
     gap: 1rem;
     padding: 0.6rem 1rem;
@@ -533,9 +537,11 @@
   }
   .brand {
     display: flex;
+    min-width: 0;
     align-items: center;
     gap: 0.6rem;
   }
+  .brandtext, .chip.net { white-space: nowrap; }
   .logo {
     width: 1.5rem;
     height: 1.5rem;
@@ -560,14 +566,6 @@
     font-size: 0.72rem;
     color: var(--ink-faint);
   }
-  @media (min-width: 960px) {
-    .topbar.tasks { display: grid; grid-template-columns: 1fr auto 1fr; }
-    .tasks .actions { justify-self: end; }
-  }
-  .tasks .help-label { display:none; }
-  .tasks .actions { flex-wrap:wrap; justify-content:flex-end; }
-  .tasks .nudge { white-space:nowrap; }
-  .tasks .experience-toggle button:not(.lit) { opacity:.76; }
   .experience-toggle {
     margin-left: auto;
     display: inline-grid;
@@ -592,7 +590,7 @@
     font-size: 0.78rem;
     font-weight: 800;
     letter-spacing: 0.02em;
-    opacity: 0.42;
+    opacity: 0.76;
     transition: opacity 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
   }
   .experience-toggle button:hover { opacity: 0.8; }
@@ -605,8 +603,32 @@
   .net-anchor {
     position: relative;
     display: inline-flex;
+    min-width: 0;
+    margin-left: 0.4rem;
+  }
+  .net-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Keep the dropdown inside narrow windows, including at larger font sizes. */
+  @container toolbar (width < 57rem) {
+    .tag, .ver { display: none; }
+    .brand { position: relative; }
+    .net-anchor { position: static; }
+    .net-anchor :global(.net-menu) {
+      inset: calc(100% + 0.45rem) auto auto 0;
+      max-width: calc(100vw - 2rem);
+    }
+  }
+  @container toolbar (width < 45rem) {
+    .brand { flex-wrap: wrap; row-gap: 0.35rem; }
+    .net-anchor { margin-left: 0; max-width: 100%; }
+  }
+  @container toolbar (width < 18rem) {
+    .brand:has(.net-anchor) .brandtext { display: none; }
   }
   .chip.net {
+    min-width: 0;
     cursor: pointer;
     background: var(--danger-soft);
     color: var(--danger);
@@ -653,16 +675,22 @@
   .net-chevron.open {
     transform: rotate(180deg);
   }
-  .actions {
+  .actions, .tools {
     display: flex;
     gap: 0.5rem;
     align-items: center;
+  }
+  .actions {
+    justify-self: end;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   /* The "a device wants to join" nudge — outlined and gently pulsing, with a
      bold exclamation, so a new device asking to join is impossible to miss
      but never alarming. Tapping it opens the code-grid approval popup. */
   .nudge {
     display: inline-flex;
+    white-space: nowrap;
     align-items: center;
     gap: 0.45rem;
     border: 1.5px solid var(--warn);
@@ -736,13 +764,6 @@
   .help:hover {
     border-color: var(--accent);
     background: var(--accent-soft);
-  }
-  .help-label {
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-  @media (max-width: 1040px) {
-    .help-label { display: none; }
   }
   /* Icon-only refresh — same tighter footprint as the gear so the two
      trailing controls read as a pair. */
@@ -879,14 +900,16 @@
      long fleet or mesh name can't push the row off-screen. */
   @media (max-width: 700px) {
     .topbar {
+      display: flex;
       flex-wrap: wrap;
       gap: 0.5rem;
       row-gap: 0.4rem;
       padding: 0.5rem 0.75rem;
       padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
     }
-    .tag {
-      display: none;
+    .brand {
+      flex: 1 1 17rem;
+      flex-wrap: nowrap;
     }
     .actions {
       margin-left: auto;

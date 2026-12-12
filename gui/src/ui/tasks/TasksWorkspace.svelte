@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { app } from "../../store.svelte";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
+  import type { TaskDestination } from "../../task-navigation";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
+  import RoomsTab from "../RoomsTab.svelte";
+  import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
@@ -16,11 +19,10 @@
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
 
-  let { storageAttention, onDismissStorageAttention, performanceMonitor, onPageChange }: {
+  let { storageAttention, onDismissStorageAttention, performanceMonitor }: {
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
-    onPageChange: (page: Page | null) => void;
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
@@ -29,9 +31,9 @@
     remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
   };
-  let page = $state<Page>("home");
-  let filter = $state("All");
-  let selected = $state("");
+  const page = $derived(app.taskLocation.page);
+  let filter = $derived(app.taskLocation.filter ?? "All");
+  let selected = $derived(app.taskLocation.selected ?? "");
   let query = $state("");
   let limit = $state(50);
   let locations = $state<LocalFileLocation[]>([]);
@@ -53,8 +55,9 @@
   const alertCount = $derived(alerts.length + Number(!!storageNotice) + Number(!!health.alerts.length));
 
   $effect(() => {
-    onPageChange(page);
-    return () => onPageChange(null);
+    if (page === "sites" && (!isTauri() || app.backendConnected)) {
+      untrack(() => void app.loadSites());
+    }
   });
 
   let request = 0;
@@ -74,16 +77,14 @@
     limit = 50;
   }
 
-  function navigate(next: Page, subset = "All", key = "") {
+  function navigate(next: TaskDestination, subset = "All", key = "") {
     quick?.cancel();
-    page = next;
     query = "";
-    chooseFilter(subset);
-    selected = key;
+    limit = 50;
+    app.openTask(next, subset, key);
     const index = filtered.findIndex(item => item.key === key);
     if (index >= 50) limit = 50 * Math.ceil((index+1)/50);
     viewport.scrollTop = 0;
-    if (next === "sites") void app.loadSites();
     if (key && next !== "files") void tick().then(() => viewport.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
   }
 
@@ -120,10 +121,11 @@
   function go(item: Item, direct: boolean, source?: string) {
     if (item.action) return launch(item.action);
     remember(item.key);
-    if (item.key === "feature:performance") return navigate("performance");
-    if (item.key === "feature:terminal") return navigate("terminal");
-    if (item.key === "feature:files") return navigate("files");
-    if (item.key === "feature:mapped-drives") return navigate("files", "Drives");
+    if (item.shortcut) {
+      const target = item.shortcut;
+      if ("settings" in target) return app.openSettings(target.settings);
+      return navigate(target.task);
+    }
     if ((direct || item.page === "home" || item.page === "support" || item.page === "terminal") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
@@ -131,6 +133,13 @@
       if (access.sites) return app.openConsoleKind(item.node.id,"sites");
     }
     navigate(item.page,"All",item.key);
+  }
+
+  function changeAutoHideMouse(input: HTMLInputElement) {
+    void saveAutoHideMouse(input.checked).catch(() => {
+      input.checked = $autoHideMouse === true;
+      app.toast("warn", "Couldn’t save Auto-Hide Mouse");
+    });
   }
 
   function addDevice() {
@@ -196,8 +205,20 @@
           {/if}
         </div>
         {#if page === "home"}{@render search("Search all your stuff")}{/if}
+        {#if page === "remote" && !isMobile()}
+          <label class="auto-hide" title="Capture the mouse on click in any fullscreen remote display">
+            <input type="checkbox" checked={$autoHideMouse === true} disabled={$autoHideMouse === null}
+              onchange={(event) => changeAutoHideMouse(event.currentTarget)} />
+            Auto-Hide Mouse
+          </label>
+        {/if}
         {#if page === "home" || page === "remote"}
           <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
+        {:else if page === "rooms"}
+          <div class="room-actions">
+            <button class="btn small" onclick={() => app.roomsDialog = "join"}>Join with an ID</button>
+            <button class="action" onclick={() => app.roomsDialog = "create"}><Icon name="add" />Create room</button>
+          </div>
         {:else if page === "sharing"}
           <button class="action" onclick={() => launch("share")}><Icon name="add" />New share</button>
         {:else if page === "sites"}
@@ -225,7 +246,7 @@
                 <!-- Revisit a device in its chooser. Opening a recent item
                      must never implicitly take control or repeat a change. -->
                 <button title={item.title + " · " + item.detail} onclick={() => go(item, item.page !== "remote")}>
-                  <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.action ?? item.kind} /></span>
+                  <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
                   <span class="description">
                     <strong>{item.title}</strong>
                     <small>{item.page === "remote" ? pages.remote + " · " + item.status : item.detail}</small>
@@ -254,6 +275,8 @@
             </div>
           </section>
         </div>
+      {:else if page === "rooms"}
+        <RoomsTab mode="directory" />
       {:else if page === "performance"}
         <PerformanceWorkspace monitor={performanceMonitor} />
       {:else if page === "terminal"}
@@ -339,7 +362,8 @@
 {/snippet}
 
 <style>
-  .tasks { display:flex; flex:1; min-width:0; background:var(--bg); font-size:calc(.8 * var(--features-font-unit,1rem)); }
+  .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); display:flex; flex:1; min-width:0; background:var(--bg); font-size:calc(.8 * var(--ui-font-unit)); }
+  .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .row > span:first-child,.recent .symbol { color:var(--tone); }
   .tasks :global(:is([data-kind=Folders],[data-kind=Drives],[data-kind=map])) { --tone:var(--m-storage); }
@@ -369,7 +393,8 @@
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
-  .head>div { margin-right:auto; }
+  .head>div:first-child { margin-right:auto; }
+  .room-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.7em; }
   h1,.body :global(h2),h3,p { margin:0; }
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack, type Snippet } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
@@ -99,7 +99,7 @@
   import FilesStorageNotice from "./FilesStorageNotice.svelte";
 
   let { initialLocation = null, initialDirectory = null, storageAttention = null, onDismissStorageAttention = () => {},
-    onNavigatorChange, task, active = true }: {
+    task, active = true }: {
     task?: {
       drives: FilesDriveList;
       compact: boolean;
@@ -113,7 +113,6 @@
     initialDirectory?: string | null;
     storageAttention?: FilesStorageAttention | null;
     onDismissStorageAttention?: () => void;
-    onNavigatorChange?: (content: Snippet | undefined) => void;
   } = $props();
 
 
@@ -1893,7 +1892,6 @@
 
   onMount(() => {
     // Both placements use the same directory, selection, and transfer state.
-    onNavigatorChange?.(navigatorContent);
     window.addEventListener("keydown", fileCommandKeydown);
     window.addEventListener("contextmenu", showWorkspaceContextMenu);
     let mounted = true;
@@ -2060,7 +2058,6 @@
       stopSaved = unlisten;
     });
     return () => {
-      onNavigatorChange?.(undefined);
       window.removeEventListener("keydown", fileCommandKeydown);
       window.removeEventListener("contextmenu", showWorkspaceContextMenu);
       mounted = false;
@@ -4689,7 +4686,7 @@ function newTransferId(): string {
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
 <section class="files-workspace" class:task-browser={!!task} class:compact={task?.compact}
-  class:storage-attention={storageAttention !== null} class:docked-navigator={!!onNavigatorChange}
+  class:storage-attention={storageAttention !== null}
   class:places-hidden={!showPlaces} class:preview-hidden={!showPreview}
   style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application"
   aria-label="Files workspace" tabindex="-1" oncontextmenu={(event) => event.preventDefault()} onpointerdown={(event) => {
@@ -4778,25 +4775,23 @@ function newTransferId(): string {
     <FilesStorageNotice attention={storageAttention} ondismiss={onDismissStorageAttention} />
   {/if}
 
-  {#if !onNavigatorChange}
-    <aside class="places" class:collapsed={!showPlaces} onclickcapture={e => {
-      if (drawer && (e.target as Element).closest(".local-places button,.tree-root,.folder-label,.mapped-drive,.computer-tree button")) drawer = null;
-    }}>
-      <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
-        onpointerdown={(event) => resizeSidebar(event, "places")}></button>
-      {#if !task}
-        <div class="sidebar-head">
-          <b>Navigator</b>
-          <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
-        </div>
-      {/if}
-      {#if showPlaces}
-        <div class="sidebar-body">
-          {@render navigatorContent()}
-        </div>
-      {/if}
-    </aside>
-  {/if}
+  <aside class="places" class:collapsed={!showPlaces} onclickcapture={e => {
+    if (drawer && (e.target as Element).closest(".local-places button,.tree-root,.folder-label,.mapped-drive,.computer-tree button")) drawer = null;
+  }}>
+    <button class="resize-edge places-edge" aria-label="Resize Navigator" title="Drag to resize"
+      onpointerdown={(event) => resizeSidebar(event, "places")}></button>
+    {#if !task}
+      <div class="sidebar-head">
+        <b>Navigator</b>
+        <button class="sidebar-toggle" title="Show or hide Navigator" aria-label="Show or hide Navigator" onclick={togglePlaces}>{placesOpen ? "‹" : "›"}</button>
+      </div>
+    {/if}
+    {#if showPlaces}
+      <div class="sidebar-body">
+        {@render navigatorContent()}
+      </div>
+    {/if}
+  </aside>
 
   <main class="browser" class:local-copies={localCopiesView} use:measureCanvas style={wallpaper ? `--files-wallpaper:url("${wallpaper.replaceAll('"', '%22')}")` : ""}>
     {#if nativeDropTargetLabel}<div class="native-drop-hint">Copy to <b>{nativeDropTargetLabel}</b></div>{/if}
@@ -5246,7 +5241,7 @@ function newTransferId(): string {
 
 <style>
   .files-workspace {
-    --ui-font-unit: var(--features-font-unit, 1rem);
+    --ui-font-unit: var(--tasks-font-unit, 1rem);
     font-size: var(--ui-font-unit);
     --sidebar-cap: max(2.5rem, calc((100% - 9rem) / 2));
     --navigator-track: min(var(--places-width, 14rem), var(--sidebar-cap));
@@ -5261,7 +5256,6 @@ function newTransferId(): string {
     container-type: inline-size;
   }
   .files-workspace.storage-attention { grid-template-rows: auto auto minmax(0, 1fr); }
-  .files-workspace.docked-navigator { grid-template-columns: minmax(0, 1fr) var(--preview-track); }
   .files-workspace.preview-hidden { --preview-track: 2.5rem; }
   .files-workspace.places-hidden { --navigator-track: 2.5rem; }
   button, input { font: inherit; }

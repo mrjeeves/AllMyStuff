@@ -36,8 +36,18 @@
     if (item) select(item);
     else app.toast("warn", "Choose a local folder or pin a mapped drive.");
   }
-  const results = $derived(items.filter(item => (filter === "All" || item.kind === filter)
-    && matches(item, picking === null ? query : search)));
+  const results = $derived.by(() => {
+    const term = (picking === null ? query : search).trim().toLowerCase();
+    const rows = items.filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
+    // Enter should open Services for both "Services" and its old name
+    // "Sites", even when an individual share also contains the word.
+    if (term) {
+      const exact = rows.findIndex(item => item.shortcut && (item.title.toLowerCase() === term
+        || item.shortcut.id.replaceAll("-", " ") === term));
+      if (exact > 0) rows.unshift(...rows.splice(exact, 1));
+    }
+    return rows;
+  });
 
   function changeLayout(layout: Layout) {
     swapping = null;
@@ -145,7 +155,7 @@
     <div class="results">
       {#each results.slice(0,limit) as item}
         <button class="pick" onclick={() => select(item)}>
-          <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={24} /></span>
+          <span class="symbol" data-kind={item.kind}><Icon name={item.icon ?? item.kind} size={24} /></span>
           <span class="copy"><strong>{item.title}</strong><small>{[item.group?.label, item.detail, item.status].filter(Boolean).join(" · ")}</small></span>
           <Icon name={picking === null ? "next" : "add"} />
         </button>
@@ -184,7 +194,7 @@
               onclick={() => { if (draft) draft.slots[i] = null; swapping = null; }}>×</button>
           </div>
           <button class="pick" aria-label={"Change slot " + (i+1)} onclick={() => edit(i)}>
-            <span class="symbol"><Icon name={item?.kind ?? "add"} size={24} /></span>
+            <span class="symbol"><Icon name={item?.icon ?? item?.kind ?? "add"} size={24} /></span>
             <span class="copy"><strong>{item?.title ?? pin?.title ?? "Add shortcut"}</strong>
               <small>{item?.kind ?? (pin ? "Unavailable" : "")}</small></span><Icon name="next" />
           </button>
@@ -213,9 +223,9 @@
           </div>
         {:else}
           <button class="shortcut" onclick={() => go(item,true)} title={item.detail}>
-            <span class="symbol art"><Icon name={item.action ?? item.kind} size={big ? 65 : 43} /></span>
+            <span class="symbol art"><Icon name={item.icon ?? item.action ?? item.kind} size={big ? 65 : 43} /></span>
             <span class="copy">
-              <small class="kind">{item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
+              <small class="kind">{item.shortcut && "settings" in item.shortcut ? "Settings" : item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
                 {#if item.status}<span class:live={item.live}>● {item.status}</span>{/if}
               </small>
               <strong>{item.title}</strong><small>{item.mapping ? app.siteUrl(item.mapping) : item.detail}</small>

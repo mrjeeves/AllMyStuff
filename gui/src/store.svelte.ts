@@ -23,7 +23,7 @@ import {
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
-import { workspaceFeatures, type WorkspaceFeatureId } from "./workspace-features";
+import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation, type UiMode } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { ActiveStreamTune } from "./stream-tune";
@@ -646,9 +646,6 @@ function loadRememberedDevices(): string[] {
   }
 }
 
-type UiMode = "tasks" | "features" | "advanced";
-const UI_MODE_STORE_KEY = "allmystuff.uiMode.v1";
-const WORKSPACE_FEATURE_STORE_KEY = "allmystuff.workspaceFeature.v1";
 const FILES_SETTINGS_STORE_KEY = "allmystuff.filesSettings.v1";
 
 export interface FilesSettings {
@@ -682,16 +679,6 @@ function loadFilesSettings(): FilesSettings {
   }
 }
 
-/** Tasks replaces Normal. Keep existing Features and device graph selections. */
-function loadUiMode(): UiMode {
-  try {
-    const mode = localStorage.getItem(UI_MODE_STORE_KEY);
-    return mode === "features" || mode === "advanced" ? mode : "tasks";
-  } catch {
-    return "tasks";
-  }
-}
-
 class AppStore {
   // Under the real app the graph is built entirely from the live scan + mesh
   // presence, so it starts empty and fills with *your* stuff. The demo
@@ -703,11 +690,8 @@ class AppStore {
   private durableShares = $state<Share[]>([]);
 
   // ---- interaction state ------------------------------------------
-  uiMode = $state<UiMode>(loadUiMode());
-  workspaceFeature = $state<WorkspaceFeatureId | null>(null);
-  sidebarOpen = $state(false);
-  filesWorkspaceOpen = $state(false);
-  filesWorkspaceDirectory = $state<string | null>(null);
+  uiMode = $state<UiMode>("tasks");
+  taskLocation = $state<TaskLocation>({ page: "home" });
   roomsDialog = $state<"join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
@@ -2794,73 +2778,43 @@ class AppStore {
   }
 
   // ---- selection ---------------------------------------------------
-  restoreWorkspaceFeature() {
-    let saved: string | null;
+  /** Called only by the main window. Popouts must never migrate or
+   *  overwrite the desktop's last workspace. */
+  restoreWorkspace() {
     try {
-      saved = localStorage.getItem(WORKSPACE_FEATURE_STORE_KEY);
-    } catch {
-      return;
-    }
-    const feature = workspaceFeatures.find(({ id }) => id === saved)?.id;
-    if (feature === "files") {
-      this.openFilesWorkspace();
-    } else if (feature && this.uiMode === "features") {
-      this.openFeature(feature);
-    }
+      const saved = readWorkspace(localStorage);
+      this.uiMode = saved.mode;
+      this.taskLocation = taskLocation(saved.task);
+      if (saved.settings) {
+        this.openSettings(saved.settings === "always_on" && isMobile() ? "this_device" : saved.settings);
+      }
+      saveWorkspace(localStorage, saved.mode, saved.task);
+    } catch { /* Storage may be unavailable in a private session. */ }
   }
 
-  private saveWorkspaceFeature(feature: WorkspaceFeatureId | null) {
-    try {
-      if (feature) localStorage.setItem(WORKSPACE_FEATURE_STORE_KEY, feature);
-      else localStorage.removeItem(WORKSPACE_FEATURE_STORE_KEY);
-    } catch {
-      /* private mode — the feature stays selected for this session */
-    }
+  private rememberWorkspace() {
+    const { page, filter } = this.taskLocation;
+    const task = page === "files" && (filter === "Drives" || filter === "Available") ? "drives" : page;
+    try { saveWorkspace(localStorage, this.uiMode, task); } catch { /* session only */ }
   }
 
   setUiMode(mode: UiMode, persist = true) {
     this.netMenuOpen = false;
     this.uiMode = mode;
-    this.workspaceFeature = null;
-    this.sidebarOpen = false;
-    this.filesWorkspaceOpen = false;
-    if (mode !== "advanced") {
-      // Tasks and Features have no device drawer or card drop-outs. Clear their
-      // latent state so switching back never acts on a stale selection.
+    if (mode === "tasks") {
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
-    if (!persist) return;
-    this.saveWorkspaceFeature(null);
-    try {
-      localStorage.setItem(UI_MODE_STORE_KEY, mode);
-    } catch {
-      /* private mode — keep the choice for this session */
-    }
+    if (persist) this.rememberWorkspace();
   }
 
-  openFeature(feature: WorkspaceFeatureId | null) {
-    if (feature === "files") {
-      if (!this.filesWorkspaceOpen && this.uiMode !== "features") this.setUiMode("features");
-      this.workspaceFeature = null;
-      this.openFilesWorkspace();
-      return;
-    }
-    if (this.uiMode !== "features" || this.filesWorkspaceOpen) this.setUiMode("features");
-    this.workspaceFeature = feature;
-    this.sidebarOpen = feature === "sites" || feature === "support";
-    this.saveWorkspaceFeature(feature);
-  }
-
-  openFilesWorkspace(directory?: string) {
-    if (!this.filesWorkspaceOpen) this.filesWorkspaceDirectory = directory ?? null;
-    this.filesWorkspaceOpen = true;
-    this.sidebarOpen = true;
-    this.saveWorkspaceFeature("files");
+  openTask(task: TaskDestination, filter?: string, selected?: string) {
+    this.taskLocation = taskLocation(task, filter, selected);
+    this.setUiMode("tasks");
   }
 
   openDevices() {
-    this.setUiMode("advanced");
+    this.setUiMode("devices");
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {
@@ -2889,7 +2843,7 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
-    if (this.uiMode !== "advanced" || this.filesWorkspaceOpen) this.openDevices();
+    if (this.uiMode !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;
@@ -3699,9 +3653,9 @@ class AppStore {
 
   /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
-    this.openFeature("support");
-    const c = this.cecCustomers.find((x) => x.node && sameMachine(x.node, nodeId));
-    if (c?.node && !this.cecDialing) void this.reconnectCec(c.node);
+    const peer = this.cecPeerFor(nodeId);
+    this.openTask("support", "Offer");
+    if (peer && !this.cecDialing) void this.reconnectCec(peer.node);
   }
 
   /** Start the console session *in this window* — the body of a console
@@ -5534,11 +5488,6 @@ class AppStore {
   /** Whether this machine currently advertises a discovered service. */
   isExposed(siteId: string): boolean {
     return siteId in this.exposedSites;
-  }
-
-  /** The name this machine advertises a service under (empty = default). */
-  exposeName(siteId: string): string {
-    return this.exposedSites[siteId] ?? "";
   }
 
   /** Expose one of this machine's listening services to the mesh under

@@ -12,11 +12,20 @@
   let { item }: { item: Item } = $props();
   let source = $state<string>();
   let viewOnly = $state(false);
-  let name = $state("");
+  let name = $derived(item.filter === "Hosted" ? item.title : "");
   let sharing = $state.raw<ReturnType<typeof SharingConnections>>();
   const node = $derived(item.node);
   const access = $derived(app.consoleAccess(node));
   const mapping = $derived(item.mapping);
+  const streams = $derived.by(() => {
+    if (item.page !== "remote" || !node || !access.remote) return [];
+    return app.catalog.routes.flatMap(route => {
+      if (route.media !== "display") return [];
+      const from = app.capabilityForDisplay(route.from);
+      const to = app.capabilityForDisplay(route.to);
+      return from && to && app.isMe(to.node) && app.machineByAnyId(from.node)?.id === node.id ? [from.label] : [];
+    });
+  });
 
   onMount(() => {
     if (item.partner) void sharing?.showPartner(item.partner, item.grant, false);
@@ -31,6 +40,7 @@
   </header>
   {#if item.page === "remote" && node}
     {#if access.remote}
+      {#if streams.length}<small class="live">Streaming here · {streams.join(", ")}</small>{/if}
       <strong>Choose a display</strong>
       <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
       <strong>Session mode</strong>
@@ -73,6 +83,14 @@
     {:else if item.portId}
       {@const portId = item.portId}
       {#if item.filter === "Hosted"}
+        <form class="rename" onsubmit={event => {
+          event.preventDefault();
+          const next = name.trim();
+          if (next && next !== item.title && app.isExposed(portId)) void app.expose(portId, next);
+        }}>
+          <label>Service name<input bind:value={name} placeholder={item.title} /></label>
+          <button class="btn small" disabled={!name.trim() || name.trim() === item.title}>Rename</button>
+        </form>
         <div class="buttons">
           {#if item.open}<button class="btn primary" onclick={item.open}>Open ↗</button>{/if}
           <button class="btn" onclick={() => app.unexpose(portId)}>Stop hosting</button>
@@ -104,6 +122,8 @@
   .mode button { flex:1; padding:.6em; color:var(--ink-soft); border-radius:.45em; border:1px solid transparent; background:none; }
   .mode button[aria-pressed=true],.mode button:hover:enabled { color:var(--ink); background:var(--surface-2); border-color:var(--line-strong); }
   label { display:grid; gap:.5em; }
+  .rename { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:.65em; }
+  .rename input { min-width:0; }
   input { background:var(--bg); border:1px solid var(--line-strong); border-radius:.55em; padding:.65em; font:inherit; color:var(--ink); min-width:0; }
   input:focus { outline:1px solid var(--accent-ink); }
 </style>

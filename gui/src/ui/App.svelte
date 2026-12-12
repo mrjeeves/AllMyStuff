@@ -1,10 +1,8 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
-  import type { WorkspaceFeatureId } from "../workspace-features";
-  import { useFeaturePreviewData } from "../feature-preview-data.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -51,8 +49,6 @@
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
-  import FeatureNavigation from "./FeatureNavigation.svelte";
-  import FeatureWorkspace from "./FeatureWorkspace.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
   import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
@@ -82,13 +78,13 @@
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
-  if (mainWindow) app.restoreWorkspaceFeature();
+  if (mainWindow) app.restoreWorkspace();
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {
     const root = document.documentElement;
     root.style.fontSize = `${performancePreferences.current.overallFontScale}%`;
-    root.style.setProperty("--features-font-unit", performancePreferences.fontUnit("featureFontScale"));
+    root.style.setProperty("--tasks-font-unit", performancePreferences.fontUnit("featureFontScale"));
     root.style.setProperty("--graph-font-unit", performancePreferences.fontUnit("graphFontScale"));
     root.style.setProperty("--console-font-unit", performancePreferences.fontUnit("consoleFontScale"));
   });
@@ -105,21 +101,9 @@
   let refreshSpin = $state(false);
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
-  let filesNavigator = $state<Snippet>();
-  let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
-  let navigationPreview = $state<WorkspaceFeatureId | null>(null);
-  const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
-  let taskPage = $state<string | null>(null);
-  const performanceMonitor = usePerformanceMonitor(mainWindow, () =>
-    !app.filesWorkspaceOpen && (app.uiMode === "tasks" ? taskPage === "performance"
-      : app.uiMode === "features" && app.workspaceFeature === "performance"));
-  const previewData = useFeaturePreviewData(
-    (feature) => gridVisible || navigationPreview === feature,
-    () => performanceMonitor.history,
-    () => performanceMonitor.temperatures,
-  );
-  const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
-  const tasks = $derived(activeWorkspaceMode === "tasks");
+  const tasks = $derived(app.uiMode === "tasks");
+  const taskPage = $derived(tasks ? app.taskLocation.page : null);
+  const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -138,19 +122,16 @@
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
     modeBeforeTour = app.uiMode;
-    app.setUiMode("advanced", false);
+    app.setUiMode("devices", false);
     tourStep = "name";
   });
 
   $effect(() => {
-    if (app.filesWorkspaceOpen || taskPage === "files") void refreshFleetStorageHealth();
+    if (taskPage === "files") void refreshFleetStorageHealth();
   });
 
   function closeTour(restoreMode: boolean) {
-    if (restoreMode) {
-      app.setUiMode(modeBeforeTour, false);
-      app.restoreWorkspaceFeature();
-    }
+    if (restoreMode) app.setUiMode(modeBeforeTour, false);
     tourStep = null;
     practiceOpen = false;
     practiceComplete = false;
@@ -164,14 +145,7 @@
     app.roomDraftOpen = false;
   }
 
-  function selectFeature(feature: WorkspaceFeatureId | null) {
-    featureWorkspace?.resetScroll();
-    app.openFeature(feature);
-    if (feature === "always-on" && !isMobile()) {
-      void app.loadUpdateStatus();
-      void app.loadLatestRelease();
-    }
-  }
+
   const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
@@ -259,7 +233,8 @@
       void onPerformanceDestination((destination) => {
         if (destination === "storage") app.openSettings("files");
         else if (destination === "private-networking") app.openSettings("networks");
-        else selectFeature(destination);
+        else if (destination === "always-on") app.openSettings("always_on");
+        else app.openTask("remote");
       }).then((stop) => {
         if (mounted) stopPerformanceDestination = stop;
         else stop();
@@ -290,7 +265,7 @@
 <svelte:window onkeydown={(event) => {
   if (mainWindow && event.ctrlKey && event.altKey && event.shiftKey && event.key.toLowerCase() === "c") {
     event.preventDefault();
-    selectFeature("support");
+    app.openTask("support");
   }
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
@@ -370,17 +345,13 @@
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
       {#each [
         ["tasks", "Tasks", "Quick access and everyday tasks"],
-        ["features", "Features", "Explore AllMyStuff by feature"],
-        ["advanced", "Devices", "Device graph and connection tools"],
+        ["devices", "Devices", "Device graph and connection tools"],
       ] as choice}
         <button
-          class:lit={activeWorkspaceMode === choice[0]}
-          aria-pressed={activeWorkspaceMode === choice[0]}
+          class:lit={app.uiMode === choice[0]}
+          aria-pressed={app.uiMode === choice[0]}
           title={choice[2]}
-          onclick={() => {
-            featureWorkspace?.resetScroll();
-            app.setUiMode(choice[0] as typeof app.uiMode);
-          }}
+          onclick={() => app.setUiMode(choice[0] as typeof app.uiMode)}
         >{choice[1]}</button>
       {/each}
     </div>
@@ -430,34 +401,17 @@
     </div>
   </header>
 
-  {#if !tasks}
-    <FeatureNavigation {previewData} onPreviewChange={(feature) => (navigationPreview = feature)} onSelect={selectFeature} />
-  {/if}
-
   <main class="stage">
     {#if tasks}
       <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-        {performanceMonitor} onPageChange={page => taskPage = page} />
+        {performanceMonitor} />
     {:else}
-    <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
-    <div class="workspace">
-      <div class="graph-surface" hidden={app.filesWorkspaceOpen || app.uiMode === "features"}>
+      <Sidebar storageNotice={filesStorageAttention?.message} />
+      <div class="workspace">
         <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
           onPracticeClaim={() => (practiceOpen = true)} />
       </div>
-      {#if app.uiMode === "features" && !app.filesWorkspaceOpen}
-        <div class="features-layer">
-          <FeatureWorkspace bind:this={featureWorkspace} {previewData} {performanceMonitor} onSelect={selectFeature} />
-        </div>
-      {/if}
-      {#if app.filesWorkspaceOpen}
-        <section class="files-layer" aria-label="Fleetfiles workspace">
-          <FilesWorkspace initialDirectory={app.filesWorkspaceDirectory} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-            onNavigatorChange={(navigator) => { filesNavigator = navigator; }} />
-        </section>
-      {/if}
-    </div>
-    {#if app.uiMode === "advanced" && !tourStep}<NodeDrawer />{/if}
+      {#if !tourStep}<NodeDrawer />{/if}
     {/if}
     <RoomPanel />
   </main>
@@ -551,7 +505,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.settingsOpen || (!(tasks && taskPage === "support") && (app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen))}
+  {#if app.settingsOpen || taskPage !== "support"}
     <CecApprovalPrompt />
   {/if}
   <Toasts />
@@ -562,7 +516,7 @@
   .mobile-support-chat { position: fixed; inset: 0; z-index: 55; }
 
   .shell {
-    --performance-font-unit: var(--features-font-unit, 1rem);
+    --performance-font-unit: var(--tasks-font-unit, 1rem);
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -619,7 +573,7 @@
   .experience-toggle {
     margin-left: auto;
     display: inline-grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     align-items: center;
     gap: 0.2rem;
     padding: 0.25rem;
@@ -816,12 +770,7 @@
     min-height: 0;
     display: flex;
   }
-  .workspace { position: relative; flex: 1; min-width: 0; min-height: 0; }
-  .graph-surface { display: flex; height: 100%; }
-  .graph-surface[hidden] { display: none; }
-  .features-layer, .files-layer { position: absolute; inset: 0; background: var(--bg); }
-  .features-layer { z-index: 9; }
-  .files-layer { z-index: 10; display: flex; flex-direction: column; }
+  .workspace { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
   .room-backdrop { position: absolute; inset: 0; background: transparent; border: none; }
   .room-manager { z-index: 76; }
   .room-manager-panel {

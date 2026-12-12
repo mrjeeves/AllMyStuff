@@ -1,6 +1,65 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { board, boardKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
+import { readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
+
+function workspaceStorage(mode, feature) {
+  const values = new Map();
+  if (mode) values.set("allmystuff.uiMode.v1", mode);
+  if (feature) values.set("allmystuff.workspaceFeature.v1", feature);
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+}
+
+test("old feature selections and saved shortcut IDs resolve to the same Tasks destination", () => {
+  const routes = {
+    "remote-control": "remote", sites: "sites", files: "files", "mapped-drives": "drives",
+    rooms: "rooms", sharing: "sharing", terminal: "terminal", support: "support", performance: "performance",
+  };
+  for (const [id, task] of Object.entries(routes)) {
+    const storage = workspaceStorage("features", id);
+    assert.equal(shortcuts.find(link => link.id === id)?.task, task);
+    const saved = readWorkspace(storage);
+    assert.deepEqual(saved, { mode: "tasks", task });
+    saveWorkspace(storage, saved.mode, saved.task);
+    assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
+    assert.deepEqual(readWorkspace(storage), saved);
+  }
+  assert.equal(taskLocation("drives").page, "files");
+  assert.equal(taskLocation("drives").filter, "Drives");
+});
+
+test("Settings destinations open once after migration and leave pins and Recent intact", () => {
+  for (const [id, settings] of Object.entries({ "always-on": "always_on", "private-networking": "networks", agents: "agents" })) {
+    const storage = workspaceStorage("features", id);
+    const key = "feature:" + id;
+    const pins = board("Grid", [{ key, title: id }, null, { key: "feature:rooms", title: "Rooms" }]);
+    writeBoard(storage, pins);
+    storage.setItem(recentKey, JSON.stringify([key, "feature:sites"]));
+    const saved = readWorkspace(storage);
+    assert.deepEqual(saved, { mode: "tasks", task: "home", settings });
+    saveWorkspace(storage, saved.mode, saved.task);
+    assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "home" });
+    assert.deepEqual(readBoard(storage), pins);
+    assert.deepEqual(readRecent(storage), [key, "feature:sites"]);
+  }
+});
+
+test("Devices keeps the last Tasks destination, including the old Files overlay exception", () => {
+  const storage = workspaceStorage("advanced", "rooms");
+  assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "home" });
+  saveWorkspace(storage, "devices", "drives");
+  assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "drives" });
+  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "files")), { mode: "tasks", task: "files" });
+  for (const mode of [undefined, "normal", "features", "tasks"]) {
+    const invalid = workspaceStorage(mode, "obsolete");
+    invalid.setItem("allmystuff.task.v1", "constructor");
+    assert.deepEqual(readWorkspace(invalid), { mode: "tasks", task: "home" });
+  }
+});
 
 test("Recent keeps six distinct targets in use order independently of pinned slots", () => {
   const previous = ["files", "remote:desktop", "toolbox", "map", "host", "share"];

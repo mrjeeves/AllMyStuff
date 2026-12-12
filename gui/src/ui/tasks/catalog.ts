@@ -4,15 +4,10 @@ import { inFleetOrder, type FleetIdentity } from "../../fleet-order";
 import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
-import { workspaceFeatures } from "../../workspace-features";
-import { featureGraph } from "../../workspace-feature-graph";
+import { pages, shortcuts, type Page, type ShortcutTarget } from "../../task-navigation";
 import type { Shortcut } from "../../quick-access";
 
-export const pages = {
-  home: "Overview", remote: "Remote control", files: "Files & drives",
-  sites: "Services", sharing: "Sharing", support: "Support", terminal: "Terminal", performance: "Performance",
-};
-export type Page = keyof typeof pages;
+export { pages, type Page };
 export const actions = {
   map: "Map a drive", share: "Share a folder", host: "Host a service",
   use: "Use a service", help: "Get help", offer: "Help someone",
@@ -48,6 +43,8 @@ export type Item = {
   partner?: string;
   grant?: string;
   action?: Action;
+  shortcut?: ShortcutTarget;
+  icon?: string;
 };
 
 // Always pass the displayed selection, even if the user never touched the
@@ -61,7 +58,7 @@ export function connectDisplay(node: MeshNode, source?: string, viewOnly = false
 }
 
 export function matches(item: Item, query: string) {
-  const text = [item.kind, item.title, item.detail, item.group?.label, item.filter, item.status, item.node?.label,
+  const text = [item.kind, item.title, item.detail, item.shortcut?.id.replaceAll("-", " "), item.group?.label, item.filter, item.status, item.node?.label,
     item.mapping && app.siteUrl(item.mapping)].join(" ").toLowerCase();
   return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word));
 }
@@ -78,9 +75,8 @@ export function folderShortcut(path: string): Item | undefined {
 
 export function catalog(locations: LocalFileLocation[]): Item[] {
   const items: Item[] = [];
-  const devices = app.catalog.nodes.filter(n => isAppNode(n) && !app.isCecOnlyNode(n) && !app.isMe(n.id))
-    .sort(compareFleetDevices);
-  const computers = devices.filter(n => !app.isKvm(n) && app.consoleAccess(n).remote);
+  const devices = app.catalog.nodes.filter(n => isAppNode(n) && !app.isCecOnlyNode(n)).sort(compareFleetDevices);
+  const computers = devices.filter(n => !app.isMe(n.id) && !app.isKvm(n) && app.consoleAccess(n).remote);
   const hardware = [...app.hardwareKvms].sort(compareFleetDevices);
   const device = (node: MeshNode, parent?: Item): Item => {
     const kvm = app.isKvm(node);
@@ -107,17 +103,21 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   for (const kvm of hardware) if (!nested.has(kvm.id)) remote.push(device(kvm));
   items.push(...inFleetOrder(remote));
 
-  // Use the same authorized, fleet-sorted hosts as Features, including
-  // terminal-only grants that don't appear in Remote control.
-  for (const branch of featureGraph("terminal")?.branches ?? []) {
-    const hosts = branch.nodes.map((host): Item => ({
-      key: "terminal:" + canonicalNodeId(host.id), title: host.name, kind: "Terminals",
-      page: "terminal", node: host.device, filter: branch.name, detail: host.detail,
-      group: branch.id === "local" ? { key: "local", label: "This computer" } : fleetGroupForDevice(host.device),
-      status: host.state, live: host.live, open: host.open,
-    }));
-    items.push(...inFleetOrder(hosts));
+  // A terminal-only grant does not require access to the remote desktop.
+  const hosts: Item[] = [];
+  for (const node of devices) {
+    if (!app.consoleAccess(node).terminal) continue;
+    const local = app.isMe(node.id);
+    hosts.push({
+      key: "terminal:" + canonicalNodeId(node.id), title: displayName(node), kind: "Terminals",
+      page: "terminal", node, filter: local ? "Local shell" : "Authorized hosts",
+      detail: local ? "Terminal on this device" : "Open or join a shell",
+      group: local ? { key: "local", label: "This computer" } : fleetGroupForDevice(node),
+      status: node.online ? "Online" : "Offline", live: node.online,
+      open: node.online ? () => app.openTerminal(node.id) : undefined,
+    });
   }
+  items.push(...inFleetOrder(hosts));
 
   items.push({ key: "files", title: "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
     detail: "Fleetfiles desktop" });
@@ -192,6 +192,10 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   const shares: Item[] = [];
   for (const { person, sharedByYou, sharedWithYou } of app.sharePartners) {
     const { group } = sharingConnectionGroup(person);
+    if (!sharedByYou.length && !sharedWithYou.length) shares.push({
+      key: "connection:" + person.id, title: person.name, kind: "Shares", page: "sharing",
+      filter: "Connections", group, detail: "No active grants", partner: person.id,
+    });
     for (const [filter, grants] of [["By you", sharedByYou], ["With you", sharedWithYou]] as const) {
       for (const { grant } of grants) shares.push({
         key: JSON.stringify(["share", person.id, filter, grant.id]), title: grant.label || MEDIA[grant.media].label,
@@ -208,20 +212,12 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   if (isTauri() && !isMobile()) items.push({ key: "toolbox", title: "Local Toolbox", kind: "Support",
     page: "support", filter: "", detail: "Check this computer", open: () => app.openToolbox() });
-  for (const feature of workspaceFeatures) {
-    const id = feature.id;
-    const task = id === "performance" || id === "terminal" || id === "files" || id === "mapped-drives";
-    items.push({ key: "feature:" + id, title: feature.title,
-      kind: "Tasks", page: "home", filter: "", detail: task ? "Tasks" : "Features",
-      open: task ? undefined : () => app.openFeature(id) });
+  for (const shortcut of shortcuts) {
+    if (shortcut.id === "always-on" && isMobile()) continue;
+    items.push({ key: "feature:" + shortcut.id, title: shortcut.title, shortcut,
+      kind: "Tasks", page: "home", filter: "", detail: shortcut.detail,
+      icon: "settings" in shortcut ? "settings" : shortcut.task === "drives" ? "Drives" : shortcut.task });
   }
-  // Preserve saved shortcuts and recent entries from before the Settings move.
-  items.push(
-    { key: "feature:agents", title: "Agents", kind: "Tasks", page: "home",
-      filter: "", detail: "Settings", open: () => app.openSettings("agents") },
-    { key: "feature:private-networking", title: "Networking", kind: "Tasks", page: "home",
-      filter: "", detail: "Settings", open: () => app.openSettings("networks") },
-  );
   return items;
 }
 

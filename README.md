@@ -25,8 +25,8 @@ native file manager, or connect to a local service from another device.
 
 Start in **Tasks** to find a computer, open files, or connect to a service.
 Customize **Quick access** to keep your favorite shortcuts close at hand.
-Explore individual tools in **Features** or inspect connections on the
-**Devices** graph. AllMyStuff remembers the view you choose.
+Use the **Devices** graph to inspect connections. AllMyStuff remembers your
+last view and Tasks page.
 
 Your data stays on your devices. Connections use end-to-end encrypted
 [MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly
@@ -64,13 +64,13 @@ another folder in the native installer for a separate installation.
 ## Your first fleet
 
 1. Install and open AllMyStuff on both computers. On the first one, use the
-   first-run tour or open **Features → Private networking**, enter your
-   **Fleet Owner Name**, and choose **Start fleet**.
+   first-run tour or open **Settings → Fleet**, enter your name under
+   **Fleet owner**, and choose **Start fleet**.
 2. On the computer you want to add, choose **Make claimable** on its
    **This Device** card. Keep both computers on the same local network.
-3. Back on the first computer, open **Private networking** and choose **Claim**
-   beside the device under **Ready to claim**. The device moves to **Your devices**
-   once the claim is confirmed.
+3. Back on the first computer, select **Tasks → Add device** and choose
+   **Claim** beside the new computer. Check the **Devices** graph once the
+   claim is confirmed.
 
 Once claimed, a device can connect to the fleet from another network. Start
 with the **Remote control**, **Terminal**, or **Files** tile. Devices on
@@ -85,7 +85,7 @@ architecture, and maintainer material.
 | Feature | What you can do |
 | --- | --- |
 | [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop out monitors, and manage [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) video, power, and install media. |
-| [Private networking](docs/USING-ALLMYSTUFF.md#meshes) | Claim devices and manage venues, meshes, and your fleet. |
+| [Networking](docs/USING-ALLMYSTUFF.md#meshes) | Manage venues, meshes, and your fleet. |
 | [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
 | [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a support number and the recipient's approval. |
 | [Sites](docs/USING-ALLMYSTUFF.md#sites) | Reach an authorized web service or other TCP service through a saved local address. |
@@ -130,7 +130,7 @@ starts the desktop app or the installed headless node as appropriate.
 
 ### Use AllMyStuff from Codex
 
-Open **Features → Agents** to install the skill for an agent on this device
+Open **Settings → Agents** to install the skill for an agent on this device
 or copy its setup prompt. If AllMyStuff is new to you, you can start with the
 skill. Ask Codex to use `$skill-installer` with the
 [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).

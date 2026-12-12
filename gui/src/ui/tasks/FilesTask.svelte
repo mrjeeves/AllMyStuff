@@ -39,6 +39,7 @@
   let width = $state(0);
 
   function browse(path?: string) {
+    if (managing) app.openTask("files");
     managing = false;
     if (!visited) {
       initialDirectory = path;
@@ -54,6 +55,7 @@
       filter = "Available";
       directory?.resetList();
     } else if (managing) return;
+    if (!managing) app.openTask("drives");
     managing = true;
   }
 </script>

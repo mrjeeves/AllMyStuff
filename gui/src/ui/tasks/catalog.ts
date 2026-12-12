@@ -177,13 +177,14 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     items.push({ key, title: mapping.label, kind: "Services", page: "sites", filter: "Mapped",
       detail: app.siteUrl(mapping), status: "Waiting", mapping });
   }
+  const scanned = app.myListening !== null;
   for (const site of app.myExposedSites) items.push({
     key: "host:" + site.id, title: site.name, kind: "Services", page: "sites", filter: "Hosted",
-    detail: "This computer · " + site.port, status: site.online ? "Hosted" : "Offline", live: site.online,
-    portId: site.id, warning: site.online ? undefined : "Local service is no longer listening",
+    detail: "This computer · " + site.port, status: site.online ? "Hosted" : scanned ? "Offline" : "Checking", live: site.online,
+    portId: site.id, warning: scanned && !site.online ? "Local service is no longer listening" : undefined,
     open: site.online ? () => app.openLocalSite(site) : undefined,
   });
-  for (const port of app.myListening) {
+  for (const port of app.myListening ?? []) {
     if (Object.hasOwn(app.exposedSites, port.id)) continue;
     items.push({ key: "host:" + port.id, title: app.defaultSiteName(port), kind: "Services", page: "sites",
       filter: "Local ports", detail: [port.process, port.port].filter(Boolean).join(" · "), portId: port.id });

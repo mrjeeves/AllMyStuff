@@ -1056,8 +1056,9 @@ class AppStore {
   /** This machine's discovered listening TCP services (the full set), so
    *  the Sites tab can list them under "this machine" with expose toggles.
    *  Seeded with demo data in web mode, replaced by a real scan under the
-   *  backend. */
-  myListening = $state<ListeningService[]>([]);
+   *  backend. Saved exposures can arrive before the first scan. Only a
+   *  successful scan can tell us a listener is missing. */
+  myListening = $state<ListeningService[] | null>(null);
   /** *This* machine's services currently advertised to the mesh, as
    *  id → display name (empty = the classified default). Mirrors the
    *  backend's persisted set; the local node's advertised `sites` follow it. */
@@ -5388,7 +5389,7 @@ class AppStore {
    *  leaving the "N exposed" count pointing at nothing. Sorted by port for
    *  a stable order. */
   myExposedSites = $derived.by<ExposedSite[]>(() => {
-    const live = new Map(this.myListening.map((s) => [s.id, s]));
+    const live = new Map(this.myListening?.map((s) => [s.id, s]));
     return Object.entries(this.exposedSites)
       .map(([id, name]): ExposedSite => {
         const svc = live.get(id);
@@ -5439,6 +5440,7 @@ class AppStore {
     }
     const revision = this.siteStateRevision;
     const scan = siteScan().then((listening) => {
+      if (listening === null) return;
       this.myListening = listening;
       this.syncLocalSites();
     });
@@ -6653,8 +6655,8 @@ class AppStore {
   /** A managed machine's full discovered services (this machine: the live
    *  scan; a fleet member: its last reported list). */
   deviceServices(nodeId: string): ListeningService[] {
-    const services = this.isMe(nodeId) ? this.myListening : this.remoteSites[canonicalNodeId(nodeId)]?.services ?? [];
-    const byId = new Map(services.map((service) => [service.id, service]));
+    const services = this.isMe(nodeId) ? this.myListening : this.remoteSites[canonicalNodeId(nodeId)]?.services;
+    const byId = new Map(services?.map((service) => [service.id, service]));
     for (const [id, name] of Object.entries(this.deviceExposed(nodeId))) {
       if (byId.has(id)) continue;
       const port = sitePort(id);

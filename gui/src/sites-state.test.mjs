@@ -19,7 +19,7 @@ function createStore(boundaries) {
   }), {
     siteStateRevision: 0,
     siteExposureWrite: Promise.resolve(),
-    myListening: [],
+    myListening: null,
     exposedSites: {},
     siteMappings: [],
     isMe: (node) => node === "host",
@@ -41,9 +41,25 @@ test("Sites shows saved exposure before the listening-service scan finishes", as
   assert.equal(store.siteMappings[0]?.localPort, 5432);
   assert.equal(store.siteMappings[0]?.active, false);
   assert.equal(store.siteMappings[0]?.remembered, true);
+  assert.equal(store.myListening, null);
   finishScan([]);
   await loading;
+  assert.deepEqual(store.myListening, []);
   assert.equal(store.deviceServices("host")[0]?.port, 5432);
+});
+
+test("a failed port scan does not report all hosted services offline", async () => {
+  const store = createStore({
+    siteScan: async () => null,
+    siteExposed: async () => ({ "tcp:5432": "Project Server" }),
+    siteMappings: async () => [],
+  });
+  await store.loadSites();
+  assert.equal(store.myListening, null);
+  const lastScan = [{ id: "tcp:5432", port: 5432 }];
+  store.myListening = lastScan;
+  await store.loadSites();
+  assert.equal(store.myListening, lastScan);
 });
 
 test("Sites keeps a newer node snapshot when an earlier settings read completes", async () => {

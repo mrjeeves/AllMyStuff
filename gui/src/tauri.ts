@@ -3108,11 +3108,11 @@ export async function onVideoLocal(
 // exposed set is empty, and a map/unmap is a no-op — so the Sites sidebar
 // falls back to its demo data and stays interactive.
 
-/** This machine's discovered listening TCP services (the full set, so the
- *  owner can choose which to expose). Empty in web mode. */
-export async function siteScan(): Promise<ListeningService[]> {
+/** This machine's listening TCP services, or null if the scan was unavailable.
+ *  An empty array means the scan succeeded and found no listeners. */
+export async function siteScan(): Promise<ListeningService[] | null> {
   const r = await tryInvoke<ListeningService[]>("site_scan");
-  return Array.isArray(r) ? r : [];
+  return Array.isArray(r) ? r : null;
 }
 
 /** The services this machine currently *advertises* (exposes to the mesh),

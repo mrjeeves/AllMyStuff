@@ -1,14 +1,18 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { app } from "../../store.svelte";
-  import { board, layouts, readBoard, writeBoard, type Board, type Layout } from "../../quick-access";
-  import { folderShortcut, kinds, matches, suggestions, type Item } from "./catalog";
+  import { board, layouts, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
+  import { folderShortcut, kinds, matches, type Item } from "./catalog";
+  import { useSupportNumber } from "../../support-number.svelte";
+  import type { PerformanceMonitor } from "../../performance-monitor.svelte";
+  import PerformancePreview from "../PerformancePreview.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
   import Icon from "./Icon.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Displays from "./Displays.svelte";
 
-  let { items, resolve, go, query = $bindable("") }: {
+  let { items, resolve, go, performanceMonitor, query = $bindable("") }: {
+    performanceMonitor: PerformanceMonitor;
     resolve: (key: string) => Item | undefined;
     items: Item[]; go: (item: Item, direct: boolean, source?: string) => void; query?: string;
   } = $props();
@@ -25,7 +29,13 @@
   let limit = $state(50);
   let field = $state<HTMLInputElement>();
   const choices = Object.keys(layouts) as Layout[];
-  const current = $derived(draft ?? saved ?? board("Spotlight", suggestions(items)));
+  const current = $derived(draft ?? saved ?? board("Spotlight", starterKeys.map(key => {
+    const item = resolve(key);
+    return item ? { key, title: item.title } : null;
+  })));
+  const visible = $derived(current.slots.slice(0, layouts[current.layout]));
+  const hasHelp = $derived(visible.some(pin => pin?.key === "help"));
+  const support = useSupportNumber(() => hasHelp);
   const canPickFolder = isTauri() && !isMobile();
 
   async function chooseFolder() {
@@ -181,10 +191,12 @@
     <div class="guide">{@render selector()}<span>{swapping !== null ? "Choose a slot to swap with slot " + (swapping+1) : "Select a slot to change its shortcut"}</span></div>
   {/if}
   <div class="cards" data-layout={current.layout} class:editing={!!draft}>
-    {#each current.slots.slice(0, layouts[current.layout]) as pin, i}
+    {#each visible as pin, i}
       {@const item = pin && resolve(pin.key)}
       {@const big = current.layout === "Spotlight" && i === 0}
-      <article data-kind={item?.kind} class:swap={swapping === i}>
+      <article data-kind={item?.kind} class:swap={swapping === i} class:hero={big}
+        class:help={item?.action === "help"} class:performance={item?.shortcut?.id === "performance"}
+        class:agents={item?.shortcut?.id === "agents"}>
         {#if draft}
           <div class="tools">
             Slot {i+1}
@@ -203,6 +215,25 @@
             <Icon name={pin ? "edit" : "add"} />
             <span>{pin ? pin.title : "Add shortcut"}</span>
             {#if pin}<small>Unavailable · Change</small>{/if}
+          </button>
+        {:else if item.action === "help"}
+          <button class="get-help" onclick={() => go(item,true)}>
+            <span class="tile-head"><Icon name="support" size={21} />Get help<Icon name="next" size={16} /></span>
+            <span class="number-block">
+              <small>Your support number</small>
+              {#if support.formatted}
+                <strong>{support.formatted}</strong>
+              {:else}
+                <span>{support.error || !isTauri() ? "Open Support" : "Connecting…"}</span>
+              {/if}
+            </span>
+            {#if big}<small>Share this number with someone you trust.</small>{/if}
+          </button>
+        {:else if item.shortcut?.id === "performance"}
+          <button class="performance-link" aria-label="Open Performance" onclick={() => go(item,true)}>
+            <span class="tile-head"><Icon name="performance" size={18}/>Performance<Icon name="next" size={15}/></span>
+            <PerformancePreview history={performanceMonitor.history} temperatures={performanceMonitor.temperatures}
+              scope={performanceMonitor.scope} />
           </button>
         {:else if item.page === "remote" && item.node}
           {@const node = item.node}
@@ -266,7 +297,27 @@
     border-color:color-mix(in srgb,var(--tone,var(--ink-soft)) 15%,var(--line)); }
   .cards[data-layout=Grid] article { min-height:13em; }
   .cards:not(.editing) article:hover,.cards article.swap { border-color:var(--accent); }
-  .title,.pick,.shortcut,.empty { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
+  .title,.pick,.shortcut,.empty,.get-help,.performance-link { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
+  .cards .agents { --tone:#bc9bff; }
+  .cards .performance { --tone:#69c3fb; }
+  .tile-head { display:flex; align-items:center; gap:.5em; font-weight:700; }
+  .tile-head :global(svg:first-child) { color:var(--tone); }
+  .tile-head :global(svg:last-child) { margin-left:auto; color:var(--ink-soft); }
+  .performance-link { flex:1; display:grid; grid-template-rows:auto minmax(5.55em,1fr); gap:.22em; padding:.52em; }
+  .performance-link .tile-head { padding:.1em .35em; }
+  .performance-link :global(.performance-preview) { height:auto; }
+  .get-help { flex:1; display:flex; flex-direction:column; align-items:stretch; justify-content:space-between;
+    gap:.58em; container-type:inline-size; overflow:hidden; position:relative; isolation:isolate; }
+  .hero .get-help { padding:1.5em; background:linear-gradient(125deg,#fa219612,transparent 75%); }
+  .hero .get-help::before { content:""; position:absolute; right:-26%; bottom:-78%; width:88%; aspect-ratio:1; border-radius:50%;
+    border:1px solid #fc64b222; box-shadow:0 0 0 1.65em #fa329009,0 0 0 3.6em #fa329007,0 0 0 5.8em #fa329005; z-index:-1; }
+  .hero .tile-head { font-size:1.18em; }
+  .get-help small { font-size:.91em; }
+  .number-block { display:grid; gap:.22em; margin-block:auto; }
+  .number-block small { color:var(--accent-ink); font-weight:600; }
+  .number-block strong { font-size:min(14.3cqi,2.1em); font-variant-numeric:tabular-nums; letter-spacing:-.025em; line-height:1.1; white-space:nowrap; }
+  .hero .number-block strong { font-size:min(14.3cqi,3.85em); }
+  .number-block > span { font-weight:600; }
   .device { display:flex; flex-direction:column; gap:.6em; padding:1em; flex:1; min-width:0; }
   .device { color:var(--ink); }
   .title { padding:0; gap:.38em; }

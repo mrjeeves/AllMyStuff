@@ -424,6 +424,8 @@ export function canonicalNodeId(id: string): string {
   return id;
 }
 
+const displayPreferencePrefix = "allmystuff.console.display.v1.";
+
 /** Capability suffixes identify a device's particular display or camera. */
 export function consoleVideoLayoutKey(id: string): string {
   const colon = id.indexOf(":");
@@ -1696,6 +1698,10 @@ class AppStore {
       void this.pushLabsTier();
     };
     window.addEventListener("storage", syncDevTools);
+    // Console windows switch monitors independently of the main window.
+    window.addEventListener("storage", (event) => {
+      if (event.key === null || event.key.startsWith(displayPreferencePrefix)) this.displayChoices = {};
+    });
     window.addEventListener("storage", (event) => {
       if (event.key === driveAlertsKey || event.key === null) this.offlineDriveAlerts = readDriveAlerts();
     });
@@ -2791,9 +2797,6 @@ class AppStore {
       const saved = readWorkspace(localStorage);
       this.uiMode = saved.mode;
       this.taskLocation = taskLocation(saved.task);
-      if (saved.settings) {
-        this.openSettings(saved.settings === "always_on" && isMobile() ? "this_device" : saved.settings);
-      }
       saveWorkspace(localStorage, saved.mode, saved.task);
     } catch { /* Storage may be unavailable in a private session. */ }
   }
@@ -3660,7 +3663,7 @@ class AppStore {
   /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
     const peer = this.cecPeerFor(nodeId);
-    this.openTask("support", "Offer");
+    this.openTask("support");
     if (peer && !this.cecDialing) void this.reconnectCec(peer.node);
   }
 
@@ -3854,6 +3857,7 @@ class AppStore {
     const cap = this.capability(capId);
     if (!cap || isApplicationCapability(cap)) return;
     this.consoleInput = capId;
+    if (this.consoleNodeId) this.rememberDisplay(this.consoleNodeId, cap);
     void this.applyConsoleVideo();
     if (this.consoleControl) this.rewireConsoleControl();
   }
@@ -3925,12 +3929,33 @@ class AppStore {
     if (leg && !leg.created) this.applyActiveConsoleTune();
   }
 
+  private displayChoices = $state<Record<string, string>>({});
+
+  lastDisplay(nodeId: string): string | undefined {
+    const key = displayPreferencePrefix + canonicalNodeId(nodeId);
+    if (this.displayChoices[key]) return this.displayChoices[key];
+    try { return localStorage.getItem(key) ?? undefined; }
+    catch { return undefined; }
+  }
+
+  private rememberDisplay(nodeId: string, input: Capability) {
+    if (input.media !== "display" || !sameMachine(input.node, nodeId) || isApplicationCapability(input)) return;
+    const key = displayPreferencePrefix + canonicalNodeId(nodeId);
+    const source = consoleVideoLayoutKey(input.id);
+    if (this.lastDisplay(nodeId) === source) return;
+    this.displayChoices[key] = source;
+    try { localStorage.setItem(key, source); } catch { /* session only */ }
+  }
+
   // The console webview can become ready before the peer advertises its
   // inputs. Resolve the requested monitor only against this target's inputs.
   private consoleLaunchSource?: string;
   private launchInput(nodeId: string) {
     const inputs = this.consoleVideoInputs(nodeId);
-    return inputs.find(c => consoleVideoLayoutKey(c.id) === this.consoleLaunchSource)?.id ?? inputs[0]?.id ?? null;
+    const source = this.consoleLaunchSource ?? this.lastDisplay(nodeId);
+    const chosen = inputs.find(c => consoleVideoLayoutKey(c.id) === source);
+    if (chosen) this.rememberDisplay(nodeId, chosen);
+    return (chosen ?? inputs[0])?.id ?? null;
   }
 
   /** Re-drive the console's video wire once a video input for the open

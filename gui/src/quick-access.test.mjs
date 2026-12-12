@@ -1,6 +1,9 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
 import assert from "node:assert/strict";
-import { board, boardKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
+import { board, boardKey, starterKeys, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
 import { readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
 
 function workspaceStorage(mode, feature) {
@@ -14,51 +17,46 @@ function workspaceStorage(mode, feature) {
   };
 }
 
-test("old feature selections and saved shortcut IDs resolve to the same Tasks destination", () => {
-  const routes = {
-    "remote-control": "remote", sites: "sites", files: "files", "mapped-drives": "drives",
-    rooms: "rooms", sharing: "sharing", terminal: "terminal", support: "support", performance: "performance",
-  };
-  for (const [id, task] of Object.entries(routes)) {
-    const storage = workspaceStorage("features", id);
-    assert.equal(shortcuts.find(link => link.id === id)?.task, task);
-    const saved = readWorkspace(storage);
-    assert.deepEqual(saved, { mode: "tasks", task });
-    saveWorkspace(storage, saved.mode, saved.task);
-    assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
-    assert.deepEqual(readWorkspace(storage), saved);
+test("new and legacy workspaces open Overview without reopening an old settings panel", () => {
+  for (const mode of [undefined, "normal", "files", "features"]) {
+    for (const feature of [undefined, "agents", "files", "support", "mapped-drives"]) {
+      const storage = workspaceStorage(mode, feature);
+      storage.setItem("allmystuff.task.v1", "performance");
+      assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "home" });
+    }
   }
-  assert.equal(taskLocation("drives").page, "files");
-  assert.equal(taskLocation("drives").filter, "Drives");
+  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "files")), { mode: "tasks", task: "home" });
+  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "rooms")), { mode: "devices", task: "home" });
 });
 
-test("Settings destinations open once after migration and leave pins and Recent intact", () => {
-  for (const [id, settings] of Object.entries({ "always-on": "always_on", "private-networking": "networks", agents: "agents" })) {
-    const storage = workspaceStorage("features", id);
-    const key = "feature:" + id;
-    const pins = board("Grid", [{ key, title: id }, null, { key: "feature:rooms", title: "Rooms" }]);
-    writeBoard(storage, pins);
-    storage.setItem(recentKey, JSON.stringify([key, "feature:sites"]));
-    const saved = readWorkspace(storage);
-    assert.deepEqual(saved, { mode: "tasks", task: "home", settings });
-    saveWorkspace(storage, saved.mode, saved.task);
-    assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "home" });
-    assert.deepEqual(readBoard(storage), pins);
-    assert.deepEqual(readRecent(storage), [key, "feature:sites"]);
+test("Tasks and Devices preserve the last page and discard obsolete feature state", () => {
+  const storage = workspaceStorage("features", "agents");
+  for (const mode of ["tasks", "devices"]) {
+    for (const task of ["support", "drives", "performance"]) {
+      saveWorkspace(storage, mode, task);
+      assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
+      assert.deepEqual(readWorkspace(storage), { mode, task });
+    }
   }
-});
-
-test("Devices keeps the last Tasks destination, including the old Files overlay exception", () => {
-  const storage = workspaceStorage("advanced", "rooms");
+  assert.deepEqual(taskLocation("drives"), { page: "files", filter: "Drives", selected: undefined });
+  storage.setItem("allmystuff.task.v1", "constructor");
   assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "home" });
-  saveWorkspace(storage, "devices", "drives");
-  assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "drives" });
-  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "files")), { mode: "tasks", task: "files" });
-  for (const mode of [undefined, "normal", "features", "tasks"]) {
-    const invalid = workspaceStorage(mode, "obsolete");
-    invalid.setItem("allmystuff.task.v1", "constructor");
-    assert.deepEqual(readWorkspace(invalid), { mode: "tasks", task: "home" });
-  }
+});
+
+test("the forced board reset leaves Recent alone and keeps edits made after the upgrade", () => {
+  const storage = workspaceStorage();
+  const custom = board("Grid", [{ key: "files", title: "Files" }]);
+  const oldKey = "allmystuff.tasks.quickAccess.v1";
+  storage.setItem(oldKey, JSON.stringify(custom));
+  storage.setItem(recentKey, JSON.stringify(["files"]));
+  assert.equal(readBoard(storage), null);
+  assert.equal(storage.getItem(oldKey), null);
+  assert.deepEqual(readRecent(storage), ["files"]);
+  assert.deepEqual(starterKeys.slice(0,3), ["help", "feature:performance", "feature:agents"]);
+  assert.equal(starterKeys.length, 6);
+  assert.equal(shortcuts.find(s => s.id === "agents").settings, "agents");
+  writeBoard(storage, custom);
+  assert.deepEqual(readBoard(storage), custom);
 });
 
 test("Recent keeps six distinct targets in use order independently of pinned slots", () => {
@@ -102,6 +100,45 @@ test("bad preferences never shift a shortcut into another slot", () => {
   assert.equal(restored.slots.length, 6);
   assert.equal(restored.slots[0], null);
   assert.equal(restored.slots[1].key, "a");
+});
+
+test("Recent and Connect agree on remembered, pinned and missing monitors", () => {
+  // Exercise the Tasks actions with the console and its capability list stubbed.
+  const src = ts.createSourceFile("catalog.ts", readFileSync(new URL("./ui/tasks/catalog.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const functions = src.statements.filter(node => ts.isFunctionDeclaration(node)
+    && ["displayChoice", "recentDescription", "connectDisplay"].includes(node.name?.text));
+  const script = ts.transpileModule(functions.map(node => node.getText(src)).join("\n"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const node = { id: "desk", online: true };
+  const item = { page: "remote", node, live: true, status: "Online" };
+  const screens = [
+    { media: "camera", id: "desk:camera" },
+    { media: "display", id: "desk:screen" },
+    { media: "display", id: "desk:screen:2", label: "Left" },
+  ];
+  const opened = [];
+  const api = {};
+  vm.runInNewContext(script, {
+    exports: api, pages: { remote: "Remote control" }, consoleVideoLayoutKey: id => id,
+    app: {
+      lastDisplay: () => "desk:screen:2",
+      consoleVideoInputs: () => screens,
+      consoleAccess: () => ({ remote: true, control: false }),
+      openConsole: (...args) => opened.push(args),
+    },
+  });
+  assert.equal(api.recentDescription(item), "Display 2 · Left");
+  api.connectDisplay(node);
+  api.connectDisplay(node, "desk:screen");
+  screens.pop();
+  assert.equal(api.recentDescription(item), "Display 1 · Primary");
+  api.connectDisplay(node);
+  node.online = false;
+  api.connectDisplay(node);
+  assert.deepEqual(opened, [
+    ["desk", "desk:screen:2", true], ["desk", "desk:screen", true], ["desk", "desk:screen", true],
+  ]);
 });
 
 test("real display arrangement supports negative coordinates and rotation, and falls back for missing or mirrored geometry", () => {

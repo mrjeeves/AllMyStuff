@@ -1,23 +1,25 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { clipboardWrite, deviceSupport, isMobile, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
+  import { clipboardWrite, isMobile, isTauri, machineSpecs, type CecScope } from "../tauri";
+  import { useSupportNumber } from "../support-number.svelte";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
+  import HelpTab from "./HelpTab.svelte";
 
   let { directoryOpen = false }: { directoryOpen?: boolean } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
-  let supportNumber = $state("");
-  let error = $state("");
-  let discoveryAttempt = $state(0);
+  const support = useSupportNumber();
+  const supportNumber = $derived(support.raw);
+  const error = $derived(support.error);
   const desktop = isTauri();
   const local = $derived(app.localNode);
   const disks = $derived([...(specs?.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)));
   const os = $derived(specs?.os || local?.summary?.os);
-  const number = $derived(supportNumber.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const number = $derived(support.formatted);
   const scopeLabels: Record<CecScope, string> = {
     once: "This session only", three_hours: "Approved for 3 hours", forever: "Always approved",
   };
@@ -26,17 +28,6 @@
     // HelpTab refreshes the directory in Tasks. The standalone Support
     // window also needs current approvals.
     if (!directoryOpen) void app.loadCec();
-    if (!desktop) return;
-    let mounted = true;
-    let stopWatching = () => {};
-    void onBackendReady(() => { discoveryAttempt += 1; }).then((stop) => {
-      if (mounted) stopWatching = stop;
-      else stop();
-    }).catch((reason) => console.warn("Could not watch the Support backend:", reason));
-    return () => {
-      mounted = false;
-      stopWatching();
-    };
   });
 
   $effect(() => {
@@ -53,22 +44,6 @@
     return () => { current = false; };
   });
 
-  $effect(() => {
-    void discoveryAttempt;
-    supportNumber = "";
-    error = "";
-    if (!desktop || !app.backendConnected) return;
-    let current = true;
-    // The node makes the number reachable as part of reading device support.
-    void deviceSupport("this").then((status) => {
-      if (!current) return;
-      if (status.enabled && status.supportId) supportNumber = status.supportId;
-      else error = "Support couldn’t get a number for this device.";
-    }).catch((reason) => {
-      if (current) error = reason instanceof Error ? reason.message : String(reason);
-    });
-    return () => { current = false; };
-  });
 
   async function copyNumber() {
     if (!supportNumber) return;
@@ -81,7 +56,10 @@
   }
 </script>
 
-<div class="support-workspace" aria-label="Support workspace">
+<div class="support-workspace" class:directory={directoryOpen} aria-label="Support workspace">
+  {#if directoryOpen}
+    <section class="support-card" aria-label="Offer support"><HelpTab /></section>
+  {/if}
   <section class="column" aria-label="Receive support">
     <div class="support-card">
       <div class="card-heading">
@@ -97,7 +75,7 @@
         </button>
       {:else if error}
         <p class="error" role="alert">{error}</p>
-        <button class="btn small" onclick={() => { discoveryAttempt += 1; }}>Try again</button>
+        <button class="btn small" onclick={support.retry}>Try again</button>
       {:else if desktop}
         <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
       {:else}
@@ -190,6 +168,14 @@
     display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     align-items: start; gap: 0.8rem;
   }
+  .directory { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  @container tasks (max-width: 54em) {
+    .directory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .directory > .column:last-child { grid-column: 1/-1; }
+  }
+  @container tasks (max-width: 38em) {
+    .directory { grid-template-columns: minmax(0, 1fr); }
+  }
   .column, .support-card { display: grid; gap: 0.65rem; min-width: 0; }
   .support-card {
     padding: 0.9rem; background: var(--surface); border: 1px solid var(--line);
@@ -207,7 +193,8 @@
     display: grid; justify-items: center; gap: 0.25rem; padding: 0.7rem 0.4rem;
     background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--ink);
   }
-  .support-number strong { white-space: nowrap; font-size: clamp(1.35rem, 3vw, 2rem); font-variant-numeric: tabular-nums; }
+  .support-number { container-type: inline-size; width: 100%; min-width: 0; }
+  .support-number strong { white-space: nowrap; font-size: min(15cqi, 2rem); font-variant-numeric: tabular-nums; }
   .support-number span { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); }
   .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: calc(0.85 * var(--ui-font-unit, 1rem)); }
   .access-row p, .access-row .actions { margin-top: 0.25rem; }

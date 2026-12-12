@@ -1,15 +1,14 @@
 <script lang="ts">
-  import { app, consoleVideoLayoutKey } from "../../store.svelte";
+  import { consoleVideoLayoutKey } from "../../store.svelte";
+  import { displayChoice } from "./catalog";
   import { screenLayout } from "../../quick-access";
   import type { MeshNode } from "../../types";
 
   let { node, source, choose, compact = false }: {
     node: MeshNode; source?: string; choose: (source: string) => void; compact?: boolean;
   } = $props();
-  const inputs = $derived(app.consoleVideoInputs(node.id).filter(c => c.media === "display"));
+  const { inputs, current, number, source: preferred } = $derived(displayChoice(node, source));
   const layout = $derived(screenLayout(inputs));
-  const current = $derived(inputs.find(c => consoleVideoLayoutKey(c.id) === source) ?? inputs[0]);
-  const number = $derived(inputs.indexOf(current) + 1);
   const bounds = $derived(current?.screen_bounds);
   const label = $derived(current?.id.endsWith(":screen") ? "Screen · Primary" : current?.label);
 </script>
@@ -53,7 +52,7 @@
     {/if}
     {#if !compact && bounds}<span>{bounds[2]} × {bounds[3]}</span>{/if}
   </div>
-  {#if source && source !== consoleVideoLayoutKey(current.id)}
+  {#if preferred && preferred !== consoleVideoLayoutKey(current.id)}
     <small>Saved display unavailable. Using display {number}.</small>
   {/if}
 {:else}

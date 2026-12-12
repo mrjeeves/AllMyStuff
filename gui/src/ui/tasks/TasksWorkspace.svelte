@@ -7,7 +7,6 @@
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import RoomsTab from "../RoomsTab.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
-  import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
@@ -17,7 +16,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
-  import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
   let { storageAttention, onDismissStorageAttention, performanceMonitor }: {
     storageAttention: FilesStorageAttention | null;
@@ -113,7 +112,7 @@
       case "share": app.openShareFlow(null,null); break;
       case "host": navigate("sites","Local ports"); break;
       case "use": navigate("sites","Available"); break;
-      case "offer": navigate("support","Offer"); break;
+      case "offer":
       case "help": navigate("support"); break;
     }
   }
@@ -226,15 +225,11 @@
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
         {:else if page === "terminal"}
           {@render search("Search terminal hosts")}
-        {:else if page === "support"}
-          <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
-            {filter === "Offer" ? "Get help" : "Help someone"}
-          </button>
         {/if}
       </div>
 
       {#if page === "home"}
-        <QuickAccess bind:this={quick} {items} {resolve} {go} bind:query />
+        <QuickAccess bind:this={quick} {items} {resolve} {go} {performanceMonitor} bind:query />
         <div class="below">
           <section aria-label="Recent">
             <div class="recent-head">
@@ -245,11 +240,12 @@
               {#each recentItems as item (item.key)}
                 <!-- Revisit a device in its chooser. Opening a recent item
                      must never implicitly take control or repeat a change. -->
-                <button title={item.title + " · " + item.detail} onclick={() => go(item, item.page !== "remote")}>
+                {@const description = recentDescription(item)}
+                <button title={item.title + " · " + description} onclick={() => go(item, item.page !== "remote")}>
                   <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
                   <span class="description">
                     <strong>{item.title}</strong>
-                    <small>{item.page === "remote" ? pages.remote + " · " + item.status : item.detail}</small>
+                    <small>{description}</small>
                   </span>
                 </button>
               {:else}
@@ -295,10 +291,7 @@
           {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
       {:else if page === "support"}
-        <div class="support" class:offer={filter === "Offer"}>
-          <div class="receive"><SupportWorkspace directoryOpen /></div>
-          <div class="assist"><HelpTab /></div>
-        </div>
+        <SupportWorkspace directoryOpen />
       {:else}
         <div class="split">
           <section class="index">
@@ -410,7 +403,7 @@
   .search input { min-width:0; flex:1; padding:.7em 0; color:var(--ink); outline:none; border:none; background:transparent; font:inherit; }
   .search input::placeholder { color:var(--ink-soft); }
   kbd { border:1px solid var(--line-strong); padding:0 .3em; border-radius:.3em; }
-  .below,.split,.support { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
+  .below,.split { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
   .below { margin-top:1.65em; }
   .below h2 { margin-bottom:.7em; }
   .below b { background:var(--warn-soft); color:var(--warn); border-radius:.45em; padding:.12em .5em; font-size:.78em; }
@@ -418,7 +411,7 @@
   .clear { border:0; padding:0 .3em; background:none; font-size:.9em; color:var(--ink-soft); }
   .clear:hover { color:var(--accent-ink); }
   .recent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
-  .recent button,.recent p,.alerts,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
+  .recent button,.recent p,.alerts { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
   .recent p { grid-column:1/-1; }
   .recent button { min-width:0; padding:.72em; }
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
@@ -443,12 +436,8 @@
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
   .nested::before { content:""; position:absolute; left:-1em; top:0; height:50%; width:1em; border:solid var(--line-strong); border-width:0 0 1px 1px; border-radius:0 0 0 .5em; }
-  .support { grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; }
-  .support.offer { grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
-  .assist { padding:1em; }
-  .offer .assist { order:-1; }
   @container tasks (max-width: 50em) {
-    .below,.support,.support.offer,.split { grid-template-columns:minmax(0,1fr); }
+    .below,.split { grid-template-columns:minmax(0,1fr); }
     .details { position:static; max-height:none; }
     .rows { max-height:35dvh; overflow:auto; }
   }

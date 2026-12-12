@@ -2,7 +2,10 @@ export const layouts = { Spotlight: 3, Grid: 4, Compact: 6 } as const;
 export type Layout = keyof typeof layouts;
 export type Shortcut = { key: string; title: string; source?: string };
 export type Board = { layout: Layout; slots: (Shortcut | null)[] };
-export const boardKey = "allmystuff.tasks.quickAccess.v1";
+// 0.4.2 intentionally replaces every previous layout once, including custom boards.
+const previousBoardKey = "allmystuff.tasks.quickAccess.v1";
+export const boardKey = "allmystuff.tasks.quickAccess.v2";
+export const starterKeys = ["help", "feature:performance", "feature:agents", "feature:remote-control", "files", "feature:sites"] as const;
 export const recentKey = "allmystuff.tasks.recent.v1";
 
 // Only store catalog keys. Resolve names, availability and permissions again
@@ -34,9 +37,10 @@ export function board(layout: Layout, slots: readonly (Shortcut | null)[]): Boar
   }) };
 }
 
-export function readBoard(storage: Pick<Storage, "getItem">): Board | null {
+export function readBoard(storage: Pick<Storage, "getItem"> & Partial<Pick<Storage, "removeItem">>): Board | null {
   try {
     const saved = JSON.parse(storage.getItem(boardKey) ?? "null");
+    if (storage.getItem(previousBoardKey) !== null) storage.removeItem?.(previousBoardKey);
     if (!saved || !Array.isArray(saved.slots) || typeof saved.layout !== "string"
       || !Object.hasOwn(layouts, saved.layout)) return null;
     return board(saved.layout, saved.slots.slice(0, layouts.Compact).map((pin: Shortcut | null) =>

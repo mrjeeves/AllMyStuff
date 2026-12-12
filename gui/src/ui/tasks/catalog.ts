@@ -5,7 +5,6 @@ import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
 import { pages, shortcuts, type Page, type ShortcutTarget } from "../../task-navigation";
-import type { Shortcut } from "../../quick-access";
 
 export { pages, type Page };
 export const actions = {
@@ -47,13 +46,29 @@ export type Item = {
   icon?: string;
 };
 
+// Recent, the chooser and Connect must resolve the same live monitor.
+// An explicit Quick access pin always takes precedence over the last session.
+export function displayChoice(node: MeshNode, source = app.lastDisplay(node.id)) {
+  const inputs = app.consoleVideoInputs(node.id).filter(c => c.media === "display");
+  const current = inputs.find(c => consoleVideoLayoutKey(c.id) === source) ?? inputs[0];
+  const number = inputs.indexOf(current) + 1;
+  const name = current?.id.endsWith(":screen") ? "Primary" : current?.label;
+  return { inputs, current, number, name, source };
+}
+
+export function recentDescription(item: Item) {
+  if (item.page !== "remote" || !item.node) return item.detail;
+  const { current, number, name } = displayChoice(item.node);
+  if (!current) return pages.remote + " · " + item.status;
+  return [item.live ? "" : item.status, "Display " + number, name].filter(Boolean).join(" · ");
+}
+
 // Always pass the displayed selection, even if the user never touched the
 // primary picker. A console can already be open on a different monitor.
 export function connectDisplay(node: MeshNode, source?: string, viewOnly = false) {
   const access = app.consoleAccess(node);
   if (!node.online || !access.remote) return;
-  const screens = app.consoleVideoInputs(node.id).filter(c => c.media === "display");
-  const selected = screens.find(c => consoleVideoLayoutKey(c.id) === source) ?? screens[0];
+  const { current: selected } = displayChoice(node, source);
   app.openConsole(node.id, selected && consoleVideoLayoutKey(selected.id), viewOnly || !access.control);
 }
 
@@ -216,23 +231,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     if (shortcut.id === "always-on" && isMobile()) continue;
     items.push({ key: "feature:" + shortcut.id, title: shortcut.title, shortcut,
       kind: "Tasks", page: "home", filter: "", detail: shortcut.detail,
-      icon: "settings" in shortcut ? "settings" : shortcut.task === "drives" ? "Drives" : shortcut.task });
+      icon: shortcut.id === "agents" ? "agents" : "settings" in shortcut ? "settings" : shortcut.task === "drives" ? "Drives" : shortcut.task });
   }
   return items;
-}
-
-// Fill starter slots from actual resources. Suggestions are never written over
-// a saved configuration, even when a pinned device disappears or loses access.
-export function suggestions(items: Item[]): Shortcut[] {
-  const order = ["Computers", "Folders", "Services", "Computers", "Drives", "KVMs"];
-  const result: Shortcut[] = [];
-  for (const [i, kind] of order.entries()) {
-    const available = items.filter(item => !result.some(pin => pin.key === item.key));
-    const pick = available.find(item => item.kind === kind && item.live && item.node?.relationship.kind === "mine")
-      ?? available.find(item => item.kind === kind && item.live)
-      ?? available.find(item => item.kind === kind && item.filter !== "Local ports")
-      ?? available.find(item => item.key === ["map","share","use","offer","host","help"][i]);
-    if (pick) result.push({ key: pick.key, title: pick.title });
-  }
-  return result;
 }

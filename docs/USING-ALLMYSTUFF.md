@@ -20,17 +20,24 @@ takes you to Remote control, Files & drives, Services, Sharing, Rooms,
 Support, Terminal, and Performance. Open **Meshes** at the bottom of the
 sidebar to manage connections.
 
-In **Quick access**, choose Spotlight for three shortcuts, Grid for four, or
-Compact for six. Select **Edit**, choose any slot, and search for a computer,
-KVM, folder, drive, service, share, or action. You can put the same computer
-in two slots and select a different display in each. Choose **Done** to keep
-your changes or **Cancel** to discard them. Layout and shortcut preferences
-stay on this computer. Switching to a smaller layout keeps the hidden slots.
+**Quick access** starts with your support number, a four-graph Performance
+preview, and a shortcut to **Settings → Agents**. Upgrading to 0.4.2 resets
+all Quick access layouts and shortcuts once, including customized ones.
+Your Recent list stays in place. For remote computers, Recent shows the
+display the connection will use. If the last display is no longer available,
+AllMyStuff selects the first available screen.
+
+Choose Spotlight for three shortcuts, Grid for four, or Compact for six.
+Select **Edit**, choose any slot, and search for a computer, KVM, folder,
+drive, service, share, or action. You can put the same computer in two slots
+and select a different display in each. Choose **Done** to keep your changes
+or **Cancel** to discard them. Layout and shortcut preferences stay on this
+computer. Switching to a smaller layout keeps the hidden slots.
 
 **Devices** opens the graph. Select a device to inspect its hardware,
 routes, and shares. Switch back to **Tasks** for Files & drives, Services,
-and Support. AllMyStuff remembers your last view and Tasks page. Existing
-shortcuts and Recent entries still work after upgrading.
+and Support. AllMyStuff remembers your last view and Tasks page. New installs
+and older Normal, Files, and Features selections start on **Tasks → Overview**.
 
 ## First time setup
 
@@ -416,8 +423,9 @@ nine-digit support number displayed on their device. They review your request
 before a connection opens. Reconnect to a device from **Saved devices** or
 remove its saved entry when you no longer need it.
 
-To receive help, open **Support** and share the number shown with the person
-helping you. AllMyStuff makes the number reachable when you open Support.
+To receive help, share the number on the **Get help** tile with someone
+you trust. Select the tile to open **Support**. On desktop, displaying the
+number makes this device reachable for requests. You still decide who connects.
 Their name and verification code appear under **Support access**.
 Approve the request there, or remove a saved approval with **Forget**.
 **Device information** shows your system, processor, graphics, memory, and

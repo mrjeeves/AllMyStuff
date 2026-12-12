@@ -1,8 +1,7 @@
-import { agentHarnesses, type AgentSkillIntegration } from "./agent-skills";
 import { app } from "./store.svelte";
 import type { PerformancePreviewReading, PerformanceTemperature } from "./performance";
 import type { CecStatus } from "./tauri";
-import { displayName, humanBytes, networkDisplayName, type MachineSpecs } from "./types";
+import { displayName, humanBytes, type MachineSpecs } from "./types";
 import { featureGraph, type FeatureNode } from "./workspace-feature-graph";
 import type { WorkspaceFeatureId } from "./workspace-features";
 
@@ -40,7 +39,6 @@ function supportPeerName(peer?: string): string | undefined {
 export type FeaturePreviewData = {
   disks?: Readonly<MachineSpecs["disks"]>;
   support?: CecStatus | null;
-  agents?: readonly AgentSkillIntegration[];
   performance?: readonly PerformancePreviewReading[];
   performanceTemperatures?: readonly PerformanceTemperature[];
 };
@@ -192,34 +190,6 @@ export function featurePreviewRows(
             tone: joined || present ? "ready" : undefined,
           };
         });
-    case "private-networking":
-      return [
-        ...app.claimables.map((device): PreviewRow => ({
-          id: `claim:${device.id}`, name: displayName(device), status: "Ready to claim", tone: "attention",
-        })),
-        ...(app.inFleet ? [{ id: "fleet", name: app.fleetName ? `${app.fleetName}’s fleet` : "Your fleet", status: "Joined", tone: "ready" as const }] : []),
-        ...app.normalNetworks.filter((mesh) => !app.isFleetMesh(mesh)).map((mesh): PreviewRow => ({
-          id: `mesh:${mesh.config_id}`, name: app.meshLabel(mesh), status: "Mesh on", tone: "ready",
-        })),
-        ...app.normalDisabledNets.filter((mesh) => !app.isFleetMesh(mesh)).map((mesh): PreviewRow => ({
-          id: `parked-mesh:${mesh.id}`, name: app.isLocalClaimMesh(mesh) ? "Local" : networkDisplayName(mesh), status: "Mesh off",
-        })),
-        ...app.venues.map((venue): PreviewRow => {
-          const active = app.isVenueActive(venue.id);
-          return {
-            id: `venue:${venue.id}`, name: venue.label,
-            status: active ? "Venue on" : "Venue off", tone: active ? "ready" : undefined,
-          };
-        }),
-      ];
-    case "agents":
-      return (data.agents ?? []).flatMap((agent): PreviewRow[] => {
-        const harness = agentHarnesses.find((candidate) => candidate.id === agent.id);
-        return harness && (agent.detected || agent.installed) ? [{
-          id: agent.id, name: harness.name, status: agent.installed ? "Skill installed" : "Detected",
-          tone: agent.installed ? "ready" : undefined,
-        }] : [];
-      });
     case "performance":
       return [];
   }

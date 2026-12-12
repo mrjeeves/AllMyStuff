@@ -5,7 +5,6 @@ export const performanceFeature = {
 // The main app grid and its navigation share this order and these previews.
 export const workspaceFeatures = [
   { id: "remote-control", title: "Remote control", description: "Control desktops, pop out monitors, and manage hardware KVMs.", icon: "🖥" },
-  { id: "private-networking", title: "Private networking", description: "Claim devices and manage your fleet, meshes, and venues.", icon: "⌘" },
   { id: "always-on", title: "Always On", description: "Keep this device reachable in the background.", icon: "∞" },
   { id: "support", title: "Support", description: "Give or receive remote help with a support number.", icon: "🛟" },
   { id: "sites", title: "Sites", description: "Reach services, even with mapped storage.", icon: "🌐" },
@@ -14,7 +13,6 @@ export const workspaceFeatures = [
   { id: "terminal", title: "Terminal", description: "Run commands or join a shared shell.", icon: "⌨" },
   { id: "sharing", title: "Sharing", description: "Grant access to specific resources.", icon: "⇄" },
   { id: "rooms", title: "Rooms", description: "Share screens, cameras, sound, or files.", icon: "◉" },
-  { id: "agents", title: "Agents", description: "Set up the AllMyStuff skill for your agents.", icon: "✦" },
   performanceFeature,
 ] as const;
 

@@ -109,8 +109,10 @@
   let featureWorkspace = $state.raw<ReturnType<typeof FeatureWorkspace>>();
   let navigationPreview = $state<WorkspaceFeatureId | null>(null);
   const gridVisible = $derived(mainWindow && app.uiMode === "features" && !app.filesWorkspaceOpen && !app.workspaceFeature);
+  let taskPage = $state<string | null>(null);
   const performanceMonitor = usePerformanceMonitor(mainWindow, () =>
-    app.uiMode === "features" && !app.filesWorkspaceOpen && app.workspaceFeature === "performance");
+    !app.filesWorkspaceOpen && (app.uiMode === "tasks" ? taskPage === "performance"
+      : app.uiMode === "features" && app.workspaceFeature === "performance"));
   const previewData = useFeaturePreviewData(
     (feature) => gridVisible || navigationPreview === feature,
     () => performanceMonitor.history,
@@ -118,7 +120,6 @@
   );
   const activeWorkspaceMode = $derived(app.filesWorkspaceOpen ? "features" : app.uiMode);
   const tasks = $derived(activeWorkspaceMode === "tasks");
-  let taskSupport = $state(false);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   let tourStep = $state<FirstRunStep | null>(null);
@@ -257,6 +258,7 @@
     if (mainWindow && isTauri() && !isMobile()) {
       void onPerformanceDestination((destination) => {
         if (destination === "storage") app.openSettings("files");
+        else if (destination === "private-networking") app.openSettings("networks");
         else selectFeature(destination);
       }).then((stop) => {
         if (mounted) stopPerformanceDestination = stop;
@@ -434,7 +436,7 @@
 
   <main class="stage">
     {#if tasks}
-      <TasksWorkspace storageNotice={filesStorageAttention?.message} onSupportChange={active => taskSupport = active} />
+      <TasksWorkspace storageNotice={filesStorageAttention?.message} {performanceMonitor} onPageChange={page => taskPage = page} />
     {:else}
     <Sidebar storageNotice={filesStorageAttention?.message} {filesNavigator} />
     <div class="workspace">
@@ -487,7 +489,7 @@
     <FleetCodePrompt />
   {/if}
   {#if infoOpen}
-    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => selectFeature("private-networking")} />
+    <LayersSheet onclose={() => (infoOpen = false)} onsetup={() => app.openSettings("fleet")} />
   {/if}
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
@@ -548,7 +550,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.settingsOpen || (!(tasks && taskSupport) && (app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen))}
+  {#if app.settingsOpen || (!(tasks && taskPage === "support") && (app.uiMode !== "features" || app.workspaceFeature !== "support" || app.filesWorkspaceOpen))}
     <CecApprovalPrompt />
   {/if}
   <Toasts />

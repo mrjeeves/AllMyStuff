@@ -316,6 +316,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "agents"
   | "font_size"
   | "performance"
   | "this_device"
@@ -327,12 +328,6 @@ export type SettingsTab =
   | "updates"
   | "danger"
   | "dev_tools";
-
-/** Sub-pane within the Networks settings tab. The all-devices roster used to
- *  live here as a third "Devices" sub-tab; it's now a top-level Devices tab of
- *  its own, so a mesh's sub-panes are just its status and its venue (the latter
- *  reached by clicking a mesh's Venue button). */
-export type NetworksSubtab = "status" | "servers";
 
 /** A capability the Share Flow builder can switch on between two devices.
  *  Audio / Video (the screen feed) / Control all ride the remote-control
@@ -1112,21 +1107,15 @@ class AppStore {
   networks = $state<NetworkSummary[]>([]);
   /** config_id of the network the live session is currently on. */
   sessionNetwork = $state<string | null>(null);
-  /** Which sub-pane of the Networks settings tab is showing. */
-  networksSubtab = $state<NetworksSubtab>("status");
   /** Full per-network configs (signaling/STUN/TURN) from the daemon — the
    *  Servers pane reads + round-trips these. Keyed implicitly by `id`. */
   networkConfigs = $state<NetworkConfigFull[]>([]);
-  /** config_id currently selected in the Servers/Venue pane. */
-  serversNetwork = $state<string | null>(null);
   /** All venues — the named signaling/STUN/TURN sets a mesh "calls out" at,
    *  built-in Public first. App-side only (localStorage); compiled into each
    *  mesh's per-network config as the union of its venues. */
   venues = $state<Venue[]>(loadVenues());
   /** network_id → the venue ids that mesh uses (effective servers = union). */
   networkVenues = $state<Record<string, string[]>>(loadNetworkVenues());
-  /** The venue open in the Venues tab editor (null = list view). */
-  venueDraft = $state<Venue | null>(null);
   /** Networks switched *off* but kept — their full parked configs. The
    *  pill menu lists these under the live ones; enabling re-joins. */
   disabledNets = $state<NetworkConfigFull[]>([]);
@@ -1146,10 +1135,9 @@ class AppStore {
    *  a restart runs. Each step's status drives a red→yellow→green dot:
    *  `wait` (red) → `go` (yellow) → `ok` (green). Null when idle. */
   restartFlow = $state<{ label: string; status: "wait" | "go" | "ok" }[] | null>(null);
-  /** The network whose roster/approvals the Networks panel is showing. */
+  /** The mesh whose members are expanded in Networking. */
   rosterNetwork = $state<string | null>(null);
   roster = $state<RosterPeer[]>([]);
-  livePeers = $state<PeerInfo[]>([]);
   /** Devices waiting to join, gathered across *every* joined network — what
    *  the approval nudge + popup act on. Refreshed by the mesh poll. */
   pendingJoins = $state<PendingJoin[]>([]);
@@ -1233,6 +1221,26 @@ class AppStore {
   normalDisabledNets = $derived.by(() =>
     this.disabledNets.filter((n) => !this.isManagedCecMesh(n)),
   );
+
+  // The menu and Settings must agree while a toggle moves a mesh between
+  // live and parked configs. Keep one row per wire ID and prefer live.
+  meshRows = $derived.by(() => {
+    const rows = new Map<string, {
+      key: string; configId: string; label: string; on: boolean;
+      local: boolean; fleet: boolean; phase?: string;
+    }>();
+    const add = (net: NetworkSummary | NetworkConfigFull, configId: string, live: boolean) => {
+      const key = net.network_id || configId;
+      if (!rows.has(key)) rows.set(key, {
+        key, configId, label: this.meshLabel(net), on: live,
+        local: this.isLocalClaimMesh(net), fleet: this.isFleetMesh(net),
+        phase: typeof net.phase === "string" ? net.phase : undefined,
+      });
+    };
+    for (const net of this.normalNetworks) add(net, net.config_id, true);
+    for (const net of this.normalDisabledNets) add(net, net.id, false);
+    return [...rows.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+  });
 
   /** The fleet owner's display name, read from the signed roster (the member
    *  whose role is "owner"). Lets every device — member, manager, owner — label
@@ -1584,13 +1592,6 @@ class AppStore {
     this.normalNetworks[0] ??
     null,
   );
-  /** Devices waiting to be let onto the roster network. */
-  pendingPeers = $derived(
-    (Array.isArray(this.livePeers) ? this.livePeers : []).filter(
-      (p) => p.status === "pending_approval",
-    ),
-  );
-
   /** Pending joins (across all networks) the user hasn't declined this
    *  session — what the top-bar nudge counts and the popup shows. */
   freshJoins = $derived(
@@ -6912,7 +6913,6 @@ class AppStore {
         turn_servers: [],
       },
     ];
-    this.serversNetwork = "net-home";
     // Spread the demo machines across the two networks — note some are on only
     // one, which is the whole point: you're not on a single "mesh".
     const assign: Record<string, string[]> = {
@@ -8738,7 +8738,7 @@ class AppStore {
     return `${networkId}#${encodeInviteVenues(extra)}`;
   }
 
-  async joinNetwork(rawName: string, venueIds: string[] = [PUBLIC_VENUE_ID]) {
+  async joinNetwork(rawName: string, venueIds: string[] = [PUBLIC_VENUE_ID]): Promise<boolean> {
     let typed = rawName.trim();
     // A compound invite carries the venue(s) the mesh calls out at: adopt
     // them (deduped against venues already here), fetch any remote one so
@@ -8789,7 +8789,7 @@ class AppStore {
     const id = typed ? canonicalNetworkId(typed) : generateNetworkPhrase();
     if (id.length < 3 || id.length > 64) {
       this.toast("warn", "A mesh name needs 3–64 letters, digits or hyphens");
-      return;
+      return false;
     }
     // Compile the chosen venue(s) into the mesh's servers (union); remember
     // the choice so it shows in the Venue pane and survives edits.
@@ -8801,10 +8801,11 @@ class AppStore {
       );
       this.networkVenues[id] = venues.map((v) => v.id);
       this.persistNetworkVenues();
-      // No toast — the new mesh appears as a row in the Meshes list.
-      await this.refreshNetworks();
+      await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
+      return true;
     } catch (e) {
       this.toast("warn", `Couldn't ${typed ? "join" : "set up"} the network: ${errMsg(e)}`);
+      return false;
     }
   }
 
@@ -8889,17 +8890,17 @@ class AppStore {
       this.networks.find((n) => n.config_id === configId || n.network_id === configId) ??
       this.disabledNets.find((n) => n.id === configId || n.network_id === configId) ??
       { network_id: configId };
+    if (this.isFleetMesh(target) || this.isManagedCecMesh(target) || (isTauri() && !this.ownedFleet)) {
+      this.toast("warn", "This mesh cannot be removed from Networking.");
+      return;
+    }
     if (this.isLocalClaimMesh(target)) {
       this.toast("warn", "Local can't be left: switch it off instead.");
       return;
     }
     try {
       await meshNetworkRemove(configId);
-      if (this.rosterNetwork === configId) {
-        this.rosterNetwork = null;
-        this.roster = [];
-        this.livePeers = [];
-      }
+      this.closeRoster(configId);
       // No toast — the mesh's row leaves the Meshes list (and its nodes drop
       // from the graph).
       await this.refreshNetworkLists();
@@ -8948,6 +8949,7 @@ class AppStore {
    *  roster file survives on disk); on = re-join from the parked config.
    *  `key` may be a config id or network id. */
   async toggleNetworkEnabled(key: string, on: boolean) {
+    if (this.meshRows.some(row => row.fleet && (row.configId === key || row.key === key))) return;
     if (!this.backendConnected) {
       this.demoToggleNetwork(key, on);
       return;
@@ -9097,9 +9099,6 @@ class AppStore {
     if (!isTauri()) return;
     try {
       this.networkConfigs = (await meshConfigShow()) ?? [];
-      if (!this.serversNetwork && this.networkConfigs.length > 0) {
-        this.serversNetwork = this.networkConfigs[0].id;
-      }
     } catch (e) {
       if (this.meshStatus !== "disconnected") {
         this.toast("warn", `Couldn't load network settings: ${errMsg(e)}`);
@@ -9305,7 +9304,6 @@ class AppStore {
     }
     this.persistNetworkVenues();
     for (const nid of affected) await this.applyNetworkVenuesByWireId(nid);
-    if (this.venueDraft?.id === id) this.venueDraft = null;
     // No toast — the venue's row leaves the Venues list.
   }
 
@@ -9329,7 +9327,8 @@ class AppStore {
    *  daemon (reconnecting it) and remember the choice. */
   async setNetworkVenues(configId: string, venueIds: string[]) {
     const cfg = this.networkConfig(configId);
-    if (!cfg) return;
+    if (!cfg || this.isLocalClaimMesh(cfg) || this.isManagedCecMesh(cfg)
+        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return;
     const venues = venueIds.map((id) => this.venueById(id)).filter((v): v is Venue => !!v);
     this.networkVenues[cfg.network_id] = venues.map((v) => v.id);
     this.persistNetworkVenues();
@@ -9356,7 +9355,9 @@ class AppStore {
     // edits, drive-mesh reactivation) skips it silently. Without this, the
     // unmapped-defaults-to-Public rule would try to write Public's servers
     // onto it and the node would refuse with an error toast.
-    if (this.isLocalClaimMesh({ network_id: networkId })) return;
+    const mesh = { network_id: networkId };
+    if (this.isLocalClaimMesh(mesh) || this.isManagedCecMesh(mesh)
+        || (this.isFleetMesh(mesh) && !this.isFleetOwner)) return;
     const cfg = this.networkConfigs.find((c) => c.network_id === networkId);
     if (!cfg) return;
     const all = this.venuesForNetwork(networkId);
@@ -9387,26 +9388,26 @@ class AppStore {
     return v;
   }
 
-  /** Load the roster + live peers for one network (the approvals view). */
+  closeRoster(configId: string) {
+    if (this.rosterNetwork !== configId) return;
+    this.rosterNetwork = null;
+    this.roster = [];
+  }
+
+  /** Only the open editor needs members. Approvals use the mesh poll. */
   async refreshRoster(configId: string) {
+    if (this.rosterNetwork !== configId) this.roster = [];
     this.rosterNetwork = configId;
-    try {
-      this.roster = (await meshRosterList(configId)) ?? [];
-    } catch {
-      this.roster = [];
-    }
-    try {
-      this.livePeers = (await meshPeers(configId)) ?? [];
-    } catch {
-      this.livePeers = [];
-    }
+    const roster = await meshRosterList(configId).catch(() => []);
+    if (this.rosterNetwork !== configId) return;
+    this.roster = roster ?? [];
   }
 
   async approveDevice(configId: string, deviceId: string, label?: string) {
     try {
       await meshRosterApprove(configId, deviceId, label);
       // No toast — the device moves from "Waiting for you" to "Approved".
-      await this.refreshRoster(configId);
+      if (this.rosterNetwork === configId) await this.refreshRoster(configId);
     } catch (e) {
       this.toast("warn", `Couldn't approve: ${errMsg(e)}`);
     }
@@ -9416,7 +9417,7 @@ class AppStore {
     try {
       await meshRosterRemove(configId, deviceId);
       // No toast — the device's row leaves the roster list.
-      await this.refreshRoster(configId);
+      if (this.rosterNetwork === configId) await this.refreshRoster(configId);
     } catch (e) {
       this.toast("warn", `Couldn't remove: ${errMsg(e)}`);
     }
@@ -9424,18 +9425,12 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  /** Open the unified settings panel on a given pane. The top-bar gear opens
-   *  it on This Device; the Networks button deep-links to Meshes. Refreshes the
-   *  pane data so it's never stale on open. */
+  /** Networking loads live and parked meshes together when its tab mounts. */
   openSettings(tab: SettingsTab = "this_device") {
     this.settingsTab = tab;
     this.settingsOpen = true;
-    void this.refreshNetworks().then(() => {
-      const net = this.rosterNetwork ?? this.activeNetwork?.config_id ?? null;
-      if (net) void this.refreshRoster(net);
-    });
+    if (tab !== "networks") void this.refreshNetworks();
     void this.loadOwnedFleet();
-    void this.loadNetworkConfigs();
     if (tab === "updates") void this.loadUpdateStatus();
     if (tab === "always_on") {
       void this.loadServiceStatus();

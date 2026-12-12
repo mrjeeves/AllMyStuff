@@ -4,11 +4,12 @@ import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
 import { workspaceFeatures } from "../../workspace-features";
+import { featureGraph } from "../../workspace-feature-graph";
 import type { Shortcut } from "../../quick-access";
 
 export const pages = {
   home: "Overview", remote: "Remote control", files: "Files & drives",
-  sites: "Services", sharing: "Sharing", support: "Support",
+  sites: "Services", sharing: "Sharing", support: "Support", terminal: "Terminal", performance: "Performance",
 };
 export type Page = keyof typeof pages;
 export const actions = {
@@ -19,7 +20,7 @@ export type Action = keyof typeof actions;
 const actionPage: Record<Action, Page> = {
   map: "files", share: "sharing", host: "sites", use: "sites", help: "support", offer: "support",
 };
-export const kinds = ["Computers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Tasks"] as const;
+export const kinds = ["Computers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks"] as const;
 export type Kind = typeof kinds[number];
 
 export type Item = {
@@ -107,6 +108,17 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   for (const kvm of hardware) if (!nested.has(kvm.id)) items.push(device(kvm));
 
+  // Use the same authorized, fleet-sorted hosts as Features, including
+  // terminal-only grants that don't appear in Remote control.
+  for (const branch of featureGraph("terminal")?.branches ?? []) {
+    for (const host of branch.nodes) items.push({
+      key: "terminal:" + canonicalNodeId(host.id), title: host.name, kind: "Terminals",
+      page: "terminal", node: host.device, filter: branch.name, detail: host.detail,
+      group: branch.id === "local" ? "This computer" : fleetGroupForDevice(host.device).label,
+      status: host.state, live: host.live, open: host.open,
+    });
+  }
+
   items.push({ key: "files", title: "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
     detail: "Fleetfiles desktop", open: () => app.openFeature("files") });
   for (const drive of app.driveMappings) {
@@ -192,8 +204,20 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   if (isTauri() && !isMobile()) items.push({ key: "toolbox", title: "Local Toolbox", kind: "Support",
     page: "support", filter: "", detail: "Check this computer", open: () => app.openToolbox() });
-  for (const feature of workspaceFeatures) items.push({ key: "feature:" + feature.id, title: feature.title,
-    kind: "Tasks", page: "home", filter: "", detail: "Features", open: () => app.openFeature(feature.id) });
+  for (const feature of workspaceFeatures) {
+    const id = feature.id;
+    const task = id === "performance" || id === "terminal";
+    items.push({ key: "feature:" + id, title: feature.title,
+      kind: "Tasks", page: "home", filter: "", detail: task ? "Tasks" : "Features",
+      open: task ? undefined : () => app.openFeature(id) });
+  }
+  // Preserve saved shortcuts and recent entries from before the Settings move.
+  items.push(
+    { key: "feature:agents", title: "Agents", kind: "Tasks", page: "home",
+      filter: "", detail: "Settings", open: () => app.openSettings("agents") },
+    { key: "feature:private-networking", title: "Networking", kind: "Tasks", page: "home",
+      filter: "", detail: "Settings", open: () => app.openSettings("networks") },
+  );
   return items;
 }
 

@@ -1,5 +1,5 @@
 import { app } from "./store.svelte";
-import { agentSkillIntegrations, cecStatus, isMobile, isTauri, machineDisks } from "./tauri";
+import { cecStatus, isMobile, isTauri, machineDisks } from "./tauri";
 import type { FeaturePreviewData } from "./workspace-feature-previews";
 import type { WorkspaceFeatureId } from "./workspace-features";
 
@@ -22,15 +22,6 @@ export function useFeaturePreviewData(
     void cecStatus().then((status) => {
       if (current && app.cecSessions === sessions && status) data.support = status;
     });
-    return () => { current = false; };
-  });
-
-  $effect(() => {
-    if (!needed("agents") || !isTauri() || isMobile()) return;
-    let current = true;
-    void agentSkillIntegrations().then((items) => {
-      if (current && items) data.agents = items;
-    }).catch(() => { /* Older desktop builds may not have this command. */ });
     return () => { current = false; };
   });
 

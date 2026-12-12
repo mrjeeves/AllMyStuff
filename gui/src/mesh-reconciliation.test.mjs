@@ -8,6 +8,61 @@ function endpoint(node, name) {
   return { id: `${node}:display:${name}`, node, label: name, media: "display", flow: "source", origin: "screen" };
 }
 
+test("Networking protects Local and Fleet, hides support and keeps one live or parked row per mesh", async (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalWindow = globalThis.window;
+  const commands = [];
+  let server;
+  t.after(async () => {
+    await server?.close();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  });
+  Object.defineProperty(globalThis, "localStorage", { value: { getItem: () => null }, configurable: true });
+  globalThis.window = {
+    location: { search: "" },
+    __TAURI_INTERNALS__: { invoke: async (command) => {
+      commands.push(command);
+      if (command === "mesh_roster_list") return { roster: [{ device_id: "device" }] };
+      throw new Error("Unexpected bridge command " + command);
+    } },
+  };
+  server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
+  app.toast = () => {};
+  app.ownedFleet = { in_fleet: true, network_id: "private", members: [] };
+  app.networks = [
+    { config_id: "fleet-config", network_id: "private" },
+    { config_id: "lan", network_id: "allmystuff-local-claim-v1" },
+    { config_id: "live", network_id: "studio" },
+    { config_id: "support", network_id: "cecsupport-clients" },
+  ];
+  app.disabledNets = [
+    { id: "parked", network_id: "studio" },
+    { id: "offline", network_id: "home" },
+    { id: "room", network_id: "cec-123456789" },
+  ];
+  assert.deepEqual(app.meshRows.map(m => m.configId).sort(), ["fleet-config", "lan", "live", "offline"]);
+  assert.equal(app.meshRows.find(m => m.local).configId, "lan");
+  assert.equal(app.meshRows.find(m => m.fleet).configId, "fleet-config");
+  assert.equal(app.meshRows.find(m => m.key === "home").on, false);
+  for (const id of ["lan", "fleet-config", "private", "support", "room"]) await app.leaveNetwork(id);
+  await app.toggleNetworkEnabled("fleet-config", false);
+  app.networks = [];
+  app.disabledNets = [{ id: "parked-fleet", network_id: "private" }];
+  await app.leaveNetwork("parked-fleet");
+  assert.deepEqual(commands, []);
+
+  const pending = app.refreshRoster("live");
+  app.closeRoster("live");
+  await pending;
+  assert.equal(app.rosterNetwork, null);
+  assert.deepEqual(app.roster, []);
+  assert.deepEqual(commands, ["mesh_roster_list"]);
+});
+
 function peer(deviceId, label, endpoints) {
   return {
     device_id: deviceId,

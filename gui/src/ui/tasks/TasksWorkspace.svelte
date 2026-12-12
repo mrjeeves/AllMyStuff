@@ -7,12 +7,18 @@
   import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
+  import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
+  import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import QuickAccess from "./QuickAccess.svelte";
   import TaskDetail from "./TaskDetail.svelte";
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
 
-  let { storageNotice, onSupportChange }: { storageNotice?: string; onSupportChange: (active: boolean) => void } = $props();
+  let { storageNotice, performanceMonitor, onPageChange }: {
+    storageNotice?: string;
+    performanceMonitor: PerformanceMonitor;
+    onPageChange: (page: Page | null) => void;
+  } = $props();
 
   const sections = Object.keys(pages) as Page[];
   const filters: Partial<Record<Page,string[]>> = {
@@ -43,8 +49,8 @@
   const alertCount = $derived(alerts.length + Number(!!storageNotice) + Number(!!health.alerts.length));
 
   $effect(() => {
-    onSupportChange(page === "support");
-    return () => onSupportChange(false);
+    onPageChange(page);
+    return () => onPageChange(null);
   });
 
   $effect(() => {
@@ -106,7 +112,9 @@
   function go(item: Item, direct: boolean, source?: string) {
     if (item.action) return launch(item.action);
     remember(item.key);
-    if ((direct || item.page === "home" || item.page === "support") && item.open) return item.open();
+    if (item.key === "feature:performance") return navigate("performance");
+    if (item.key === "feature:terminal") return navigate("terminal");
+    if ((direct || item.page === "home" || item.page === "support" || item.page === "terminal") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
       if (access.remote) return connectDisplay(item.node, source);
@@ -117,7 +125,7 @@
 
   function addDevice() {
     if (app.claimables.length) app.openClaim();
-    else app.openFeature("private-networking");
+    else app.openSettings("fleet");
   }
 
   function keyboard(e: KeyboardEvent) {
@@ -136,7 +144,10 @@
     <nav aria-label="Tasks">
       {#each sections as section}
         <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
-          title={pages[section]} onclick={() => navigate(section)}>
+          title={pages[section]} onclick={() => {
+            if (section === "performance" || section === "terminal") remember("feature:" + section);
+            navigate(section);
+          }}>
           <Icon name={section} /><span>{pages[section]}</span>
         </button>
       {/each}
@@ -176,7 +187,9 @@
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
-        {:else}
+        {:else if page === "terminal"}
+          {@render search("Search terminal hosts")}
+        {:else if page === "support"}
           <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
             {filter === "Offer" ? "Get help" : "Help someone"}
           </button>
@@ -224,6 +237,23 @@
               {/if}
             </div>
           </section>
+        </div>
+      {:else if page === "performance"}
+        <PerformanceWorkspace monitor={performanceMonitor} />
+      {:else if page === "terminal"}
+        <div class="terminals">
+          {#each visible as item, i (item.key)}
+            {#if visible[i-1]?.group !== item.group}<h3>{item.group}</h3>{/if}
+            <button class="row" disabled={!item.open} onclick={() => go(item, true)}>
+              <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
+              <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
+              <small class:live={item.live}>{item.status}</small>
+              {#if item.open}<span class="open-terminal">Open ↗</span>{/if}
+            </button>
+          {:else}
+            <p>{query ? "No matching hosts." : "Computers with terminal access will appear here."}</p>
+          {/each}
+          {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
       {:else if page === "support"}
         <div class="support" class:offer={filter === "Offer"}>
@@ -300,6 +330,7 @@
   .tasks :global(:is([data-kind=KVMs],[data-kind=offer])) { --tone:var(--warn); }
   .tasks :global([data-kind=use]) { --tone:var(--ok); }
   .tasks :global([data-kind=host]) { --tone:#84c6ff; }
+  .tasks :global([data-kind=Terminals]) { --tone:#72d6c4; }
   aside { flex:none; width:13em; padding:1.15em .75em .6em; display:flex; flex-direction:column; gap:1em;
     background:var(--surface); border-right:1px solid var(--line); }
   nav { display:grid; gap:.2em; overflow:auto; margin-bottom:auto; }
@@ -362,6 +393,10 @@
   .split { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
   .details { position:sticky; top:1em; max-height:calc(100dvh - 7rem); overflow:auto; }
   .row { width:100%; border:1px solid transparent; padding:.7em; }
+  .terminals .row { background:var(--surface); border-color:var(--line); padding:1em; margin-bottom:.5em; }
+  .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
+  .terminals .row:disabled { cursor:default; }
+  .open-terminal { font-weight:650; color:var(--accent-ink); }
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
   .nested::before { content:""; position:absolute; left:-1em; top:0; height:50%; width:1em; border:solid var(--line-strong); border-width:0 0 1px 1px; border-radius:0 0 0 .5em; }

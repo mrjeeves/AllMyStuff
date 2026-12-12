@@ -2,6 +2,8 @@
   let { name, size = 18 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
     home: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    terminal: "M2 4h20v16H2z M6 9l3 3-3 3m6 0h5",
+    performance: "M2 12h5l3-8 4 16 3-8h5",
     remote: "M2 4h20v13H2z M12 17v4m-5 0h10",
     files: "M2 5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11H2z",
     sites: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2q-9 10 0 20 9-10 0-20",
@@ -21,7 +23,7 @@
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
   const aliases: Record<string, string> = { Computers: "remote", Folders: "files", Shares: "sharing",
-    Support: "support", share: "sharing", map: "Drives", use: "sites", help: "support" };
+    Support: "support", Terminals: "terminal", share: "sharing", map: "Drives", use: "sites", help: "support" };
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"

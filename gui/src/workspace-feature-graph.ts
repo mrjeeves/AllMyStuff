@@ -65,8 +65,6 @@ export function featureGraph(feature: WorkspaceFeatureId): FeatureGraph | null {
     case "performance":
     case "mapped-drives":
     case "files":
-    case "private-networking":
-    case "agents":
     case "always-on":
     case "support":
       return null;

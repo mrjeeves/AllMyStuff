@@ -16,6 +16,9 @@ export const actions = {
   use: "Use a service", help: "Get help", offer: "Help someone",
 };
 export type Action = keyof typeof actions;
+const actionPage: Record<Action, Page> = {
+  map: "files", share: "sharing", host: "sites", use: "sites", help: "support", offer: "support",
+};
 export const kinds = ["Computers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Tasks"] as const;
 export type Kind = typeof kinds[number];
 
@@ -183,9 +186,9 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     }
   }
   for (const action of Object.keys(actions) as Action[]) {
-    const help = action === "help" || action === "offer";
+    const help = actionPage[action] === "support";
     items.push({ key: action, title: actions[action], action, kind: help ? "Support" : "Tasks",
-      page: help ? "support" : "home", filter: "", detail: help ? "Support" : "Start a task" });
+      page: help ? "support" : "home", filter: "", detail: pages[actionPage[action]] });
   }
   if (isTauri() && !isMobile()) items.push({ key: "toolbox", title: "Local Toolbox", kind: "Support",
     page: "support", filter: "", detail: "Check this computer", open: () => app.openToolbox() });

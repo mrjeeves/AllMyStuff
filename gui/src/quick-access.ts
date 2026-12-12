@@ -3,6 +3,27 @@ export type Layout = keyof typeof layouts;
 export type Shortcut = { key: string; title: string; source?: string };
 export type Board = { layout: Layout; slots: (Shortcut | null)[] };
 export const boardKey = "allmystuff.tasks.quickAccess.v1";
+export const recentKey = "allmystuff.tasks.recent.v1";
+
+// Only store catalog keys. Resolve names, availability and permissions again
+// when rendering. Presence changes must never add or reorder entries.
+export function recentKeys(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const keys = new Set<string>();
+  for (const key of value) {
+    if (typeof key === "string" && key) keys.add(key);
+    if (keys.size === 6) break;
+  }
+  return [...keys];
+}
+
+export function readRecent(storage?: Pick<Storage, "getItem">): string[] {
+  try {
+    return recentKeys(JSON.parse((storage ?? localStorage).getItem(recentKey) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
 
 // Never compact empty slots or truncate the tail when switching layouts.
 // Only IDs and a display label survive. Always resolve actions from live data.

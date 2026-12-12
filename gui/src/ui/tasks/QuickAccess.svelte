@@ -8,7 +8,8 @@
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Displays from "./Displays.svelte";
 
-  let { items, go, query = $bindable("") }: {
+  let { items, resolve, go, query = $bindable("") }: {
+    resolve: (key: string) => Item | undefined;
     items: Item[]; go: (item: Item, direct: boolean, source?: string) => void; query?: string;
   } = $props();
 
@@ -25,12 +26,7 @@
   let field = $state<HTMLInputElement>();
   const choices = Object.keys(layouts) as Layout[];
   const current = $derived(draft ?? saved ?? board("Spotlight", suggestions(items)));
-  const byKey = $derived(new Map(items.map(item => [item.key, item])));
   const canPickFolder = isTauri() && !isMobile();
-
-  function resolve(key: string) {
-    return canPickFolder && key.startsWith("directory:") ? folderShortcut(key.slice(10)) : byKey.get(key);
-  }
 
   async function chooseFolder() {
     const slot = picking;

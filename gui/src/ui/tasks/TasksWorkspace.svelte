@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { app } from "../../store.svelte";
-  import { isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
+  import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
+  import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
@@ -9,7 +10,7 @@
   import QuickAccess from "./QuickAccess.svelte";
   import TaskDetail from "./TaskDetail.svelte";
   import Icon from "./Icon.svelte";
-  import { actions, pages, catalog, connectDisplay, matches, type Page, type Item, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
 
   let { storageNotice, onSupportChange }: { storageNotice?: string; onSupportChange: (active: boolean) => void } = $props();
 
@@ -30,6 +31,9 @@
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   const health = useToolboxAlerts(() => page === "home");
   const items = $derived(catalog(locations));
+  const byKey = $derived(new Map(items.map(item => [item.key, item])));
+  let recent = $state.raw<string[]>(readRecent());
+  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item));
   const computers = $derived(items.filter(item => item.kind === "Computers"));
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
   const filtered = $derived(available.filter(item => filter === "All" || item.filter === filter));
@@ -69,7 +73,26 @@
     if (key) void tick().then(() => viewport.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
   }
 
+  function resolve(key: string) {
+    return key.startsWith("directory:") && isTauri() && !isMobile() ? folderShortcut(key.slice(10)) : byKey.get(key);
+  }
+
+  function remember(key: string) {
+    if (recent[0] !== key) saveRecent(recentKeys([key, ...recent]));
+  }
+
+  function saveRecent(keys: string[]) {
+    recent = keys;
+    try {
+      if (keys.length) localStorage.setItem(recentKey, JSON.stringify(keys));
+      else localStorage.removeItem(recentKey);
+    } catch {
+      app.toast("warn", "Recent changes will only last for this session.");
+    }
+  }
+
   function launch(action: Action) {
+    remember(action);
     switch(action) {
       case "map": navigate("files","Available"); break;
       case "share": app.openShareFlow(null,null); break;
@@ -82,6 +105,7 @@
 
   function go(item: Item, direct: boolean, source?: string) {
     if (item.action) return launch(item.action);
+    remember(item.key);
     if ((direct || item.page === "home" || item.page === "support") && item.open) return item.open();
     if (direct && item.page === "remote" && item.node && item.node.online) {
       const access = app.consoleAccess(item.node);
@@ -145,30 +169,41 @@
         {#if page === "home" || page === "remote"}
           <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sharing"}
-          <button class="action" onclick={() => app.openShareFlow(null,null)}><Icon name="add" />New share</button>
+          <button class="action" onclick={() => launch("share")}><Icon name="add" />New share</button>
         {:else if page === "files"}
-          <button class="btn small" onclick={() => app.openFeature("files")}>Open Fleetfiles</button>
+          <button class="btn small" onclick={() => { remember("files"); app.openFeature("files"); }}>Open Fleetfiles</button>
           <button class="action" onclick={() => launch("map")}><Icon name="add" />Map a drive</button>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
         {:else}
-          <button class="action" onclick={() => navigate("support",filter === "Offer" ? "All" : "Offer")}>
+          <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
             {filter === "Offer" ? "Get help" : "Help someone"}
           </button>
         {/if}
       </div>
 
       {#if page === "home"}
-        <QuickAccess bind:this={quick} {items} {go} bind:query />
+        <QuickAccess bind:this={quick} {items} {resolve} {go} bind:query />
         <div class="below">
-          <section>
-            <h2>Start a task</h2>
-            <div class="launchers">
-              {#each Object.keys(actions) as key}
-                <button onclick={() => launch(key as Action)}>
-                  <span data-kind={key}><Icon name={key} /></span>{actions[key as Action]}
+          <section aria-label="Recent">
+            <div class="recent-head">
+              <h2>Recent</h2>
+              {#if recent.length}<button class="clear" aria-label="Clear recent tasks" onclick={() => saveRecent([])}>Clear</button>{/if}
+            </div>
+            <div class="recent">
+              {#each recentItems as item (item.key)}
+                <!-- Revisit a device in its chooser. Opening a recent item
+                     must never implicitly take control or repeat a change. -->
+                <button title={item.title + " · " + item.detail} onclick={() => go(item, item.page !== "remote")}>
+                  <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.action ?? item.kind} /></span>
+                  <span class="description">
+                    <strong>{item.title}</strong>
+                    <small>{item.page === "remote" ? pages.remote + " · " + item.status : item.detail}</small>
+                  </span>
                 </button>
+              {:else}
+                <p>Devices, files and other tasks you open will appear here.</p>
               {/each}
             </div>
           </section>
@@ -179,10 +214,10 @@
                 {@render alert(item.title,item.warning!,() => go(item,false))}
               {/each}
               {#if storageNotice}
-                {@render alert("Fleetfiles",storageNotice,() => app.openFeature("files"))}
+                {@render alert("Fleetfiles",storageNotice,() => { remember("files"); app.openFeature("files"); })}
               {/if}
               {#if health.alerts.length}
-                {@render alert("Local Toolbox",health.description,() => app.openToolbox())}
+                {@render alert("Local Toolbox",health.description,() => { remember("toolbox"); app.openToolbox(); })}
               {/if}
               {#if !alertCount}
                 <p><span class="live">✓</span> No current alerts</p>
@@ -211,7 +246,7 @@
                 {#if item.group && visible[i-1]?.group !== item.group}<h3>{item.group}</h3>{/if}
                 <button class="row" class:selected={item === active} aria-pressed={item === active}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
-                  onclick={() => { selected = item.key; if (viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
+                  onclick={() => { selected = item.key; remember(item.key); if (viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
                   <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
                   <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
@@ -227,7 +262,11 @@
               {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
             </div>
           </section>
-          <div class="details" bind:this={details}>
+          <!-- The first row is selected automatically. Count it only when
+               the user acts on it, including nested drive and share controls. -->
+          <div class="details" bind:this={details} onclickcapture={e => {
+            if (active && (e.target as Element).closest("button")) remember(active.key);
+          }}>
             {#if active}{#key active.key}<TaskDetail item={active} />{/key}{/if}
           </div>
         </div>
@@ -255,7 +294,7 @@
 <style>
   .tasks { display:flex; flex:1; min-width:0; background:var(--bg); font-size:calc(.8 * var(--features-font-unit,1rem)); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
-  .row > span:first-child,.launchers span { color:var(--tone); }
+  .row > span:first-child,.recent .symbol { color:var(--tone); }
   .tasks :global(:is([data-kind=Folders],[data-kind=Drives],[data-kind=map])) { --tone:var(--m-storage); }
   .tasks :global(:is([data-kind=Services],[data-kind=share],[data-kind=Shares])) { --tone:var(--c-share-ink); }
   .tasks :global(:is([data-kind=KVMs],[data-kind=offer])) { --tone:var(--warn); }
@@ -264,7 +303,7 @@
   aside { flex:none; width:13em; padding:1.15em .75em .6em; display:flex; flex-direction:column; gap:1em;
     background:var(--surface); border-right:1px solid var(--line); }
   nav { display:grid; gap:.2em; overflow:auto; margin-bottom:auto; }
-  nav button,.local,.meshes button,.online,.row,.alerts button,.launchers button,.action {
+  nav button,.local,.meshes button,.online,.row,.alerts button,.recent button,.action {
     display:flex; gap:.7em; align-items:center; text-align:left; font-size:inherit; font-weight:500;
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
   nav button,.online,.local { color:var(--ink-soft); }
@@ -273,7 +312,7 @@
   .local { border-top:1px solid var(--line); border-radius:0; font-size:.93em; }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
-  .meshes .net:hover,.launchers button:hover { border-color:var(--accent); }
+  .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
   .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
     overflow:auto; width:min(19rem,85vw); max-height:calc(100dvh - 17rem); }
   .local span,.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
@@ -301,10 +340,14 @@
   .below { margin-top:1.65em; }
   .below h2 { margin-bottom:.7em; }
   .below b { background:var(--warn-soft); color:var(--warn); border-radius:.45em; padding:.12em .5em; font-size:.78em; }
-  .launchers { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
-  .launchers button,.alerts,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
-  .launchers button { font-weight:650; padding:.75em; }
-  .launchers span { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
+  .recent-head { display:flex; justify-content:space-between; align-items:baseline; }
+  .clear { border:0; padding:0 .3em; background:none; font-size:.9em; color:var(--ink-soft); }
+  .clear:hover { color:var(--accent-ink); }
+  .recent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
+  .recent button,.recent p,.alerts,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
+  .recent p { grid-column:1/-1; }
+  .recent button { min-width:0; padding:.72em; }
+  .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
   .alerts { max-height:15em; overflow:auto; }
   .alerts button { width:100%; padding:1em; color:var(--warn); border-radius:0; }
   .alerts button+button { border-top:1px solid var(--line); }
@@ -339,6 +382,6 @@
     .head .search { order:3; flex-basis:100%; }
   }
   @container tasks (max-width: 23em) {
-    .launchers { grid-template-columns:1fr; }
+    .recent { grid-template-columns:1fr; }
   }
 </style>

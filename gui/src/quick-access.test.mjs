@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { board, boardKey, readBoard, writeBoard, screenLayout } from "./quick-access.ts";
+import { board, boardKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
+
+test("Recent keeps six distinct targets in use order independently of pinned slots", () => {
+  const previous = ["files", "remote:desktop", "toolbox", "map", "host", "share"];
+  const current = recentKeys(["map", ...previous]);
+  assert.deepEqual(current, ["map", "files", "remote:desktop", "toolbox", "host", "share"]);
+  assert.deepEqual(recentKeys(["use", ...current]), ["use", ...current.slice(0, 5)]);
+  assert.notEqual(recentKey, boardKey);
+  assert.deepEqual(readRecent({ getItem: key => key === recentKey ? JSON.stringify(current) : null }), current);
+});
+
+test("Recent ignores invalid records and tolerates missing or inaccessible storage", () => {
+  assert.deepEqual(recentKeys([null, "", 42, { key: "files" }, "map", "map"]), ["map"]);
+  for (const value of [null, "invalid", "{}", "null"])
+    assert.deepEqual(readRecent({ getItem: () => value }), []);
+  assert.deepEqual(readRecent({ getItem() { throw Error("disabled"); } }), []);
+});
 
 test("reopening a smaller layout keeps empty, repeated and hidden shortcuts and their own screens", () => {
   const pins = board("Compact", [

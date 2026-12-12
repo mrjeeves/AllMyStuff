@@ -28,21 +28,14 @@
         </button>
       {/each}
     </div>
-    {:else if inputs.length === 1}
-      <button class="single" aria-label={`Display 1 · ${inputs[0].label}`} aria-pressed="true"
-        onclick={() => choose(consoleVideoLayoutKey(inputs[0].id))}><span>1</span></button>
     {:else}
-      <!-- Never depict a horizontal desktop when positions are missing or mirrored. -->
-      <div class="unplaced">
-        <small>{inputs.some(input => !input.screen_bounds)
-          ? "The remote device didn’t report display positions."
-          : "Display positions overlap or are incomplete."}</small>
-        <div role="group" aria-label="Choose a display by number">
-          {#each inputs as input, i}
-            <button aria-label={`Display ${i+1} · ${input.label}`} title={input.label} aria-pressed={input === current}
-              onclick={() => choose(consoleVideoLayoutKey(input.id))}>{i+1}</button>
-          {/each}
-        </div>
+      <!-- Older hosts send monitor names only. Offer individual targets
+           without implying a spatial relationship or a resolution. -->
+      <div class="legacy">
+        {#each inputs as input, i}
+          <button aria-label={`Display ${i+1} · ${input.label}`} title={input.label} aria-pressed={input === current}
+            onclick={() => choose(consoleVideoLayoutKey(input.id))}><span>{i+1}</span></button>
+        {/each}
       </div>
     {/if}
   </div>
@@ -71,13 +64,9 @@
   .landscape { flex: 1; min-height: 6rem; display:grid; place-items:center; container-type:size;
     background:radial-gradient(#89719b48 1px, transparent 1px) center / 13px 13px; }
   .map { position:relative; grid-area:1 / 1; }
-  .single { position:relative; aspect-ratio:16/9; width:min(100%, 168cqh); }
-  .unplaced { text-align:center; overflow:auto; max-height:100%; max-width:100%; }
-  .unplaced div { display:flex; justify-content:center; flex-wrap:wrap; gap:.4em; padding:.5em .25em .25em; }
-  .unplaced button { position:static; border:1px solid var(--line-strong); border-radius:50%;
-    width:2.25em; height:2.25em; background:var(--surface-2); color:var(--ink); text-shadow:none; }
-  .unplaced button:hover, .unplaced button[aria-pressed=true] { border-color:var(--accent-ink); color:var(--accent-ink); background:var(--accent-soft); }
-  .unplaced button::before { content:none; }
+  .legacy { display:flex; flex-wrap:wrap; width:100%; max-height:100%; overflow:auto; justify-content:center; align-items:center; }
+  .legacy button { position:relative; aspect-ratio:16/9; width:min(100%, 8em, 46cqh); }
+  .legacy button:only-child { width:min(100%, 168cqh); }
   .landscape { grid-template: 100% / 100%; }
   button { position:absolute; border:0; padding:0; background:none; color:white; font-weight:800; text-shadow:0 1px 4px #000; }
   button::before { content:""; position:absolute; inset:2px; border-radius:5px; border:1px solid #a9a0cc;

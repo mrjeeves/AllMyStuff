@@ -1,47 +1,57 @@
 <div align="center">
 
-<img src="docs/design/logo.png" width="104" alt="AllMyStuff logo" />
-
 # AllMyStuff
 
-**Everything you own, wired together.**
+**Your computers, one tap away.**
 
-Remote control, files, terminals, local services, and hardware KVMs in one app.
+Free, open-source remote desktop for home and work.<br>
+Control your computer, grab a file, or open a terminal from your phone’s browser.
 
-[Download AllMyStuff](https://allmystuff.works/download/) · [User guide](docs/USING-ALLMYSTUFF.md) · [Use the agent skill](#use-allmystuff-from-codex)
+**[Open the web app](https://allmystuff.works/app/)** · [Get the desktop app](https://allmystuff.works/download/) · [User guide](docs/USING-ALLMYSTUFF.md) · [Agent skill](#use-allmystuff-from-codex)
+
+<a href="https://allmystuff.works/app/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/design/remote-access.svg#still">
+    <img src="docs/design/remote-access.svg" width="900" alt="Open AllMyStuff in your browser. A phone browses files while a laptop connects to a desktop over an encrypted link.">
+  </picture>
+</a>
 
 [![Release](https://img.shields.io/github/v/release/mrjeeves/AllMyStuff?label=release&color=success)](https://github.com/mrjeeves/AllMyStuff/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-informational.svg)](#install)
-[![Built on MyOwnMesh](https://img.shields.io/badge/mesh-MyOwnMesh-6c5ce7.svg)](https://github.com/mrjeeves/MyOwnMesh)
-
-<img src="docs/design/allmystuff-app.svg" width="720" alt="AllMyStuff device graph showing computers and KVMs with controls for remote access, files, drives, and power" />
+[![Built on MyOwnMesh](https://img.shields.io/badge/mesh-MyOwnMesh-8b8bff.svg)](https://github.com/mrjeeves/MyOwnMesh)
 
 </div>
 
-AllMyStuff connects the computers you own and the resources people share with
-you. Control a remote screen, open a shell, work with a mapped folder in your
-native file manager, or connect to a local service from another device.
+> **New in AllMyStuff v0.5.0 · [Hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)**
+>
+> AllMyStuff uses MyOwnMesh v0.4.0 to combine classical and post-quantum
+> cryptography on the data channel between compatible desktop apps.
+> It’s included free for home and work.
+
+## Get started
+
+**On your iPhone, Android phone, or laptop**, open [allmystuff.works/app](https://allmystuff.works/app/).
+Use it in a tab or add it to your Home Screen. If you plan to use the Home
+Screen icon, open it before pairing. It can have its own device identity.
+
+**On the computer you want to reach**, [install AllMyStuff](#install) for
+Windows, macOS, or Linux. Enable [Always On](docs/USING-ALLMYSTUFF.md#always-on)
+to keep it reachable when you close the app.
 
 Start on **Overview**. Press **/** to search for a device, file location,
 or task. Pin the ones you use most in **Quick access**. Choose **Devices**
-in the sidebar to see how your computers, KVMs, and rooms fit together.
+in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
 
 | What do you want to do? | Where to start |
 | --- | --- |
+| Reach a computer from your phone | [Connect your browser](#connect-your-browser), then open **Remote control**, **Files & drives**, or **Terminal**. |
 | Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
 | Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
 | Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
 
 Use **Connect a fleet** in Chat or Sharing to find each other by number.
 Entering that number in Support requests a help session instead.
-
-Your data stays on your devices. Connections use end-to-end encrypted
-[MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly
-when possible and use an authenticated relay when a firewall or network blocks
-the direct path.
-
-AllMyStuff is free, open source, and runs on macOS, Linux, and Windows.
 
 ## Install
 
@@ -68,6 +78,21 @@ tools, and brings the pinned MyOwnMesh runtime with it. The
 On Windows, both the PowerShell script and native `.exe` installer initially
 default to `%LOCALAPPDATA%\AllMyStuff`. Pass `-Prefix` to the script or choose
 another folder in the native installer for a separate installation.
+
+## Connect your browser
+
+1. On the computer you want to reach, open **Settings → Fleet** and
+   start a fleet if you don’t already have one.
+   Open the [web app](https://allmystuff.works/app/) on your phone and
+   give the browser a name you’ll recognize.
+2. Join the same mesh on both devices at **Public (MyOwnMesh)**.
+   Pick a unique mesh name. **Anyone on that mesh can claim your browser
+   while the offer is active.**
+3. When you’re ready at the computer, choose **Publish for 5 minutes**
+   in the browser. On the computer, open **Settings → Fleet → Ready to claim**.
+   Verify the browser name, select **Claim**, then **Allow once and claim**
+   if prompted.
+4. On your phone, open **Remote control** and select the computer and display.
 
 ## Your first fleet
 
@@ -174,6 +199,10 @@ behavior on each operating system.
 
 ## How it works
 
+Your devices connect directly when possible. If a firewall blocks that path,
+[MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) can relay the encrypted
+traffic. The keys stay on your devices.
+
 AllMyStuff is written in Rust with a [Tauri](https://tauri.app) and
 [Svelte](https://svelte.dev) desktop interface. Its node engine owns device
 inventory, authorization, sessions, media, input, terminals, files, drive
@@ -187,13 +216,27 @@ stay responsive.
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the crate map, data flow, and
 persistent-state layout.
 
+### Hybrid post-quantum key exchange
+
+Someone could record encrypted traffic today and try to read it years later
+with a quantum computer. **AllMyStuff v0.5.0** addresses that risk with
+[MyOwnMesh v0.4.0](https://github.com/mrjeeves/MyOwnMesh/tree/v0.4.0),
+which combines **X25519** and **ML-KEM-768** in a single
+[TLS 1.3 handshake](https://datatracker.ietf.org/doc/html/rfc10024).
+Both contribute to the keys that protect the connection.
+
+Both desktop apps need a compatible [MyOwnMesh runtime](.myownmesh-rev).
+The [new handshake](https://github.com/mrjeeves/MyOwnMesh/blob/v0.4.0/crates/myownmesh-core/src/transport/hybrid.rs)
+covers the ordered WebRTC data channel. Older peers can still use the
+classical handshake. Browser sessions and the separate screen video and
+audio streams keep their existing encryption.
+
 ## Project status
 
 AllMyStuff is under active development and ships frequent releases. The
 desktop app and headless node are built and tested on macOS, Linux, and Windows.
-The mobile client has a runnable Tauri shell and shared core, but device
-validation and store releases are still in progress. See
-[docs/MOBILE.md](docs/MOBILE.md) for its current state.
+The [web app](https://allmystuff.works/app/) works on iPhone and Android today.
+The [native mobile client](docs/MOBILE.md) is still in development.
 
 Please use [GitHub Issues](https://github.com/mrjeeves/AllMyStuff/issues) for
 reproducible bugs and feature requests.

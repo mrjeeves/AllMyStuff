@@ -125,7 +125,10 @@ fn dxcore_factory() -> Option<IDXCoreAdapterFactory> {
                 let _ = FreeLibrary(library);
                 return None;
             };
-            Some(std::mem::transmute::<_, CreateFactory>(symbol))
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                CreateFactory,
+            >(symbol))
         })
         .as_ref()?;
     let mut factory = std::ptr::null_mut();

@@ -40,7 +40,10 @@ fn read(provider: u32) -> Option<WSC_SECURITY_PROVIDER_HEALTH> {
                 let _ = FreeLibrary(library);
                 return None;
             };
-            Some(std::mem::transmute::<_, ReadHealth>(symbol))
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                ReadHealth,
+            >(symbol))
         })
         .as_ref()?;
     let mut health = WSC_SECURITY_PROVIDER_HEALTH_NOTMONITORED;

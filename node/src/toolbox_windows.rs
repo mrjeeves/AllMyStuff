@@ -460,7 +460,7 @@ pub(super) async fn prepare_crucible() -> Result<PathBuf, String> {
         .filter(|path| path.is_absolute())
         .map(|path| path.join("AllMyStuff").join("service"))
         .ok_or("The protected Always On installation is required for Crucible Tests.")?;
-    if !installation.parent().is_some_and(|parent| parent == base) {
+    if installation.parent() != Some(base.as_path()) {
         return Err("Install Always On to run Crucible Tests from its protected directory.".into());
     }
     let mut response = reqwest::Client::builder()

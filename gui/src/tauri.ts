@@ -67,6 +67,7 @@ export interface DirectConnection {
   number: string;
   local: ConnectionSide;
   remote: ConnectionSide;
+  sources?: Record<string, Grant[]> | null;
 }
 export interface ConnectionRequest {
   ticket: string;
@@ -83,8 +84,9 @@ export interface ConnectionState {
   notice: string;
 }
 export async function sharingConnection(payload:
-  | { action: "invite"; number: string; fleet: boolean }
-  | { action: "accept" | "decline"; ticket: string; fleet?: boolean }
+  | { action: "invite"; number: string }
+  | { action: "accept" | "decline"; ticket: string }
+  | { action: "replace"; id: string; source: string; grants: Grant[]; expected: string[] }
   | { action: "remove"; id: string }
 ) {
   const { invoke } = await import("@tauri-apps/api/core");

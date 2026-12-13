@@ -70,8 +70,8 @@ export function fleetGroupForDevice(node: MeshNode, visible?: readonly MeshNode[
   }
   if (standing.ownedByMe) return ownFleet();
   const link = app.directConnection(node.id);
-  if (link) return { key: "direct:" + link.remote.anchor,
-    label: link.remote.fleet ? link.remote.name + "’s fleet" : link.remote.name + " · Direct connection" };
+  if (link) return { key: "direct:" + link.id,
+    label: link.remote.name + "’s fleet" };
   if (standing.shared) return fleetGroupForPerson(standing.shared);
   if (standing.ownedByOther) return fleetGroupForPerson(app.personFor(node));
   return unknownFleet;

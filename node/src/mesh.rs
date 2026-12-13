@@ -13376,6 +13376,7 @@ impl Mesh {
     async fn refresh_fleet_authorization(self: &Arc<Self>) {
         let Some(network) = self.ownership.fleet_network_id() else {
             self.fleet_authorized.lock().clear();
+            self.direct_membership_changed();
             return;
         };
         // Held across the request so the read and the assignment are one
@@ -13411,7 +13412,12 @@ impl Mesh {
             }
             return;
         }
-        *self.fleet_authorized.lock() = set;
+        let mut current = self.fleet_authorized.lock();
+        if *current != set {
+            *current = set;
+            drop(current);
+            self.direct_membership_changed();
+        }
     }
 
     /// Fold one peer's passive clock-skew sample (from its presence advert's

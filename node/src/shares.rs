@@ -215,29 +215,24 @@ impl Shares {
         Ok(())
     }
 
-    /// Apply one locally authored change to the whole accepted audience in
-    /// one write. Each device's inbound grants remain independently scoped.
-    pub(crate) fn update_audience(
+    /// Write one complete device-to-fleet selection in one commit. The per-node
+    /// records are the enforcement index. Never copy a peer's inbound grants.
+    pub(crate) fn replace_audience(
         &self,
         audience: &[(Person, NodeId)],
-        grant: Option<Grant>,
-        revoke: Option<&str>,
+        departed: &[PersonId],
+        grants: &[Grant],
     ) -> Result<(), String> {
         let mut i = self.inner.lock();
         let mut next = Inner {
             version: i.version + 1,
             shares: i.shares.clone(),
         };
+        next.shares.retain(|s| !departed.contains(&s.person.id));
         for (person, node) in audience {
             let share = ensure_share(&mut next.shares, person);
             share.nodes = vec![node.clone()];
-            if let Some(g) = &grant {
-                upsert_grant(&mut share.out_grants, g.clone());
-            } else {
-                share
-                    .out_grants
-                    .retain(|g| revoke.is_some_and(|id| g.id != id));
-            }
+            share.out_grants = grants.to_vec();
         }
         if !persist(&self.path, &next) {
             return Err("Could not save sharing permissions".into());
@@ -539,7 +534,7 @@ mod tests {
             |store: &Shares, key: &str| store.any_out_grant_for_node(key, |g| g.id == grant.id);
         assert!(!check(&source, "desk"));
         source
-            .update_audience(&receivers, Some(grant.clone()), None)
+            .replace_audience(&receivers, &[], std::slice::from_ref(&grant))
             .unwrap();
         assert!(!source.vouch_siblings("desk", &["outsider".into()]));
         assert!(!check(&source, "outsider"));
@@ -548,13 +543,30 @@ mod tests {
             assert!(!check(&sibling, n.as_str()));
             source.record_inbound(p, n, vec![grant.clone()]);
         }
+        let newcomer = (
+            Person {
+                id: "direct:phone".into(),
+                name: "Alex".into(),
+            },
+            NodeId::from("phone"),
+        );
+        let next = [receivers[0].clone(), newcomer];
         source
-            .update_audience(&receivers, None, Some(&grant.id))
+            .replace_audience(
+                &next,
+                &[receivers[1].0.id.clone()],
+                std::slice::from_ref(&grant),
+            )
             .unwrap();
-        for (p, n) in &receivers {
-            assert!(!check(&source, n.as_str()));
-            assert_eq!(source.grants_for(&p.id), vec![grant.clone()]);
-        }
+        assert!(!check(&source, "laptop"));
+        assert!(source.grants_for(&receivers[1].0.id).is_empty());
+        assert!(check(&source, "phone"));
+        assert!(check(&source, "desk"));
+        source.replace_audience(&next, &[], &[]).unwrap();
+        assert!(!check(&source, "desk"));
+        assert!(!check(&source, "phone"));
+        assert!(source.grants_for(&next[1].0.id).is_empty());
+        assert_eq!(source.grants_for(&next[0].0.id), vec![grant]);
     }
 
     fn old_screen(id: &str, capability: &str) -> Grant {

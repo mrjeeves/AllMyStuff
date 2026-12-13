@@ -105,7 +105,7 @@ See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
 | [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
 | [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Connect fleets and grant access to selected resources on one device at a time. |
-| [Rooms](docs/USING-ALLMYSTUFF.md#rooms) | Collaborate in a shared session with chat, screens, cameras, audio, and files. |
+| [Chat](docs/USING-ALLMYSTUFF.md#chat) | Message a fleet or group. Open a [room](docs/USING-ALLMYSTUFF.md#rooms) for screens, cameras, audio, and files. |
 | [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
 | [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage, check available temperature sensors, and capture traffic by mesh. |
 

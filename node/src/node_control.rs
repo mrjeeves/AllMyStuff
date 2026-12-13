@@ -1272,6 +1272,7 @@ pub async fn dispatch(
 
         // ---- shares ------------------------------------------------------
         "sharing_connection" => json_result(mesh.direct_action(a).await),
+        "chat_action" => json_result(mesh.chat_action(a).await),
         "share_grant" => {
             let person: Person = try_arg!(arg(a, "person"));
             let node: String = try_arg!(arg(a, "node"));

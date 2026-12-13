@@ -1,0 +1,137 @@
+import { app, canonicalNodeId } from "./store.svelte";
+import { isTauri } from "./tauri";
+import { chatDirectory, mergeHistory, type ChatLine, type Conversation } from "./chat";
+import { sharingFleetHints } from "./device-shares";
+
+type Snapshot = { lines:ChatLine[]; reveal:boolean };
+async function request<T>(payload:Record<string, unknown>):Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>("chat_action", {payload});
+}
+
+class Inbox {
+  latest = $state.raw<ChatLine[]>([]);
+  reveal = $state(false);
+  selected = $state("");
+  target = $state<string|null>(null);
+  messages = $state.raw<ChatLine[]>([]);
+  error = $state("");
+  hasOlder = $state(false);
+  unread = $state<Record<string,number>>({});
+  drafts = $state<Record<string,string>>({});
+  private demo:ChatLine[] = [];
+  private version = 0;
+  private view = 0;
+  private account = "";
+  private reads:Record<string,number> = {};
+  private refreshTimer:ReturnType<typeof setTimeout> | undefined;
+  me = $derived(canonicalNodeId(app.localId));
+  ownDevices = $derived(new Set([this.me,...(app.ownedFleet?.members ?? []).map(m=>canonicalNodeId(m.device))]));
+  threads = $derived.by(() => {
+    const rows = chatDirectory({
+      me:this.me, mine:app.inFleet, name:app.fleetName, members:app.ownedFleet?.members ?? [],
+      links:app.direct.links, canonical:canonicalNodeId,
+      contact:(id,label)=>{
+        const n=app.machineByAnyId(id);
+        if (app.isKvm(n) || app.isCecCustomer(id)) return null;
+        return {id,label:n?.label || label || id.slice(0,9),online:!!n?.online};
+      },
+    },app.rooms,this.latest);
+    const hints=sharingFleetHints(rows.filter(r=>r.kind==="fleet").map(r=>({
+      key:r.key,name:r.title,labels:r.peers.map(p=>p.label)
+    })));
+    for (const row of rows) if (!row.hint) row.hint=hints.get(row.key);
+    return rows;
+  });
+  active = $derived(this.threads.find(t=>t.key===this.selected));
+  total = $derived(this.threads.reduce((n,t)=>n+(t.room ? app.roomUnread[t.room.id] ?? 0 : this.unread[t.key] ?? 0),0));
+
+  connect() {
+    let stop=false, unlisten:(()=>void) | undefined;
+    if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
+      unlisten=await listen("allmystuff://chat-update",()=>{
+        if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
+          this.refreshTimer=undefined;
+          void this.refresh();
+        },100);
+      });
+      if(stop) unlisten();
+    });
+    return ()=>{stop=true; unlisten?.();clearTimeout(this.refreshTimer);};
+  }
+
+  async refresh() {
+    if(isTauri() && (!app.backendConnected || this.me==="this")) return;
+    const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
+    if (this.account!==account) {
+      this.account=account;
+      this.version++;
+      this.view++;
+      this.latest=[];this.messages=[];this.selected="";this.target=null;
+      this.drafts={};this.unread={};
+      try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
+    }
+    const n=++this.version;
+    try {
+      const result=isTauri()?await request<Snapshot>({action:"list"}):{
+        reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
+      };
+      if(n!==this.version)return;
+      this.latest=result.lines;
+      this.reveal=result.reveal;
+      this.error="";
+      this.unread=Object.fromEntries(result.lines.map(m=>[m.thread,
+        m.author!==this.me && m.seq>(this.reads[m.thread]??0)?1:0]));
+      if(this.selected && !this.selected.startsWith("room:")) await this.load();
+    }catch(e){if(n===this.version)this.error=String(e);}
+  }
+
+  read(key:string) {
+    const seq=this.latest.find(m=>m.thread===key)?.seq;
+    if(!seq||this.reads[key]===seq)return;
+    this.unread[key]=0;
+    this.reads[key]=seq;
+    try{localStorage.setItem(this.account,JSON.stringify(this.reads));}catch{/* session only */}
+  }
+
+  async select(row:Conversation, target:string|null=null){
+    this.target=target;
+    if(row.key===this.selected)return;
+    this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
+    if(!row.room)await this.load();
+  }
+
+  async load(older=false){
+    const key=this.selected,n=++this.view;
+    const before=older ? this.messages[0]?.seq : undefined;
+    try{
+      const lines=isTauri()?(await request<Snapshot>({action:"history",thread:key,before})).lines
+        :this.demo.filter(m=>m.thread===key);
+      if(n!==this.view||key!==this.selected)return;
+      if(older || !this.messages.length)this.hasOlder=lines.length===60;
+      this.messages=mergeHistory(this.messages,lines);
+    }catch(e){this.error=String(e);}
+  }
+
+  async send(params:{thread?:string;target?:string|null;fleets?:string[];title?:string},text:string) {
+    if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
+    let thread=params.thread;
+    if(isTauri())thread=await request<string>({action:"send",...params,text});
+    else {
+      thread??="group:"+crypto.randomUUID();
+      const group=params.title?{title:params.title,host:this.me,members:[this.me,...this.threads
+        .filter(t=>t.key==="own"||params.fleets?.includes(t.key)).flatMap(t=>t.peers.map(p=>p.id))]}
+        :this.demo.find(l=>l.thread===thread)?.group;
+      this.demo.push({thread,id:crypto.randomUUID(),seq:this.demo.length+1,at:Date.now(),text,
+        author:this.me,name:app.fleetName,target:params.target,group,device:this.reveal?app.node(app.localId)?.label:null});
+    }
+    await this.refresh();
+    return thread;
+  }
+
+  async identify(reveal:boolean){
+    if(isTauri())await request({action:"identity",reveal});
+    this.reveal=reveal;
+  }
+}
+export const inbox=new Inbox();

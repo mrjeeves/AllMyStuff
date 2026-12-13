@@ -8,7 +8,8 @@
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
-  import RoomsTab from "../RoomsTab.svelte";
+  import ChatTask from "./ChatTask.svelte";
+  import { inbox } from "../../chat.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import SharingTask from "./SharingTask.svelte";
@@ -193,7 +194,9 @@
           navigate(section);
         }}>
         <Icon name={section} /><span>{pages[section]}</span>
-        {#if section === "sharing" && app.direct.requests.some(r => r.inbound)}
+        {#if section === "rooms" && inbox.total}
+          <strong class="incoming" aria-label="Unread messages">{inbox.total}</strong>
+        {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
       </button>
@@ -215,8 +218,10 @@
 </aside>
 {#if page !== "devices"}
 <div class="tasks">
-  <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
-    {#if page === "files"}
+  <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
+    {#if page === "rooms"}
+      <ChatTask />
+    {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}
         onShare={key => navigate("sharing", "By you", key)} />
@@ -243,11 +248,6 @@
         {/if}
         {#if page === "home" || page === "remote"}
           <button class="action" data-tour-target="add-device" onclick={addDevice}><Icon name="add" />Add device</button>
-        {:else if page === "rooms"}
-          <div class="room-actions">
-            <button class="btn small" onclick={() => app.roomsDialog = "join"}>Join with an ID</button>
-            <button class="action" onclick={() => app.roomsDialog = "create"}><Icon name="add" />Create room</button>
-          </div>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
@@ -312,8 +312,6 @@
         <ThisDeviceTask />
       {:else if page === "networking"}
         <NetworkingTask />
-      {:else if page === "rooms"}
-        <RoomsTab mode="directory" />
       {:else if page === "performance"}
         <PerformanceWorkspace monitor={performanceMonitor} onNetworking={() => navigate("networking")} />
       {:else if page === "terminal"}
@@ -436,7 +434,6 @@
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div:first-child { margin-right:auto; }
-  .room-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.7em; }
   h1,.body :global(h2),h3,p { margin:0; }
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }

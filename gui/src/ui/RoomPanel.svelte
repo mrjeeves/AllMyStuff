@@ -358,7 +358,7 @@
         <div class="head-spacer"></div>
         <button
           class="btn small"
-          title="Copy this room's id: anyone on a shared network pastes it under Rooms → Join with an id ({room.id})"
+          title="Copy this room's id: anyone on a shared network pastes it under Chat → Join with an ID ({room.id})"
           onclick={copyInvite}
         >
           {copied ? "✓ Copied" : "🔗 Copy invite"}

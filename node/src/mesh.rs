@@ -89,6 +89,8 @@ type ClipboardReceiptWaiters =
 const CHANNEL_LOCAL_CLAIM_PRESENCE: &str = "allmystuff/local-claim-presence/v1";
 const FEATURE_FLEETFILES_LEDGER: &str = "fleetfiles-ledger-v1";
 const FEATURE_FLEET_STORAGE_DEFAULTS: &str = "fleet-storage-defaults-v1";
+#[path = "chat.rs"]
+mod chat;
 #[path = "direct.rs"]
 mod direct;
 #[path = "toolbox_mesh.rs"]
@@ -370,6 +372,7 @@ pub struct Mesh {
     /// renders a peer as *shared* with its grants across a restart.
     shares: Arc<Shares>,
     direct: direct::Connections,
+    chat: chat::Chat,
     /// Which folders of this machine other people may open. The only id→path
     /// resolution there is: a `MapFolder` request names a minted id and never
     /// a path, so this registry is what stands between a folder share and the
@@ -2458,6 +2461,7 @@ impl Mesh {
             fleet_roster_cache: Mutex::new(Vec::new()),
             shares: Arc::new(Shares::load()),
             direct: direct::Connections::load(),
+            chat: chat::Chat::default(),
             folders: Arc::new(crate::folders::Folders::load()),
             folder_mint_replies: Mutex::new(HashMap::new()),
             audio_out,
@@ -3878,6 +3882,14 @@ impl Mesh {
             // App-load trigger of the claim-status check: sanitize stale
             // fleet residue, then assert presence + roster to everyone.
             self.ownership_check(None, None).await;
+            // The daemon can outlive a node restart. Existing connections
+            // may have emitted their approval event before we subscribed.
+            if let Some(network) = self.fleet_network_id() {
+                let peers = self.fleet_authorized.lock().clone();
+                for peer in peers {
+                    self.chat_peer_ready(&network, &peer);
+                }
+            }
             self.emit_status("live", None);
         }
 
@@ -4349,6 +4361,7 @@ impl Mesh {
                 let mut f = vec![
                     allmystuff_protocol::FEATURE_FILES.to_string(),
                     allmystuff_protocol::FEATURE_ROOMS.to_string(),
+                    allmystuff_protocol::FEATURE_CHAT.to_string(),
                     allmystuff_protocol::FEATURE_SITES.to_string(),
                     FEATURE_FLEET_STORAGE_DEFAULTS.to_string(),
                     crate::smb_drives::FEATURE.to_string(),
@@ -4749,9 +4762,20 @@ impl Mesh {
         if direct::managed(&network)
             && !matches!(
                 channel,
-                direct::CHANNEL | CHANNEL_PRESENCE | CHANNEL_CONTROL | CHANNEL_MEDIA
+                direct::CHANNEL
+                    | chat::CHANNEL
+                    | CHANNEL_ROOMS
+                    | CHANNEL_PRESENCE
+                    | CHANNEL_CONTROL
+                    | CHANNEL_MEDIA
             )
         {
+            return;
+        }
+        if channel == chat::CHANNEL {
+            if let Err(e) = self.chat_receive(&network, &from, payload).await {
+                tracing::debug!("chat reception: {e}");
+            }
             return;
         }
         if channel == direct::CHANNEL {
@@ -13493,9 +13517,15 @@ impl Mesh {
         }
         let mut current = self.fleet_authorized.lock();
         if *current != set {
+            let added: Vec<_> = set.difference(&current).cloned().collect();
             *current = set;
             drop(current);
             self.direct_membership_changed();
+            if let Some(network) = self.fleet_network_id() {
+                for peer in added {
+                    self.chat_peer_ready(&network, &peer);
+                }
+            }
         }
     }
 
@@ -13733,6 +13763,7 @@ impl Mesh {
         // Quiesce our ownership writer so it can't rewrite the file the daemon is
         // about to delete. Best-effort — the daemon wipe is the authority, and
         // we're restarting the whole stack regardless.
+        self.chat.close_for_reset();
         self.ownership.prepare_factory_reset();
         self.emit_owned().await;
         match self.client.request(&Request::FactoryReset).await {
@@ -14177,6 +14208,7 @@ impl Mesh {
     async fn subscribe_channels(&self, client_id: ClientId, networks: &[String]) {
         let channels = [
             direct::CHANNEL,
+            chat::CHANNEL,
             CHANNEL_PRESENCE,
             CHANNEL_LOCAL_CLAIM_PRESENCE,
             CHANNEL_CONTROL,

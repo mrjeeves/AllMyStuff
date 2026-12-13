@@ -23,10 +23,11 @@ Control your computer, grab a file, or open a terminal from your phone’s brows
 
 </div>
 
-> **Coming to desktop · [Hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)**
+> **New in AllMyStuff v0.5.0 · [Hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)**
 >
-> MyOwnMesh v0.4.0 combines classical and post-quantum cryptography to protect
-> data exchanged between compatible desktop apps. The upgrade will be free.
+> AllMyStuff uses MyOwnMesh v0.4.0 to combine classical and post-quantum
+> cryptography on the data channel between compatible desktop apps.
+> It’s included free for home and work.
 
 ## Get started
 
@@ -218,13 +219,14 @@ persistent-state layout.
 ### Hybrid post-quantum key exchange
 
 Someone could record encrypted traffic today and try to read it years later
-with a quantum computer. [MyOwnMesh v0.4.0](https://github.com/mrjeeves/MyOwnMesh/tree/v0.4.0)
-addresses that risk by combining **X25519** and **ML-KEM-768** in a single
+with a quantum computer. **AllMyStuff v0.5.0** addresses that risk with
+[MyOwnMesh v0.4.0](https://github.com/mrjeeves/MyOwnMesh/tree/v0.4.0),
+which combines **X25519** and **ML-KEM-768** in a single
 [TLS 1.3 handshake](https://datatracker.ietf.org/doc/html/rfc10024).
 Both contribute to the keys that protect the connection.
 
-**Coming to AllMyStuff.** Both desktop apps need a compatible
-[MyOwnMesh runtime](.myownmesh-rev). The [new handshake](https://github.com/mrjeeves/MyOwnMesh/blob/v0.4.0/crates/myownmesh-core/src/transport/hybrid.rs)
+Both desktop apps need a compatible [MyOwnMesh runtime](.myownmesh-rev).
+The [new handshake](https://github.com/mrjeeves/MyOwnMesh/blob/v0.4.0/crates/myownmesh-core/src/transport/hybrid.rs)
 covers the ordered WebRTC data channel. Older peers can still use the
 classical handshake. Browser sessions and the separate screen video and
 audio streams keep their existing encryption.

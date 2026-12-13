@@ -1,20 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { app, canonicalNodeId, type SharePartner } from "../../store.svelte";
-  import { clipboardWrite, sharingConnection, type DirectConnection } from "../../tauri";
+  import { app, canonicalNodeId } from "../../store.svelte";
+  import { clipboardWrite, sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
-  import { deviceShares } from "../../device-shares";
+  import { sharingConnections } from "../../device-shares";
   import { displayName, type MeshNode } from "../../types";
   import { sharingConnectionGroup } from "../../fleet-groups";
   import type { Item } from "./catalog";
   import Icon from "./Icon.svelte";
 
   let { initial }: { initial?: Item } = $props();
-  type Connection = {
-    id: string; name: string; audience: string; link?: DirectConnection;
-    devices: MeshNode[]; partners: string[];
-    sent: SharePartner["grants"]; received: SharePartner["grants"];
-  };
   const number = useSupportNumber();
   const canConnect = $derived(!app.fleetNetworkId || app.myFleetRole === "owner" || app.myFleetRole === "manager");
   let selected = $state("");
@@ -30,48 +25,17 @@
   const grouped = (s: string) => s.replace(/(\d{3})(?=\d)/g, "$1 ");
   const count = (n: number) => n + (n === 1 ? " device" : " devices");
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const connections = $derived.by(() => {
-    const groups = new Map<string, Connection>();
-    for (const link of app.direct.links) {
-      const { name, devices } = link.remote;
-      const holder = app.machineByAnyId(link.remote.anchor);
-      groups.set(link.id, {
-        id: link.id, name, link, audience: name + "’s fleet",
-        devices: devices.flatMap(d => app.machineByAnyId(d.key) ?? []),
-        partners: devices.map(d => "direct:" + d.key),
-        sent: holder ? Object.values(link.sources ?? {}).flatMap(grants => grants.map(grant => ({node:holder,grant}))) : [],
-        received: [],
-      });
-    }
-    for (const p of app.sharePartners) {
-      const link = app.directConnection(p.nodes[0]?.id);
-      const { group } = sharingConnectionGroup(p.person);
-      const id = link?.id ?? group.key;
-      // Imported device grants can have only a key on the graph. Prefer
-      // the saved name without promoting it to a fleet identity.
-      const audience = group.key.startsWith("device:") ? p.person.name.trim() || group.label : group.label;
-      const c: Connection = groups.get(id) ?? {
-        id, name: audience.replace(/[’']s fleet$/, ""), audience, devices: [], partners: [], sent: [], received: [],
-      };
-      if (!c.partners.includes(p.person.id)) c.partners.push(p.person.id);
-      for (const n of p.nodes) if (!c.devices.some(d => app.isSameMachine(d.id, n.id))) c.devices.push(n);
-      for (const row of p.sharedByYou) if (!c.sent.some(r => r.grant.id === row.grant.id)) c.sent.push(row);
-      c.received.push(...p.sharedWithYou);
-      groups.set(id,c);
-    }
-    return [...groups.values()].sort((a,b) =>
-      Number(!!b.link) - Number(!!a.link) || a.name.localeCompare(b.name)
-    ).map(c => ({
-      ...c,
-      outgoing: deviceShares(c.sent, app.localId, canonicalNodeId),
-      incoming: deviceShares(c.received, null, canonicalNodeId),
-    }));
-  });
-  const filtered = $derived(connections.filter(c => [c.name, c.link?.number, ...c.devices.map(displayName),
+  const connections = $derived(sharingConnections(
+    app.sharePartners, app.direct.links, app.localId,
+    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId,
+  ));
+  const filtered = $derived(connections.filter(c => [c.name, c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
     ...c.sent.map(r => r.grant.label), ...c.received.map(r => r.grant.label)]
     .join(" ").toLowerCase().includes(searching.trim().toLowerCase())));
   const current = $derived(filtered.find(c => c.id === selected)
-    ?? filtered.find(c => initial?.partner && c.partners.includes(initial.partner)) ?? filtered[0]);
+    ?? filtered.find(c => initial?.grant && initial.filter === "With you"
+      && c.received.some(row => row.grant.id === initial?.grant))
+    ?? filtered.find(c => initial?.partner && c.partners.some(p => p.id === initial?.partner)) ?? filtered[0]);
   let lastInitial = $state<string>();
   $effect(() => {
     if (initial?.key !== lastInitial) {
@@ -104,7 +68,8 @@
       }
       if (payload.action === "accept") {
         const request = app.direct.requests.find(r => r.ticket === payload.ticket);
-        selected = direct.links.find(l => l.number === request?.number)?.id ?? "";
+        const link = direct.links.find(l => l.number === request?.number);
+        selected = link ? "direct:" + link.id : "";
       }
       removing = "";
       await app.refreshSession();
@@ -202,17 +167,19 @@
       <button class="person line" aria-current={c === current ? "true" : undefined} onclick={() => choose(c.id)}>
         <span class="avatar" data-tint={i % 4}>{initials(c.name)}</span>
         <span class="grow"><strong>{c.name}</strong><small>{count(c.devices.length)} · {total ? total + (total === 1 ? " share" : " shares") : "No shares"}</small></span>
-        <i class:live={c.devices.some(d => d.online)}></i>
+        <i class:live={c.devices.some(d => d.node?.online)}></i>
       </button>
     {/each}
-    {#if app.shareFleetOptions().some(f => !connections.some(c => c.partners.includes(f.personId)))}
+    {#if app.shareFleetOptions().some(f => !connections.some(c => c.partners.some(p => p.id === f.personId)))}
       <button class="another" onclick={() => app.openShareFlow(null,null)}>Share with another fleet…</button>
     {/if}
   </nav>
   {#if current}
     {@const c = current}
     {@const link = c.link}
-    {@const first = c.devices.find(n => n.online) ?? c.devices[0]}
+    {@const first = c.targets.find(n => c.id === "fleet:person:" + canonicalNodeId(n.id))
+      ?? c.targets.find(n => n.online) ?? c.targets[0]}
+    {@const revoking = c.partners.find(p => p.id === removing)}
     {#key c.id}
     <article bind:this={detail}>
       <div class="identity">
@@ -220,7 +187,7 @@
           <span class="avatar" data-tint={filtered.indexOf(c) % 4}>{initials(c.name)}</span>
           <div class="grow">
             <h2>{c.audience}</h2>
-            <small><span class:up={first?.online}>{c.devices.filter(d => d.online).length} of {count(c.devices.length)} online</span>{#if link} · {grouped(link.number)}{/if}</small>
+            <small><span class:up={c.devices.some(d => d.node?.online)}>{c.devices.filter(d => d.node?.online).length} of {count(c.devices.length)} online</span>{#if link} · {grouped(link.number)}{/if}</small>
           </div>
           {#if first}
             <button class="btn primary push" onclick={() => offer(first)}><Icon name="add" size={15}/> Share with {c.name}</button>
@@ -237,7 +204,7 @@
               <span class="count">{shares.length}</span>
 
             </div>
-            {#each shares as group (group.source)}
+            {#each shares as group (JSON.stringify([group.source, group.recipient?.id]))}
               {@const holder = group.items[0].rows[0].node}
               {@const source = app.machineByAnyId(group.source)}
               {@const sourceName = sourceLabel(source, group.source, group.items[0].rows[0].grant.label ?? "",
@@ -247,6 +214,7 @@
                 <div class="machine"><Icon name="remote" size={20}/></div>
                 <div class="grow">
                   <strong>{sourceName}</strong>
+                  {#if group.recipient}<small>Shared with {group.recipient.name}</small>{/if}
                   <div class="resources">
                     {#each group.items as item}
                       <span class="resource"><Icon name={item.kind} size={14}/>{item.label}</span>
@@ -259,8 +227,10 @@
                   {:else}
                     <small>{source?.online ? "Edit on source" : "Source offline"}</small>
                   {/if}
+                {:else if source}
+                  <button class="btn small" onclick={() => app.focusNode(source.id)}>Show device <Icon name="next" size={13}/></button>
                 {:else}
-                  <button class="btn small" onclick={() => app.focusNode(source?.id ?? holder.id)}>Show device <Icon name="next" size={13}/></button>
+                  <small>Offline</small>
                 {/if}
               </div>
             {:else}
@@ -273,25 +243,40 @@
         <h3>{link ? "Devices and connection" : "Devices and access"}</h3>
         <div class="devices">
           {#each c.devices as n (n.id)}
-            <button onclick={() => app.focusNode(n.id)} title="Show in Devices">
-              <Icon name="remote" size={16} /> {displayName(n)} <i class:live={n.online}></i>{#if !n.online}<small>Offline</small>{/if}
+            <button disabled={!n.node} onclick={() => app.focusNode(n.id)} title={n.node ? "Show in Devices" : "Offline device"}>
+              <Icon name="remote" size={16} /> {n.node ? displayName(n.node) : n.label} <i class:live={n.node?.online}></i>{#if !n.node?.online}<small>Offline</small>{/if}
             </button>
           {/each}
         </div>
         <footer class="line">
         <small class="grow">{link ? "Both fleets can see each other’s devices." : "Existing share"}</small>
         {#if first}<button class="btn small" onclick={() => app.focusNode(first.id)}>Show in Devices <Icon name="popout" size={13} /></button>{/if}
-        {#if removing === c.id}
-          <span>{link ? "Disconnect these fleets and revoke their shares? Offline devices may take time to update." : "Revoke these shares?"}</span>
+        {#if link}
+          {#if removing === c.id}
+            <span>Disconnect these fleets and revoke their shares? Offline devices may take time to update.</span>
+            <button class="btn small" onclick={() => removing = ""}>Cancel</button>
+            <button class="btn small danger confirm" disabled={pending} onclick={() => act({ action: "remove", id: link.id })}>Confirm</button>
+          {:else if app.isMe(link.local.anchor)}
+            <button onclick={() => removing = c.id}>Disconnect fleets</button>
+          {:else}
+            <small>Manage on {link.local.devices[0].label}</small>
+          {/if}
+        {:else if revoking}
+          <span>Stop sharing with {revoking.name}?</span>
           <button class="btn small" onclick={() => removing = ""}>Cancel</button>
-          <button class="btn small danger confirm" disabled={pending} onclick={() => {
-            if (link) void act({ action: "remove", id: c.id });
-            else for (const id of c.partners) app.stopSharingWith(id);
+          <button class="btn small danger confirm" onclick={() => {
+            app.stopSharingWith(revoking.id);
+            removing = "";
           }}>Confirm</button>
-        {:else if !link || app.isMe(link.local.anchor)}
-          <button onclick={() => removing = c.id}>{link ? "Disconnect fleets" : "Stop sharing"}</button>
-        {:else}
-          <small>Manage on {link.local.devices[0].label}</small>
+        {:else if c.partners.length > 1}
+          <details>
+            <summary>Stop sharing</summary>
+            {#each c.partners as partner (partner.id)}
+              <button class="btn small" onclick={() => removing = partner.id}>{partner.name}</button>
+            {/each}
+          </details>
+        {:else if c.partners.length}
+          <button onclick={() => removing = c.partners[0].id}>Stop sharing</button>
         {/if}
         </footer>
       </section>
@@ -347,6 +332,8 @@
   .identity,.invite{background:linear-gradient(110deg,#b065ca13,#9773ff06),var(--surface);padding:1.25em}
   .identity{border-bottom:1px solid var(--line)}
   .identity h2 {font-size:1.42em}
+  .access summary {cursor:pointer;padding:.3em}
+  .access details[open] {flex-basis:100%}
   .access {border-top:1px solid var(--line);padding:1em 1.25em}
   .devices {margin-top:.85em;gap:.5em}
   .devices button {border-radius:.7em;color:var(--ink);border:1px solid var(--line-strong);background:var(--bg)}

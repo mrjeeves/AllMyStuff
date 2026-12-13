@@ -211,7 +211,7 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const link = app.directConnection(nodes[0]?.id);
     const secondary = link && person.id !== "direct:" + link.remote.anchor;
     if (secondary && !sharedWithYou.length) continue;
-    const { group } = sharingConnectionGroup(person);
+    const group = sharingConnectionGroup(person);
     if (!sharedByYou.length && !sharedWithYou.length) shares.push({
       key: "connection:" + person.id, title: person.name, kind: "Shares", page: "sharing",
       filter: "Connections", group, detail: "No active grants", partner: person.id,

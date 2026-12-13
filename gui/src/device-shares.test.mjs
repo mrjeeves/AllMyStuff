@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deviceShares } from "./device-shares.ts";
+import { deviceFleetIndex, FleetProfiles } from "./device-fleets.ts";
+import { deviceShares, sharingConnections } from "./device-shares.ts";
 
 const row = (source, scope, media, recipient = "laptop") => ({
   node: { id: recipient },
@@ -28,4 +29,155 @@ test("legacy unscoped grants retain direction and camera is separate from contro
   assert.equal(deviceShares(rows, null, canon)[0].source, "remote");
   const group = deviceShares([row("desk","screen","display"),row("desk","camera:0","video")], null, canon);
   assert.equal(group[0].items.length, 2);
+});
+
+const pc = (id, extra = {}) => ({ id, label: id, relationship: {kind: "unclaimed"}, ...extra });
+const index = (nodes, extras = {}) => deviceFleetIndex({
+  local:"local", mine:new Set(), links:[], profiles:new Map(), shares:[], nodes, ...extras,
+}, canon);
+
+function legacyFixture() {
+  const ids = ["hub", "workstation", "desktop"];
+  const grants = ids.map(id => [
+    row(id, "terminal", "generic"), row(id, "screen", "display"),
+    row(id, "control", "input"), row(id, "system-audio", "audio"), row(id, "clipboard", "clipboard"),
+  ].map(r => r.grant));
+  const shares = ids.map((id, i) => ({
+    person: {id: "person:" + id, name: id},
+    in_grants: i === 0 ? grants.flat() : i === 1 ? grants[i].slice(0,1) : grants[i],
+    out_grants: [],
+  }));
+  const nodes = ids.map((id, i) => pc(id + "-12345", {relationship: {kind:"shared", person:shares[i].person}}));
+  const partners = shares.map(({person, in_grants}, i) => ({
+    person, nodes:[nodes[i]], sharedByYou:[], sharedWithYou:in_grants.map(grant => ({node:nodes[i], grant})),
+  }));
+  function connections() {
+    const fleets = index(nodes, {shares});
+    return sharingConnections(partners, [], "local",
+      person => fleets.get(canon(person.id.slice(7))) ?? {key:"device:" + person.id, label:person.name},
+      key => nodes.find(n => canon(n.id) === canon(key)), canon);
+  }
+  return { shares, nodes, partners, connections };
+}
+
+test("one offline fleet for a three-source bundle and its two device-specific copies", () => {
+  const {shares, nodes, partners, connections} = legacyFixture();
+  const sent = row("local", "terminal", "generic", nodes[2].id);
+  partners[2].sharedByYou.push(sent);
+  const original = structuredClone(partners);
+  for (const order of [shares, [...shares].reverse()]) {
+    const directory = index(nodes, {shares:order});
+    for (const id of ["hub","workstation","desktop"]) assert.equal(directory.get(id).key,"fleet:person:hub");
+  }
+  const groups = connections();
+  assert.equal(groups.length, 1);
+  const [group] = groups;
+  assert.equal(group.devices.length, 3);
+  assert.equal(group.incoming.length, 3);
+  for (const source of group.incoming) {
+    assert.deepEqual(source.items.map(i => i.kind), ["terminal","remote"]);
+    assert.equal(source.items.flatMap(i => i.rows).length, 5);
+  }
+  assert.equal(group.partners.length, 3);
+  assert.equal(group.outgoing[0].items[0].rows[0], sent);
+  assert.deepEqual(partners, original);
+  // A device without a current catalog row still counts, but is not a target.
+  partners.pop();
+  nodes.pop();
+  const [offline] = connections();
+  assert.equal(offline.devices.length, 3);
+  assert.equal(offline.targets.length, 2);
+});
+
+test("a new owner supersedes the old share bundle and every copy follows the source", () => {
+  const {nodes, connections} = legacyFixture();
+  nodes[2].owner = "newowner";
+  nodes[2].fleetOwner = "Different";
+  const groups = connections();
+  assert.equal(groups.length, 2);
+  const moved = groups.find(c => c.id === "fleet:person:newowner");
+  assert.deepEqual(moved.devices.map(d => d.id), ["desktop"]);
+  assert.deepEqual(moved.incoming.map(d => d.source), ["desktop"]);
+  assert.equal(groups.flatMap(c => c.incoming).length, 3);
+});
+
+test("a missing manager survives restart, a fresh profile and forgetting replace cached details", () => {
+  const rows = new Map();
+  let writes = 0;
+  const storage = {getItem:k => rows.get(k), setItem:(k,v) => { rows.set(k,v); writes++; }};
+  const cache = new FleetProfiles();
+  const peers = [{node:"mgr-12345", label:"Manager", owner:"root", fleet_owner:"Sam"}];
+  cache.remember("local", peers, canon, storage);
+  cache.remember("local", peers, canon, storage);
+  assert.equal(writes, 1);
+  const child = pc("child", {owner:"mgr"});
+  const reload = new FleetProfiles();
+  const profiles = reload.remember("local", [], canon, storage);
+  assert.deepEqual(index([child], {profiles}).get("child"), {key:"fleet:person:root", label:"Sam's fleet"});
+  assert.equal(index([child, pc("mgr",{owner:"other"})], {profiles}).get("child").key, "fleet:person:other");
+  assert.equal(new FleetProfiles().remember("another", [], canon, storage).size, 0);
+  reload.forget("mgr");
+  assert.equal(new FleetProfiles().remember("local", [], canon, storage).size, 0);
+  reload.remember("local", peers, canon, storage);
+  assert.equal(reload.remember("local", [{node:"mgr",label:"Manager"}], canon, storage).size, 0);
+});
+
+test("names, attachments, cycles, outgoing grants and conflicting hints cannot merge unrelated fleets", () => {
+  const {shares} = legacyFixture();
+  const nodes = [pc("a",{fleetOwner:"Sam"}),pc("b",{fleetOwner:"Sam"}),pc("kvm",{kvm:{attachedTo:"a"}}),
+    pc("x",{owner:"y"}),pc("y",{owner:"x"}),pc("outsider",{owner:"local"})];
+  const groups = index(nodes, {shares:[...shares, {person:{id:"person:other",name:"Other"},
+    in_grants:[row("other","terminal","generic").grant, row("desktop","terminal","generic").grant],
+    out_grants:[row("other","screen","display").grant,row("kvm","screen","display").grant]}]});
+  assert.notEqual(groups.get("a").key, groups.get("b").key);
+  for (const id of ["kvm","x","y","outsider","desktop"]) assert.equal(groups.has(id), false);
+});
+
+test("own and direct rosters stay separate from old claims and bundled grants", () => {
+  const {nodes,shares} = legacyFixture();
+  nodes.push(pc("other",{owner:"desktop"}));
+  const links = [{id:"link",remote:{name:"Connected", devices:[{key:"desktop"}]}}];
+  const groups = index(nodes, {shares, links, mine:new Set(["workstation"])});
+  assert.equal(groups.get("desktop").key, "direct:link");
+  assert.equal(groups.has("other"), false);
+  assert.equal(groups.has("workstation"), false);
+});
+
+test("legacy Manage stays scoped to each recipient even with the same outgoing grant id", () => {
+  const {partners, connections} = legacyFixture();
+  for (const p of partners.slice(1)) {
+    p.sharedByYou.push({ ...row("local","terminal","generic"), node:p.nodes[0] });
+  }
+  const [group] = connections();
+  assert.deepEqual(group.outgoing.map(g => [g.recipient.id,g.items[0].rows[0].node.id]), [
+    ["person:workstation","workstation-12345"], ["person:desktop","desktop-12345"],
+  ]);
+});
+
+test("a directly connected roster retains its link, one management scope and distinct source devices", () => {
+  const {nodes, partners} = legacyFixture();
+  const link = {id:"confirmed", remote:{name:"Alex",anchor:"hub",devices:nodes.map(n => ({key:canon(n.id),label:n.label}))}};
+  for (const p of partners) {
+    p.person.id = "direct:" + canon(p.nodes[0].id);
+    p.sharedByYou.push({ ...row("local","terminal","generic"), node:p.nodes[0] });
+  }
+  const directory = index(nodes, {links:[link]});
+  const connections = sharingConnections(partners, [link], "local", p => directory.get(p.id.slice(7)),
+    key => nodes.find(n => canon(n.id) === key), canon);
+  assert.equal(connections.length, 1);
+  assert.equal(connections[0].link, link);
+  assert.equal(connections[0].devices.length, 3);
+  assert.equal(connections[0].incoming.length, 3);
+  assert.equal(connections[0].outgoing.length, 1);
+});
+
+test("cache ignores malformed or expired details and stays bounded", () => {
+  const day = Math.floor(Date.now() / 86_400_000);
+  let saved = JSON.stringify([null, {id:"expired", label:"Old", owner:"root", name:"", day:day-31}]);
+  const storage = {getItem:() => saved, setItem:(_,v) => {saved = v;}};
+  const cache = new FleetProfiles();
+  assert.equal(cache.remember("local", [], canon, storage).size,0);
+  const peers = Array.from({length:300}, (_, i) => ({node:String(i),label:"Peer",owner:"root"}));
+  assert.equal(cache.remember("local", peers, canon, storage).size,256);
+  assert.equal(JSON.parse(saved).length,256);
 });

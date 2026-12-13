@@ -23,6 +23,7 @@ import {
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
+import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
@@ -691,6 +692,13 @@ class AppStore {
   /** Node-owned durable shares, including their authoritative authoring
    *  direction. Relationships retain the compatible union used by routing. */
   private durableShares = $state<Share[]>([]);
+  private fleetProfiles = new FleetProfiles();
+  private profileDetails = $state.raw(this.fleetProfiles.records);
+  /** Display only. Access checks and share operations use the original keys. */
+  deviceFleets = $derived.by(() => deviceFleetIndex({
+    nodes: this.catalog.nodes, shares: this.durableShares, links: this.direct.links,
+    local: this.localId, mine: this.fleetMemberIds, profiles: this.profileDetails,
+  }, canonicalNodeId));
   direct = $state.raw<ConnectionState>({ links: [], requests: [], notice: "" });
   private directDevices = $derived(new Map(this.direct.links.flatMap(link =>
     link.remote.devices.map(device => [device.key, link] as const))));
@@ -2803,6 +2811,7 @@ class AppStore {
           relationship: { kind: "unclaimed" } });
       }
     }
+    this.profileDetails = this.fleetProfiles.remember(this.localId, snap.peers, canonicalNodeId);
     this.applyDurableShares(snap.shares ?? []);
     this.reconcileFleetRelationships();
     this.reconcileShares();
@@ -10025,6 +10034,8 @@ class AppStore {
     }
     // Drop it (and any other view of the same machine) from the local graph.
     this.devicePresence.delete(canonicalNodeId(nodeId));
+    this.fleetProfiles.forget(canonicalNodeId(nodeId));
+    this.profileDetails = this.fleetProfiles.records;
     this.catalog.nodes = this.catalog.nodes.filter((n) => !sameMachine(n.id, nodeId));
     this.catalog.capabilities = this.catalog.capabilities.filter(
       (c) => !sameMachine(c.node, nodeId),
@@ -10999,7 +11010,7 @@ class AppStore {
     // Keep the empty set too: a full snapshot that removes the final share
     // must clear the UI's directional source of truth rather than retaining a
     // stale previous snapshot.
-    this.durableShares = shares;
+    if (!sameMeshSnapshot(this.durableShares, shares)) this.durableShares = shares;
     if (!shares.length && !this.direct.links.length) return;
     const byPerson = new Map(shares.map((s) => [s.person.id, s]));
     for (const n of this.catalog.nodes) {
@@ -11025,7 +11036,9 @@ class AppStore {
       // not a sibling's, when several of a fleet's devices share separately.
       const share =
         byPerson.get(`person:${canonicalNodeId(n.id)}`) ?? byPerson.get(this.personFor(n).id);
-      if (share) {
+      if (share && (n.relationship.kind !== "shared"
+        || !sameMeshSnapshot(n.relationship.person, share.person)
+        || !sameMeshSnapshot(n.relationship.grants, share.grants))) {
         n.relationship = { kind: "shared", person: share.person, grants: [...share.grants] };
       }
     }

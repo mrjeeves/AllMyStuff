@@ -51,7 +51,7 @@ This is why running both the headless service and the desktop app no longer
 collides: there is exactly one `Mesh` advertising one identity. (The GUI used
 to build its own `Mesh` with a Tauri-backed `UiSink`; two nodes under one
 identity is precisely what stopped machines connecting.) See
-[The headless node](CONTRIBUTING.md#the-headless-node).
+[Headless machines](docs/USING-ALLMYSTUFF.md#headless-machines).
 
 **The one deliberate exception is the phone.** iOS forbids a sandboxed app
 from spawning child processes, so the mobile shell (`gui/mobile`) runs the
@@ -159,32 +159,51 @@ rules, no I/O.
   admit records) — advertised ownership is self-asserted and deliberately
   never trusted here, being the conscription vector the signed roster exists
   to close.
-- **Ownership** (in `allmystuff-protocol` + the GUI) — distinct from a
-  relationship: a device *advertises* who owns it and whether it's
-  *claimable*. You can't flat-take a box — a claim only lands if the device
-  was started in **claim mode** (the `ALLMYSTUFF_CLAIMABLE` flag, or its own
-  "allow adoption" toggle) and is still unowned. The recorded owner is the
-  authenticated claimer the mesh delivered, persisted next to the identity.
-- **Claiming is LAN-first.** Every node joins a well-known claim rendezvous
-  (`allmystuff-local-claim-v1`) whose daemon signaling is mDNS-only
-  (`strategy: "none", mdns: true`) — no relays, no STUN/TURN, clock-free —
-  and claimable presence is advertised **only** there by default. Claims
-  arriving over any other network are declined, and the claimer refuses to
-  send one, unless **claims over the public mesh** are enabled — a strictly
-  **device-local** setting (the Fleet pane's toggle, persisted in the
-  ownership store, or `ALLMYSTUFF_PUBLIC_CLAIMS` for a headless box). It is
-  never fleet-synced and no remote peer can flip it: nothing on the wire can
-  open a device to public claiming. With it on, the WAN path is a **claim
-  code**: the claimable device mints an unguessable code (`amsclaim-<code>`
-  rendezvous network over Nostr+mDNS signaling, `Ownership::ensure_claim_code`),
-  shows it out-of-band (service log; a device UI elsewhere), and the owner
-  types it into the Fleet pane (`Mesh::claim_via_code`) — the rendezvous is
-  private to the code-holders and is torn down (and the code rotated) once
-  the claim lands. The old wide-open "claimable on the public mesh" model is
-  gone.
+- **Sharing by number** uses the same number directory as Support.
+  `node/src/direct.rs` handles requests, approvals and durable connections
+  separately. Connecting exchanges device information. Granting a resource
+  is a separate action from a specific source computer to the receiving fleet.
 
-See `crates/allmystuff-graph/src/lib.rs` tests for the full behaviour,
-including the person-wide grant union and the endpoint auto-pick.
+See `crates/allmystuff-graph/src/lib.rs` tests for the person-wide grant
+union and endpoint selection.
+
+### Fleet display and claiming
+
+**Display identity.** Ordinary presence can include `NodeProfile.fleet_id`.
+AMS and supported KVM firmware hash the bytes of `AMS fleet display v1`,
+a zero byte and the fleet credential string with SHA-256, then encode the
+digest as lowercase hex. Changing the credential changes the ID. A rename
+or a change of claimant does not. The ID lets observers associate devices
+in the same fleet. Restricted direct profiles omit it.
+
+`gui/src/device-fleets.ts` indexes by canonical device key. Local membership
+and approved direct rosters take precedence. Other devices use the advertised
+ID when available. Older profiles can be grouped using claimant relationships
+and unambiguous incoming share records. The local cache retains up to 256
+profiles for 30 days per local identity. Display names, physical KVM
+attachments and cached information confer no access. Keep checks against
+the signed roster, authenticated peer and grants in the node.
+
+**Claiming.** On the receiving computer, `Ownership` tracks the owner,
+the local public-claim policy and temporary offers. Claim mode is transient.
+A device that already belongs to a fleet cannot offer itself for adoption.
+
+- Local discovery uses mDNS on `allmystuff-local-claim-v1`. The claiming
+  computer prefers that route when available.
+- `Mesh::offer_public_once` limits the offer to reviewed, joined meshes
+  for up to five minutes. The node checks the deadline when advertising
+  and processing claims. A successful claim consumes the offer.
+- The persistent public-claim setting belongs to this device. Fleet settings
+  save it in the ownership store before changing the live policy. A headless
+  deployment can also opt in with `ALLMYSTUFF_PUBLIC_CLAIMS`. When enabled,
+  a claimable computer can issue a remote claim ID for a temporary
+  `amsclaim-<code>` rendezvous.
+- The claiming computer can approve a public claim for one attempt, by
+  device or remote ID, without changing its saved setting. Approval on
+  that computer cannot put the other device into claim mode.
+
+See [the claim walkthrough](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer)
+for the two remote workflows.
 
 ### allmystuff-protocol
 
@@ -818,10 +837,9 @@ at each peer the moment its connection is approved — so two machines agree on
 who owns what within a handshake, not a polling interval. Gossip is
 **event-driven, with no heartbeat**: presence carries a per-run `boot` id, and
 a peer seeing a boot it hasn't recorded (your app restarted while the daemon
-link stayed up) answers with its own presence + roster directly — the mesh
-carries traffic when something happens, never on a timer. The fleet roster
-(it holds the grouping key) is only ever *handed* to fleet members; presence
-goes to everyone.
+link stayed up) answers with its own presence and, for fleet members,
+the fleet roster. The fleet credential stays within the fleet. Other
+peers can receive the [display ID](#fleet-display-and-claiming).
 
 Fleetfiles keeps its logical current-path table, append-only version ledger,
 durable per-peer metadata/content queues, verified replica receipts, and local

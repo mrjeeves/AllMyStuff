@@ -23,10 +23,18 @@ AllMyStuff connects the computers you own and the resources people share with
 you. Control a remote screen, open a shell, work with a mapped folder in your
 native file manager, or connect to a local service from another device.
 
-Start in **Tasks** to find a computer, open files, or connect to a service.
-Customize **Quick access** to keep your favorite shortcuts close at hand.
-Use the **Devices** graph to inspect connections. AllMyStuff remembers your
-last view and Tasks page.
+Start on **Overview**. Press **/** to search for a device, file location,
+or task. Pin the ones you use most in **Quick access**. Choose **Devices**
+in the sidebar to see how your computers, KVMs, and rooms fit together.
+
+| What do you want to do? | Where to start |
+| --- | --- |
+| Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
+| Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), connect your fleets by number. Pick the resources to share from each computer. |
+| Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
+
+Sharing and Support use the same number. The page where you enter it
+determines which kind of request the other person receives.
 
 Your data stays on your devices. Connections use end-to-end encrypted
 [MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly
@@ -63,22 +71,26 @@ another folder in the native installer for a separate installation.
 
 ## Your first fleet
 
-1. Install and open AllMyStuff on both computers. On the first one, use the
-   first-run tour or open **Settings → Fleet**, enter your name under
-   **Fleet owner**, and choose **Start fleet**.
-2. On the computer you want to add, choose **Make claimable** on its
-   **This Device** card. Keep both computers on the same local network.
-3. Back on the first computer, select **Tasks → Add device** and choose
-   **Claim** beside the new computer. Check the **Devices** graph once the
-   claim is confirmed.
+1. Open AllMyStuff on two computers on the same local network. Give each
+   one a name you’ll recognize.
+2. On the first, choose **Start a fleet**, enter your own name as the
+   **Fleet owner name**, and choose **Start fleet**.
+3. On the second, choose **Join a fleet**. This makes it ready to claim.
+4. On the first, open **Overview → Needs attention**. Select the second
+   computer, verify its name, and choose **Claim**.
+5. Open **Remote control**, select the computer and a display, then
+   choose **Connect**.
 
-Once claimed, a device can connect to the fleet from another network. Start
-with the **Remote control**, **Terminal**, or **Files** tile. Devices on
-different networks can also be added with a remote claim ID.
+Skipped setup? Use **Settings → Fleet** to start a fleet and **Devices →
+Make claimable** on the second computer’s own card to offer it. For machines
+on different networks, see [Claim a remote computer](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer).
 
-For task-by-task walkthroughs, see [Using AllMyStuff](docs/USING-ALLMYSTUFF.md).
-The [documentation map](docs/README.md) separates user help from contributor,
-architecture, and maintainer material.
+Once claimed, the devices can connect from different networks. To keep a
+computer reachable after quitting the desktop app, set up
+[Always On](docs/USING-ALLMYSTUFF.md#always-on).
+
+See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
+[documentation map](docs/README.md) for engineering and contributor guides.
 
 ## What it does
 
@@ -92,10 +104,10 @@ architecture, and maintainer material.
 | [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
 | [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
-| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Grant a person or fleet access to specific files, displays, or other capabilities. |
+| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Connect fleets and grant access to selected resources on one device at a time. |
 | [Rooms](docs/USING-ALLMYSTUFF.md#rooms) | Collaborate in a shared session with chat, screens, cameras, audio, and files. |
 | [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
-| [Performance](docs/USING-ALLMYSTUFF.md#performance) | See CPU, memory, I/O, and mesh traffic for AllMyStuff and MyOwnMesh on this device. |
+| [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage, check available temperature sensors, and capture traffic by mesh. |
 
 The detailed native-drive and KVM media behavior is documented in
 [Native drive mapping over the mesh](docs/DRIVE-MAPPING.md).
@@ -107,7 +119,7 @@ The detailed native-drive and KVM media behavior is documented in
 | **Venue** | Virtual places for devices to gather and signal to each other. |
 | **Mesh** | Signal names that devices gather under at venues. |
 | **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. |
-| **Share** | A one-way permission from one person to another for specific capabilities. |
+| **Share** | Access to selected resources from one device, granted to another fleet. Each direction is managed separately. |
 | **Room** | A shared session where invited members can use only the capabilities offered to that room. |
 
 Fleet membership, sharing, room permissions, and support consent determine
@@ -119,9 +131,10 @@ what you can do with the devices you discover.
 
 ```sh
 amst                         # a shell on this machine
-amst Tracy-Laptop            # a new shell on another fleet machine
-amst Tracy-Laptop --sessions # list its open terminal sessions
-amst Tracy-Laptop --attach term-3
+amst --list                  # find a device by name
+amst Studio-PC               # a new shell on another fleet machine
+amst Studio-PC --sessions    # list its open terminal sessions
+amst Studio-PC --attach term-3
 ```
 
 On Windows, the installer also adds an AMSTerm launcher, shortcuts, and an

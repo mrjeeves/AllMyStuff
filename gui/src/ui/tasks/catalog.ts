@@ -205,13 +205,18 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
       filter: "Local ports", detail: [port.process, port.port].filter(Boolean).join(" · "), portId: port.id });
   }
   const shares: Item[] = [];
-  for (const { person, sharedByYou, sharedWithYou } of app.sharePartners) {
+  for (const { person, nodes, sharedByYou, sharedWithYou } of app.sharePartners) {
+    // The source sends the same outgoing set to each accepted recipient.
+    // Keep one shortcut for it, and keep every device's own incoming items.
+    const link = app.directConnection(nodes[0]?.id);
+    const secondary = link && person.id !== "direct:" + link.remote.anchor;
+    if (secondary && !sharedWithYou.length) continue;
     const { group } = sharingConnectionGroup(person);
     if (!sharedByYou.length && !sharedWithYou.length) shares.push({
       key: "connection:" + person.id, title: person.name, kind: "Shares", page: "sharing",
       filter: "Connections", group, detail: "No active grants", partner: person.id,
     });
-    for (const [filter, grants] of [["By you", sharedByYou], ["With you", sharedWithYou]] as const) {
+    for (const [filter, grants] of [["By you", secondary ? [] : sharedByYou], ["With you", sharedWithYou]] as const) {
       for (const { grant } of grants) shares.push({
         key: JSON.stringify(["share", person.id, filter, grant.id]), title: grant.label || MEDIA[grant.media].label,
         kind: "Shares", page: "sharing", filter, group,

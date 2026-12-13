@@ -89,6 +89,8 @@ type ClipboardReceiptWaiters =
 const CHANNEL_LOCAL_CLAIM_PRESENCE: &str = "allmystuff/local-claim-presence/v1";
 const FEATURE_FLEETFILES_LEDGER: &str = "fleetfiles-ledger-v1";
 const FEATURE_FLEET_STORAGE_DEFAULTS: &str = "fleet-storage-defaults-v1";
+#[path = "direct.rs"]
+mod direct;
 #[path = "toolbox_mesh.rs"]
 mod toolbox_mesh;
 
@@ -367,6 +369,7 @@ pub struct Mesh {
     /// ownership record, and projected into [`Mesh::snapshot`] so the GUI
     /// renders a peer as *shared* with its grants across a restart.
     shares: Arc<Shares>,
+    direct: direct::Connections,
     /// Which folders of this machine other people may open. The only id→path
     /// resolution there is: a `MapFolder` request names a minted id and never
     /// a path, so this registry is what stands between a folder share and the
@@ -2451,6 +2454,7 @@ impl Mesh {
             last_status: Mutex::new(("unknown".into(), None)),
             fleet_roster_cache: Mutex::new(Vec::new()),
             shares: Arc::new(Shares::load()),
+            direct: direct::Connections::load(),
             folders: Arc::new(crate::folders::Folders::load()),
             folder_mint_replies: Mutex::new(HashMap::new()),
             audio_out,
@@ -3446,6 +3450,7 @@ impl Mesh {
                     let network = st.peer_networks.get(peer)?;
                     (network != LOCAL_CLAIM_NETWORK_ID
                         && !crate::cec::is_cec_network(network)
+                        && !direct::managed(network)
                         && st.networks.contains(network))
                     .then(|| (peer.clone(), network.clone()))
                 })
@@ -3892,6 +3897,8 @@ impl Mesh {
             self.cec_prepare_directory_area().await;
             self.cec_restore_dialed_session_rooms().await;
         }
+
+        self.direct_restore().await;
 
         // CEC hygiene: the daemon persists CEC rooms and auto-rejoins them,
         // so a crash mid-ask (or an exit with the queue view armed) leaves
@@ -4464,6 +4471,9 @@ impl Mesh {
             },
         });
         for network in networks {
+            if direct::managed(&network) {
+                continue;
+            }
             let _ = self
                 .client
                 .request(&Request::CapabilitiesSet {
@@ -4484,6 +4494,12 @@ impl Mesh {
         // a passive clock-skew sample (see NodeProfile::sent_at).
         profile.sent_at = unix_now_ms();
         for network in networks {
+            if direct::managed(&network) {
+                for peer in self.direct.targets(&network) {
+                    self.send_presence_to_on_network(&peer, &network).await;
+                }
+                continue;
+            }
             // Never broadcast this node's profile on the CEC rooms. They are
             // world-joinable (any stranger can be co-resident on the support
             // area), and the profile is the graph: broadcasting it there is
@@ -4634,7 +4650,10 @@ impl Mesh {
                             // below — only the outreach is withheld.)
                             let gated = crate::cec::is_cec_network(event_network)
                                 && !self.cec.relationship_with(device);
-                            if !gated {
+                            if !gated
+                                && (!direct::managed(event_network)
+                                    || self.direct.permits(event_network, device))
+                            {
                                 self.request_initial_kvm_power(device, event_network).await;
                                 let mesh = self.clone();
                                 let device = device.to_string();
@@ -4647,6 +4666,10 @@ impl Mesh {
                                     // sharing only a secondary mesh falls back
                                     // to the primary network and is dropped.
                                     mesh.refresh_peer_networks().await;
+                                    mesh.direct_peer_ready(&approved_network, &device).await;
+                                    if direct::managed(&approved_network) {
+                                        return;
+                                    }
                                     mesh.ownership_check(Some(&device), Some(&approved_network))
                                         .await;
                                 });
@@ -4722,6 +4745,27 @@ impl Mesh {
         network: String,
         payload: Value,
     ) {
+        if direct::managed(&network) && !self.direct.permits(&network, &from) {
+            return;
+        }
+        if direct::managed(&network)
+            && !matches!(
+                channel,
+                direct::CHANNEL | CHANNEL_PRESENCE | CHANNEL_CONTROL | CHANNEL_MEDIA
+            )
+        {
+            return;
+        }
+        if channel == direct::CHANNEL {
+            if payload.get("type").and_then(Value::as_str) == Some("grants") {
+                // Complete snapshots are replacement updates. Process in transport order.
+                self.receive_direct(network, from, payload).await;
+            } else {
+                let mesh = self.clone();
+                crate::spawn(async move { mesh.receive_direct(network, from, payload).await });
+            }
+            return;
+        }
         let local_claim_fallback = channel == CHANNEL_LOCAL_CLAIM_PRESENCE;
         if local_claim_fallback {
             let allowed = local_claim_fallback_authorized(
@@ -4811,6 +4855,16 @@ impl Mesh {
                     tracing::warn!("dropping presence advert from {}: {e}", short_id(&from));
                 }
                 if let Ok(mut profile) = parsed {
+                    if direct::managed(&network) {
+                        if !same_node(profile.node.as_str(), &from) {
+                            return;
+                        }
+                        profile.owner = None;
+                        profile.claimable = false;
+                        profile.kvm = None;
+                        profile.fleet_name.clear();
+                        profile.fleet_owner.clear();
+                    }
                     if let Some(kvm) = profile.kvm.as_mut() {
                         // Power state belongs to the appliance whose mesh
                         // identity authenticated this advert.
@@ -5017,6 +5071,13 @@ impl Mesh {
                                 "is new to us"
                             }
                         );
+                        self.direct_peer_ready(&network, &from).await;
+                        if direct::managed(&network) {
+                            if changed {
+                                self.emit_snapshot();
+                            }
+                            return;
+                        }
                         self.ownership_check(Some(&from), Some(&network)).await;
                         self.sync_files_canvas_to(&from, &network).await;
                         self.sync_storage_plan_to(&from, &network).await;
@@ -5043,6 +5104,14 @@ impl Mesh {
             }
             CHANNEL_CONTROL => {
                 if let Ok(msg) = serde_json::from_value::<ControlMessage>(payload) {
+                    if direct::managed(&network)
+                        && matches!(
+                            &msg,
+                            ControlMessage::Ownership(_) | ControlMessage::Share(_)
+                        )
+                    {
+                        return;
+                    }
                     // Claims are gated **by arrival network** before the
                     // session ever sees them (the network id is dropped at
                     // the `Effect::Ownership` boundary, so this is the only
@@ -8506,6 +8575,7 @@ impl Mesh {
             "peers": peers,
             "routes": routes,
             "shares": shares,
+            "direct": self.direct.snapshot(),
             "site_state": {
                 "exposed": self.sites.exposed_map(),
                 "mappings": self.site_mapping_values(Some(session)),
@@ -10008,6 +10078,9 @@ impl Mesh {
         node: NodeId,
         grant: Grant,
     ) -> Result<(), String> {
+        if person.id.as_str().starts_with("direct:") {
+            return self.direct_grant(&person, &node, Some(grant), None).await;
+        }
         self.shares.grant(&person, &node, grant);
         self.emit_snapshot();
         self.send_share_invite(&person, &node).await
@@ -10029,6 +10102,19 @@ impl Mesh {
     /// tell every device they bring to drop it too (revocation is unilateral —
     /// the content-derived id names the same grant on both ends).
     pub async fn share_revoke(&self, person: PersonId, grant_id: String) -> Result<(), String> {
+        if let Some(peer) = person.as_str().strip_prefix("direct:") {
+            return self
+                .direct_grant(
+                    &Person {
+                        id: person.clone(),
+                        name: String::new(),
+                    },
+                    &NodeId::from(peer),
+                    None,
+                    Some(&grant_id),
+                )
+                .await;
+        }
         let mut revoked = self.shares.revoke_ids(&person, &grant_id);
         // A retry still reaches the peer after the local record is gone.
         if revoked.is_empty() {
@@ -10052,6 +10138,19 @@ impl Mesh {
     /// Stop sharing with a person entirely — drop the whole durable record and
     /// revoke each outbound grant on their devices (captured before the drop).
     pub async fn share_stop(&self, person: PersonId) -> Result<(), String> {
+        if let Some(peer) = person.as_str().strip_prefix("direct:") {
+            return self
+                .direct_grant(
+                    &Person {
+                        id: person.clone(),
+                        name: String::new(),
+                    },
+                    &NodeId::from(peer),
+                    None,
+                    None,
+                )
+                .await;
+        }
         let nodes = self.shares.nodes_for(&person);
         let grant_ids: Vec<String> = self
             .shares
@@ -12967,7 +13066,7 @@ impl Mesh {
                 // CEC owns its admission policy. The public area and queue are
                 // signaling-only; selected customer rooms opt into admission
                 // explicitly. Never auto-open any of them here.
-                if crate::cec::is_cec_network(nid) {
+                if crate::cec::is_cec_network(nid) || direct::managed(nid) {
                     return false;
                 }
                 // Never auto-open the fleet's closed mesh — its members are the
@@ -13277,6 +13376,7 @@ impl Mesh {
     async fn refresh_fleet_authorization(self: &Arc<Self>) {
         let Some(network) = self.ownership.fleet_network_id() else {
             self.fleet_authorized.lock().clear();
+            self.direct_membership_changed();
             return;
         };
         // Held across the request so the read and the assignment are one
@@ -13312,7 +13412,12 @@ impl Mesh {
             }
             return;
         }
-        *self.fleet_authorized.lock() = set;
+        let mut current = self.fleet_authorized.lock();
+        if *current != set {
+            *current = set;
+            drop(current);
+            self.direct_membership_changed();
+        }
     }
 
     /// Fold one peer's passive clock-skew sample (from its presence advert's
@@ -13413,6 +13518,31 @@ impl Mesh {
         // pre-gate session.)
         if crate::cec::is_cec_network(network) && !self.cec.relationship_with(peer) {
             return;
+        }
+        if direct::managed(network) {
+            if !self.direct.permits(network, peer) {
+                return;
+            }
+            profile.owner = None;
+            profile.claimable = false;
+            profile.kvm = None;
+            profile.hostname.clear();
+            profile.fleet_name.clear();
+            profile.fleet_owner.clear();
+            profile.sites.retain(|site| {
+                self.shares.any_out_grant_for_node(peer, |g| {
+                    grant_authorizes_plane(g, DrivePlane::Sites(Some(site.port)))
+                })
+            });
+            let os = profile.summary.os.clone();
+            profile.summary = Default::default();
+            profile.summary.os = os;
+            profile.capabilities.retain(|c| {
+                self.shares.any_out_grant_for_node(peer, |g| {
+                    g.permits(c.media, allmystuff_graph::GrantRole::Provide, &c.id)
+                        || g.permits(c.media, allmystuff_graph::GrantRole::Consume, &c.id)
+                })
+            });
         }
         // Same per-network claimable scoping as `broadcast_presence`.
         profile.claimable = profile.claimable && self.claimable_advertised_on(network);
@@ -13969,6 +14099,7 @@ impl Mesh {
     /// membership is the closed network's signed roster now.)
     async fn subscribe_channels(&self, client_id: ClientId, networks: &[String]) {
         let channels = [
+            direct::CHANNEL,
             CHANNEL_PRESENCE,
             CHANNEL_LOCAL_CLAIM_PRESENCE,
             CHANNEL_CONTROL,
@@ -18009,10 +18140,10 @@ impl Mesh {
         for attempt in 0..SITE_REMAP_ATTEMPTS {
             tokio::time::sleep(SITE_REMAP_BACKOFF.saturating_mul(attempt + 1)).await;
             let ops = self.site_mapping_ops.lock().await;
-            if !self
+            if self
                 .sites
                 .intent(&node, host_port)
-                .is_some_and(|intent| intent.local_port == local_port)
+                .is_none_or(|intent| intent.local_port != local_port)
             {
                 self.site_remap_inflight.lock().remove(&key);
                 return;
@@ -19272,13 +19403,8 @@ impl Mesh {
         if cec_ok {
             return true;
         }
-        let Some(person) = self.shares.person_for_node(pubkey_part(sender)) else {
-            return false;
-        };
         self.shares
-            .out_grants_for(&person.id)
-            .iter()
-            .any(|g| grant_authorizes_plane(g, plane))
+            .any_out_grant_for_node(sender, |g| grant_authorizes_plane(g, plane))
     }
 
     /// Whether `sender` may open shared folder `folder_id` on this machine.
@@ -19386,10 +19512,7 @@ impl Mesh {
         // An explicit share this device extended: Screens covers every screen
         // on this machine. Other media retain exact capability and role scope
         // through the same `Grant::permits` used by the viewer.
-        let Some(person) = self.shares.person_for_node(pubkey_part(sender)) else {
-            return false;
-        };
-        self.shares.out_grants_for(&person.id).iter().any(|g| {
+        self.shares.any_out_grant_for_node(sender, |g| {
             g.permits(
                 route.media,
                 allmystuff_graph::GrantRole::Provide,
@@ -22217,6 +22340,9 @@ impl Mesh {
             st.network.as_ref(),
             &st.networks,
         )
+        .into_iter()
+        .filter(|network| !direct::managed(network) || self.direct.permits(network, peer))
+        .collect()
     }
 
     /// Ask the daemon to bring the link to `peer` up, before we try to talk

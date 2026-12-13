@@ -30,6 +30,7 @@
     mesh: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6z M5 16v-4h14v4M12 8v4",
     search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
     edit: "M4 15L17 2l5 5-13 13-6 1z M14 5l5 5",
+    claim: "M2 4h20v13H2z M12 17v4m-5 0h10 M9 10.5h6m-3-3v6",
     alert: "M12 2L1 21h22zM12 9v4m0 4v.1",
     next: "M9 5l7 7-7 7",
     add: "M12 4v16M4 12h16",

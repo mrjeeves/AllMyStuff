@@ -11,10 +11,14 @@
   import { app } from "../store.svelte";
   import { displayName, humanBytes } from "../types";
 
-  const claimables = $derived(app.claimables);
+  // If the selected device goes away, close instead of presenting a different target.
+  const deviceId = $derived(app.claimSheet?.deviceId);
+  const claimables = $derived(deviceId === undefined
+    ? app.claimables
+    : app.claimables.filter(node => node.id === deviceId));
 
   function close() {
-    app.claimOpen = false;
+    app.claimSheet = null;
   }
 
   // Devices a claim has been sent for this session — the button reads
@@ -29,7 +33,7 @@
   // Once the last device is adopted, there's nothing left to claim — close,
   // exactly as the join popup folds when the queue empties.
   $effect(() => {
-    if (app.claimOpen && claimables.length === 0) close();
+    if (app.claimSheet && claimables.length === 0) close();
   });
 </script>
 

@@ -16,6 +16,16 @@ export const performancePreviewMetrics = ["cpu", "gpu", "memory", "network"] as 
 export const performanceMetrics = ["cpu", "gpu", "memory", "fleetfiles", "network"] as const;
 export type PerformanceMetric = typeof performanceMetrics[number];
 export type PerformanceScope = "allmystuff" | "system";
+export const performanceScopeKey = "allmystuff.performance.scope.v1";
+
+export function readPerformanceScope(storage?: Pick<Storage, "getItem">): PerformanceScope {
+  try {
+    return (storage ?? localStorage).getItem(performanceScopeKey) === "allmystuff" ? "allmystuff" : "system";
+  } catch {
+    return "system";
+  }
+}
+
 export interface PerformanceTemperature {
   label: string;
   celsius: number;

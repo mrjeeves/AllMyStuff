@@ -10,19 +10,11 @@
   import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
-  let { onboarding = false, practiceClaim = false, onPracticeClaim = () => {} }: {
-    onboarding?: boolean;
-    practiceClaim?: boolean;
-    onPracticeClaim?: () => void;
-  } = $props();
-
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
   // never marquees and never starts the drag-to-share gesture. Taps still
   // select (the device drawer opens from that). Everything below that touches
   // pointer behaviour is gated on this so desktop stays exactly as it was.
   const mobile = isMobile();
-  // Keep the simplified claim cards exclusively for first-run practice.
-  const normalMode = $derived(onboarding);
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —
@@ -62,9 +54,9 @@
 
   const settings = $derived(performancePreferences.current);
   const cardScale = $derived(Math.max(1, settings.overallFontScale * settings.graphFontScale / 10_000));
-  const baseNodeW = $derived(normalMode ? 340 : 214);
+  const baseNodeW = 214;
   const nodeW = $derived(Math.max(baseNodeW, Math.min(width - 110, baseNodeW * cardScale)));
-  const nodeH = $derived((normalMode ? 166 : 86) * cardScale);
+  const nodeH = $derived(86 * cardScale);
 
   type Placed = { node: MeshNode; x: number; y: number };
 
@@ -124,7 +116,6 @@
     // The phone has no toggle, so this only ever runs on desktop — but guard
     // anyway so mobile can never be knocked off the list.
     if (mobile) return;
-    if (normalMode && v === "radial") v = "grid";
     view = v;
     panX = 0;
     panY = 0;
@@ -162,7 +153,7 @@
   const roomCellHeight = $derived(98 * cardScale);
   const roomColumns = $derived(Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / ROOM_CELL_W)));
   const roomRows = $derived(Math.ceil(app.rooms.length / roomColumns));
-  const roomBandHeight = $derived(roomRows * roomCellHeight + (practiceClaim ? 108 : 0));
+  const roomBandHeight = $derived(roomRows * roomCellHeight);
   const roomLayout = $derived.by(() => app.rooms.map((room, i) => {
     const col = i % roomColumns;
     const first = i - col;
@@ -437,15 +428,6 @@
   let panY = $state(0);
   let zoom = $state(1);
 
-  // Normal has exactly two unscaled document views. If someone switches over
-  // from an Advanced radial/zoomed workspace, land them on a clean grid.
-  $effect(() => {
-    if (!normalMode || mobile) return;
-    if (view === "radial") view = "grid";
-    if (zoom !== 1) zoom = 1;
-    panX = 0;
-    panY = 0;
-  });
   const MIN_ZOOM = 0.4;
   const MAX_ZOOM = 2.2;
   const clampZoom = (z: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
@@ -589,7 +571,7 @@
     function onKey(e: KeyboardEvent) {
       // The list scrolls, it doesn't scale — leave the zoom shortcut to the
       // graph views (mirrors the `isList` bail-out in `onWheel`).
-      if (normalMode || !hovering || isList || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (!hovering || isList || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       if (e.key === "-" || e.key === "_") {
         e.preventDefault();
         void applyZoom(width / 2, height / 2, zoom / 1.2);
@@ -697,7 +679,7 @@
 
   function onWheel(e: WheelEvent) {
     // The list owns its own native scroll — the canvas never zooms there.
-    if (normalMode || isList) return;
+    if (isList) return;
     // Grid reads like a list: a bare wheel scrolls it (let the scroller do its
     // thing — don't preventDefault), and zoom is the deliberate Ctrl/⌘ gesture.
     // Radial has nothing to scroll, so the wheel keeps zooming there.
@@ -1134,11 +1116,7 @@
     const cons = mn ? app.consoleAccess(mn) : null;
     const items =
       1 +
-      (normalMode && cons?.terminal ? 1 : 0) +
-      (normalMode && cons?.files ? 1 : 0) +
       (mn && app.isKvm(mn) && cons?.sites ? 1 : 0) +
-      (normalMode && mn && app.isKvm(mn) && app.kvmAllowed(mn) ? 1 : 0) +
-      (normalMode && mn && app.kvmAllowed(mn) ? 3 : 0) +
       (!app.isKvm(mn) && app.canRestartApp(mn) ? 1 : 0) +
       (!app.isKvm(mn) && app.canRestartDevice(mn) ? 1 : 0) +
       (mn && mn.kind !== "this" && !app.isMe(nodeId) ? 1 : 0); // Forget this node
@@ -1285,15 +1263,6 @@
   </button>
 {/snippet}
 
-{#snippet practiceDevice()}
-  <button class="practice-node" data-tour-action onclick={onPracticeClaim}
-    onpointerdown={(event) => event.stopPropagation()}>
-    <span aria-hidden="true">🖥</span>
-    <span><strong>Studio PC</strong><small>Demo device · ready to claim</small></span>
-    <span class="practice-label">＋ claim</span>
-  </button>
-{/snippet}
-
 <!-- The small console glyphs for the card buttons: remote desktop, files,
      terminal, sites, updates, plus the KVM set (Wi-Fi, firmware update, the
      attach link, and the attached machine's power/reset). Stroke uses
@@ -1391,7 +1360,6 @@
   <div
     class="node"
     class:list={!placed}
-    class:normal={normalMode}
     class:self={st.self}
     class:shared={st.kind === "shared"}
     class:mine={st.mine && !st.self}
@@ -1405,7 +1373,6 @@
     class:grabbable={app.isMyDevice(n.id) && !isList}
     class:offline={!n.online}
     data-node-id={n.id}
-    data-tour-target={st.self ? "this-device" : undefined}
     style={placed
       ? `left: ${placed.x - nodeW / 2}px; top: ${placed.y - nodeH / 2}px; width: ${nodeW}px; min-height: ${nodeH}px;`
       : null}
@@ -1462,14 +1429,12 @@
               e.stopPropagation();
               beginSelfRename(n);
             }}
-          >{normalMode ? n.label : displayName(n)}<span aria-hidden="true">✎</span></button>
+          >{displayName(n)}<span aria-hidden="true">✎</span></button>
         {:else}
-          <div class="node-label" title={displayName(n)}>{normalMode ? n.label : displayName(n)}</div>
+          <div class="node-label" title={displayName(n)}>{displayName(n)}</div>
         {/if}
         <div class="node-sub">
-          {#if normalMode && st.app}
-            {n.hostname?.trim() || n.label}
-          {:else if st.shared}
+          {#if st.shared}
             Shares Active
           {:else if !st.app}
             on the mesh · not running AllMyStuff
@@ -1505,8 +1470,8 @@
             onclick={(e) => openFleetMenu(e, n.id)}
           ><span>{st.role === "owner" ? "★ Owner" : st.role === "manager" ? "⚑ Manager" : "🔗 Fleet"}</span><span class="fleet-caret" aria-hidden="true">▾</span></button>
         {/if}
-        {#if !normalMode && n.summary}<span class="tag soft">{n.summary.device_count} things</span>{/if}
-        {#if !normalMode && n.summary}<span class="tag soft">{humanBytes(n.summary.ram_bytes)}</span>{/if}
+        {#if n.summary}<span class="tag soft">{n.summary.device_count} things</span>{/if}
+        {#if n.summary}<span class="tag soft">{humanBytes(n.summary.ram_bytes)}</span>{/if}
         {#if n.needsTurn && !n.online}
           <!-- The daemon's ICE watchdog verdict, surfaced: this link keeps
                failing with no relay in play. Without the chip the device
@@ -1539,7 +1504,6 @@
           </svg>
           <span class="dot" class:on={n.online}></span>
         </span>
-        <span class="action-label refresh-label">Refresh</span>
       </button>
     </div>
     <!-- Bottom button row: the consoles you can open on this device (your
@@ -1548,24 +1512,24 @@
     <div class="node-consoles">
       {#if cons.remote}
         <button class="cbtn" data-tip="Remote control" aria-label="Remote control {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "remote"); }}>{@render cicon("remote")}<span class="action-label">Remote</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "remote"); }}>{@render cicon("remote")}</button>
       {/if}
-      {#if cons.files && !normalMode}
+      {#if cons.files}
         <button class="cbtn" data-tip="Files" aria-label="Open files on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "files"); }}>{@render cicon("files")}<span class="action-label">Files</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "files"); }}>{@render cicon("files")}</button>
       {/if}
-      {#if isAppNode(n) && driveAllowed && (!normalMode || !app.isKvm(n))}
+      {#if isAppNode(n) && driveAllowed}
         <button class="cbtn drive-trigger" data-tip={app.isKvm(n) ? "Install media via KVM" : "Mapped drives"} aria-label={app.isKvm(n) ? `Present install media to ${kvmDestination ? displayName(kvmDestination) : "the attached computer"} through ${displayName(n)}` : `Map drives with ${displayName(n)}`}
           aria-haspopup="menu" aria-expanded={driveMenu?.anchorId === n.id}
-          onclick={(e) => openNodeDriveMenu(e, n)}>{@render cicon("drives")}<span class="action-label">Drives</span></button>
+          onclick={(e) => openNodeDriveMenu(e, n)}>{@render cicon("drives")}</button>
       {/if}
-      {#if cons.terminal && !normalMode}
+      {#if cons.terminal}
         <button class="cbtn" data-tip="Terminal" aria-label="Open terminal on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "terminal"); }}>{@render cicon("terminal")}<span class="action-label">Terminal</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "terminal"); }}>{@render cicon("terminal")}</button>
       {/if}
       {#if cons.sites && !app.isKvm(n)}
         <button class="cbtn" data-tip="Sites" aria-label="Open sites on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}<span class="action-label">Sites</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}</button>
       {/if}
       {#if app.isKvm(n) && app.kvmDoors(n)}
         <KvmPowerTooltip nodeId={n.id} suppressed={kvmPowerMenu?.kvmId === n.id}>
@@ -1576,48 +1540,39 @@
               aria-describedby={description}
               aria-haspopup="menu"
               aria-expanded={kvmPowerMenu?.kvmId === n.id}
-              onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+              onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}</button>
           {/snippet}
         </KvmPowerTooltip>
       {/if}
       {#if app.canUpdateAllMyStuff(n)}
         <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}<span class="action-label">Update</span></button>
+          onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}</button>
       {/if}
       {#if externalInteraction}
         <button class="cbtn share-action" data-tip="Manage sharing" aria-label="Manage sharing with {displayName(n)}"
           onclick={(e) => {
             e.stopPropagation();
             app.openShareFlow(app.localId, n.id, app.existingShareCaps(app.localId, n.id));
-          }}>{@render cicon("share")}<span class="action-label">Share</span></button>
+          }}>{@render cicon("share")}</button>
         <button class="cbtn room-action" data-tip="Private room" aria-label="Open a private room with {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openDirectRoom(n.id); }}>{@render cicon("room")}<span class="action-label">Room</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openDirectRoom(n.id); }}>{@render cicon("room")}</button>
       {/if}
       {#if app.supportAllowed(n)}
         <button class="cbtn" data-tip="Support number and approvals" aria-label="Support for {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">🛟</span><span class="action-label">Support</span></button>
+          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">🛟</span></button>
       {/if}
       {#if app.kvmAllowed(n)}
-        <!-- Advanced-only appliance controls. Sites lives in the settings gear
-             in both modes; Normal also keeps these lower-frequency actions in
-             that menu. -->
-        {#if !normalMode}
-          <button class="cbtn" data-tip="Wi-Fi" aria-label="Configure Wi-Fi on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); void app.openKvmWifi(n.id); }}>{@render cicon("wifi")}<span class="action-label">Wi-Fi</span></button>
-        {/if}
-        {#if !normalMode}
-          <button class="cbtn"
-            disabled={app.isKvmUpdating(n.id)}
-            data-tip="Update this KVM"
-            aria-label="Update {displayName(n)} (the KVM itself)"
-            onclick={(e) => { e.stopPropagation(); void app.updateKvm(n.id); }}>{@render cicon("update")}<span class="action-label">{app.isKvmUpdating(n.id) ? "Updating…" : "Update"}</span></button>
-        {/if}
-        {#if !normalMode}
-          <button class="cbtn" class:active={app.kvmRevealed === n.id}
-            data-tip="Attach to a machine" aria-label="Point {displayName(n)} at a machine"
-            aria-expanded={app.kvmRevealed === n.id}
-            onclick={(e) => { e.stopPropagation(); toggleKvmAttach(n.id); }}>{@render cicon("link")}<span class="action-label">Attach</span></button>
-        {/if}
+        <button class="cbtn" data-tip="Wi-Fi" aria-label="Configure Wi-Fi on {displayName(n)}"
+          onclick={(e) => { e.stopPropagation(); void app.openKvmWifi(n.id); }}>{@render cicon("wifi")}</button>
+        <button class="cbtn"
+          disabled={app.isKvmUpdating(n.id)}
+          data-tip="Update this KVM"
+          aria-label="Update {displayName(n)} (the KVM itself)"
+          onclick={(e) => { e.stopPropagation(); void app.updateKvm(n.id); }}>{@render cicon("update")}</button>
+        <button class="cbtn" class:active={app.kvmRevealed === n.id}
+          data-tip="Attach to a machine" aria-label="Point {displayName(n)} at a machine"
+          aria-expanded={app.kvmRevealed === n.id}
+          onclick={(e) => { e.stopPropagation(); toggleKvmAttach(n.id); }}>{@render cicon("link")}</button>
       {/if}
       {#if !app.isKvm(n)}
         {@const kvmHere = app.kvmAttachedTo(n.id)}
@@ -1633,7 +1588,7 @@
                 aria-describedby={description}
                 aria-haspopup="menu"
                 aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
-                onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}<span class="action-label">Power</span></button>
+                onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}</button>
             {/snippet}
           </KvmPowerTooltip>
         {/if}
@@ -1646,7 +1601,7 @@
         aria-haspopup="menu"
         aria-expanded={nodeMenu?.id === n.id}
         onclick={(e) => openNodeMenu(e, n.id)}
-      >⚙<span class="action-label">Settings</span></button>
+      >⚙</button>
     </div>
     <!-- Claimable affordances drop out from *under* the node, floating
          below it so they never disturb the graph's layout. -->
@@ -1829,11 +1784,6 @@
         {@render roomCard(placed.room)}
       </div>
     {/each}
-    {#if practiceClaim}
-      <div class="placed-practice" style="left: {Math.max(GRID_MARGIN, width / 2 - 135)}px; top: {GRID_MARGIN + roomRows * roomCellHeight}px;">
-        {@render practiceDevice()}
-      </div>
-    {/if}
     {#each sections as s (s.key)}
       <!-- grid view only: one labelled band per fleet -->
       <div
@@ -1896,12 +1846,6 @@
               {@render roomCard(room)}
             {/each}
           </section>
-        {/if}
-        {#if practiceClaim}
-          <div class="room-list">
-            <strong>Ready to claim</strong>
-            {@render practiceDevice()}
-          </div>
         {/if}
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
@@ -2007,21 +1951,18 @@
        drop away in the list too — it scrolls, it doesn't scale. -->
   {#if !mobile}
     <div class="zoombar">
-      {#if !normalMode}
-        <button
-          class="zbtn"
-          class:active={view === "radial"}
-          title="Radial view: this device in the centre"
-          aria-label="Radial view"
-          onclick={() => setView("radial")}>◎</button
-        >
-      {/if}
+      <button
+        class="zbtn"
+        class:active={view === "radial"}
+        title="Radial view: this device in the centre"
+        aria-label="Radial view"
+        onclick={() => setView("radial")}>◎</button
+      >
       <button
         class="zbtn"
         class:active={view === "grid"}
         title="Grid view: grouped by fleet"
         aria-label="Grid view, grouped by fleet"
-        data-tour-action={practiceClaim ? "" : undefined}
         onclick={() => setView("grid")}>⊞</button
       >
       <button
@@ -2029,11 +1970,9 @@
         class:active={view === "list"}
         title="List view: a searchable, fleet-grouped roster"
         aria-label="List view, grouped by fleet"
-        data-tour-action={practiceClaim ? "" : undefined}
-        data-tour-target={practiceClaim ? "claim-list" : undefined}
         onclick={() => setView("list")}>☰</button
       >
-      {#if !normalMode && !isList}
+      {#if !isList}
         <span class="zsep"></span>
         <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
         <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
@@ -2228,54 +2167,6 @@
         >
       </span>
     </button>
-    {#if normalMode && menuCons?.terminal}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          app.openConsoleKind(menuId, "terminal");
-          nodeMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">⌨</span>
-        <span class="nm-text">
-          <span class="nm-label">Open Terminal</span>
-          <span class="nm-sub">open a shell on this machine</span>
-        </span>
-      </button>
-    {/if}
-    {#if normalMode && menuCons?.files}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          app.openConsoleKind(menuId, "files");
-          nodeMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">{@render cicon("files")}</span>
-        <span class="nm-text">
-          <span class="nm-label">Files</span>
-          <span class="nm-sub">browse files on this machine</span>
-        </span>
-      </button>
-    {/if}
-    {#if normalMode && mn && app.isKvm(mn) && app.kvmAllowed(mn)}
-      <button
-        class="nm-item drive-trigger"
-        role="menuitem"
-        onclick={(e) => {
-          const id = menuId;
-          openDriveMenu(e, id, id);
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">{@render cicon("drives")}</span>
-        <span class="nm-text">
-          <span class="nm-label">Drives</span>
-          <span class="nm-sub">present install or recovery media</span>
-        </span>
-      </button>
-    {/if}
     {#if mn && app.isKvm(mn) && menuCons?.sites}
       <button
         class="nm-item"
@@ -2290,47 +2181,6 @@
           <span class="nm-label">Sites</span>
           <span class="nm-sub">open this KVM's web interface</span>
         </span>
-      </button>
-    {/if}
-    {#if normalMode && mn && app.kvmAllowed(mn)}
-      <button
-        class="nm-item"
-        role="menuitem"
-        disabled={app.isKvmUpdating(menuId)}
-        onclick={() => {
-          // `menuId` is a reactive {@const} backed by `nodeMenu.id`. Capture
-          // it before closing the menu or Svelte re-evaluates it against null.
-          const id = menuId;
-          nodeMenu = null;
-          void app.updateKvm(id);
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">{@render cicon("update")}</span>
-        <span class="nm-text"><span class="nm-label">{app.isKvmUpdating(menuId) ? "Updating…" : "Update"}</span><span class="nm-sub">update this KVM</span></span>
-      </button>
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          const id = menuId;
-          nodeMenu = null;
-          void app.openKvmWifi(id);
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">⌁</span>
-        <span class="nm-text"><span class="nm-label">Wi-Fi</span><span class="nm-sub">configure this KVM's network</span></span>
-      </button>
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          const id = menuId;
-          nodeMenu = null;
-          toggleKvmAttach(id);
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">🔗</span>
-        <span class="nm-text"><span class="nm-label">Attach</span><span class="nm-sub">choose the machine behind this KVM</span></span>
       </button>
     {/if}
     {#if !app.isKvm(mn) && app.canRestartApp(mn)}
@@ -2423,21 +2273,20 @@
 {/if}
 
 <style>
-  .placed-room, .placed-practice { position: absolute; pointer-events: auto; }
-  .room-node, .practice-node {
+  .placed-room { position: absolute; pointer-events: auto; }
+  .room-node {
     display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 70px;
     text-align: left; color: var(--ink); padding: 0.63rem 0.72rem;
     background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
   }
-  .room-node:hover, .practice-node:hover { border-color: var(--accent); }
+  .room-node:hover { border-color: var(--accent); }
   .room-node.joined { border-color: var(--ok); }
   .room-node.joined small { color: var(--ok); }
   .room-icon { color: var(--accent); font-size: calc(1.35 * var(--ui-font-unit, 1rem)); }
   .room-copy { min-width: 0; }
-  .room-node strong, .practice-node strong { display: block; font-size: calc(0.88 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }
-  .room-node small, .practice-node small { display: block; color: var(--ink-soft); font-size: calc(0.72 * var(--ui-font-unit, 1rem)); margin-top: 0.16rem; }
-  .room-knocks, .practice-label { color: var(--accent); font-size: calc(0.68 * var(--ui-font-unit, 1rem)); white-space: nowrap; margin-left: auto; }
-  .practice-node { width: min(270px, 78vw); border-color: var(--accent); }
+  .room-node strong { display: block; font-size: calc(0.88 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }
+  .room-node small { display: block; color: var(--ink-soft); font-size: calc(0.72 * var(--ui-font-unit, 1rem)); margin-top: 0.16rem; }
+  .room-knocks { color: var(--accent); font-size: calc(0.68 * var(--ui-font-unit, 1rem)); white-space: nowrap; margin-left: auto; }
   .wire-room { stroke: oklch(0.76 0.15 320 / 0.64); stroke-width: 2; stroke-dasharray: 5 5; pointer-events: none; }
   .room-list { display: grid; gap: 0.55rem; padding: 0.7rem; }
   .canvas {
@@ -2798,10 +2647,6 @@
     flex-direction: column;
     gap: 0.4rem;
     transition: transform 0.1s ease, box-shadow 0.12s ease, border-color 0.12s ease;
-  }
-  .node.normal {
-    padding: 0.72rem 0.78rem 0.68rem;
-    gap: 0.55rem;
   }
   .node:hover {
     transform: translateY(-2px);
@@ -3281,61 +3126,6 @@
     align-items: center;
     gap: 0.26rem;
     margin-top: 0.15rem;
-  }
-  .action-label {
-    display: none;
-  }
-  .node.normal .node-consoles {
-    flex-wrap: wrap;
-    gap: 0.42rem;
-  }
-  .node.normal .cbtn {
-    display: inline-flex;
-    gap: 0.38rem;
-    width: auto;
-    min-width: 2.25rem;
-    height: 2.2rem;
-    padding: 0 0.65rem;
-    border-radius: var(--r-md);
-    font-weight: 750;
-  }
-  .node.normal .cbtn .action-label {
-    display: inline;
-    white-space: nowrap;
-    font-size: calc(0.75 * var(--ui-font-unit, 1rem));
-  }
-  .node.normal .cbtn :global(svg) {
-    width: 1.05rem;
-    height: 1.05rem;
-    transform: none;
-  }
-  .node.normal .status-refresh {
-    width: auto;
-    min-width: 5.4rem;
-    height: 2rem;
-    padding: 0 0.65rem 0 0.42rem;
-    border-radius: var(--r-md);
-  }
-  .node.normal .status-refresh .refresh-face {
-    width: 1.5rem;
-    height: 1.5rem;
-    flex: none;
-  }
-  /* The generic Normal-button SVG rule above shrinks ordinary action glyphs.
-     Refresh is different: its SVG is the ring *around* the centred status dot,
-     so it must fill this dedicated face instead of sitting at its top-left. */
-  .node.normal .status-refresh .refresh-ring {
-    width: 100%;
-    height: 100%;
-  }
-  .node.normal .node-gear {
-    font-size: calc(1 * var(--ui-font-unit, 1rem));
-  }
-  .node.normal .cbtn-sep {
-    display: none;
-  }
-  .node.normal .node-gear {
-    margin-left: 0 !important;
   }
   /* A hairline divider that caps the action buttons and sets the gear apart —
      it carries the flex slack (margin-left:auto), so the row reads

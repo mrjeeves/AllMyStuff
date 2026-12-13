@@ -297,7 +297,15 @@ pub(crate) async fn fit_fixed_application_window(
             outer.height.saturating_sub(inner.height),
         );
         let scale = window.scale_factor().map_err(|error| error.to_string())?;
-        let size = fixed_application_size(fixed, scale, drawable_work_area(work_area, chrome));
+        use tauri::Manager;
+        // Native borders are outside inner_size. Our title bar is inside it.
+        let title = window.state::<crate::window_frame::Frame>().height(scale);
+        let size = fixed_application_frame_size(
+            fixed,
+            scale,
+            drawable_work_area(work_area, chrome),
+            PhysicalSize::new(0, title),
+        );
         if size != inner {
             window.set_size(size).map_err(|error| error.to_string())?;
         }
@@ -316,15 +324,21 @@ fn fit_macos_application_window(
     let native = unsafe { native.cast::<objc2_app_kit::NSWindow>().as_ref() }
         .ok_or("missing native application window")?;
     let mut frame = native.frame();
-    // The AppKit content view can extend under the title bar. Only the
-    // unobscured layout rectangle is available to the video stage.
-    let drawable = native.contentLayoutRect();
+    use tauri::Manager;
     let scale = native.backingScaleFactor();
-    let chrome = tauri::LogicalSize::new(
-        (frame.size.width - drawable.size.width).max(0.0),
-        (frame.size.height - drawable.size.height).max(0.0),
-    )
-    .to_physical::<u32>(scale);
+    let mode = window.state::<crate::window_frame::Frame>();
+    // Overlay mode draws the AMS header in the full-size content view. The
+    // traffic lights occupy that same strip, so never add both title heights.
+    let chrome = if mode.custom() {
+        PhysicalSize::new(0, mode.height(scale))
+    } else {
+        let drawable = native.contentLayoutRect();
+        tauri::LogicalSize::new(
+            (frame.size.width - drawable.size.width).max(0.0),
+            (frame.size.height - drawable.size.height).max(0.0),
+        )
+        .to_physical::<u32>(scale)
+    };
     let size =
         fixed_application_frame_size(fixed, scale, work_area, chrome).to_logical::<f64>(scale);
     if frame.size.width != size.width || frame.size.height != size.height {
@@ -349,7 +363,6 @@ fn drawable_work_area(
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn fixed_application_frame_size(
     fixed: FixedApplicationSize,
     scale: f64,
@@ -416,7 +429,7 @@ mod tests {
             height: 132,
             scale_milli: 1000,
         };
-        let chrome = PhysicalSize::new(0, 64);
+        let chrome = PhysicalSize::new(0, crate::window_frame::Frame::Overlay.height(2.0));
         assert_eq!(
             fixed_application_frame_size(fixed, 2.0, None, chrome),
             PhysicalSize::new(612, 328),

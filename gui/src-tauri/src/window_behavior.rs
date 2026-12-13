@@ -33,6 +33,9 @@ pub struct Behavior {
     /// tray instead of showing the window. Default off — offered as a toggle.
     #[serde(default)]
     pub start_minimized: bool,
+    /// Applied at launch so every webview uses the same window frame.
+    #[serde(default)]
+    pub system_title_bars: bool,
     /// A saved choice for all fullscreen remote windows. None lets a
     /// webview carry over its earlier preference once.
     #[serde(default)]
@@ -51,6 +54,7 @@ impl Default for Behavior {
             close_to_tray: false,
             minimize_to_tray: false,
             start_minimized: false,
+            system_title_bars: false,
             auto_hide_mouse: None,
             autostart_defaulted: false,
         }
@@ -117,11 +121,13 @@ impl WindowBehavior {
         close_to_tray: bool,
         minimize_to_tray: bool,
         start_minimized: bool,
+        system_title_bars: bool,
     ) -> Behavior {
         let mut inner = self.inner.lock();
         inner.close_to_tray = close_to_tray;
         inner.minimize_to_tray = minimize_to_tray;
         inner.start_minimized = start_minimized;
+        inner.system_title_bars = system_title_bars;
         let _ = persist(self.path.as_deref(), &*inner);
         *inner
     }
@@ -204,7 +210,7 @@ mod tests {
             prefs.auto_hide_mouse(None, Some(true)).unwrap(),
             (true, true)
         );
-        prefs.set_startup_behavior(true, true, false);
+        prefs.set_startup_behavior(true, true, false, true);
         let reopened = WindowBehavior::load_from(Some(path.clone()));
         assert_eq!(
             reopened.auto_hide_mouse(None, Some(false)).unwrap(),
@@ -219,6 +225,7 @@ mod tests {
             reopened.auto_hide_mouse(None, Some(true)).unwrap(),
             (false, false)
         );
+        assert!(reopened.get().system_title_bars);
         assert!(reopened.close_to_tray());
         assert!(reopened.minimize_to_tray());
     }

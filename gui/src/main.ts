@@ -1,5 +1,6 @@
 import { mount, tick } from "svelte";
 import App from "./ui/App.svelte";
+import { frame } from "./window-frame.svelte";
 import "./app.css";
 
 // Surface uncaught errors *in the window itself*. A blank webview — especially a
@@ -12,6 +13,11 @@ function showFatal(label: string, err: unknown): void {
     err instanceof Error ? `${err.name}: ${err.message}\n\n${err.stack ?? ""}` : String(err);
   let el = document.getElementById("fatal-overlay");
   if (!el) {
+    // A failed renderer cannot provide its own caption anymore.
+    if (frame.custom) {
+      void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+        getCurrentWindow().setDecorations(true)).catch(console.warn);
+    }
     el = document.createElement("pre");
     el.id = "fatal-overlay";
     el.style.cssText =

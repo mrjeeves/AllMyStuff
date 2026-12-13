@@ -83,7 +83,7 @@
 
 <style>
   .host {
-    height: 100vh;
+    height: calc(100dvh - var(--title-inset, 0px));
     background: #14121f;
   }
   .notice {

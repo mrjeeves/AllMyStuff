@@ -211,7 +211,7 @@
   .chat-window {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: calc(100dvh - var(--title-inset, 0px));
     min-height: 0;
     background: var(--bg);
     color: var(--ink);

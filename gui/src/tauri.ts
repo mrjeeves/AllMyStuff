@@ -56,10 +56,46 @@ interface ScanResult {
   capabilities: Capability[];
 }
 
-/** Live session snapshot from the backend: the peers presence has found
- *  and the routes currently negotiating/streaming. Mirrors the JSON the
- *  Rust `mesh::Mesh::snapshot` emits. */
+export interface ConnectionSide {
+  anchor: string;
+  name: string;
+  fleet: boolean;
+  devices: { key: string; label: string }[];
+}
+export interface DirectConnection {
+  id: string;
+  number: string;
+  local: ConnectionSide;
+  remote: ConnectionSide;
+  sources?: Record<string, Grant[]> | null;
+}
+export interface ConnectionRequest {
+  ticket: string;
+  number: string;
+  inbound: boolean;
+  code: string;
+  expires: number;
+  accepting: boolean;
+  preview: { name: string; device?: string; fleet: boolean; count: number };
+}
+export interface ConnectionState {
+  links: DirectConnection[];
+  requests: ConnectionRequest[];
+  notice: string;
+}
+export async function sharingConnection(payload:
+  | { action: "invite"; number: string }
+  | { action: "accept" | "decline"; ticket: string }
+  | { action: "replace"; id: string; source: string; grants: Grant[]; expected: string[] }
+  | { action: "remove"; id: string }
+) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ConnectionState>("sharing_connection", { payload });
+}
+
+/** Live peer presence, sharing state and routes from the node. */
 export interface SessionSnapshot {
+  direct?: ConnectionState;
   ready: boolean;
   me?: string;
   network?: string | null;
@@ -946,6 +982,7 @@ export async function setWindowTitle(title: string): Promise<void> {
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().setTitle(title);
+    window.dispatchEvent(new CustomEvent("allmystuff:window-title", { detail: title }));
   } catch (e) {
     console.warn("set window title failed:", e);
   }
@@ -3018,8 +3055,10 @@ export interface FixedApplicationSize {
   scale_milli: number;
 }
 
-export const setApplicationWindowSize = (fixed: FixedApplicationSize | null) =>
-  requiredInvoke<void>("set_application_window_size", { fixed });
+export async function setApplicationWindowSize(fixed: FixedApplicationSize | null) {
+  await requiredInvoke<void>("set_application_window_size", { fixed });
+  window.dispatchEvent(new Event("allmystuff:window-resizable"));
+}
 
 export const toolboxResizeWindow = (
   node: string, tool: string, width: number, height: number, viewerScaleMilli?: number,
@@ -3355,6 +3394,7 @@ export interface WindowBehavior {
   close_to_tray: boolean;
   minimize_to_tray: boolean;
   start_minimized: boolean;
+  system_title_bars: boolean;
 }
 
 export function windowBehaviorGet(): Promise<WindowBehavior | null> {
@@ -3368,6 +3408,7 @@ export function windowBehaviorSet(
     closeToTray: b.close_to_tray,
     minimizeToTray: b.minimize_to_tray,
     startMinimized: b.start_minimized,
+    systemTitleBars: b.system_title_bars,
   });
 }
 

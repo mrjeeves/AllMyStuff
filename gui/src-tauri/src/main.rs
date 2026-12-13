@@ -68,6 +68,7 @@ mod secondary_window;
 mod shell_icon;
 mod traffic_capture;
 mod window_behavior;
+mod window_frame;
 mod window_routes;
 
 use backend_recovery::{
@@ -915,6 +916,15 @@ async fn kvm_mesh_remove(
     Ok(())
 }
 
+#[tauri::command]
+async fn sharing_connection(state: State<'_, AppState>, payload: Value) -> Result<Value, String> {
+    state
+        .node
+        .request("sharing_connection", payload)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Persist an outbound grant to a person — what they may do with my stuff —
 /// so it survives a restart. The GUI resolves the person and the node the
 /// grant is recorded against; the node is the durable source of truth and the
@@ -1349,12 +1359,18 @@ async fn open_secondary_window(
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
             && build_app.state::<AppState>().performance_settings.get().always_on_top;
+        let frame = build_app.state::<window_frame::Frame>();
+        #[cfg(target_os = "macos")]
+        let integrated = performance_popout
+            || build_label.starts_with("terminal-")
+            || (build_label.starts_with("files-") && !build_label.starts_with("files-workspace-"));
         let builder = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
             tauri::WebviewUrl::App(url.into()),
         )
         .title(build_title)
+        .decorations(frame.decorations())
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
@@ -1366,6 +1382,17 @@ async fn open_secondary_window(
         // apply opacity to the native window after it is created.
         #[cfg(target_os = "linux")]
         let builder = builder.transparent(performance_popout);
+        #[cfg(target_os = "macos")]
+        let builder = if frame.custom() {
+            // Toolbars with their own controls are taller than the slim viewer bar.
+            let inset = if integrated { 18.0 } else { 13.0 };
+            builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(12.0, inset))
+        } else {
+            builder
+        };
         let window = builder.build()?;
         if let Some((position, size)) = placement.bounds {
             let _ = window.set_position(position);
@@ -5313,8 +5340,14 @@ fn window_behavior_set(
     close_to_tray: bool,
     minimize_to_tray: bool,
     start_minimized: bool,
+    system_title_bars: bool,
 ) -> Value {
-    behavior_json(wb.set_startup_behavior(close_to_tray, minimize_to_tray, start_minimized))
+    behavior_json(wb.set_startup_behavior(
+        close_to_tray,
+        minimize_to_tray,
+        start_minimized,
+        system_title_bars,
+    ))
 }
 
 #[tauri::command]
@@ -5338,6 +5371,7 @@ fn behavior_json(b: window_behavior::Behavior) -> Value {
         "close_to_tray": b.close_to_tray,
         "minimize_to_tray": b.minimize_to_tray,
         "start_minimized": b.start_minimized,
+        "system_title_bars": b.system_title_bars,
     })
 }
 
@@ -6001,7 +6035,16 @@ fn main() {
     // on every launch.
     allmystuff_updater::apply_pending_if_any();
 
+    let behavior = window_behavior::WindowBehavior::load();
+    let frame = window_frame::Frame::new(behavior.get().system_title_bars);
+    let mut context = tauri::generate_context!();
+    for window in &mut context.config_mut().app.windows {
+        frame.configure_main(window);
+    }
+
     tauri::Builder::default()
+        .append_invoke_initialization_script(frame.init_script())
+        .manage(frame)
         // Keep AllMyStuff to one running copy. A second launch (the user
         // double-clicks the app again, the login item fires while it's already
         // up, `open -n` on macOS) would otherwise stand up a rival process with
@@ -6029,7 +6072,7 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
-        .manage(window_behavior::WindowBehavior::load())
+        .manage(behavior)
         .manage(main_window::MainWindow::load())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
@@ -6067,6 +6110,7 @@ fn main() {
             kvm_detach,
             kvm_mesh_add,
             kvm_mesh_remove,
+            sharing_connection,
             share_grant,
             fleet_storage_status,
             set_performance_foreground,
@@ -6238,6 +6282,8 @@ fn main() {
             service_uninstall,
             debug_logging_get,
             debug_logging_set,
+            #[cfg(windows)]
+            window_frame::titlebar_event,
             window_behavior_get,
             window_behavior_set,
             auto_hide_mouse_preference,
@@ -6449,7 +6495,7 @@ fn main() {
             }));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building the AllMyStuff GUI")
         .run(|app, event| match event {
             RunEvent::Ready | RunEvent::Resumed => restore_performance_window(app),

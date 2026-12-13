@@ -1028,7 +1028,7 @@
     --ui-font-unit: var(--console-font-unit, 1rem);
     font-size: var(--ui-font-unit);
     position: relative;
-    height: 100vh;
+    height: calc(100dvh - var(--title-inset, 0px));
     background: #000;
     display: grid;
     grid-template-rows: minmax(0, 1fr);

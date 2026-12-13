@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { frame } from "../window-frame.svelte";
+  import WindowControls from "./WindowControls.svelte";
+  import WindowBar from "./WindowBar.svelte";
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
@@ -51,12 +54,11 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
-  import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
+  import FirstRunTour, { FIRST_RUN_KEY } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
   import LayersSheet from "./LayersSheet.svelte";
-  import NetworkMenu from "./NetworkMenu.svelte";
   import Toasts from "./Toasts.svelte";
 
   // When this webview is a dedicated console window (`?console=<node>`),
@@ -80,6 +82,18 @@
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
   monitorToolbox(mainWindow);
+
+  onMount(frame.connect);
+  $effect(() => {
+    document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
+  });
+  const standaloneBar = !mainWindow && !terminalTarget && !filesTarget && !performanceTarget;
+  $effect(() => {
+    if (!standaloneBar || !frame.custom) return;
+    const style = document.documentElement.style;
+    style.setProperty("--title-inset", (frame.visible ? frame.height : 0) + "px");
+    return () => { style.removeProperty("--title-inset"); };
+  });
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {
@@ -107,11 +121,8 @@
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
-  let tourStep = $state<FirstRunStep | null>(null);
+  let tourOpen = $state(false);
   let tourConsidered = $state(false);
-  let practiceOpen = $state(false);
-  let practiceComplete = $state(false);
-  let modeBeforeTour: typeof app.uiMode;
   const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
 
   $effect(() => {
@@ -122,20 +133,16 @@
     try {
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
-    modeBeforeTour = app.uiMode;
-    app.setUiMode("devices", false);
-    tourStep = "name";
+    app.openTask("home");
+    tourOpen = true;
   });
 
   $effect(() => {
     if (taskPage === "files") void refreshFleetStorageHealth();
   });
 
-  function closeTour(restoreMode: boolean) {
-    if (restoreMode) app.setUiMode(modeBeforeTour, false);
-    tourStep = null;
-    practiceOpen = false;
-    practiceComplete = false;
+  function closeTour() {
+    tourOpen = false;
     if (previewTour) return;
     try { localStorage.setItem(FIRST_RUN_KEY, "seen"); }
     catch { /* the tour can still be dismissed for this session */ }
@@ -271,6 +278,10 @@
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
 
+{#if standaloneBar}
+  <WindowBar />
+{/if}
+
 {#if performanceTarget}
   <PerformancePopout />
 {:else if toolboxTarget}
@@ -294,9 +305,9 @@
   <CecChatWindow peer={chatTarget} />
   <Toasts />
 {:else}
-<div class="shell">
-  <header class="topbar">
-    <div class="brand">
+<div class="shell" class:with-frame={frame.visible}>
+  <header class="topbar" class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
+    <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
           <path d="M128 74 L77 165 M128 74 L181 160 M77 165 L181 160" />
@@ -311,37 +322,6 @@
         </div>
         <div class="tag">everything you own, wired together</div>
       </div>
-      {#if !tasks}
-        <span class="net-anchor">
-          <button
-            class="chip net"
-            class:live={app.backendConnected && app.activeMeshRows.length > 0}
-            onclick={(e) => {
-              e.stopPropagation();
-              app.netMenuOpen = !app.netMenuOpen;
-            }}
-            title="Your meshes: switch them on or off, or open mesh settings"
-            aria-haspopup="menu"
-            aria-expanded={app.netMenuOpen}
-          >
-            <span class="net-dot"></span>
-            <span class="net-label">
-              {!app.backendConnected
-                ? "demo mode"
-                : app.activeMeshRows.length > 1
-                  ? `${app.activeMeshRows.length} meshes`
-                  : app.activeMeshRows[0]
-                    ? app.activeMeshRows[0].label
-                    : app.offMeshCount > 0
-                      ? "meshes off"
-                      : "no mesh"}
-            </span>
-            {#if app.offMeshCount > 0}<span class="net-off" title="{app.offMeshCount} disabled">+{app.offMeshCount} off</span>{/if}
-            <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
-          </button>
-          {#if app.netMenuOpen}<NetworkMenu />{/if}
-        </span>
-      {/if}
     </div>
 
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
@@ -358,40 +338,35 @@
       {/each}
     </div>
 
-    <div class="actions">
+    <div class="actions" data-tauri-drag-region={frame.drag}>
       <!-- The clock-skew warning: this machine's clock is well out of line
            with its peers' (estimated passively from traffic that was already
            flowing). Persistent while it holds — a wrong clock quietly breaks
            fleet-roster convergence, custody codes and shared timestamps. -->
       {#if app.clockSkew}
         <button
-          class="nudge"
+          class="nudge" aria-label="Clock out of sync"
           onclick={() => app.toast("warn", app.clockSkew?.message ?? "")}
           title={app.clockSkew.message}
         >
           <span class="nudge-mark" aria-hidden="true">🕑</span>
-          clock out of sync
+          <span class="skew-label">clock out of sync</span>
         </button>
       {/if}
       <!-- A device offering itself for adoption: the brand-accent claim nudge.
            (Meshes are fully open now — any node that joins is admitted
            automatically — so there's no "device wants in" approval nudge.) -->
-      {#if tourStep === "claim" && !practiceComplete}
-        <button class="nudge claim" data-tour-action data-tour-target="claim-nudge"
-          onclick={() => (practiceOpen = true)}>
-          <span class="nudge-mark claim-mark" aria-hidden="true">＋</span> 1 device to claim · demo
-        </button>
-      {:else if app.claimables.length > 0}
-        <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
+      {#if app.claimables.length > 0}
+        <button class="nudge claim" aria-label={app.claimables.length + " to claim"} onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          {app.claimables.length} to claim
+          <span>{app.claimables.length}<span class="claim-label"> to claim</span></span>
         </button>
       {/if}
       <!-- The refresh control: reconnect the live network(s) — leave and
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <div class="tools">
+      <div class="tools" data-tauri-drag-region={frame.drag}>
         <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
@@ -401,20 +376,22 @@
           ⚙
         </button>
       </div>
+      {#if frame.controls}
+        <div class="caption" data-tauri-drag-region><WindowControls /></div>
+      {/if}
     </div>
   </header>
 
   <main class="stage">
-    {#if tasks}
-      <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-        {performanceMonitor} />
-    {:else}
-      <div class="workspace">
-        <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
-          onPracticeClaim={() => (practiceOpen = true)} />
-      </div>
-      {#if !tourStep}<NodeDrawer />{/if}
-    {/if}
+    <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+      {performanceMonitor}>
+      {#snippet devices()}
+        <div class="workspace">
+          <Graph />
+          <NodeDrawer />
+        </div>
+      {/snippet}
+    </TasksWorkspace>
     <RoomPanel />
   </main>
 
@@ -430,16 +407,14 @@
     </div>
   {/if}
 
-  {#if tourStep}
-    <FirstRunTour step={tourStep} preview={previewTour} {practiceOpen}
-      onPracticeComplete={() => (practiceComplete = true)}
-      onPracticeOpen={() => (practiceOpen = true)} onStep={(next) => { if (tourStep) tourStep = next; }} onClose={closeTour} />
+  {#if tourOpen}
+    <FirstRunTour preview={previewTour} onClose={closeTour} />
   {/if}
 
   {#if app.settingsOpen}
     <SettingsPanel />
   {/if}
-  {#if app.claimOpen}
+  {#if app.claimSheet}
     <ClaimSheet />
   {/if}
   {#if app.fleetCodePrompt}
@@ -537,13 +512,59 @@
     flex-shrink: 0;
     z-index: 30;
   }
+  .topbar.framed {
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+    padding: 0 0 0 1rem;
+    user-select: none;
+    gap: .7rem;
+  }
+  /* AppKit keeps the traffic lights at a fixed point size, independent of
+     text scaling. Inset the brand only, keeping the mode switch centered. */
+  :global(html.mac-titlebar) { --traffic-lights: 88px; }
+  :global(html.mac-titlebar) .topbar.framed {
+    padding-inline: 1rem;
+    min-height: 54px;
+  }
+  :global(html.mac-titlebar) .brand { padding-left: calc(var(--traffic-lights) - 1rem); }
+  /* Keep window controls reachable above the settings and sharing scrims. */
+  .shell.with-frame {
+    display: grid;
+    position: relative;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .with-frame > :global(.scrim) {
+    position: absolute;
+    grid-area: 2 / 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .with-frame:has(> :global(.scrim)) .topbar :is(.experience-toggle, .nudge, .tools) {
+    visibility: hidden;
+  }
+  .framed .actions { flex-wrap: nowrap; }
+  .framed .brand { align-self: stretch; overflow: hidden; }
+  .framed .tools { flex: none; padding-block: .5rem; }
+  .caption { display: flex; align-self: stretch; border-left: 1px solid var(--line); }
+  @container toolbar (width < 65rem) {
+    .framed .skew-label { display: none; }
+  }
+  @container toolbar (width < 49rem) {
+    .framed .claim-label { display: none; }
+    .framed .actions, .framed .tools { gap: .25rem; }
+    .framed .experience-toggle button { min-width: 3.6rem; padding-inline: .36rem; }
+  }
+  @container toolbar (width < 39rem) {
+    .framed .brandtext { display: none; }
+    .framed .tools .btn { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
+    .framed .nudge { font-size: 13px; padding: 4px; }
+    .framed .experience-toggle button { min-width: 0; font-size: 14px; }
+  }
   .brand {
     display: flex;
     min-width: 0;
     align-items: center;
     gap: 0.6rem;
   }
-  .brandtext, .chip.net { white-space: nowrap; }
+  .brandtext { white-space: nowrap; }
   .logo {
     width: 1.5rem;
     height: 1.5rem;
@@ -602,80 +623,11 @@
     background: var(--accent-soft);
     box-shadow: inset 0 1px 4px oklch(0 0 0 / 0.28);
   }
-  .net-anchor {
-    position: relative;
-    display: inline-flex;
-    min-width: 0;
-    margin-left: 0.4rem;
-  }
-  .net-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* Keep the dropdown inside narrow windows, including at larger font sizes. */
   @container toolbar (width < 57rem) {
     .tag, .ver { display: none; }
-    .brand { position: relative; }
-    .net-anchor { position: static; }
-    .net-anchor :global(.net-menu) {
-      inset: calc(100% + 0.45rem) auto auto 0;
-      max-width: calc(100vw - 2rem);
-    }
-  }
-  @container toolbar (width < 45rem) {
-    .brand { flex-wrap: wrap; row-gap: 0.35rem; }
-    .net-anchor { margin-left: 0; max-width: 100%; }
   }
   @container toolbar (width < 18rem) {
-    .brand:has(.net-anchor) .brandtext { display: none; }
-  }
-  .chip.net {
-    min-width: 0;
-    cursor: pointer;
-    background: var(--danger-soft);
-    color: var(--danger);
-    border-color: oklch(0.7 0.19 14 / 0.35);
-    transition: border-color 0.12s ease, background 0.12s ease,
-      filter 0.12s ease, transform 0.08s ease, box-shadow 0.12s ease;
-  }
-  .chip.net.live {
-    background: var(--c-mesh-soft);
-    color: var(--c-mesh-ink);
-    border-color: var(--c-mesh);
-  }
-  .chip.net:hover {
-    filter: brightness(1.12);
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-sm), 0 5px 12px -5px oklch(0 0 0 / 0.45);
-    border-color: currentColor;
-  }
-  .net-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-  }
-  .chip.net.live .net-dot {
-    box-shadow: 0 0 0 3px var(--c-mesh-soft);
-  }
-  .net-off {
-    font-size: 0.64rem;
-    font-weight: 700;
-    color: var(--ink-faint);
-    background: var(--surface);
-    border-radius: var(--r-pill);
-    padding: 0 0.3rem;
-  }
-  .net-chevron {
-    font-size: 0.62rem;
-    line-height: 1;
-    margin-left: 0.05rem;
-    opacity: 0.7;
-    transition: transform 0.12s ease;
-  }
-  .net-chevron.open {
-    transform: rotate(180deg);
+    .brandtext { display: none; }
   }
   .actions, .tools {
     display: flex;
@@ -898,8 +850,7 @@
 
   /* Phone-width windows: compact the header — no tagline, tighter gaps,
      safe-area padding so it stays out from under the notch / status bar
-     (zero everywhere that has neither). Chips get an ellipsis cap so a
-     long fleet or mesh name can't push the row off-screen. */
+     (zero everywhere that has neither). */
   @media (max-width: 700px) {
     .topbar {
       display: flex;

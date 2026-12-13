@@ -61,4 +61,10 @@
     padding-inline: min(0.48rem, 8px);
     font-size: calc(0.72 * var(--scope-font-unit));
   }
+  @media (width < 460px) {
+    :global(header.framed) .compact button {
+      font-size: min(12px, calc(.72 * var(--scope-font-unit)));
+      padding-inline: 5px;
+    }
+  }
 </style>

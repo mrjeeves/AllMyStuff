@@ -57,6 +57,7 @@ import {
   buildNetworkConfig,
   claimNode,
   shareGrant,
+  sharingConnection,
   shareRevoke,
   shareStop,
   clientLog,
@@ -238,6 +239,7 @@ import {
   type ServiceActionResult,
   type ServiceStatus,
   type SessionSnapshot,
+  type ConnectionState,
   type DriveMappingState,
   type WindowBehavior,
 } from "./tauri";
@@ -689,6 +691,12 @@ class AppStore {
   /** Node-owned durable shares, including their authoritative authoring
    *  direction. Relationships retain the compatible union used by routing. */
   private durableShares = $state<Share[]>([]);
+  direct = $state.raw<ConnectionState>({ links: [], requests: [], notice: "" });
+  private directDevices = $derived(new Map(this.direct.links.flatMap(link =>
+    link.remote.devices.map(device => [device.key, link] as const))));
+  directConnection(id: string | null) {
+    return id ? this.directDevices.get(canonicalNodeId(id)) : undefined;
+  }
 
   // ---- interaction state ------------------------------------------
   uiMode = $state<UiMode>("tasks");
@@ -771,7 +779,7 @@ class AppStore {
   /** The "claim a device" sheet — the forefront adoption surface, opened from
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
-  claimOpen = $state(false);
+  claimSheet = $state<{ deviceId?: string } | null>(null);
   private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
@@ -843,6 +851,8 @@ class AppStore {
   /** Consoles to pre-toggle when the builder opens — used by "Manage share" to
    *  show what's already granted to that fleet. */
   shareFlowInitialCaps = $state<ShareCap[]>([]);
+  private shareFlowExpected: string[] = [];
+  private shareFlowLink = "";
   /** The durable, named folders/drives this share exposes. Each minted id is
    *  opaque outside the source machine; paths are kept only for the local
    *  builder display and never enter a grant. */
@@ -1193,17 +1203,17 @@ class AppStore {
    *  managed transport. It stays in the catalog for the support console, but
    *  is deliberately absent from the normal node graph. */
   isCecOnlyNode(node: MeshNode): boolean {
-    return this.cecOnlyNodeCanons.includes(canonicalNodeId(node.id));
+    return !this.directConnection(node.id) && this.cecOnlyNodeCanons.includes(canonicalNodeId(node.id));
   }
 
   /** User meshes. Support connections have their own section. */
   normalNetworks = $derived.by(() =>
-    this.networks.filter((n) => !this.isManagedCecMesh(n)),
+    this.networks.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-")),
   );
 
   /** Parked user meshes, excluding CEC's private/public workflow rooms. */
   normalDisabledNets = $derived.by(() =>
-    this.disabledNets.filter((n) => !this.isManagedCecMesh(n)),
+    this.disabledNets.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-")),
   );
 
   // The menu and Networking must agree while a toggle moves a mesh between
@@ -2095,6 +2105,7 @@ class AppStore {
       // only ever contributes links this daemon actually HOLDS right now
       // (the infra hubs, a customer while we're dialed in), gated below.
       const cecArea = this.isManagedCecMesh(net);
+      const direct = net.network_id?.startsWith("ams-direct-");
       let peers: PeerInfo[] = [];
       let roster: RosterPeer[] = [];
       try {
@@ -2102,7 +2113,7 @@ class AppStore {
       } catch {
         /* network still settling */
       }
-      if (!cecArea) {
+      if (!cecArea && !direct) {
         try {
           roster = await meshRosterList(net.config_id);
         } catch {
@@ -2110,6 +2121,7 @@ class AppStore {
         }
       }
       for (const p of peers) {
+        if (direct && "ams-direct-" + this.directConnection(p.device_id)?.id !== net.network_id) continue;
         if (cecArea) {
           // Held links only: connected now, or a link that was connected
           // moments ago riding the same grace every mesh gets (an ICE
@@ -2134,7 +2146,7 @@ class AppStore {
         const provenanceCanon = canonicalNodeId(p.device_id);
         if (cecArea) cecCanons.add(provenanceCanon);
         else ordinaryCanons.add(provenanceCanon);
-        addNet(p.device_id, netName);
+        addNet(p.device_id, direct ? "Direct connection" : netName);
         const e = live.get(p.device_id) ?? { app: false, features: [] };
         const label = friendlyDeviceLabel(p.device_id, p.label);
         e.label ??= label;
@@ -2320,7 +2332,7 @@ class AppStore {
     const me = this.node(this.localId) ?? this.catalog.nodes.find((n) => n.kind === "this");
     if (me) {
       const localNets = nets
-        .filter((n) => !this.isManagedCecMesh(n))
+        .filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-"))
         .map((n) => this.meshLabel(n))
         .sort();
       if (!sameMeshSnapshot(me.networks, localNets)) me.networks = localNets;
@@ -2767,6 +2779,27 @@ class AppStore {
       this.startConsoleAutoLegs();
     }
 
+    if (snap.direct && !sameMeshSnapshot(this.direct, snap.direct)) {
+      this.direct = snap.direct;
+      for (const n of this.catalog.nodes) {
+        if (n.relationship.kind === "shared" && n.relationship.person.id.startsWith("direct:") &&
+            !this.directConnection(n.id)) {
+          n.relationship = { kind: "unclaimed" };
+          if (n.networks?.every(name => name === "Direct connection") ?? true) {
+            this.devicePresence.delete(canonicalNodeId(n.id));
+            n.online = n.recentlyConnected = false;
+          }
+        }
+      }
+    }
+    for (const link of this.direct.links) {
+      for (const device of link.remote.devices) {
+        if (this.isMe(device.key) || this.nodeByCanonical(device.key)) continue;
+        this.catalog.nodes.push({ id: device.key, label: device.label || shortId(device.key),
+          app: true, kind: "machine", online: false, networks: ["Direct connection"],
+          relationship: { kind: "unclaimed" } });
+      }
+    }
     this.applyDurableShares(snap.shares ?? []);
     this.reconcileFleetRelationships();
     this.reconcileShares();
@@ -3039,7 +3072,11 @@ class AppStore {
     if (receiver !== undefined) {
       this.shareFlowReceiver = this.canReceiveShare(receiver) ? receiver : null;
     }
-    this.shareFlowInitialCaps = caps ?? [];
+    const link = this.directConnection(this.shareFlowReceiver);
+    this.shareFlowLink = link?.id ?? "";
+    this.shareFlowExpected = this.deviceSelection(this.shareFlowSender, this.shareFlowReceiver).map(g => g.id);
+    const existing = this.existingShareCaps(this.shareFlowSender, this.shareFlowReceiver);
+    this.shareFlowInitialCaps = [...new Set([...existing, ...(caps ?? [])])];
     this.shareFlowFolders = this.existingShareFolders(
       this.shareFlowSender,
       this.shareFlowReceiver,
@@ -3060,7 +3097,17 @@ class AppStore {
   shareFleetOptions(): { personId: string; name: string; nodeId: string; devices: number }[] {
     const byPerson = new Map<string, { personId: string; name: string; nodeId: string; devices: number }>();
     for (const n of this.catalog.nodes) {
-      if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id) || !n.owner) continue;
+      if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id)) continue;
+      const link = this.directConnection(n.id);
+      if (link) {
+        const id = "direct:" + link.remote.anchor;
+        if (!byPerson.has(id)) byPerson.set(id, {
+          personId: id, name: link.remote.name + "’s fleet",
+          nodeId: this.machineByAnyId(link.remote.anchor)?.id ?? n.id, devices: link.remote.devices.length,
+        });
+        continue;
+      }
+      if (!n.owner) continue;
       const p = this.personFor(n);
       const existing = byPerson.get(p.id);
       if (existing) existing.devices += 1;
@@ -3074,6 +3121,8 @@ class AppStore {
     if (!nodeId) return null;
     const n = this.node(nodeId);
     if (!n) return null;
+    const remote = this.directConnection(n.id)?.remote;
+    if (remote) return { name: remote.name + "’s fleet", devices: remote.devices.length };
     const p = this.personFor(n);
     const devices = this.catalog.nodes.filter(
       (x) =>
@@ -3102,14 +3151,46 @@ class AppStore {
 
   /** The consoles already granted to a fleet from a given sender device — to
    *  pre-toggle the builder. The reverse of shareCapGrants. */
+  deviceSelection(senderId: string | null, receiverId: string | null): Grant[] {
+    if (!senderId || !receiverId) return [];
+    const link = this.directConnection(receiverId);
+    const key = canonicalNodeId(senderId);
+    if (link) {
+      if (!this.isMe(senderId)) return link.sources?.[key] ?? [];
+      return this.durableShares.find(s => s.person.id === "direct:" + link.remote.anchor)?.out_grants ?? [];
+    }
+    const rel = this.node(receiverId)?.relationship;
+    if (rel?.kind !== "shared") return [];
+    return this.sharePartners.find(p => p.person.id === rel.person.id)?.sharedByYou
+      .map(row => row.grant).filter(g => !!g.capability && this.capNodeOf(g.capability) === key) ?? [];
+  }
+
+  shareSourceReady(senderId: string | null, receiverId: string | null) {
+    const link = this.directConnection(receiverId);
+    if (!link || !senderId || this.isMe(senderId)) return true;
+    return (this.myFleetRole === "owner" || this.myFleetRole === "manager")
+      && !!this.machineByAnyId(senderId)?.online && !!link.sources?.[canonicalNodeId(senderId)];
+  }
+
+  async replaceDeviceShare(sender: string, receiver: string, grants: Grant[], expected: string[]) {
+    const link = this.directConnection(receiver);
+    if (!link || !this.shareSourceReady(sender, receiver)) {
+      this.toast("warn", "The source is unavailable. Reopen the share when it reconnects.");
+      return false;
+    }
+    try {
+      await sharingConnection({action:"replace", id:link.id, source:sender, grants, expected});
+      await this.refreshSession();
+      return true;
+    } catch (reason) {
+      this.toast("warn", String(reason));
+      return false;
+    }
+  }
+
   existingShareCaps(senderId: string | null, receiverNodeId: string | null): ShareCap[] {
     if (!senderId || !receiverNodeId) return [];
-    const recv = this.node(receiverNodeId);
-    if (!recv || recv.relationship.kind !== "shared") return [];
-    const pid = recv.relationship.person.id;
-    const grants = this.sharePartners
-      .find((partner) => partner.person.id === pid)
-      ?.sharedByYou.map(({ grant }) => grant) ?? [];
+    const grants = this.deviceSelection(senderId,receiverNodeId);
     const sc = canonicalNodeId(senderId);
     const forSender = (g: Grant) => !!g.capability && this.capNodeOf(g.capability) === sc;
     const out: ShareCap[] = [];
@@ -3132,14 +3213,9 @@ class AppStore {
     receiverNodeId: string | null,
   ): SharedFolderMount[] {
     if (!senderId || !receiverNodeId) return [];
-    const recv = this.node(receiverNodeId);
-    if (!recv || recv.relationship.kind !== "shared") return [];
-    const personId = recv.relationship.person.id;
     const sender = canonicalNodeId(senderId);
     const mounts = new Map<string, SharedFolderMount>();
-    const grants = this.sharePartners
-      .find((partner) => partner.person.id === personId)
-      ?.sharedByYou.map(({ grant }) => grant) ?? [];
+    const grants = this.deviceSelection(senderId,receiverNodeId);
     for (const grant of grants) {
       if (grant.media !== "storage" || !grant.capability) continue;
       if (this.capNodeOf(grant.capability) !== sender) continue;
@@ -3165,17 +3241,13 @@ class AppStore {
    *  the next Save transparently narrows them to explicit per-site grants. */
   existingShareSites(senderId: string | null, receiverNodeId: string | null): SiteAdvert[] {
     if (!senderId || !receiverNodeId) return [];
-    const recv = this.node(receiverNodeId);
     const source = this.node(senderId);
-    if (!source || !recv || recv.relationship.kind !== "shared") return [];
-    const personId = recv.relationship.person.id;
+    if (!source) return [];
     const sender = canonicalNodeId(senderId);
     const advertised = new Map((source.sites ?? []).map((site) => [site.id, site]));
     const selected = new Map<string, SiteAdvert>();
     let legacyAll = false;
-    const grants = this.sharePartners
-      .find((partner) => partner.person.id === personId)
-      ?.sharedByYou.map(({ grant }) => grant) ?? [];
+    const grants = this.deviceSelection(senderId, receiverNodeId);
     for (const grant of grants) {
       if (grant.media !== "generic" || !grant.capability || this.capNodeOf(grant.capability) !== sender) continue;
       if (grant.capability.endsWith(":sites")) {
@@ -3401,7 +3473,7 @@ class AppStore {
    *  not a live connection — the receiver's machines then see the console
    *  buttons on my device and open them on demand. Returns how many consoles
    *  were granted. */
-  startShareFlow(caps: ShareCap[]): number {
+  async startShareFlow(caps: ShareCap[]): Promise<number> {
     const sender = this.shareFlowSender;
     const receiver = this.shareFlowReceiver;
     if (!sender || !receiver) {
@@ -3427,6 +3499,11 @@ class AppStore {
       this.toast("warn", "KVMs are passthrough devices and can't receive shares");
       return 0;
     }
+    const link = this.directConnection(receiver);
+    if ((link?.id ?? "") !== this.shareFlowLink) {
+      this.toast("warn", "The receiving fleet changed. Reopen the share.");
+      return 0;
+    }
     // Establish the share with the receiver's fleet/person, then record the
     // console grants on it (a grant authorizes the whole fleet).
     if (recv.relationship.kind !== "shared") this.markShared(receiver);
@@ -3435,7 +3512,7 @@ class AppStore {
       this.toast("warn", "Couldn't establish the share");
       return 0;
     }
-    const person = rel.person;
+    const person = link ? { id: "direct:" + link.remote.anchor, name: link.remote.name } : rel.person;
     const senderLabel = this.node(sender)?.label ?? "device";
 
     // Reconcile against what's chosen: grant the selected consoles, revoke the
@@ -3462,6 +3539,10 @@ class AppStore {
       for (const grant of this.shareCapGrants(person.id, cap, sender, senderLabel)) {
         desired.set(grantKey(grant), grant);
       }
+    }
+
+    if (link) {
+      return await this.replaceDeviceShare(sender,receiver,[...desired.values()],this.shareFlowExpected) ? want.size : 0;
     }
 
     // Grants are person-wide and may be stored on any one of that person's
@@ -3499,10 +3580,14 @@ class AppStore {
    *  many grants were pulled so the builder can close on success (its own
    *  disappearance — and the now-empty grant list behind it — is the feedback);
    *  only the nothing-to-stop case keeps a toast, since it's a soft failure. */
-  stopShareFlow(): number {
+  async stopShareFlow(): Promise<number> {
     const sender = this.shareFlowSender;
     const receiver = this.shareFlowReceiver;
     if (!receiver) return 0;
+    if ((this.directConnection(receiver)?.id ?? "") !== this.shareFlowLink) return 0;
+    if (sender && this.shareFlowLink) {
+      return await this.replaceDeviceShare(sender,receiver,[],this.shareFlowExpected) ? 1 : 0;
+    }
     const recv = this.node(receiver);
     if (!recv || recv.relationship.kind !== "shared") {
       this.toast("warn", "Nothing to stop");
@@ -4765,7 +4850,10 @@ class AppStore {
     );
   }
 
-  sharedDriveGrants = $derived.by(() => this.sharePartners.flatMap(({ person, sharedByYou }) => sharedByYou
+  sharedDriveGrants = $derived.by(() => this.sharePartners.filter(({ person, nodes }) => {
+    const link = this.directConnection(nodes[0]?.id);
+    return !link || person.id === "direct:" + link.remote.anchor;
+  }).flatMap(({ person, sharedByYou }) => sharedByYou
     .filter(({ grant }) => grant.media === "storage" && grant.capability?.includes(":folder:"))
     .map(({ grant }) => ({ person, grant }))));
 
@@ -9959,10 +10047,10 @@ class AppStore {
     this.approvalsOpen = true;
   }
 
-  /** Open the "claim a device" sheet (the adoption nudge's target). */
-  openClaim() {
-    if (this.claimables.length === 0) return;
-    this.claimOpen = true;
+  /** Overview reviews one device. Add device and the header show the whole queue. */
+  openClaim(deviceId?: string) {
+    if (!this.claimables.some(node => deviceId === undefined || node.id === deviceId)) return;
+    this.claimSheet = { deviceId };
   }
 
   /** Approve a pending join straight from the popup. */
@@ -10478,6 +10566,7 @@ class AppStore {
       close_to_tray: false,
       minimize_to_tray: false,
       start_minimized: false,
+      system_title_bars: false,
     };
     const next = { ...base, ...patch };
     // Optimistic: reflect immediately, reconcile with the stored value.
@@ -10828,6 +10917,8 @@ class AppStore {
    *  one owner brings resolves to the same person. An existing share with
    *  that person lends its identity, so names stay stable. */
   personFor(node: MeshNode): Person {
+    const link = this.directConnection(node.id);
+    if (link) return { id: "direct:" + canonicalNodeId(node.id), name: link.remote.name };
     const ownerKey = canonicalNodeId(node.owner ?? node.id);
     const id = `person:${ownerKey}`;
     for (const n of this.catalog.nodes) {
@@ -10887,11 +10978,20 @@ class AppStore {
     // must clear the UI's directional source of truth rather than retaining a
     // stale previous snapshot.
     this.durableShares = shares;
-    if (!shares.length) return;
+    if (!shares.length && !this.direct.links.length) return;
     const byPerson = new Map(shares.map((s) => [s.person.id, s]));
     for (const n of this.catalog.nodes) {
       if (n.kind === "this" || this.isMe(n.id)) continue;
       if (n.relationship.kind === "mine") continue;
+      if (this.directConnection(n.id)) {
+        const person = this.personFor(n);
+        const grants = byPerson.get(person.id)?.grants ?? [];
+        if (n.relationship.kind !== "shared" || n.relationship.person.id !== person.id ||
+            !sameMeshSnapshot(n.relationship.grants, grants)) {
+          n.relationship = { kind: "shared", person, grants: [...grants] };
+        }
+        continue;
+      }
       // Match the node's *own* pubkey first, then its fleet/person. An inbound
       // share is keyed by the **sending device's** pubkey — the trust rule binds
       // a peer only to its own node — which is the device's own id, not its
@@ -11018,7 +11118,10 @@ class AppStore {
       n.relationship.grants.push(grant);
       // Persist to the node — the durable source of truth, so the grant
       // survives a restart (no-op in web mode).
-      void shareGrant(person, nodeId, grant).catch(() => {});
+      void shareGrant(person, nodeId, grant).catch(error => {
+        this.toast("warn", String(error));
+        void this.refreshSession();
+      });
     }
   }
 
@@ -11046,7 +11149,10 @@ class AppStore {
         x.relationship.grants = x.relationship.grants.filter((g) => !revoked.has(g.id));
       }
     }
-    for (const id of revoked) void shareRevoke(personId, id).catch(() => {});
+    for (const id of revoked) void shareRevoke(personId, id).catch(error => {
+      this.toast("warn", String(error));
+      void this.refreshSession();
+    });
     this.reauthorize();
     // No toast — the grant row vanishes from the drawer / Sharing pane (and this
     // is called in a loop when reconciling a share, so a toast would flood).

@@ -222,6 +222,14 @@ pub async fn kvm_mesh_remove(
 
 // ---- sharing with people -------------------------------------------------
 
+#[tauri::command]
+pub async fn sharing_connection(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    payload: Value,
+) -> Result<Value, String> {
+    state.engine()?.request("sharing_connection", payload).await
+}
+
 /// `person` / `grant` are the desktop's `Person` / `Grant` structs riding as
 /// raw JSON here — the graph types aren't linked into this shell, and the
 /// node's dispatch (de)serialises them itself, so the wire shape is

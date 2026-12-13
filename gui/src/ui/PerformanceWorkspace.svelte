@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { frame } from "../window-frame.svelte";
+  import WindowControls from "./WindowControls.svelte";
   import { onMount } from "svelte";
   import {
     busiestGpuEngine, gpuPercent, hottestPerformanceTemperature, performanceChartGrid, performanceHistoryWindow, performanceMetrics, performancePercent, performanceStorageUsed, performanceTemperature,
@@ -202,15 +204,15 @@
 
 {#if desktop}
   <div class="dashboard">
-    <header class="toolbar">
-      <div class="device-heading">
+    <header class="toolbar" class:framed={!!onCompact && frame.visible} data-tauri-drag-region={onCompact ? frame.drag : undefined}>
+      <div class="device-heading" data-tauri-drag-region={onCompact ? frame.deepDrag : undefined}>
         <h2>This device</h2>
         <span class="sample-state" class:live={monitor.foreground}>
           <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}
         </span>
       </div>
       <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
-      <div class="toolbar-actions">
+      <div class="toolbar-actions" data-tauri-drag-region={onCompact ? frame.drag : undefined}>
         {#if sampleTime}
           <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
@@ -220,6 +222,7 @@
         {/if}
         {#if onCompact}
           <button class="btn small" onclick={onCompact}>Compact</button>
+          <WindowControls compact />
         {:else}
           <button class="btn small" onclick={popOut}>Pop out</button>
         {/if}
@@ -446,6 +449,33 @@
   .toolbar, header { justify-content: space-between; }
   .toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); padding: 0.1rem 0 0.12rem; }
   .toolbar-actions { justify-content: flex-end; }
+  .toolbar.framed {
+    display: flex;
+    flex-wrap: nowrap;
+    user-select: none;
+    position: sticky;
+    top: -.72rem;
+    z-index: 5;
+    background: var(--bg);
+    margin: -.72rem -.72rem 0;
+    padding: 0 0 0 .72rem;
+    border-bottom: 1px solid var(--line);
+  }
+  :global(html.mac-titlebar) .toolbar.framed { padding-inline: var(--traffic-lights) .72rem; }
+  .framed .device-heading { flex: 1; min-width: 25px; min-height: 48px; }
+  .dashboard:has(.framed) { grid-template-columns: minmax(0, 1fr); }
+  .framed .toolbar-actions { align-self: stretch; flex-wrap: nowrap; margin-left: auto; }
+  @media (width < 720px) {
+    .toolbar.framed { --performance-control-font-unit: min(1rem, 18px); }
+    .framed, .framed .toolbar-actions { gap: 6px; }
+    .framed .toolbar-actions button { padding-inline: 7px; }
+  }
+  @media (width < 840px) {
+    .framed .toolbar-actions time, .framed .sample-state { display: none; }
+  }
+  @media (width < 680px) {
+    .framed .device-heading h2 { display: none; }
+  }
   .toolbar-actions time { white-space: nowrap; }
   .dashboard :global(.btn.small) { font-size: calc(0.78 * var(--performance-font-unit, 1rem)); }
   .toolbar-actions :global(.btn.small) { font-size: calc(0.78 * var(--performance-control-font-unit, var(--performance-font-unit, 1rem))); }

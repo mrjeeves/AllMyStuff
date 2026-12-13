@@ -690,6 +690,7 @@
   /* A dedicated room window: the call *is* the window. */
   .room-wrap.windowed {
     position: fixed;
+    top: var(--title-inset, 0px);
     padding: 0;
     background: var(--bg);
     backdrop-filter: none;

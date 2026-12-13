@@ -3,8 +3,21 @@ import test from "node:test";
 import {
   fleetfilesBarPercentages, keepPerformanceReading, mediaRate, meshTrafficRate, nearestPerformanceSample, performanceChartCeiling,
   performancePreviewInterval, performancePreviewWindow, performanceSampleInterval,
-  performanceTrendCeiling, performanceTrendValue, processUsage, summarizePerformance,
+  performanceTrendCeiling, performanceTrendValue, processUsage, summarizePerformance, performanceScopeKey, readPerformanceScope,
 } from "./performance.ts";
+
+test("Performance defaults to System and restores the local scope across sessions", () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key) ?? null };
+  assert.equal(readPerformanceScope(storage), "system");
+  for (const scope of ["allmystuff", "system"]) {
+    values.set(performanceScopeKey, scope);
+    assert.equal(readPerformanceScope(storage), scope);
+  }
+  values.set(performanceScopeKey, "obsolete");
+  assert.equal(readPerformanceScope(storage), "system");
+  assert.equal(readPerformanceScope({ getItem() { throw new Error("blocked"); } }), "system");
+});
 
 test("scrubbing selects the nearest recorded time across mixed sample intervals", () => {
   const samples = [0, 2_000, 32_000, 32_500].map((time) => ({ time }));

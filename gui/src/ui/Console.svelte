@@ -2920,6 +2920,7 @@
     animation: rise 0.16s ease;
   }
   /* A dedicated console window animates via the OS, not the DOM. */
+  .scrim.windowed { top: var(--title-inset, 0px); }
   .windowed .console {
     animation: none;
   }

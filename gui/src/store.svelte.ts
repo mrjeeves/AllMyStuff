@@ -7038,15 +7038,16 @@ class AppStore {
   publicReview = $state<"once" | "always" | "start" | null>(null);
 
   /** Flip this device's public-claims setting (the Fleet pane toggle).
-   *  Optimistic — the backend confirms via the owned payload it re-emits. */
+   *  Return true only when the requested setting has been applied. */
   async setPublicClaims(on: boolean) {
     if (isTauri() && !this.backendConnected) {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
-      return;
+      return false;
     }
     if (this.backendConnected) {
       try {
-        const now = (await setPublicClaims(on)) ?? on;
+        const now = await setPublicClaims(on);
+        if (now !== on) throw new Error("The node did not confirm this setting.");
         if (this.ownedFleet) {
           this.ownedFleet = { ...this.ownedFleet, public_claims: now };
         }
@@ -7056,15 +7057,18 @@ class AppStore {
             ? "Claims over the public mesh are ON for this device"
             : "Claiming is local-network only on this device again",
         );
+        return true;
       } catch (e) {
         this.toast("warn", `Couldn't change the public-claims setting: ${errMsg(e)}`);
       }
-      return;
+      return false;
     }
     // Demo/web: flip locally so the toggle behaves.
     if (this.ownedFleet) {
       this.ownedFleet = { ...this.ownedFleet, public_claims: on };
+      return true;
     }
+    return false;
   }
 
   /** Claim a remote device by the claim code shown on it. Slow by nature
@@ -7085,11 +7089,11 @@ class AppStore {
   async setLocalClaimable(on: boolean, publicMeshes?: string[], reviewed = false) {
     if (isTauri() && !this.backendConnected) {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
-      return;
+      return false;
     }
     if (on && !reviewed && this.publicClaims && this.backendConnected) {
       this.publicReview = "start";
-      return;
+      return false;
     }
     // Resolve the *actual* local node (by its definitive marker, not just an id
     // match) so the optimistic flip lands on the node the graph is showing.
@@ -7101,7 +7105,8 @@ class AppStore {
         // The backend is the authority: it refuses claim mode for a device
         // already in a fleet, so `now` is what actually took — report *that*,
         // not what was asked, so the toast can't claim something untrue.
-        const now = (await setClaimable(on, publicMeshes)) ?? on;
+        const now = await setClaimable(on, publicMeshes);
+        if (now === null) throw new Error("The node did not confirm claim mode.");
         if (publicMeshes || this.publicOffer) await this.loadOwnedFleet();
         if (me) me.claimable = now;
         if (on && !now && publicMeshes) {
@@ -7114,12 +7119,15 @@ class AppStore {
             now ? "This device can now be adopted by another of your machines" : "Adoption turned off",
           );
         }
+        return now === on;
       } catch (e) {
         this.toast("warn", `Couldn't change claim mode: ${errMsg(e)}`);
+        return false;
       }
     } else {
       if (me) me.claimable = on;
       // No toast — the claim-mode toggle in the drawer reflects the new state.
+      return !!me;
     }
   }
 

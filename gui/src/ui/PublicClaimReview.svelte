@@ -9,7 +9,7 @@
   let dialog: HTMLDialogElement;
   let scanning = $state(true);
   let busy = $state(false);
-  let error = $state(false);
+  let error = $state("");
   let meshes = $state<NetworkSummary[]>([]);
   let fleets = $state<string[]>([]);
   const once = $derived(mode === "once");
@@ -17,7 +17,7 @@
 
   async function scan() {
     scanning = true;
-    error = false;
+    error = "";
     try {
       const active = (await meshNetworks()).filter(n =>
         n.network_id && !app.isManagedCecMesh(n) && !app.isLocalClaimMesh(n) &&
@@ -31,7 +31,7 @@
       fleets = visibleFleets(visible, snapshot.peers ?? [], canonicalNodeId);
       meshes = active;
     } catch {
-      error = true;
+      error = "Couldn’t check the active meshes. Check your connection and try again.";
     } finally {
       scanning = false;
     }
@@ -44,9 +44,13 @@
     if (busy || scanning || error || (once && !meshes.length)) return;
     busy = true;
     try {
-      if (persistent) await app.setPublicClaims(true);
-      else await app.setLocalClaimable(true, once ? meshes.map(n => n.network_id) : undefined, true);
-      app.publicReview = null;
+      const applied = persistent
+        ? await app.setPublicClaims(true)
+        : await app.setLocalClaimable(true, once ? meshes.map(n => n.network_id) : undefined, true);
+      if (applied) app.publicReview = null;
+      else error = persistent
+        ? "Couldn’t confirm the public claiming setting. Check Fleet settings before trying again."
+        : "Couldn’t confirm the offer. Check that this device is still unclaimed and connected to a joined mesh.";
     } finally {
       busy = false;
     }
@@ -70,7 +74,7 @@
   {#if scanning}
     <p role="status">Checking joined meshes…</p>
   {:else if error}
-    <p role="alert">Couldn’t check the active meshes. Check your connection and try again.</p>
+    <p role="alert">{error}</p>
   {:else}
     {#if fleets.length > 1}
       <div class="warning" role="alert">

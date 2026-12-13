@@ -4,7 +4,7 @@
   const maximize = $derived(frame.maximized ? "Restore" : "Maximize");
 </script>
 
-{#if frame.visible}
+{#if frame.controls}
   <div class="window-controls" class:compact role="group" aria-label="Window controls">
     <button type="button" aria-label="Minimize" title="Minimize" onclick={frame.minimize}>
       <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6.5h10" /></svg>

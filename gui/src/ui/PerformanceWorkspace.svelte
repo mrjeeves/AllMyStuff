@@ -461,6 +461,7 @@
     padding: 0 0 0 .72rem;
     border-bottom: 1px solid var(--line);
   }
+  :global(html.mac-titlebar) .toolbar.framed { padding-inline: var(--traffic-lights) .72rem; }
   .framed .device-heading { flex: 1; min-width: 25px; min-height: 48px; }
   .dashboard:has(.framed) { grid-template-columns: minmax(0, 1fr); }
   .framed .toolbar-actions { align-self: stretch; flex-wrap: nowrap; margin-left: auto; }

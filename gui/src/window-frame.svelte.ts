@@ -1,6 +1,6 @@
 // Tauri injects the launch-time choice before any Svelte component mounts.
-// There is one instance per OS window. Browser, mobile and macOS omit it.
-type FrameConfig = { custom: boolean; windows: boolean; height: number };
+// There is one instance per OS window. Browser and mobile builds omit it.
+type FrameConfig = { custom: boolean; windows: boolean; macos: boolean; height: number };
 const config = typeof window === "undefined" ? undefined :
   (window as Window & { __AMS_FRAME__?: FrameConfig }).__AMS_FRAME__;
 
@@ -15,6 +15,8 @@ class WindowFrame {
   resizable = $state(true);
   fullscreen = $state(false);
   visible = $derived(this.custom && !this.fullscreen);
+  trafficLights = $derived(this.visible && !!config?.macos);
+  controls = $derived(this.visible && !config?.macos);
   drag = $derived(this.visible ? "true" : undefined);
   deepDrag = $derived(this.visible ? "deep" : undefined);
 
@@ -37,13 +39,14 @@ class WindowFrame {
         const win = await current();
         do {
           dirty = false;
-          const [maximized, fullscreen, resizable] = await Promise.all([
-            win.isMaximized(), win.isFullscreen(), win.isResizable(),
+          // AppKit tracks its own buttons. Only the fullscreen inset needs syncing.
+          const [fullscreen, buttons] = await Promise.all([
+            win.isFullscreen(),
+            config?.macos ? null : Promise.all([win.isMaximized(), win.isResizable()]),
           ]);
           if (disposed) return;
-          this.maximized = maximized;
           this.fullscreen = fullscreen || !!document.fullscreenElement;
-          this.resizable = resizable;
+          if (buttons) [this.maximized, this.resizable] = buttons;
         } while (dirty);
       } catch (error) {
         console.warn("Could not read window state", error);
@@ -63,7 +66,7 @@ class WindowFrame {
     for (const name of events) window.addEventListener(name, sync);
     window.addEventListener("allmystuff:window-title", updateTitle);
     document.addEventListener("fullscreenchange", sync);
-    document.addEventListener("contextmenu", context, true);
+    if (!config?.macos) document.addEventListener("contextmenu", context, true);
     void current().then(win => win.title()).then(title => {
       if (!disposed && !titleChanged && title) this.title = title;
     }).catch(console.warn);

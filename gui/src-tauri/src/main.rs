@@ -1359,13 +1359,18 @@ async fn open_secondary_window(
     let window = tauri::async_runtime::spawn_blocking(move || {
         let always_on_top = performance_popout
             && build_app.state::<AppState>().performance_settings.get().always_on_top;
+        let frame = build_app.state::<window_frame::Frame>();
+        #[cfg(target_os = "macos")]
+        let integrated = performance_popout
+            || build_label.starts_with("terminal-")
+            || (build_label.starts_with("files-") && !build_label.starts_with("files-workspace-"));
         let builder = tauri::WebviewWindowBuilder::new(
             &build_app,
             build_label,
             tauri::WebviewUrl::App(url.into()),
         )
         .title(build_title)
-        .decorations(!build_app.state::<window_frame::Frame>().custom())
+        .decorations(frame.decorations())
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
@@ -1377,6 +1382,17 @@ async fn open_secondary_window(
         // apply opacity to the native window after it is created.
         #[cfg(target_os = "linux")]
         let builder = builder.transparent(performance_popout);
+        #[cfg(target_os = "macos")]
+        let builder = if frame.custom() {
+            // Toolbars with their own controls are taller than the slim viewer bar.
+            let inset = if integrated { 18.0 } else { 13.0 };
+            builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(12.0, inset))
+        } else {
+            builder
+        };
         let window = builder.build()?;
         if let Some((position, size)) = placement.bounds {
             let _ = window.set_position(position);
@@ -6022,10 +6038,8 @@ fn main() {
     let behavior = window_behavior::WindowBehavior::load();
     let frame = window_frame::Frame::new(behavior.get().system_title_bars);
     let mut context = tauri::generate_context!();
-    if frame.custom() {
-        for window in &mut context.config_mut().app.windows {
-            window.decorations = false;
-        }
+    for window in &mut context.config_mut().app.windows {
+        frame.configure_main(window);
     }
 
     tauri::Builder::default()

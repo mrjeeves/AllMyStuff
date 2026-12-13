@@ -871,6 +871,10 @@
     flex-shrink: 0;
   }
   .head.framed { padding: 0 0 0 .65rem; user-select: none; }
+  :global(html.mac-titlebar) .head.framed {
+    min-height: 42px;
+    padding-inline: var(--traffic-lights) .65rem;
+  }
   .framed .who { padding-block: .5rem; min-width: 40px; }
   .framed .nav { overflow: hidden; }
   .who {

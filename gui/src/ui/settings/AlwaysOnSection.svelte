@@ -171,7 +171,7 @@
       </label>
       {#if frame.available}
         <label class="row">
-          <span>Use system title bars<span class="hint">Use your desktop’s window controls. Quit and reopen AllMyStuff to apply.</span></span>
+          <span>Use system title bars<span class="hint">Use a separate system title bar. Quit and reopen AllMyStuff to apply.</span></span>
           <input type="checkbox" role="switch" aria-label="Use system title bars" checked={wb?.system_title_bars ?? false} disabled={!wb}
             onchange={e => app.setWindowBehavior({ system_title_bars: e.currentTarget.checked })} />
         </label>

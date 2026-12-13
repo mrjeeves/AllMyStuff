@@ -72,6 +72,10 @@
     font-size: calc(0.78 * var(--performance-control-font-unit));
   }
   header.framed { flex-wrap: nowrap; padding: 0; gap: 0; user-select: none; }
+  :global(html.mac-titlebar) header.framed {
+    min-height: 32px;
+    padding-left: calc(var(--traffic-lights) - .35rem);
+  }
   .framed .btn { margin-right: 4px; }
   .framed svg { display: none; }
   @media (width < 460px) {

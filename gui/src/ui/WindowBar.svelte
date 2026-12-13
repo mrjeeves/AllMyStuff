@@ -24,6 +24,11 @@
     color: var(--ink);
     box-shadow: inset 0 -1px var(--line);
   }
+  :global(html.mac-titlebar) .titlebar {
+    justify-content: center;
+    padding-inline: var(--traffic-lights) clamp(10px, 25vw - 50px, var(--traffic-lights));
+  }
+  :global(html.mac-titlebar) span::before { display: none; }
   span {
     overflow: hidden;
     white-space: nowrap;

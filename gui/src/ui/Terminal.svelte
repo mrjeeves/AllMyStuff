@@ -934,6 +934,10 @@
     min-width: 0;
   }
   .head.framed { padding: 0 0 0 .65rem; user-select: none; }
+  :global(html.mac-titlebar) .head.framed {
+    min-height: 42px;
+    padding-inline: var(--traffic-lights) .65rem;
+  }
   .framed .who { padding-block: .45rem; }
   .framed .tabs { padding-block: .35rem; }
   .who {

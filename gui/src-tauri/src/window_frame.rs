@@ -1,19 +1,46 @@
 //! Decide before creating the first window. A settings change applies to the
 //! next process, including windows restored before the main view is visible.
-pub(crate) struct Frame(bool);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Frame {
+    System,
+    Borderless,
+    // Keep AppKit's native window and buttons over a full-size webview.
+    Overlay,
+}
 
 const HEIGHT: f64 = 32.0;
 
 impl Frame {
     pub(crate) fn new(system: bool) -> Self {
-        Self(!system && cfg!(any(windows, target_os = "linux")))
+        if system {
+            Self::System
+        } else if cfg!(target_os = "macos") {
+            Self::Overlay
+        } else if cfg!(any(windows, target_os = "linux")) {
+            Self::Borderless
+        } else {
+            Self::System
+        }
     }
 
     pub(crate) fn custom(&self) -> bool {
-        self.0
+        *self != Self::System
     }
 
-    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn decorations(&self) -> bool {
+        *self != Self::Borderless
+    }
+
+    pub(crate) fn configure_main(&self, window: &mut tauri::utils::config::WindowConfig) {
+        window.decorations = self.decorations();
+        if *self == Self::Overlay {
+            window.title_bar_style = tauri::TitleBarStyle::Overlay;
+            window.hidden_title = true;
+            window.traffic_light_position =
+                Some(tauri::utils::config::LogicalPosition { x: 14.0, y: 25.0 });
+        }
+    }
+
     pub(crate) fn height(&self, scale: f64) -> u32 {
         if self.custom() {
             (HEIGHT * scale).round() as u32
@@ -23,13 +50,14 @@ impl Frame {
     }
 
     pub(crate) fn init_script(&self) -> String {
-        if !cfg!(any(windows, target_os = "linux")) {
+        if !Self::new(false).custom() {
             return String::new();
         }
         format!(
-            ";window.__AMS_FRAME__ = {{custom:{}, height:{HEIGHT}, windows:{}}};",
+            ";window.__AMS_FRAME__ = {{custom:{}, height:{HEIGHT}, windows:{}, macos:{}}};",
             self.custom(),
-            cfg!(windows)
+            cfg!(windows),
+            *self == Self::Overlay
         )
     }
 }
@@ -213,11 +241,26 @@ mod tests {
         assert!(!Frame::new(true).custom());
         assert_eq!(
             Frame::new(false).custom(),
-            cfg!(any(windows, target_os = "linux"))
+            cfg!(any(windows, target_os = "linux", target_os = "macos"))
         );
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn overlay_keeps_the_native_buttons_but_replaces_the_caption() {
+        let mut window = tauri::utils::config::WindowConfig::default();
+        Frame::Overlay.configure_main(&mut window);
+        assert!(window.decorations && window.hidden_title);
+        assert!(matches!(
+            window.title_bar_style,
+            tauri::TitleBarStyle::Overlay
+        ));
+        assert!(window.traffic_light_position.is_some());
+        assert!(Frame::Overlay.init_script().contains("macos:true"));
+        assert!(Frame::new(true).decorations());
+        assert!(!Frame::Borderless.decorations());
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn fixed_viewer_frame_matches_the_webview_at_fractional_dpi() {
         assert_eq!(Frame::new(false).height(1.25), 40);

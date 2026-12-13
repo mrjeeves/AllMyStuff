@@ -84,6 +84,9 @@
   monitorToolbox(mainWindow);
 
   onMount(frame.connect);
+  $effect(() => {
+    document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
+  });
   const standaloneBar = !mainWindow && !terminalTarget && !filesTarget && !performanceTarget;
   $effect(() => {
     if (!standaloneBar || !frame.custom) return;
@@ -373,7 +376,7 @@
           ⚙
         </button>
       </div>
-      {#if frame.visible}
+      {#if frame.controls}
         <div class="caption" data-tauri-drag-region><WindowControls /></div>
       {/if}
     </div>
@@ -515,6 +518,14 @@
     user-select: none;
     gap: .7rem;
   }
+  /* AppKit keeps the traffic lights at a fixed point size, independent of
+     text scaling. Inset the brand only, keeping the mode switch centered. */
+  :global(html.mac-titlebar) { --traffic-lights: 88px; }
+  :global(html.mac-titlebar) .topbar.framed {
+    padding-inline: 1rem;
+    min-height: 54px;
+  }
+  :global(html.mac-titlebar) .brand { padding-left: calc(var(--traffic-lights) - 1rem); }
   /* Keep window controls reachable above the settings and sharing scrims. */
   .shell.with-frame {
     display: grid;

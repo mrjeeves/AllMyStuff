@@ -65,7 +65,7 @@ use crate::namespace::{
     NamespaceObservation, NamespacePage,
 };
 use crate::operations::{OperationPhase, OperationRecord, OperationsStore};
-use crate::ownership::Ownership;
+use crate::ownership::{FleetRelease, Ownership};
 use crate::service_profiles::{ServiceProfiles, TransferOutcome};
 use crate::shares::Shares;
 use crate::sites::{bind_exact_local_port, ClientMapping, SiteIntent, SitesProxy};
@@ -4699,18 +4699,12 @@ impl Mesh {
                             .and_then(|v| v.as_str())
                             == Some("self_evicted")
                     {
-                        let evicted_net = event
-                            .get("network_id")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string);
-                        let fleet_net = self.ownership.fleet_network_id();
-                        if evicted_net.is_some() && evicted_net == fleet_net {
-                            tracing::warn!(
-                                "the fleet's signed governance evicted this device — clearing fleet state"
-                            );
+                        if let Some(network) = event.get("network_id").and_then(|v| v.as_str()) {
+                            let network = network.to_owned();
                             let mesh = self.clone();
                             crate::spawn(async move {
-                                mesh.apply_fleet_release().await;
+                                mesh.apply_fleet_release(FleetRelease::EvictedFrom(&network))
+                                    .await;
                             });
                         }
                     }
@@ -11259,7 +11253,12 @@ impl Mesh {
                     OwnershipControl::Declined {
                         reason: "a claim must be self-asserted".into(),
                     }
-                } else if self.ownership.try_accept_claim(from.as_str()) {
+                } else if let Err(reason) = self.ownership.try_accept_claim(from.as_str()) {
+                    tracing::warn!("claim from {} declined: {reason}", short_id(from.as_str()));
+                    OwnershipControl::Declined {
+                        reason: reason.into(),
+                    }
+                } else {
                     // The claim took — a claim change runs the full status
                     // check: re-advertise with the new owner so the claimer
                     // (and everyone) sees it's now spoken for. Any stale
@@ -11278,14 +11277,6 @@ impl Mesh {
                     // roster's `claimed` flag exists to resolve.
                     self.emit_owned().await;
                     OwnershipControl::Claimed { owner }
-                } else {
-                    tracing::info!(
-                        "claim from {} declined: not in claim mode",
-                        short_id(from.as_str())
-                    );
-                    OwnershipControl::Declined {
-                        reason: "this device isn't in claim mode".into(),
-                    }
                 };
                 if let Err(e) = self
                     .send_control(&from.to_string(), &ControlMessage::Ownership(reply))
@@ -11303,11 +11294,8 @@ impl Mesh {
                 // This also covers a kick: the owner sends Release alongside
                 // the closed-network Evict so the device ejects itself even if
                 // it missed (or won't honour) the signed removal.
-                let owner = self.ownership.owner();
-                if owner.as_deref().map(pubkey_part) == Some(pubkey_part(from.as_str())) {
-                    tracing::info!("released by {} — unowned again", short_id(from.as_str()));
-                    self.apply_fleet_release().await;
-                }
+                self.apply_fleet_release(FleetRelease::Owner(from.as_str()))
+                    .await;
             }
             OwnershipControl::Claimed { owner } => {
                 // Honour a claim confirmation only from a device THIS node
@@ -11339,13 +11327,51 @@ impl Mesh {
                 // roster, then hand the fleet key down to it so it derives and
                 // joins the same network. The signed roster — not gossip — is
                 // now the authority for membership and control.
-                let key = self.ownership.ensure_fleet_key();
-                if let Some(me) = self.local_node_id() {
-                    let my_label = self.profile_label().unwrap_or_else(|| me.clone());
-                    self.ownership.upsert_member(&me, &my_label);
-                }
-                let label = self.peer_label(&from);
-                self.ownership.upsert_member(from.as_str(), &label);
+                let result = self
+                    .local_node_id()
+                    .ok_or("Local device identity is unavailable")
+                    .and_then(|me| {
+                        let label = self.profile_label().unwrap_or_else(|| me.clone());
+                        self.ownership.record_claim(
+                            &me,
+                            &label,
+                            from.as_str(),
+                            &self.peer_label(&from),
+                        )
+                    });
+                let key = match result {
+                    Ok(key) => key,
+                    Err(reason) => {
+                        tracing::error!(
+                            "claim confirmation from {} failed: {reason}",
+                            short_id(from.as_str())
+                        );
+                        self.sink.emit(
+                            "allmystuff://ownership",
+                            json!({
+                                "from": from.to_string(),
+                                "message": OwnershipControl::Declined { reason: reason.into() },
+                            }),
+                        );
+                        // The other end has already recorded us. Release a new
+                        // claim before the key handoff so it can be retried.
+                        if !self
+                            .ownership
+                            .any_fleet_member(|id| pubkey_part(id) == pubkey_part(from.as_str()))
+                        {
+                            if let Err(e) = self
+                                .send_control(
+                                    from.as_str(),
+                                    &ControlMessage::Ownership(OwnershipControl::Release),
+                                )
+                                .await
+                            {
+                                tracing::warn!("couldn't release the incomplete claim: {e}");
+                            }
+                        }
+                        return;
+                    }
+                };
                 tracing::info!(
                     "claim confirmed by {}; fleet key …{} now {} member(s)",
                     short_id(from.as_str()),
@@ -11374,16 +11400,17 @@ impl Mesh {
                 // derive the same closed network), join it, and converge our
                 // signed roster from the owner's governance. Only honoured from
                 // our recorded owner — a stray key from anyone else is ignored.
-                let from_is_owner = self.ownership.owner().as_deref().map(pubkey_part)
-                    == Some(pubkey_part(from.as_str()));
-                if !from_is_owner {
-                    tracing::warn!(
-                        "ignoring fleet key from {} — not our owner",
-                        short_id(from.as_str())
-                    );
-                    return;
-                }
-                if self.ownership.adopt_fleet_key(&key, &name) {
+                let changed = match self.ownership.adopt_fleet_key(from.as_str(), &key, &name) {
+                    Ok(changed) => changed,
+                    Err(reason) => {
+                        tracing::warn!(
+                            "ignoring fleet key from {}: {reason}",
+                            short_id(from.as_str())
+                        );
+                        return;
+                    }
+                };
+                if changed {
                     tracing::info!(
                         "adopted fleet key …{} from {} — joining its closed network",
                         key_tail(&key),
@@ -11415,7 +11442,7 @@ impl Mesh {
                         self.fleet_signed_role(&network).await.as_deref(),
                         Some("owner" | "controller")
                     ) {
-                        self.fleet_record_departure(from.to_string()).await;
+                        self.fleet_record_departure(network, from.to_string()).await;
                     }
                 }
             }
@@ -11449,12 +11476,12 @@ impl Mesh {
     /// PROVED its own eviction from the signed log, which is stronger
     /// authority than any frame a peer could send). Deliberately does NOT
     /// re-enter claim mode: adoption is per-event consent on this device.
-    async fn apply_fleet_release(self: &Arc<Self>) {
-        // Tear out of the fleet's closed network before clearing the
-        // credential (set_owner(None) drops the key it derives from).
-        let fleet_net = self.ownership.fleet_network_id();
-        self.ownership.set_owner(None);
-        if let Some(network) = fleet_net {
+    async fn apply_fleet_release(self: &Arc<Self>, source: FleetRelease<'_>) {
+        let Some(departure) = self.ownership.release(source) else {
+            return;
+        };
+        tracing::info!("owner release or signed eviction cleared fleet membership");
+        if let Some(network) = departure.network {
             let _ = self
                 .client
                 // We've left this fleet — purge its signed state too: no
@@ -13024,46 +13051,9 @@ impl Mesh {
         // daemon that doesn't report it, or a read error) prunes nothing, so a
         // transient failure never drops a live member.
         let signed_evicted = self.signed_evicted(&network).await;
-        if !signed_evicted.is_empty() {
-            let mut pruned = false;
-            for m in self.ownership.fleet_members() {
-                let member = m.device.to_string();
-                let Some(&evicted_at) = signed_evicted.get(pubkey_part(&member)) else {
-                    continue;
-                };
-                // Compare stamps rather than mere set membership. Membership
-                // converges last-writer-wins, so an eviction only outranks a
-                // claim that came before it. A device this owner deliberately
-                // re-claimed AFTER the eviction is the later intent, and the
-                // admit loop below authors the superseding grant the governance
-                // layer already honours (`re_admitting_an_evicted_member_
-                // supersedes_the_tombstone`). Pruning on set membership alone
-                // dropped it here first, every time, so that grant was never
-                // written and unclaim → re-claim was a one-way door.
-                //
-                // An unstamped (pre-upgrade) record sorts as older, so it keeps
-                // the previous always-prune behaviour; re-claiming stamps it.
-                if m.claimed_at.is_some_and(|at| at > evicted_at) {
-                    tracing::info!(
-                        "keeping {} — re-claimed after the signed eviction; re-admitting it",
-                        short_id(&member)
-                    );
-                    continue;
-                }
-                tracing::info!(
-                    "pruning {} from the local fleet list — the signed governance evicted it",
-                    short_id(&member)
-                );
-                let _ = self.ownership.kick_member(&member);
-                pruned = true;
-            }
-            if pruned {
-                // Reflect the removal now: the authorised-controller cache and the
-                // GUI's fleet roster must both drop the evicted device immediately,
-                // not on the next poll.
-                self.refresh_fleet_authorization().await;
-                self.emit_owned().await;
-            }
+        if !signed_evicted.is_empty() && self.ownership.prune_evicted(&network, &signed_evicted) {
+            self.refresh_fleet_authorization().await;
+            self.emit_owned().await;
         }
 
         // Admit every fleet member by **signing** them into the closed
@@ -13656,15 +13646,16 @@ impl Mesh {
     /// since membership follows ownership — let any recorded owner go and
     /// re-advertise unowned.
     pub async fn fleet_leave(self: &Arc<Self>) -> Result<(), String> {
-        // Notify *before* we leave the network, while we can still route a
-        // control frame on the fleet mesh.
-        if self.ownership.is_fleet_owner() {
+        // Commit before notifying anyone, but keep the transport until the
+        // best-effort notices have been sent over the existing fleet mesh.
+        let departure = self.ownership.leave_fleet()?;
+        if departure.owner.is_none() {
             // We're the owner dissolving our own fleet — there's no owner to
             // tell. Tell every member to release instead, so they stop deriving
             // the (now-defunct) closed network and showing each other as fleet.
             // Best-effort per member (mirrors fleet_kick's direct Release); an
             // offline member just keeps a dead key until it next reconciles.
-            for member in self.ownership.fleet_member_ids() {
+            for member in departure.members {
                 let _ = self
                     .send_control(
                         &member,
@@ -13672,7 +13663,7 @@ impl Mesh {
                     )
                     .await;
             }
-        } else if let Some(owner) = self.ownership.owner() {
+        } else if let Some(owner) = departure.owner {
             // We're a member: tell the direct claimant so it records the
             // departure in signed governance. Best-effort — surface the failure
             // (don't swallow it) so it is diagnosable. Presence is deliberately
@@ -13689,13 +13680,7 @@ impl Mesh {
                 );
             }
         }
-        // Leaving clears all local fleet/ownership state atomically (owner
-        // included). It returns the closed network to tear out of, or `None`
-        // when there was no key to derive one (an owned-but-keyless member that
-        // never joined a network — it has still left); `Err` only when there
-        // was genuinely nothing to leave.
-        let network = self.ownership.leave_fleet()?;
-        if let Some(network) = network {
+        if let Some(network) = departure.network {
             tracing::info!("leaving the fleet — forgetting closed network {network}");
             let _ = self
                 .client
@@ -13723,9 +13708,11 @@ impl Mesh {
     /// slate for a wedged node. Leaves the fleet first (clears our ownership +
     /// purges the fleet's closed network), then tells the daemon to forget the
     /// rest; the daemon exits so a fresh one reloads clean, and the GUI restarts
-    /// the app around it. Best-effort per step — we're resetting regardless.
+    /// the app around it. Stop if the local leave cannot be saved.
     pub async fn reset_networking(self: &Arc<Self>) -> Result<(), String> {
-        let _ = self.fleet_leave().await;
+        if self.ownership.in_fleet() {
+            self.fleet_leave().await?;
+        }
         if let Err(e) = self.client.request(&Request::ForgetAllNetworks).await {
             // A pre-reset-op daemon can't parse it; the fleet leave above still
             // did the important part. Surface it but don't fail the reset.
@@ -13746,7 +13733,7 @@ impl Mesh {
         // Quiesce our ownership writer so it can't rewrite the file the daemon is
         // about to delete. Best-effort — the daemon wipe is the authority, and
         // we're restarting the whole stack regardless.
-        let _ = self.ownership.leave_fleet();
+        self.ownership.prepare_factory_reset();
         self.emit_owned().await;
         match self.client.request(&Request::FactoryReset).await {
             Ok(_) => Ok(()),
@@ -13792,8 +13779,8 @@ impl Mesh {
         }
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
-        // returned id equals `network`; we keep the one from `fleet_network_id`.
-        self.ownership.kick_member(&device)?;
+        // network must still match the role check above.
+        self.ownership.kick_member(&network, &device)?;
         let target = pubkey_part(&device).to_string();
         // Tell the device directly FIRST, while it's still a live peer on the
         // fleet mesh. The `Evict` below ratifies synchronously on this daemon
@@ -13839,10 +13826,10 @@ impl Mesh {
     /// Presence never calls this: claimant topology is not membership evidence.
     /// The wire transition retains its historical `Evict` name, but on this path
     /// it records a voluntary `FleetDeparted` message from `device` itself.
-    async fn fleet_record_departure(self: &Arc<Self>, device: String) {
-        let Ok(network) = self.ownership.kick_member(&device) else {
+    async fn fleet_record_departure(self: &Arc<Self>, network: String, device: String) {
+        if !self.ownership.record_departure(&network, &device) {
             return;
-        };
+        }
         let target = pubkey_part(&device).to_string();
         tracing::info!("recording signed fleet departure for {}", short_id(&device));
         let response = self
@@ -25749,7 +25736,8 @@ mod tests {
         let peer = "fleet-peer";
         assert!(mesh.fleetfiles_network_for_peer(peer).is_err());
         mesh.ownership
-            .adopt_fleet_key("test-fleet-key", "Test fleet");
+            .start_fleet("local", "Me", "Test fleet")
+            .unwrap();
         let fleet = mesh.ownership.fleet_network_id().unwrap();
         mesh.fleet_authorized.lock().insert(peer.into());
         for unrelated in ["public-discovery", "shared-support", "another-mesh"] {

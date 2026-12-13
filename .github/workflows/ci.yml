@@ -277,11 +277,11 @@ jobs:
       # Android checks the shell without native dependencies. Exercise the
       # actual mobile pin and the embedded daemon's Unix socket on one host
       # that already has the webview, audio dependencies and frontend build.
+      # Keep its target separate. Tauri stages a desktop sidecar named
+      # myownmesh where Cargo needs a directory for the embedded crate.
       - name: Test embedded mobile mesh and identity migration
         if: matrix.os == 'macos-15'
         working-directory: gui/mobile
-        env:
-          CARGO_TARGET_DIR: ../src-tauri/target
         run: cargo test --locked --lib --features mesh
 
   # Type-check the shared frontend's mobile shell against a real Android

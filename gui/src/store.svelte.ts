@@ -779,7 +779,7 @@ class AppStore {
   /** The "claim a device" sheet — the forefront adoption surface, opened from
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
-  claimOpen = $state(false);
+  claimSheet = $state<{ deviceId?: string } | null>(null);
   private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
@@ -10047,10 +10047,10 @@ class AppStore {
     this.approvalsOpen = true;
   }
 
-  /** Open the "claim a device" sheet (the adoption nudge's target). */
-  openClaim() {
-    if (this.claimables.length === 0) return;
-    this.claimOpen = true;
+  /** Overview reviews one device. Add device and the header show the whole queue. */
+  openClaim(deviceId?: string) {
+    if (!this.claimables.some(node => deviceId === undefined || node.id === deviceId)) return;
+    this.claimSheet = { deviceId };
   }
 
   /** Approve a pending join straight from the popup. */

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
+  import { displayName } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { primaryTasks, type TaskDestination } from "../../task-navigation";
@@ -54,7 +55,10 @@
   const visible = $derived(filtered.slice(0, limit));
   const active = $derived(visible.find(item => item.key === selected) ?? visible[0]);
   const alerts = $derived(items.filter(item => item.warning));
-  const alertCount = $derived(alerts.length + Number(!!storageNotice) + Number(!!health.alerts.length));
+  const alertCount = $derived(
+    app.claimables.length + Number(app.publicClaims) + alerts.length
+      + Number(!!storageNotice) + Number(!!health.alerts.length),
+  );
 
   $effect(() => {
     if (page === "sites" && (!isTauri() || app.backendConnected)) {
@@ -149,6 +153,14 @@
       input.checked = $autoHideMouse === true;
       app.toast("warn", "Couldn’t save Auto-Hide Mouse");
     });
+  }
+
+  async function reviewPublicClaiming() {
+    app.openSettings("fleet");
+    await tick();
+    const toggle = document.getElementById("public-claiming");
+    toggle?.focus({ preventScroll: true });
+    toggle?.scrollIntoView({ block: "center" });
   }
 
   function addDevice() {
@@ -272,6 +284,12 @@
           <section>
             <h2>Needs attention {#if alertCount}<b>{alertCount}</b>{/if}</h2>
             <div class="alerts">
+              {#each app.claimables as device (device.id)}
+                {@render alert(displayName(device), "Ready to claim", () => app.openClaim(device.id), "claim")}
+              {/each}
+              {#if app.publicClaims}
+                {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
+              {/if}
               {#each alerts as item}
                 {@render alert(item.title,item.warning!,() => go(item,false))}
               {/each}
@@ -372,9 +390,9 @@
     <kbd>/</kbd>
   </label>
 {/snippet}
-{#snippet alert(title: string, message: string, open: () => void)}
-  <button onclick={open} title={message}>
-    <Icon name="alert" />
+{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" = "alert")}
+  <button onclick={open} title={message} class:claim={icon === "claim"}>
+    <Icon name={icon} />
     <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
   </button>
 {/snippet}
@@ -445,6 +463,7 @@
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
   .alerts { max-height:15em; overflow:auto; }
   .alerts button { width:100%; padding:1em; color:var(--warn); border-radius:0; }
+  .alerts button.claim { color:var(--accent-ink); }
   .alerts button+button { border-top:1px solid var(--line); }
   .description { display:grid; min-width:0; flex:1; color:var(--ink); gap:.2em; }
   small,p { font-size:.9em; color:var(--ink-soft); }

@@ -411,7 +411,7 @@
   {#if app.settingsOpen}
     <SettingsPanel />
   {/if}
-  {#if app.claimOpen}
+  {#if app.claimSheet}
     <ClaimSheet />
   {/if}
   {#if app.fleetCodePrompt}

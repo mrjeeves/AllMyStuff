@@ -310,6 +310,7 @@
       <label class="pc-row">
         <input
           type="checkbox"
+          id="public-claiming"
           checked={app.publicClaims}
           onchange={(e) => void app.setPublicClaims(e.currentTarget.checked)}
         />

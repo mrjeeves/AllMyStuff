@@ -9,12 +9,16 @@ AllMyStuff implements it.
 |---|---|
 | Install the app and understand what it is | [Project README](../README.md) |
 | Add computers, connect, share, or use a KVM | [Using AllMyStuff](USING-ALLMYSTUFF.md) |
-| Set up a fleet and claim devices | [Add a computer to your fleet](USING-ALLMYSTUFF.md#add-a-computer-to-your-fleet) |
+| Set up a fleet and claim devices | [First time setup](USING-ALLMYSTUFF.md#first-time-setup) · [On the same network](USING-ALLMYSTUFF.md#add-a-computer-to-your-fleet) · [Across networks](USING-ALLMYSTUFF.md#claim-a-remote-computer) |
+| Connect two fleets and choose what the other person can use | [Sharing by number](USING-ALLMYSTUFF.md#share-with-another-person) |
+| Find a computer or understand why it appears in a particular fleet | [Devices and fleet grouping](USING-ALLMYSTUFF.md#devices-and-fleet-grouping) |
 | Control another computer or keep it reachable | [Remote control](USING-ALLMYSTUFF.md#remote-control) · [Always On](USING-ALLMYSTUFF.md#always-on) |
 | Expose a service or reconnect to a saved local port | [Sites](USING-ALLMYSTUFF.md#sites) |
 | Work in Fleetfiles or mount a shared folder | [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) · [Map a drive or folder](USING-ALLMYSTUFF.md#map-a-drive-or-folder) |
 | Understand native drive mapping or KVM install media | [Native drive mapping](DRIVE-MAPPING.md) |
 | Give or get help using a support number | [Support](USING-ALLMYSTUFF.md#support) |
+| Check computer load or investigate mesh traffic | [Performance](USING-ALLMYSTUFF.md#performance) |
+| Diagnose missing devices, mappings, or services | [Refresh and troubleshooting](USING-ALLMYSTUFF.md#when-something-looks-stale) |
 | Install the skill or start from an agent | [Agents](USING-ALLMYSTUFF.md#agents) |
 | Run a machine without the desktop app | [Headless machines](USING-ALLMYSTUFF.md#headless-machines) |
 | Understand Linux screen control and unattended-access limits | [Linux remote desktop access](linux-remote-desktop.md) |

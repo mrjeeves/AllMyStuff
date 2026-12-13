@@ -1,8 +1,8 @@
 # AllMyStuff GUI
 
-Tauri 2 + Svelte 5. The desktop interface has two views, Tasks for everyday
-work and Devices for the graph of computers, rooms and connections. It
-connects to the per-machine node (`allmystuff-serve`) over its control socket.
+Tauri 2 + Svelte 5. The Tasks sidebar includes **Devices**, the graph of
+computers, rooms and connections. The desktop connects to the per-machine
+node (`allmystuff-serve`) over its control socket.
 The mobile shell embeds the same engine in-process. See
 [docs/MOBILE.md](../docs/MOBILE.md) for the mobile constraints.
 
@@ -16,7 +16,7 @@ gui/
 │   │   ├── App.svelte        # shell: top bar + stage + sheets; ?console=/?terminal=/
 │   │   │                     #   ?files=/?room=/?video=/?cec=/?chat= render a popout host
 │   │   ├── tasks/            # Tasks sidebar, Quick access, Recent and task pages
-│   │   ├── FirstRunTour.svelte         # device naming, fleet setup, practice claim
+│   │   ├── FirstRunTour.svelte         # device naming, join or start a fleet, owner name
 │   │   ├── Graph.svelte      # the device and room graph (radial/grid/list)
 │   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
 │   │   ├── Console.svelte    # remote screen (+ console-touch.ts trackpad model,
@@ -25,12 +25,18 @@ gui/
 │   │   ├── FilesWorkspace.svelte     # Fleetfiles desktop and navigator
 │   │   ├── Files.svelte              # direct remote file browser
 │   │   ├── RoomsTab/RoomPanel/RoomTile/RoomHost   # virtual rooms
-│   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support workspace and sidebar
+│   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support number, requests and saved devices
 │   │   ├── tasks/NetworkingTask.svelte           # venues and meshes
 │   │   ├── tasks/ThisDeviceTask.svelte           # local identity and controls
 │   │   ├── LayersSheet / ClaimSheet / ShareSheet / ShareFlow
 │   │   ├── SettingsPanel.svelte + settings/       # device, service, and app settings
+│   │   ├── PublicClaimReview.svelte   # mesh review before a public offer
+│   │   ├── ToolboxWindow.svelte       # local and remote Wizard, tools and support chat
 │   │   └── Toasts.svelte
+│   ├── task-navigation.ts    # sidebar pages, shortcuts and workspace restore
+│   ├── device-fleets.ts      # fleet identity lookup and bounded profile cache
+│   ├── fleet-groups.ts       # grouping for device and task lists
+│   ├── device-shares.ts      # per-source cards and original grant recipients
 │   ├── types.ts              # TS mirror of the graph model + visual helpers
 │   ├── catalog.ts            # routing + authorization rules (port of allmystuff-graph)
 │   ├── store.svelte.ts       # app state (runes) + the connect/share/room/fleet/cec verbs
@@ -54,6 +60,11 @@ which `allmystuff serve` runs headless. Both shells are webview wiring on
 top of the same engine: the desktop reaches it over a socket, the phone
 links it.
 
+For a task page or a search result, start with `src/ui/tasks/catalog.ts`.
+The Devices graph and task lists share [fleet grouping](../ARCHITECTURE.md#fleet-display-and-claiming).
+Keep presentation IDs separate from grant holders and the authenticated
+device IDs used in node commands.
+
 ## Develop
 
 From the repository root, use the same entry points as CI:
@@ -64,8 +75,10 @@ just gui-check    # front-end tests, types, and production build
 just gui-build    # installable desktop bundle
 ```
 
-When working only on the Svelte front end, `pnpm test`, `pnpm check`, and
-`pnpm build` are also available from this directory.
+From this directory, run `pnpm test` for the tests in `src/*.test.mjs`,
+`pnpm check` for Svelte and TypeScript diagnostics, and `pnpm build` for
+the production frontend. New test files matching this pattern run in CI
+automatically.
 
 On Windows, `just gui-build` also stages Microsoft's signed runtime installer
 and builds the supported NSIS bundle. When invoking Tauri directly, first run

@@ -412,15 +412,6 @@
     border-radius: 999px;
     padding: 0.02rem 0.3rem;
   }
-  .mi-tag.labs {
-    color: #9be3ff;
-    border-color: rgba(155, 227, 255, 0.4);
-  }
-  .mode-divider {
-    height: 1px;
-    margin: 0.25rem 0.2rem;
-    background: #322c47;
-  }
   .mi-blurb {
     font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     line-height: 1.3;

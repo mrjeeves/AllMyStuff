@@ -268,11 +268,23 @@ impl Ownership {
     /// version so GUI snapshots refresh. Returns whether the durable
     /// write succeeded.
     pub fn set_public_claims(&self, on: bool) -> bool {
-        let mut i = self.inner.lock();
-        i.public_offer = None;
-        i.public_claims = on;
-        i.fleet_version = i.fleet_version.saturating_add(1);
-        persist(&self.path, &i)
+        // Keep the live policy, any one-time offer and the advertised version
+        // consistent with what the caller was told we saved.
+        let mut current = self.inner.lock();
+        let mut next = current.clone();
+        next.public_offer = None;
+        next.public_claims = on;
+        next.fleet_version = current.fleet_version.saturating_add(1);
+        self.commit(&mut current, next)
+    }
+
+    /// Publish edits only after their durable write, under the same lock.
+    fn commit(&self, current: &mut Inner, next: Inner) -> bool {
+        if !persist(&self.path, &next) {
+            return false;
+        }
+        *current = next;
+        true
     }
 
     /// The device's current claim code, if one has been minted.
@@ -503,10 +515,9 @@ impl Ownership {
         next.fleet_version = current.fleet_version.saturating_add(1);
         next.fleet_members.clear();
         upsert_member_into(&mut next.fleet_members, device, label);
-        if !persist(&self.path, &next) {
+        if !self.commit(&mut current, next) {
             return Err("Couldn't save the fleet on this device".into());
         }
-        *current = next;
         Ok(())
     }
 
@@ -605,9 +616,12 @@ impl Ownership {
             return Err("this device isn't in a fleet".into());
         }
         if i.fleet_name != name {
-            i.fleet_name = name.to_string();
-            i.fleet_version += 1;
-            persist(&self.path, &i);
+            let mut next = i.clone();
+            next.fleet_name = name.to_string();
+            next.fleet_version = i.fleet_version.saturating_add(1);
+            if !self.commit(&mut i, next) {
+                return Err("Couldn't save the fleet name on this device".into());
+            }
         }
         Ok(())
     }
@@ -905,6 +919,29 @@ mod tests {
     /// Public-mesh claiming is off unless deliberately enabled on this
     /// device — the load-bearing default.
     #[test]
+    fn failed_public_claims_write_preserves_policy_version_and_offer() {
+        let mut o = memory();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        assert!(o.offer_once(vec!["studio".into()], deadline));
+        let version = o.fleet_version();
+        // A regular file cannot be the parent of the ownership file.
+        let blocked = std::env::current_exe().unwrap().join("ownership.json");
+        o.path = Some(blocked.clone());
+        assert!(!o.set_public_claims(true));
+        assert!(!o.public_claims());
+        assert!(o.offered_on("studio"));
+        assert_eq!(o.fleet_version(), version);
+
+        o.path = None;
+        assert!(o.set_public_claims(true));
+        assert!(!o.offering_publicly());
+        o.path = Some(blocked);
+        assert!(!o.set_public_claims(false));
+        assert!(o.public_claims());
+        assert_eq!(o.fleet_version(), version + 1);
+    }
+
+    #[test]
     fn public_claims_defaults_off_and_flips_locally() {
         let o = memory();
         assert!(!o.public_claims());
@@ -1143,6 +1180,17 @@ mod tests {
         assert!(device.start_fleet("local", "Desk", "Other").is_err());
         assert_eq!(device.fleet_key(), key);
         assert_eq!(device.fleet_name(), "Taylor");
+    }
+
+    #[test]
+    fn failed_rename_keeps_the_last_saved_name_and_version() {
+        let mut owner = memory();
+        owner.start_fleet("device", "Studio PC", "Taylor").unwrap();
+        let version = owner.fleet_version();
+        owner.path = Some(std::env::current_exe().unwrap().join("ownership.json"));
+        assert!(owner.set_fleet_name("Casey").is_err());
+        assert_eq!(owner.fleet_name(), "Taylor");
+        assert_eq!(owner.fleet_version(), version);
     }
 
     #[test]

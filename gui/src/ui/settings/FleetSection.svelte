@@ -17,6 +17,7 @@
   const fleet = $derived(app.ownedFleet);
   const fleetMesh = $derived(app.meshRows.find(row => row.fleet && row.on));
   let starting = $state(false);
+  let savingPublicClaims = $state(false);
 
   async function startFleet() {
     if (starting || !nameDraft.trim() || app.inFleet) return;
@@ -318,12 +319,18 @@
           type="checkbox"
           id="public-claiming"
           checked={app.publicClaims}
-          disabled={app.publicOffer}
-          onchange={(event) => {
-            if (event.currentTarget.checked && app.backendConnected) {
-              event.currentTarget.checked = false;
+          disabled={app.publicOffer || savingPublicClaims}
+          onchange={async (event) => {
+            const requested = event.currentTarget.checked;
+            // Keep the checkbox on the confirmed value even when a save fails.
+            event.currentTarget.checked = app.publicClaims;
+            if (requested && app.backendConnected) {
               app.publicReview = "always";
-            } else void app.setPublicClaims(event.currentTarget.checked);
+              return;
+            }
+            savingPublicClaims = true;
+            try { await app.setPublicClaims(requested); }
+            finally { savingPublicClaims = false; }
           }}
         />
         <span>Allow claiming over the public mesh</span>

@@ -269,8 +269,8 @@
           </section>
         {/each}
       </div>
-      <details>
-        <summary>{link ? "Devices and connection" : "Devices and access"}</summary>
+      <section class="access">
+        <h3>{link ? "Devices and connection" : "Devices and access"}</h3>
         <div class="devices">
           {#each c.devices as n (n.id)}
             <button onclick={() => app.focusNode(n.id)} title="Show in Devices">
@@ -294,7 +294,7 @@
           <small>Manage on {link.local.devices[0].label}</small>
         {/if}
         </footer>
-      </details>
+      </section>
     </article>
     {/key}
   {:else}
@@ -347,9 +347,7 @@
   .identity,.invite{background:linear-gradient(110deg,#b065ca13,#9773ff06),var(--surface);padding:1.25em}
   .identity{border-bottom:1px solid var(--line)}
   .identity h2 {font-size:1.42em}
-  details{border-top:1px solid var(--line);padding:1em 1.25em;color:var(--ink-soft)}
-  summary{cursor:pointer;font-weight:600}
-  summary:hover{color:var(--ink)}
+  .access {border-top:1px solid var(--line);padding:1em 1.25em}
   .devices {margin-top:.85em;gap:.5em}
   .devices button {border-radius:.7em;color:var(--ink);border:1px solid var(--line-strong);background:var(--bg)}
   .devices :global(svg){color:#bca5ff}

@@ -1,5 +1,5 @@
 import {
-  keepPerformanceReading, performancePreviewWindow, summarizePerformance,
+  keepPerformanceReading, performancePreviewWindow, performanceScopeKey, readPerformanceScope, summarizePerformance,
   type PerformanceObservation, type PerformanceReading, type PerformanceScope, type PerformanceTemperature,
   type PerformanceHistory, type TemperatureObservation,
 } from "./performance";
@@ -14,7 +14,17 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   const enabled = (mainWindow || popout) && isTauri() && !isMobile();
   let listening = $state(false);
   let visible = $state(false);
-  let scope = $state<PerformanceScope>("allmystuff");
+  let scope = $state<PerformanceScope>(mainWindow || popout ? readPerformanceScope() : "system");
+  // The dashboard, Overview tile and popout share the last choice on this device.
+  $effect(() => {
+    if (!mainWindow && !popout) return;
+    function onStorage(event: StorageEvent) {
+      if (event.key === performanceScopeKey || event.key === null) scope = readPerformanceScope();
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  });
+
   let actualInterval = $state<number>();
   let history = $state.raw<PerformanceReading[]>([]);
   let latest = $state.raw<ReturnType<typeof summarizePerformance>>();
@@ -170,7 +180,10 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
     get interval() { return interval; },
     get paused() { return !!frozen; },
     get scope() { return scope; },
-    setScope(value: PerformanceScope) { scope = value; },
+    setScope(value: PerformanceScope) {
+      scope = value;
+      try { localStorage.setItem(performanceScopeKey, value); } catch { /* Keep this session's choice. */ }
+    },
     togglePause() { frozen = frozen ? undefined : { history, latest, temperatures, thermalHistory }; },
     async refreshCpuTemperature() {
       try {

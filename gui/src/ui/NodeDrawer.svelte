@@ -215,8 +215,7 @@
 
   let width = $state(loadWidth());
   // A phone launches with the drawer tucked away — the graph is the screen.
-  // On desktop the right-side details remain open by default; it was the left
-  // Rooms/Sites sidebar that was meant to start collapsed.
+  // Desktop keeps the details open alongside Tasks navigation.
   let collapsed = $state(isMobile());
   let resizing = $state(false);
 
@@ -1131,7 +1130,8 @@
     flex-shrink: 0;
     height: 100%;
     width: 24rem;
-    max-width: 92vw;
+    /* Reserve graph space inside the area to the right of Tasks. */
+    max-width: calc(100% - min(16rem, 45%));
     background: var(--surface);
     border-left: 1px solid var(--line);
     box-shadow: var(--shadow-lg);
@@ -1155,7 +1155,8 @@
       right: 0;
       bottom: 0;
       height: auto;
-      width: min(24rem, 92vw) !important;
+      width: 24rem !important;
+      max-width: calc(100% - 0.5rem);
       z-index: 26;
     }
   }

@@ -51,12 +51,11 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
-  import FirstRunTour, { FIRST_RUN_KEY, type FirstRunStep } from "./FirstRunTour.svelte";
+  import FirstRunTour, { FIRST_RUN_KEY } from "./FirstRunTour.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
   import LayersSheet from "./LayersSheet.svelte";
-  import NetworkMenu from "./NetworkMenu.svelte";
   import Toasts from "./Toasts.svelte";
 
   // When this webview is a dedicated console window (`?console=<node>`),
@@ -107,11 +106,8 @@
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
-  let tourStep = $state<FirstRunStep | null>(null);
+  let tourOpen = $state(false);
   let tourConsidered = $state(false);
-  let practiceOpen = $state(false);
-  let practiceComplete = $state(false);
-  let modeBeforeTour: typeof app.uiMode;
   const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
 
   $effect(() => {
@@ -122,20 +118,16 @@
     try {
       if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* the tour can still be dismissed for this session */ }
-    modeBeforeTour = app.uiMode;
-    app.setUiMode("devices", false);
-    tourStep = "name";
+    app.openTask("home");
+    tourOpen = true;
   });
 
   $effect(() => {
     if (taskPage === "files") void refreshFleetStorageHealth();
   });
 
-  function closeTour(restoreMode: boolean) {
-    if (restoreMode) app.setUiMode(modeBeforeTour, false);
-    tourStep = null;
-    practiceOpen = false;
-    practiceComplete = false;
+  function closeTour() {
+    tourOpen = false;
     if (previewTour) return;
     try { localStorage.setItem(FIRST_RUN_KEY, "seen"); }
     catch { /* the tour can still be dismissed for this session */ }
@@ -311,37 +303,6 @@
         </div>
         <div class="tag">everything you own, wired together</div>
       </div>
-      {#if !tasks}
-        <span class="net-anchor">
-          <button
-            class="chip net"
-            class:live={app.backendConnected && app.activeMeshRows.length > 0}
-            onclick={(e) => {
-              e.stopPropagation();
-              app.netMenuOpen = !app.netMenuOpen;
-            }}
-            title="Your meshes: switch them on or off, or open mesh settings"
-            aria-haspopup="menu"
-            aria-expanded={app.netMenuOpen}
-          >
-            <span class="net-dot"></span>
-            <span class="net-label">
-              {!app.backendConnected
-                ? "demo mode"
-                : app.activeMeshRows.length > 1
-                  ? `${app.activeMeshRows.length} meshes`
-                  : app.activeMeshRows[0]
-                    ? app.activeMeshRows[0].label
-                    : app.offMeshCount > 0
-                      ? "meshes off"
-                      : "no mesh"}
-            </span>
-            {#if app.offMeshCount > 0}<span class="net-off" title="{app.offMeshCount} disabled">+{app.offMeshCount} off</span>{/if}
-            <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
-          </button>
-          {#if app.netMenuOpen}<NetworkMenu />{/if}
-        </span>
-      {/if}
     </div>
 
     <div class="experience-toggle" role="group" aria-label="Workspace mode">
@@ -376,12 +337,7 @@
       <!-- A device offering itself for adoption: the brand-accent claim nudge.
            (Meshes are fully open now — any node that joins is admitted
            automatically — so there's no "device wants in" approval nudge.) -->
-      {#if tourStep === "claim" && !practiceComplete}
-        <button class="nudge claim" data-tour-action data-tour-target="claim-nudge"
-          onclick={() => (practiceOpen = true)}>
-          <span class="nudge-mark claim-mark" aria-hidden="true">＋</span> 1 device to claim · demo
-        </button>
-      {:else if app.claimables.length > 0}
+      {#if app.claimables.length > 0}
         <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
           {app.claimables.length} to claim
@@ -405,16 +361,15 @@
   </header>
 
   <main class="stage">
-    {#if tasks}
-      <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-        {performanceMonitor} />
-    {:else}
-      <div class="workspace">
-        <Graph onboarding={!!tourStep} practiceClaim={tourStep === "claim" && !practiceComplete}
-          onPracticeClaim={() => (practiceOpen = true)} />
-      </div>
-      {#if !tourStep}<NodeDrawer />{/if}
-    {/if}
+    <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+      {performanceMonitor}>
+      {#snippet devices()}
+        <div class="workspace">
+          <Graph />
+          <NodeDrawer />
+        </div>
+      {/snippet}
+    </TasksWorkspace>
     <RoomPanel />
   </main>
 
@@ -430,10 +385,8 @@
     </div>
   {/if}
 
-  {#if tourStep}
-    <FirstRunTour step={tourStep} preview={previewTour} {practiceOpen}
-      onPracticeComplete={() => (practiceComplete = true)}
-      onPracticeOpen={() => (practiceOpen = true)} onStep={(next) => { if (tourStep) tourStep = next; }} onClose={closeTour} />
+  {#if tourOpen}
+    <FirstRunTour preview={previewTour} onClose={closeTour} />
   {/if}
 
   {#if app.settingsOpen}
@@ -543,7 +496,7 @@
     align-items: center;
     gap: 0.6rem;
   }
-  .brandtext, .chip.net { white-space: nowrap; }
+  .brandtext { white-space: nowrap; }
   .logo {
     width: 1.5rem;
     height: 1.5rem;
@@ -602,80 +555,11 @@
     background: var(--accent-soft);
     box-shadow: inset 0 1px 4px oklch(0 0 0 / 0.28);
   }
-  .net-anchor {
-    position: relative;
-    display: inline-flex;
-    min-width: 0;
-    margin-left: 0.4rem;
-  }
-  .net-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* Keep the dropdown inside narrow windows, including at larger font sizes. */
   @container toolbar (width < 57rem) {
     .tag, .ver { display: none; }
-    .brand { position: relative; }
-    .net-anchor { position: static; }
-    .net-anchor :global(.net-menu) {
-      inset: calc(100% + 0.45rem) auto auto 0;
-      max-width: calc(100vw - 2rem);
-    }
-  }
-  @container toolbar (width < 45rem) {
-    .brand { flex-wrap: wrap; row-gap: 0.35rem; }
-    .net-anchor { margin-left: 0; max-width: 100%; }
   }
   @container toolbar (width < 18rem) {
-    .brand:has(.net-anchor) .brandtext { display: none; }
-  }
-  .chip.net {
-    min-width: 0;
-    cursor: pointer;
-    background: var(--danger-soft);
-    color: var(--danger);
-    border-color: oklch(0.7 0.19 14 / 0.35);
-    transition: border-color 0.12s ease, background 0.12s ease,
-      filter 0.12s ease, transform 0.08s ease, box-shadow 0.12s ease;
-  }
-  .chip.net.live {
-    background: var(--c-mesh-soft);
-    color: var(--c-mesh-ink);
-    border-color: var(--c-mesh);
-  }
-  .chip.net:hover {
-    filter: brightness(1.12);
-    transform: translateY(-1px);
-    box-shadow: var(--shadow-sm), 0 5px 12px -5px oklch(0 0 0 / 0.45);
-    border-color: currentColor;
-  }
-  .net-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
-  }
-  .chip.net.live .net-dot {
-    box-shadow: 0 0 0 3px var(--c-mesh-soft);
-  }
-  .net-off {
-    font-size: 0.64rem;
-    font-weight: 700;
-    color: var(--ink-faint);
-    background: var(--surface);
-    border-radius: var(--r-pill);
-    padding: 0 0.3rem;
-  }
-  .net-chevron {
-    font-size: 0.62rem;
-    line-height: 1;
-    margin-left: 0.05rem;
-    opacity: 0.7;
-    transition: transform 0.12s ease;
-  }
-  .net-chevron.open {
-    transform: rotate(180deg);
+    .brandtext { display: none; }
   }
   .actions, .tools {
     display: flex;
@@ -898,8 +782,7 @@
 
   /* Phone-width windows: compact the header — no tagline, tighter gaps,
      safe-area padding so it stays out from under the notch / status bar
-     (zero everywhere that has neither). Chips get an ellipsis cap so a
-     long fleet or mesh name can't push the row off-screen. */
+     (zero everywhere that has neither). */
   @media (max-width: 700px) {
     .topbar {
       display: flex;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
@@ -21,7 +21,8 @@
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
-  let { storageAttention, onDismissStorageAttention, performanceMonitor }: {
+  let { storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
+    devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
@@ -32,14 +33,14 @@
     remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
   };
-  const page = $derived(app.taskLocation.page);
+  const page = $derived(app.uiMode === "tasks" ? app.taskLocation.page : null);
   let filter = $derived(app.taskLocation.filter ?? "All");
   let selected = $derived(app.taskLocation.selected ?? "");
   let query = $state("");
   let limit = $state(50);
   let locations = $state<LocalFileLocation[]>([]);
   let field = $state<HTMLInputElement>();
-  let viewport: HTMLElement;
+  let viewport = $state<HTMLElement>();
   let details = $state<HTMLElement>();
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   const health = useToolboxAlerts(() => page === "home");
@@ -67,6 +68,11 @@
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
   $effect(() => {
+    if (app.uiMode !== "tasks") {
+      query = "";
+      limit = 50;
+      return;
+    }
     if (isTauri() && !app.backendConnected) return;
     refreshPlaces();
     return () => { ++request; };
@@ -83,10 +89,12 @@
     query = "";
     limit = 50;
     app.openTask(next, subset, key);
-    const index = filtered.findIndex(item => item.key === key);
-    if (index >= 50) limit = 50 * Math.ceil((index+1)/50);
-    viewport.scrollTop = 0;
-    if (key && next !== "files") void tick().then(() => viewport.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
+    if (key) {
+      const index = filtered.findIndex(item => item.key === key);
+      if (index >= 50) limit = 50 * Math.ceil((index+1)/50);
+    }
+    if (viewport) viewport.scrollTop = 0;
+    if (key && next !== "files") void tick().then(() => viewport?.querySelector(".selected")?.scrollIntoView({ block: "nearest" }));
   }
 
   function resolve(key: string) {
@@ -149,7 +157,7 @@
   }
 
   function keyboard(e: KeyboardEvent) {
-    if (page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
+    if (!page || page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
       || (e.target as Element)?.closest("input, textarea, select, [contenteditable]")
       || document.querySelector('[aria-modal="true"], .scrim')) return;
     e.preventDefault();
@@ -159,40 +167,41 @@
 
 <svelte:window onkeydown={keyboard} />
 
-<div class="tasks">
-  <aside>
-    <nav aria-label="Tasks">
-      {#each primaryTasks as section}
-        <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
-          title={pages[section]} onclick={() => {
-            if (section === "performance" || section === "terminal") remember("feature:" + section);
-            if (section === "files") {
-              if (page === "files") return;
-              remember("files");
-            }
-            navigate(section);
-          }}>
-          <Icon name={section} /><span>{pages[section]}</span>
-          {#if section === "sharing" && app.direct.requests.some(r => r.inbound)}
-            <strong class="incoming" aria-label="New connection request">●</strong>
-          {/if}
-        </button>
-      {/each}
-    </nav>
-    <div class="meshes">
-      <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
-        aria-expanded={app.netMenuOpen} aria-haspopup="menu"
-        onclick={() => app.netMenuOpen = !app.netMenuOpen}>
-        <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
-        <Icon name="next" size={14} />
+<aside>
+  <nav aria-label="Tasks">
+    {#each primaryTasks as section}
+      <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
+        title={pages[section]} onclick={() => {
+          if (section === "performance" || section === "terminal") remember("feature:" + section);
+          if (section === "files") {
+            if (page === "files") return;
+            remember("files");
+          }
+          navigate(section);
+        }}>
+        <Icon name={section} /><span>{pages[section]}</span>
+        {#if section === "sharing" && app.direct.requests.some(r => r.inbound)}
+          <strong class="incoming" aria-label="New connection request">●</strong>
+        {/if}
       </button>
-      {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
-    </div>
-    <button class="local" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
-      onclick={() => navigate("device")}>
-      <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+    {/each}
+  </nav>
+  <div class="meshes">
+    <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
+      aria-expanded={app.netMenuOpen} aria-haspopup="menu"
+      onclick={() => app.netMenuOpen = !app.netMenuOpen}>
+      <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
+      <Icon name="next" size={14} />
     </button>
-  </aside>
+    {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
+  </div>
+  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
+    onclick={() => navigate("device")}>
+    <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+  </button>
+</aside>
+{#if page}
+<div class="tasks">
   <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
     {#if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
@@ -220,7 +229,7 @@
           </label>
         {/if}
         {#if page === "home" || page === "remote"}
-          <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
+          <button class="action" data-tour-target="add-device" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "rooms"}
           <div class="room-actions">
             <button class="btn small" onclick={() => app.roomsDialog = "join"}>Join with an ID</button>
@@ -321,7 +330,7 @@
                 {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
                 <button class="row" class:selected={item === active} aria-pressed={item === active}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
-                  onclick={() => { selected = item.key; remember(item.key); if (viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
+                  onclick={() => { selected = item.key; remember(item.key); if (viewport && viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
                   <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
                   <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
@@ -350,6 +359,9 @@
     {/if}
   </div>
 </div>
+{:else}
+  {@render devices()}
+{/if}
 
 {#snippet search(placeholder: string)}
   <label class="search">
@@ -368,7 +380,8 @@
 {/snippet}
 
 <style>
-  .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); display:flex; flex:1; min-width:0; background:var(--bg); font-size:calc(.8 * var(--ui-font-unit)); }
+  aside,.tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
+  .tasks { display:flex; flex:1; min-width:0; background:var(--bg); }
   .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .row > span:first-child,.recent .symbol { color:var(--tone); }
@@ -458,8 +471,9 @@
   }
   @media (max-width:800px) {
     aside { width:4.5em; padding:.6em; }
-    aside button { justify-content:center; }
-    .tasks aside button > span,.meshes button :global(svg:last-child) { display:none; }
+    aside button { justify-content:center; position:relative; }
+    nav button > span,.local > span,.meshes .net > span,.meshes .net :global(svg:last-child) { display:none; }
+    .incoming { position:absolute; right:.25em; top:.25em; font-size:.7em; }
     .body { padding:1em; }
     .head .search { order:3; flex-basis:100%; }
   }

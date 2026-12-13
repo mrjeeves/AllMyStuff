@@ -1,14 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 80 2080 640" width="2080" height="640" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 80 2080 640" width="2080" height="640" id="still" role="img" aria-labelledby="title desc">
   <title id="title">AllMyStuff across your devices</title>
   <desc id="desc">The mobile web app shows files on the Editing PC. A laptop and monitor share a mountain view, linked by two signals meeting at a lock.</desc>
   <style>
+    /* The #still URL also works in image contexts without motion preferences. */
+    :root:target { --plays: 0 }
     .pink { color: #ff319e }
     .mint { color: #22dfcb }
     .pulse { stroke-dasharray: 0.7 99.3; stroke-dashoffset: -28 }
     @media (prefers-reduced-motion: no-preference) {
-      .pulse { animation: exchange 4.8s ease-in-out infinite }
-      .lock-light { animation: light 4.8s ease-in-out infinite }
-      .shackle { animation: latch 4.8s ease-in-out infinite }
+      .pulse { animation: exchange 4.8s ease-in-out var(--plays, infinite) }
+      .lock-light { animation: light 4.8s ease-in-out var(--plays, infinite) }
+      .shackle { animation: latch 4.8s ease-in-out var(--plays, infinite) }
     }
     @keyframes exchange {
       0% { stroke-dashoffset: -28 }

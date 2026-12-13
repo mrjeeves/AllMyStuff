@@ -4,12 +4,17 @@
 
 **Your computers, one tap away.**
 
-Free, open-source remote desktop for home and work. Control your computer,
-grab a file, or open a terminal from your phone’s browser.
+Free, open-source remote desktop for home and work.<br>
+Control your computer, grab a file, or open a terminal from your phone’s browser.
 
 **[Open the web app](https://allmystuff.works/app/)** · [Get the desktop app](https://allmystuff.works/download/) · [User guide](docs/USING-ALLMYSTUFF.md) · [Agent skill](#use-allmystuff-from-codex)
 
-<a href="https://allmystuff.works/app/"><img src="docs/design/remote-access.svg" width="900" alt="Open AllMyStuff in your browser. A phone browses files while a laptop connects to a desktop over an encrypted link." /></a>
+<a href="https://allmystuff.works/app/">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/design/remote-access.svg#still">
+    <img src="docs/design/remote-access.svg" width="900" alt="Open AllMyStuff in your browser. A phone browses files while a laptop connects to a desktop over an encrypted link.">
+  </picture>
+</a>
 
 [![Release](https://img.shields.io/github/v/release/mrjeeves/AllMyStuff?label=release&color=success)](https://github.com/mrjeeves/AllMyStuff/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -75,7 +80,8 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. [Start a fleet](#your-first-fleet) on the computer you want to reach.
+1. On the computer you want to reach, open **Settings → Fleet** and
+   start a fleet if you don’t already have one.
    Open the [web app](https://allmystuff.works/app/) on your phone and
    give the browser a name you’ll recognize.
 2. Join the same mesh on both devices at **Public (MyOwnMesh)**.

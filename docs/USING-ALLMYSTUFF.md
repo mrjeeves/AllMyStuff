@@ -366,46 +366,54 @@ details.
 
 ## Share with another person
 
-Use **Sharing** for ongoing access between two fleets. Use [Support](#support)
-for a help session. Both use the same nine-digit number. Entering the number
-on one page does not start the other workflow.
+Use **Sharing** to give another fleet ongoing access. Every row is one
+of your computers. Each checked item is available to all current and future
+devices in the selected fleet. A shared mesh is enough to get started.
+You can also connect directly using a nine-digit number.
 
 ### Connect two fleets
 
-1. In **Sharing**, one person selects **Your number** to copy it and sends
-   it to the other person.
-2. The other person selects **Connect a fleet**, enters the number and
-   chooses **Send request**.
-3. Compare the codes shown on both computers. If they match and you
-   recognize the other person, the recipient chooses **Connect fleets**.
-   A fleet owner or manager handles the connection. A computer without
-   a fleet can connect as a fleet of one.
+1. Select **Connect a fleet** in **Chat** or **Sharing**. One person copies
+   **Your number** and sends it to the other.
+2. Enter the other person’s nine-digit number and select **Send request**.
+3. Compare the codes on both computers. If they match and you recognize
+   the other person, the recipient chooses **Connect fleets**. An owner or
+   manager approves for the fleet. A standalone computer acts as a fleet of one.
 
-Both fleets can now see each other's devices in **Devices**. Connecting
-alone gives neither side access to a screen, terminal, folder, or service.
+Both fleets can now chat and find each other in **Devices**. Connecting
+grants no new resources. The same number works in [Support](#support)
+when you want to request a help session.
 
 ### Choose what to share
 
-Select the other fleet under **Connected fleets**, then choose **Share
-with** followed by its name. Check **Source device** and **Receiving fleet**.
-Choose **Folders and drives**, **Sites**, **Remote Control**, or **Terminal**.
-You can select several at once. Pick specific folders or services where
-applicable, then select **Share**. Everyone in the receiving fleet gets
-that access, including devices added later. Repeat for each source computer.
+Find the fleet by name, device or item. If two fleets use the same name,
+look for the device name or short ID underneath. Select the device count
+to see who belongs to the fleet.
 
-For example, share a project folder and a service from your studio PC.
-To share a screen from your laptop, select the laptop as the source in a
-second share. The other person can find both under **Shared with you**.
-They can share resources back independently.
+- Check **Remote Control** or **Terminal** on a device row. Remote Control
+  includes all screens, sound, keyboard, mouse and clipboard. For a
+  temporary screen or window presentation, start a call in [Chat](#chat).
+- Expand **Folders** to choose a folder or drive on that computer.
+  Expand **Sites** to select individual services it exposes.
+- Review additions and removals, then select **Apply changes**. You can
+  change several rows at once. To edit another computer in your own fleet,
+  it must be online and you must be its fleet owner or manager.
+- **Shared with you** lists what you can open on each of their devices.
+  Changing what you share leaves those incoming items alone.
 
-- **Manage** under **Shared by you** changes a device's grant. Choose
-  **Save changes** or **Stop sharing** for that source.
-- **Disconnect fleets** ends the connection and revokes its shares. Confirm
-  on the computer that manages the connection. Offline devices may take time
-  to update.
-- **Existing shares** groups earlier grants by fleet when possible. Where
-  several recipients appear together, check the recipient before confirming
-  **Stop sharing**.
+Uncheck an item and apply to revoke it. To remove the direct route,
+expand the connection details next to the fleet name and select
+**Disconnect** on the computer that manages it. Your permissions stay
+saved. If you share a mesh you can still use them. Otherwise they become
+usable again when the fleets can reach each other.
+
+### Bring older shares into a fleet
+
+AMS upgrades existing device shares automatically. A saved direct roster
+can be used immediately. For a shared mesh, the device you shared with
+confirms its fleet when it reconnects. The same items become available
+to the rest of that fleet, including future members. A view-only screen
+stays view-only. Names alone never identify who gets access.
 
 ## Meshes
 
@@ -427,8 +435,7 @@ entry. Open **Settings → Fleet** to manage your own fleet.
 
 ## Chat
 
-Open **Tasks → Chat**. Choose your own fleet or a fleet you connected through
-**Sharing**. Expand a fleet to pick a device. An **@device** label draws
+Open **Tasks → Chat**. Choose your own fleet or select **Connect a fleet** to add someone by number. Expand a fleet to pick a device. An **@device** label draws
 attention to the message on that device. Everyone in both fleets can read it.
 Pick **Entire fleet** to clear the highlight.
 

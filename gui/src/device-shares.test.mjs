@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deviceFleetIndex, FleetProfiles, visibleFleets } from "./device-fleets.ts";
-import { deviceShares, sharingConnections, sharingFleetHints } from "./device-shares.ts";
+import { diffSelection, toggleChoice } from "./sharing-grid.ts";
+import { choices, shareChanges, deviceShares, itemCount, sharingConnections, sharingFleetHints, sharingRecords } from "./device-shares.ts";
 
 const row = (source, scope, media, recipient = "laptop") => ({
   node: { id: recipient },
@@ -143,15 +144,14 @@ test("own and direct rosters stay separate from old claims and bundled grants", 
   assert.equal(groups.has("workstation"), false);
 });
 
-test("legacy Manage stays scoped to each recipient even with the same outgoing grant id", () => {
+test("one fleet selection folds repeated grants on the same source", () => {
   const {partners, connections} = legacyFixture();
   for (const p of partners.slice(1)) {
     p.sharedByYou.push({ ...row("local","terminal","generic"), node:p.nodes[0] });
   }
   const [group] = connections();
-  assert.deepEqual(group.outgoing.map(g => [g.recipient.id,g.items[0].rows[0].node.id]), [
-    ["person:workstation","workstation-12345"], ["person:desktop","desktop-12345"],
-  ]);
+  assert.equal(group.outgoing.length,1);
+  assert.equal(itemCount(group.outgoing),1);
 });
 
 test("a directly connected roster retains its link, one management scope and distinct source devices", () => {
@@ -268,7 +268,7 @@ test("a stale multi-device partner cannot override the current fleet of a source
   assert.deepEqual(moved.devices.map(d => d.id), ["desktop"]);
   assert.deepEqual(moved.incoming.map(d => d.source), ["desktop"]);
   assert.equal(moved.outgoing.length, 0);
-  assert.equal(groups.find(c => c.id !== moved.id).outgoing[0].recipient.id, "person:hub");
+  assert.equal(groups.find(c => c.id !== moved.id).outgoing[0].source, "local");
 });
 
 test("Sharing uses distinct device names across the saved list and available recipients", () => {
@@ -304,4 +304,90 @@ test("offline connections keep their separate recipients when the names match", 
   assert.deepEqual(connections.map(c => [c.id,hints.get(c.id),c.link.remote.anchor,c.targets.length]), [
     ["direct:link0","Office","pc0",0], ["direct:link1","Workshop","pc1",0],
   ]);
+});
+
+test("connected devices combine the old and new outgoing access even when the graph shows only the direct relationship", () => {
+  const nodes = [pc("studio"),pc("travel")];
+  const link = {id:"verified", remote:{name:"Alex",anchor:"studio",devices:nodes.map(n=>({key:n.id,label:n.label}))}};
+  const machine = key => nodes.find(n => n.id === key);
+  const grant = {...row("local","terminal","generic").grant,role:"provide"};
+  const incoming = row("studio","folder:music","storage").grant;
+  const saved = [
+    {person:{id:"person:studio",name:"Studio"},nodes:["studio"],out_grants:[grant],in_grants:[incoming]},
+    ...nodes.map(n => ({person:{id:"direct:"+n.id,name:"Alex"},nodes:[n.id],
+      out_grants:[{...grant,id:"new"}],in_grants:n.id === "studio" ? [{...incoming,id:"other"}] : []})),
+  ];
+  const original = structuredClone(saved);
+  const directory = index(nodes,{links:[link],shares:saved});
+  for (const order of [saved,[...saved].reverse()]) {
+    const records = sharingRecords([],order,machine);
+    const groups = sharingConnections(records,[link],"local",p => directory.get(p.id.slice(7)),machine,canon);
+    assert.equal(groups.length,1);
+    const [group] = groups;
+    assert.equal(itemCount(group.incoming),1);
+    assert.equal(group.incoming[0].items[0].rows.length,2);
+    assert.equal(group.devices.length,2);
+    assert.equal(itemCount(group.outgoing),1);
+    assert.equal(group.outgoing[0].items[0].rows.length,2);
+  }
+  assert.deepEqual(saved,original);
+});
+
+test("missing devices, unknown permissions and partial consoles stay visible without offering an unsafe move", () => {
+  const person = {id:"person:offline",name:"Offline studio"};
+  const saved = [{person,nodes:["offline"],out_grants:[
+    {...row("local","screen:old","display").grant,role:"provide"},
+    {...row("local","sites","generic").grant,role:"provide"},
+  ],in_grants:[]}];
+  const machine = () => undefined;
+  const [c] = sharingConnections(sharingRecords([],saved,machine),[],"local",
+    () => ({key:"old",label:"Studio"}),machine,canon);
+  assert.equal(c.targets.length,0);
+  assert.equal(c.devices.length,1);
+  assert.equal(itemCount(c.outgoing),2);
+  assert.equal(c.outgoing[0].items[0].label,"Screen view");
+});
+
+test("one old console with several monitor records counts once and retains all original grant IDs", () => {
+  const rows = [["screen:0","display","provide"],["screen:1","display","provide"],
+    ["control","input","consume"],["system-audio","audio","provide"],["clipboard","clipboard","both"]]
+    .map(([scope,media,role]) => ({node:{id:"peer"},grant:{...row("local",scope,media).grant,role}}));
+  const groups = deviceShares(rows,"local",canon);
+  assert.equal(itemCount(groups),1);
+  assert.deepEqual(groups[0].items[0].rows,rows);
+});
+
+test("the edit preview matches the categories rewritten on save, even when names collide", () => {
+  const before = {caps:["console","files","sites"],folders:[{id:"a",label:"Music"}],sites:[]};
+  const after = {...before, caps:[...before.caps,"terminal"], folders:[{id:"b",label:"Music"}]};
+  const result = shareChanges(before,after);
+  assert.deepEqual(result.edited,new Set(["files","terminal"]));
+  assert.deepEqual(result.added,["Music","Terminal"]);
+  assert.deepEqual(result.removed,["Music"]);
+  assert.equal(shareChanges(before,before).edited.size,0);
+  assert.deepEqual(shareChanges(before,{...before,caps:["console","files"]}).edited,new Set(["sites"]));
+});
+
+test("an available mesh fleet needs no direct channel or grant to show up", () => {
+  const a = pc("anchor"), b = pc("sibling");
+  const groups = sharingConnections([],[], "me", () => ({key:"known",label:"Alex’s fleet"}),
+    () => undefined, canon, [a,b]);
+  assert.equal(groups.length,1);
+  assert.equal(groups[0].devices.length,2);
+  assert.equal(groups[0].link,undefined);
+  assert.equal(groups[0].outgoing.length,0);
+});
+
+test("a multi-item edit preserves all unrelated original scopes, including partial screens", () => {
+  const original = [["screen:1","display"],["screen:2","display"],["terminal","generic"],["folder:studio","storage"],["site:tcp:80","generic"]]
+    .map(([cap,media]) => row("local",cap,media).grant);
+  const options = choices(original,"local",canon);
+  const draft = {original, options, selected:options.map(o=>o.key)};
+  assert.ok(!draft.selected.includes("console"));
+  assert.equal(options[0].label,"Screen view");
+  const change = toggleChoice(toggleChoice(draft,"terminal"),"site:tcp:80");
+  assert.equal(diffSelection(change).changes.length,2);
+  assert.deepEqual(diffSelection(change).next, [original[0],original[1],original[3]]);
+  assert.deepEqual(diffSelection(draft).changes,[]);
+  assert.deepEqual(diffSelection(toggleChoice(draft,options[0].key)).next,original.slice(2));
 });

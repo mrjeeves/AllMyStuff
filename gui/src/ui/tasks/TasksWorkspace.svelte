@@ -12,6 +12,7 @@
   import { inbox } from "../../chat.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import SupportWorkspace from "../SupportWorkspace.svelte";
+  import RemoteHelp from "./RemoteHelp.svelte";
   import SharingTask from "./SharingTask.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
@@ -196,7 +197,7 @@
         <Icon name={section} /><span>{pages[section]}</span>
         {#if section === "rooms" && inbox.total}
           <strong class="incoming" aria-label="Unread messages">{inbox.total}</strong>
-        {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
+        {:else if (section === "sharing" || section === "rooms") && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
       </button>
@@ -230,7 +231,7 @@
       {#if page !== "sharing"}
       <div class="head">
         <div>
-          <h1>{pages[page]}</h1>
+          <h1>{pages[page]}{#if page === "remote"}<RemoteHelp />{/if}</h1>
           {#if page === "home"}
             <button class="online" onclick={() => navigate("remote","Computers")}>
               <span class:live={computers.some(item => item.live)}>●</span>

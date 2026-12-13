@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 /// One durable share relationship with a person. Additive + `#[serde(default)]`
 /// so an older file (or none) still loads.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct PersistedShare {
     person: Person,
     /// The peer nodes this person brings, in canonical-pubkey form, so a
@@ -43,6 +43,9 @@ struct PersistedShare {
     /// to the same share.
     #[serde(default)]
     nodes: Vec<NodeId>,
+    /// Re-send an empty snapshot on reconnect if the last grant was revoked offline.
+    #[serde(default)]
+    published: bool,
     /// Grants *I* extended — what they may do with my stuff.
     #[serde(default)]
     out_grants: Vec<Grant>,
@@ -58,6 +61,7 @@ struct PersistedShare {
 #[derive(Debug, Clone, Serialize)]
 pub struct ShareSnapshot {
     pub person: Person,
+    pub nodes: Vec<NodeId>,
     pub grants: Vec<Grant>,
     pub out_grants: Vec<Grant>,
     pub in_grants: Vec<Grant>,
@@ -96,20 +100,100 @@ impl Shares {
     /// Load from an explicit path (`None` = in-memory, every `persist` a
     /// no-op "ok"). The seam the tests use, and what [`Shares::load`] funnels
     /// through.
-    fn load_at(path: Option<PathBuf>) -> Self {
+    pub(crate) fn load_at(path: Option<PathBuf>) -> Self {
         // Missing → blank; corrupt → quarantined + blank, loudly (silently
         // blank would drop every standing share without a trace).
         let persisted: Persisted = path
             .as_ref()
             .map(|p| crate::persist::load_json(p))
             .unwrap_or_default();
-        Shares {
+        let store = Shares {
             path,
             inner: Mutex::new(Inner {
                 version: persisted.version,
                 shares: persisted.shares,
             }),
+        };
+        if let Err(e) = store.upgrade_mesh_rows() {
+            tracing::warn!("Could not upgrade saved shares: {e}");
         }
+        store
+    }
+
+    /// Migrate a pre-fleet device record using the actual invitation binding.
+    /// Older UIs sometimes keyed it by the advertised owner. That string is
+    /// not evidence of membership. Incoming copies stay with their sender.
+    fn upgrade_mesh_rows(&self) -> Result<(), String> {
+        let mut state = self.inner.lock();
+        let mut rows = state.shares.clone();
+        let mut moved = Vec::new();
+        for r in &mut rows {
+            if r.out_grants.is_empty() || !r.person.id.as_str().starts_with("person:") {
+                continue;
+            }
+            let Some(n) = r.nodes.first() else { continue };
+            let key = pubkey_part(n.as_str());
+            // Stable peer public keys only. Leave other identifier schemes alone.
+            if key.len() != 52 {
+                continue;
+            }
+            r.published = true;
+            let id: PersonId = format!("person:{key}").into();
+            if r.person.id != id {
+                moved.push((
+                    Person {
+                        id,
+                        name: r.person.name.clone(),
+                    },
+                    r.nodes.clone(),
+                    std::mem::take(&mut r.out_grants),
+                ));
+                r.published = false;
+                r.nodes.truncate(1);
+            }
+        }
+        for (person, nodes, grants) in moved {
+            let dest = ensure_share(&mut rows, &person);
+            if dest.out_grants.is_empty() {
+                dest.nodes = nodes;
+            }
+            dest.published = true;
+            for grant in grants {
+                merge_grant(&mut dest.out_grants, grant);
+            }
+        }
+        // An old, already-vouched roster is sufficient to fold exact duplicates
+        // offline. Partially overlapping lists have to wait for the peer.
+        let mut known = std::collections::BTreeMap::new();
+        for i in 0..rows.len() {
+            if rows[i].out_grants.is_empty()
+                || rows[i].nodes.len() < 2
+                || !rows[i].person.id.as_str().starts_with("person:")
+            {
+                continue;
+            }
+            let mut audience: Vec<_> = rows[i]
+                .nodes
+                .iter()
+                .map(|n| pubkey_part(n.as_str()).to_owned())
+                .collect();
+            audience.sort();
+            let idx: usize = *known.entry(audience).or_insert(i);
+            if idx != i {
+                for grant in std::mem::take(&mut rows[i].out_grants) {
+                    merge_grant(&mut rows[idx].out_grants, grant);
+                }
+                rows[i].nodes.truncate(1);
+                rows[i].published = false;
+            }
+        }
+        rows.retain(|r| {
+            r.published
+                || !r.out_grants.is_empty()
+                || !r.in_grants.is_empty()
+                || r.person.id.as_str().starts_with("direct:")
+        });
+        self.commit(&mut state, rows)
     }
 
     /// Every share, projected to the graph's [`Share`] shape (grants unioned
@@ -129,15 +213,7 @@ impl Shares {
     /// exposing the already-persisted directional truth alongside it.
     pub fn snapshots(&self) -> Vec<ShareSnapshot> {
         let i = self.inner.lock();
-        i.shares
-            .iter()
-            .map(|share| ShareSnapshot {
-                person: share.person.clone(),
-                grants: union_grants(share),
-                out_grants: share.out_grants.clone(),
-                in_grants: share.in_grants.clone(),
-            })
-            .collect()
+        i.shares.iter().map(snapshot).collect()
     }
 
     /// The person a peer node belongs to, if it's part of a share — the hook
@@ -199,46 +275,143 @@ impl Shares {
             .unwrap_or_default()
     }
 
-    pub(crate) fn remove_audience(&self, people: &[PersonId]) -> Result<(), String> {
-        let mut i = self.inner.lock();
-        let mut next = Inner {
-            version: i.version + 1,
-            shares: i.shares.clone(),
-        };
-        next.shares.retain(|s| !people.contains(&s.person.id));
-        if next.shares.len() != i.shares.len() {
-            if !persist(&self.path, &next) {
-                return Err("Could not revoke this connection’s permissions".into());
+    /// Collapse the old per-member index and any earlier device shares to one
+    /// outgoing selection on this source. Only an approved roster may call
+    /// this. Never infer the recipient from an advertised name or owner ID.
+    pub(crate) fn bind_fleet(
+        &self,
+        anchor: &Person,
+        members: &[NodeId],
+        departed: &[NodeId],
+    ) -> Result<(), String> {
+        let mut current = self.inner.lock();
+        let mut rows = current.shares.clone();
+        let mut outgoing = Vec::new();
+        let mut incoming = Vec::new();
+        for row in &mut rows {
+            let old = row.person.id.as_str().strip_prefix("direct:");
+            let Some(key) = row.nodes.first().map(|n| pubkey_part(n.as_str())) else {
+                continue;
+            };
+            if departed.iter().any(|d| d.as_str() == key) {
+                // A departed member cannot keep an old copy of the fleet permissions.
+                row.out_grants.clear();
+                if old.is_some() {
+                    row.in_grants.clear();
+                }
+                continue;
             }
-            *i = next;
+            if !members.iter().any(|n| n.as_str() == key) {
+                continue;
+            }
+            if old.is_some() {
+                incoming.push((key.to_owned(), std::mem::take(&mut row.in_grants)));
+            }
+            for grant in row.out_grants.drain(..) {
+                merge_grant(&mut outgoing, grant);
+            }
+            row.nodes.truncate(1);
+            row.published = false;
         }
-        Ok(())
+        // Preserve each *source* separately. An inbound record can never
+        // create a permission for a remote device to use this computer.
+        for (key, grants) in incoming {
+            if grants.is_empty() {
+                continue;
+            }
+            let p = Person {
+                id: format!("person:{key}").into(),
+                name: anchor.name.clone(),
+            };
+            let row = ensure_share(&mut rows, &p);
+            add_node(row, &NodeId::from(key.as_str()));
+            for g in grants {
+                merge_grant(&mut row.in_grants, g);
+            }
+        }
+        rows.retain(|r| {
+            !r.person.id.as_str().starts_with("direct:")
+                || !r.in_grants.is_empty()
+                || !r.out_grants.is_empty()
+        });
+        if !outgoing.is_empty() {
+            let row = ensure_share(&mut rows, anchor);
+            row.published = true;
+            row.nodes = members.to_vec();
+            row.out_grants = outgoing;
+        }
+        self.commit(&mut current, rows)
     }
 
-    /// Write one complete device-to-fleet selection in one commit. The per-node
-    /// records are the enforcement index. Never copy a peer's inbound grants.
-    pub(crate) fn replace_audience(
-        &self,
-        audience: &[(Person, NodeId)],
-        departed: &[PersonId],
-        grants: &[Grant],
-    ) -> Result<(), String> {
-        let mut i = self.inner.lock();
-        let mut next = Inner {
-            version: i.version + 1,
-            shares: i.shares.clone(),
-        };
-        next.shares.retain(|s| !departed.contains(&s.person.id));
-        for (person, node) in audience {
-            let share = ensure_share(&mut next.shares, person);
-            share.nodes = vec![node.clone()];
-            share.out_grants = grants.to_vec();
+    fn commit(&self, current: &mut Inner, shares: Vec<PersistedShare>) -> Result<(), String> {
+        if current.shares == shares {
+            return Ok(());
         }
+        let next = Inner {
+            version: current.version + 1,
+            shares,
+        };
         if !persist(&self.path, &next) {
             return Err("Could not save sharing permissions".into());
         }
-        *i = next;
+        *current = next;
         Ok(())
+    }
+
+    /// The same compare-and-swap for a shared mesh and a direct channel.
+    /// Existing resources keep their wire IDs for revocation by older peers.
+    pub(crate) fn set_selection(
+        &self,
+        person: &Person,
+        nodes: &[NodeId],
+        mut expected: Vec<String>,
+        grants: Vec<Grant>,
+    ) -> Result<(), String> {
+        let mut current = self.inner.lock();
+        let mut rows = current.shares.clone();
+        let row = ensure_share(&mut rows, person);
+        let mut previous: Vec<_> = row.out_grants.iter().map(|g| g.id.clone()).collect();
+        previous.sort();
+        expected.sort();
+        if previous != expected {
+            return Err("The share changed. Review the latest selection.".into());
+        }
+        if !row.out_grants.is_empty() && row.nodes != nodes {
+            return Err("The recipient fleet changed. Review this selection.".into());
+        }
+        row.nodes = nodes.to_vec();
+        row.out_grants = grants;
+        row.published = true;
+        self.commit(&mut current, rows)
+    }
+
+    pub(crate) fn publisher_for(&self, peer: &str) -> Option<Person> {
+        let key = pubkey_part(peer);
+        self.inner
+            .lock()
+            .shares
+            .iter()
+            .filter(|r| {
+                (r.published || !r.out_grants.is_empty())
+                    && r.nodes.iter().any(|n| pubkey_part(n.as_str()) == key)
+            })
+            .max_by_key(|r| (!r.out_grants.is_empty(), r.nodes[0].as_str() == key))
+            .map(|r| r.person.clone())
+    }
+
+    /// A member can be reached by its own key or an anchor that vouched
+    /// for it. Prefer the original invitation until duplicates converge.
+    pub(crate) fn selection_for(&self, peer: &str) -> Option<ShareSnapshot> {
+        let key = pubkey_part(peer);
+        self.inner
+            .lock()
+            .shares
+            .iter()
+            .filter(|r| {
+                !r.out_grants.is_empty() && r.nodes.iter().any(|n| pubkey_part(n.as_str()) == key)
+            })
+            .max_by_key(|r| r.nodes[0].as_str() == key)
+            .map(snapshot)
     }
 
     /// Record an **outbound** grant — what this person may do with my stuff.
@@ -252,6 +425,7 @@ impl Shares {
         let mut i = self.inner.lock();
         let s = ensure_share(&mut i.shares, person);
         add_node(s, node);
+        s.published = true;
         let changed = upsert_grant(&mut s.out_grants, grant);
         if changed {
             i.version += 1;
@@ -266,8 +440,13 @@ impl Shares {
     /// stored set changed.
     pub fn record_inbound(&self, person: &Person, node: &NodeId, grants: Vec<Grant>) -> bool {
         let mut i = self.inner.lock();
+        if grants.is_empty() && !i.shares.iter().any(|r| r.person.id == person.id) {
+            return false;
+        }
         let s = ensure_share(&mut i.shares, person);
-        add_node(s, node);
+        if s.nodes.is_empty() {
+            add_node(s, node);
+        }
         if s.in_grants == grants {
             return false;
         }
@@ -277,47 +456,47 @@ impl Shares {
         true
     }
 
-    /// Bind `siblings` into the share `voucher` already belongs to — how a
-    /// share extended to a *fleet* reaches every machine in it.
-    ///
-    /// A share is one device of mine offered to a whole fleet, but the invite
-    /// only ever reaches the one device the sharer picked, and enforcement
-    /// resolves peers by node ([`Shares::person_for_node`]). So without this
-    /// the share works from that device and is refused from every other machine
-    /// of theirs — while the sharer's own GUI, which folds a fleet by its
-    /// advertised owner, cheerfully shows the buttons on all of them.
-    ///
-    /// The trust rule is unchanged and is why this takes a voucher rather than
-    /// a person: **only a peer already inside a share can widen it, and only to
-    /// that share.** An unknown voucher binds nothing (`false`), a device can
-    /// never add itself, and no self-asserted person id is consulted — the
-    /// share is found by the authenticated sender's own node. Advertised
-    /// ownership stays untrusted here, which is the whole point: it's
-    /// self-asserted, and trusting it at the enforcement layer is the
-    /// conscription vector the fleet's signed roster exists to close.
-    ///
-    /// Returns whether anything was added.
+    /// Only the original recipient may refresh its sibling roster. Replace
+    /// it so an evicted sibling loses access. Combining two saved grants
+    /// requires independent confirmation of the same audience from both
+    /// anchors. A voucher cannot annex another device's grants by naming it.
     pub fn vouch_siblings(&self, voucher: &str, siblings: &[NodeId]) -> bool {
-        let canon = pubkey_part(voucher);
-        let mut i = self.inner.lock();
-        let Some(s) = i.shares.iter_mut().find(|s| {
-            !s.person.id.as_str().starts_with("direct:")
-                && s.nodes.iter().any(|n| pubkey_part(n.as_str()) == canon)
+        let key = pubkey_part(voucher);
+        let mut current = self.inner.lock();
+        let mut rows = current.shares.clone();
+        let Some(idx) = rows.iter().position(|r| {
+            !r.person.id.as_str().starts_with("direct:")
+                && !r.out_grants.is_empty()
+                && r.nodes
+                    .first()
+                    .is_some_and(|n| pubkey_part(n.as_str()) == key)
         }) else {
             return false;
         };
-        let before = s.nodes.len();
-        for node in siblings {
-            add_node(s, node);
+        let r = &mut rows[idx];
+        r.nodes.truncate(1);
+        for n in siblings {
+            add_node(r, n)
         }
-        if s.nodes.len() == before {
-            return false;
+        r.nodes[1..].sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        let members = r.nodes.clone();
+        let mut merged = Vec::new();
+        for (i, other) in rows.iter_mut().enumerate() {
+            if i != idx
+                && !other.person.id.as_str().starts_with("direct:")
+                && other.nodes.len() == members.len()
+                && other.nodes.iter().all(|n| members.contains(n))
+            {
+                merged.append(&mut other.out_grants);
+                other.nodes.truncate(1);
+                other.published = false;
+            }
         }
-        i.version += 1;
-        persist(&self.path, &i);
-        true
+        for g in merged {
+            merge_grant(&mut rows[idx].out_grants, g);
+        }
+        current.shares != rows && self.commit(&mut current, rows).is_ok()
     }
-
     /// Revoke a grant by id from this person's share (either direction).
     /// The id is content-derived, so it names the same grant across a restart
     /// and on both peers. Returns whether anything was removed.
@@ -375,6 +554,16 @@ impl Shares {
     }
 }
 
+fn snapshot(row: &PersistedShare) -> ShareSnapshot {
+    ShareSnapshot {
+        person: row.person.clone(),
+        nodes: row.nodes.clone(),
+        grants: union_grants(row),
+        out_grants: row.out_grants.clone(),
+        in_grants: row.in_grants.clone(),
+    }
+}
+
 /// Project a stored share to the graph's [`Share`] (grants unioned).
 fn project(s: &PersistedShare) -> Share {
     Share {
@@ -413,6 +602,7 @@ fn ensure_share<'a>(
             shares.push(PersistedShare {
                 person: person.clone(),
                 nodes: Vec::new(),
+                published: false,
                 out_grants: Vec::new(),
                 in_grants: Vec::new(),
             });
@@ -427,6 +617,15 @@ fn add_node(s: &mut PersistedShare, node: &NodeId) {
     let canon = pubkey_part(node.as_str());
     if !s.nodes.iter().any(|n| pubkey_part(n.as_str()) == canon) {
         s.nodes.push(NodeId::from(canon));
+    }
+}
+
+fn merge_grant(grants: &mut Vec<Grant>, grant: Grant) {
+    if !grants.iter().any(|g| {
+        g.id == grant.id
+            || (g.media == grant.media && g.role == grant.role && g.capability == grant.capability)
+    }) {
+        grants.push(grant)
     }
 }
 
@@ -514,59 +713,105 @@ mod tests {
     }
 
     #[test]
-    fn direct_grant_is_from_one_source_to_the_accepted_audience_only() {
-        let source = memory();
-        let sibling = memory();
-        let receivers: Vec<_> = ["desk", "laptop"]
-            .iter()
-            .map(|key| {
-                (
-                    Person {
-                        id: format!("direct:{key}").into(),
-                        name: "Alex".into(),
-                    },
-                    NodeId::from(*key),
-                )
-            })
-            .collect();
-        let grant = screen_to_alex();
-        let check =
-            |store: &Shares, key: &str| store.any_out_grant_for_node(key, |g| g.id == grant.id);
-        assert!(!check(&source, "desk"));
-        source
-            .replace_audience(&receivers, &[], std::slice::from_ref(&grant))
-            .unwrap();
-        assert!(!source.vouch_siblings("desk", &["outsider".into()]));
-        assert!(!check(&source, "outsider"));
-        for (p, n) in &receivers {
-            assert!(check(&source, n.as_str()));
-            assert!(!check(&sibling, n.as_str()));
-            source.record_inbound(p, n, vec![grant.clone()]);
-        }
-        let newcomer = (
-            Person {
-                id: "direct:phone".into(),
-                name: "Alex".into(),
-            },
-            NodeId::from("phone"),
+    fn mesh_upgrade_uses_the_invited_key_and_not_the_advertised_owner() {
+        let path = std::env::temp_dir().join(format!("ams-mesh-upgrade-{}.json", unique()));
+        let key = "b".repeat(52);
+        let node = NodeId::from(key.as_str());
+        let id = PersonId::from(format!("person:{key}"));
+        let original = Shares::load_at(Some(path.clone()));
+        original.grant(&alex(), &node, old_screen("old", "mine:screen:5"));
+        original.record_inbound(
+            &alex(),
+            &"alex".into(),
+            vec![old_screen("their", "alex:screen")],
         );
-        let next = [receivers[0].clone(), newcomer];
-        source
-            .replace_audience(
-                &next,
-                &[receivers[1].0.id.clone()],
-                std::slice::from_ref(&grant),
-            )
+        let upgraded = Shares::load_at(Some(path.clone()));
+        assert!(!upgraded.any_out_grant_for_node("alex", |_| true));
+        assert!(upgraded.any_out_grant_for_node(&key, |g| g.id == "old"));
+        assert!(upgraded.vouch_siblings(&key, &["phone".into()]));
+        assert!(upgraded.any_out_grant_for_node("phone", |g| g.id == "old"));
+        assert_eq!(upgraded.grants_for(&alex().id)[0].id, "their");
+        assert_eq!(upgraded.out_grants_for(&id).len(), 1);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn migration_is_durable_idempotent_and_separates_direction_and_device() {
+        let path = std::env::temp_dir().join(format!("ams-upgrade-{}.json", unique()));
+        let store = Shares::load_at(Some(path.clone()));
+        let anchor = alex();
+        let members = vec![NodeId::from("alex"), NodeId::from("desk")];
+        let old = Person {
+            id: "direct:desk".into(),
+            name: "Alex".into(),
+        };
+        let other = Person {
+            id: "person:other".into(),
+            name: "Alex".into(),
+        };
+        let grant = old_screen("desk-monitor", "mine:screen:17");
+        store.grant(&other, &"other".into(), old_screen("other", "mine:screen"));
+        store.grant(&old, &members[1], grant.clone());
+        store.grant(
+            &anchor,
+            &members[0],
+            old_screen("same-monitor", "mine:screen:17"),
+        );
+        store.record_inbound(
+            &old,
+            &members[1],
+            vec![old_screen("incoming", "desk:screen")],
+        );
+        store.bind_fleet(&anchor, &members, &[]).unwrap();
+        let first = std::fs::read(&path).unwrap();
+        let store = Shares::load_at(Some(path.clone()));
+        store.bind_fleet(&anchor, &members, &[]).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), first);
+        assert_eq!(store.out_grants_for(&anchor.id).len(), 1);
+        assert_eq!(
+            store.grants_for(&PersonId::from("person:desk"))[0].id,
+            "incoming"
+        );
+        assert!(store.grants_for(&old.id).is_empty());
+        assert!(store.any_out_grant_for_node("desk", |g| g.media == MediaKind::Display));
+        assert!(!store.any_out_grant_for_node("desk", |g| g.id == "incoming" || g.id == "other"));
+        assert!(store
+            .set_selection(&anchor, &members, vec![], vec![])
+            .is_err());
+        store
+            .bind_fleet(&anchor, &["alex".into(), "new".into()], &["desk".into()])
             .unwrap();
-        assert!(!check(&source, "laptop"));
-        assert!(source.grants_for(&receivers[1].0.id).is_empty());
-        assert!(check(&source, "phone"));
-        assert!(check(&source, "desk"));
-        source.replace_audience(&next, &[], &[]).unwrap();
-        assert!(!check(&source, "desk"));
-        assert!(!check(&source, "phone"));
-        assert!(source.grants_for(&next[1].0.id).is_empty());
-        assert_eq!(source.grants_for(&next[0].0.id), vec![grant]);
+        assert!(!store.any_out_grant_for_node("desk", |_| true));
+        assert!(store.any_out_grant_for_node("new", |_| true));
+        let expected = store
+            .out_grants_for(&anchor.id)
+            .into_iter()
+            .map(|g| g.id)
+            .collect();
+        store
+            .set_selection(&anchor, &["alex".into(), "new".into()], expected, vec![])
+            .unwrap();
+        assert!(!store.any_out_grant_for_node("alex", |_| true));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn mesh_upgrade_requires_reciprocal_membership_and_handles_eviction() {
+        let sh = memory();
+        let b = Person {
+            id: "person:b".into(),
+            name: "Alex".into(),
+        };
+        sh.grant(&alex(), &"alex".into(), old_screen("a", "local:screen"));
+        sh.grant(&b, &"b".into(), old_screen("b", "local:screen"));
+        assert!(sh.vouch_siblings("alex", &["b".into(), "phone".into()]));
+        assert!(!sh.any_out_grant_for_node("phone", |g| g.id == "b"));
+        assert!(!sh.vouch_siblings("phone", &["outsider".into()]));
+        assert!(sh.vouch_siblings("b", &["alex".into(), "phone".into()]));
+        assert!(sh.out_grants_for(&alex().id).is_empty());
+        assert_eq!(sh.out_grants_for(&b.id).len(), 1);
+        assert!(sh.vouch_siblings("b", &["alex".into()]));
+        assert!(!sh.any_out_grant_for_node("phone", |_| true));
     }
 
     fn old_screen(id: &str, capability: &str) -> Grant {
@@ -588,6 +833,7 @@ mod tests {
             shares: vec![PersistedShare {
                 person: alex(),
                 nodes: vec!["alex".into()],
+                published: false,
                 out_grants: vec![
                     old_screen("old-primary", "me-A1234:screen"),
                     old_screen("old-third", "me-A1234:screen:1022298667"),

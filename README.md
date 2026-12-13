@@ -30,11 +30,11 @@ in the sidebar to see how your computers, KVMs, and rooms fit together.
 | What do you want to do? | Where to start |
 | --- | --- |
 | Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
-| Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), connect your fleets by number. Pick the resources to share from each computer. |
+| Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
 | Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
 
-Sharing and Support use the same number. The page where you enter it
-determines which kind of request the other person receives.
+Use **Connect a fleet** in Chat or Sharing to find each other by number.
+Entering that number in Support requests a help session instead.
 
 Your data stays on your devices. Connections use end-to-end encrypted
 [MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) routes. Peers connect directly
@@ -104,7 +104,7 @@ See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
 | [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
 | [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
-| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Connect fleets and grant access to selected resources on one device at a time. |
+| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Choose which resources each of your devices shares with another fleet. |
 | [Chat](docs/USING-ALLMYSTUFF.md#chat) | Message a fleet or group. Open a [room](docs/USING-ALLMYSTUFF.md#rooms) for screens, cameras, audio, and files. |
 | [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
 | [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage, check available temperature sensors, and capture traffic by mesh. |

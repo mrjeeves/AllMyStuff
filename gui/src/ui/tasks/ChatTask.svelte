@@ -7,6 +7,9 @@
   import { FEATURE_CHAT } from "../../types";
   import Icon from "./Icon.svelte";
 
+  import ConnectFleet from "./ConnectFleet.svelte";
+
+  let connecting = $state(false);
   let query = $state("");
   let openDevices = $state("");
   let group = $state(false);
@@ -139,10 +142,17 @@
 
 <svelte:window onfocus={()=>focused=true} onblur={()=>focused=false}
   onkeydown={e=>{ if(e.key==="Escape") menu=false; }}/>
+{#if connecting}
+  <ConnectFleet caption="Open chat" close={()=>connecting=false} proceed={id=>{
+    const thread = fleets.find(t=>t.key==="fleet:"+id);
+    if (thread) {query="";void choose(thread);}
+  }}/>
+{/if}
 <div class="chat" class:expanded bind:clientWidth={layoutWidth}>
   <aside>
     <div class="tools">
       <h1>Chat</h1>
+      <button class="icon" title="Connect a fleet" aria-label="Connect a fleet" onclick={()=>{menu=false;connecting=true;}}><Icon name="sharing"/></button>
       <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
       <button class="icon more" title="Chat and room options" aria-label="Chat and room options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
@@ -150,11 +160,14 @@
           <button onclick={()=>{menu=false;app.roomsDialog="create";}}>Create room</button>
           <button onclick={()=>{menu=false;app.roomsDialog="join";}}>Join with an ID</button>
           <button onclick={()=>{menu=false;app.roomsDialog="directory";}}>Manage rooms</button>
-          <button onclick={()=>app.openTask("sharing")}>Connect a fleet</button>
+          <button onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
           <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
         </div>
       {/if}
     </div>
+    {#if app.direct.requests.length}
+      <button class="btn small" onclick={()=>connecting=true}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
+    {/if}
     <label class="find"><Icon name="search" size={16}/><input aria-label="Search chats" placeholder="Search chats or devices" bind:value={query}/></label>
     <nav aria-label="Conversations">
       {#each rows as t (t.key)}
@@ -214,7 +227,7 @@
           {#each fleets.filter(f=>f.key!=="own") as f}
             <label class="pick"><input type="checkbox" value={f.key} bind:group={chosen}/>{@render avatar(f)} {f.title} {f.hint??""} <small>{f.peers.length} devices</small></label>
           {:else}
-            <button class="btn" onclick={()=>app.openTask("sharing")}>Connect a fleet</button>
+            <button class="btn" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
           {/each}
         </div>
       {:else if current}
@@ -267,7 +280,7 @@
     {:else}
       <div class="empty"><Icon name="rooms" size={42}/><h2>Start a conversation</h2>
         <p>Connect using a nine-digit number, or join a room with an ID.</p>
-        <button class="btn primary" onclick={()=>app.openTask("sharing")}>Connect a fleet</button>
+        <button class="btn primary" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
         <button class="btn" onclick={()=>app.roomsDialog="join"}>Join with an ID</button>
       </div>
     {/if}

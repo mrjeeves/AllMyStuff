@@ -65,12 +65,16 @@ pub async fn disconnect_route(
 pub async fn claim_node(
     state: tauri::State<'_, crate::engine::EngineState>,
     node: String,
-) -> Result<(), String> {
-    state
+    public_once: Option<bool>,
+) -> Result<Option<String>, String> {
+    let response = state
         .engine()?
-        .request("claim_node", json!({ "node": node }))
+        .request(
+            "claim_node",
+            json!({ "node": node, "public_once": public_once }),
+        )
         .await?;
-    Ok(())
+    serde_json::from_value(response).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -129,10 +133,18 @@ pub async fn refresh_node(
 pub async fn set_claimable(
     state: tauri::State<'_, crate::engine::EngineState>,
     claimable: bool,
+    public_meshes: Option<Vec<String>>,
 ) -> Result<bool, String> {
     let v = state
         .engine()?
-        .request("set_claimable", json!({ "claimable": claimable }))
+        .request(
+            if claimable && public_meshes.is_some() {
+                "offer_public_once"
+            } else {
+                "set_claimable"
+            },
+            json!({ "claimable": claimable, "public_meshes": public_meshes }),
+        )
         .await?;
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
@@ -153,10 +165,14 @@ pub async fn set_public_claims(
 pub async fn claim_via_code(
     state: tauri::State<'_, crate::engine::EngineState>,
     code: String,
+    public_once: Option<bool>,
 ) -> Result<(), String> {
     state
         .engine()?
-        .request("claim_via_code", json!({ "code": code }))
+        .request(
+            "claim_via_code",
+            json!({ "code": code, "public_once": public_once }),
+        )
         .await?;
     Ok(())
 }

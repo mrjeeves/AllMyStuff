@@ -21,13 +21,10 @@
     app.claimSheet = null;
   }
 
-  // Devices a claim has been sent for this session — the button reads
-  // "Asking…" until the device re-advertises as ours and drops off the list
-  // (the backend path is a round-trip; demo mode flips it on the spot).
-  let asked = $state<string[]>([]);
-  function claim(id: string) {
-    if (!asked.includes(id)) asked = [...asked, id];
-    app.claim(id);
+  const confirm = $derived(app.claimSheet?.confirmPublic ? claimables[0] : undefined);
+  function cancel() {
+    if (app.claimSheet?.fromList) app.openClaim();
+    else close();
   }
 
   // Once the last device is adopted, there's nothing left to claim — close,
@@ -41,7 +38,27 @@
 
 <div class="scrim">
   <button class="backdrop" onclick={close} aria-label="Close"></button>
-  <div class="popup" role="dialog" aria-modal="true" aria-label="Devices ready to claim" tabindex="-1">
+  <div class="popup" role="dialog" aria-modal="true" aria-label={confirm ? "Confirm public claim" : "Devices ready to claim"} tabindex="-1">
+    {#if confirm}
+      {@const target = confirm}
+      {@const pending = app.isSendingClaim(target.id)}
+      <header class="head">
+        <span class="mark warning" aria-hidden="true">!</span>
+        <div class="head-text">
+          <div class="title">Claim over a public mesh?</div>
+          <div class="sub">{displayName(target)}</div>
+        </div>
+        <button class="x" onclick={close} aria-label="Close">✕</button>
+      </header>
+      <p class="lead">This device is offering itself on a public mesh. Allow public claiming just for this attempt?</p>
+      <p class="lead">Check that <strong>{displayName(target)}</strong> is yours. Joining your fleet gives it access to fleet resources. Your public claiming setting will stay off.</p>
+      <footer class="confirm-actions">
+        <button class="btn" onclick={cancel} disabled={pending}>Cancel</button>
+        <button class="btn primary" disabled={pending} onclick={() => void app.claim(target.id, true)}>
+          {pending ? "Asking…" : "Allow once and claim"}
+        </button>
+      </footer>
+    {:else}
     <header class="head">
       <span class="mark" aria-hidden="true">＋</span>
       <div class="head-text">
@@ -62,7 +79,7 @@
 
     <div class="list">
       {#each claimables as n (n.id)}
-        {@const pending = asked.includes(n.id)}
+        {@const pending = app.isSendingClaim(n.id)}
         <div class="card" class:pending>
           <span class="avatar" aria-hidden="true">🖥</span>
           <div class="who">
@@ -74,7 +91,7 @@
               <div class="nets">{#each n.networks as net}<span class="net-chip">{net}</span>{/each}</div>
             {/if}
           </div>
-          <button class="btn small primary claim-btn" disabled={pending} onclick={() => claim(n.id)}>
+          <button class="btn small primary claim-btn" disabled={pending} onclick={() => void app.claim(n.id)}>
             {pending ? "Asking…" : "Claim"}
           </button>
         </div>
@@ -90,10 +107,14 @@
       “offer for adoption” on it). Sharing a machine with someone else works the
       same way: from the device on the graph.
     </footer>
+    {/if}
   </div>
 </div>
 
 <style>
+  .mark.warning { background: var(--warn); }
+  .confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; padding: 1.2rem; }
+  .head-text, .lead { overflow-wrap: anywhere; }
   .backdrop {
     position: absolute;
     inset: 0;

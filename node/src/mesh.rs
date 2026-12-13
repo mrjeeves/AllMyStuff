@@ -329,7 +329,7 @@ pub struct Mesh {
     /// this machine. The outbound-claim mirror of the per-sender guards the
     /// other ownership arms already apply. In-memory only: a claim interrupted
     /// by a restart simply needs re-issuing.
-    pending_claims: Mutex<std::collections::HashSet<String>>,
+    pending_claims: Mutex<HashMap<String, Instant>>,
     /// Latest passive clock-skew sample per peer (ms; positive = the peer's
     /// wall clock reads ahead of ours) with when it landed, from the
     /// `sent_at` stamp presence adverts carry. Fed to the network verdict in
@@ -1305,6 +1305,9 @@ const MAX_TERM_DATA_BYTES: usize = 16 * 1024;
 /// An unreachable peer still expires deterministically.
 const ROUTE_OFFER_TTL: Duration = Duration::from_secs(75);
 const ROUTE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Limit a single adoption attempt to the same reply window as claim-by-code.
+const CLAIM_REPLY_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Room windows refresh their membership lease every 10 seconds. Missing
 /// three beats expires the scope and tears down every route that used it.
@@ -2445,7 +2448,7 @@ impl Mesh {
             ownership: Arc::new(Ownership::load()),
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
-            pending_claims: Mutex::new(std::collections::HashSet::new()),
+            pending_claims: Mutex::new(HashMap::new()),
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
             self_update_inflight: AtomicBool::new(false),
@@ -11315,13 +11318,13 @@ impl Mesh {
                 // sibling arms already apply (`Release`/`FleetKey` check the
                 // recorded owner). Consumed on use, so a replayed or duplicate
                 // confirmation is ignored.
-                if !self
-                    .pending_claims
-                    .lock()
-                    .remove(pubkey_part(from.as_str()))
-                {
+                if !take_claim_confirmation(
+                    &mut self.pending_claims.lock(),
+                    from.as_str(),
+                    Instant::now(),
+                ) {
                     tracing::warn!(
-                        "ignoring unsolicited claim confirmation from {} — this device never claimed it",
+                        "ignoring unsolicited or expired claim confirmation from {}",
                         short_id(from.as_str())
                     );
                     return;
@@ -11415,6 +11418,11 @@ impl Mesh {
                 }
             }
             other => {
+                if matches!(other, OwnershipControl::Declined { .. }) {
+                    self.pending_claims
+                        .lock()
+                        .remove(pubkey_part(from.as_str()));
+                }
                 // Declined — feedback for the claimer's UI.
                 tracing::info!(
                     "ownership reply from {}: {:?}",
@@ -11681,6 +11689,11 @@ impl Mesh {
                     "public_claims".into(),
                     Value::Bool(self.ownership.public_claims()),
                 );
+                o.insert("claimable".into(), Value::Bool(self.ownership.claimable()));
+                o.insert(
+                    "public_offer".into(),
+                    Value::Bool(self.ownership.offering_publicly()),
+                );
                 o.insert(
                     "claim_code".into(),
                     claim_code.map(Value::String).unwrap_or(Value::Null),
@@ -11927,7 +11940,17 @@ impl Mesh {
     /// shared network) is surfaced so the UI can say so rather than leaving
     /// "asking…" hanging forever.
     pub async fn claim(self: &Arc<Self>, node: String) -> Result<(), String> {
-        let me = self.local_node_id().ok_or("mesh not ready")?;
+        self.request_claim(node, None).await.map(|_| ())
+    }
+
+    /// A new UI can explicitly ask for a confirmation challenge (Some(false)).
+    /// Approval is confined to this call. It cannot advertise us to other
+    /// devices or change the saved inbound or outbound policy.
+    pub(crate) async fn request_claim(
+        self: &Arc<Self>,
+        node: String,
+        public_once: Option<bool>,
+    ) -> Result<Option<&'static str>, String> {
         // Address the claim on the network where the peer actually advertised
         // `claimable: true`, preferring the LAN rendezvous. A multi-homed peer
         // also sends ordinary `claimable: false` presence on its other meshes;
@@ -11936,31 +11959,35 @@ impl Mesh {
         // refused it as a non-LAN claim. `peer_claimable_networks` is already
         // the authoritative per-network union used to render the button — use
         // that same fact for delivery.
-        let public_allowed = self.ownership.public_claims_allowed();
-        let claim_network = {
-            let st = self.state.lock();
-            claim_network_for_peer(
-                &st.peer_claimable_networks,
-                pubkey_part(&node),
-                public_allowed,
-            )
+        let route = claim_route(
+            &self.state.lock().peer_claimable_networks,
+            &node,
+            self.ownership.public_claims_allowed(),
+            public_once,
+        )?;
+        let ClaimRoute::Send(claim_network) = route else {
+            return Ok(Some("confirm_public"));
         };
-        let Some(claim_network) = claim_network else {
-            return Err(
-                "this device was not discovered as claimable on the local network — put both \
-                 machines on the same LAN, or enable \"Allow claiming over the public mesh\" \
-                 in Fleet settings on this machine"
-                    .into(),
-            );
-        };
+        self.send_claim(node, claim_network).await?;
+        Ok(None)
+    }
+
+    async fn send_claim(
+        self: &Arc<Self>,
+        node: String,
+        claim_network: String,
+    ) -> Result<Instant, String> {
+        let me = self.local_node_id().ok_or("mesh not ready")?;
         // Record that we're now awaiting this device's `Claimed` confirmation,
         // so the inbound handler honours only a confirmation we actually
-        // solicited (see `pending_claims` / the `Claimed` arm). Recorded before
-        // the send; if the send fails the peer never answers, so the leftover
-        // entry is harmless.
-        self.pending_claims
-            .lock()
-            .insert(pubkey_part(&node).to_string());
+        // solicited. A failed send must not leave a new pending claim.
+        let now = Instant::now();
+        let deadline = now + CLAIM_REPLY_TIMEOUT;
+        {
+            let mut pending = self.pending_claims.lock();
+            pending.retain(|_, until| *until > now);
+            pending.insert(pubkey_part(&node).to_string(), deadline);
+        }
         tracing::info!("claiming {} (sending ownership claim)", short_id(&node));
         let msg = ControlMessage::Ownership(OwnershipControl::Claim { owner: me.into() });
         // When the exact LAN rendezvous is stuck at `sighted`, its proven
@@ -11973,8 +12000,16 @@ impl Mesh {
         } else {
             claim_network
         };
-        self.send_control_on_network(&node, &delivery_network, &msg)
-            .await
+        let result = self
+            .send_control_on_network(&node, &delivery_network, &msg)
+            .await;
+        if result.is_err() {
+            let mut pending = self.pending_claims.lock();
+            if pending.get(pubkey_part(&node)) == Some(&deadline) {
+                pending.remove(pubkey_part(&node));
+            }
+        }
+        result.map(|()| deadline)
     }
 
     /// Front-end command: claim a **remote** device by the claim code its
@@ -11984,7 +12019,15 @@ impl Mesh {
     /// device's claimable presence, sends the claim, waits for it to land
     /// in the fleet, and tears the rendezvous down again either way.
     pub async fn claim_via_code(self: &Arc<Self>, code: String) -> Result<(), String> {
-        if !self.ownership.public_claims_allowed() {
+        self.request_code_claim(code, false).await
+    }
+
+    pub(crate) async fn request_code_claim(
+        self: &Arc<Self>,
+        code: String,
+        public_once: bool,
+    ) -> Result<(), String> {
+        if !public_once && !self.ownership.public_claims_allowed() {
             return Err(
                 "remote claiming is off on this device — enable \"Allow claiming over the \
                  public mesh\" in Fleet settings first"
@@ -12029,7 +12072,6 @@ impl Mesh {
     async fn claim_via_code_inner(self: &Arc<Self>, network: &str) -> Result<(), String> {
         // Wait for the device's claimable presence on the rendezvous.
         const DISCOVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(75);
-        const CLAIM_DEADLINE: std::time::Duration = std::time::Duration::from_secs(45);
         const POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
         let discover_by = std::time::Instant::now() + DISCOVER_DEADLINE;
@@ -12051,11 +12093,12 @@ impl Mesh {
             "remote claim: found claimable device {} on the rendezvous",
             short_id(&target)
         );
-        self.claim(target.clone()).await?;
+        // The code authorizes exactly this rendezvous, even if another
+        // claimable advert for the same peer arrives while joining it.
+        let claimed_by = self.send_claim(target.clone(), network.to_owned()).await?;
 
         // The `Claimed` reply mints the fleet key and records the member —
         // that's the durable signal the claim landed.
-        let claimed_by = std::time::Instant::now() + CLAIM_DEADLINE;
         loop {
             let claimed = self
                 .ownership
@@ -12076,7 +12119,7 @@ impl Mesh {
         }
     }
 
-    /// A claimable node whose last-seen network is `network`, if any.
+    /// A node with an active claimable advert specifically on `network`, if any.
     fn claimable_on_network(&self, network: &str) -> Option<String> {
         let st = self.state.lock();
         let session = st.session.as_ref()?;
@@ -12085,9 +12128,9 @@ impl Mesh {
             .filter(|p| p.claimable)
             .map(|p| p.node.to_string());
         claimables.find(|id| {
-            st.peer_networks
+            st.peer_claimable_networks
                 .get(pubkey_part(id))
-                .is_some_and(|net| net == network)
+                .is_some_and(|nets| nets.contains(network))
         })
     }
 
@@ -12548,6 +12591,47 @@ impl Mesh {
     /// another of your machines can adopt it. Re-advertises immediately.
     pub async fn set_claimable(self: &Arc<Self>, on: bool) -> Result<bool, String> {
         self.ownership.set_claim_mode(on);
+        Ok(self.publish_claim_state().await)
+    }
+
+    /// Limit temporary public discovery to ordinary meshes the user reviewed.
+    /// The deadline is checked on every advert and claim, even if the timer
+    /// wakes late. Hold no strong node reference while waiting.
+    pub(crate) async fn offer_public_once(
+        self: &Arc<Self>,
+        mut networks: Vec<String>,
+    ) -> Result<bool, String> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        {
+            let st = self.state.lock();
+            networks.retain(|id| {
+                id != LOCAL_CLAIM_NETWORK_ID
+                    && !id.starts_with("amsclaim-")
+                    && !crate::cec::is_cec_network(id)
+                    && !direct::managed(id)
+                    && st.networks.contains(id)
+            });
+        }
+        if self.ownership.public_claims_allowed() {
+            return Err("Public claiming is already enabled on this device".into());
+        }
+        if !self.ownership.offer_once(networks, until) {
+            return Err("Check that this device is unowned and still on a joined mesh".into());
+        }
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep_until(until.into()).await;
+            if let Some(mesh) = weak.upgrade() {
+                if mesh.ownership.expire_offer(until) {
+                    mesh.publish_claim_state().await;
+                }
+            }
+        });
+        self.publish_claim_state().await;
+        Ok(self.ownership.offering_publicly())
+    }
+
+    async fn publish_claim_state(self: &Arc<Self>) -> bool {
         // A deliberate new claim-mode transition starts a fresh bounded repair
         // window for any LAN peer that is still stuck at Sighted.
         self.local_claim_repairs.lock().clear();
@@ -12565,7 +12649,7 @@ impl Mesh {
         // edge matters for removing a fallback claim advert after claim mode
         // is cancelled.
         self.refresh_peer_networks().await;
-        Ok(claimable)
+        claimable
     }
 
     /// Front-end command: flip **this device's** public-claims setting —
@@ -12759,7 +12843,9 @@ impl Mesh {
     /// claimer) only when public claims are deliberately enabled **on this
     /// device**.
     fn claim_network_allowed(&self, network: &str) -> bool {
-        network == LOCAL_CLAIM_NETWORK_ID || self.ownership.public_claims_allowed()
+        network == LOCAL_CLAIM_NETWORK_ID
+            || self.ownership.public_claims_allowed()
+            || self.ownership.offered_on(network)
     }
 
     /// An ordinary transport may carry a LAN Claim only while the daemon's
@@ -23822,25 +23908,47 @@ fn fold_scoped_claimable(
     claimable
 }
 
-/// Pick the exact network that authorized the Claim button. LAN always wins;
-/// a public claim-advertising network is eligible only when this device opted
-/// into public claiming. Sorting keeps the choice deterministic if a peer is
-/// simultaneously present on more than one permitted rendezvous.
-fn claim_network_for_peer(
+fn take_claim_confirmation(
+    pending: &mut HashMap<String, Instant>,
+    peer: &str,
+    now: Instant,
+) -> bool {
+    pending
+        .remove(pubkey_part(peer))
+        .is_some_and(|until| now < until)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ClaimRoute {
+    Send(String),
+    ConfirmPublic,
+}
+
+/// A challenge is possible only if this particular device actually advertised
+/// an offer. Legacy clients without a confirmation UI must still fail closed.
+fn claim_route(
     claims: &HashMap<String, HashSet<String>>,
     peer: &str,
     public_allowed: bool,
-) -> Option<String> {
-    let networks = claims.get(pubkey_part(peer))?;
+    public_once: Option<bool>,
+) -> Result<ClaimRoute, &'static str> {
+    let networks = claims
+        .get(pubkey_part(peer))
+        .filter(|nets| !nets.is_empty())
+        .ok_or("this device is no longer offering itself for adoption")?;
     if networks.contains(LOCAL_CLAIM_NETWORK_ID) {
-        return Some(LOCAL_CLAIM_NETWORK_ID.to_string());
+        return Ok(ClaimRoute::Send(LOCAL_CLAIM_NETWORK_ID.to_string()));
     }
     if !public_allowed {
-        return None;
+        match public_once {
+            None => return Err("public claiming is off on this device"),
+            Some(false) => return Ok(ClaimRoute::ConfirmPublic),
+            Some(true) => {}
+        }
     }
-    let mut networks = networks.iter().cloned().collect::<Vec<_>>();
-    networks.sort();
-    networks.into_iter().next()
+    // Stable choice if the same device offers itself on several public meshes.
+    let network = networks.iter().min().expect("nonempty claim networks");
+    Ok(ClaimRoute::Send(network.clone()))
 }
 
 /// The try-order for sending to one peer: its slot (last proven network)
@@ -24881,17 +24989,53 @@ mod tests {
             ]),
         );
 
-        assert_eq!(
-            claim_network_for_peer(&claims, peer, false).as_deref(),
-            Some(LOCAL_CLAIM_NETWORK_ID),
-            "an unrelated last-seen mesh must not steal a LAN claim",
-        );
+        for once in [None, Some(false), Some(true)] {
+            assert_eq!(
+                claim_route(&claims, peer, false, once),
+                Ok(ClaimRoute::Send(LOCAL_CLAIM_NETWORK_ID.to_string())),
+                "a public mesh must not steal a LAN claim",
+            );
+        }
         claims.get_mut(peer).unwrap().remove(LOCAL_CLAIM_NETWORK_ID);
-        assert_eq!(claim_network_for_peer(&claims, peer, false), None);
+        assert!(claim_route(&claims, peer, false, None).is_err());
         assert_eq!(
-            claim_network_for_peer(&claims, peer, true).as_deref(),
-            Some("ordinary-share"),
+            claim_route(&claims, peer, true, None),
+            Ok(ClaimRoute::Send("ordinary-share".into())),
         );
+    }
+
+    #[test]
+    fn claim_confirmation_expires_and_is_consumed_only_by_the_selected_peer() {
+        let now = Instant::now();
+        let deadline = now + CLAIM_REPLY_TIMEOUT;
+        let mut pending = HashMap::from([("desktop".into(), deadline)]);
+        assert!(!take_claim_confirmation(&mut pending, "other", now));
+        assert!(take_claim_confirmation(&mut pending, "desktop", now));
+        assert!(!take_claim_confirmation(&mut pending, "desktop", now));
+        pending.insert("desktop".into(), deadline);
+        assert!(!take_claim_confirmation(&mut pending, "desktop", deadline));
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn public_confirmation_is_per_attempt_and_requires_a_live_advert() {
+        let mut claims = HashMap::new();
+        let peer = "browser";
+        fold_scoped_claimable(&mut claims, peer, "studio", true);
+        for _ in 0..2 {
+            assert_eq!(
+                claim_route(&claims, peer, false, Some(false)),
+                Ok(ClaimRoute::ConfirmPublic),
+            );
+            assert_eq!(
+                claim_route(&claims, peer, false, Some(true)),
+                Ok(ClaimRoute::Send("studio".into())),
+            );
+        }
+        assert!(claim_route(&claims, "other", false, Some(true)).is_err());
+        fold_scoped_claimable(&mut claims, peer, "studio", false);
+        assert!(claim_route(&claims, peer, false, Some(true)).is_err());
+        assert!(claim_route(&claims, peer, false, Some(false)).is_err());
     }
 
     #[test]

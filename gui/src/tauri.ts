@@ -1296,10 +1296,10 @@ export async function pickKvmMediaImage(): Promise<string | null> {
  *  backend couldn't deliver the ask (device dropped offline, no shared
  *  network) so the UI can say so instead of waiting forever. No-op in web
  *  mode (the store simulates the claim on the demo graph). */
-export async function claimNode(node: string): Promise<void> {
+export async function claimNode(node: string, publicOnce = false): Promise<"confirm_public" | null | void> {
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("claim_node", { node });
+  return invoke<"confirm_public" | null>("claim_node", { node, publicOnce });
 }
 
 /** Persist an outbound grant to a person so it survives a restart — what
@@ -1385,25 +1385,25 @@ export async function requestNodeRefresh(node?: string): Promise<void> {
 
 /** Put this device into / out of claim mode so another of your machines can
  *  adopt it. Returns whether it's now claimable (null in web mode). */
-export function setClaimable(claimable: boolean): Promise<boolean | null> {
-  return tryInvoke<boolean>("set_claimable", { claimable });
+export function setClaimable(claimable: boolean, publicMeshes?: string[]): Promise<boolean | null> {
+  return isTauri() ? invokeReq<boolean>("set_claimable", { claimable, publicMeshes }) : Promise.resolve(null);
 }
 
 /** Flip this device's claims-over-the-public-mesh setting. Strictly
  *  device-local (never fleet-synced; no remote peer can flip it). Returns
  *  the new value (null in web mode). */
 export function setPublicClaims(on: boolean): Promise<boolean | null> {
-  return tryInvoke<boolean>("set_public_claims", { on });
+  return isTauri() ? invokeReq<boolean>("set_public_claims", { on }) : Promise.resolve(null);
 }
 
 /** Claim a remote device by the claim code shown on it. Joins the code's
  *  randomized rendezvous network, claims the device, and leaves again —
  *  throws with an actionable message when nothing answered or the device
  *  declined. No-op in web mode. */
-export async function claimViaCode(code: string): Promise<void> {
+export async function claimViaCode(code: string, publicOnce = false): Promise<void> {
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("claim_via_code", { code });
+  await invoke("claim_via_code", { code, publicOnce });
 }
 
 /** Point a KVM appliance at the machine it controls — binds `node` (the KVM)

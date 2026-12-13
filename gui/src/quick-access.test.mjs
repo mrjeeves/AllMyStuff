@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import assert from "node:assert/strict";
+import { visibleFleets } from "./public-claim.ts";
 import { alwaysOnStatus } from "./always-on.ts";
 import { board, boardKey, starterKeys, overviewKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
 import { pages, primaryTasks, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
@@ -247,4 +248,29 @@ test("four displays use the host's two-by-two positions, preserving selection or
   assert.deepEqual(layout.boxes.map(b => [b.left, b.top]), [[.5,.5], [0,0], [.5,0], [0,.5]]);
   assert.ok(layout.boxes.every(b => b.width === .5 && b.height === .5));
   assert.equal(screenLayout(screens.map(() => ({}))), null);
+});
+
+test("Devices is a restorable Tasks page immediately after Remote control", () => {
+  assert.equal(primaryTasks[primaryTasks.indexOf("remote") + 1], "devices");
+  const storage = workspaceStorage();
+  saveWorkspace(storage, "tasks", "devices");
+  assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "devices" });
+  assert.equal(taskLocation(readWorkspace(storage).task).page, "devices");
+});
+
+test("public offer review counts visible fleets by owner across meshes, never by name", () => {
+  const profiles = [
+    { node: "root-12345", label: "Laptop", fleet_name: "Studio" },
+    { node: "a", label: "Desktop", owner: "root", fleet_name: "Studio" },
+    { node: "b", label: "Tablet", owner: "a" },
+    { node: "c", label: "PC", owner: "other", fleet_name: "Studio" },
+    { node: "visitor", label: "Unclaimed" },
+    { node: "absent", label: "Offline", owner: "elsewhere", fleet_name: "Lab" },
+  ];
+  const canonical = id => id.split("-")[0];
+  const visible = new Set(["root", "a", "b", "visitor"]);
+  assert.deepEqual(visibleFleets(visible, profiles, canonical), ["Studio"]);
+  visible.add("c");
+  assert.deepEqual(visibleFleets(visible, profiles, canonical), ["Studio", "Studio"]);
+  assert.deepEqual(visibleFleets(new Set(), profiles, canonical), []);
 });

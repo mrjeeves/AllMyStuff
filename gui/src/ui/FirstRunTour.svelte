@@ -64,10 +64,11 @@
   onMount(() => {
     deviceName = app.identity?.label || app.localNode?.label || "";
     const outside = (event: Event) => {
+      if (app.publicReview) return;
       if (event.target instanceof Element && event.target.closest("[data-first-run]")) return;
       onClose();
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !app.publicReview) onClose(); };
     // The spotlight is paint-only. An outside interaction dismisses the tour
     // and the original event still reaches the control the user picked.
     window.addEventListener("pointerdown", outside, true);
@@ -124,7 +125,7 @@
     error = "";
     try {
       await app.setLocalClaimable(on);
-      if (offering !== on) error = on ? "Couldn’t make this device claimable." : "Couldn’t stop claiming.";
+      if (!app.publicReview && offering !== on) error = on ? "Couldn’t make this device claimable." : "Couldn’t stop claiming.";
     } finally {
       busy = false;
     }
@@ -172,6 +173,11 @@
   {:else if step === "fleet"}
     {#if offering}
       <p role="status"><strong>{deviceName.trim()}</strong> is ready to claim. On a device in your fleet, open <strong>Tasks → Overview → Add device</strong> and select it.</p>
+      {#if app.publicOffer}
+        <p>Offering on joined meshes for up to five minutes.</p>
+      {:else if connected && !preview && !app.publicClaims}
+        <button class="btn" onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
+      {/if}
       <div class="actions">
         <button class="skip" disabled={!connected || busy} onclick={() => offerDevice(false)}>Stop offering</button>
         <button class="btn primary" disabled={busy} onclick={onClose}>Done</button>

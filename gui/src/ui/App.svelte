@@ -52,6 +52,8 @@
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
   import FilesWorkspace from "./FilesWorkspace.svelte";
+  import PublicClaimReview from "./PublicClaimReview.svelte";
+  import RefreshProgress from "./RefreshProgress.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
   import FirstRunTour, { FIRST_RUN_KEY } from "./FirstRunTour.svelte";
@@ -111,13 +113,9 @@
 
   let infoOpen = $state(false);
 
-  // The refresh button only spins briefly on click — the real progress lives in
-  // the 3-step panel that floats over the graph (driven by app.restartFlow).
-  let refreshSpin = $state(false);
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
-  const tasks = $derived(app.uiMode === "tasks");
-  const taskPage = $derived(tasks ? app.taskLocation.page : null);
+  const taskPage = $derived(app.taskLocation.page);
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
@@ -192,10 +190,7 @@
   }
 
   function refresh() {
-    refreshSpin = true;
-    setTimeout(() => (refreshSpin = false), 650);
-    // Header refresh means "bring me current": reconnect the mesh and perform
-    // a real release-feed check in parallel.
+    if (app.refreshing) return;
     void Promise.allSettled([
       app.restartNetwork(),
       ...(isMobile() ? [] : [app.checkUpdates(), app.loadAlwaysOn()]),
@@ -324,20 +319,6 @@
       </div>
     </div>
 
-    <div class="experience-toggle" role="group" aria-label="Workspace mode">
-      {#each [
-        ["tasks", "Tasks", "Quick access and everyday tasks"],
-        ["devices", "Devices", "Device graph and connection tools"],
-      ] as choice}
-        <button
-          class:lit={app.uiMode === choice[0]}
-          aria-pressed={app.uiMode === choice[0]}
-          title={choice[2]}
-          onclick={() => app.setUiMode(choice[0] as typeof app.uiMode)}
-        >{choice[1]}</button>
-      {/each}
-    </div>
-
     <div class="actions" data-tauri-drag-region={frame.drag}>
       <!-- The clock-skew warning: this machine's clock is well out of line
            with its peers' (estimated passively from traffic that was already
@@ -362,16 +343,12 @@
           <span>{app.claimables.length}<span class="claim-label"> to claim</span></span>
         </button>
       {/if}
-      <!-- The refresh control: reconnect the live network(s) — leave and
-           re-join from the parked config, a clean transport restart for when
-           a network goes quiet. (Scanning *this* machine's hardware now lives
-           in its device drawer, above "Its stuff".) -->
       <div class="tools" data-tauri-drag-region={frame.drag}>
         <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
-        <button class="btn refresh" class:spinning={refreshSpin} onclick={refresh} title="Restart mesh: reconnect" aria-label="Restart mesh">↻</button>
+        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={refresh} title="Rescan this device and refresh connections" aria-label="Refresh">↻</button>
         <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
           ⚙
         </button>
@@ -392,6 +369,7 @@
         </div>
       {/snippet}
     </TasksWorkspace>
+    <RefreshProgress />
     <RoomPanel />
   </main>
 
@@ -413,6 +391,9 @@
 
   {#if app.settingsOpen}
     <SettingsPanel />
+  {/if}
+  {#if app.publicReview}
+    <PublicClaimReview mode={app.publicReview} />
   {/if}
   {#if app.claimSheet}
     <ClaimSheet />
@@ -501,7 +482,7 @@
   }
   .topbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     container: toolbar / inline-size;
     align-items: center;
     gap: 1rem;
@@ -513,13 +494,12 @@
     z-index: 30;
   }
   .topbar.framed {
-    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
     padding: 0 0 0 1rem;
     user-select: none;
     gap: .7rem;
   }
   /* AppKit keeps the traffic lights at a fixed point size, independent of
-     text scaling. Inset the brand only, keeping the mode switch centered. */
+     text scaling. Leave room for them beside the brand. */
   :global(html.mac-titlebar) { --traffic-lights: 88px; }
   :global(html.mac-titlebar) .topbar.framed {
     padding-inline: 1rem;
@@ -537,7 +517,7 @@
     grid-area: 2 / 1;
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   }
-  .with-frame:has(> :global(.scrim)) .topbar :is(.experience-toggle, .nudge, .tools) {
+  .with-frame:has(> :global(.scrim)) .topbar :is(.nudge, .tools) {
     visibility: hidden;
   }
   .framed .actions { flex-wrap: nowrap; }
@@ -550,13 +530,11 @@
   @container toolbar (width < 49rem) {
     .framed .claim-label { display: none; }
     .framed .actions, .framed .tools { gap: .25rem; }
-    .framed .experience-toggle button { min-width: 3.6rem; padding-inline: .36rem; }
   }
   @container toolbar (width < 39rem) {
     .framed .brandtext { display: none; }
     .framed .tools .btn { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
     .framed .nudge { font-size: 13px; padding: 4px; }
-    .framed .experience-toggle button { min-width: 0; font-size: 14px; }
   }
   .brand {
     display: flex;
@@ -588,40 +566,6 @@
   .tag {
     font-size: 0.72rem;
     color: var(--ink-faint);
-  }
-  .experience-toggle {
-    margin-left: auto;
-    display: inline-grid;
-    grid-template-columns: repeat(2, 1fr);
-    align-items: center;
-    gap: 0.2rem;
-    padding: 0.25rem;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
-    background: linear-gradient(180deg, var(--surface-2), var(--surface));
-    color: var(--ink);
-    box-shadow: var(--shadow-sm);
-  }
-  .experience-toggle button {
-    position: relative;
-    min-width: 4.2rem;
-    padding: 0.32rem 0.5rem;
-    border-radius: var(--r-sm);
-    border: 0;
-    background: transparent;
-    color: var(--ink);
-    font-size: 0.78rem;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    opacity: 0.76;
-    transition: opacity 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
-  }
-  .experience-toggle button:hover { opacity: 0.8; }
-  .experience-toggle button.lit {
-    opacity: 1;
-    color: var(--accent-ink);
-    background: var(--accent-soft);
-    box-shadow: inset 0 1px 4px oklch(0 0 0 / 0.28);
   }
   @container toolbar (width < 57rem) {
     .tag, .ver { display: none; }
@@ -726,7 +670,7 @@
     padding: 0.5rem 0.7rem;
   }
   .refresh.spinning {
-    animation: refresh-spin 0.65s ease;
+    animation: refresh-spin .9s linear infinite;
   }
   @keyframes refresh-spin {
     to {
@@ -866,12 +810,6 @@
     }
     .actions {
       margin-left: auto;
-    }
-    .experience-toggle {
-      order: 3;
-      flex: 1 1 100%;
-      margin: 0 auto;
-      width: min(19rem, 100%);
     }
   }
 

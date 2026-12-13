@@ -557,6 +557,11 @@
             >
               {st.offering ? "🔓 Stop offering" : "🔒 Make claimable"}
             </button>
+            {#if app.publicOffer}
+              <p class="hint">Offering on joined meshes for up to five minutes.</p>
+            {:else if !app.publicClaims && app.backendConnected}
+              <button class="btn small" onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
+            {/if}
           {/if}
         {:else if fleetKvm && canEvictHere}
           <p class="hint">KVMs are fixed-role fleet appliances. They can be evicted, but never promoted or demoted.</p>

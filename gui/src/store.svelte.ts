@@ -23,6 +23,7 @@ import {
 } from "./catalog";
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
+import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
@@ -695,6 +696,9 @@ class AppStore {
   /** Node-owned durable shares, including their authoritative authoring
    *  direction. Relationships retain the compatible union used by routing. */
   private durableShares = $state<Share[]>([]);
+  sharingRecords = $derived.by(() => sharingRecords(
+    this.sharePartners, this.durableShares, key => this.machineByAnyId(key),
+  ));
   private fleetProfiles = new FleetProfiles();
   private profileDetails = $state.raw(this.fleetProfiles.records);
   /** Display only. Access checks and share operations use the original keys. */
@@ -863,6 +867,28 @@ class AppStore {
   shareFlowInitialCaps = $state<ShareCap[]>([]);
   private shareFlowExpected: string[] = [];
   private shareFlowLink = "";
+  private shareFlowRecipient = "";
+  private recipientKey(receiver: string | null) {
+    const node = receiver && this.node(receiver);
+    if (!node) return "";
+    return node.relationship.kind === "shared" ? node.relationship.person.id : this.personFor(node).id;
+  }
+
+  private sameShareRecipient(receiver: string) {
+    const link = this.directConnection(receiver);
+    const same = link ? link.id === this.shareFlowLink
+      : !this.shareFlowLink && this.recipientKey(receiver) === this.shareFlowRecipient;
+    if (!same) {
+      this.toast("warn", "The recipient changed. Reopen the share.");
+      return false;
+    }
+    const current = this.deviceSelection(this.shareFlowSender, receiver);
+    if (current.length !== this.shareFlowExpected.length || current.some(g => !this.shareFlowExpected.includes(g.id))) {
+      this.toast("warn", "Access changed. Reopen the share to review the latest items.");
+      return false;
+    }
+    return true;
+  }
   /** The durable, named folders/drives this share exposes. Each minted id is
    *  opaque outside the source machine; paths are kept only for the local
    *  builder display and never enter a grant. */
@@ -2795,9 +2821,10 @@ class AppStore {
     }
 
     if (snap.direct && !sameMeshSnapshot(this.direct, snap.direct)) {
+      const previouslyLinked = new Set(this.directDevices.keys());
       this.direct = snap.direct;
       for (const n of this.catalog.nodes) {
-        if (n.relationship.kind === "shared" && n.relationship.person.id.startsWith("direct:") &&
+        if (n.relationship.kind === "shared" && previouslyLinked.has(canonicalNodeId(n.id)) &&
             !this.directConnection(n.id)) {
           n.relationship = { kind: "unclaimed" };
           if (n.networks?.every(name => name === "Direct connection") ?? true) {
@@ -3084,6 +3111,7 @@ class AppStore {
     }
     const link = this.directConnection(this.shareFlowReceiver);
     this.shareFlowLink = link?.id ?? "";
+    this.shareFlowRecipient = this.recipientKey(this.shareFlowReceiver);
     this.shareFlowExpected = this.deviceSelection(this.shareFlowSender, this.shareFlowReceiver).map(g => g.id);
     const existing = this.existingShareCaps(this.shareFlowSender, this.shareFlowReceiver);
     this.shareFlowInitialCaps = [...new Set([...existing, ...(caps ?? [])])];
@@ -3117,7 +3145,7 @@ class AppStore {
     for (const n of this.catalog.nodes) {
       if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id)) continue;
       const link = this.directConnection(n.id);
-      if (!link && !n.owner && n.relationship.kind !== "shared") continue;
+      if (!link && !n.owner && !n.fleetId && n.relationship.kind !== "shared") continue;
       const group = this.receiverFleet(n.id);
       if (!group) continue;
       const label = friendlyDeviceLabel(n.id, n.label);
@@ -3157,31 +3185,40 @@ class AppStore {
     if (!senderId || !receiverId) return [];
     const link = this.directConnection(receiverId);
     const key = canonicalNodeId(senderId);
-    if (link) {
-      if (!this.isMe(senderId)) return link.sources?.[key] ?? [];
-      return this.durableShares.find(s => s.person.id === "direct:" + link.remote.anchor)?.out_grants ?? [];
+    if (link && !this.isMe(senderId)) return link.sources?.[key] ?? [];
+    const peer = link?.remote.anchor ?? canonicalNodeId(receiverId);
+    if (!this.isMe(senderId)) {
+      return this.direct.meshSources?.[key]?.find(r => r.nodes.includes(peer))?.grants ?? [];
     }
-    const rel = this.node(receiverId)?.relationship;
-    if (rel?.kind !== "shared") return [];
-    return this.sharePartners.find(p => p.person.id === rel.person.id)?.sharedByYou
-      .map(row => row.grant).filter(g => !!g.capability && this.capNodeOf(g.capability) === key) ?? [];
+    const record = this.durableShares.find(s => s.out_grants?.length && s.nodes?.some(n => canonicalNodeId(n) === peer))
+      ?? this.durableShares.find(s => s.person.id === "person:" + peer || s.person.id === "direct:" + peer);
+    if (record?.out_grants) return record.out_grants;
+    const rel = this.nodeByCanonical(peer)?.relationship;
+    return rel?.kind === "shared" ? this.sharePartners.find(p => p.person.id === rel.person.id)?.sharedByYou.map(r => r.grant) ?? [] : [];
   }
 
   shareSourceReady(senderId: string | null, receiverId: string | null) {
+    if (!senderId || !this.isMyDevice(senderId)) return false;
+    if (!receiverId) return true;
+    if (this.isMe(senderId)) return true;
     const link = this.directConnection(receiverId);
-    if (!link || !senderId || this.isMe(senderId)) return true;
+    const key = canonicalNodeId(senderId);
     return (this.myFleetRole === "owner" || this.myFleetRole === "manager")
-      && !!this.machineByAnyId(senderId)?.online && !!link.sources?.[canonicalNodeId(senderId)];
+      && !!this.machineByAnyId(senderId)?.online
+      && (link ? !!link.sources?.[key] : !!this.direct.meshSources?.[key]);
   }
 
-  async replaceDeviceShare(sender: string, receiver: string, grants: Grant[], expected: string[]) {
-    const link = this.directConnection(receiver);
-    if (!link || !this.shareSourceReady(sender, receiver)) {
-      this.toast("warn", "The source is unavailable. Reopen the share when it reconnects.");
+  shareRoute(receiver: string) {
+    return this.directConnection(receiver)?.id ?? "mesh:" + canonicalNodeId(receiver);
+  }
+
+  async replaceDeviceShare(sender: string, receiver: string, grants: Grant[], expected: string[], route = this.shareRoute(receiver)) {
+    if (route !== this.shareRoute(receiver) || !this.shareSourceReady(sender, receiver)) {
+      this.toast("warn", "The source or recipient changed. Review this share again.");
       return false;
     }
     try {
-      await sharingConnection({action:"replace", id:link.id, source:sender, grants, expected});
+      await sharingConnection({action:"replace", id:route, source:sender, grants, expected});
       await this.refreshSession();
       return true;
     } catch (reason) {
@@ -3239,8 +3276,8 @@ class AppStore {
   }
 
   /** The exact sites already granted from `sender` to this receiving fleet.
-   *  Legacy broad `:sites` grants hydrate as every currently exposed site so
-   *  the next Save transparently narrows them to explicit per-site grants. */
+   *  Older broad `:sites` grants hydrate as every currently exposed site so
+   *  editing the site list can replace them with explicit per-site grants. */
   existingShareSites(senderId: string | null, receiverNodeId: string | null): SiteAdvert[] {
     if (!senderId || !receiverNodeId) return [];
     const source = this.node(senderId);
@@ -3407,7 +3444,8 @@ class AppStore {
    *  PROVIDES its screen/audio (and CONSUMES the receiver's input for control);
    *  Terminal/Files/Sites ride a generic grant carrying a `<device>:<kind>`
    *  capability. */
-  private shareCapGrants(person: string, cap: ShareCap, sender: string, senderLabel: string): Grant[] {
+  shareCapGrants(person: string, cap: ShareCap, sender: string, senderLabel: string,
+      folders = this.shareFlowFolders, sites = this.shareFlowSites): Grant[] {
     const mkExact = (media: MediaKind, role: GrantRole, capability: string, what: string): Grant => {
       return {
         id: scopedGrantId(person, media, role, capability),
@@ -3435,18 +3473,18 @@ class AppStore {
         // is one folder, named by the id its own machine minted, and the
         // sharer's node resolves that id back to a path locally. No path is
         // in the grant, so a grant can't be read as "where their files are".
-        if (this.shareFlowFolders.length === 0) return [];
+        if (!folders.length) return [];
         // Files move from this source folder TO the receiving fleet. A
         // `provide` grant hosts that folder without implying the destination
         // shares any storage back.
-        return this.shareFlowFolders.map((folder) =>
+        return folders.map((folder) =>
           mk("storage", "provide", `folder:${folder.id}`, `share ${folder.label}`),
         );
       }
       case "terminal":
         return [mk("generic", "provide", "terminal", "use its terminal")];
       case "sites":
-        return this.shareFlowSites.map((site) =>
+        return sites.map((site) =>
           mk("generic", "provide", `site:${site.id}`, `share ${site.label}`),
         );
     }
@@ -3468,6 +3506,16 @@ class AppStore {
     if (grant.media === "generic" && suffix === "terminal") return "terminal";
     if (grant.media === "generic" && (suffix === "sites" || suffix.startsWith("site:"))) return "sites";
     return null;
+  }
+
+  shareFlowChanges(caps: ShareCap[]) {
+    const sender = this.shareFlowSender;
+    const receiver = this.shareFlowReceiver;
+    return shareChanges({
+      caps: this.existingShareCaps(sender, receiver),
+      folders: this.existingShareFolders(sender, receiver),
+      sites: this.existingShareSites(sender, receiver),
+    }, {caps, folders: this.shareFlowFolders, sites: this.shareFlowSites});
   }
 
   /** Start the share: grant the receiving FLEET access to my sender device's
@@ -3502,19 +3550,8 @@ class AppStore {
       return 0;
     }
     const link = this.directConnection(receiver);
-    if ((link?.id ?? "") !== this.shareFlowLink) {
-      this.toast("warn", "The receiving fleet changed. Reopen the share.");
-      return 0;
-    }
-    // Establish the share with the receiver's fleet/person, then record the
-    // console grants on it (a grant authorizes the whole fleet).
-    if (recv.relationship.kind !== "shared") this.markShared(receiver);
-    const rel = this.node(receiver)?.relationship;
-    if (!rel || rel.kind !== "shared") {
-      this.toast("warn", "Couldn't establish the share");
-      return 0;
-    }
-    const person = link ? { id: "direct:" + link.remote.anchor, name: link.remote.name } : rel.person;
+    if (!this.sameShareRecipient(receiver)) return 0;
+    const person = {id: "person:" + (link?.remote.anchor ?? canonicalNodeId(receiver))};
     const senderLabel = this.node(sender)?.label ?? "device";
 
     // Reconcile against what's chosen: grant the selected consoles, revoke the
@@ -3522,6 +3559,7 @@ class AppStore {
     // it. The console's own pieces no longer need reconciling against each
     // other (they are one cap now), so nothing implies anything here.
     const want = new Set(caps);
+    const { edited } = this.shareFlowChanges(caps);
     // `shareCapGrants` mints nothing for Files without a folder, which would
     // make the toggle look accepted and hand over precisely nothing. Say so
     // instead — a share nobody can open is worse than a refused one.
@@ -3529,93 +3567,34 @@ class AppStore {
       this.toast("warn", "Add at least one folder or drive to share first");
       return 0;
     }
-    if (want.has("sites") && this.shareFlowSites.length === 0) {
+    if (want.has("sites") && edited.has("sites") && this.shareFlowSites.length === 0) {
       this.toast("warn", "Choose at least one exposed site to share first");
       return 0;
     }
-    const ALL: ShareCap[] = ["console", "files", "terminal", "sites"];
     const grantKey = (g: Grant) => screenShareKey(g) ?? g.id;
     const desired = new Map<string, Grant>();
-    for (const cap of ALL) {
+    // Keep the original scopes (including screen-only and older broad site
+    // rules) when editing a different category. Rebuilding a partial console
+    // from its toggle alone would silently grant input and clipboard.
+    for (const grant of this.deviceSelection(sender, receiver)) {
+      const key = this.shareCapForGrant(grant, sender);
+      if (!key || !edited.has(key)) desired.set(grantKey(grant), grant);
+    }
+    for (const cap of edited) {
       if (!want.has(cap)) continue;
       for (const grant of this.shareCapGrants(person.id, cap, sender, senderLabel)) {
         desired.set(grantKey(grant), grant);
       }
     }
 
-    if (link) {
-      return await this.replaceDeviceShare(sender,receiver,[...desired.values()],this.shareFlowExpected) ? want.size : 0;
-    }
-
-    // Grants are person-wide and may be stored on any one of that person's
-    // device relationships. Reconcile all of them, then add only genuinely
-    // missing grants to the currently selected receiver relationship.
-    const existing: { holder: string; grant: Grant }[] = [];
-    for (const node of this.catalog.nodes) {
-      if (
-        node.relationship.kind !== "shared" ||
-        node.relationship.person.id !== person.id
-      ) {
-        continue;
-      }
-      for (const grant of node.relationship.grants) {
-        if (this.shareCapForGrant(grant, sender)) existing.push({ holder: node.id, grant });
-      }
-    }
-    for (const { holder, grant } of existing) {
-      if (!desired.has(grantKey(grant))) this.revokeGrant(holder, grant.id);
-    }
-    const retained = new Set(
-      existing.filter(({ grant }) => desired.has(grantKey(grant))).map(({ grant }) => grantKey(grant)),
-    );
-    for (const grant of desired.values()) {
-      if (!retained.has(grantKey(grant))) this.grant(receiver, grant);
-    }
-    // No toast — on success the builder closes and the share shows up inline:
-    // the grant rows in the device drawer's "What X can do", the Sharing pane,
-    // and the console buttons on the fleet's cards.
-    return want.size;
+    return await this.replaceDeviceShare(sender,receiver,[...desired.values()],this.shareFlowExpected) ? want.size : 0;
   }
 
-  /** Stop the share: revoke every console grant my sender device gave the
-   *  receiving fleet (the persistent permission, not a live route). Returns how
-   *  many grants were pulled so the builder can close on success (its own
-   *  disappearance — and the now-empty grant list behind it — is the feedback);
-   *  only the nothing-to-stop case keeps a toast, since it's a soft failure. */
   async stopShareFlow(): Promise<number> {
     const sender = this.shareFlowSender;
     const receiver = this.shareFlowReceiver;
-    if (!receiver) return 0;
-    if ((this.directConnection(receiver)?.id ?? "") !== this.shareFlowLink) return 0;
-    if (sender && this.shareFlowLink) {
-      return await this.replaceDeviceShare(sender,receiver,[],this.shareFlowExpected) ? 1 : 0;
-    }
-    const recv = this.node(receiver);
-    if (!recv || recv.relationship.kind !== "shared") {
-      this.toast("warn", "Nothing to stop");
-      return 0;
-    }
-    const personId = recv.relationship.person.id;
-    const senderCanon = sender ? canonicalNodeId(sender) : null;
-    const toRevoke: { holder: string; grant: Grant }[] = [];
-    for (const node of this.catalog.nodes) {
-      if (
-        node.relationship.kind !== "shared" ||
-        node.relationship.person.id !== personId
-      ) {
-        continue;
-      }
-      for (const grant of node.relationship.grants) {
-        if (!grant.capability) continue;
-        const grantNode = this.capNodeOf(grant.capability);
-        if (!senderCanon || grantNode === senderCanon) {
-          toRevoke.push({ holder: node.id, grant });
-        }
-      }
-    }
-    for (const { holder, grant } of toRevoke) this.revokeGrant(holder, grant.id);
-    if (!toRevoke.length) this.toast("warn", "Nothing to stop");
-    return toRevoke.length;
+    if (!sender || !receiver || !this.sameShareRecipient(receiver)) return 0;
+    return await this.replaceDeviceShare(sender,receiver,[],this.shareFlowExpected) ? 1 : 0;
   }
 
   /** When a real backend is connected, fire the actual mesh route offer.
@@ -4852,9 +4831,10 @@ class AppStore {
     );
   }
 
-  sharedDriveGrants = $derived.by(() => this.sharePartners.filter(({ person, nodes }) => {
-    const link = this.directConnection(nodes[0]?.id);
-    return !link || person.id === "direct:" + link.remote.anchor;
+  sharedDriveGrants = $derived.by(() => this.sharingRecords.filter(({ person }) => {
+    if (!person.id.startsWith("direct:")) return true;
+    const link = this.directConnection(person.id.slice(7));
+    return !!link && person.id === "direct:" + link.remote.anchor;
   }).flatMap(({ person, sharedByYou }) => sharedByYou
     .filter(({ grant }) => grant.media === "storage" && grant.capability?.includes(":folder:"))
     .map(({ grant }) => ({ person, grant }))));
@@ -5255,7 +5235,18 @@ class AppStore {
    *  [`isShareOutGrant`] uses in the Sharing UI) so an old grant can never
    *  manufacture Remote/Drives access to every computer in their fleet. */
   private shareInGrantsFor(node: MeshNode): Grant[] {
-    return this.shareGrantsFor(node).filter((grant) => !this.isShareOutGrant(grant));
+    const grants = this.shareGrantsFor(node).filter((grant) => !this.isShareOutGrant(grant));
+    if (this.directConnection(node.id)) {
+      // The graph has only one relationship slot. While the sender still
+      // uses an older share, keep its own explicitly scoped offers usable.
+      const id = canonicalNodeId(node.id);
+      const saved = this.durableShares.find(s => s.person.id === "person:" + id);
+      for (const grant of saved?.in_grants ?? []) {
+        if (grant.capability && this.capNodeOf(grant.capability) === id
+          && !this.isShareOutGrant(grant) && !grants.some(g => g.id === grant.id)) grants.push(grant);
+      }
+    }
+    return grants;
   }
 
   /** Named folder mounts this other fleet explicitly shared from `node`.
@@ -10961,7 +10952,7 @@ class AppStore {
    *  that person lends its identity, so names stay stable. */
   personFor(node: MeshNode): Person {
     const link = this.directConnection(node.id);
-    if (link) return { id: "direct:" + canonicalNodeId(node.id), name: link.remote.name };
+    if (link) return { id: "person:" + canonicalNodeId(node.id), name: link.remote.name };
     const ownerKey = canonicalNodeId(node.owner ?? node.id);
     const id = `person:${ownerKey}`;
     for (const n of this.catalog.nodes) {
@@ -11020,15 +11011,25 @@ class AppStore {
     // Keep the empty set too: a full snapshot that removes the final share
     // must clear the UI's directional source of truth rather than retaining a
     // stale previous snapshot.
-    if (!sameMeshSnapshot(this.durableShares, shares)) this.durableShares = shares;
-    if (!shares.length && !this.direct.links.length) return;
     const byPerson = new Map(shares.map((s) => [s.person.id, s]));
+    if (!sameMeshSnapshot(this.durableShares, shares)) {
+      // Retiring the last saved grant can remove its record entirely.
+      // Only clear previously persisted records, never pending invitations.
+      const retired = new Set(this.durableShares.map(s => s.person.id).filter(id => !byPerson.has(id)));
+      if (retired.size) for (const node of this.catalog.nodes) {
+        if (node.relationship.kind === "shared" && retired.has(node.relationship.person.id)) {
+          node.relationship = { kind: "unclaimed" };
+        }
+      }
+      this.durableShares = shares;
+    }
+    if (!shares.length && !this.direct.links.length) return;
     for (const n of this.catalog.nodes) {
       if (n.kind === "this" || this.isMe(n.id)) continue;
       if (n.relationship.kind === "mine") continue;
       if (this.directConnection(n.id)) {
         const person = this.personFor(n);
-        const grants = byPerson.get(person.id)?.grants ?? [];
+        const grants = (byPerson.get(person.id) ?? byPerson.get("direct:" + canonicalNodeId(n.id)))?.grants ?? [];
         if (n.relationship.kind !== "shared" || n.relationship.person.id !== person.id ||
             !sameMeshSnapshot(n.relationship.grants, grants)) {
           n.relationship = { kind: "shared", person, grants: [...grants] };
@@ -11044,8 +11045,9 @@ class AppStore {
       // the provide-grant the console buttons read, and never redrew. Checking
       // the node's own id first also gives it *its own* grants (device-scoped),
       // not a sibling's, when several of a fleet's devices share separately.
-      const share =
-        byPerson.get(`person:${canonicalNodeId(n.id)}`) ?? byPerson.get(this.personFor(n).id);
+      const share = byPerson.get(`person:${canonicalNodeId(n.id)}`)
+        ?? shares.find(s => s.nodes?.some(id => sameMachine(n.id,id)))
+        ?? byPerson.get(this.personFor(n).id);
       if (share && (n.relationship.kind !== "shared"
         || !sameMeshSnapshot(n.relationship.person, share.person)
         || !sameMeshSnapshot(n.relationship.grants, share.grants))) {

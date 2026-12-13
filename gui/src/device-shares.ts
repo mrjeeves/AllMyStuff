@@ -1,6 +1,7 @@
-import type { Grant, MeshNode, Person } from "./types";
-import type { SharePartner } from "./store.svelte";
+import type { Grant, MeshNode, Person, Share } from "./types";
 import type { DirectConnection } from "./tauri";
+import type { ShareCap } from "./store.svelte";
+import type { Choice } from "./sharing-grid";
 import type { FleetIdentity } from "./fleet-order";
 
 type Row = { grant: Grant; node: { id: string } };
@@ -18,7 +19,6 @@ export interface Resource<T extends Row> {
 }
 export interface DeviceShare<T extends Row> {
   source: string;
-  recipient?: Person;
   items: Resource<T>[];
 }
 
@@ -42,14 +42,46 @@ export function deviceShares<T extends Row>(
       || (g.media === "clipboard" && scope === "clipboard");
     const kind: ResourceKind = consolePart ? "remote" : scope === "terminal" ? "terminal"
       : scope.startsWith("site:") || scope === "sites" ? "sites" : g.media === "storage" ? "files" : "sharing";
-    const key = consolePart ? "console" : g.id;
+    // The same resource may arrive under a personal ID and again through
+    // the signed connection. Keep both records for search and revocation.
+    const key = consolePart ? "console" : at > 0 ? JSON.stringify([g.media,g.role,scope]) : g.id;
     const label = kind === "remote" ? "Remote Control" : kind === "terminal" ? "Terminal"
+      : scope === "sites" ? "All sites" : scope === "files" ? "Files"
       : (g.label || scope || g.media).replace(/^.*?: share /, "");
     const item = group.get(key) ?? {kind, label, rows: [] as T[]};
     if (!item.rows.some(r => r.grant.id === g.id)) item.rows.push(row);
     group.set(key, item);
   }
-  return Array.from(groups, ([source, items]) => ({source, items: [...items.values()]}));
+  return Array.from(groups, ([source, items]) => {
+    const console = items.get("console");
+    if (console) {
+      const has = (media: string) => console.rows.some(r => r.grant.media === media);
+      if (!has("input") || !has("display")) {
+        const labels = {display:"Screen view", input:"Input", audio:"Audio", clipboard:"Clipboard"};
+        console.label = Object.entries(labels).filter(([key]) => has(key)).map(([,label]) => label).join(" + ");
+      }
+    }
+    return {source, items: [...items.values()]};
+  });
+}
+
+/** One checkbox can own multiple wire grants (including old monitor IDs).
+ * Preserve every original grant when a different checkbox changes. */
+export function choices(grants: Grant[], sender: string, canonical: (key: string) => string): Choice[] {
+  const groups = deviceShares(grants.map(grant => ({grant,node:{id:sender}})),sender,canonical);
+  return groups.flatMap(group => group.items.map(item => {
+    const grants = item.rows.map(row => row.grant);
+    const first = grants[0];
+    const cap = first.capability ?? "";
+    const scope = cap.slice(cap.indexOf(":")+1);
+    let key = "other:" + first.id;
+    if (group.source === canonical(sender)) {
+      if (item.kind === "remote" && item.label === "Remote Control") key = "console";
+      if (item.kind === "terminal") key = "terminal";
+      if (scope.startsWith("site:") || scope.startsWith("folder:")) key = scope;
+    }
+    return {key, label:item.label,grants};
+  }));
 }
 
 type SharingFleet = { key: string; name: string; labels: string[] };
@@ -101,20 +133,88 @@ export function sharingFleetHints(fleets: SharingFleet[]) {
   return hints;
 }
 
+type Item = {id: string; label: string};
+type Selection = {caps: ShareCap[]; folders: Item[]; sites: Item[]};
+
+/** Preview and save use the same comparison. Never compare display names or
+ * turn an untouched older category into a newly issued permission. */
+export function shareChanges(before: Selection, after: Selection) {
+  function items(s: Selection) {
+    const out = new Map<string, {cap: ShareCap; label: string}>();
+    for (const cap of s.caps) {
+      if (cap === "console" || cap === "terminal") {
+        out.set(cap, {cap, label: cap === "console" ? "Remote Control" : "Terminal"});
+      } else {
+        for (const item of cap === "files" ? s.folders : s.sites) {
+          out.set(cap + ":" + item.id, {cap, label:item.label});
+        }
+      }
+    }
+    return out;
+  }
+  const prev = items(before);
+  const next = items(after);
+  const edited = new Set<ShareCap>();
+  function difference(a: typeof prev, b: typeof prev) {
+    const labels: string[] = [];
+    for (const [id, item] of a) if (!b.has(id)) {
+      edited.add(item.cap);
+      labels.push(item.label);
+    }
+    return labels;
+  }
+  const added = difference(next, prev);
+  const removed = difference(prev, next);
+  // An older all-sites permission can be present with no live services.
+  for (const cap of [...before.caps, ...after.caps]) {
+    if (before.caps.includes(cap) !== after.caps.includes(cap)) edited.add(cap);
+  }
+  return { added, removed, edited, count:next.size };
+}
+
+type Partner = {
+  person: Person; nodes: MeshNode[]; bound?: string[];
+  sharedByYou: Row[]; sharedWithYou: Row[];
+};
+
+/** Graph nodes have one relationship slot. An offline sender may have none,
+ * and a new direct connection takes priority over its older relationship.
+ * Read every saved record without manufacturing a device or editing rights. */
+export function sharingRecords(live: Partner[], saved: Share[], machine: (id: string) => MeshNode | undefined) {
+  const records = new Map(live.map(p => [p.person.id, p]));
+  for (const share of saved) {
+    if (!share.out_grants || !share.in_grants) continue;
+    const person = share.person;
+    const previous = records.get(person.id);
+    const key = person.id.replace(/^(person|direct):/, "");
+    const holder = previous?.nodes[0] ?? machine(key) ?? {id:key};
+    const nodes = previous?.nodes ?? [];
+    const rows = (grants: Grant[]) => grants.map(grant => ({grant,node:holder}));
+    records.set(person.id, { person, nodes, bound: share.nodes,
+      sharedByYou: rows(share.out_grants), sharedWithYou: rows(share.in_grants) });
+  }
+  return [...records.values()];
+}
+
+export function itemCount(groups: DeviceShare<Row>[]) {
+  return groups.reduce((n, group) => n + group.items.length, 0);
+}
+
 type Connection = {
   id: string; name: string; audience: string; link?: DirectConnection;
   members: Map<string, { id: string; label: string; node?: MeshNode }>;
   partners: Person[];
   targets: MeshNode[];
-  sent: SharePartner["grants"]; received: SharePartner["grants"];
+  sent: Row[]; received: Row[];
 };
 
 /** Build the sidebar, both directions and the device list together. Never
  * use an inferred member as a recipient, or rewrite a row's grant holder. */
 export function sharingConnections(
-  partners: SharePartner[], links: DirectConnection[], local: string,
+  partners: Partner[], links: DirectConnection[], local: string,
   identify: (person: Person) => FleetIdentity, machine: (id: string) => MeshNode | undefined,
   canonical: (id: string) => string,
+  available: MeshNode[] = [],
 ) {
   const groups = new Map<string, Connection>();
   function connection(group: FleetIdentity, link?: DirectConnection): Connection {
@@ -139,17 +239,30 @@ export function sharingConnections(
       member(c, d.key, d.label, node);
       if (node) c.targets.push(node);
     }
-    const node = machine(anchor);
-    if (node) c.sent = Object.values(link.sources ?? {}).flatMap(grants => grants.map(grant => ({node, grant})));
+    const node = machine(anchor) ?? {id:anchor};
+    c.sent = Object.entries(link.sources ?? {}).filter(([id]) => canonical(id) !== canonical(local))
+      .flatMap(([, grants]) => grants.map(grant => ({node, grant})));
   }
 
   const byDevice = new Map<string, Connection>();
-  const outbound = new Map(partners.map(p => [p.person.id, p.sharedByYou]));
+  for (const c of groups.values()) for (const id of c.members.keys()) byDevice.set(id,c);
+  for (const node of available) {
+    const key = canonical(node.id);
+    if (byDevice.has(key)) continue;
+    const c = connection(identify({id:"person:"+key,name:node.fleetOwner || node.label}));
+    byDevice.set(key,c);
+    member(c,key,node.label,node);
+    c.targets.push(node);
+  }
   for (const p of partners) {
     // A legacy partner can still list a device that has since moved.
     // Its current fleet gets the device and incoming sources. Existing
     // outbound permissions and revocation stay with the saved recipient.
     const recipient = connection(identify(p.person));
+    if (!p.nodes.length && !p.person.id.startsWith("direct:")) {
+      const key = p.person.id.replace(/^person:/,"");
+      member(recipient,key,p.person.name);
+    }
     recipient.partners.push(p.person);
     for (const node of p.nodes) {
       const id = canonical(node.id);
@@ -159,8 +272,8 @@ export function sharingConnections(
       member(current, id, node.label, node);
       if (!current.targets.some(d => canonical(d.id) === id)) current.targets.push(node);
     }
-    for (const row of p.sharedByYou) {
-      if (!recipient.sent.some(r => r.grant.id === row.grant.id)) recipient.sent.push(row);
+    if (!recipient.link || !p.person.id.startsWith("direct:") || p.person.id === "direct:" + recipient.link.remote.anchor) {
+      recipient.sent.push(...p.sharedByYou);
     }
   }
 
@@ -187,13 +300,7 @@ export function sharingConnections(
   ).map(c => ({
     ...c,
     devices: [...c.members.values()],
-    // A legacy fleet can contain independently editable recipients. Keep
-    // each Manage action paired with its actual outbound record.
-    outgoing: !c.link && c.partners.length > 1
-      ? c.partners.flatMap(person => deviceShares(
-          outbound.get(person.id) ?? [], local, canonical,
-        ).map(g => ({ ...g, recipient: person })))
-      : deviceShares(c.sent, local, canonical),
+    outgoing: deviceShares(c.sent, local, canonical),
     incoming: deviceShares(c.received, null, canonical),
   }));
 }

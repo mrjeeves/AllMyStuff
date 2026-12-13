@@ -1,381 +1,431 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import { app, canonicalNodeId } from "../../store.svelte";
-  import { clipboardWrite, sharingConnection } from "../../tauri";
+  import { app, canonicalNodeId as canon } from "../../store.svelte";
+  import { clipboardWrite, sharingConnection, pickDriveFolder, shareFolderFrom } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
-  import { displayName, type MeshNode } from "../../types";
+  import { displayName, isAppNode, type MeshNode } from "../../types";
   import { sharingDirectory } from "../../fleet-groups";
-  import type { Item } from "./catalog";
+  import { connectDisplay, type Item } from "./catalog";
+  import { choices, itemCount } from "../../device-shares";
+  import { diffSelection, toggleChoice, type Draft, type Choice } from "../../sharing-grid";
   import Icon from "./Icon.svelte";
+  import RemoteHelp from "./RemoteHelp.svelte";
+  import RemoteFolderPicker from "../RemoteFolderPicker.svelte";
+  import "./sharing.css";
 
+  import ConnectFleet from "./ConnectFleet.svelte";
+
+  let connecting = $state(false);
   let { initial }: { initial?: Item } = $props();
   const number = useSupportNumber();
-  const canConnect = $derived(!app.fleetNetworkId || app.myFleetRole === "owner" || app.myFleetRole === "manager");
   let selected = $state("");
   let searching = $state("");
-  let editing = $state(false);
-  let digits = $state("");
+  let opened = $state(false);
+  let more = $state("");
+  let expanded = $state("");
   let pending = $state(false);
-  let error = $state("");
-  let removing = $state("");
-  let detail = $state<HTMLElement>();
-  let input = $state<HTMLInputElement>();
-
-  const grouped = (s: string) => s.replace(/(\d{3})(?=\d)/g, "$1 ");
-  const count = (n: number) => n + (n === 1 ? " device" : " devices");
+  let picking = $state<Draft>();
+  let drafts = $state<Record<string,Draft>>({});
+  let undo = $state<Record<string,Draft>>({});
+  let notice = $state("");
+  let removing = $state(false);
+  const colors = ["#ff6cba","#82cdfa","#63e19c","#af9cff"];
+  const count = (n: number) => n + (n === 1 ? " item" : " items");
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
   const directory = $derived(sharingDirectory());
   const connections = $derived(directory.connections);
+  type Connection = typeof connections[number];
+  type Group = Connection["outgoing"][number];
+  function labelFor(id: string) {
+    const n = app.machineByAnyId(id);
+    return n ? displayName(n) : id.slice(0,10) + "…";
+  }
+  function openResource(node: MeshNode | undefined, item: Group["items"][number]) {
+    if (!node?.online) return;
+    if (item.kind === "remote" && app.consoleAccess(node).remote) return () => connectDisplay(node);
+    if (item.kind === "terminal" && app.consoleAccess(node).terminal) return () => app.openTerminal(node.id);
+    if (item.kind === "files") {
+      const id = item.rows[0].grant.capability?.split(":folder:")[1];
+      if (id && app.sharedFoldersFrom(node).some(folder => folder.id === id)) {
+        return () => app.openTask("files", "Available", "folder:" + canon(node.id) + ":" + id);
+      }
+      if (app.filesAllowed(node)) return () => app.openFiles(node.id);
+    }
+    if (item.kind === "sites") {
+      const id = item.rows[0].grant.capability?.split(":site:")[1];
+      return () => app.openTask("sites", undefined, id ? "service:" + canon(node.id) + ":" + id : undefined);
+    }
+    return undefined;
+  }
   const filtered = $derived(connections.filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
-    ...c.sent.map(r => r.grant.label), ...c.received.map(r => r.grant.label)]
+    ...c.partners.map(p => p.name),
+    ...[...c.outgoing,...c.incoming].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])]
     .join(" ").toLowerCase().includes(searching.trim().toLowerCase())));
   const current = $derived(filtered.find(c => c.id === selected)
     ?? filtered.find(c => initial?.grant && initial.filter === "With you"
       && c.received.some(row => row.grant.id === initial?.grant))
     ?? filtered.find(c => initial?.partner && c.partners.some(p => p.id === initial?.partner)) ?? filtered[0]);
   let lastInitial = $state<string>();
+  let lastFleet = $state("");
   $effect(() => {
     if (initial?.key !== lastInitial) {
       lastInitial = initial?.key;
       selected = searching = "";
     }
+    if (lastFleet !== (current?.id ?? "")) {
+      lastFleet = current?.id ?? "";
+      more = expanded = notice = "";
+      undo = drafts = {};
+      removing = false;
+      picking = undefined;
+    }
   });
-  function sourceLabel(source: MeshNode | undefined, key: string, grantLabel: string, saved?: string) {
-    const label = source && displayName(source);
-    if (label && !label.startsWith(key.slice(0, 8))) return label;
-    const prefix = grantLabel.includes(": ") ? grantLabel.split(": ")[0] : "";
-    return saved || prefix || label || "Offline device";
+  const online = (c: Connection) => c.devices.filter(d => d.node?.online).length;
+  const routes = $derived.by(() => {
+    const active = new Set(app.normalNetworks.map(n => app.meshLabel(n)));
+    return [...new Set(current?.devices.flatMap(d => d.node?.networks ?? []) ?? [])].filter(name => active.has(name));
+  });
+  const routeName = $derived([current?.link && "Direct", routes.length && routes.length + (routes.length===1 ? " mesh" : " meshes")].filter(Boolean).join(" + ") || "No route");
+  const sources = $derived(app.catalog.nodes.filter(n => isAppNode(n) && app.isMyDevice(n.id) && !app.isKvm(n))
+    .sort((a,b) => Number(app.isMe(b.id)) - Number(app.isMe(a.id)) || a.label.localeCompare(b.label)));
+
+  function source(c:Connection, node:MeshNode): Draft {
+    const sender = node.id;
+    const key = canon(sender);
+    const bound = app.isMe(sender) ? app.sharingRecords.find(p => p.sharedByYou.length && c.partners.some(peer=>peer.id===p.person.id))?.bound
+      : app.direct.meshSources?.[key]?.find(r => r.nodes.some(n => c.members.has(canon(n))))?.nodes;
+    const receiver = c.link?.remote.anchor || bound?.[0] || c.targets.find(n => n.online)?.id || c.devices[0]?.id || "";
+    const route = app.shareRoute(receiver);
+    const original = app.deviceSelection(sender, receiver);
+    const options:Choice[] = choices(original, sender, canon);
+    const selected = options.map(o => o.key);
+    const name = displayName(node);
+    const person = "person:" + canon(receiver);
+    for (const cap of ["console","terminal"] as const) {
+      if (!selected.includes(cap)) options.push({key:cap,label:cap==="console" ? "Remote Control" : "Terminal",
+        grants:app.shareCapGrants(person,cap,sender,name),available:app.shareFlowCapAvailable(sender,cap)});
+    }
+    for (const site of app.availableShareSites(sender)) {
+      const id = "site:" + site.id;
+      const known = options.find(o => o.key === id);
+      if (known) known.detail = ":" + site.port;
+      else options.push({key:id,label:site.label,detail:":"+site.port,grants:app.shareCapGrants(person,"sites",sender,name,[],[site])});
+    }
+    return {sender, receiver, route, name, original, options, selected};
+  }
+  const rows = $derived(current ? sources.map(node => ({node,row:drafts[node.id] ?? source(current!,node)})) : []);
+  const changes = $derived(Object.values(drafts).map(diffSelection).filter(d => d.changes.length));
+  const total = $derived(changes.reduce((n,d) => n + d.changes.length,0));
+  const dirty = $derived(total > 0 || pending || !!picking);
+  function toggle(row:Draft,key:string) {
+    drafts[row.sender] = toggleChoice(row,key);
+    notice = "";
+    undo = {};
+  }
+  async function folder(row:Draft, path?:string,label?:string) {
+    const fleet = current?.id;
+    if (!path && !app.isMe(row.sender)) { picking = row; return; }
+    pending = true;
+    picking = undefined;
+    try {
+      path ||= await pickDriveFolder("Choose a folder or drive to share") || "";
+      if (!path || current?.id !== fleet) return;
+      label ||= path.split(/[\\/]/).filter(Boolean).at(-1)?.replace(/:$/, "") || "Shared drive";
+      const mount = await shareFolderFrom(row.sender,path,label);
+      if (!mount?.id || current?.id !== fleet) return;
+      const key = "folder:" + mount.id;
+      if (row.selected.includes(key)) return;
+      const option = {key,label:mount.label || label,detail:path,grants:app.shareCapGrants(
+        "person:" + canon(row.receiver),"files",row.sender,row.name,[{...mount,path}])};
+      toggle({...row,options:[...row.options.filter(o=>o.key!==key),option]},key);
+    } catch(e) { app.toast("warn",String(e)); }
+    finally { pending = false; }
   }
 
-  async function choose(id: string) {
-    selected = id;
-    removing = "";
-    await tick();
-    if (detail && detail.clientWidth < 580) detail.scrollIntoView({block: "nearest"});
-  }
-  async function act(payload: Parameters<typeof sharingConnection>[0]) {
-    if (pending) return;
+  async function apply() {
+    if (pending || !current) return;
     pending = true;
-    error = "";
+    const fleet = current.id;
+    const saved: Record<string,Draft> = {};
+    const edits = changes;
     try {
-      const direct = await sharingConnection(payload);
-      if (payload.action === "invite") {
-        editing = false;
-        digits = "";
+      for (const {row,next} of edits) {
+        if (current?.id !== fleet) break;
+        if (!await app.replaceDeviceShare(row.sender,row.receiver,next,row.original.map(g => g.id),row.route)) break;
+        const before = new Set(row.original.map(g=>g.id));
+        saved[row.sender] = {...row,original:next,selected:row.options.filter(o=>o.grants.some(g=>before.has(g.id))).map(o=>o.key)};
+        delete drafts[row.sender];
       }
-      if (payload.action === "accept") {
-        const request = app.direct.requests.find(r => r.ticket === payload.ticket);
-        const link = direct.links.find(l => l.number === request?.number);
-        selected = link ? "direct:" + link.id : "";
+      if (current?.id === fleet) {
+        undo = saved;
+        const n = Object.keys(saved).length;
+        if (n === edits.length) {
+          drafts = {};
+          notice = "Changes applied";
+        } else notice = n ? "Saved on " + n + " devices. Review the remaining changes." : "No changes confirmed. Discard to reload the latest access.";
       }
-      removing = "";
+    } finally {pending=false;}
+  }
+
+  async function disconnect(id:string) {
+    pending=true;
+    try {
+      await sharingConnection({action:"remove",id});
       await app.refreshSession();
-    } catch (reason) {
-      error = String(reason);
-    } finally { pending = false; }
+    } catch(e) {app.toast("warn",String(e));}
+    finally {pending=false;removing=false;}
   }
   async function copyNumber() {
     try { await clipboardWrite(number.raw); app.toast("ok","Number copied"); }
     catch { app.toast("warn","Couldn’t copy your number"); }
   }
-  function offer(device: MeshNode, source = app.localId) {
-    app.openShareFlow(source, device.id, app.existingShareCaps(source, device.id));
-  }
 </script>
 
-<header>
-  <div class="heading">
-    <h1>Sharing</h1>
-    <small>Connect your fleets, then choose what to share from each device.</small>
-  </div>
-  {#if number.formatted}
-    <button class="number" title="Copy your number" onclick={copyNumber}>Your number <b>{number.formatted}</b></button>
-  {:else if number.error}
-    <button class="btn small" onclick={number.retry}>Retry number</button>
-  {/if}
-  <button class="btn add" aria-expanded={editing} onclick={async () => {
-    editing = !editing; error = ""; await tick(); input?.focus();
-  }}><Icon name="add" size={16} /> Connect a fleet</button>
-</header>
-
-{#snippet visibility()}
-  {#if canConnect}
-    <small>Both fleets will appear in Devices. You choose what to share separately.{#if !app.fleetNetworkId} This computer is a fleet of one.{/if}</small>
-  {:else}
-    <small>A fleet owner or manager needs to approve the connection.</small>
-  {/if}
+{#snippet dot(live: boolean)}
+  <span aria-hidden="true" class="dot" class:on={live}></span>
 {/snippet}
 
-{#if editing}
-  <form class="invite" onsubmit={e => { e.preventDefault(); void act({ action: "invite", number: digits }); }}>
-    <div class="line">
-      <label>Their nine-digit number
-        <input bind:this={input} inputmode="numeric" autocomplete="off" placeholder="000 000 000"
-          value={grouped(digits)} oninput={e => {
-            digits = e.currentTarget.value.replace(/\D/g, "").slice(0,9);
-            e.currentTarget.value = grouped(digits);
-          }} />
-      </label>
-      <button class="btn small" type="button" onclick={() => editing = false}>Cancel</button>
-      <button class="btn primary" disabled={pending || !canConnect || digits.length !== 9 || digits === number.raw}>{pending ? "Sending…" : "Send request"}</button>
-    </div>
-    {@render visibility()}
-    <small>Use the same number as Support. This sends a Sharing request only.</small>
-  </form>
+{#snippet machine(name:string,live:boolean,note:string)}
+  <div class="machine">
+    <span class="glyph"><Icon name="remote" />{@render dot(live)}</span>
+    <div><strong>{name}</strong>{#if note}<small>{note}</small>{/if}</div>
+  </div>
+{/snippet}
+
+{#snippet caret()}
+  <span class="caret" aria-hidden="true"></span>
+{/snippet}
+
+{#if connecting}
+  <ConnectFleet caption="Show fleet" close={()=>connecting=false} proceed={id=>{
+    searching="";
+    selected="direct:"+id;
+  }}/>
 {/if}
-{#if error || app.direct.notice}<p class="warn" role="status">{error || app.direct.notice}</p>{/if}
-{#each app.direct.requests as r (r.ticket)}
-  <section class="invite">
-    <div class="line">
-      <div class="grow">
-        <h2>{r.inbound ? r.preview.name + " wants to connect" : "Waiting for approval"}</h2>
-        <small>{grouped(r.number)} · {r.inbound ? r.preview.device : "You’re showing " + count(r.preview.count)}
-          {#if r.inbound} · {count(r.preview.count)}{/if}</small>
-      </div>
-      <div class="code">Compare codes <b>{grouped(r.code)}</b></div>
-    </div>
-    {#if r.inbound && !r.accepting}{@render visibility()}{/if}
-    <div class="line">
-      <small class="grow">{r.inbound ? "Confirm the code with the other person before accepting." : "Read this code to the person you’re connecting with."}</small>
-      <button class="btn small" disabled={pending || r.accepting} onclick={() => act({action:"decline",ticket:r.ticket})}>
-        {r.inbound ? "Decline" : "Cancel request"}
-      </button>
-      {#if r.inbound}
-        <button class="btn primary" disabled={pending || r.accepting || !canConnect} onclick={() => act({action:"accept",ticket:r.ticket})}>
-          {r.accepting ? "Connecting…" : "Connect fleets"}
-        </button>
-      {/if}
-    </div>
-  </section>
-{/each}
-
-<div class="layout">
-  <nav aria-label="Sharing connections">
-    {#if connections.length > 5 || searching}
-      <input type="search" placeholder="Find a person or share" aria-label="Find a person or share" bind:value={searching} />
+<div id="ams-inline-sharing">
+  <header class="bar">
+    <h1>Sharing</h1>
+    {#if number.formatted}
+      <button class="number hrow" title="Copy your number" onclick={copyNumber}>Your number <strong>{number.formatted}</strong></button>
+    {:else if number.error}
+      <button class="txt" onclick={number.retry}>Retry number</button>
     {/if}
-    {#each filtered as c,i (c.id)}
-      {@const total = c.outgoing.length + c.incoming.length}
-      {#if !i || !!filtered[i-1].link !== !!c.link}
-        <div class="line caption">{c.link ? "Connected fleets" : "Existing shares"}
-          <span class="count">{filtered.filter(f => !!f.link === !!c.link).length}</span>
-        </div>
-      {/if}
-      <button class="person line" aria-current={c === current ? "true" : undefined} onclick={() => choose(c.id)}>
-        <span class="avatar" data-tint={i % 4}>{initials(c.name)}</span>
-        <span class="grow">
-          <strong>{c.name}</strong>
-          {#if directory.hints.has(c.id)}<small class="fleet-hint">{directory.hints.get(c.id)}</small>{/if}
-          <small>{count(c.devices.length)} · {total ? total + (total === 1 ? " share" : " shares") : "No shares"}</small>
-        </span>
-        <i class:live={c.devices.some(d => d.node?.online)}></i>
-      </button>
-    {/each}
-    {#if directory.recipients.some(f => !connections.some(c => c.id === f.key))}
-      <button class="another" onclick={() => app.openShareFlow(null,null)}>Share with another fleet…</button>
-    {/if}
-  </nav>
-  {#if current}
-    {@const c = current}
-    {@const link = c.link}
-    {@const hint = directory.hints.get(c.id)}
-    {@const receivers = c.targets.filter(n => app.canReceiveShare(n.id))}
-    {@const first = receivers.find(n => c.id === "fleet:person:" + canonicalNodeId(n.id))
-      ?? receivers.find(n => n.online) ?? receivers[0]}
-    {@const revoking = c.partners.find(p => p.id === removing)}
-    {#key c.id}
-    <article bind:this={detail}>
-      <div class="identity">
-        <div class="line">
-          <span class="avatar" data-tint={filtered.indexOf(c) % 4}>{initials(c.name)}</span>
-          <div class="grow">
-            <h2>{c.audience}{#if hint} <span class="fleet-hint">· {hint}</span>{/if}</h2>
-            <small><span class:up={c.devices.some(d => d.node?.online)}>{c.devices.filter(d => d.node?.online).length} of {count(c.devices.length)} online</span>{#if link} · {grouped(link.number)}{/if}</small>
-          </div>
-          {#if first}
-            <button class="btn primary push" aria-label={"Share with " + directory.title(c.id, c.name)} onclick={() => offer(first)}><Icon name="add" size={15}/> Share with {c.name}</button>
-          {/if}
-        </div>
-      </div>
-      <div class="blocks">
-        {#each [true,false] as out}
-          {@const shares = out ? c.outgoing : c.incoming}
-          <section class:incoming={!out}>
-            <div class="line">
-              <span class="arrow"><Icon name="up" size={16}/></span>
-              <h3>{out ? "Shared by you" : "Shared with you"}</h3>
-              <span class="count">{shares.length}</span>
+    <button class="pill" disabled={dirty} onclick={()=>connecting=true}>
+      <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
+    </button>
+  </header>
 
-            </div>
-            {#each shares as group (JSON.stringify([group.source, group.recipient?.id]))}
-              {@const holder = group.items[0].rows[0].node}
-              {@const source = app.machineByAnyId(group.source)}
-              {@const sourceName = sourceLabel(source, group.source, group.items[0].rows[0].grant.label ?? "",
-                (out ? link?.local : link?.remote)?.devices.find(d => d.key === group.source)?.label)}
-              {@const ready = app.shareSourceReady(group.source, holder.id)}
-              <div class="device-share" class:highlight={group.items.some(item => item.rows.some(row => row.grant.id === initial?.grant))}>
-                <div class="machine"><Icon name="remote" size={20}/></div>
-                <div class="grow">
-                  <strong>{sourceName}</strong>
-                  {#if group.recipient}<small>Shared with {group.recipient.name}</small>{/if}
-                  <div class="resources">
-                    {#each group.items as item}
-                      <span class="resource"><Icon name={item.kind} size={14}/>{item.label}</span>
-                    {/each}
-                  </div>
-                </div>
-                {#if out}
-                  {#if ready && source && app.isMyDevice(source.id)}
-                    <button class="btn small" onclick={() => offer(holder, source.id)}><Icon name="edit" size={13}/> Manage</button>
-                  {:else}
-                    <small>{source?.online ? "Edit on source" : "Source offline"}</small>
-                  {/if}
-                {:else if source}
-                  <button class="btn small" onclick={() => app.focusNode(source.id)}>Show device <Icon name="next" size={13}/></button>
-                {:else}
-                  <small>Offline</small>
-                {/if}
-              </div>
-            {:else}
-              <p>{out ? "You haven’t shared anything with this fleet yet." : "Nothing shared with you yet."}</p>
-            {/each}
-          </section>
+  <div class="body">
+    <nav class="directory" class:opened aria-label="Fleets">
+      <button class="sidebutton" aria-expanded={opened} onclick={()=>opened=!opened}>
+        {current ? directory.title(current.id,current.name) : "Choose a fleet"} {@render caret()}
+      </button>
+      <div class="navContent">
+        <div class="navTitle spread">FLEETS <span class="count">{filtered.length}</span></div>
+        <label class="lookup hrow"><Icon name="search" />
+          <input type="search" disabled={dirty} aria-label="Find a fleet, device or item" placeholder="Find a fleet, device or item" bind:value={searching} />
+        </label>
+        {#each filtered as c (c.id)}
+          {@const out = itemCount(c.outgoing)}
+          {@const inc = itemCount(c.incoming)}
+          <button class="person" aria-current={current?.id===c.id} disabled={dirty && current?.id!==c.id}
+            title={dirty ? "Apply or discard your changes first" : c.audience} onclick={()=>{selected=c.id;opened=false}}>
+            <span class="avatar" style:--tint={colors[connections.indexOf(c)%colors.length]}>{initials(c.name)}</span>
+            <span class="contact"><strong>{c.name}</strong>
+              {#if directory.hints.has(c.id)}<em>{directory.hints.get(c.id)}</em>{/if}
+              <span class="stats">
+                {#if out}<span><b>↗</b> {out} by you</span>{/if}
+                {#if inc}<span><b class="cyan">↙</b> {inc} with you</span>{/if}
+                {#if !out && !inc}No items shared{/if}
+              </span>
+            </span>
+            {#if online(c)}{@render dot(true)}{/if}
+          </button>
+        {:else}
+          <div class="nothing">{searching ? "No matching fleets" : "No other fleets yet"}</div>
         {/each}
       </div>
-      <section class="access">
-        <h3>{link ? "Devices and connection" : "Devices and access"}</h3>
-        <div class="devices">
-          {#each c.devices as n (n.id)}
-            <button disabled={!n.node} onclick={() => app.focusNode(n.id)} title={n.node ? "Show in Devices" : "Offline device"}>
-              <Icon name="remote" size={16} /> {n.node ? displayName(n.node) : n.label} <i class:live={n.node?.online}></i>{#if !n.node?.online}<small>Offline</small>{/if}
-            </button>
-          {/each}
-        </div>
-        <footer class="line">
-        <small class="grow">{link ? "Both fleets can see each other’s devices." : "Existing share"}</small>
-        {#if first}<button class="btn small" onclick={() => app.focusNode(first.id)}>Show in Devices <Icon name="popout" size={13} /></button>{/if}
-        {#if link}
-          {#if removing === c.id}
-            <span>Disconnect {hint ? directory.title(c.id, c.audience) : "these fleets"} and revoke their shares? Offline devices may take time to update.</span>
-            <button class="btn small" onclick={() => removing = ""}>Cancel</button>
-            <button class="btn small danger confirm" disabled={pending} onclick={() => act({ action: "remove", id: link.id })}>Confirm</button>
-          {:else if app.isMe(link.local.anchor)}
-            <button onclick={() => removing = c.id}>Disconnect fleets</button>
-          {:else}
-            <small>Manage on {link.local.devices[0].label}</small>
-          {/if}
-        {:else if revoking}
-          <span>Stop sharing with {directory.title(c.id, revoking.name)}?</span>
-          <button class="btn small" onclick={() => removing = ""}>Cancel</button>
-          <button class="btn small danger confirm" onclick={() => {
-            app.stopSharingWith(revoking.id);
-            removing = "";
-          }}>Confirm</button>
-        {:else if c.partners.length > 1}
-          <details>
-            <summary>Stop sharing</summary>
-            {#each c.partners as partner (partner.id)}
-              <button class="btn small" onclick={() => removing = partner.id}>{partner.name}</button>
-            {/each}
-          </details>
-        {:else if c.partners.length}
-          <button onclick={() => removing = c.partners[0].id}>Stop sharing</button>
-        {/if}
-        </footer>
-      </section>
-    </article>
-    {/key}
-  {:else}
-    <article class="empty">
-      <Icon name="sharing" size={32} />
-      <h2>{searching ? "No matches" : "Connect with someone"}</h2>
-      <p>{searching ? "Try a different name or share." : "Exchange numbers to see each other’s devices. After you connect, choose what to share from each device."}</p>
-      {#if !searching && !editing}<button class="btn primary" onclick={async () => { editing = true; await tick(); input?.focus(); }}>Connect a fleet</button>{/if}
-    </article>
-  {/if}
-</div>
+    </nav>
 
-<style>
-  header,.line,.devices,.devices button,.number {display:flex;align-items:center;gap:.75em}
-  header,.line,.devices {flex-wrap:wrap}
-  header{gap:1em;margin-bottom:1.4em}
-  h1,h2,h3,p {margin:0}
-  .heading{margin-right:auto}
-  .heading small{margin-top:.35em}
-  h1 {font-size:1.89em;letter-spacing:-.04em;margin-right:auto}
-  h3 {font-size:1.06em;letter-spacing:-.015em}
-  small,p,.code,.number,footer{color:var(--ink-soft);font-size:.9em}
-  small {display:block;line-height:1.45}
-  p{margin:.8em 0 .15em}
-  button:not(.btn){border:0;background:none;font-size:inherit;color:inherit;padding:.3em}
-  button:not(.btn):hover{color:var(--accent-ink)}
-  .number b,.code b{color:var(--accent-ink);font-variant-numeric:tabular-nums;letter-spacing:.065em;font-size:1.12em}
-  .grow {flex:1;min-width:0;overflow-wrap:anywhere}
-  .grow small {margin-top:.26em}
-  .layout {display:grid;grid-template-columns:clamp(16em,25%,22em) minmax(0,1fr);align-items:start;gap:1.05em}
-  nav {padding-right:.95em;border-right:1px solid var(--line);max-height:calc(100dvh - 12em);overflow:auto}
-  .caption {text-transform:uppercase;letter-spacing:.07em;font-weight:700;color:var(--ink-soft);font-size:.83em;justify-content:space-between;margin:.45em 0 1em}
-  input {min-width:0;width:100%;font-size:inherit;background:var(--surface);border:1px solid var(--line-strong);border-radius:.65em;padding:.7em .85em;color:var(--ink)}
-  nav input {margin-bottom:.65em}
-  .count {padding:.12em .55em;font-size:.86em;background:var(--surface-2);border-radius:2em;color:var(--ink-soft)}
-  button.person {flex-wrap:nowrap;border:1px solid transparent;border-radius:.9em;padding:.9em .75em;text-align:left;width:100%;margin-bottom:.35em}
-  button.person:hover,.devices button:hover {background:var(--surface-2);color:var(--ink)}
-  button.person[aria-current] {background:linear-gradient(103deg,var(--accent-soft),#f3428910);border-color:var(--accent)}
-  .person + .caption{margin-top:1.5em}
-  .push{max-width:56%;white-space:normal;overflow-wrap:anywhere;margin-left:auto}
-  button.another{width:100%;color:var(--ink-soft);padding:.75em;font-size:.92em}
-  .avatar {width:2.5em;height:2.5em;flex:none;display:grid;place-items:center;background:color-mix(in srgb,currentColor 13%,transparent);color:var(--accent-ink);font-weight:750;border-radius:.8em}
-  .identity .avatar{font-size:1.32em}
-  [data-tint="1"]{color:#83bbff}
-  [data-tint="2"],.up {color:var(--ok)}
-  [data-tint="3"]{color:#b4a4ff}
-  i{width:.5em;height:.5em;border-radius:50%;background:var(--muted);flex:none}
-  i.live{background:var(--ok);box-shadow:0 0 0 .2em #48e9a315}
-  article,.invite{border-radius:1.05em;background:var(--surface);border:1px solid var(--line-strong);overflow:hidden}
-  .identity,.invite{background:linear-gradient(110deg,#b065ca13,#9773ff06),var(--surface);padding:1.25em}
-  .identity{border-bottom:1px solid var(--line)}
-  .identity h2 {font-size:1.42em}
-  .fleet-hint {color:var(--accent-ink);font-weight:600;overflow-wrap:anywhere}
-  .identity .fleet-hint {font-size:.78em}
-  .access summary {cursor:pointer;padding:.3em}
-  .access details[open] {flex-basis:100%}
-  .access {border-top:1px solid var(--line);padding:1em 1.25em}
-  .devices {margin-top:.85em;gap:.5em}
-  .devices button {border-radius:.7em;color:var(--ink);border:1px solid var(--line-strong);background:var(--bg)}
-  .devices :global(svg){color:#bca5ff}
-  .devices button {padding:.55em .75em;gap:.55em;font-size:.94em;font-weight:600}
-  .blocks {padding:0 1.25em}
-  .blocks section {padding:1.15em 0}
-  .blocks section + section {border-top:1px solid var(--line)}
-  .blocks section {--tone:var(--accent-ink)}
-  .blocks .incoming {--tone:var(--m-storage)}
-  .arrow,.resource :global(svg){color:var(--tone)}
-  .arrow{display:flex;transform:rotate(45deg)}
-  .incoming .arrow{transform:rotate(225deg)}
-  .device-share{display:flex;gap:1em;align-items:center;padding:1em;background:var(--bg);border:1px solid var(--line);border-radius:.85em;margin-top:.75em}
-  .machine{width:2.7em;height:2.7em;border-radius:.7em;flex:none;display:grid;place-items:center;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent)}
-  .device-share strong{font-size:1.09em}
-  .device-share>small{max-width:32%;overflow-wrap:anywhere}
-  .resources{display:flex;flex-wrap:wrap;gap:.55em 1.1em;margin-top:.5em}
-  .resource{display:inline-flex;gap:.45em;align-items:center;font-size:.94em;color:var(--ink-soft);overflow-wrap:anywhere}
-  .highlight {background:var(--accent-soft)}
-  footer {padding:1.2em 0 .25em}
-  .empty {display:grid;justify-items:center;gap:1em;text-align:center;padding:4em 2em}
-  .empty p{max-width:34em;margin:0 0 .45em;line-height:1.6}
-  .empty :global(svg){color:var(--accent-ink)}
-  .invite {margin-bottom:1em;display:grid;gap:1em}
-  .invite label {flex:1;font-weight:650}
-  .invite input{max-width:15em;letter-spacing:.08em;margin-left:1em}
-  .warn{color:var(--warn);margin-bottom:1em}
-  .confirm {color:var(--danger, #ff8395)}
-  .identity small span {margin-right:.32em}
-  @container tasks (max-width: 720px) {
-    .machine{display:none}
-    .device-share{gap:.7em;padding:.8em}
-    .layout{grid-template-columns:minmax(0,1fr)}
-    nav {max-height:15em;border:0;padding:0}
-    .identity,.invite{padding:.95em}
-    .blocks{padding:0 .95em}
-    .invite input{margin:.35em 0 0}
-  }
-</style>
+    {#if current}
+      {@const c = current}
+      {@const name = c.name.split(" ")[0]}
+      {@const hint = directory.hints.get(c.id)}
+      <article class="panel">
+        <div class="who spread">
+          <div>
+            <h2>{c.name}’s fleet{hint ? " · " + hint : ""}</h2>
+            <button class="info" aria-expanded={more==="devices"} onclick={()=>more=more==="devices"?"":"devices"}>
+              {@render dot(online(c)>0)} {c.devices.length} {c.devices.length===1?"device":"devices"} · {online(c)} online {@render caret()}
+            </button>
+          </div>
+          <button class="route" aria-expanded={more==="routes"} onclick={()=>{removing=false;more=more==="routes"?"":"routes"}}>
+            <Icon name={c.link?"sharing":"devices"}/>{routeName}{@render caret()}
+          </button>
+        </div>
+        {#if more==="devices"}
+          <div class="detail">
+            {#each c.devices as d (d.id)}
+              <div class="spread"><div class="hrow"><Icon name="remote"/>{d.node ? displayName(d.node) : d.label}</div>
+                <small class:online={d.node?.online}>{d.node?.online ? "Online" : "Offline"}</small>
+              </div>
+            {/each}
+          </div>
+        {:else if more==="routes"}
+          <section class="detail" aria-label="Connection options">
+            <div class="spread">
+              <span class="hrow"><Icon name="sharing"/>Direct connection</span>
+              {#if c.link}
+                {@const link = c.link}
+                {#if app.isMe(link.local.anchor)}
+                  {#if removing}
+                    <button class="txt muted" onclick={()=>removing=false}>Cancel</button>
+                    <button class="txt warn" disabled={dirty} onclick={()=>disconnect(link.id)}>Confirm disconnect</button>
+                  {:else}
+                    <button class="txt warn" disabled={dirty} onclick={()=>removing=true}>Disconnect</button>
+                  {/if}
+                {:else}
+                  <small>Manage on {labelFor(link.local.anchor)}</small>
+                {/if}
+              {:else}
+                <button class="txt" disabled={dirty} onclick={()=>connecting=true}>Connect a fleet</button>
+              {/if}
+            </div>
+            {#each routes as network}
+              <div class="spread"><span class="hrow"><Icon name="devices"/>{network}</span><small class="online">Joined</small></div>
+            {/each}
+            <p class="sub">{c.link ? routes.length ? "After disconnecting, you can still reach each other over a shared mesh." :
+              "After disconnecting, you’ll need another route to reach each other." :
+              routes.length ? "You can share over the mesh without a direct connection." : "Reconnect or join a shared mesh to use these items."}
+              Changing how you connect keeps your permissions intact.</p>
+          </section>
+        {/if}
+
+        <section class="sec access">
+          <div class="hrow headline"><b class="pink">↗</b><h3>Share with {name}</h3>
+            <span class="count">{count(rows.reduce((n,r)=>n+r.row.selected.length,0))}</span>
+          </div>
+          <p class="sub">All current and future devices in {name}’s fleet can use the items you select.</p>
+          <div class="matrix">
+            <div class="grid th">
+              <span>Your devices</span><span>Remote Control<RemoteHelp/></span><span>Terminal</span><span>Folders</span><span>Sites</span>
+            </div>
+            {#each rows as {row,node} (row.sender)}
+              {@const ready = app.shareSourceReady(row.sender,row.receiver)}
+              {@const local = app.isMe(row.sender)}
+              {@const live = local || node.online}
+              {@const disabled = !ready || pending}
+              {@const showFolders = expanded===row.sender+"/folder"}
+              {@const showSites = expanded===row.sender+"/site"}
+              <div class="device" class:expanded={showFolders||showSites} class:unavailable={!ready}>
+                <div class="grid">
+                  {@render machine(row.name,live,local ? "This device" : !live ? "Offline" : !ready ? "Access unavailable" : node.summary?.os || "Online")}
+                  {#each ["console","terminal"] as key}
+                    {@const opt = row.options.find(o=>o.key===key)!}
+                    <div class="cell">
+                      <label class="check" title={opt.available===false ? app.shareCapReason(row.sender,key==="console"?"console":"terminal") || "" : opt.label}>
+                        <input type="checkbox" aria-label={opt.label+" on "+row.name} disabled={disabled||opt.available===false}
+                          checked={row.selected.includes(key)} onchange={()=>toggle(row,key)} />
+                        <span class="mobileLabel">{opt.label}</span>
+                      </label>
+                      {#if key==="console"}<div class="mobileLabel"><RemoteHelp/></div>{/if}
+                    </div>
+                  {/each}
+                  {#each ["folder","site"] as kind}
+                    {@const value = row.sender+"/"+kind}
+                    {@const title = kind==="folder"?"Folders":"Sites"}
+                    {@const n = row.selected.filter(id=>id.startsWith(kind+":")).length}
+                    <div class="cell">
+                      <button class="opt" class:chosen={n>0} aria-expanded={expanded===value}
+                        disabled={pending || (!ready && !n)} aria-label={title+" on "+row.name+", "+n+" selected"}
+                        onclick={()=>expanded=expanded===value?"":value}>
+                        <Icon name={kind==="folder"?"files":"sites"} /><span class="mobileLabel">{title}</span>{n || "–"}{@render caret()}
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+                {#each row.options.filter(o=>o.key.startsWith("other:")) as opt (opt.key)}
+                  <label class="check resource limited">
+                    <input type="checkbox" checked={row.selected.includes(opt.key)} disabled={disabled} onchange={()=>toggle(row,opt.key)}/>
+                    <span class="name">{opt.label}</span>
+                  </label>
+                {/each}
+                {#if showFolders || showSites}
+                  <div class="items">
+                    <div class="listTitle spread">
+                      <strong>{showFolders ? "Folders and drives" : "Sites"} on {row.name}</strong>
+                      {#if showFolders}
+                        <button class="txt" disabled={disabled || !app.shareFlowCapAvailable(node.id,"files")} onclick={()=>folder(row)}>
+                          <Icon name="newFolder" /> Choose a folder or drive
+                        </button>
+                      {/if}
+                    </div>
+                    {#each row.options.filter(o=>o.key.startsWith(showFolders?"folder:":"site:")) as opt (opt.key)}
+                      <label class="check resource">
+                        <input type="checkbox" disabled={disabled} checked={row.selected.includes(opt.key)} onchange={()=>toggle(row,opt.key)}/>
+                        <Icon name={showFolders?"files":"sites"}/><span class="name">{opt.label}</span>
+                        {#if opt.detail}<span class="location">{opt.detail}</span>{/if}
+                      </label>
+                    {:else}
+                      <small>{showFolders ? "Choose a specific folder or drive to share." : "No sites exposed on this device."}</small>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+
+          {#if total}
+            <div class="changes" aria-live="polite">
+              <div>
+                <strong>{total} {total===1?"change":"changes"} for {c.name}’s fleet</strong>
+                {#each changes as edit}
+                  <div class="delta">{edit.row.name} · {edit.changes.join(" · ")}</div>
+                {/each}
+              </div>
+              <div class="tools">
+                <button class="txt muted" disabled={pending} onclick={()=>{drafts={};notice=""}}>Discard</button>
+                <button class="apply" disabled={pending} onclick={apply}>{pending?"Applying…":"Apply changes"}</button>
+              </div>
+            </div>
+          {/if}
+          {#if notice}
+            <div class="notice" role="status">
+              {notice}
+              {#if Object.keys(undo).length && !total}
+                <button class="txt" onclick={()=>{drafts=undo;undo={};notice=""}}>Undo</button>
+              {:else}
+                <button class="txt muted" onclick={()=>notice=""}>Dismiss</button>
+              {/if}
+            </div>
+          {/if}
+        </section>
+        <section class="sec incoming">
+          <div class="hrow headline"><b class="cyan">↙</b><h3>Shared with you</h3><span class="count">{count(itemCount(c.incoming))}</span></div>
+          {#each c.incoming as group (group.source)}
+            {@const node = app.machineByAnyId(group.source)}
+            {@const label = node ? displayName(node) : c.members.get(group.source)?.label || labelFor(group.source)}
+            <div class="their">
+              {@render machine(label,!!node?.online,node?.online ? "" : "Offline")}
+              <div class="tools">
+                {#each group.items as item}
+                  {@const launch = openResource(node,item)}
+                  <button class="launch" disabled={!launch} onclick={launch} aria-label={"Open "+item.label+" on "+label}>
+                    <Icon name={item.kind}/>{item.label}<span aria-hidden="true">↗</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class="nothing">{name} hasn’t shared anything with you yet.</div>
+          {/each}
+        </section>
+      </article>
+    {:else}
+      <div class="nothing">{searching ? "Try a different name or item." : "Connect a fleet using a nine-digit number, or join a mesh you both use."}</div>
+    {/if}
+  </div>
+</div>
+{#if picking}
+  {@const row = picking}
+  <RemoteFolderPicker source={row.sender} onpick={(path,label)=>folder(row,path,label)} oncancel={()=>picking=undefined}/>
+{/if}

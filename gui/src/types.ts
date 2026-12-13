@@ -49,6 +49,8 @@ export interface Grant {
 
 export interface Share {
   person: Person;
+  /** Exact durable bindings, omitted on nodes predating the access review. */
+  nodes?: string[];
   grants: Grant[];
   /** Grants authored on this device: what this person may do with my stuff.
    *  Present on node snapshots from 0.2.89 onward; older nodes expose only

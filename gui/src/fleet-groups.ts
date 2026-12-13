@@ -29,11 +29,22 @@ export function sharingConnectionGroup(person: Person): FleetIdentity {
 /** Match the names in Sharing and the share dialog, including offline
  * connections that are absent from the dialog's available recipients. */
 export function sharingDirectory() {
-  const connections = sharingConnections(
-    app.sharePartners, app.direct.links, app.localId,
-    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId,
-  );
   const options = app.shareFleetOptions();
+  const visible = new Set(options.map(f => f.key));
+  const available = app.catalog.nodes.filter(n => !app.isMyDevice(n.id) && app.canReceiveShare(n.id)
+    && visible.has(app.receiverFleet(n.id)?.key ?? ""));
+  const records = app.sharingRecords.filter(p => p.sharedByYou.length || p.sharedWithYou.length || p.nodes.length);
+  const inventory = Object.entries(app.direct.meshSources ?? {}).flatMap(([source, entries]) =>
+    !app.isMyDevice(source) ? [] : entries.flatMap(r => {
+      const node = app.machineByAnyId(r.nodes[0]);
+      if (app.directConnection(r.nodes[0])) return [];
+      return [{person:r.person, nodes:node ? [node] : [], bound:r.nodes, sharedWithYou:[],
+        sharedByYou:r.grants.map(grant => ({grant,node:node ?? {id:r.nodes[0]}}))}];
+    }));
+  const connections = sharingConnections(
+    [...records,...inventory], app.direct.links, app.localId,
+    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId, available,
+  );
   const hints = sharingFleetHints([...options, ...connections.map(c => ({
     key: c.id, name: c.audience,
     labels: c.devices.map(d => friendlyDeviceLabel(d.id, d.label, d.node?.label) ?? ""),

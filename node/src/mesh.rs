@@ -10101,10 +10101,16 @@ impl Mesh {
         node: NodeId,
         grant: Grant,
     ) -> Result<(), String> {
-        if person.id.as_str().starts_with("direct:") {
+        if person.id.as_str().starts_with("direct:") || self.direct.connected_peer(node.as_str()) {
             return self.direct_grant(&person, &node, Some(grant), None).await;
         }
+        let person = self
+            .shares
+            .selection_for(node.as_str())
+            .map(|r| r.person)
+            .unwrap_or_else(|| self.peer_person(&node, Some(&person.name)));
         self.shares.grant(&person, &node, grant);
+        self.mesh_inventory_changed().await;
         self.emit_snapshot();
         self.send_share_invite(&person, &node).await
     }
@@ -10113,6 +10119,7 @@ impl Mesh {
     /// Sent whole because the peer records inbound by **replacement**, so the
     /// complete set is the authoritative "here's everything you may do".
     async fn send_share_invite(&self, person: &Person, node: &NodeId) -> Result<(), String> {
+        let _order = self.direct.publish.lock().await;
         let grants = self.shares.out_grants_for(&person.id);
         let msg = ControlMessage::Share(ShareControl::Invite {
             from: self.local_person(),
@@ -10125,7 +10132,12 @@ impl Mesh {
     /// tell every device they bring to drop it too (revocation is unilateral —
     /// the content-derived id names the same grant on both ends).
     pub async fn share_revoke(&self, person: PersonId, grant_id: String) -> Result<(), String> {
-        if let Some(peer) = person.as_str().strip_prefix("direct:") {
+        if let Some(peer) = person.as_str().strip_prefix("direct:").or_else(|| {
+            person
+                .as_str()
+                .strip_prefix("person:")
+                .filter(|key| self.direct.connected_peer(key))
+        }) {
             return self
                 .direct_grant(
                     &Person {
@@ -10139,6 +10151,7 @@ impl Mesh {
                 .await;
         }
         let mut revoked = self.shares.revoke_ids(&person, &grant_id);
+        self.mesh_inventory_changed().await;
         // A retry still reaches the peer after the local record is gone.
         if revoked.is_empty() {
             revoked.push(grant_id);
@@ -10161,7 +10174,12 @@ impl Mesh {
     /// Stop sharing with a person entirely — drop the whole durable record and
     /// revoke each outbound grant on their devices (captured before the drop).
     pub async fn share_stop(&self, person: PersonId) -> Result<(), String> {
-        if let Some(peer) = person.as_str().strip_prefix("direct:") {
+        if let Some(peer) = person.as_str().strip_prefix("direct:").or_else(|| {
+            person
+                .as_str()
+                .strip_prefix("person:")
+                .filter(|key| self.direct.connected_peer(key))
+        }) {
             return self
                 .direct_grant(
                     &Person {
@@ -10182,6 +10200,7 @@ impl Mesh {
             .map(|g| g.id)
             .collect();
         self.shares.stop_sharing(&person);
+        self.mesh_inventory_changed().await;
         self.emit_snapshot();
         for node in &nodes {
             for grant_id in &grant_ids {
@@ -10266,9 +10285,6 @@ impl Mesh {
     /// on the next invite or re-share, and this must never hold up the ack the
     /// sharer is waiting on.
     async fn relay_share_to_fleet(&self, source: &NodeId, name: &str, grants: &[Grant]) {
-        if grants.is_empty() {
-            return;
-        }
         let source_canon = pubkey_part(source.as_str()).to_string();
         for sibling in self.fleet_siblings() {
             // Never relay a fleet member's own share back at it.
@@ -10300,18 +10316,24 @@ impl Mesh {
         match message {
             ShareControl::Invite { from: body, grants } => {
                 let person = self.peer_person(&from, Some(&body.name));
-                self.shares.record_inbound(&person, &from, grants.clone());
-                self.emit_snapshot();
-                self.sink.emit(
-                    "allmystuff://share",
-                    json!({ "from": from.to_string(), "kind": "invite", "person": person.name }),
-                );
+                let changed = self.shares.record_inbound(&person, &from, grants.clone());
+                if changed {
+                    self.emit_snapshot();
+                    self.sink.emit(
+                        "allmystuff://share",
+                        json!({ "from": from.to_string(), "kind": "invite", "person": person.name }),
+                    );
+                }
                 // Acknowledge, carrying any grants I already extend back — so
                 // sharing can be mutual in one round trip (empty if I've granted
                 // them nothing; the ack never *mints* an outbound grant) — and
                 // this fleet's other devices, so the share they extended to
                 // *us* reaches all of them rather than only this machine.
-                let back = self.shares.out_grants_for(&person.id);
+                let back = self
+                    .shares
+                    .selection_for(from.as_str())
+                    .map(|r| r.out_grants)
+                    .unwrap_or_default();
                 let reply = ControlMessage::Share(ShareControl::Accept {
                     grants: back,
                     fleet: self.fleet_siblings(),
@@ -10326,11 +10348,27 @@ impl Mesh {
             }
             ShareControl::Accept { grants, fleet } => {
                 let person = self.peer_person(&from, None);
-                self.shares.record_inbound(&person, &from, grants);
+                let changed = self.shares.record_inbound(&person, &from, grants);
                 // Their fleet, vouched for by a device already inside this
                 // share — so a console we shared with *them* opens from any of
                 // their machines, not just the one we happened to invite.
-                if !fleet.is_empty() && self.shares.vouch_siblings(from.as_str(), &fleet) {
+                let membership_changed = !self.direct.connected_peer(from.as_str())
+                    && fleet.len() < 128
+                    && fleet.iter().all(|n| {
+                        direct::valid_key(pubkey_part(n.as_str()))
+                            && !self.direct.connected_peer(n.as_str())
+                    })
+                    && self.shares.vouch_siblings(from.as_str(), &fleet);
+                if !changed && !membership_changed {
+                    return;
+                }
+                if membership_changed {
+                    self.mesh_inventory_changed().await;
+                    // Publish once on a changed roster, including any newly
+                    // consolidated device grants. Repeated acks are no-ops.
+                    if let Some(r) = self.shares.selection_for(from.as_str()) {
+                        let _ = self.send_share_invite(&r.person, &from).await;
+                    }
                     tracing::info!(
                         "{} vouched {} fleet sibling(s) into its share",
                         short_id(from.as_str()),

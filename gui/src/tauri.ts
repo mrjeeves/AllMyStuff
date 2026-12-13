@@ -79,6 +79,7 @@ export interface ConnectionRequest {
   preview: { name: string; device?: string; fleet: boolean; count: number };
 }
 export interface ConnectionState {
+  meshSources?: Record<string, {person: {id:string; name:string}; nodes: string[]; grants: Grant[]}[]>;
   links: DirectConnection[];
   requests: ConnectionRequest[];
   notice: string;

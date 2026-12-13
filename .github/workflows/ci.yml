@@ -274,14 +274,18 @@ jobs:
       - name: cargo test backend
         working-directory: gui/src-tauri
         run: cargo test --locked
+      # Android checks the shell without native dependencies. Exercise the
+      # actual mobile pin and the embedded daemon's Unix socket on one host
+      # that already has the webview, audio dependencies and frontend build.
+      - name: Test embedded mobile mesh and identity migration
+        if: matrix.os == 'macos-15'
+        working-directory: gui/mobile
+        env:
+          CARGO_TARGET_DIR: ../src-tauri/target
+        run: cargo test --locked --lib --features mesh
 
-  # The mobile (iOS/Android) Tauri shell. It reuses the same Svelte frontend
-  # as the desktop and embeds the phone's viewer/controller core
-  # (allmystuff-mobile-core) instead of spawning a desktop node, so it never
-  # pulls the GTK/WebKitGTK desktop webview — on device Tauri uses the system
-  # webview. We verify it type-checks for a real mobile target. No Android NDK
-  # is needed yet: this shell links no C-building crate (the embedded
-  # myownmesh-core engine, which brings `ring`, lands in a later slice).
+  # Type-check the shared frontend's mobile shell against a real Android
+  # target without requiring the NDK for the mesh engine's native libraries.
   gui-mobile:
     name: GUI mobile · android
     runs-on: ubuntu-latest
@@ -308,11 +312,6 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      # Build without the `mesh` feature so this stays NDK-free: the embedded
-      # engine (enabled by default for on-device builds) pulls `ring`, a C build
-      # that needs the Android NDK. This job type-checks the shell + the pure
-      # frontend embed; the engine cross-compile is exercised on the device
-      # build (and covered by `allmystuff-mesh`'s host tests).
       - name: cargo check mobile shell (android target, no engine)
         working-directory: gui/mobile
-        run: cargo check --no-default-features --target aarch64-linux-android
+        run: cargo check --locked --no-default-features --target aarch64-linux-android

@@ -29,7 +29,7 @@ if [[ "$MODE" == "sync" ]]; then
   tmp="${MANIFEST}.tmp.$$"
   trap 'rm -f "$tmp"' EXIT
   awk -v pin="$PIN" '
-    /^(myownmesh(-core)?|interceptor|webrtc-util) = .*tag = "/ {
+    /^(myownmesh(-core)?|interceptor|turn|webrtc-util) = .*tag = "/ {
       sub(/tag = "[^"]+"/, "tag = \"" pin "\"")
     }
     { print }
@@ -38,7 +38,7 @@ if [[ "$MODE" == "sync" ]]; then
   trap - EXIT
 fi
 
-for package in myownmesh myownmesh-core interceptor webrtc-util; do
+for package in myownmesh myownmesh-core interceptor turn webrtc-util; do
   grep -Eq "^${package} = .*tag = \"${PIN}\"" "$MANIFEST" \
     || fail "$MANIFEST does not pin $package to .myownmesh-rev ($PIN)"
 done

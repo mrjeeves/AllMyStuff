@@ -10,12 +10,13 @@
 # control socket — iOS forbids the child process the desktop model needs.
 [workspace]
 
-# Dependency workspace patches are not inherited. The embedded Mesh
-# engine requires the same socket/repair hooks as the released daemon.
+# Cargo doesn't inherit MyOwnMesh's patches. Use the daemon's socket and
+# repair hooks and share its vendored TURN crate with the WebRTC client.
 # Keep these on the suite pin through scripts/sync-pinned-locks.sh.
 [patch.crates-io]
-interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.3.22" }
-webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.3.22" }
+interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0" }
+turn = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0" }
+webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0" }
 
 [package]
 name = "allmystuff-mobile"
@@ -92,11 +93,10 @@ allmystuff-node = { path = "../../node", default-features = false, features = [
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol", optional = true }
 # The mesh daemon itself, also in-process (`embedded::start`) — iOS forbids
 # spawning it as the child process every other platform uses. Same control
-# socket, same wire protocol, inside the app sandbox. Pinned to the merge
-# that exposed the daemon as a library (which sits atop the system-DNS-SD
-# discovery backend the phone rides).
-myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.3.22", optional = true }
-myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.3.22", optional = true }
+# socket, same wire protocol, inside the app sandbox. These tags follow
+# the desktop sidecar version in .myownmesh-rev.
+myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0", optional = true }
+myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0", optional = true }
 # One-time identity migration: derive the public key from the adapter-era
 # `device-seed.bin` and write it as the daemon's anchor file, so the phone
 # keeps its device id across the engine swap.

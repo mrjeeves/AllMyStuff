@@ -50,7 +50,6 @@
     });
   });
   const isMine=(m:ChatLine)=>app.isMe(m.author) || (!current?.room && current?.key!=="own" && inbox.ownDevices.has(m.author));
-  const canName = $derived(app.isFleetOwner || app.myFleetRole==="owner");
   const selectedGroup = $derived(latest.get(key)?.group);
   const needsUpdate = $derived(current?.kind === "fleet" && isTauri()
     ? current.peers.filter(p => {
@@ -152,6 +151,7 @@
           <button onclick={()=>{menu=false;app.roomsDialog="join";}}>Join with an ID</button>
           <button onclick={()=>{menu=false;app.roomsDialog="directory";}}>Manage rooms</button>
           <button onclick={()=>app.openTask("sharing")}>Connect a fleet</button>
+          <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
         </div>
       {/if}
     </div>
@@ -189,13 +189,6 @@
       {/each}
     </nav>
     {#if inbox.error && !current}<p class="error hint" role="alert">{inbox.error}</p>{/if}
-    <div class="identity">
-      <span><small>Sending as</small><strong>{app.fleetName||app.node(app.localId)?.label||"This device"}</strong></span>
-      {#if app.inFleet}
-        <button class="pill" disabled={!canName} title={canName?"Change the byline for everyone in your fleet":"The fleet owner controls device names"}
-          aria-pressed={inbox.reveal} onclick={async()=>{try{await inbox.identify(!inbox.reveal);}catch(e){error=String(e);}}}>{inbox.reveal?"Fleet + device":"Fleet only"}</button>
-      {/if}
-    </div>
   </aside>
 
   <section>
@@ -291,7 +284,7 @@
   h1,h2,h3,p{margin:0}
   h1{font-size:1.95em;letter-spacing:-.045em;margin-right:auto}
   h2{font-size:1.22em;letter-spacing:-.02em;overflow-wrap:anywhere}
-  .tools,.line,.row,.person,.tree button,.identity,header,.compose,.find,.pick,.audience{display:flex;align-items:center;gap:.65em}
+  .tools,.line,.row,.person,.tree button,header,.compose,.find,.pick,.audience{display:flex;align-items:center;gap:.65em}
   .tools{padding:1.2em 1.1em .9em}
   .icon,.avatar,.send,.disclose{display:grid;place-items:center;flex:none;padding:0;border-radius:50%}
   button.icon{color:var(--accent-ink);background:var(--surface-2);height:2.3em;width:2.3em}
@@ -315,7 +308,7 @@
   .avatar i,i{border-radius:50%;width:.58em;height:.58em;background:var(--line-strong);flex:none}
   .avatar i{position:absolute;bottom:0;right:0;border:2px solid var(--surface);box-sizing:content-box}
   i.live,.avatar i{background:var(--good,#5ce999)}
-  .name,.identity span{min-width:0;flex:1;display:grid;gap:.23em}
+  .name{min-width:0;flex:1;display:grid;gap:.23em}
   strong,.preview,.tree span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   strong{letter-spacing:-.01em}
   .dot{background:var(--accent-ink);width:.55em;height:.55em;border-radius:50%;flex:none}
@@ -329,8 +322,7 @@
   time{white-space:nowrap;font-variant-numeric:tabular-nums}
   .preview{font-size:.94em}
   .hint{padding:1em}
-  .identity{padding:1em;border-top:1px solid var(--line)}
-  button.pill,select{border:1px solid var(--line-strong);border-radius:2em;padding:.38em .72em;background:var(--surface-2);font-size:.86em;font-weight:600;max-width:50%}
+  select{border:1px solid var(--line-strong);border-radius:2em;padding:.38em .72em;background:var(--surface-2);font-size:.86em;font-weight:600;max-width:50%}
   header{border-bottom:1px solid var(--line);padding:1em 1.45em;gap:.9em;background:#16142761}
   header .btn{display:flex;align-items:center;gap:.5em}
   .empty{margin:auto;text-align:center;max-width:25em;display:grid;gap:.8em;justify-items:center;padding:2em}
@@ -376,6 +368,5 @@
     header .avatar{display:none}
     h2{font-size:1.07em}
     header{gap:.4em}
-    .identity{flex-wrap:wrap}
   }
 </style>

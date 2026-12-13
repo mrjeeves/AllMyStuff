@@ -65,6 +65,7 @@ class Inbox {
     const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
     if (this.account!==account) {
       this.account=account;
+      this.reveal=false;
       this.version++;
       this.view++;
       this.latest=[];this.messages=[];this.selected="";this.target=null;
@@ -129,9 +130,10 @@ class Inbox {
     return thread;
   }
 
-  async identify(reveal:boolean){
-    if(isTauri())await request({action:"identity",reveal});
-    this.reveal=reveal;
+  async identify(reveal: boolean) {
+    const account = this.account;
+    if (isTauri()) await request({ action: "identity", reveal });
+    if (this.account === account) this.reveal = reveal;
   }
 }
 export const inbox=new Inbox();

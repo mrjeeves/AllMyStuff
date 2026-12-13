@@ -432,9 +432,11 @@ Open **Tasks → Chat**. Choose your own fleet or a fleet you connected through
 attention to the message on that device. Everyone in both fleets can read it.
 Pick **Entire fleet** to clear the highlight.
 
-The fleet owner can switch **Sending as** between **Fleet only** and
-**Fleet + device**. This changes the byline on future messages as devices
-receive the setting. Device identities still authenticate the connection.
+By default, people see one fleet name across all your devices. A fleet owner
+can open **Settings → Chat** and check **Show my device name alongside my
+messages**. New messages then include the sending device’s name as each device
+receives the setting. This only changes the displayed name. The same people
+receive the messages and device identities still authenticate the connection.
 
 Choose the pencil for **New group**, name it, select one or more connected
 fleets, and send the first message. Groups include the devices in those

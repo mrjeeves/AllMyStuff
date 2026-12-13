@@ -24,7 +24,7 @@ import {
 import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
-import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation, type UiMode } from "./task-navigation";
+import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { ActiveStreamTune } from "./stream-tune";
@@ -699,7 +699,6 @@ class AppStore {
   }
 
   // ---- interaction state ------------------------------------------
-  uiMode = $state<UiMode>("tasks");
   taskLocation = $state<TaskLocation>({ page: "home" });
   roomsDialog = $state<"join" | "create" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
@@ -779,7 +778,7 @@ class AppStore {
   /** The "claim a device" sheet — the forefront adoption surface, opened from
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
-  claimSheet = $state<{ deviceId?: string } | null>(null);
+  claimSheet = $state<{ deviceId?: string; confirmPublic?: boolean; fromList?: boolean } | null>(null);
   private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
@@ -1125,10 +1124,9 @@ class AppStore {
   /** Briefly true right after driving a mesh turned a venue back on, so the
    *  venues pill can shimmer to say "something here changed". */
   venuePillShimmer = $state(false);
-  /** The refresh control's 3-step progress, shown floating over the graph while
-   *  a restart runs. Each step's status drives a red→yellow→green dot:
-   *  `wait` (red) → `go` (yellow) → `ok` (green). Null when idle. */
-  restartFlow = $state<{ label: string; status: "wait" | "go" | "ok" }[] | null>(null);
+  restartFlow = $state<{ label: string; status: "wait" | "go" | "ok" | "error" }[] | null>(null);
+  refreshing = $derived(this.restartFlow?.some(step => step.status === "go" || step.status === "wait") ?? false);
+  private refreshDismiss?: ReturnType<typeof setTimeout>;
   /** The mesh whose members are expanded in Networking. */
   rosterNetwork = $state<string | null>(null);
   roster = $state<RosterPeer[]>([]);
@@ -1915,6 +1913,9 @@ class AppStore {
     // The fleet roster converges live — a claim, or gossip catching up, pushes
     // a fresh copy. This is what makes a claim visibly *do* something.
     await onOwned((r) => {
+      if (this.localNode && (r.claimable !== undefined || r.in_fleet)) {
+        this.localNode.claimable = !r.in_fleet && !!r.claimable;
+      }
       const renamed = (this.ownedFleet?.name ?? "") !== (r.name ?? "");
       // Joining a fleet adds its closed network; leaving, being released or
       // a dissolve REMOVES it (the node tears the mesh out before it emits
@@ -2092,6 +2093,7 @@ class AppStore {
     // the grace marker once per machine — otherwise an `offline` row on one
     // mesh deletes the grace an `active` row on another just earned, and the
     // machine flaps offline on the next poll.
+    let peersLoaded = true;
     const activeCanons = new Set<string>();
     const offlineCanons = new Set<string>();
     const cecCanons = new Set<string>();
@@ -2111,7 +2113,7 @@ class AppStore {
       try {
         peers = await meshPeers(net.config_id);
       } catch {
-        /* network still settling */
+        peersLoaded = false;
       }
       if (!cecArea && !direct) {
         try {
@@ -2410,6 +2412,7 @@ class AppStore {
     // Now the graph reflects this poll, stop the spinner on any peer whose
     // refreshed details just landed.
     this.settleRefreshing();
+    return peersLoaded;
   }
 
   /** Whether `canon` (a canonical pubkey) was in a connected status
@@ -2510,7 +2513,7 @@ class AppStore {
       });
     }
     // A console window scans too (it needs the local sinks to wire routes).
-    // No toast — the refresh panel (and the repopulated graph) is the feedback.
+    return true;
   }
 
   /** Point the graph's local identity at `id`, re-homing the "this" node and
@@ -2827,35 +2830,29 @@ class AppStore {
   restoreWorkspace() {
     try {
       const saved = readWorkspace(localStorage);
-      this.uiMode = saved.mode;
-      this.taskLocation = taskLocation(saved.task);
-      saveWorkspace(localStorage, saved.mode, saved.task);
+      this.taskLocation = taskLocation(saved.mode === "devices" ? "devices" : saved.task);
+      this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
 
   private rememberWorkspace() {
     const { page, filter } = this.taskLocation;
     const task = page === "files" && (filter === "Drives" || filter === "Available") ? "drives" : page;
-    try { saveWorkspace(localStorage, this.uiMode, task); } catch { /* session only */ }
-  }
-
-  setUiMode(mode: UiMode, persist = true) {
-    this.netMenuOpen = false;
-    this.uiMode = mode;
-    if (mode === "tasks") {
-      this.selectedNodeId = null;
-      this.kvmRevealed = null;
-    }
-    if (persist) this.rememberWorkspace();
+    try { saveWorkspace(localStorage, "tasks", task); } catch { /* session only */ }
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string) {
+    this.netMenuOpen = false;
+    if (task !== "devices") {
+      this.selectedNodeId = null;
+      this.kvmRevealed = null;
+    }
     this.taskLocation = taskLocation(task, filter, selected);
-    this.setUiMode("tasks");
+    this.rememberWorkspace();
   }
 
   openDevices() {
-    this.setUiMode("devices");
+    this.openTask("devices");
   }
 
   updateFilesSettings(patch: Partial<FilesSettings>) {
@@ -2884,7 +2881,7 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
-    if (this.uiMode !== "devices") this.openDevices();
+    if (this.taskLocation.page !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
     this.selectedNodeId = id;
@@ -6858,7 +6855,11 @@ class AppStore {
    *  the device is *claimable* (booted in claim mode, still unowned) or
    *  already says you own it — you can't flat-out take a box that has an
    *  owner or was never offered. */
-  claim(nodeId: string) {
+  async claim(nodeId: string, publicOnce = false) {
+    if (isTauri() && !this.backendConnected) {
+      this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
+      return;
+    }
     const n = this.node(nodeId);
     if (!n) return;
     // Compare ownership by canonical pubkey: the device advertises its owner
@@ -6879,15 +6880,25 @@ class AppStore {
       const claimId = canonicalNodeId(nodeId);
       if (this.sendingClaims.includes(claimId)) return;
       this.sendingClaims = [...this.sendingClaims, claimId];
-      // The device confirms by re-advertising presence with owner = us (the
-      // `claimed` ownership event toasts the success); a delivery failure
-      // rejects, so the ask never silently goes nowhere.
-      void claimNode(nodeId)
-        .catch((e) => this.toast("warn", `Couldn't ask ${n.label} to join: ${String(e)}`))
-        .finally(() => {
-          this.sendingClaims = this.sendingClaims.filter((id) => id !== claimId);
-        });
-      this.toast("info", `Asking ${n.label} to join your fleet…`);
+      const sheet = this.claimSheet;
+      try {
+        const result = await claimNode(nodeId, publicOnce);
+        if (result === "confirm_public") {
+          // Don't reopen a dismissed sheet, or accidentally approve a
+          // different device if a new advert arrived while we were asking.
+          if (this.claimSheet === sheet && this.claimables.some(item => item.id === nodeId)) {
+            this.claimSheet = { deviceId: nodeId, confirmPublic: true, fromList: !!sheet && !sheet.deviceId };
+          }
+          return;
+        }
+        if (this.claimSheet === sheet && sheet?.deviceId === nodeId) this.claimSheet = null;
+        // Only the authenticated Claimed event below announces success.
+        this.toast("info", "Asking " + n.label + " to join your fleet…");
+      } catch (error) {
+        this.toast("warn", "Couldn’t ask " + n.label + " to join · " + errMsg(error));
+      } finally {
+        this.sendingClaims = this.sendingClaims.filter((id) => id !== claimId);
+      }
     } else {
       // Demo/web: the claimable device accepts and joins the fleet, so the
       // "Owned" roster visibly grows under a shared key — exactly what the
@@ -7012,10 +7023,16 @@ class AppStore {
   /** This device's claims-over-the-public-mesh setting, straight from the
    *  owned payload. Device-local — never synced from a fleet. */
   publicClaims = $derived.by(() => this.ownedFleet?.public_claims === true);
+  publicOffer = $derived(this.ownedFleet?.public_offer === true);
+  publicReview = $state<"once" | "always" | "start" | null>(null);
 
   /** Flip this device's public-claims setting (the Fleet pane toggle).
    *  Optimistic — the backend confirms via the owned payload it re-emits. */
   async setPublicClaims(on: boolean) {
+    if (isTauri() && !this.backendConnected) {
+      this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
+      return;
+    }
     if (this.backendConnected) {
       try {
         const now = (await setPublicClaims(on)) ?? on;
@@ -7043,18 +7060,26 @@ class AppStore {
    *  (joins a rendezvous network, waits for the device to appear) — the
    *  caller shows its own progress state; this resolves or throws with an
    *  actionable message. */
-  async claimRemoteByCode(code: string): Promise<void> {
+  async claimRemoteByCode(code: string, publicOnce = false): Promise<void> {
     if (!this.backendConnected) {
       this.toast("warn", "Remote claiming needs the desktop app");
       return;
     }
-    await claimViaCode(code);
+    await claimViaCode(code, publicOnce);
     this.toast("ok", "Device claimed: it's joining your fleet now");
   }
 
   /** Put *this* device into (or out of) claim mode so another of your
    *  machines can adopt it. */
-  async setLocalClaimable(on: boolean) {
+  async setLocalClaimable(on: boolean, publicMeshes?: string[], reviewed = false) {
+    if (isTauri() && !this.backendConnected) {
+      this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
+      return;
+    }
+    if (on && !reviewed && this.publicClaims && this.backendConnected) {
+      this.publicReview = "start";
+      return;
+    }
     // Resolve the *actual* local node (by its definitive marker, not just an id
     // match) so the optimistic flip lands on the node the graph is showing.
     const me =
@@ -7065,9 +7090,12 @@ class AppStore {
         // The backend is the authority: it refuses claim mode for a device
         // already in a fleet, so `now` is what actually took — report *that*,
         // not what was asked, so the toast can't claim something untrue.
-        const now = (await setClaimable(on)) ?? on;
+        const now = (await setClaimable(on, publicMeshes)) ?? on;
+        if (publicMeshes || this.publicOffer) await this.loadOwnedFleet();
         if (me) me.claimable = now;
-        if (on && !now) {
+        if (on && !now && publicMeshes) {
+          this.toast("warn", "Couldn’t start a temporary public offer. Check your joined meshes.");
+        } else if (on && !now) {
           this.toast("warn", "This device is in a fleet: leave it first to offer it for adoption.");
         } else {
           this.toast(
@@ -9022,8 +9050,10 @@ class AppStore {
       if (this.meshStatus !== "disconnected") {
         this.toast("warn", `Couldn't load networks: ${errMsg(e)}`);
       }
+      return false;
     }
     if (this.rosterNetwork) await this.refreshRoster(this.rosterNetwork);
+    return true;
   }
 
   /** Switch a network off or back on **without deleting it** — the pill
@@ -9071,66 +9101,55 @@ class AppStore {
    *  The in-place reconnect keeps every session and all app-level state, so
    *  the link comes back without taking the peer down with it. */
   async restartNetwork() {
-    // Guard against a double-click while a reconnect is already playing out.
-    if (this.restartFlow) return;
-    const settle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-    // The 3-step panel is the feedback now (it floats over the graph), so the
-    // reconnect no longer narrates itself through toasts — only failures speak.
-    const steps: { label: string; status: "wait" | "go" | "ok" }[] = [
-      { label: "Refreshing", status: "wait" },
-      { label: "Reconnecting", status: "wait" },
-      { label: "Connected", status: "wait" },
-    ];
-    this.restartFlow = steps;
-    const mark = (i: number, status: "wait" | "go" | "ok") => {
-      steps[i].status = status;
-      this.restartFlow = [...steps];
-    };
-
-    const joined = (Array.isArray(this.networks) ? this.networks : []).slice();
-    let failed = 0;
-
-    // Step 1 — kick an in-place reconnect on every live mesh: redial signaling
-    // and renegotiate ICE with every peer, no leave, no teardown.
-    mark(0, "go");
-    await settle(420);
-    if (this.backendConnected) {
-      for (const n of joined) {
-        try {
-          await networkReconnect({ network: n.config_id || n.network_id });
-        } catch (e) {
-          failed++;
-          this.toast("warn", `Couldn't reconnect ${networkDisplayName(n)}: ${errMsg(e)}`);
-        }
+    if (this.refreshing) return;
+    if (!isTauri()) {
+      this.toast("info", "Refresh needs a live connection to the app");
+      return;
+    }
+    clearTimeout(this.refreshDismiss);
+    this.restartFlow = ["This device", "Meshes", "Devices"].map(label => ({ label, status: "wait" }));
+    const steps = this.restartFlow;
+    const run = async (index: number, work: () => Promise<void>) => {
+      const step = steps[index];
+      step.status = "go";
+      try {
+        await work();
+        step.status = "ok";
+      } catch (error) {
+        step.status = "error";
+        this.toast("warn", step.label + " · " + errMsg(error));
       }
+    };
+    try {
+      await Promise.all([
+        run(0, async () => {
+          await requestNodeRefresh();
+          if (!await this.hydrateFromBackend()) throw new Error("Couldn’t rescan this device");
+        }),
+        run(1, async () => {
+          const joined = [...this.networks];
+          const failures: string[] = [];
+          for (const network of joined) {
+            try {
+              await networkReconnect({ network: network.config_id || network.network_id });
+            } catch (error) {
+              failures.push(networkDisplayName(network) + " · " + errMsg(error));
+            }
+          }
+          if (failures.length) throw new Error(failures.join(", "));
+        }),
+      ]);
+      // A successful reconnect request only starts negotiation. Report the
+      // actual list/peer reads here, never promise that every peer is online.
+      await run(2, async () => {
+        const lists = await this.refreshNetworkLists();
+        const peers = await this.syncMeshGraph();
+        if (!lists || !peers) throw new Error("Some device information is unavailable");
+      });
+    } finally {
+      // Only the time the completed result stays visible is cosmetic.
+      this.refreshDismiss = setTimeout(() => { this.restartFlow = null; }, 1600);
     }
-    mark(0, "ok");
-
-    // Step 2 — let the redial + renegotiation land, then re-sync the view.
-    mark(1, "go");
-    if (this.backendConnected) {
-      await settle(700);
-      await this.refreshNetworkLists();
-      await this.syncMeshGraph();
-    } else {
-      // Demo/web: nothing live to cycle, but play the sequence so the panel is
-      // a real, visible thing in the preview.
-      await settle(700);
-    }
-    await settle(260);
-    mark(1, "ok");
-
-    // Step 3 — connected: the all-clear.
-    mark(2, "go");
-    await settle(280);
-    mark(2, "ok");
-
-    if (failed > 0) this.toast("warn", "Some meshes couldn't reconnect: open the meshes menu to retry");
-
-    // Let the green "Connected" sit a beat, then fade the panel away.
-    await settle(1000);
-    this.restartFlow = null;
   }
 
   /** Demo/web twin of the toggle: move the network between the live and
@@ -10079,6 +10098,9 @@ class AppStore {
     try {
       const r = await ownedRoster();
       if (r) {
+        if (this.localNode && (r.claimable !== undefined || r.in_fleet)) {
+          this.localNode.claimable = !r.in_fleet && !!r.claimable;
+        }
         if (!sameMeshSnapshot(this.ownedFleet, r)) this.ownedFleet = r;
         this.reconcileFleetRelationships();
       }

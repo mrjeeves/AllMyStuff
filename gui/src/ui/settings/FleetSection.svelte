@@ -116,11 +116,12 @@
     redundancyDraft = governedRedundancy;
   }
 
-  // Remote claiming by code: the WAN path behind the public-claims toggle.
+  // A code can be used for one attempt without opting into persistent public claims.
   // Slow by nature (joins a randomized rendezvous network and waits for the
   // device to appear), so it carries its own busy + error state.
   let claimCode = $state("");
   let claiming = $state(false);
+  let confirmCode = $state("");
   let claimErr = $state<string | null>(null);
   let claimIdCopied = $state(false);
   const localClaimId = $derived(fleet?.claim_code?.trim() ?? "");
@@ -136,13 +137,18 @@
     }
   }
 
-  async function claimByCode() {
+  async function claimByCode(once = false) {
     const code = claimCode.trim();
     if (!code || claiming) return;
+    if (!app.publicClaims && (!once || confirmCode !== code)) {
+      confirmCode = code;
+      return;
+    }
+    confirmCode = "";
     claiming = true;
     claimErr = null;
     try {
-      await app.claimRemoteByCode(code);
+      await app.claimRemoteByCode(code, once);
       claimCode = "";
     } catch (e) {
       claimErr = String(e);
@@ -312,14 +318,28 @@
           type="checkbox"
           id="public-claiming"
           checked={app.publicClaims}
-          onchange={(e) => void app.setPublicClaims(e.currentTarget.checked)}
+          disabled={app.publicOffer}
+          onchange={(event) => {
+            if (event.currentTarget.checked && app.backendConnected) {
+              event.currentTarget.checked = false;
+              app.publicReview = "always";
+            } else void app.setPublicClaims(event.currentTarget.checked);
+          }}
         />
         <span>Allow claiming over the public mesh</span>
       </label>
       <p class="hint">
-        This device only. Leave this off for seamless LAN claiming. Turn it on
-        when either device is remote.
+        Applies to this device only. Leave this off to confirm each remote claim separately.
       </p>
+      {#if app.publicOffer}
+        <div class="claim-direction">
+          <div class="claim-direction-title">Offering on joined meshes</div>
+          <p class="hint">Ends after the first claim or five minutes.</p>
+          <button class="btn small" onclick={() => void app.setLocalClaimable(false)}>Stop offering</button>
+        </div>
+      {:else if !hasFleet && !app.publicClaims && app.backendConnected}
+        <button class="btn small" onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
+      {/if}
       {#if app.publicClaims}
         <div class="claim-direction">
           <div class="claim-direction-title">This device's remote claim ID</div>
@@ -345,6 +365,7 @@
           {/if}
         </div>
 
+      {/if}
         <div class="claim-direction">
           <div class="claim-direction-title">Claim a remote device</div>
           <div class="claim-code-row">
@@ -353,6 +374,7 @@
               aria-label="Remote claim ID"
               placeholder="Remote claim ID (xxxx-xxxx-…)"
               bind:value={claimCode}
+              oninput={() => confirmCode = ""}
               disabled={claiming}
               onkeydown={(e) => {
                 if (e.key === "Enter") void claimByCode();
@@ -366,6 +388,13 @@
               {claiming ? "Claiming…" : "Claim device"}
             </button>
           </div>
+          {#if confirmCode && !app.publicClaims}
+            <p class="hint">Allow public claiming just for this remote ID? Your saved setting will stay off.</p>
+            <div class="claim-code-row">
+              <button class="btn small" onclick={() => confirmCode = ""}>Cancel</button>
+              <button class="btn small primary" onclick={() => void claimByCode(true)}>Allow once and claim</button>
+            </div>
+          {/if}
           {#if claimErr}
             <div class="mfa-status err" role="alert">⚠ {claimErr}</div>
           {/if}
@@ -373,7 +402,6 @@
             Enter the remote claim ID shown on the other device.
           </p>
         </div>
-      {/if}
     </section>
   {/snippet}
 

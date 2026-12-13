@@ -734,13 +734,20 @@ async fn client_log(app: tauri::AppHandle, line: String) {
 /// Claim a device as one of yours. Only takes if the target is in claim
 /// mode; the target's next presence advert (owner = us) confirms it.
 #[tauri::command]
-async fn claim_node(state: State<'_, AppState>, node: String) -> Result<(), String> {
-    state
+async fn claim_node(
+    state: State<'_, AppState>,
+    node: String,
+    public_once: Option<bool>,
+) -> Result<Option<String>, String> {
+    let response = state
         .node
-        .request("claim_node", json!({ "node": node }))
+        .request(
+            "claim_node",
+            json!({ "node": node, "public_once": public_once }),
+        )
         .await
         .map_err(|e| e.to_string())?;
-    Ok(())
+    serde_json::from_value(response).map_err(|e| e.to_string())
 }
 
 /// Ask one of your fleet machines to update its AllMyStuff to the channel's
@@ -814,10 +821,21 @@ async fn refresh_node(state: State<'_, AppState>, node: Option<String>) -> Resul
 /// Put this device into / out of claim mode so another of your machines can
 /// adopt it. Returns whether it's now claimable.
 #[tauri::command]
-async fn set_claimable(state: State<'_, AppState>, claimable: bool) -> Result<bool, String> {
+async fn set_claimable(
+    state: State<'_, AppState>,
+    claimable: bool,
+    public_meshes: Option<Vec<String>>,
+) -> Result<bool, String> {
     let v = state
         .node
-        .request("set_claimable", json!({ "claimable": claimable }))
+        .request(
+            if claimable && public_meshes.is_some() {
+                "offer_public_once"
+            } else {
+                "set_claimable"
+            },
+            json!({ "claimable": claimable, "public_meshes": public_meshes }),
+        )
         .await
         .map_err(|e| e.to_string())?;
     serde_json::from_value(v).map_err(|e| e.to_string())
@@ -839,10 +857,17 @@ async fn set_public_claims(state: State<'_, AppState>, on: bool) -> Result<bool,
 /// Claim a remote device by the claim code its operator read off it. Joins
 /// the code's randomized rendezvous, claims, and tears it down again.
 #[tauri::command]
-async fn claim_via_code(state: State<'_, AppState>, code: String) -> Result<(), String> {
+async fn claim_via_code(
+    state: State<'_, AppState>,
+    code: String,
+    public_once: Option<bool>,
+) -> Result<(), String> {
     state
         .node
-        .request("claim_via_code", json!({ "code": code }))
+        .request(
+            "claim_via_code",
+            json!({ "code": code, "public_once": public_once }),
+        )
         .await
         .map_err(|e| e.to_string())?;
     Ok(())

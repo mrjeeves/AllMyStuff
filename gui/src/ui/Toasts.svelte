@@ -2,7 +2,8 @@
   import { app } from "../store.svelte";
 </script>
 
-<div class="toasts" aria-live="polite">
+<div class="toasts" class:refreshing={!!app.restartFlow}
+  class:graph={app.taskLocation.page === "devices"} aria-live="polite">
   {#each app.toasts as t (t.id)}
     <div class="toast {t.kind}">
       <span class="ic">{t.kind === "ok" ? "✓" : t.kind === "warn" ? "!" : "›"}</span>
@@ -38,6 +39,8 @@
     align-items: center;
     pointer-events: none;
   }
+  .toasts.refreshing { bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 3.1rem); }
+  .toasts.refreshing.graph { bottom: 7.5rem; }
   .toast {
     background: var(--surface-2);
     border: 1px solid var(--line-strong);

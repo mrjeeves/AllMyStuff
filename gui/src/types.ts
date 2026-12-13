@@ -592,6 +592,9 @@ export interface OwnedRoster {
    *  set only on this machine, never synced from the fleet, never settable
    *  by a remote peer. Off (absent) = LAN-local claiming only — the default. */
   public_claims?: boolean;
+  /** An unsaved, time-limited offer on reviewed meshes. */
+  public_offer?: boolean;
+  claimable?: boolean;
   /** This device's formatted remote claim ID while it is both claimable and
    *  participating in public-mesh claiming. Local IPC only: it is never part
    *  of fleet governance or peer presence. */

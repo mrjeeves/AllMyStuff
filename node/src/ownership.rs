@@ -85,6 +85,8 @@ struct Persisted {
 struct Inner {
     owner: Option<String>,
     claim_mode: bool,
+    // Runtime only. The ordinary LAN offer, if any, resumes after expiry.
+    public_offer: Option<(std::time::Instant, Vec<String>)>,
     fleet_key: Option<String>,
     /// True iff this device minted `fleet_key` (gates founding — see
     /// [`Ownership::is_fleet_founder`]).
@@ -94,6 +96,19 @@ struct Inner {
     fleet_members: Vec<OwnedMember>,
     public_claims: bool,
     claim_code: Option<String>,
+}
+
+impl Inner {
+    fn offer(&self) -> Option<&[String]> {
+        let (until, networks) = self.public_offer.as_ref()?;
+        (std::time::Instant::now() < *until).then_some(networks)
+    }
+
+    fn claimable(&self) -> bool {
+        self.owner.is_none()
+            && self.fleet_key.is_none()
+            && (self.claim_mode || self.offer().is_some())
+    }
 }
 
 /// The live ownership store. Cheap to share behind an `Arc`.
@@ -133,6 +148,7 @@ impl Ownership {
             .unwrap_or_else(|| persisted.owner.is_none() && persisted.fleet_key.is_some());
         let inner = Inner {
             claim_mode: persisted.owner.is_none() && env_claim_flag(),
+            public_offer: None,
             owner: persisted.owner,
             fleet_key: persisted.fleet_key,
             minted,
@@ -161,8 +177,7 @@ impl Ownership {
     /// owner offering itself for adoption would be conscripted into another
     /// fleet while still owning its own.
     pub fn claimable(&self) -> bool {
-        let i = self.inner.lock();
-        i.owner.is_none() && i.claim_mode && i.fleet_key.is_none()
+        self.inner.lock().claimable()
     }
 
     /// Record (or clear) the owner. Recording one ends claim mode — an owned
@@ -175,6 +190,7 @@ impl Ownership {
     pub fn set_owner(&self, owner: Option<String>) -> bool {
         let mut i = self.inner.lock();
         i.owner = owner;
+        i.public_offer = None;
         if i.owner.is_some() {
             i.claim_mode = false;
         } else {
@@ -191,7 +207,38 @@ impl Ownership {
     /// its own fleet (see [`Ownership::claimable`]).
     pub fn set_claim_mode(&self, on: bool) {
         let mut i = self.inner.lock();
+        i.public_offer = None;
         i.claim_mode = on && i.owner.is_none() && i.fleet_key.is_none();
+    }
+
+    pub(crate) fn offer_once(&self, networks: Vec<String>, until: std::time::Instant) -> bool {
+        let mut i = self.inner.lock();
+        if i.owner.is_some() || i.fleet_key.is_some() || networks.is_empty() || i.public_claims {
+            return false;
+        }
+        i.public_offer = Some((until, networks));
+        true
+    }
+
+    pub(crate) fn offering_publicly(&self) -> bool {
+        self.inner.lock().offer().is_some()
+    }
+
+    pub(crate) fn offered_on(&self, network: &str) -> bool {
+        self.inner
+            .lock()
+            .offer()
+            .is_some_and(|nets| nets.iter().any(|id| id == network))
+    }
+
+    pub(crate) fn expire_offer(&self, deadline: std::time::Instant) -> bool {
+        let mut i = self.inner.lock();
+        if !matches!(&i.public_offer, Some((until, _)) if *until == deadline && *until <= std::time::Instant::now())
+        {
+            return false;
+        }
+        i.public_offer = None;
+        true
     }
 
     // ---- public-mesh claiming policy (strictly device-local) -------------
@@ -222,6 +269,7 @@ impl Ownership {
     /// write succeeded.
     pub fn set_public_claims(&self, on: bool) -> bool {
         let mut i = self.inner.lock();
+        i.public_offer = None;
         i.public_claims = on;
         i.fleet_version = i.fleet_version.saturating_add(1);
         persist(&self.path, &i)
@@ -269,9 +317,13 @@ impl Ownership {
     /// ([`OwnershipControl::FleetKey`] → [`Ownership::adopt_fleet_key`]).
     pub fn try_accept_claim(&self, claimer: &str) -> bool {
         let mut i = self.inner.lock();
-        if i.owner.is_some() || !i.claim_mode {
+        // A deliberately entered LAN claim mode can recover stale credentials.
+        // A timed offer can only be started on a device without a fleet key.
+        if i.owner.is_some() || (!i.claim_mode && i.offer().is_none()) {
             return false;
         }
+        let previous_mode = i.claim_mode;
+        let previous_offer = i.public_offer.take();
         i.owner = Some(claimer.to_string());
         i.claim_mode = false;
         let prev_key = i.fleet_key.take();
@@ -285,7 +337,8 @@ impl Ownership {
             // claim took (the peer would be told Claimed, then we'd come back
             // unowned after a restart).
             i.owner = None;
-            i.claim_mode = true;
+            i.claim_mode = previous_mode;
+            i.public_offer = previous_offer;
             i.fleet_key = prev_key;
             i.fleet_name = prev_name;
             i.fleet_version = prev_version;
@@ -328,6 +381,7 @@ impl Ownership {
         let mut i = self.inner.lock();
         let mut changed = false;
         if i.fleet_key.as_deref() != Some(key) {
+            i.public_offer = None;
             i.fleet_key = Some(key.to_string());
             // Handed down, not minted — an adopted-key device joins the
             // founder's fleet and must never self-elect a parallel genesis.
@@ -425,7 +479,7 @@ impl Ownership {
         if current.owner.is_some() || current.fleet_key.is_some() {
             return Err("This device is already in a fleet".into());
         }
-        if current.claim_mode {
+        if current.claimable() {
             return Err("Turn off claim mode before starting a fleet".into());
         }
         let mut next = current.clone();
@@ -447,6 +501,7 @@ impl Ownership {
     pub fn ensure_fleet_key(&self) -> String {
         let mut i = self.inner.lock();
         if i.fleet_key.is_none() {
+            i.public_offer = None;
             i.fleet_key = Some(new_fleet_key());
             // We minted this key, so this device is the fleet's founder — the
             // only device that may self-elect the closed-network genesis.
@@ -799,6 +854,38 @@ mod tests {
             path: None,
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    #[test]
+    fn one_time_offer_is_network_scoped_and_consumed_by_adoption() {
+        use std::time::{Duration, Instant};
+        let o = memory();
+        let until = Instant::now() + Duration::from_secs(300);
+        assert!(o.offer_once(vec!["studio".into()], until));
+        assert!(o.claimable() && o.offered_on("studio"));
+        assert!(!o.public_claims() && !o.offered_on("other"));
+        assert!(!o.expire_offer(until));
+        assert!(o.try_accept_claim("owner"));
+        assert!(!o.offering_publicly() && !o.public_claims() && !o.claimable());
+        assert!(!o.offer_once(vec!["studio".into()], until));
+    }
+
+    #[test]
+    fn stale_offer_timer_cannot_cancel_a_new_offer_or_a_lan_offer() {
+        use std::time::{Duration, Instant};
+        let o = memory();
+        let now = Instant::now();
+        assert!(o.offer_once(vec!["old".into()], now));
+        assert!(!o.claimable() && !o.try_accept_claim("late"));
+        assert!(o.offer_once(vec!["new".into()], now + Duration::from_secs(60)));
+        assert!(!o.expire_offer(now));
+        assert!(o.offered_on("new"));
+        o.set_claim_mode(false);
+        assert!(!o.claimable() && !o.offering_publicly());
+        o.set_claim_mode(true);
+        assert!(o.offer_once(vec!["old".into()], now));
+        assert!(o.expire_offer(now));
+        assert!(o.claimable() && !o.offering_publicly());
     }
 
     /// Public-mesh claiming is off unless deliberately enabled on this

@@ -34,7 +34,7 @@
     remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
   };
-  const page = $derived(app.uiMode === "tasks" ? app.taskLocation.page : null);
+  const page = $derived(app.taskLocation.page);
   let filter = $derived(app.taskLocation.filter ?? "All");
   let selected = $derived(app.taskLocation.selected ?? "");
   let query = $state("");
@@ -56,7 +56,7 @@
   const active = $derived(visible.find(item => item.key === selected) ?? visible[0]);
   const alerts = $derived(items.filter(item => item.warning));
   const alertCount = $derived(
-    app.claimables.length + Number(app.publicClaims) + alerts.length
+    app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
       + Number(!!storageNotice) + Number(!!health.alerts.length),
   );
 
@@ -71,8 +71,9 @@
     const id = ++request;
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
+  const inGraph = $derived(page === "devices");
   $effect(() => {
-    if (app.uiMode !== "tasks") {
+    if (inGraph) {
       query = "";
       limit = 50;
       return;
@@ -169,7 +170,7 @@
   }
 
   function keyboard(e: KeyboardEvent) {
-    if (!page || page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
+    if (page === "devices" || page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
       || (e.target as Element)?.closest("input, textarea, select, [contenteditable]")
       || document.querySelector('[aria-modal="true"], .scrim')) return;
     e.preventDefault();
@@ -212,7 +213,7 @@
     <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
   </button>
 </aside>
-{#if page}
+{#if page !== "devices"}
 <div class="tasks">
   <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
     {#if page === "files"}
@@ -287,7 +288,9 @@
               {#each app.claimables as device (device.id)}
                 {@render alert(displayName(device), "Ready to claim", () => app.openClaim(device.id), "claim")}
               {/each}
-              {#if app.publicClaims}
+              {#if app.publicOffer}
+                {@render alert("Temporary public claiming is on", "Review or stop the offer on joined meshes", reviewPublicClaiming)}
+              {:else if app.publicClaims}
                 {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
               {/if}
               {#each alerts as item}

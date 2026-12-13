@@ -1170,7 +1170,8 @@ pub async fn dispatch(
         }
         "claim_node" => {
             let node: String = try_arg!(arg(a, "node"));
-            json_result(mesh.claim(node).await)
+            let once = a.get("public_once").and_then(Value::as_bool);
+            json_result(mesh.request_claim(node, once).await)
         }
         "upgrade_node" => {
             let node: String = try_arg!(arg(a, "node"));
@@ -1223,6 +1224,10 @@ pub async fn dispatch(
             let claimable: bool = try_arg!(arg(a, "claimable"));
             json_result(mesh.set_claimable(claimable).await)
         }
+        "offer_public_once" => {
+            let networks = try_arg!(arg(a, "public_meshes"));
+            json_result(mesh.offer_public_once(networks).await)
+        }
         "set_public_claims" => {
             // This device's public-mesh claiming policy — strictly local
             // (see `Mesh::set_public_claims`); there is deliberately no
@@ -1233,7 +1238,11 @@ pub async fn dispatch(
         "claim_via_code" => {
             // Remote claim by the code shown on the claimee device.
             let code: String = try_arg!(arg(a, "code"));
-            json_result(mesh.claim_via_code(code).await)
+            let once = a
+                .get("public_once")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            json_result(mesh.request_code_claim(code, once).await)
         }
         "kvm_attach" => {
             let node: String = try_arg!(arg(a, "node"));

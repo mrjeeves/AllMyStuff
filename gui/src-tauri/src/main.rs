@@ -68,6 +68,7 @@ mod secondary_window;
 mod shell_icon;
 mod traffic_capture;
 mod window_behavior;
+mod window_frame;
 mod window_routes;
 
 use backend_recovery::{
@@ -1364,6 +1365,7 @@ async fn open_secondary_window(
             tauri::WebviewUrl::App(url.into()),
         )
         .title(build_title)
+        .decorations(!build_app.state::<window_frame::Frame>().custom())
         .inner_size(placement.inner_size.0, placement.inner_size.1)
         .min_inner_size(min_inner_size.0, min_inner_size.1)
         .focused(placement.focus)
@@ -5322,8 +5324,14 @@ fn window_behavior_set(
     close_to_tray: bool,
     minimize_to_tray: bool,
     start_minimized: bool,
+    system_title_bars: bool,
 ) -> Value {
-    behavior_json(wb.set_startup_behavior(close_to_tray, minimize_to_tray, start_minimized))
+    behavior_json(wb.set_startup_behavior(
+        close_to_tray,
+        minimize_to_tray,
+        start_minimized,
+        system_title_bars,
+    ))
 }
 
 #[tauri::command]
@@ -5347,6 +5355,7 @@ fn behavior_json(b: window_behavior::Behavior) -> Value {
         "close_to_tray": b.close_to_tray,
         "minimize_to_tray": b.minimize_to_tray,
         "start_minimized": b.start_minimized,
+        "system_title_bars": b.system_title_bars,
     })
 }
 
@@ -6010,7 +6019,18 @@ fn main() {
     // on every launch.
     allmystuff_updater::apply_pending_if_any();
 
+    let behavior = window_behavior::WindowBehavior::load();
+    let frame = window_frame::Frame::new(behavior.get().system_title_bars);
+    let mut context = tauri::generate_context!();
+    if frame.custom() {
+        for window in &mut context.config_mut().app.windows {
+            window.decorations = false;
+        }
+    }
+
     tauri::Builder::default()
+        .append_invoke_initialization_script(frame.init_script())
+        .manage(frame)
         // Keep AllMyStuff to one running copy. A second launch (the user
         // double-clicks the app again, the login item fires while it's already
         // up, `open -n` on macOS) would otherwise stand up a rival process with
@@ -6038,7 +6058,7 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
-        .manage(window_behavior::WindowBehavior::load())
+        .manage(behavior)
         .manage(main_window::MainWindow::load())
         .manage(performance_window::PerformanceWindow::load())
         .manage(console_window::ConsoleWindows::load())
@@ -6248,6 +6268,8 @@ fn main() {
             service_uninstall,
             debug_logging_get,
             debug_logging_set,
+            #[cfg(windows)]
+            window_frame::titlebar_event,
             window_behavior_get,
             window_behavior_set,
             auto_hide_mouse_preference,
@@ -6459,7 +6481,7 @@ fn main() {
             }));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building the AllMyStuff GUI")
         .run(|app, event| match event {
             RunEvent::Ready | RunEvent::Resumed => restore_performance_window(app),

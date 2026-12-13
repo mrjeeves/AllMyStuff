@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { frame } from "../window-frame.svelte";
+  import WindowControls from "./WindowControls.svelte";
+  import WindowBar from "./WindowBar.svelte";
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
@@ -79,6 +82,15 @@
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
   monitorToolbox(mainWindow);
+
+  onMount(frame.connect);
+  const standaloneBar = !mainWindow && !terminalTarget && !filesTarget && !performanceTarget;
+  $effect(() => {
+    if (!standaloneBar || !frame.custom) return;
+    const style = document.documentElement.style;
+    style.setProperty("--title-inset", (frame.visible ? frame.height : 0) + "px");
+    return () => { style.removeProperty("--title-inset"); };
+  });
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {
@@ -263,6 +275,10 @@
   if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
 
+{#if standaloneBar}
+  <WindowBar />
+{/if}
+
 {#if performanceTarget}
   <PerformancePopout />
 {:else if toolboxTarget}
@@ -286,9 +302,9 @@
   <CecChatWindow peer={chatTarget} />
   <Toasts />
 {:else}
-<div class="shell">
-  <header class="topbar">
-    <div class="brand">
+<div class="shell" class:with-frame={frame.visible}>
+  <header class="topbar" class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
+    <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
           <path d="M128 74 L77 165 M128 74 L181 160 M77 165 L181 160" />
@@ -319,35 +335,35 @@
       {/each}
     </div>
 
-    <div class="actions">
+    <div class="actions" data-tauri-drag-region={frame.drag}>
       <!-- The clock-skew warning: this machine's clock is well out of line
            with its peers' (estimated passively from traffic that was already
            flowing). Persistent while it holds — a wrong clock quietly breaks
            fleet-roster convergence, custody codes and shared timestamps. -->
       {#if app.clockSkew}
         <button
-          class="nudge"
+          class="nudge" aria-label="Clock out of sync"
           onclick={() => app.toast("warn", app.clockSkew?.message ?? "")}
           title={app.clockSkew.message}
         >
           <span class="nudge-mark" aria-hidden="true">🕑</span>
-          clock out of sync
+          <span class="skew-label">clock out of sync</span>
         </button>
       {/if}
       <!-- A device offering itself for adoption: the brand-accent claim nudge.
            (Meshes are fully open now — any node that joins is admitted
            automatically — so there's no "device wants in" approval nudge.) -->
       {#if app.claimables.length > 0}
-        <button class="nudge claim" onclick={() => app.openClaim()} title="A device is ready to claim">
+        <button class="nudge claim" aria-label={app.claimables.length + " to claim"} onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          {app.claimables.length} to claim
+          <span>{app.claimables.length}<span class="claim-label"> to claim</span></span>
         </button>
       {/if}
       <!-- The refresh control: reconnect the live network(s) — leave and
            re-join from the parked config, a clean transport restart for when
            a network goes quiet. (Scanning *this* machine's hardware now lives
            in its device drawer, above "Its stuff".) -->
-      <div class="tools">
+      <div class="tools" data-tauri-drag-region={frame.drag}>
         <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
@@ -357,6 +373,9 @@
           ⚙
         </button>
       </div>
+      {#if frame.visible}
+        <div class="caption" data-tauri-drag-region><WindowControls /></div>
+      {/if}
     </div>
   </header>
 
@@ -489,6 +508,44 @@
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
     z-index: 30;
+  }
+  .topbar.framed {
+    grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+    padding: 0 0 0 1rem;
+    user-select: none;
+    gap: .7rem;
+  }
+  /* Keep window controls reachable above the settings and sharing scrims. */
+  .shell.with-frame {
+    display: grid;
+    position: relative;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .with-frame > :global(.scrim) {
+    position: absolute;
+    grid-area: 2 / 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .with-frame:has(> :global(.scrim)) .topbar :is(.experience-toggle, .nudge, .tools) {
+    visibility: hidden;
+  }
+  .framed .actions { flex-wrap: nowrap; }
+  .framed .brand { align-self: stretch; overflow: hidden; }
+  .framed .tools { flex: none; padding-block: .5rem; }
+  .caption { display: flex; align-self: stretch; border-left: 1px solid var(--line); }
+  @container toolbar (width < 65rem) {
+    .framed .skew-label { display: none; }
+  }
+  @container toolbar (width < 49rem) {
+    .framed .claim-label { display: none; }
+    .framed .actions, .framed .tools { gap: .25rem; }
+    .framed .experience-toggle button { min-width: 3.6rem; padding-inline: .36rem; }
+  }
+  @container toolbar (width < 39rem) {
+    .framed .brandtext { display: none; }
+    .framed .tools .btn { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
+    .framed .nudge { font-size: 13px; padding: 4px; }
+    .framed .experience-toggle button { min-width: 0; font-size: 14px; }
   }
   .brand {
     display: flex;

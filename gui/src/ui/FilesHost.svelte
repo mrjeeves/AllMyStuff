@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WindowBar from "./WindowBar.svelte";
   // The body of a dedicated files window (opened with `?files=<node>`):
   // boot the store, wait for the target machine to be *ready* — found on
   // the mesh, its AllMyStuff presence landed (which carries the files
@@ -46,6 +47,7 @@
   });
 </script>
 
+{#if !admitted || !node}<WindowBar />{/if}
 <div class="host">
   {#if admitted}
     <Files host={target} windowed={true} />
@@ -80,7 +82,8 @@
 
 <style>
   .host {
-    height: 100vh;
+    flex: 1;
+    min-height: 0;
     background: var(--surface, #fff);
   }
   .notice {

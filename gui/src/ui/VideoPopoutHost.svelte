@@ -82,7 +82,7 @@
   .host {
     --ui-font-unit: var(--console-font-unit, 1rem);
     font-size: var(--ui-font-unit);
-    height: 100vh;
+    height: calc(100dvh - var(--title-inset, 0px));
     background: #000;
   }
   .notice {

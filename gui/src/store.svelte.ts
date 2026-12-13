@@ -10566,6 +10566,7 @@ class AppStore {
       close_to_tray: false,
       minimize_to_tray: false,
       start_minimized: false,
+      system_title_bars: false,
     };
     const next = { ...base, ...patch };
     // Optimistic: reflect immediately, reconcile with the stored value.

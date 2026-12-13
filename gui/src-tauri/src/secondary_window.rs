@@ -297,7 +297,15 @@ pub(crate) async fn fit_fixed_application_window(
             outer.height.saturating_sub(inner.height),
         );
         let scale = window.scale_factor().map_err(|error| error.to_string())?;
-        let size = fixed_application_size(fixed, scale, drawable_work_area(work_area, chrome));
+        use tauri::Manager;
+        // Native borders are outside inner_size. Our title bar is inside it.
+        let title = window.state::<crate::window_frame::Frame>().height(scale);
+        let size = fixed_application_frame_size(
+            fixed,
+            scale,
+            drawable_work_area(work_area, chrome),
+            PhysicalSize::new(0, title),
+        );
         if size != inner {
             window.set_size(size).map_err(|error| error.to_string())?;
         }
@@ -349,7 +357,6 @@ fn drawable_work_area(
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn fixed_application_frame_size(
     fixed: FixedApplicationSize,
     scale: f64,

@@ -550,7 +550,7 @@
 </main>
 
 <style>
-  .toolbox { height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
+  .toolbox { height: calc(100dvh - var(--title-inset, 0px)); display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
   .with-chat { grid-template-columns: clamp(15rem, 30%, 22rem) minmax(0, 1fr); }
   aside { min-height: 0; border-inline-end: 1px solid var(--line); }
   .content { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { frame } from "../../window-frame.svelte";
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
@@ -168,6 +169,13 @@
         <input type="checkbox" role="switch" aria-label={"Minimize to the " + tray} checked={wb?.minimize_to_tray ?? false} disabled={!wb}
           onchange={e => app.setWindowBehavior({ minimize_to_tray: e.currentTarget.checked })} />
       </label>
+      {#if frame.available}
+        <label class="row">
+          <span>Use system title bars<span class="hint">Use your desktop’s window controls. Quit and reopen AllMyStuff to apply.</span></span>
+          <input type="checkbox" role="switch" aria-label="Use system title bars" checked={wb?.system_title_bars ?? false} disabled={!wb}
+            onchange={e => app.setWindowBehavior({ system_title_bars: e.currentTarget.checked })} />
+        </label>
+      {/if}
     </section>
   {/if}
 </div>

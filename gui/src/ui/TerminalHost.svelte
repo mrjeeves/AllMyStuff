@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WindowBar from "./WindowBar.svelte";
   // The body of a dedicated terminal window (opened with `?terminal=<node>`):
   // boot the store, wait for the target machine to be *ready* — found on
   // the mesh, its AllMyStuff presence landed (which carries the terminal
@@ -57,6 +58,7 @@
   });
 </script>
 
+{#if !admitted || !node}<WindowBar />{/if}
 <div class="host">
   {#if admitted}
     <!-- `target` is fixed in this window's URL. Unlike `node.id`, it cannot
@@ -93,7 +95,8 @@
 
 <style>
   .host {
-    height: 100vh;
+    flex: 1;
+    min-height: 0;
     background: #14121f;
   }
   .notice {

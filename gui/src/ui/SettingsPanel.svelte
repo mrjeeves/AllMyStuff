@@ -105,7 +105,7 @@
     width: 52rem;
     max-width: 95vw;
     height: 40rem;
-    max-height: 90vh;
+    max-height: min(90vh, 96%);
     background: var(--surface);
     border-radius: var(--r-lg);
     box-shadow: var(--shadow-lg);

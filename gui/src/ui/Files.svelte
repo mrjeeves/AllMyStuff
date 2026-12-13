@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { frame } from "../window-frame.svelte";
+  import WindowControls from "./WindowControls.svelte";
   // The finder-like file manager for one remote machine — its real disk on
   // the far side (the files host walks it with this user's permissions),
   // a simple list-and-preview surface on this side, and the mesh in
@@ -603,8 +605,8 @@
       <button class="backdrop" aria-label="Close files" onclick={() => void endAll()}></button>
     {/if}
     <div class="files" role="dialog" aria-modal={!windowed} aria-label="Files on {displayName(node)}">
-      <header class="head">
-        <div class="who">
+      <header class="head" class:framed={windowed && frame.visible} data-tauri-drag-region={windowed ? frame.drag : undefined}>
+        <div class="who" data-tauri-drag-region={windowed ? frame.deepDrag : undefined}>
           <span class="ico">🗂</span>
           <div class="meta">
             <div class="name">{mappedLabel || displayName(node)}</div>
@@ -620,7 +622,11 @@
           <div class="pathbar" title={path}>{path}</div>
           <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh">↻</button>
         </div>
-        <button class="x" onclick={() => void endAll()} aria-label="Close">✕</button>
+        {#if windowed && frame.visible}
+          <WindowControls compact />
+        {:else}
+          <button class="x" onclick={() => void endAll()} aria-label="Close">✕</button>
+        {/if}
       </header>
 
       <div class="toolbar">
@@ -864,6 +870,9 @@
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
   }
+  .head.framed { padding: 0 0 0 .65rem; user-select: none; }
+  .framed .who { padding-block: .5rem; min-width: 40px; }
+  .framed .nav { overflow: hidden; }
   .who {
     display: flex;
     align-items: center;

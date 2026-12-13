@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { frame } from "../window-frame.svelte";
+  import WindowControls from "./WindowControls.svelte";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import type { PerformanceMetric } from "../performance";
   import { performancePreferences } from "../performance-settings.svelte";
@@ -36,9 +38,15 @@
   style:--performance-font-unit={performancePreferences.fontUnit("popoutFontScale")}
   style:--performance-control-font-unit={controlFontUnit}>
   {#if compact}
-    <header>
+    <header class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
       <PerformanceScopeToggle scope={monitor.scope} onChange={monitor.setScope} compact />
-      <button class="btn small" onclick={() => run(resizePerformanceWindow(false))}>Expand</button>
+      <button class="btn small" title="Expand" aria-label="Expand" onclick={() => run(resizePerformanceWindow(false))}>
+        <span>Expand</span>
+        {#if frame.visible}
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5m0-5-5 5M7 14H2V9m0 5 5-5" /></svg>
+        {/if}
+      </button>
+      <WindowControls compact />
     </header>
     <div class="widget">
       <PerformancePreview history={monitor.history} temperatures={monitor.temperatures} scope={monitor.scope} />
@@ -62,6 +70,14 @@
     margin-inline-start: auto;
     padding: min(0.32rem, 6px) min(0.6rem, 10px);
     font-size: calc(0.78 * var(--performance-control-font-unit));
+  }
+  header.framed { flex-wrap: nowrap; padding: 0; gap: 0; user-select: none; }
+  .framed .btn { margin-right: 4px; }
+  .framed svg { display: none; }
+  @media (width < 460px) {
+    header.framed > .btn.small { padding: 5px; }
+    .framed .btn span { display: none; }
+    .framed svg { display: block; width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.5; fill: none; }
   }
   .widget { min-height: 0; }
   .error { font-size: calc(0.75 * var(--performance-font-unit, 1rem)); color: var(--bad); margin: 0.25rem; }

@@ -23,7 +23,7 @@
 
 <style>
   .cec-host {
-    height: 100vh;
+    height: calc(100dvh - var(--title-inset, 0px));
     overflow-y: auto;
     background: var(--bg, #f6f6fb);
     padding: 1rem 1.2rem 1.6rem;

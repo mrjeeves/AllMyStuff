@@ -48,7 +48,7 @@
     cursor: default;
     transition: background-color 100ms;
   }
-  button:hover:enabled { background: color-mix(in srgb, currentColor 12%, transparent); }
+  button:hover:enabled, button:global(.snap-hover):enabled { background: color-mix(in srgb, currentColor 12%, transparent); }
   button:active:enabled { background: color-mix(in srgb, currentColor 20%, transparent); }
   .close:hover:enabled { background: #c42b46; color: white; }
   .close:active:enabled { background: #a2213c; }

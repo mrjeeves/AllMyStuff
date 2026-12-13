@@ -92,6 +92,7 @@ pub fn mobile_profile(
         // Fleet grouping is handed down on adoption into a fleet, not asserted
         // by a fresh phone; empty until it joins one (then the platform fills
         // these from the fleet it paired into, exactly like a desktop member).
+        fleet_id: String::new(),
         fleet_name: String::new(),
         fleet_owner: String::new(),
         // A phone is a viewer/controller, never a KVM appliance.

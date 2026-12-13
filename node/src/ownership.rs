@@ -399,6 +399,20 @@ impl Ownership {
         changed
     }
 
+    /// Stable across renames, claimant changes and restarts. Keep this
+    /// namespace separate from network IDs and approved Sharing connections.
+    pub fn fleet_display_id(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let inner = self.inner.lock();
+        let Some(key) = inner.fleet_key.as_deref().filter(|key| !key.is_empty()) else {
+            return String::new();
+        };
+        let mut digest = Sha256::new();
+        digest.update(b"AMS fleet display v1\0");
+        digest.update(key.as_bytes());
+        format!("{:x}", digest.finalize())
+    }
+
     /// The closed MyOwnMesh network that backs this fleet, derived
     /// deterministically from the fleet key so every co-owned device computes
     /// the **same** id without being told it — that is what makes the move to
@@ -957,6 +971,26 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b, "two mints must not collide");
+    }
+
+    #[test]
+    fn display_id_matches_kvm_and_tracks_membership_not_names() {
+        let node = memory();
+        assert!(node.fleet_display_id().is_empty());
+        let key = "0123456789abcdef".repeat(4);
+        node.adopt_fleet_key(&key, "Studio");
+        let id = node.fleet_display_id();
+        assert_eq!(
+            id,
+            "f67f1bfc20a7d4a08d3d7991560ca83ce1ca4266771cddff58e868d2eea6a4b4"
+        );
+        assert_ne!(Some(&id), node.fleet_network_id().as_ref());
+        node.adopt_fleet_key(&key, "Renamed");
+        assert_eq!(node.fleet_display_id(), id);
+        node.adopt_fleet_key(&"a".repeat(64), "Renamed");
+        assert_ne!(node.fleet_display_id(), id);
+        node.leave_fleet().unwrap();
+        assert!(node.fleet_display_id().is_empty());
     }
 
     #[test]

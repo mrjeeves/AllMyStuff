@@ -16,9 +16,7 @@
   const fleet = $derived(app.receiverFleet(receiver));
   const sources = $derived(app.catalog.nodes.filter(n => isAppNode(n) && app.isMyDevice(n.id) && !app.isKvm(n)));
   const fleets = $derived(app.shareFleetOptions());
-  const recipient = $derived(fleets.find(f => app.directConnection(receiver)
-    ? app.directConnection(f.nodeId)?.id === app.directConnection(receiver)?.id
-    : f.nodeId === receiver || f.personId === (receiver && app.node(receiver) ? app.personFor(app.node(receiver)!).id : "")));
+  const recipient = $derived(fleets.find(f => f.key === fleet?.key));
   const sites = $derived.by(() => {
     const advertised = app.availableShareSites();
     const known = new Map(app.existingShareSites(sender, receiver).map(s => [s.id, s]));
@@ -118,8 +116,8 @@
             <select value={recipient?.nodeId ?? receiver ?? ""} disabled={saving || app.shareFlowFolderPending}
               onchange={e => chooseFleet(e.currentTarget.value)}>
               <option disabled value="">Choose a fleet</option>
-              {#if receiver && fleet && !recipient}<option value={receiver}>{fleet.name}</option>{/if}
-              {#each fleets as f (f.personId)}
+              {#if receiver && fleet && !recipient}<option value={receiver}>{fleet.label}</option>{/if}
+              {#each fleets as f (f.key)}
                 <option value={f.nodeId}>{f.name} · {f.devices} {f.devices === 1 ? "device" : "devices"}</option>
               {/each}
             </select>
@@ -131,6 +129,8 @@
           <p>Connect a fleet in Sharing to get started.</p>
         {:else if app.directConnection(receiver)}
           <p>Everyone in this fleet gets access, including devices added later.</p>
+        {:else if receiver && app.node(receiver)}
+          <p>Sharing through <strong>{displayName(app.node(receiver)!)}</strong></p>
         {/if}
         <h3>What can they use?</h3>
         {#each options as opt (opt.key)}
@@ -177,7 +177,7 @@
       </div>
       <footer>
         {#if confirmStop}
-          <strong>Stop sharing everything from this device with {fleet?.name}?</strong>
+          <strong>Stop sharing everything from this device with {fleet?.label}?</strong>
           <button class="btn small" disabled={saving} onclick={() => confirmStop=false}>Cancel</button>
           <button class="btn danger" disabled={saving || !ready} onclick={() => save(true)}>Stop sharing</button>
         {:else}

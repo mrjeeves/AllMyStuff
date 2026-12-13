@@ -250,6 +250,8 @@ export interface MeshNode {
    *  Lets the graph group + label its fleet straight from the advert. Absent
    *  (an older peer, or not in a fleet) means unknown. */
   fleetName?: string;
+  /** Opaque display identity from presence, independent of the claimant. */
+  fleetId?: string;
   /** The device's fleet **owner** (person) name, from its presence advert —
    *  the human who owns the fleet, not the owner device's hostname. Used to
    *  label "Casey's fleet" without resolving the owner device from the

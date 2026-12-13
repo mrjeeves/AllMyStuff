@@ -85,6 +85,7 @@ fn main() {
             loopback: false,
         }],
         version: "0.2.6".into(),
+        fleet_id: String::new(),
         fleet_name: "Casey".into(),
         fleet_owner: "Casey".into(),
         kvm: Some(KvmAdvert {

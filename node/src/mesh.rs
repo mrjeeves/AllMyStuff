@@ -4402,6 +4402,7 @@ impl Mesh {
             // The fleet's display name ("Casey"), shared fleet-wide (handed
             // down with the fleet key), so a peer groups + labels this device's
             // fleet straight from presence. Empty when not in a fleet / unnamed.
+            fleet_id: self.ownership.fleet_display_id(),
             fleet_name: self.ownership.fleet_name(),
             // The fleet **owner's** (person) name — never the owner device's
             // hostname. See [`Mesh::fleet_owner_name`].
@@ -4865,6 +4866,7 @@ impl Mesh {
                         profile.owner = None;
                         profile.claimable = false;
                         profile.kvm = None;
+                        profile.fleet_id.clear();
                         profile.fleet_name.clear();
                         profile.fleet_owner.clear();
                     }
@@ -11467,14 +11469,21 @@ impl Mesh {
         self.ownership_check(None, None).await;
     }
 
+    fn stamp_profile_ownership(&self, profile: &mut NodeProfile) {
+        profile.owner = self.ownership.owner().map(NodeId::from);
+        profile.claimable = self.ownership.claimable();
+        profile.fleet_id = self.ownership.fleet_display_id();
+        profile.fleet_name = self.ownership.fleet_name();
+        profile.fleet_owner = self.fleet_owner_name(&profile.label);
+    }
+
     /// Re-stamp the live presence profile's owner/claimable from the store
     /// and broadcast, so an ownership change propagates immediately.
     async fn refresh_profile_ownership(self: &Arc<Self>) {
         {
             let mut st = self.state.lock();
             if let Some(p) = st.profile.as_mut() {
-                p.owner = self.ownership.owner().map(NodeId::from);
-                p.claimable = self.ownership.claimable();
+                self.stamp_profile_ownership(p);
             }
         }
         self.broadcast_presence().await;
@@ -12698,13 +12707,7 @@ impl Mesh {
         {
             let mut st = self.state.lock();
             if let Some(p) = st.profile.as_mut() {
-                p.owner = self.ownership.owner().map(NodeId::from);
-                p.claimable = self.ownership.claimable();
-                // Re-stamp the fleet metadata too: a claim/adopt/leave/rename
-                // is exactly when the fleet name + owner change, and this is the
-                // path that re-broadcasts presence, so peers regroup correctly.
-                p.fleet_name = self.ownership.fleet_name();
-                p.fleet_owner = self.fleet_owner_name(&p.label.clone());
+                self.stamp_profile_ownership(p);
             }
         }
         match peer {
@@ -13613,6 +13616,7 @@ impl Mesh {
             profile.claimable = false;
             profile.kvm = None;
             profile.hostname.clear();
+            profile.fleet_id.clear();
             profile.fleet_name.clear();
             profile.fleet_owner.clear();
             profile.sites.retain(|site| {

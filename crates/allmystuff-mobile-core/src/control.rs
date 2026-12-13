@@ -307,6 +307,7 @@ mod tests {
             features: Vec::new(),
             sites,
             version: String::new(),
+            fleet_id: String::new(),
             fleet_name: String::new(),
             fleet_owner: String::new(),
             kvm: if feature_only {

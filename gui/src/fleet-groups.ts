@@ -1,5 +1,5 @@
-import { app } from "./store.svelte";
-import { displayName, isAppNode, type MeshNode, type Person } from "./types";
+import { app, canonicalNodeId } from "./store.svelte";
+import { isAppNode, type MeshNode, type Person } from "./types";
 import type { FleetIdentity } from "./fleet-order";
 
 export { groupFleetRows, type FleetIdentity, type FleetGroup } from "./fleet-order";
@@ -18,47 +18,10 @@ export function graphFleetDevices(): MeshNode[] {
     && (node.kind === "this" || node.online || node.recentlyConnected || app.standingOf(node).ownedByMe || app.directConnection(node.id)));
 }
 
-export function fleetGroupForPerson(person: Person): FleetIdentity {
-  return { key: `fleet:${person.id}`, label: `${person.name}'s fleet` };
-}
-
-export function sharingConnectionGroup(person: Person) {
-  const personPrefix = "person:";
-  const id = person.id.startsWith(personPrefix) ? person.id.slice(personPrefix.length) : "";
-  const device = id ? app.machineByAnyId(id) : undefined;
-  const standalone = {
-    group: { key: `device:${person.id}`, label: device ? displayName(device) : person.name },
-    device,
-    deviceScoped: true,
-  };
-  if (!id) return standalone;
-  if (app.isFleetMember(id) || (device && app.standingOf(device).inFleet)) {
-    return { group: ownFleet(), device, deviceScoped: true };
-  }
-
-  // The advertised owner is the immediate claimant. A manager can claim
-  // devices for the same fleet, so follow known claimants up to the fleet root.
-  let claimant = device;
-  const visited = new Set<string>();
-  while (claimant?.owner && !app.isSameMachine(claimant.owner, claimant.id)) {
-    if (visited.has(claimant.id)) return standalone;
-    visited.add(claimant.id);
-    const parent = app.machineByAnyId(claimant.owner);
-    if (!parent) break;
-    claimant = parent;
-  }
-
-  const owner = claimant ? app.personFor(claimant) : person;
-  const deviceScoped = !app.isSameMachine(owner.id, person.id);
-  const fleetName = claimant?.fleetOwner?.trim() || claimant?.fleetName?.trim()
-    || device?.fleetOwner?.trim() || device?.fleetName?.trim();
-  const hasMembers = app.catalog.nodes.some((node) => node.owner && app.isSameMachine(node.owner, id));
-  if (!deviceScoped && !fleetName && !hasMembers) return standalone;
-  return {
-    group: fleetGroupForPerson({ ...owner, name: fleetName || owner.name }),
-    device,
-    deviceScoped,
-  };
+export function sharingConnectionGroup(person: Person): FleetIdentity {
+  const id = person.id.replace(/^(person|direct):/, "");
+  if (app.isFleetMember(id)) return ownFleet();
+  return app.deviceFleets.get(canonicalNodeId(id)) ?? { key: "device:" + person.id, label: person.name };
 }
 
 export function fleetGroupForDevice(node: MeshNode, visible?: readonly MeshNode[]): FleetIdentity {
@@ -69,18 +32,13 @@ export function fleetGroupForDevice(node: MeshNode, visible?: readonly MeshNode[
       ? ownFleet() : unknownFleet;
   }
   if (standing.ownedByMe) return ownFleet();
-  const link = app.directConnection(node.id);
-  if (link) return { key: "direct:" + link.id,
-    label: link.remote.name + "’s fleet" };
-  if (standing.shared) return fleetGroupForPerson(standing.shared);
-  if (standing.ownedByOther) return fleetGroupForPerson(app.personFor(node));
-  return unknownFleet;
+  return app.deviceFleets.get(canonicalNodeId(node.id)) ?? unknownFleet;
 }
 
 export function fleetGroupForDeviceId(id: string): FleetIdentity {
   const node = app.machineByAnyId(id);
   if (node) return fleetGroupForDevice(node);
-  return app.isFleetMember(id) ? ownFleet() : unknownFleet;
+  return app.isFleetMember(id) ? ownFleet() : app.deviceFleets.get(canonicalNodeId(id)) ?? unknownFleet;
 }
 
 export function compareFleetDevices(a: MeshNode, b: MeshNode): number {

@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { app, canonicalNodeId } from "../store.svelte";
   import { meshNetworks, meshPeers, sessionSnapshot } from "../tauri";
-  import { visibleFleets } from "../public-claim";
+  import { visibleFleets } from "../device-fleets";
   import type { NetworkSummary } from "../types";
 
   let { mode }: { mode: "once" | "always" | "start" } = $props();

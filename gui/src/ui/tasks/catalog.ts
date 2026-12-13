@@ -111,6 +111,9 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     remote.push(parent);
     for (const kvm of hardware) {
       if (app.kvmTargetNode(kvm)?.id !== node.id) continue;
+      // A cable can cross fleet boundaries. Preserve a known KVM fleet.
+      const group = fleetGroupForDevice(kvm);
+      if (group.key !== "unknown" && group.key !== parent.group?.key) continue;
       remote.push(device(kvm, parent));
       nested.add(kvm.id);
     }
@@ -211,17 +214,21 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     const link = app.directConnection(nodes[0]?.id);
     const secondary = link && person.id !== "direct:" + link.remote.anchor;
     if (secondary && !sharedWithYou.length) continue;
-    const { group } = sharingConnectionGroup(person);
+    const group = sharingConnectionGroup(person);
     if (!sharedByYou.length && !sharedWithYou.length) shares.push({
       key: "connection:" + person.id, title: person.name, kind: "Shares", page: "sharing",
       filter: "Connections", group, detail: "No active grants", partner: person.id,
     });
     for (const [filter, grants] of [["By you", secondary ? [] : sharedByYou], ["With you", sharedWithYou]] as const) {
-      for (const { grant } of grants) shares.push({
-        key: JSON.stringify(["share", person.id, filter, grant.id]), title: grant.label || MEDIA[grant.media].label,
-        kind: "Shares", page: "sharing", filter, group,
-        detail: person.name + " · " + MEDIA[grant.media].label, partner: person.id, grant: grant.id,
-      });
+      for (const { grant } of grants) {
+        const source = filter === "With you" && grant.capability?.split(":")[0];
+        shares.push({
+          key: JSON.stringify(["share", person.id, filter, grant.id]), title: grant.label || MEDIA[grant.media].label,
+          kind: "Shares", page: "sharing", filter,
+          group: source ? app.deviceFleets.get(canonicalNodeId(source)) ?? group : group,
+          detail: person.name + " · " + MEDIA[grant.media].label, partner: person.id, grant: grant.id,
+        });
+      }
     }
   }
   items.push(...inFleetOrder(shares));

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deviceFleetIndex, FleetProfiles, visibleFleets } from "./device-fleets.ts";
-import { deviceShares, sharingConnections } from "./device-shares.ts";
+import { deviceShares, sharingConnections, sharingFleetHints } from "./device-shares.ts";
 
 const row = (source, scope, media, recipient = "laptop") => ({
   node: { id: recipient },
@@ -269,4 +269,39 @@ test("a stale multi-device partner cannot override the current fleet of a source
   assert.deepEqual(moved.incoming.map(d => d.source), ["desktop"]);
   assert.equal(moved.outgoing.length, 0);
   assert.equal(groups.find(c => c.id !== moved.id).outgoing[0].recipient.id, "person:hub");
+});
+
+test("Sharing uses distinct device names across the saved list and available recipients", () => {
+  const rows = [
+    {key:"direct:one", name:"Alex’s fleet", labels:["Laptop","Office"]},
+    {key:"fleet:id:two", name:"  ALEX's Fleet ", labels:["Laptop", "Studio"]},
+    {key:"direct:one", name:"Alex’s fleet", labels:["Office"]},
+    {key:"direct:three", name:"Chris", labels:["Laptop"]},
+    {key:"direct:three", name:"Chris", labels:["Laptop"]},
+  ];
+  const hints = sharingFleetHints(rows);
+  assert.deepEqual([...hints], [["direct:one","Office"],["fleet:id:two","Studio"]]);
+  assert.deepEqual(sharingFleetHints(rows.reverse()), hints);
+});
+
+test("same-name devices and missing labels get distinct short references even with matching ID tails", () => {
+  const rows = ["abc123456","def123456","ghi000000"].map((id, i) =>
+    ({key:"fleet:id:" + id, name:"Home", labels:i === 2 ? [] : ["Laptop"]}));
+  const hints = sharingFleetHints(rows);
+  assert.equal(new Set(hints.values()).size, 3);
+  assert.match(hints.get(rows[0].key), /^Laptop #/);
+  assert.match(hints.get(rows[2].key), /^#/);
+  assert.deepEqual(sharingFleetHints(rows.reverse()), hints);
+});
+
+test("offline connections keep their separate recipients when the names match", () => {
+  const links = ["Office","Workshop"].map((label, i) => ({
+    id:"link" + i, remote:{name:"Studio",anchor:"pc" + i,devices:[{key:"pc" + i,label}]},
+  }));
+  const connections = sharingConnections([], links.reverse(), "local", assert.fail, () => undefined, canon);
+  const hints = sharingFleetHints(connections.map(c =>
+    ({key:c.id, name:c.audience, labels:c.devices.map(d => d.label)})));
+  assert.deepEqual(connections.map(c => [c.id,hints.get(c.id),c.link.remote.anchor,c.targets.length]), [
+    ["direct:link0","Office","pc0",0], ["direct:link1","Workshop","pc1",0],
+  ]);
 });

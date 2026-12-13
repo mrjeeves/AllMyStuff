@@ -18,6 +18,7 @@
 //!    across reboots after you toggled it on once.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use allmystuff_graph::NodeId;
 use allmystuff_protocol::OwnedMember;
@@ -83,6 +84,8 @@ struct Persisted {
 /// Live state behind one lock, so a claim's check-and-set is atomic.
 #[derive(Clone, Debug, Default)]
 struct Inner {
+    // Runtime only. An authoritative removal must take effect even on a read-only disk.
+    pending_revocation: bool,
     owner: Option<String>,
     claim_mode: bool,
     // Runtime only. The ordinary LAN offer, if any, resumes after expiry.
@@ -98,7 +101,43 @@ struct Inner {
     claim_code: Option<String>,
 }
 
+pub(crate) struct FleetDeparture {
+    pub network: Option<String>,
+    pub owner: Option<String>,
+    pub members: Vec<String>,
+}
+
+pub(crate) enum FleetRelease<'a> {
+    Owner(&'a str),
+    EvictedFrom(&'a str),
+}
+
 impl Inner {
+    fn network(&self) -> Option<String> {
+        self.fleet_key.as_deref().map(derive_fleet_network_id)
+    }
+
+    fn departure(&self) -> FleetDeparture {
+        FleetDeparture {
+            network: self.network(),
+            owner: self.owner.clone(),
+            members: self
+                .fleet_members
+                .iter()
+                .map(|m| m.device.to_string())
+                .collect(),
+        }
+    }
+
+    fn without_fleet(&self) -> Self {
+        Self {
+            pending_revocation: self.pending_revocation,
+            claim_code: self.claim_code.clone(),
+            public_claims: self.public_claims,
+            ..Self::default()
+        }
+    }
+
     fn offer(&self) -> Option<&[String]> {
         let (until, networks) = self.public_offer.as_ref()?;
         (std::time::Instant::now() < *until).then_some(networks)
@@ -147,6 +186,7 @@ impl Ownership {
             .minted
             .unwrap_or_else(|| persisted.owner.is_none() && persisted.fleet_key.is_some());
         let inner = Inner {
+            pending_revocation: false,
             claim_mode: persisted.owner.is_none() && env_claim_flag(),
             public_offer: None,
             owner: persisted.owner,
@@ -178,28 +218,6 @@ impl Ownership {
     /// fleet while still owning its own.
     pub fn claimable(&self) -> bool {
         self.inner.lock().claimable()
-    }
-
-    /// Record (or clear) the owner. Recording one ends claim mode — an owned
-    /// device is never claimable until its owner releases it. Clearing the
-    /// owner (a release) also leaves the fleet: membership follows ownership,
-    /// so the local fleet credential is dropped. The caller is responsible
-    /// for tearing the device out of the fleet's closed network (see
-    /// `Mesh`'s release/kick handling) — this only clears the durable record.
-    /// Returns whether the durable write succeeded.
-    pub fn set_owner(&self, owner: Option<String>) -> bool {
-        let mut i = self.inner.lock();
-        i.owner = owner;
-        i.public_offer = None;
-        if i.owner.is_some() {
-            i.claim_mode = false;
-        } else {
-            i.fleet_key = None;
-            i.fleet_name.clear();
-            i.fleet_version = 0;
-            i.fleet_members.clear();
-        }
-        persist(&self.path, &i)
     }
 
     /// Turn claim mode on or off at runtime. Only meaningful for a device
@@ -284,6 +302,7 @@ impl Ownership {
             return false;
         }
         *current = next;
+        current.pending_revocation = false;
         true
     }
 
@@ -320,43 +339,24 @@ impl Ownership {
     /// Accept a claim from `claimer` — but only if the device is currently
     /// claimable **and** the new owner can be durably recorded. Both the
     /// check and the set happen under one lock so a claim can't race another
-    /// or be acknowledged without being persisted. Returns whether it took.
+    /// or be acknowledged without being persisted.
     ///
     /// Accepting also **resets any fleet state**: this device is joining its
     /// new owner's fleet from scratch. A key left over from an earlier
     /// ownership would derive a different (stale) closed network; the owner
     /// hands down the real fleet key right after the claim
     /// ([`OwnershipControl::FleetKey`] → [`Ownership::adopt_fleet_key`]).
-    pub fn try_accept_claim(&self, claimer: &str) -> bool {
-        let mut i = self.inner.lock();
-        // A deliberately entered LAN claim mode can recover stale credentials.
-        // A timed offer can only be started on a device without a fleet key.
-        if i.owner.is_some() || (!i.claim_mode && i.offer().is_none()) {
-            return false;
+    pub fn try_accept_claim(&self, claimer: &str) -> Result<(), &'static str> {
+        let mut current = self.inner.lock();
+        if current.owner.is_some() || (!current.claim_mode && current.offer().is_none()) {
+            return Err("this device isn't in claim mode");
         }
-        let previous_mode = i.claim_mode;
-        let previous_offer = i.public_offer.take();
-        i.owner = Some(claimer.to_string());
-        i.claim_mode = false;
-        let prev_key = i.fleet_key.take();
-        let prev_name = std::mem::take(&mut i.fleet_name);
-        let prev_version = std::mem::take(&mut i.fleet_version);
-        let prev_members = std::mem::take(&mut i.fleet_members);
-        if persist(&self.path, &i) {
-            true
-        } else {
-            // Couldn't record it durably — roll back rather than pretend the
-            // claim took (the peer would be told Claimed, then we'd come back
-            // unowned after a restart).
-            i.owner = None;
-            i.claim_mode = previous_mode;
-            i.public_offer = previous_offer;
-            i.fleet_key = prev_key;
-            i.fleet_name = prev_name;
-            i.fleet_version = prev_version;
-            i.fleet_members = prev_members;
-            false
+        let mut next = current.without_fleet();
+        next.owner = Some(claimer.to_string());
+        if !self.commit(&mut current, next) {
+            return Err("Couldn't save the new owner on the device being claimed");
         }
+        Ok(())
     }
 
     // ---- owned fleet (a closed MyOwnMesh network) -----------------------
@@ -381,34 +381,39 @@ impl Ownership {
         self.inner.lock().fleet_version
     }
 
-    /// Adopt a fleet key handed down by this device's owner right after a
-    /// claim. Sets the key (and the fleet name, if we don't already have
-    /// one) so this device derives — and joins — the same closed network.
-    /// Ignored if we already hold this exact key. Returns whether anything
-    /// changed.
-    pub fn adopt_fleet_key(&self, key: &str, name: &str) -> bool {
+    /// Verify the sender and persist the handoff under one lock. An unchanged
+    /// key/name can still carry a venue update. A failed write must stop both.
+    pub(crate) fn adopt_fleet_key(
+        &self,
+        sender: &str,
+        key: &str,
+        name: &str,
+    ) -> Result<bool, &'static str> {
+        let mut current = self.inner.lock();
+        if current.owner.as_deref().map(pubkey_part) != Some(pubkey_part(sender)) {
+            return Err("Fleet key sender isn't the recorded owner");
+        }
         if key.is_empty() {
-            return false;
+            return Err("Missing fleet key");
         }
-        let mut i = self.inner.lock();
-        let mut changed = false;
-        if i.fleet_key.as_deref() != Some(key) {
-            i.public_offer = None;
-            i.fleet_key = Some(key.to_string());
-            // Handed down, not minted — an adopted-key device joins the
-            // founder's fleet and must never self-elect a parallel genesis.
-            i.minted = false;
-            changed = true;
+        let new_key = current.fleet_key.as_deref() != Some(key);
+        if !new_key && (name.is_empty() || current.fleet_name == name) {
+            return Ok(false);
         }
-        if !name.is_empty() && i.fleet_name != name {
-            i.fleet_name = name.to_string();
-            changed = true;
+        let mut next = current.clone();
+        if new_key {
+            next.public_offer = None;
+            next.fleet_key = Some(key.to_string());
+            next.minted = false;
         }
-        if changed {
-            i.fleet_version += 1;
-            persist(&self.path, &i);
+        if !name.is_empty() {
+            next.fleet_name = name.to_string();
         }
-        changed
+        next.fleet_version = current.fleet_version.saturating_add(1);
+        if !self.commit(&mut current, next) {
+            return Err("Couldn't save the fleet key on this device");
+        }
+        Ok(true)
     }
 
     /// Stable across renames, claimant changes and restarts. Keep this
@@ -433,8 +438,7 @@ impl Ownership {
     /// This network's signed roster is the authority for who may control this
     /// device (see `Mesh::sender_may_control`).
     pub fn fleet_network_id(&self) -> Option<String> {
-        let i = self.inner.lock();
-        i.fleet_key.as_deref().map(derive_fleet_network_id)
+        self.inner.lock().network()
     }
 
     /// The fleet display name, if any (for naming the closed network).
@@ -521,33 +525,40 @@ impl Ownership {
         Ok(())
     }
 
-    /// Make sure this device has a fleet key, minting a fresh one the first
-    /// time (e.g. when it claims its first device). Returns the key.
-    pub fn ensure_fleet_key(&self) -> String {
-        let mut i = self.inner.lock();
-        if i.fleet_key.is_none() {
-            i.public_offer = None;
-            i.fleet_key = Some(new_fleet_key());
-            // We minted this key, so this device is the fleet's founder — the
-            // only device that may self-elect the closed-network genesis.
-            i.minted = true;
-            i.fleet_version = i.fleet_version.max(1);
-            persist(&self.path, &i);
+    /// A claim confirmation is a single edit, including the first claim's
+    /// new key. Never hand out a key or sign an admission based on half a roster.
+    pub(crate) fn record_claim(
+        &self,
+        me: &str,
+        my_label: &str,
+        device: &str,
+        label: &str,
+    ) -> Result<String, &'static str> {
+        let mut current = self.inner.lock();
+        let mut next = current.clone();
+        if next.fleet_key.is_none() {
+            if next.owner.is_some() {
+                return Err(
+                    "Wait for this device to receive its fleet key before claiming another device",
+                );
+            }
+            next.claim_mode = false;
+            next.public_offer = None;
+            next.fleet_key = Some(new_fleet_key());
+            next.minted = true;
         }
-        i.fleet_key.clone().unwrap_or_default()
-    }
-
-    /// Add or refresh a member of this device's fleet, bumping the version.
-    /// Members are keyed by canonical pubkey so one machine never doubles up.
-    /// Returns whether the roster actually changed.
-    pub fn upsert_member(&self, device: &str, label: &str) -> bool {
-        let mut i = self.inner.lock();
-        let changed = upsert_member_into(&mut i.fleet_members, device, label);
-        if changed {
-            i.fleet_version += 1;
-            persist(&self.path, &i);
+        let local_changed = upsert_member_into(&mut next.fleet_members, me, my_label);
+        let peer_changed = upsert_member_into(&mut next.fleet_members, device, label);
+        if current.fleet_key.is_none() || local_changed || peer_changed {
+            next.fleet_version = current.fleet_version.saturating_add(1);
+            if !self.commit(&mut current, next) {
+                return Err("Couldn't save the new fleet member on this device");
+            }
         }
-        changed
+        Ok(current
+            .fleet_key
+            .clone()
+            .expect("existing or just committed key"))
     }
 
     /// Whether this device is in a fleet **at all** — the single membership
@@ -562,48 +573,143 @@ impl Ownership {
         i.owner.is_some() || i.fleet_key.is_some()
     }
 
-    /// Leave the fleet this device belongs to, clearing **all** local
-    /// fleet/ownership state — owner, key, name, members — in one atomic step.
-    /// Returns the derived closed-network id to tear out of (`Some`) when this
-    /// device held a key, or `None` when it didn't (an owned-but-keyless member
-    /// that never joined the network — there's nothing to `NetworkRemove`, but
-    /// it has still left). `Err` only when there was nothing to leave: no owner
-    /// and no key. Clearing the owner here is deliberate — membership follows
-    /// ownership, so leaving releases this device to re-advertise unowned.
-    pub fn leave_fleet(&self) -> Result<Option<String>, &'static str> {
-        let mut i = self.inner.lock();
-        if i.owner.is_none() && i.fleet_key.is_none() {
+    /// Snapshot the recipients in the same transaction as the leave. Only
+    /// a successful save gives the caller permission to send any notices.
+    pub(crate) fn leave_fleet(&self) -> Result<FleetDeparture, &'static str> {
+        let mut current = self.inner.lock();
+        if current.owner.is_none() && current.fleet_key.is_none() {
             return Err("this device isn't in a fleet");
         }
-        let network = i.fleet_key.take().map(|k| derive_fleet_network_id(&k));
-        i.owner = None;
-        i.fleet_name.clear();
-        i.fleet_version = 0;
-        i.fleet_members.clear();
-        persist(&self.path, &i);
-        Ok(network)
+        let departure = current.departure();
+        let next = current.without_fleet();
+        if !self.commit(&mut current, next) {
+            return Err("Couldn't save the change on this device. You haven't left the fleet.");
+        }
+        Ok(departure)
     }
 
-    /// Forget `device` from the owner's local member record (the re-admit
-    /// list). The propagating removal itself is a closed-network **Evict**
-    /// the caller drives; this just keeps the local record honest so the
-    /// kicked device isn't re-admitted on the next `ensure`. Returns the
-    /// fleet's closed-network id, or an error if this device isn't in a
-    /// fleet.
-    pub fn kick_member(&self, device: &str) -> Result<String, String> {
-        let mut i = self.inner.lock();
-        let Some(key) = i.fleet_key.clone() else {
-            return Err("this device isn't in a fleet".into());
-        };
-        let canon = pubkey_part(device).to_string();
-        let before = i.fleet_members.len();
-        i.fleet_members
-            .retain(|m| pubkey_part(m.device.as_str()) != canon);
-        if i.fleet_members.len() != before {
-            i.fleet_version += 1;
-            persist(&self.path, &i);
+    /// A manager may have no local re-admit record for a signed member.
+    /// In that case there is nothing to write, but Evict must still run.
+    pub(crate) fn kick_member(&self, network: &str, device: &str) -> Result<(), String> {
+        let mut current = self.inner.lock();
+        if current.network().as_deref() != Some(network) {
+            return Err("This device is no longer in that fleet".into());
         }
-        Ok(derive_fleet_network_id(&key))
+        let mut next = current.clone();
+        next.fleet_members
+            .retain(|m| pubkey_part(m.device.as_str()) != pubkey_part(device));
+        if next.fleet_members.len() != current.fleet_members.len() {
+            next.fleet_version = current.fleet_version.saturating_add(1);
+            if !self.commit(&mut current, next) {
+                return Err("Couldn't save the fleet member removal on this device".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Unlike a local edit, an authenticated release or a signed eviction
+    /// already happened. Apply it immediately and retry only the disk cleanup.
+    pub(crate) fn release(self: &Arc<Self>, source: FleetRelease<'_>) -> Option<FleetDeparture> {
+        let mut current = self.inner.lock();
+        let network = current.network();
+        let matches = match source {
+            FleetRelease::Owner(id) => {
+                current.owner.as_deref().map(pubkey_part) == Some(pubkey_part(id))
+            }
+            FleetRelease::EvictedFrom(id) => network.as_deref() == Some(id),
+        };
+        if !matches {
+            return None;
+        }
+        let departure = current.departure();
+        *current = current.without_fleet();
+        self.save_revocation(&mut current);
+        Some(departure)
+    }
+
+    // A member has already left. Don't let a disk error prevent recording
+    // their authenticated departure in signed governance.
+    pub(crate) fn record_departure(self: &Arc<Self>, network: &str, device: &str) -> bool {
+        self.revoke_members(network, |m| {
+            pubkey_part(m.device.as_str()) == pubkey_part(device)
+        })
+        .is_some()
+    }
+
+    /// Compare claims and signed evictions under the lock. A fresh claim
+    /// after an eviction supersedes the old tombstone.
+    pub(crate) fn prune_evicted(
+        self: &Arc<Self>,
+        network: &str,
+        evicted: &std::collections::HashMap<String, u64>,
+    ) -> bool {
+        self.revoke_members(network, |m| {
+            evicted
+                .get(pubkey_part(m.device.as_str()))
+                .is_some_and(|&at| m.claimed_at.is_none_or(|claimed| claimed <= at))
+        }) == Some(true)
+    }
+
+    /// None means the fleet changed during the asynchronous governance read.
+    fn revoke_members(
+        self: &Arc<Self>,
+        network: &str,
+        revoked: impl Fn(&OwnedMember) -> bool,
+    ) -> Option<bool> {
+        let mut current = self.inner.lock();
+        if current.network().as_deref() != Some(network) {
+            return None;
+        }
+        let before = current.fleet_members.len();
+        current.fleet_members.retain(|member| !revoked(member));
+        let changed = current.fleet_members.len() != before;
+        if changed {
+            current.fleet_version = current.fleet_version.saturating_add(1);
+            self.save_revocation(&mut current);
+        }
+        Some(changed)
+    }
+
+    /// The daemon will delete the entire record. A queued retry must never
+    /// recreate it after a factory reset.
+    pub(crate) fn prepare_factory_reset(&self) {
+        let mut current = self.inner.lock();
+        current.pending_revocation = false;
+        *current = current.without_fleet();
+        if !persist(&self.path, &current) {
+            tracing::warn!("Couldn't clear local fleet state before factory reset");
+        }
+    }
+
+    fn save_revocation(self: &Arc<Self>, current: &mut Inner) {
+        if persist(&self.path, current) {
+            current.pending_revocation = false;
+        } else if !current.pending_revocation {
+            current.pending_revocation = true;
+            tracing::error!("Fleet removal took effect but couldn't be saved. Retrying while the node is running.");
+            let weak = Arc::downgrade(self);
+            crate::spawn(async move {
+                let mut delay = 1;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                    let Some(store) = weak.upgrade() else { break };
+                    if store.retry_revocation() {
+                        break;
+                    }
+                    delay = (delay * 2).min(60);
+                }
+            });
+        }
+    }
+
+    // Never write a snapshot captured before a later claim or rename.
+    fn retry_revocation(&self) -> bool {
+        let mut current = self.inner.lock();
+        if current.pending_revocation && persist(&self.path, &current) {
+            current.pending_revocation = false;
+            tracing::info!("Fleet removal saved");
+        }
+        !current.pending_revocation
     }
 
     /// Name (or rename) the fleet locally. Bumps the version so the GUI
@@ -798,10 +904,9 @@ fn pubkey_part(id: &str) -> &str {
     id
 }
 
-/// Write the durable part. Returns whether it was saved (a missing home dir —
-/// e.g. an ephemeral/test environment — counts as "nothing to persist, ok").
+/// Only the in-memory test store can acknowledge a write without a path.
 fn persist(path: &Option<PathBuf>, inner: &Inner) -> bool {
-    let Some(path) = path else { return true };
+    let Some(path) = path else { return cfg!(test) };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -893,7 +998,7 @@ mod tests {
         assert!(o.claimable() && o.offered_on("studio"));
         assert!(!o.public_claims() && !o.offered_on("other"));
         assert!(!o.expire_offer(until));
-        assert!(o.try_accept_claim("owner"));
+        o.try_accept_claim("owner").unwrap();
         assert!(!o.offering_publicly() && !o.public_claims() && !o.claimable());
         assert!(!o.offer_once(vec!["studio".into()], until));
     }
@@ -904,7 +1009,7 @@ mod tests {
         let o = memory();
         let now = Instant::now();
         assert!(o.offer_once(vec!["old".into()], now));
-        assert!(!o.claimable() && !o.try_accept_claim("late"));
+        assert!(!o.claimable() && o.try_accept_claim("late").is_err());
         assert!(o.offer_once(vec!["new".into()], now + Duration::from_secs(60)));
         assert!(!o.expire_offer(now));
         assert!(o.offered_on("new"));
@@ -1015,16 +1120,20 @@ mod tests {
         let node = memory();
         assert!(node.fleet_display_id().is_empty());
         let key = "0123456789abcdef".repeat(4);
-        node.adopt_fleet_key(&key, "Studio");
+        assert!(node.adopt_fleet_key("owner", &key, "Studio").is_err());
+        node.set_claim_mode(true);
+        node.try_accept_claim("owner").unwrap();
+        node.adopt_fleet_key("owner", &key, "Studio").unwrap();
         let id = node.fleet_display_id();
         assert_eq!(
             id,
             "f67f1bfc20a7d4a08d3d7991560ca83ce1ca4266771cddff58e868d2eea6a4b4"
         );
         assert_ne!(Some(&id), node.fleet_network_id().as_ref());
-        node.adopt_fleet_key(&key, "Renamed");
+        node.adopt_fleet_key("owner", &key, "Renamed").unwrap();
         assert_eq!(node.fleet_display_id(), id);
-        node.adopt_fleet_key(&"a".repeat(64), "Renamed");
+        node.adopt_fleet_key("owner", &"a".repeat(64), "Renamed")
+            .unwrap();
         assert_ne!(node.fleet_display_id(), id);
         node.leave_fleet().unwrap();
         assert!(node.fleet_display_id().is_empty());
@@ -1032,9 +1141,9 @@ mod tests {
 
     #[test]
     fn only_the_key_minter_is_a_founder() {
-        // Minter: ensure_fleet_key mints, so this device founds the genesis.
+        // Minter: start_fleet mints, so this device founds the genesis.
         let minter = memory();
-        minter.ensure_fleet_key();
+        minter.start_fleet("me", "My device", "Test").unwrap();
         assert!(minter.is_fleet_owner());
         // the key-minter founds the genesis
         assert!(minter.is_fleet_founder());
@@ -1043,8 +1152,13 @@ mod tests {
         // it's structurally a fleet owner, yet must never self-elect a parallel
         // genesis (the split-brain the engine then refuses to merge).
         let adopter = memory();
-        assert!(adopter.adopt_fleet_key("some-handed-down-key", "Casey"));
-        // un-owned key-holder => structurally a fleet owner
+        adopter.set_claim_mode(true);
+        adopter.try_accept_claim("owner").unwrap();
+        assert!(adopter
+            .adopt_fleet_key("owner", "some-handed-down-key", "Casey")
+            .unwrap());
+        adopter.inner.lock().owner = None; // Simulate a legacy orphaned key.
+                                           // un-owned key-holder => structurally a fleet owner
         assert!(adopter.is_fleet_owner());
         // ...but an adopted key must not found a second, parallel genesis
         assert!(!adopter.is_fleet_founder());
@@ -1119,24 +1233,26 @@ mod tests {
         // Owner mints a key and records itself + a claimed device in its
         // local re-admit list. The key derives the fleet's closed network.
         let owner = memory();
-        let key = owner.ensure_fleet_key();
+        let key = owner
+            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC")
+            .unwrap();
         assert!(!key.is_empty());
-        assert!(owner.upsert_member("owner-AAAAA", "Owner"));
-        assert!(owner.upsert_member("nuc-BBBBB", "Spare NUC"));
         assert_eq!(owner.fleet_member_ids().len(), 2);
         let net = owner.fleet_network_id().expect("owner has a fleet network");
 
         // The claimed device starts blank, then adopts the key the owner
         // hands down — deriving the *same* closed-network id.
         let target = memory();
-        assert!(target.adopt_fleet_key(&key, "Casey"));
+        target.set_claim_mode(true);
+        target.try_accept_claim("owner").unwrap();
+        assert!(target.adopt_fleet_key("owner", &key, "Casey").unwrap());
         assert_eq!(target.fleet_key().as_deref(), Some(key.as_str()));
         assert_eq!(target.fleet_network_id().as_deref(), Some(net.as_str()));
         assert_eq!(target.fleet_name(), "Casey");
         // Re-adopting the same key is a no-op.
-        assert!(!target.adopt_fleet_key(&key, "Casey"));
+        assert!(!target.adopt_fleet_key("owner", &key, "Casey").unwrap());
         // An empty key is rejected.
-        assert!(!target.adopt_fleet_key("", "x"));
+        assert!(target.adopt_fleet_key("owner", "", "x").is_err());
     }
 
     #[test]
@@ -1155,11 +1271,11 @@ mod tests {
             claimed_at: None,
         });
 
-        assert!(dev.try_accept_claim("new-owner"));
+        dev.try_accept_claim("new-owner").unwrap();
         assert!(dev.fleet_key().is_none(), "stale fleet must be gone");
 
         // The new owner hands down a fresh key — adopted cleanly.
-        assert!(dev.adopt_fleet_key("fresh-key", ""));
+        assert!(dev.adopt_fleet_key("new-owner", "fresh-key", "").unwrap());
         assert_eq!(dev.fleet_key().as_deref(), Some("fresh-key"));
     }
 
@@ -1199,7 +1315,7 @@ mod tests {
         // Can't name a fleet you aren't in.
         assert!(owner.set_fleet_name("Casey").is_err());
 
-        owner.ensure_fleet_key();
+        owner.start_fleet("me", "My device", "Test").unwrap();
         let before = owner.fleet_version();
         owner.set_fleet_name("  Casey  ").unwrap();
         assert_eq!(owner.fleet_name(), "Casey", "name is trimmed");
@@ -1214,13 +1330,14 @@ mod tests {
     #[test]
     fn leaving_drops_the_credential_and_returns_the_network_id() {
         let dev = memory();
-        let key = dev.ensure_fleet_key();
+        dev.start_fleet("me", "My device", "Test").unwrap();
+        let key = dev.fleet_key().unwrap();
         let net = derive_fleet_network_id(&key);
         assert!(dev.in_fleet());
 
         let left = dev.leave_fleet().expect("was in a fleet");
         assert_eq!(
-            left.as_deref(),
+            left.network.as_deref(),
             Some(net.as_str()),
             "returns the network to tear down"
         );
@@ -1236,12 +1353,13 @@ mod tests {
         // it has an owner but no key. It's still in a fleet, and leaving must
         // succeed (clearing the owner) rather than insisting it isn't.
         let dev = memory();
-        assert!(dev.set_owner(Some("desktop-AAAAA".into())));
+        dev.set_claim_mode(true);
+        dev.try_accept_claim("desktop-AAAAA").unwrap();
         assert!(dev.fleet_key().is_none());
         assert!(dev.in_fleet(), "claimed without a key is still in a fleet");
 
         let left = dev.leave_fleet().expect("a claimed device can leave");
-        assert!(left.is_none(), "no closed network was ever joined");
+        assert!(left.network.is_none(), "no closed network was ever joined");
         assert!(dev.owner().is_none(), "leaving releases the owner");
         assert!(!dev.in_fleet());
     }
@@ -1249,12 +1367,13 @@ mod tests {
     #[test]
     fn kicking_forgets_the_member_from_the_re_admit_list() {
         let owner = memory();
-        let key = owner.ensure_fleet_key();
-        owner.upsert_member("owner-AAAAA", "Owner");
-        owner.upsert_member("nuc-BBBBB", "Spare NUC");
+        let key = owner
+            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC")
+            .unwrap();
         assert_eq!(owner.fleet_member_ids().len(), 2);
 
-        let net = owner.kick_member("nuc-BBBBB").expect("in a fleet");
+        let net = owner.fleet_network_id().unwrap();
+        owner.kick_member(&net, "nuc-BBBBB").expect("in a fleet");
         assert_eq!(net, derive_fleet_network_id(&key));
         assert_eq!(owner.fleet_member_ids().len(), 1);
         assert!(!owner
@@ -1264,7 +1383,7 @@ mod tests {
 
         // Kicking when not in a fleet is an error.
         let stray = memory();
-        assert!(stray.kick_member("whoever").is_err());
+        assert!(stray.kick_member(&net, "whoever").is_err());
     }
 
     #[test]
@@ -1298,7 +1417,7 @@ mod tests {
 
         // Founding a fleet (minting a key on first claim) disables it: an
         // owner can't be conscripted into someone else's fleet.
-        dev.ensure_fleet_key();
+        dev.record_claim("me", "My device", "nuc", "NUC").unwrap();
         assert!(!dev.claimable(), "a fleet owner isn't claimable");
         dev.set_claim_mode(true);
         assert!(!dev.claimable(), "and can't be toggled back on");
@@ -1306,19 +1425,161 @@ mod tests {
         // A claimed device (has an owner) isn't claimable either.
         let member = memory();
         member.inner.lock().claim_mode = true;
-        assert!(member.try_accept_claim("owner"));
+        member.try_accept_claim("owner").unwrap();
         assert!(!member.claimable());
+    }
+
+    fn blocked_path() -> PathBuf {
+        // An existing executable cannot be a directory, even as root.
+        std::env::current_exe().unwrap().join("ownership.json")
+    }
+
+    #[test]
+    fn failed_claim_and_handoff_keep_the_offer_and_last_saved_identity() {
+        let mut device = memory();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        assert!(device.offer_once(vec!["public".into()], until));
+        device.path = Some(blocked_path());
+        assert!(device
+            .try_accept_claim("owner")
+            .unwrap_err()
+            .contains("save"));
+        assert!(device.offered_on("public"));
+        assert!(!device.in_fleet());
+
+        device.path = None;
+        device.try_accept_claim("owner").unwrap();
+        assert!(device.adopt_fleet_key("other", "key", "Studio").is_err());
+        device.path = Some(blocked_path());
+        assert!(device.adopt_fleet_key("owner", "key", "Studio").is_err());
+        assert!(device.leave_fleet().is_err());
+        assert_eq!(device.owner().as_deref(), Some("owner"));
+        assert!(device.fleet_key().is_none());
+        assert_eq!(device.fleet_version(), 0);
+        assert!(device.fleet_name().is_empty());
+
+        device.path = None;
+        assert!(device.adopt_fleet_key("owner", "key", "Studio").unwrap());
+        let id = device.fleet_display_id();
+        device.path = Some(blocked_path());
+        assert!(!device.adopt_fleet_key("owner", "key", "Studio").unwrap());
+        assert!(device.adopt_fleet_key("owner", "new", "Updated").is_err());
+        assert_eq!(device.fleet_name(), "Studio");
+        assert_eq!(device.fleet_display_id(), id);
+        assert_eq!(device.fleet_version(), 1);
+    }
+
+    #[test]
+    fn claim_kick_and_leave_publish_only_the_complete_saved_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ownership.json");
+        let saved = || crate::persist::load_json::<Persisted>(&path);
+        let mut owner = memory();
+        owner.path = Some(blocked_path());
+        assert!(owner.record_claim("me", "Me", "pc", "PC").is_err());
+        assert!(!owner.in_fleet());
+        assert!(owner.fleet_members().is_empty());
+        assert_eq!(owner.fleet_version(), 0);
+        owner.path = Some(path.clone());
+        let key = owner.record_claim("me", "Me", "pc", "PC").unwrap();
+        let net = owner.fleet_network_id().unwrap();
+        assert_eq!(saved().fleet_key, Some(key.clone()));
+        assert_eq!(saved().fleet_members.len(), 2);
+        assert_eq!(saved().fleet_version, 1);
+
+        owner.path = Some(blocked_path());
+        assert!(owner
+            .record_claim("me", "Updated", "other", "Laptop")
+            .is_err());
+        assert!(owner.kick_member(&net, "pc-AAAAA").is_err());
+        assert!(owner.kick_member(&net, "signed-only").is_ok());
+        assert!(owner.leave_fleet().is_err());
+        assert_eq!(owner.fleet_key(), Some(key));
+        assert_eq!(owner.fleet_member_ids(), ["me", "pc"]);
+        assert_eq!(owner.fleet_members()[0].label, "Me");
+        assert_eq!(owner.fleet_version(), saved().fleet_version);
+        assert!(owner.is_fleet_founder());
+
+        owner.path = Some(path.clone());
+        owner.kick_member(&net, "pc-AAAAA").unwrap();
+        assert_eq!(owner.fleet_member_ids(), ["me"]);
+        let departure = owner.leave_fleet().unwrap();
+        assert_eq!(departure.network, Some(net));
+        assert_eq!(departure.members, ["me"]);
+        assert!(saved().fleet_key.is_none());
+        assert!(saved().fleet_members.is_empty());
+    }
+
+    #[test]
+    fn signed_removals_take_effect_during_write_failure_and_retry_current_state() {
+        // The engine keeps its first registered handle for the process lifetime.
+        static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+            std::sync::LazyLock::new(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(1)
+                    .enable_all()
+                    .build()
+                    .unwrap()
+            });
+        crate::set_runtime(RUNTIME.handle().clone());
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("state");
+        let path = blocker.join("ownership.json");
+        let mut owner = memory();
+        owner.record_claim("me", "Me", "old", "Old").unwrap();
+        owner.record_claim("me", "Me", "new", "New").unwrap();
+        let network = owner.fleet_network_id().unwrap();
+        let evicted = [("old".to_string(), u64::MAX), ("new".to_string(), 0)].into();
+        std::fs::write(&blocker, []).unwrap();
+        owner.path = Some(path.clone());
+        let owner = Arc::new(owner);
+        assert!(!owner.prune_evicted("previous", &evicted));
+        assert!(owner.prune_evicted(&network, &evicted));
+        assert_eq!(owner.fleet_member_ids(), ["me", "new"]);
+        assert!(!owner.retry_revocation());
+        assert!(owner.record_departure(&network, "new"));
+        assert!(!owner.record_departure("previous", "me"));
+        std::fs::remove_file(&blocker).unwrap();
+        // Let the real backoff worker flush both removals in a single retry.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while owner.inner.lock().pending_revocation {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "revocation retry timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let saved: Persisted = crate::persist::load_json(&path);
+        assert_eq!(saved.fleet_members.len(), 1);
+        assert_eq!(saved.fleet_version, owner.fleet_version());
+
+        std::fs::rename(&blocker, dir.path().join("saved")).unwrap();
+        std::fs::write(&blocker, []).unwrap();
+        assert!(owner
+            .release(FleetRelease::EvictedFrom("previous"))
+            .is_none());
+        assert!(owner.release(FleetRelease::EvictedFrom(&network)).is_some());
+        assert!(!owner.in_fleet());
+        assert!(!owner.retry_revocation());
+        std::fs::remove_file(&blocker).unwrap();
+        owner.start_fleet("me", "Me", "Next").unwrap();
+        assert!(owner.retry_revocation());
+        let fresh: Persisted = crate::persist::load_json(&path);
+        assert_eq!(fresh.fleet_name, "Next");
+        assert_eq!(fresh.fleet_key, owner.fleet_key());
     }
 
     #[test]
     fn release_clears_owner_and_fleet_together() {
         let dev = memory();
         dev.inner.lock().claim_mode = true;
-        assert!(dev.try_accept_claim("owner"));
-        dev.adopt_fleet_key("shared-key", "Casey");
+        dev.try_accept_claim("owner").unwrap();
+        dev.adopt_fleet_key("owner", "shared-key", "Casey").unwrap();
         assert!(dev.fleet_key().is_some());
 
-        assert!(dev.set_owner(None));
+        let dev = Arc::new(dev);
+        assert!(dev.release(FleetRelease::Owner("other")).is_none());
+        assert!(dev.release(FleetRelease::Owner("owner")).is_some());
         assert_eq!(dev.owner(), None);
         assert!(
             dev.fleet_key().is_none(),

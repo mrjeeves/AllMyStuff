@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app, type ShareCap } from "../store.svelte";
+  import { sharingDirectory } from "../fleet-groups";
   import RemoteFolderPicker from "./RemoteFolderPicker.svelte";
   import Icon from "./tasks/Icon.svelte";
   import { displayName, isAppNode } from "../types";
@@ -15,7 +16,9 @@
   const receiver = $derived(app.shareFlowReceiver);
   const fleet = $derived(app.receiverFleet(receiver));
   const sources = $derived(app.catalog.nodes.filter(n => isAppNode(n) && app.isMyDevice(n.id) && !app.isKvm(n)));
-  const fleets = $derived(app.shareFleetOptions());
+  const directory = $derived(sharingDirectory());
+  const fleets = $derived(directory.recipients);
+  const fleetName = $derived(fleet && directory.title(fleet.key, fleet.label));
   const recipient = $derived(fleets.find(f => f.key === fleet?.key));
   const sites = $derived.by(() => {
     const advertised = app.availableShareSites();
@@ -116,7 +119,7 @@
             <select value={recipient?.nodeId ?? receiver ?? ""} disabled={saving || app.shareFlowFolderPending}
               onchange={e => chooseFleet(e.currentTarget.value)}>
               <option disabled value="">Choose a fleet</option>
-              {#if receiver && fleet && !recipient}<option value={receiver}>{fleet.label}</option>{/if}
+              {#if receiver && fleet && !recipient}<option value={receiver}>{fleetName}</option>{/if}
               {#each fleets as f (f.key)}
                 <option value={f.nodeId}>{f.name} · {f.devices} {f.devices === 1 ? "device" : "devices"}</option>
               {/each}
@@ -177,7 +180,7 @@
       </div>
       <footer>
         {#if confirmStop}
-          <strong>Stop sharing everything from this device with {fleet?.label}?</strong>
+          <strong>Stop sharing everything from this device with {fleetName}?</strong>
           <button class="btn small" disabled={saving} onclick={() => confirmStop=false}>Cancel</button>
           <button class="btn danger" disabled={saving || !ready} onclick={() => save(true)}>Stop sharing</button>
         {:else}

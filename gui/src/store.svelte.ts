@@ -3110,36 +3110,27 @@ class AppStore {
   }
 
   shareFleetOptions() {
-    const options = new Map<string, { key: string; name: string; nodeId: string; devices: number }>();
+    const options = new Map<string, { key: string; name: string; nodeId: string; devices: number; labels: string[] }>();
     for (const n of this.catalog.nodes) {
       if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id)) continue;
       const link = this.directConnection(n.id);
       if (!link && !n.owner && n.relationship.kind !== "shared") continue;
       const group = this.receiverFleet(n.id);
       if (!group) continue;
+      const label = friendlyDeviceLabel(n.id, n.label);
       const existing = options.get(group.key);
       if (existing) {
         if (!link) existing.devices++;
+        if (label) existing.labels.push(label);
         continue;
       }
       const anchor = link && this.machineByAnyId(link.remote.anchor);
       options.set(group.key, {
         key: group.key, name: group.label, nodeId: anchor?.id ?? n.id, devices: link?.remote.devices.length ?? 1,
+        labels: label ? [label] : [],
       });
     }
-    // Same-named fleets must be distinguishable at the point of choosing
-    // a recipient. Do not expose opaque IDs as user-facing names.
-    const rows = [...options.values()];
-    const names = new Set<string>();
-    const duplicates = new Set<string>();
-    for (const row of rows) {
-      if (names.has(row.name)) duplicates.add(row.name);
-      names.add(row.name);
-    }
-    for (const row of rows) {
-      if (duplicates.has(row.name)) row.name += " · " + (this.node(row.nodeId)?.label || shortId(row.nodeId));
-    }
-    return rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+    return [...options.values()];
   }
 
   /** A capability's device id (the bit before the first ":"). */

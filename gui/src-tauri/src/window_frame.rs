@@ -8,6 +8,9 @@ pub(crate) enum Frame {
     Overlay,
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 const HEIGHT: f64 = 32.0;
 
 impl Frame {
@@ -29,6 +32,18 @@ impl Frame {
 
     pub(crate) fn decorations(&self) -> bool {
         *self != Self::Borderless
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn install_resize(&self, window: &tauri::WebviewWindow) {
+        use gtk::prelude::Cast;
+        if *self == Self::Borderless {
+            if let Err(error) =
+                window.with_webview(|view| linux::install(view.inner().upcast_ref()))
+            {
+                tracing::warn!(%error, "couldn't install Linux resize handles");
+            }
+        }
     }
 
     pub(crate) fn configure_main(&self, window: &mut tauri::utils::config::WindowConfig) {
@@ -72,7 +87,7 @@ pub(crate) enum TitlebarEvent {
 }
 
 /// Only the invoking window can report its own maximize button. Tauri handles
-/// move, resize, double-click, minimize, toggle-maximize and close directly.
+/// move, resize, double-click, minimize, keyboard activation and close.
 #[cfg(windows)]
 #[tauri::command]
 pub(crate) fn titlebar_event(
@@ -91,28 +106,27 @@ pub(crate) fn titlebar_event(
 #[cfg(windows)]
 mod win {
     use super::TitlebarEvent;
+    use std::ptr::null_mut;
     use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-        Graphics::Gdi::ScreenToClient,
+        Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{ScreenToClient, ValidateRect},
         UI::{
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            Input::KeyboardAndMouse::{
+                GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT,
+                TRACKMOUSEEVENT,
+            },
+            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
     };
 
     const ID: usize = 0x414d53;
 
-    // A single mouse pointer can hover only one caption button at a time.
-    // Keep the bounds on the UI thread, without an allocation or a raw
-    // pointer in the window's subclass data.
-    thread_local! {
-        static HOVER: std::cell::Cell<Option<(HWND, [i32; 4])>> = const { std::cell::Cell::new(None) };
-    }
-
-    // WebView2 receives the real pointer events. Let Windows identify the
-    // button on the top-level HWND for Snap Layouts, without covering the
-    // accessible web button or stealing clicks from it.
-    unsafe extern "system" fn hit_test(
+    // WebView2 is a child HWND. A hit test on the parent alone never makes
+    // the window under the pointer a real caption button. Put a native target
+    // above just that button for the duration of a mouse hover. Windows owns
+    // the Snap Layouts flyout, its timing and the user's multitasking policy.
+    unsafe extern "system" fn snap(
         hwnd: HWND,
         msg: u32,
         wp: WPARAM,
@@ -120,80 +134,156 @@ mod win {
         _: usize,
         _: usize,
     ) -> LRESULT {
-        // SAFETY: the subclass is installed on the owning UI thread and
-        // only uses the HWND Windows passes to this invocation.
+        // SAFETY: the subclass only operates on its own window and parent.
+        // No webview pointers or cross-thread state are retained.
         unsafe {
-            if msg == WM_NCHITTEST {
-                if let Some((owner, [left, top, right, bottom])) = HOVER.get() {
-                    let mut point = POINT {
-                        x: lp as i16 as i32,
-                        y: (lp >> 16) as i16 as i32,
-                    };
-                    if owner == hwnd
-                        && ScreenToClient(hwnd, &mut point) != 0
-                        && (left..right).contains(&point.x)
-                        && (top..bottom).contains(&point.y)
-                    {
-                        return HTMAXBUTTON as LRESULT;
-                    }
+            match msg {
+                // The webview paints the glyph and hover tint underneath.
+                WM_ERASEBKGND => return 1,
+                WM_PAINT => {
+                    ValidateRect(hwnd, null_mut());
+                    return 0;
                 }
-            } else if msg == WM_NCDESTROY {
-                detach(hwnd);
+                WM_NCHITTEST => return HTMAXBUTTON as LRESULT,
+                WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                    SetCapture(hwnd);
+                    return 0;
+                }
+                WM_LBUTTONUP if GetCapture() == hwnd => {
+                    let parent = GetParent(hwnd);
+                    let inside = contains(hwnd, lp as i16 as i32, (lp >> 16) as i16 as i32);
+                    ReleaseCapture(); // WM_CAPTURECHANGED removes the target
+                    if inside {
+                        let command = if IsZoomed(parent) != 0 {
+                            SC_RESTORE
+                        } else {
+                            SC_MAXIMIZE
+                        };
+                        PostMessageW(parent, WM_SYSCOMMAND, command as WPARAM, 0);
+                    }
+                    return 0;
+                }
+                WM_NCMOUSELEAVE if GetCapture() == hwnd => return 0,
+                WM_NCMOUSELEAVE | WM_CAPTURECHANGED => {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+                WM_NCDESTROY => {
+                    RemoveWindowSubclass(hwnd, Some(snap), ID);
+                }
+                _ => {}
             }
             DefSubclassProc(hwnd, msg, wp, lp)
         }
     }
 
-    unsafe fn detach(hwnd: HWND) {
-        if HOVER.get().is_some_and(|(owner, _)| owner == hwnd) {
-            HOVER.set(None);
-        }
+    unsafe fn contains(hwnd: HWND, x: i32, y: i32) -> bool {
+        let mut rect = RECT::default();
         unsafe {
-            RemoveWindowSubclass(hwnd, Some(hit_test), ID);
+            GetClientRect(hwnd, &mut rect) != 0
+                && (0..rect.right).contains(&x)
+                && (0..rect.bottom).contains(&y)
         }
     }
 
-    unsafe fn attach(hwnd: HWND, rect: [i32; 4]) -> bool {
-        if unsafe { SetWindowSubclass(hwnd, Some(hit_test), ID, 0) } == 0 {
-            return false;
+    unsafe fn detach(parent: HWND) {
+        unsafe {
+            let child = GetDlgItem(parent, ID as i32);
+            let mut data = 0;
+            if !child.is_null() && GetWindowSubclass(child, Some(snap), ID, &mut data) != 0 {
+                DestroyWindow(child);
+            }
         }
-        HOVER.set(Some((hwnd, rect)));
-        true
+    }
+
+    unsafe fn attach(parent: HWND, [l, t, r, b]: [i32; 4]) -> HWND {
+        unsafe {
+            if l >= r || t >= b || !contains(parent, l, t) || !contains(parent, r - 1, b - 1) {
+                return null_mut();
+            }
+            // A non-painting child works even without the compatibility
+            // manifest required for WS_EX_LAYERED on child windows.
+            let child = CreateWindowExW(
+                WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+                windows_sys::w!("STATIC"),
+                null_mut(),
+                WS_CHILD,
+                l,
+                t,
+                r - l,
+                b - t,
+                parent,
+                ID as HMENU,
+                null_mut(),
+                null_mut(),
+            );
+            if child.is_null() {
+                return child;
+            }
+            if SetWindowSubclass(child, Some(snap), ID, 0) == 0
+                || SetWindowPos(
+                    child,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                ) == 0
+            {
+                DestroyWindow(child);
+                return null_mut();
+            }
+            child
+        }
     }
 
     pub(super) fn handle(hwnd: HWND, event: TitlebarEvent) {
         // SAFETY: synchronous Tauri commands execute on the window thread.
-        // No HWND or pointer is supplied by the webview.
+        // Only the calling window can supply a rect, in its own client area.
         unsafe {
+            detach(hwnd);
             if matches!(event, TitlebarEvent::Leave) {
-                detach(hwnd);
-                PostMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
                 return;
             }
-            let mut point = POINT::default();
-            if GetCursorPos(&mut point) == 0 {
+            let mut p = POINT::default();
+            if GetCursorPos(&mut p) == 0 {
                 return;
             }
-            let position = ((point.x & 0xffff) | (point.y << 16)) as LPARAM;
-            if let TitlebarEvent::Hover(rect) = event {
-                if !attach(hwnd, rect) {
+            if let TitlebarEvent::Hover(rect @ [l, t, r, b]) = event {
+                if ScreenToClient(hwnd, &mut p) == 0
+                    || !(l..r).contains(&p.x)
+                    || !(t..b).contains(&p.y)
+                    || GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX == 0
+                {
                     return;
                 }
-                PostMessageW(hwnd, WM_NCMOUSEMOVE, HTMAXBUTTON as WPARAM, position);
+                let child = attach(hwnd, rect);
+                if child.is_null() {
+                    return;
+                }
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_NONCLIENT,
+                    hwndTrack: child,
+                    dwHoverTime: 0,
+                };
+                if TrackMouseEvent(&mut track) == 0 {
+                    DestroyWindow(child);
+                }
             } else {
+                let position = ((p.x & 0xffff) | (p.y << 16)) as LPARAM;
                 PostMessageW(hwnd, WM_NCRBUTTONUP, HTCAPTION as WPARAM, position);
             }
         }
     }
 
     #[test]
-    fn maximize_hit_test_is_scoped_to_the_hovered_button() {
-        use std::ptr::null_mut;
-        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-        // SAFETY: hidden, thread-local Win32 test window. No AMS instance,
-        // activation, mouse movement, or desktop session is required.
+    fn snap_hit_target_overlays_only_the_button_and_is_removed_on_leave() {
+        // SAFETY: hidden thread-local windows. No active desktop, pointer
+        // movement or running AMS instance is needed.
         unsafe {
-            let hwnd = CreateWindowExW(
+            let parent = CreateWindowExW(
                 0,
                 windows_sys::w!("STATIC"),
                 null_mut(),
@@ -207,27 +297,41 @@ mod win {
                 null_mut(),
                 null_mut(),
             );
-            assert!(!hwnd.is_null());
-            let hit = |x, y| {
-                let mut pt = POINT { x, y };
-                assert_ne!(ClientToScreen(hwnd, &mut pt), 0);
-                SendMessageW(
-                    hwnd,
-                    WM_NCHITTEST,
-                    0,
-                    ((pt.x & 0xffff) | (pt.y << 16)) as LPARAM,
-                )
-            };
-            assert!(attach(hwnd, [220, 0, 270, 40]));
-            assert_eq!(hit(220, 0), HTMAXBUTTON as LRESULT);
-            assert_eq!(hit(269, 39), HTMAXBUTTON as LRESULT);
-            assert_ne!(hit(270, 39), HTMAXBUTTON as LRESULT);
-            assert_ne!(hit(220, 40), HTMAXBUTTON as LRESULT);
-            detach(hwnd);
-            assert_ne!(hit(220, 0), HTMAXBUTTON as LRESULT);
-            assert!(attach(hwnd, [220, 0, 270, 40]));
-            assert_ne!(DestroyWindow(hwnd), 0);
-            assert!(HOVER.get().is_none());
+            assert!(!parent.is_null());
+            let webview = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                null_mut(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                320,
+                240,
+                parent,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!webview.is_null());
+            let at = |x, y| ChildWindowFromPoint(parent, POINT { x, y });
+            assert_eq!(at(226, 18), webview);
+            assert!(attach(parent, [-1, 0, 20, 30]).is_null());
+            let target = attach(parent, [220, 0, 270, 40]);
+            assert!(!target.is_null());
+            assert_eq!(at(220, 0), target);
+            assert_eq!(at(269, 39), target);
+            assert_eq!(at(270, 39), webview);
+            assert_eq!(at(220, 40), webview);
+            assert_eq!(
+                SendMessageW(target, WM_NCHITTEST, 0, 0),
+                HTMAXBUTTON as LRESULT
+            );
+            SendMessageW(target, WM_NCMOUSELEAVE, 0, 0);
+            assert_eq!(at(226, 18), webview);
+            assert!(!attach(parent, [220, 0, 270, 40]).is_null());
+            handle(parent, TitlebarEvent::Leave);
+            assert_eq!(at(226, 18), webview);
+            assert_ne!(DestroyWindow(parent), 0);
         }
     }
 }

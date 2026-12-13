@@ -1394,6 +1394,8 @@ async fn open_secondary_window(
             builder
         };
         let window = builder.build()?;
+        #[cfg(target_os = "linux")]
+        frame.install_resize(&window);
         if let Some((position, size)) = placement.bounds {
             let _ = window.set_position(position);
             let _ = window.set_size(size);
@@ -6295,6 +6297,10 @@ fn main() {
             // hides its window to the notification area / menu bar.
             if let Err(e) = build_tray(app.handle()) {
                 tracing::warn!("couldn't create the tray icon: {e}");
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(window) = app.get_webview_window("main") {
+                frame.install_resize(&window);
             }
             apply_startup_behavior(app.handle());
             #[cfg(target_os = "macos")]

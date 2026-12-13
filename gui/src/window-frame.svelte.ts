@@ -107,24 +107,39 @@ class WindowFrame {
   // WebView2 needs the hit rectangle in physical client pixels for Snap.
   snapTarget = (button: HTMLButtonElement) => {
     if (!config?.windows) return;
-    let over = false;
-    const enter = () => {
-      if (!this.resizable || !this.visible) return;
-      over = true;
+    const clear = () => {
+      button.classList.remove("snap-hover");
+      window.removeEventListener("pointerover", moved);
+    };
+    const moved = (event: PointerEvent) => {
+      if (event.target !== button) clear();
+    };
+    const enter = (event: PointerEvent) => {
+      // Touch, keyboard and pen keep using the regular accessible button.
+      if (event.pointerType !== "mouse" || event.buttons || !this.resizable || !this.visible) return;
+      button.classList.add("snap-hover");
+      window.addEventListener("pointerover", moved);
       const r = button.getBoundingClientRect();
       const hover = [r.left, r.top, r.right, r.bottom].map(value => Math.round(value * devicePixelRatio));
       void this.native({ hover }).catch(console.warn);
     };
     const leave = () => {
-      if (over) void this.native("leave").catch(console.warn);
-      over = false;
+      if (!button.classList.contains("snap-hover")) return;
+      clear();
+      void this.native("leave").catch(console.warn);
     };
+    // The native target taking over causes a DOM pointerleave. Windows
+    // tracks the real exit. Invalidate old bounds on layout/state changes.
     button.addEventListener("pointerenter", enter);
-    button.addEventListener("pointerleave", leave);
+    window.addEventListener("resize", leave);
+    window.addEventListener("blur", leave);
+    window.addEventListener("allmystuff:window-resizable", leave);
     return { destroy: () => {
       leave();
       button.removeEventListener("pointerenter", enter);
-      button.removeEventListener("pointerleave", leave);
+      window.removeEventListener("resize", leave);
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("allmystuff:window-resizable", leave);
     } };
   };
 }

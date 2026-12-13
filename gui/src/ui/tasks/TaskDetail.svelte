@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { isMobile, isTauri } from "../../tauri";
   import { siteIsWeb } from "../../types";
-  import SharingConnections from "../SharingConnections.svelte";
   import KvmControls from "../KvmControls.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
@@ -13,7 +11,6 @@
   let source = $state<string>();
   let viewOnly = $state(false);
   let name = $derived(item.filter === "Hosted" ? item.title : "");
-  let sharing = $state.raw<ReturnType<typeof SharingConnections>>();
   const node = $derived(item.node);
   const access = $derived(app.consoleAccess(node));
   const mapping = $derived(item.mapping);
@@ -25,10 +22,6 @@
       const to = app.capabilityForDisplay(route.to);
       return from && to && app.isMe(to.node) && app.machineByAnyId(from.node)?.id === node.id ? [from.label] : [];
     });
-  });
-
-  onMount(() => {
-    if (item.partner) void sharing?.showPartner(item.partner, item.grant, false);
   });
 </script>
 
@@ -101,8 +94,6 @@
         <button class="btn primary" onclick={() => app.expose(portId, name.trim() || item.title)}>Expose to fleet</button>
       {/if}
     {/if}
-  {:else if item.partner}
-    <SharingConnections bind:this={sharing} partnerId={item.partner} selectedGrant={item.grant} />
   {/if}
 </section>
 

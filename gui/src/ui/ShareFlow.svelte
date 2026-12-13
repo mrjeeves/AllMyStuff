@@ -48,7 +48,8 @@
   // Sender candidates = your own machines. Receiver candidates = the fleets you
   // can share to (other people's fleets), each backed by one of their devices.
   function senderCandidates(exclude: string | null) {
-    return app.catalog.nodes.filter((n) => isAppNode(n) && n.id !== exclude && app.isMyDevice(n.id));
+    return app.catalog.nodes.filter((n) => isAppNode(n) && n.id !== exclude && app.isMyDevice(n.id)
+      && (!app.directConnection(receiver) || app.isMe(n.id)));
   }
   function fleetCandidates() {
     return app.shareFleetOptions();
@@ -73,6 +74,7 @@
     chosen = new Set([...chosen].filter((c) => c !== "files" && c !== "sites" && app.shareFlowCapAvailable(id, c)));
   }
   function pickFleet(nodeId: string) {
+    if (app.directConnection(nodeId)) app.shareFlowSender = app.localId;
     app.shareFlowReceiver = nodeId;
     app.shareFlowFolders = app.existingShareFolders(sender, nodeId);
     app.shareFlowSites = app.existingShareSites(sender, nodeId);

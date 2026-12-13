@@ -199,6 +199,53 @@ impl Shares {
             .unwrap_or_default()
     }
 
+    pub(crate) fn remove_audience(&self, people: &[PersonId]) -> Result<(), String> {
+        let mut i = self.inner.lock();
+        let mut next = Inner {
+            version: i.version + 1,
+            shares: i.shares.clone(),
+        };
+        next.shares.retain(|s| !people.contains(&s.person.id));
+        if next.shares.len() != i.shares.len() {
+            if !persist(&self.path, &next) {
+                return Err("Could not revoke this connection’s permissions".into());
+            }
+            *i = next;
+        }
+        Ok(())
+    }
+
+    /// Apply one locally authored change to the whole accepted audience in
+    /// one write. Each device's inbound grants remain independently scoped.
+    pub(crate) fn update_audience(
+        &self,
+        audience: &[(Person, NodeId)],
+        grant: Option<Grant>,
+        revoke: Option<&str>,
+    ) -> Result<(), String> {
+        let mut i = self.inner.lock();
+        let mut next = Inner {
+            version: i.version + 1,
+            shares: i.shares.clone(),
+        };
+        for (person, node) in audience {
+            let share = ensure_share(&mut next.shares, person);
+            share.nodes = vec![node.clone()];
+            if let Some(g) = &grant {
+                upsert_grant(&mut share.out_grants, g.clone());
+            } else {
+                share
+                    .out_grants
+                    .retain(|g| revoke.is_some_and(|id| g.id != id));
+            }
+        }
+        if !persist(&self.path, &next) {
+            return Err("Could not save sharing permissions".into());
+        }
+        *i = next;
+        Ok(())
+    }
+
     /// Record an **outbound** grant — what this person may do with my stuff.
     /// Authored by me; de-duped by the grant's (content-derived) id so two
     /// structurally identical grants collapse to one. Returns whether the
@@ -258,11 +305,10 @@ impl Shares {
     pub fn vouch_siblings(&self, voucher: &str, siblings: &[NodeId]) -> bool {
         let canon = pubkey_part(voucher);
         let mut i = self.inner.lock();
-        let Some(s) = i
-            .shares
-            .iter_mut()
-            .find(|s| s.nodes.iter().any(|n| pubkey_part(n.as_str()) == canon))
-        else {
+        let Some(s) = i.shares.iter_mut().find(|s| {
+            !s.person.id.as_str().starts_with("direct:")
+                && s.nodes.iter().any(|n| pubkey_part(n.as_str()) == canon)
+        }) else {
             return false;
         };
         let before = s.nodes.len();
@@ -470,6 +516,45 @@ mod tests {
             None,
             "Receive your screen",
         )
+    }
+
+    #[test]
+    fn direct_grant_is_from_one_source_to_the_accepted_audience_only() {
+        let source = memory();
+        let sibling = memory();
+        let receivers: Vec<_> = ["desk", "laptop"]
+            .iter()
+            .map(|key| {
+                (
+                    Person {
+                        id: format!("direct:{key}").into(),
+                        name: "Alex".into(),
+                    },
+                    NodeId::from(*key),
+                )
+            })
+            .collect();
+        let grant = screen_to_alex();
+        let check =
+            |store: &Shares, key: &str| store.any_out_grant_for_node(key, |g| g.id == grant.id);
+        assert!(!check(&source, "desk"));
+        source
+            .update_audience(&receivers, Some(grant.clone()), None)
+            .unwrap();
+        assert!(!source.vouch_siblings("desk", &["outsider".into()]));
+        assert!(!check(&source, "outsider"));
+        for (p, n) in &receivers {
+            assert!(check(&source, n.as_str()));
+            assert!(!check(&sibling, n.as_str()));
+            source.record_inbound(p, n, vec![grant.clone()]);
+        }
+        source
+            .update_audience(&receivers, None, Some(&grant.id))
+            .unwrap();
+        for (p, n) in &receivers {
+            assert!(!check(&source, n.as_str()));
+            assert_eq!(source.grants_for(&p.id), vec![grant.clone()]);
+        }
     }
 
     fn old_screen(id: &str, capability: &str) -> Grant {

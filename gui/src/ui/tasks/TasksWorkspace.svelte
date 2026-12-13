@@ -10,6 +10,7 @@
   import RoomsTab from "../RoomsTab.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import SupportWorkspace from "../SupportWorkspace.svelte";
+  import SharingTask from "./SharingTask.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
@@ -172,6 +173,9 @@
             navigate(section);
           }}>
           <Icon name={section} /><span>{pages[section]}</span>
+          {#if section === "sharing" && app.direct.requests.some(r => r.inbound)}
+            <strong class="incoming" aria-label="New connection request">●</strong>
+          {/if}
         </button>
       {/each}
     </nav>
@@ -196,6 +200,7 @@
         onShare={key => navigate("sharing", "By you", key)} />
     {:else}
     <div class="body">
+      {#if page !== "sharing"}
       <div class="head">
         <div>
           <h1>{pages[page]}</h1>
@@ -221,8 +226,6 @@
             <button class="btn small" onclick={() => app.roomsDialog = "join"}>Join with an ID</button>
             <button class="action" onclick={() => app.roomsDialog = "create"}><Icon name="add" />Create room</button>
           </div>
-        {:else if page === "sharing"}
-          <button class="action" onclick={() => launch("share")}><Icon name="add" />New share</button>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
@@ -230,6 +233,7 @@
           {@render search("Search terminal hosts")}
         {/if}
       </div>
+      {/if}
 
       {#if page === "home"}
         <QuickAccess bind:this={quick} {items} {resolve} {go} {performanceMonitor} bind:query />
@@ -297,6 +301,8 @@
           {/each}
           {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
+      {:else if page === "sharing"}
+        <SharingTask initial={resolve(selected)} />
       {:else if page === "support"}
         <SupportWorkspace directoryOpen />
       {:else}
@@ -382,6 +388,7 @@
   nav button:hover,.row:hover,.local:hover,.alerts button:hover { background:var(--surface-2); color:var(--ink); }
   aside button[aria-current],.meshes .net[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
   aside button[aria-current] > span { color:inherit; }
+  .incoming { margin-left:auto; color:var(--accent-ink); }
   .local { font-size:.96em; }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }

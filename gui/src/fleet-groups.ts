@@ -15,7 +15,7 @@ function ownFleet(): FleetIdentity {
 
 export function graphFleetDevices(): MeshNode[] {
   return app.catalog.nodes.filter((node) => !app.isCecOnlyNode(node)
-    && (node.kind === "this" || node.online || node.recentlyConnected || app.standingOf(node).ownedByMe));
+    && (node.kind === "this" || node.online || node.recentlyConnected || app.standingOf(node).ownedByMe || app.directConnection(node.id)));
 }
 
 export function fleetGroupForPerson(person: Person): FleetIdentity {
@@ -69,6 +69,9 @@ export function fleetGroupForDevice(node: MeshNode, visible?: readonly MeshNode[
       ? ownFleet() : unknownFleet;
   }
   if (standing.ownedByMe) return ownFleet();
+  const link = app.directConnection(node.id);
+  if (link) return { key: "direct:" + link.remote.anchor,
+    label: link.remote.fleet ? link.remote.name + "’s fleet" : link.remote.name + " · Direct connection" };
   if (standing.shared) return fleetGroupForPerson(standing.shared);
   if (standing.ownedByOther) return fleetGroupForPerson(app.personFor(node));
   return unknownFleet;

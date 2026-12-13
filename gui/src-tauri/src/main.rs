@@ -915,6 +915,15 @@ async fn kvm_mesh_remove(
     Ok(())
 }
 
+#[tauri::command]
+async fn sharing_connection(state: State<'_, AppState>, payload: Value) -> Result<Value, String> {
+    state
+        .node
+        .request("sharing_connection", payload)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Persist an outbound grant to a person — what they may do with my stuff —
 /// so it survives a restart. The GUI resolves the person and the node the
 /// grant is recorded against; the node is the durable source of truth and the
@@ -6067,6 +6076,7 @@ fn main() {
             kvm_detach,
             kvm_mesh_add,
             kvm_mesh_remove,
+            sharing_connection,
             share_grant,
             fleet_storage_status,
             set_performance_foreground,

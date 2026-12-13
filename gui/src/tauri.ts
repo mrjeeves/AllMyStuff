@@ -56,10 +56,44 @@ interface ScanResult {
   capabilities: Capability[];
 }
 
-/** Live session snapshot from the backend: the peers presence has found
- *  and the routes currently negotiating/streaming. Mirrors the JSON the
- *  Rust `mesh::Mesh::snapshot` emits. */
+export interface ConnectionSide {
+  anchor: string;
+  name: string;
+  fleet: boolean;
+  devices: { key: string; label: string }[];
+}
+export interface DirectConnection {
+  id: string;
+  number: string;
+  local: ConnectionSide;
+  remote: ConnectionSide;
+}
+export interface ConnectionRequest {
+  ticket: string;
+  number: string;
+  inbound: boolean;
+  code: string;
+  expires: number;
+  accepting: boolean;
+  preview: { name: string; device?: string; fleet: boolean; count: number };
+}
+export interface ConnectionState {
+  links: DirectConnection[];
+  requests: ConnectionRequest[];
+  notice: string;
+}
+export async function sharingConnection(payload:
+  | { action: "invite"; number: string; fleet: boolean }
+  | { action: "accept" | "decline"; ticket: string; fleet?: boolean }
+  | { action: "remove"; id: string }
+) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<ConnectionState>("sharing_connection", { payload });
+}
+
+/** Live peer presence, sharing state and routes from the node. */
 export interface SessionSnapshot {
+  direct?: ConnectionState;
   ready: boolean;
   me?: string;
   network?: string | null;

@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
   import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
@@ -53,12 +55,12 @@
   });
 
   const settings = $derived(performancePreferences.current);
-  const cardScale = $derived(Math.max(1, settings.overallFontScale * settings.graphFontScale / 10_000));
+  // The action buttons scale with the app font even at a smaller graph font.
+  const cardScale = $derived(Math.max(1, settings.overallFontScale / 100,
+    settings.overallFontScale * settings.graphFontScale / 10_000));
   const baseNodeW = 214;
   const nodeW = $derived(Math.max(baseNodeW, Math.min(width - 110, baseNodeW * cardScale)));
-  const nodeH = $derived(86 * cardScale);
-
-  type Placed = { node: MeshNode; x: number; y: number };
+  type Placed = { node: MeshNode; x: number; y: number; top?: number };
 
   // ---- what the graph draws ---------------------------------------------
   //
@@ -74,13 +76,6 @@
   type DeviceFleet = FleetGroup<MeshNode>;
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
   const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
-
-  // Both modes organize devices by fleet only. Mesh membership remains useful
-  // networking detail, but never creates another visual hierarchy.
-  type MeshSub = { key: string; label: string; nodes: MeshNode[] };
-  function displaySubsOf(nodes: MeshNode[]): MeshSub[] {
-    return [{ key: "fleet", label: "", nodes }];
-  }
 
   // ---- views ------------------------------------------------------------
   //
@@ -98,6 +93,9 @@
   // scrolling, fleet-grouped roster reads far better on a narrow touch screen
   // than a pannable graph. Desktop keeps all three.
   const isList = $derived(view === "list");
+  // Reserve the common two-line badge layout so a presence update does
+  // not shuffle the fleet. Taller content expands only its own grid row.
+  const nodeH = $derived(Math.ceil(view === "grid" ? 142 * settings.overallFontScale / 100 : 86 * cardScale));
 
   function loadView(): ViewMode {
     // Phones only ever get the list — it's the whole point of this view.
@@ -139,82 +137,55 @@
     if (listScroll) listScroll.scrollTop = 0;
   }
 
-  // The grid's geometry: one section per fleet, nodes wrapped into rows —
-  // sub-banded by mesh when the fleet spans more than one mesh combination.
-  const GRID_MARGIN = 28;
-  const cellW = $derived(nodeW + 26);
-  const cellH = $derived(nodeH + 64); // node + meta rows + breathing room
-  const SECTION_HEAD = 34;
-  const SECTION_SUBHEAD = 24; // one mesh sub-band label inside a section
-  const SECTION_GAP = 26;
-  const SECTION_PAD = 14;
-  const ROOM_CARD_W = 202;
-  const ROOM_CELL_W = ROOM_CARD_W + 14;
-  const roomCellHeight = $derived(98 * cardScale);
-  const roomColumns = $derived(Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / ROOM_CELL_W)));
-  const roomRows = $derived(Math.ceil(app.rooms.length / roomColumns));
-  const roomBandHeight = $derived(roomRows * roomCellHeight);
-  const roomLayout = $derived.by(() => app.rooms.map((room, i) => {
-    const col = i % roomColumns;
-    const first = i - col;
-    const count = Math.min(roomColumns, app.rooms.length - first);
-    return {
-      room,
-      x: (width - count * ROOM_CELL_W) / 2 + ROOM_CELL_W * (col + 0.5),
-      y: GRID_MARGIN + 42 + Math.floor(i / roomColumns) * roomCellHeight,
-    };
-  }));
+  // Observe border boxes before graph zoom. Measurements only influence
+  // positions and the fleet frame, never the observed card size.
+  const cardHeights = new SvelteMap<string, number>();
+  const cardObserver = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      const card = entry.target as HTMLElement;
+      const h = Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? card.offsetHeight);
+      const key = card.dataset.nodeId ?? card.dataset.roomKey;
+      if (key && h > 0) cardHeights.set(key, h);
+    }
+  });
 
-  type Section = { key: string; label: string; x: number; y: number; w: number; h: number; count: number };
-  type SubHead = { key: string; label: string; x: number; y: number; w: number };
+  function measureCard(card: HTMLElement, id: string) {
+    $effect(() => {
+      if (isList || (view !== "grid" && !card.dataset.roomKey)) return;
+      cardObserver.observe(card, { box: "border-box" });
+      return () => {
+        cardObserver.unobserve(card);
+        cardHeights.delete(id);
+      };
+    });
+  }
 
-  const gridLayout = $derived.by(
-    (): { placed: Placed[]; sections: Section[]; subheads: SubHead[]; height: number } => {
-      const placed: Placed[] = [];
-      const sections: Section[] = [];
-      const subheads: SubHead[] = [];
-      const cols = Math.max(1, Math.floor((width - 2 * GRID_MARGIN) / cellW));
-      let y = GRID_MARGIN + roomBandHeight;
-      for (const g of fleetGroups) {
-        // The section keeps one column count for the whole fleet, so the mesh
-        // sub-bands stay aligned instead of each re-fitting its own width.
-        const useCols = Math.min(cols, Math.max(1, g.rows.length));
-        const w = useCols * cellW + 2 * SECTION_PAD;
-        const x0 = Math.max(GRID_MARGIN, (width - w) / 2);
-        const subs = displaySubsOf(g.rows);
-        const showSubs = subs.length > 1;
-        let innerY = y + SECTION_HEAD;
-        for (const sub of subs) {
-          if (showSubs) {
-            subheads.push({
-              key: `${g.key}//${sub.key}`,
-              label: sub.label,
-              x: x0 + SECTION_PAD,
-              y: innerY,
-              w: w - 2 * SECTION_PAD,
-            });
-            innerY += SECTION_SUBHEAD;
-          }
-          sub.nodes.forEach((n, i) => {
-            const col = i % useCols;
-            const row = Math.floor(i / useCols);
-            placed.push({
-              node: n,
-              x: x0 + SECTION_PAD + col * cellW + cellW / 2,
-              y: innerY + row * cellH + cellH / 2 - 10,
-            });
-          });
-          innerY += Math.ceil(sub.nodes.length / useCols) * cellH;
-        }
-        const h = innerY - y + SECTION_PAD;
-        sections.push({ key: g.key, label: g.label, x: x0, y, w, h, count: g.rows.length });
-        y += h + SECTION_GAP;
+  const roomCardWidth = $derived(Math.min(202 * cardScale, width - 2 * GRID_MARGIN));
+  const roomGrid = $derived.by(() => {
+    const step = roomCardWidth + 14;
+    const cols = Math.max(1, Math.floor((width - 2 * GRID_MARGIN + 14) / step));
+    const placed: { room: VirtualRoom; x: number; y: number; top: number }[] = [];
+    let top = GRID_MARGIN;
+    for (let i = 0; i < app.rooms.length; i += cols) {
+      const count = Math.min(cols, app.rooms.length - i);
+      let rowHeight = 70;
+      for (let col = 0; col < count; col++) {
+        const room = app.rooms[i + col];
+        const height = cardHeights.get("room:" + room.id) ?? 70;
+        rowHeight = Math.max(rowHeight, height);
+        const x = (width - count * step) / 2 + step * (col + 0.5);
+        placed.push({ room, x, y: top + height / 2, top });
       }
-      // A closing margin so the last section isn't flush against the scroll end,
-      // and so a drop-out drawer opening under a last-row card has room below it.
-      return { placed, sections, subheads, height: y + GRID_MARGIN };
-    },
-  );
+      top += rowHeight + 28;
+    }
+    return { placed, height: top - GRID_MARGIN };
+  });
+  const roomBandHeight = $derived(roomGrid.height);
+
+  const gridLayout = $derived(fleetGrid(fleetGroups, {
+    width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
+    top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
+  }));
 
   // Radial layout: "this" in the middle, everything else on a ring seated
   // by fleet — your devices first, then each named fleet, unknowns last —
@@ -247,7 +218,6 @@
     view === "grid" ? gridLayout.placed : view === "radial" ? radialLayout : [],
   );
   const sections = $derived(view === "grid" ? gridLayout.sections : []);
-  const subheads = $derived(view === "grid" ? gridLayout.subheads : []);
 
   // ---- list view --------------------------------------------------------
   //
@@ -367,7 +337,7 @@
   // made visible, so the graph reads "this KVM is plugged into that box".
   type Tether = { id: string; x1: number; y1: number; x2: number; y2: number };
   const roomEdges = $derived.by((): Tether[] =>
-    roomLayout.flatMap(({ room, x, y }) =>
+    roomGrid.placed.flatMap(({ room, x, y }) =>
       app.roomPresentDevices(room).flatMap((device) => {
         const placed = posOf.get(device.id);
         return placed ? [{ id: `${room.id}:${device.id}`, x1: x, y1: y, x2: placed.x, y2: placed.y }] : [];
@@ -1066,7 +1036,7 @@
   // can flip up / left to stay on screen — the cards live in a panned + zoomed
   // layer, so the menu is rendered OUTSIDE that layer (a top-level sibling) and
   // anchored with `position: fixed` from the gear's on-screen rect.
-  let nodeMenu = $state<{ id: string; left: number; top: number } | null>(null);
+  let nodeMenu = $state<{ id: string; left: number; edge: number; above: boolean } | null>(null);
   let kvmPowerMenu = $state<{ kvmId: string; left: number; top: number } | null>(null);
   let fleetMenu = $state<{ id: string; left: number; top: number } | null>(null);
   let driveMenu = $state<{ anchorId: string; target: string; left: number; top: number } | null>(null);
@@ -1111,18 +1081,6 @@
     return MENU_PAD + items * MENU_ITEM_H;
   }
 
-  function menuHeight(nodeId: string): number {
-    const mn = app.node(nodeId);
-    const cons = mn ? app.consoleAccess(mn) : null;
-    const items =
-      1 +
-      (mn && app.isKvm(mn) && cons?.sites ? 1 : 0) +
-      (!app.isKvm(mn) && app.canRestartApp(mn) ? 1 : 0) +
-      (!app.isKvm(mn) && app.canRestartDevice(mn) ? 1 : 0) +
-      (mn && mn.kind !== "this" && !app.isMe(nodeId) ? 1 : 0); // Forget this node
-    return MENU_PAD + items * MENU_ITEM_H;
-  }
-
   function openNodeMenu(e: MouseEvent, nodeId: string) {
     e.stopPropagation();
     fleetMenu = null;
@@ -1137,16 +1095,12 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const menuH = menuHeight(nodeId);
-    // Flip toward whichever side has room: open up when the gear is near the
-    // bottom, and align to the right edge when it's near the right.
-    const openUp = r.bottom + menuH + 8 > vh;
-    const openLeft = r.left + MENU_W + 8 > vw;
-    const left = openLeft
-      ? Math.max(8, r.right - MENU_W)
-      : Math.min(r.left, vw - MENU_W - 8);
-    const top = openUp ? Math.max(8, r.top - menuH - 6) : r.bottom + 6;
-    nodeMenu = { id: nodeId, left, top };
+    // Anchor the menu on the roomier side of the gear. Let its actual
+    // contents determine the height, including wrapped labels at large fonts.
+    const above = r.top > vh - r.bottom;
+    const edge = Math.max(8, (above ? vh - r.top : r.bottom) + 6);
+    const left = Math.max(8, Math.min(r.left, vw - MENU_W - 8));
+    nodeMenu = { id: nodeId, left, edge, above };
   }
 
   function openKvmPowerMenu(e: MouseEvent, kvmId: string) {
@@ -1360,6 +1314,8 @@
   <div
     class="node"
     class:list={!placed}
+    class:grid={isGrid}
+    use:measureCard={n.id}
     class:self={st.self}
     class:shared={st.kind === "shared"}
     class:mine={st.mine && !st.self}
@@ -1374,7 +1330,7 @@
     class:offline={!n.online}
     data-node-id={n.id}
     style={placed
-      ? `left: ${placed.x - nodeW / 2}px; top: ${placed.y - nodeH / 2}px; width: ${nodeW}px; min-height: ${nodeH}px;`
+      ? `left: ${placed.x - nodeW / 2}px; top: ${placed.top ?? placed.y - nodeH / 2}px; width: ${nodeW}px; min-height: ${nodeH}px;`
       : null}
     onpointerdown={(e) => onNodePointerDown(e, n)}
     onpointermove={(e) => onNodePointerMove(e, n)}
@@ -1389,7 +1345,7 @@
       onNodeClick(n);
     }}
     onkeydown={(e) => {
-      if (e.key === "Enter" || e.key === " ") {
+      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
         onNodeClick(n);
       }
@@ -1470,7 +1426,7 @@
             onclick={(e) => openFleetMenu(e, n.id)}
           ><span>{st.role === "owner" ? "★ Owner" : st.role === "manager" ? "⚑ Manager" : "🔗 Fleet"}</span><span class="fleet-caret" aria-hidden="true">▾</span></button>
         {/if}
-        {#if n.summary}<span class="tag soft">{n.summary.device_count} things</span>{/if}
+        {#if n.summary}<span class="tag soft">{n.summary.device_count} {n.summary.device_count === 1 ? "thing" : "things"}</span>{/if}
         {#if n.summary}<span class="tag soft">{humanBytes(n.summary.ram_bytes)}</span>{/if}
         {#if n.needsTurn && !n.online}
           <!-- The daemon's ICE watchdog verdict, surfaced: this link keeps
@@ -1510,90 +1466,87 @@
          own fleet's, or exactly what a fleet that shared it granted), with
          the settings gear pinned to the right. -->
     <div class="node-consoles">
-      {#if cons.remote}
-        <button class="cbtn" data-tip="Remote control" aria-label="Remote control {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "remote"); }}>{@render cicon("remote")}</button>
-      {/if}
-      {#if cons.files}
-        <button class="cbtn" data-tip="Files" aria-label="Open files on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "files"); }}>{@render cicon("files")}</button>
-      {/if}
-      {#if isAppNode(n) && driveAllowed}
-        <button class="cbtn drive-trigger" data-tip={app.isKvm(n) ? "Install media via KVM" : "Mapped drives"} aria-label={app.isKvm(n) ? `Present install media to ${kvmDestination ? displayName(kvmDestination) : "the attached computer"} through ${displayName(n)}` : `Map drives with ${displayName(n)}`}
-          aria-haspopup="menu" aria-expanded={driveMenu?.anchorId === n.id}
-          onclick={(e) => openNodeDriveMenu(e, n)}>{@render cicon("drives")}</button>
-      {/if}
-      {#if cons.terminal}
-        <button class="cbtn" data-tip="Terminal" aria-label="Open terminal on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "terminal"); }}>{@render cicon("terminal")}</button>
-      {/if}
-      {#if cons.sites && !app.isKvm(n)}
-        <button class="cbtn" data-tip="Sites" aria-label="Open sites on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}</button>
-      {/if}
-      {#if app.isKvm(n) && app.kvmDoors(n)}
-        <KvmPowerTooltip nodeId={n.id} suppressed={kvmPowerMenu?.kvmId === n.id}>
-          {#snippet children(description)}
-            <button class="cbtn kvm-power-trigger"
-              class:power-on={app.kvmPowerIndicatorOn(n.id)}
-              aria-label="Power menu through {displayName(n)}"
-              aria-describedby={description}
-              aria-haspopup="menu"
-              aria-expanded={kvmPowerMenu?.kvmId === n.id}
-              onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}</button>
-          {/snippet}
-        </KvmPowerTooltip>
-      {/if}
-      {#if app.canUpdateAllMyStuff(n)}
-        <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}</button>
-      {/if}
-      {#if externalInteraction}
-        <button class="cbtn share-action" data-tip="Manage sharing" aria-label="Manage sharing with {displayName(n)}"
-          onclick={(e) => {
-            e.stopPropagation();
-            app.openShareFlow(app.localId, n.id, app.existingShareCaps(app.localId, n.id));
-          }}>{@render cicon("share")}</button>
-        <button class="cbtn room-action" data-tip="Private room" aria-label="Open a private room with {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openDirectRoom(n.id); }}>{@render cicon("room")}</button>
-      {/if}
-      {#if app.supportAllowed(n)}
-        <button class="cbtn" data-tip="Support number and approvals" aria-label="Support for {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); app.openSupport(n.id); }}><span aria-hidden="true">🛟</span></button>
-      {/if}
-      {#if app.kvmAllowed(n)}
-        <button class="cbtn" data-tip="Wi-Fi" aria-label="Configure Wi-Fi on {displayName(n)}"
-          onclick={(e) => { e.stopPropagation(); void app.openKvmWifi(n.id); }}>{@render cicon("wifi")}</button>
-        <button class="cbtn"
-          disabled={app.isKvmUpdating(n.id)}
-          data-tip="Update this KVM"
-          aria-label="Update {displayName(n)} (the KVM itself)"
-          onclick={(e) => { e.stopPropagation(); void app.updateKvm(n.id); }}>{@render cicon("update")}</button>
-        <button class="cbtn" class:active={app.kvmRevealed === n.id}
-          data-tip="Attach to a machine" aria-label="Point {displayName(n)} at a machine"
-          aria-expanded={app.kvmRevealed === n.id}
-          onclick={(e) => { e.stopPropagation(); toggleKvmAttach(n.id); }}>{@render cicon("link")}</button>
-      {/if}
-      {#if !app.isKvm(n)}
-        {@const kvmHere = app.kvmAttachedTo(n.id)}
-        {#if kvmHere && app.kvmPassthroughDoors(kvmHere, n)}
-          <!-- This machine is wired into a KVM you control: its physical
-               power and reset lines ride the KVM's GPIO, so they belong
-               on THIS card — they act on this machine. -->
-          <KvmPowerTooltip nodeId={kvmHere.id} suppressed={kvmPowerMenu?.kvmId === kvmHere.id}>
+      <div class="node-actions">
+        {#if cons.remote}
+          <button class="cbtn" data-tip="Remote control" aria-label="Remote control {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "remote"); }}>{@render cicon("remote")}</button>
+        {/if}
+        {#if cons.files && app.isKvm(n)}
+          <button class="cbtn" data-tip="Files" aria-label="Open files on {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "files"); }}>{@render cicon("files")}</button>
+        {/if}
+        {#if isAppNode(n) && driveAllowed}
+          <button class="cbtn drive-trigger" data-tip={app.isKvm(n) ? "Install media via KVM" : "Mapped drives"} aria-label={app.isKvm(n) ? `Present install media to ${kvmDestination ? displayName(kvmDestination) : "the attached computer"} through ${displayName(n)}` : `Map drives with ${displayName(n)}`}
+            aria-haspopup="menu" aria-expanded={driveMenu?.anchorId === n.id}
+            onclick={(e) => openNodeDriveMenu(e, n)}>{@render cicon("drives")}</button>
+        {/if}
+        {#if cons.terminal}
+          <button class="cbtn" data-tip="Terminal" aria-label="Open terminal on {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "terminal"); }}>{@render cicon("terminal")}</button>
+        {/if}
+        {#if cons.sites && !app.isKvm(n)}
+          <button class="cbtn" data-tip="Sites" aria-label="Open sites on {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}</button>
+        {/if}
+        {#if app.isKvm(n) && app.kvmDoors(n)}
+          <KvmPowerTooltip nodeId={n.id} suppressed={kvmPowerMenu?.kvmId === n.id}>
             {#snippet children(description)}
               <button class="cbtn kvm-power-trigger"
-                class:power-on={app.kvmPowerIndicatorOn(kvmHere.id)}
-                aria-label="Power menu for {displayName(n)} via KVM"
+                class:power-on={app.kvmPowerIndicatorOn(n.id)}
+                aria-label="Power menu through {displayName(n)}"
                 aria-describedby={description}
                 aria-haspopup="menu"
-                aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
-                onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}</button>
+                aria-expanded={kvmPowerMenu?.kvmId === n.id}
+                onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}</button>
             {/snippet}
           </KvmPowerTooltip>
         {/if}
-      {/if}
-      <span class="cbtn-sep" aria-hidden="true"></span>
+        {#if app.canUpdateAllMyStuff(n)}
+          <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}</button>
+        {/if}
+        {#if externalInteraction}
+          <button class="cbtn share-action" data-tip="Manage sharing" aria-label="Manage sharing with {displayName(n)}"
+            onclick={(e) => {
+              e.stopPropagation();
+              app.openShareFlow(app.localId, n.id, app.existingShareCaps(app.localId, n.id));
+            }}>{@render cicon("share")}</button>
+          <button class="cbtn room-action" data-tip="Private room" aria-label="Open a private room with {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); app.openDirectRoom(n.id); }}>{@render cicon("room")}</button>
+        {/if}
+        {#if app.kvmAllowed(n)}
+          <button class="cbtn" data-tip="Wi-Fi" aria-label="Configure Wi-Fi on {displayName(n)}"
+            onclick={(e) => { e.stopPropagation(); void app.openKvmWifi(n.id); }}>{@render cicon("wifi")}</button>
+          <button class="cbtn"
+            disabled={app.isKvmUpdating(n.id)}
+            data-tip="Update this KVM"
+            aria-label="Update {displayName(n)} (the KVM itself)"
+            onclick={(e) => { e.stopPropagation(); void app.updateKvm(n.id); }}>{@render cicon("update")}</button>
+          <button class="cbtn" class:active={app.kvmRevealed === n.id}
+            data-tip="Attach to a machine" aria-label="Point {displayName(n)} at a machine"
+            aria-expanded={app.kvmRevealed === n.id}
+            onclick={(e) => { e.stopPropagation(); toggleKvmAttach(n.id); }}>{@render cicon("link")}</button>
+        {/if}
+        {#if !app.isKvm(n)}
+          {@const kvmHere = app.kvmAttachedTo(n.id)}
+          {#if kvmHere && app.kvmPassthroughDoors(kvmHere, n)}
+            <!-- This machine is wired into a KVM you control: its physical
+                 power and reset lines ride the KVM's GPIO, so they belong
+                 on THIS card — they act on this machine. -->
+            <KvmPowerTooltip nodeId={kvmHere.id} suppressed={kvmPowerMenu?.kvmId === kvmHere.id}>
+              {#snippet children(description)}
+                <button class="cbtn kvm-power-trigger"
+                  class:power-on={app.kvmPowerIndicatorOn(kvmHere.id)}
+                  aria-label="Power menu for {displayName(n)} via KVM"
+                  aria-describedby={description}
+                  aria-haspopup="menu"
+                  aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
+                  onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}</button>
+              {/snippet}
+            </KvmPowerTooltip>
+          {/if}
+        {/if}
+      </div>
       <button
         class="cbtn node-gear"
         data-tip="Settings"
@@ -1603,8 +1556,7 @@
         onclick={(e) => openNodeMenu(e, n.id)}
       >⚙</button>
     </div>
-    <!-- Claimable affordances drop out from *under* the node, floating
-         below it so they never disturb the graph's layout. -->
+    <!-- Grid and list rows reserve space for an open drawer. -->
     {#if st.self && st.app && !st.inFleet && !st.offering}
       <!-- Your own device, not in a fleet: offer it for adoption. -->
       <button
@@ -1779,8 +1731,9 @@
 
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
-    {#each roomLayout as placed (placed.room.id)}
-      <div class="placed-room" style="width: {ROOM_CARD_W}px; left: {placed.x - ROOM_CARD_W / 2}px; top: {placed.y - 35}px;">
+    {#each roomGrid.placed as placed (placed.room.id)}
+      <div class="placed-room" data-room-key={"room:" + placed.room.id} use:measureCard={"room:" + placed.room.id}
+        style="width: {roomCardWidth}px; left: {placed.x - roomCardWidth / 2}px; top: {placed.top}px;">
         {@render roomCard(placed.room)}
       </div>
     {/each}
@@ -1796,15 +1749,9 @@
       >
         <div class="section-head">
           {s.key === "mine" ? "🔗" : s.key === "unknown" ? "❓" : "🧑"}
-          {s.label}
+          <span class="section-name" title={s.label}>{s.label}</span>
           <span class="section-count">{s.count}</span>
         </div>
-      </div>
-    {/each}
-    {#each subheads as sh (sh.key)}
-      <!-- grid view only: a mesh sub-band inside a fleet that spans meshes -->
-      <div class="section-sub" style="left: {sh.x}px; top: {sh.y}px; width: {sh.w}px;">
-        <span class="section-sub-label">{sh.label}</span>
       </div>
     {/each}
     {#each layout as p (p.node.id)}
@@ -1861,7 +1808,6 @@
           </div>
         {:else}
           {#each filteredListGroups as g (g.key)}
-            {@const subs = displaySubsOf(g.rows)}
             <section
               class="list-group"
               class:mine={g.key === "mine"}
@@ -1873,18 +1819,11 @@
                 <span class="lg-label">{g.label}</span>
                 <span class="lg-count">{g.rows.length}</span>
               </header>
-              <!-- One run of rows per mesh combination; a fleet living on a
-                   single mesh set keeps today's flat list (no sub-header). -->
-              {#each subs as sub (sub.key)}
-                {#if subs.length > 1}
-                  <div class="list-mesh-head">{sub.label}</div>
-                {/if}
-                <div class="list-rows">
-                  {#each sub.nodes as n (n.id)}
-                    {@render deviceCard(n, null)}
-                  {/each}
-                </div>
-              {/each}
+              <div class="list-rows">
+                {#each g.rows as n (n.id)}
+                  {@render deviceCard(n, null)}
+                {/each}
+              </div>
             </section>
           {/each}
         {/if}
@@ -2131,7 +2070,35 @@
   {@const menuId = nodeMenu.id}
   {@const mn = app.node(menuId)}
   {@const menuCons = mn ? app.consoleAccess(mn) : null}
-  <div class="node-menu" role="menu" style="left: {nodeMenu.left}px; top: {nodeMenu.top}px;">
+  <div class="node-menu" role="menu"
+    style:left="{nodeMenu.left}px"
+    style:top={nodeMenu.above ? undefined : nodeMenu.edge + "px"}
+    style:bottom={nodeMenu.above ? nodeMenu.edge + "px" : undefined}
+    style:max-height="calc(100vh - {nodeMenu.edge + 8}px)">
+    {#if mn && !app.isKvm(mn) && menuCons?.files}
+      <button class="nm-item" role="menuitem" onclick={() => {
+        app.openConsoleKind(menuId, "files");
+        nodeMenu = null;
+      }}>
+        <span class="nm-icon" aria-hidden="true">{@render cicon("files")}</span>
+        <span class="nm-text">
+          <span class="nm-label">Files</span>
+          <span class="nm-sub">browse files on this device</span>
+        </span>
+      </button>
+    {/if}
+    {#if app.supportAllowed(mn)}
+      <button class="nm-item" role="menuitem" onclick={() => {
+        app.openSupport(menuId);
+        nodeMenu = null;
+      }}>
+        <span class="nm-icon" aria-hidden="true">🛟</span>
+        <span class="nm-text">
+          <span class="nm-label">Support</span>
+          <span class="nm-sub">support number and approvals</span>
+        </span>
+      </button>
+    {/if}
     <button
       class="nm-item"
       role="menuitem"
@@ -2501,6 +2468,7 @@
     position: absolute;
     top: 0.45rem;
     left: 0.8rem;
+    right: 0.8rem;
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
@@ -2521,33 +2489,10 @@
     padding: 0.02rem 0.4rem;
     color: var(--ink-faint);
   }
-  /* A mesh sub-band inside a fleet section (grid view): a quiet ruled label
-     seating the devices below it on the mesh(es) it names. */
-  .section-sub {
-    position: absolute;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    height: 24px;
-    box-sizing: border-box;
-    padding: 0 0.2rem;
-    pointer-events: none;
-  }
-  .section-sub::after {
-    content: "";
-    flex: 1;
-    border-top: 1px dashed var(--line);
-  }
-  .section-sub-label {
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-faint);
-    white-space: nowrap;
+  .section-name {
     overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
-    max-width: 100%;
   }
   .node {
     position: absolute;
@@ -2925,19 +2870,15 @@
     transform: translate(-50%, -50%);
     z-index: 1;
   }
-  /* The settings gear is a cbtn with a glyph face instead of an icon — sized a
-     touch larger than the console icons so it reads clearly. It sits right of
-     the divider (which carries the flex slack), so it's pinned to the right of
-     the bottom row. */
   .node-gear {
-    font-size: calc(1.05 * var(--ui-font-unit, 1rem));
+    font-size: 1.05rem;
     line-height: 1;
   }
   /* The gear's actions menu — fixed-positioned, flipped on screen by JS. */
   .node-menu {
     position: fixed;
     z-index: 70;
-    width: 216px;
+    width: min(216px, calc(100vw - 16px));
     background: var(--surface);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-md);
@@ -2964,6 +2905,7 @@
   }
   .nm-item {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 0.5rem;
     width: 100%;
@@ -3032,34 +2974,28 @@
     align-items: center;
     gap: 0.25rem;
   }
-  /* Console buttons on the card — replace the old mesh pills. One per console
-     you can open on the device; clicking opens it. */
+  /* The action group can wrap in narrow cards. The gear always has
+     its own space and stays aligned to the right, including on bare nodes. */
   .node-consoles {
     display: flex;
-    flex-wrap: nowrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 0.26rem;
-    margin-top: 0.15rem;
+    margin-top: auto;
+    padding-top: 0.15rem;
   }
-  /* A hairline divider that caps the action buttons and sets the gear apart —
-     it carries the flex slack (margin-left:auto), so the row reads
-     "actions … │ ⚙" with the rule sitting right against the gear. */
-  .cbtn-sep {
-    margin-left: auto;
-    align-self: stretch;
-    width: 1px;
-    min-height: 1.1rem;
-    background: var(--line-strong);
-    opacity: 0.7;
+  .node-actions {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    padding-right: 0.26rem;
+    border-right: 1px solid var(--line-strong);
   }
-  /* No action buttons before it (a bare self card, or a device with no
-     consoles): the divider would separate nothing — hide it and let the gear
-     carry the right-edge slack itself. */
-  .cbtn-sep:first-child {
+  .node-actions:empty {
     display: none;
-  }
-  .cbtn-sep:first-child + .node-gear {
-    margin-left: auto;
   }
   .cbtn {
     position: relative;
@@ -3068,6 +3004,7 @@
     flex: none;
     width: 1.42rem;
     height: 1.42rem;
+    padding: 0;
     border-radius: var(--r-sm);
     border: 1px solid var(--line-strong);
     background: var(--surface-2);
@@ -3115,9 +3052,6 @@
   .cbtn :global(svg) {
     width: 0.9rem;
     height: 0.9rem;
-    /* the glyphs sit right of centre — nudge them left so the spare pixels
-       land on the right. */
-    transform: translateX(-3px);
   }
   /* A quick black/grey tooltip (vs the slow native title) — shared by the
      console buttons below and the refresh/gear controls on the chips row. */
@@ -3591,26 +3525,6 @@
     flex-direction: column;
     gap: 0.6rem;
   }
-  /* A mesh sub-header inside a fleet's list group — same quiet ruled label as
-     the grid's sub-bands, in flow between the runs of rows. */
-  .list-mesh-head {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin: 0.55rem 0 0.4rem;
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-faint);
-    white-space: nowrap;
-  }
-  .list-mesh-head::after {
-    content: "";
-    flex: 1;
-    border-top: 1px dashed var(--line);
-  }
-
   /* The device card as a list row: a full-width card in normal flow (the graph
      absolutely-positions and fixes its width; the list lets it breathe). */
   .node.list {
@@ -3622,10 +3536,8 @@
   .node.list.claimable {
     animation: none;
   }
-  /* The claim / KVM drop-outs flow in the row instead of floating under it, so
-     opening one grows the card and nudges the rows below rather than covering
-     them (there's no graph whitespace to drop into here). */
-  .node.list .node-drawer {
+  /* Keep claim and KVM drawers inside the measured card in a fleet. */
+  .node:is(.grid, .list) .node-drawer {
     position: static;
     left: auto;
     right: auto;
@@ -3634,7 +3546,7 @@
     border-radius: var(--r-sm);
     box-shadow: none;
   }
-  .node.list .node-drawer::before {
+  .node:is(.grid, .list) .node-drawer::before {
     display: none;
   }
 

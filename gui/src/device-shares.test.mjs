@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deviceFleetIndex, FleetProfiles } from "./device-fleets.ts";
+import { deviceFleetIndex, FleetProfiles, visibleFleets } from "./device-fleets.ts";
 import { deviceShares, sharingConnections } from "./device-shares.ts";
 
 const row = (source, scope, media, recipient = "laptop") => ({
@@ -180,4 +180,93 @@ test("cache ignores malformed or expired details and stays bounded", () => {
   const peers = Array.from({length:300}, (_, i) => ({node:String(i),label:"Peer",owner:"root"}));
   assert.equal(cache.remember("local", peers, canon, storage).size,256);
   assert.equal(JSON.parse(saved).length,256);
+});
+
+const studio = "a".repeat(64);
+const other = "b".repeat(64);
+
+test("a replacement claimant, a KVM with its old claimant and a legacy sibling share one fleet", () => {
+  const groups = index([
+    pc("storage", {owner:null, fleetId:studio, fleetOwner:"Studio"}),
+    pc("desktop", {owner:"storage", fleetId:studio}),
+    pc("kvm", {owner:"retired", fleetId:studio}),
+    pc("legacy", {owner:"desktop"}),
+    pc("another", {owner:"storage", fleetOwner:"Studio", fleetId:other}),
+  ]);
+  for (const key of ["storage", "desktop", "kvm", "legacy"]) {
+    assert.deepEqual(groups.get(key), {key:"fleet:id:" + studio, label:"Studio's fleet"});
+  }
+  assert.equal(groups.get("another").key, "fleet:id:" + other);
+});
+
+test("mixed versions bridge only unambiguous claimants and never infer a trusted roster", () => {
+  const member = (id, owner, fleetId = studio) => pc(id, {owner, fleetId, fleetName:"Studio"});
+  const links = [{id:"approved",remote:{name:"Studio",devices:[{key:"anchor"}]}}];
+  const groups = index([
+    member("one","old"), pc("legacy", {owner:"old"}),
+    member("two","conflict"), member("three","conflict",other), pc("unclear",{owner:"conflict"}),
+    member("four","left"), pc("left",{owner:null}),
+    member("mine","old"), member("anchor","old"), member("local","old"),
+    member("invalid","other","broken"), member("alsoinvalid","other",[studio]),
+  ], {links, mine:new Set(["mine"])});
+  assert.equal(groups.get("legacy").key,"fleet:id:" + studio);
+  assert.equal(groups.get("unclear").key,"fleet:person:conflict");
+  assert.equal(groups.get("anchor").key,"direct:approved");
+  for (const key of ["mine","local","left"]) assert.equal(groups.has(key),false);
+  for (const key of ["invalid","alsoinvalid"]) assert.equal(groups.get(key).key,"fleet:person:other");
+});
+
+test("the cached fleet ID survives restart, follows live renames and clears on unclaim", () => {
+  let saved = "[]";
+  const storage = {getItem:() => saved, setItem:(_,v) => {saved = v;}};
+  const peer = {node:"old", label:"Server", fleet_id:studio, fleet_owner:"Old"};
+  new FleetProfiles().remember("local", [peer], canon, storage);
+  const reload = new FleetProfiles();
+  const profiles = reload.remember("local", [], canon, storage);
+  const groups = index([pc("old"), pc("new",{fleetId:studio, fleetOwner:"New"})], {profiles});
+  assert.deepEqual(groups.get("old"), {key:"fleet:id:" + studio, label:"New's fleet"});
+  assert.equal(index([pc("old",{fleetId:other})], {profiles}).get("old").key, "fleet:id:" + other);
+  assert.equal(index([pc("old",{owner:null})], {profiles}).has("old"), false);
+  assert.equal(reload.remember("local", [{node:"old", label:"Server"}], canon, storage).size,0);
+});
+
+test("sharing moves every incoming copy with the source across same-named fleets", () => {
+  const {nodes, connections} = legacyFixture();
+  for (const node of nodes) Object.assign(node, {fleetId:studio, fleetOwner:"Studio"});
+  assert.equal(connections().length, 1);
+  nodes[2].fleetId = other;
+  const groups = connections();
+  assert.equal(groups.length, 2);
+  const moved = groups.find(c => c.id === "fleet:id:" + other);
+  assert.deepEqual(moved.devices.map(d => d.id), ["desktop"]);
+  assert.deepEqual(moved.incoming.map(d => d.source), ["desktop"]);
+  assert.equal(groups.flatMap(c => c.incoming).length, 3);
+});
+
+test("public claiming counts visible fleets by ID even when the names match", () => {
+  const peers = [
+    {node:"one", owner:"a", fleet_id:studio, fleet_owner:"Studio"},
+    {node:"kvm", owner:"retired", fleet_id:studio, fleet_owner:"Studio"},
+    {node:"two", owner:"a", fleet_id:other, fleet_owner:"Studio"},
+  ];
+  const visible = new Set(["one","kvm"]);
+  assert.deepEqual(visibleFleets(visible, peers, canon), ["Studio"]);
+  visible.add("two");
+  assert.deepEqual(visibleFleets(visible, peers, canon), ["Studio","Studio"]);
+});
+
+test("a stale multi-device partner cannot override the current fleet of a source", () => {
+  const {nodes, partners, connections} = legacyFixture();
+  for (const node of nodes) node.fleetId = studio;
+  nodes[2].fleetId = other;
+  const [holder] = partners;
+  holder.nodes.push(...partners.pop().nodes);
+  holder.sharedByYou.push({...row("local","terminal","generic"), node:nodes[0]});
+  const groups = connections();
+  assert.equal(groups.length, 2);
+  const moved = groups.find(c => c.id === "fleet:id:" + other);
+  assert.deepEqual(moved.devices.map(d => d.id), ["desktop"]);
+  assert.deepEqual(moved.incoming.map(d => d.source), ["desktop"]);
+  assert.equal(moved.outgoing.length, 0);
+  assert.equal(groups.find(c => c.id !== moved.id).outgoing[0].recipient.id, "person:hub");
 });

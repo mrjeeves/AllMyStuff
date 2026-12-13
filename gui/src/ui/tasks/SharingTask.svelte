@@ -170,15 +170,16 @@
         <i class:live={c.devices.some(d => d.node?.online)}></i>
       </button>
     {/each}
-    {#if app.shareFleetOptions().some(f => !connections.some(c => c.partners.some(p => p.id === f.personId)))}
+    {#if app.shareFleetOptions().some(f => !connections.some(c => c.id === f.key))}
       <button class="another" onclick={() => app.openShareFlow(null,null)}>Share with another fleet…</button>
     {/if}
   </nav>
   {#if current}
     {@const c = current}
     {@const link = c.link}
-    {@const first = c.targets.find(n => c.id === "fleet:person:" + canonicalNodeId(n.id))
-      ?? c.targets.find(n => n.online) ?? c.targets[0]}
+    {@const receivers = c.targets.filter(n => app.canReceiveShare(n.id))}
+    {@const first = receivers.find(n => c.id === "fleet:person:" + canonicalNodeId(n.id))
+      ?? receivers.find(n => n.online) ?? receivers[0]}
     {@const revoking = c.partners.find(p => p.id === removing)}
     {#key c.id}
     <article bind:this={detail}>

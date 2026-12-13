@@ -2642,6 +2642,7 @@ class AppStore {
       // owner's *person* name — so the graph groups + labels its fleet
       // ("Casey's fleet") straight from presence, even for fleets we don't
       // own. Absent (an older peer, or not in a fleet) leaves them undefined.
+      node.fleetId = p.fleet_id || undefined;
       node.fleetName = p.fleet_name || undefined;
       node.fleetOwner = p.fleet_owner || undefined;
       // A device that says *we* own it is ours; one owned by someone else
@@ -3097,47 +3098,48 @@ class AppStore {
     this.shareFlowOpen = false;
   }
 
-  /** The fleets you can share TO — everyone you already share with, plus the
-   *  owner of any other fleet's device on the graph. Each carries a node id of
-   *  one of that fleet's devices (what the builder's receiver state holds). */
-  shareFleetOptions(): { personId: string; name: string; nodeId: string; devices: number }[] {
-    const byPerson = new Map<string, { personId: string; name: string; nodeId: string; devices: number }>();
+  /** Display identity only. Sending still requires a concrete receiver
+   * and the existing person or approved direct connection. */
+  receiverFleet(nodeId: string | null) {
+    const node = nodeId && this.machineByAnyId(nodeId);
+    if (!node) return null;
+    const group = this.deviceFleets.get(canonicalNodeId(node.id));
+    if (group) return group;
+    const person = this.personFor(node);
+    return { key: "device:" + person.id, label: person.name };
+  }
+
+  shareFleetOptions() {
+    const options = new Map<string, { key: string; name: string; nodeId: string; devices: number }>();
     for (const n of this.catalog.nodes) {
       if (!isAppNode(n) || this.isKvm(n) || this.isMyDevice(n.id)) continue;
       const link = this.directConnection(n.id);
-      if (link) {
-        const id = "direct:" + link.remote.anchor;
-        if (!byPerson.has(id)) byPerson.set(id, {
-          personId: id, name: link.remote.name + "’s fleet",
-          nodeId: this.machineByAnyId(link.remote.anchor)?.id ?? n.id, devices: link.remote.devices.length,
-        });
+      if (!link && !n.owner && n.relationship.kind !== "shared") continue;
+      const group = this.receiverFleet(n.id);
+      if (!group) continue;
+      const existing = options.get(group.key);
+      if (existing) {
+        if (!link) existing.devices++;
         continue;
       }
-      if (!n.owner) continue;
-      const p = this.personFor(n);
-      const existing = byPerson.get(p.id);
-      if (existing) existing.devices += 1;
-      else byPerson.set(p.id, { personId: p.id, name: p.name, nodeId: n.id, devices: 1 });
+      const anchor = link && this.machineByAnyId(link.remote.anchor);
+      options.set(group.key, {
+        key: group.key, name: group.label, nodeId: anchor?.id ?? n.id, devices: link?.remote.devices.length ?? 1,
+      });
     }
-    return [...byPerson.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  /** The fleet/person a receiver node belongs to (for the builder's card). */
-  receiverFleet(nodeId: string | null): { name: string; devices: number } | null {
-    if (!nodeId) return null;
-    const n = this.node(nodeId);
-    if (!n) return null;
-    const remote = this.directConnection(n.id)?.remote;
-    if (remote) return { name: remote.name + "’s fleet", devices: remote.devices.length };
-    const p = this.personFor(n);
-    const devices = this.catalog.nodes.filter(
-      (x) =>
-        isAppNode(x) &&
-        !this.isKvm(x) &&
-        !this.isMyDevice(x.id) &&
-        this.personFor(x).id === p.id,
-    ).length;
-    return { name: p.name, devices };
+    // Same-named fleets must be distinguishable at the point of choosing
+    // a recipient. Do not expose opaque IDs as user-facing names.
+    const rows = [...options.values()];
+    const names = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const row of rows) {
+      if (names.has(row.name)) duplicates.add(row.name);
+      names.add(row.name);
+    }
+    for (const row of rows) {
+      if (duplicates.has(row.name)) row.name += " · " + (this.node(row.nodeId)?.label || shortId(row.nodeId));
+    }
+    return rows.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
   }
 
   /** A capability's device id (the bit before the first ":"). */
@@ -10830,6 +10832,7 @@ class AppStore {
       owner: n.owner ?? null,
       claimable: n.claimable ?? false,
       sites: n.sites ?? [],
+      fleetId: n.fleetId ?? null,
       fleetName: n.fleetName ?? null,
       fleetOwner: n.fleetOwner ?? null,
       caps,

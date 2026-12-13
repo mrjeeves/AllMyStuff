@@ -139,6 +139,8 @@ export interface SessionSnapshot {
      *  owner's name from the catalog. Absent (an older peer, or not in a
      *  fleet) — empty. */
     fleet_name?: string;
+    /** Display only. Missing on older peers and when outside a fleet. */
+    fleet_id?: string;
     /** The peer's fleet **owner** (person) name, from its presence advert —
      *  the human who owns the fleet, not the owner device's hostname. Absent
      *  (an older peer, or unknown) — empty. */

@@ -3,7 +3,13 @@ import type { MeshNode, Share } from "./types";
 import type { DirectConnection, SessionSnapshot } from "./tauri";
 
 type Canonical = (id: string) => string;
-type Profile = { id: string; owner: string; name: string; label: string; day: number };
+// Treat unknown formats exactly like an older peer. A display ID is
+// never copied into an owner, grant recipient or signed roster.
+function displayId(value?: string) {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+}
+
+type Profile = { id: string; fleetId?: string; owner: string; name: string; label: string; day: number };
 type StorageAccess = Pick<Storage, "getItem" | "setItem">;
 const maxProfiles = 256;
 const retainDays = 30;
@@ -43,15 +49,16 @@ export class FleetProfiles {
     }
     for (const peer of peers?.slice(-maxProfiles) ?? []) {
       const id = canon(peer.node);
+      const fleetId = displayId(peer.fleet_id);
       const owner = peer.owner ? canon(peer.owner) : "";
       const name = peer.fleet_owner?.trim() || peer.fleet_name?.trim() || "";
       const label = peer.label;
       const prev = (next ?? this.entries).get(id);
-      if (!owner && !name) {
+      if (!fleetId && !owner && !name) {
         if (prev) edit().delete(id);
-      } else if (!prev || prev.owner !== owner || prev.name !== name || prev.label !== label || prev.day !== day) {
+      } else if (!prev || prev.fleetId !== fleetId || prev.owner !== owner || prev.name !== name || prev.label !== label || prev.day !== day) {
         edit().delete(id);
-        edit().set(id, { id, owner, name, label, day });
+        edit().set(id, { id, fleetId, owner, name, label, day });
       }
     }
     if (next) this.save(next);
@@ -74,7 +81,8 @@ export class FleetProfiles {
 }
 
 type Directory = {
-  nodes: MeshNode[];
+  nodes: (Pick<MeshNode, "id" | "label" | "owner" | "fleetId" | "fleetName" | "fleetOwner">
+    & Partial<Pick<MeshNode, "relationship">>)[];
   shares: Share[];
   links: DirectConnection[];
   mine: ReadonlySet<string>;
@@ -86,6 +94,7 @@ type Directory = {
  * Names (including the owner's name) and KVM attachments are never keys. */
 export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }: Directory, canon: Canonical) {
   const groups = new Map<string, FleetIdentity>();
+  const stable = new Map<string, string>();
   const parents = new Map<string, string>();
   const names = new Map<string, string>();
   const labels = new Map<string, string>();
@@ -102,6 +111,9 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
   // Only a full profile supersedes a cached one. A roster sighting can be
   // just a key, and the claimant may itself have been claimed by a manager.
   for (const [id, profile] of profiles) {
+    if (reserved.has(id)) continue;
+    const fleetId = displayId(profile.fleetId);
+    if (fleetId) stable.set(id, fleetId);
     if (profile.owner && profile.owner !== id) parents.set(id, profile.owner);
     if (profile.name) names.set(id, profile.name);
     labels.set(id, profile.label);
@@ -111,7 +123,10 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
     const id = canon(node.id);
     if (reserved.has(id)) continue;
     if (!labels.has(id) || node.label !== id.slice(0, 10) + "…") labels.set(id, node.label);
-    if (node.owner !== undefined) {
+    if (node.owner !== undefined || node.fleetId !== undefined) {
+      const fleetId = displayId(node.fleetId);
+      if (fleetId) stable.set(id, fleetId);
+      else stable.delete(id);
       const owner = node.owner && canon(node.owner);
       if (owner && owner !== id) parents.set(id, owner);
       else parents.delete(id);
@@ -120,12 +135,12 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
     }
     const name = node.fleetOwner?.trim() || node.fleetName?.trim();
     if (name) names.set(id, name);
-    if (node.relationship.kind === "shared") {
+    if (node.relationship?.kind === "shared") {
       const person = node.relationship.person;
       if (person.id.startsWith("person:")) {
         const key = canon(person.id.slice(7));
         labels.set(key, person.name);
-        if (key !== id && !known.has(id) && !parents.has(id)) parents.set(id, key);
+        if (key !== id && !stable.has(id) && !known.has(id) && !parents.has(id)) parents.set(id, key);
       }
     }
   }
@@ -147,12 +162,38 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
     }
     if (!sources.has(sender)) continue;
     for (const id of sources) {
-      if (id === sender || reserved.has(id) || known.has(id) || parents.has(id) || names.has(id)) continue;
+      if (id === sender || reserved.has(id) || stable.has(id) || known.has(id) || parents.has(id) || names.has(id)) continue;
       const previous = hints.get(id);
       hints.set(id, previous === undefined || previous === sender ? sender : null);
     }
   }
   for (const [id, sender] of hints) if (sender) parents.set(id, sender);
+
+  // A member can retain its original claimant after that machine has
+  // been replaced. Group explicit IDs first, even across disconnected
+  // claimant chains. Prefer live names over old cached names on rename.
+  const fleets = new Map<string, FleetIdentity>();
+  const claimantHints = new Map<string, FleetIdentity | null>();
+  for (const [id, fleetId] of stable) {
+    let group = fleets.get(fleetId);
+    if (!group) {
+      group = { key: "fleet:id:" + fleetId, label: "Unnamed fleet" };
+      fleets.set(fleetId, group);
+    }
+    const name = names.get(id);
+    if (name && (known.has(id) || group.label === "Unnamed fleet")) group.label = name + "'s fleet";
+    groups.set(id, group);
+
+    // During rollout a member may be newer than its claimant. Bridge
+    // only an unresolved legacy root with one consistent ID, never a
+    // current membership, direct connection or explicitly unowned peer.
+    const parent = parents.get(id);
+    if (!parent || reserved.has(parent) || stable.has(parent) || parents.has(parent)
+      || (known.has(parent) && !names.has(parent))) continue;
+    const prev = claimantHints.get(parent);
+    claimantHints.set(parent, prev === undefined || prev === group ? group : null);
+  }
+  for (const [id, group] of claimantHints) if (group) groups.set(id, group);
 
   // Resolve each chain once. A cycle, or an unsigned claim pointing at
   // our own or a directly connected roster, cannot confer membership.
@@ -177,4 +218,23 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
     for (const id of path) groups.set(id, group);
   }
   return groups;
+}
+
+// Public-claim review uses the same identity rules, but only peers
+// currently visible on the reviewed meshes can contribute evidence.
+export function visibleFleets(visible: Set<string>, peers: NonNullable<SessionSnapshot["peers"]>, canon: Canonical) {
+  const nodes = peers.filter(p => visible.has(canon(p.node))).map(p => ({
+    id: canon(p.node), label: p.label, owner: p.owner ?? null,
+    fleetId: p.fleet_id, fleetName: p.fleet_name, fleetOwner: p.fleet_owner,
+  }));
+  const index = deviceFleetIndex({
+    nodes, profiles: new Map(), links: [], mine: new Set(), local: "", shares: [],
+  }, canon);
+  const fleets = new Map<string, string>();
+  for (const node of nodes) {
+    const group = index.get(node.id);
+    if (group) fleets.set(group.key, group.label.replace(/[’']s fleet$/, ""));
+    else if (node.owner) fleets.set("unresolved:" + node.id, node.fleetName || node.fleetOwner || "Unnamed fleet");
+  }
+  return [...fleets.values()].sort((a,b) => a.localeCompare(b));
 }

@@ -97,15 +97,22 @@ export function sharingConnections(
   const byDevice = new Map<string, Connection>();
   const outbound = new Map(partners.map(p => [p.person.id, p.sharedByYou]));
   for (const p of partners) {
-    const c = connection(identify(p.person));
-    c.partners.push(p.person);
+    // A legacy partner can still list a device that has since moved.
+    // Its current fleet gets the device and incoming sources. Existing
+    // outbound permissions and revocation stay with the saved recipient.
+    const recipient = connection(identify(p.person));
+    recipient.partners.push(p.person);
     for (const node of p.nodes) {
       const id = canonical(node.id);
-      byDevice.set(id, c);
-      member(c, id, node.label, node);
-      if (!c.targets.some(d => canonical(d.id) === id)) c.targets.push(node);
+      const group = identify({ id: "person:" + id, name: node.label });
+      const current = group.key.startsWith("device:") ? recipient : connection(group);
+      byDevice.set(id, current);
+      member(current, id, node.label, node);
+      if (!current.targets.some(d => canonical(d.id) === id)) current.targets.push(node);
     }
-    for (const row of p.sharedByYou) if (!c.sent.some(r => r.grant.id === row.grant.id)) c.sent.push(row);
+    for (const row of p.sharedByYou) {
+      if (!recipient.sent.some(r => r.grant.id === row.grant.id)) recipient.sent.push(row);
+    }
   }
 
   // A source may have moved to another fleet since the bundled share.

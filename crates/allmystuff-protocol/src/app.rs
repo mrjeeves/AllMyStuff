@@ -350,14 +350,13 @@ pub struct NodeProfile {
     /// older receiver sees exactly the presence shape it always did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub version: String,
-    /// The fleet this device belongs to, by display name — "whatever its owner
-    /// answers to" ("Casey"). Carried in presence so a peer can **group** this
-    /// device into its fleet and **label** that group without reconstructing
-    /// the owner's name from the catalog. Shared fleet-wide: the owner hands it
-    /// down with the fleet key on adoption, so every member advertises the same
-    /// name. Empty = not in a fleet (or an unnamed one); empty serializes
-    /// *without* the key, so an older receiver sees the presence shape it always
-    /// did. `#[serde(default)]` so presence from an older peer still decodes.
+    /// Optional opaque display identifier shared across a fleet. SHA-256
+    /// of b"AMS fleet display v1\0" followed by the UTF-8 fleet credential
+    /// as stored (no hex decoding), encoded as 64 lowercase hex digits.
+    /// Untrusted presentation metadata. Never authorizes access.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fleet_id: String,
+    /// The fleet's current display name. Names may change or collide.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fleet_name: String,
     /// The fleet **owner's** display name — the *person* who owns the fleet, not
@@ -1653,6 +1652,7 @@ mod tests {
                 loopback: true,
             }],
             version: "0.1.11".into(),
+            fleet_id: "a".repeat(64),
             fleet_name: "Casey".into(),
             fleet_owner: "Casey".into(),
             kvm: None,
@@ -1701,17 +1701,20 @@ mod tests {
             "summary": {"os":"linux","cpu":"cpu","ram_bytes":1,"device_count":1}
         }"#;
         let p: NodeProfile = serde_json::from_str(json).unwrap();
+        assert!(p.fleet_id.is_empty());
         assert!(p.fleet_name.is_empty());
         assert!(p.fleet_owner.is_empty());
 
         // Empty fleet metadata serializes *without* the keys, so an older
         // receiver sees exactly the presence shape it always did.
         let s = serde_json::to_string(&p).unwrap();
+        assert!(!s.contains("fleet_id"));
         assert!(!s.contains("fleet_name"));
         assert!(!s.contains("fleet_owner"));
 
         // Populated values round-trip and carry the owner's *person* name.
         let p = NodeProfile {
+            fleet_id: "a".repeat(64),
             fleet_name: "Casey".into(),
             fleet_owner: "Casey".into(),
             ..p
@@ -1720,6 +1723,7 @@ mod tests {
         assert!(s.contains("\"fleet_name\":\"Casey\""));
         assert!(s.contains("\"fleet_owner\":\"Casey\""));
         let back: NodeProfile = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.fleet_id, p.fleet_id);
         assert_eq!(back.fleet_name, "Casey");
         assert_eq!(back.fleet_owner, "Casey");
     }

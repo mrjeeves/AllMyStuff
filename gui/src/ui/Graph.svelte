@@ -639,7 +639,7 @@
       const t = app.node(dragOverId);
       return t ? displayName(t) : "";
     }
-    return dragOverSection ?? "";
+    return sections.find(section => section.key === dragOverSection)?.label ?? "";
   });
 
   function canvasPoint(e: PointerEvent): { x: number; y: number } {
@@ -860,7 +860,7 @@
       dragOverSection = null;
     } else {
       dragOverId = null;
-      dragOverSection = hit?.closest?.(".section")?.getAttribute("data-section-label") ?? null;
+      dragOverSection = hit?.closest?.(".section")?.getAttribute("data-section-key") ?? null;
     }
   }
   function onNodePointerUp(e: PointerEvent, n: MeshNode) {
@@ -1743,7 +1743,8 @@
         class="section"
         class:mine={s.key === "mine"}
         class:unknown={s.key === "unknown"}
-        class:dragover={dragOverSection === s.label}
+        class:dragover={dragOverSection === s.key}
+        data-section-key={s.key}
         data-section-label={s.label}
         style="left: {s.x}px; top: {s.y}px; width: {s.w}px; height: {s.h}px;"
       >

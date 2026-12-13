@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import assert from "node:assert/strict";
-import { visibleFleets } from "./public-claim.ts";
+import { visibleFleets } from "./device-fleets.ts";
 import { alwaysOnStatus } from "./always-on.ts";
 import { board, boardKey, starterKeys, overviewKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
 import { pages, primaryTasks, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";

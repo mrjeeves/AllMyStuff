@@ -738,6 +738,7 @@ fn mjpeg_quality_for(bps: u32) -> u8 {
 /// The host side of a capture-status report: state + optional OS error
 /// text, forwarded to the viewer as a `vstat` media frame by the mesh.
 pub type OnStatus = Arc<dyn Fn(VideoCaptureEvent) + Send + Sync>;
+type OnPacket = Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>;
 
 /// Dedupe wrapper over [`OnStatus`]: only state *transitions* hit the
 /// wire, so a failing grab loop costs one frame, not one per tick.
@@ -771,7 +772,7 @@ struct RouteVideo {
     /// Everything needed to restart this capture on a retune.
     mode: VideoMode,
     source: VideoSource,
-    on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
+    on_packet: OnPacket,
     on_status: OnStatus,
     /// One-shot "give the viewer a clean entry now" flag the encoder
     /// consumes (IDR for H.264, an immediate resend for MJPEG).
@@ -1060,8 +1061,7 @@ impl VideoBridge {
             mode,
             source,
             tune,
-            Arc::new(on_packet),
-            Arc::new(on_status),
+            (Arc::new(on_packet), Arc::new(on_status)),
             #[cfg(windows)]
             application_close,
         );
@@ -1159,8 +1159,7 @@ impl VideoBridge {
         mode: VideoMode,
         source: VideoSource,
         tune: Tune,
-        on_packet: Arc<dyn Fn(VideoPacket) -> bool + Send + Sync>,
-        on_status: OnStatus,
+        (on_packet, on_status): (OnPacket, OnStatus),
         #[cfg(windows)] application_close: Option<Arc<crate::win_app::ApplicationClose>>,
     ) {
         let stop = Arc::new(AtomicBool::new(false));
@@ -1613,8 +1612,7 @@ impl VideoBridge {
             mode,
             source,
             tune,
-            on_packet,
-            on_status,
+            (on_packet, on_status),
             #[cfg(windows)]
             application_close,
         );

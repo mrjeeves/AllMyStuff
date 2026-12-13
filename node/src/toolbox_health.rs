@@ -245,7 +245,7 @@ async fn platform_checks() -> Vec<Check> {
         let mut checks = Vec::from(windows_checks(history, native));
         checks.extend(graphics.as_deref().and_then(graphics_check));
         checks.push(security);
-        return checks;
+        checks
     }
     #[cfg(target_os = "linux")]
     if super::catalog(false)

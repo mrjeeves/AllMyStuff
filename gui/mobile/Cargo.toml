@@ -20,7 +20,7 @@ webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.0" }
 
 [package]
 name = "allmystuff-mobile"
-version = "0.4.7"
+version = "0.5.0"
 description = "AllMyStuff mobile (iOS/Android) — a Tauri 2 shell around the shared Svelte UI, backed by the phone's embedded viewer/controller core."
 authors = ["Chris Paul"]
 license = "MIT"

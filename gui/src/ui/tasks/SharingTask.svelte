@@ -3,9 +3,8 @@
   import { app, canonicalNodeId } from "../../store.svelte";
   import { clipboardWrite, sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
-  import { sharingConnections } from "../../device-shares";
   import { displayName, type MeshNode } from "../../types";
-  import { sharingConnectionGroup } from "../../fleet-groups";
+  import { sharingDirectory } from "../../fleet-groups";
   import type { Item } from "./catalog";
   import Icon from "./Icon.svelte";
 
@@ -25,11 +24,9 @@
   const grouped = (s: string) => s.replace(/(\d{3})(?=\d)/g, "$1 ");
   const count = (n: number) => n + (n === 1 ? " device" : " devices");
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
-  const connections = $derived(sharingConnections(
-    app.sharePartners, app.direct.links, app.localId,
-    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId,
-  ));
-  const filtered = $derived(connections.filter(c => [c.name, c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
+  const directory = $derived(sharingDirectory());
+  const connections = $derived(directory.connections);
+  const filtered = $derived(connections.filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
     ...c.sent.map(r => r.grant.label), ...c.received.map(r => r.grant.label)]
     .join(" ").toLowerCase().includes(searching.trim().toLowerCase())));
   const current = $derived(filtered.find(c => c.id === selected)
@@ -166,17 +163,22 @@
       {/if}
       <button class="person line" aria-current={c === current ? "true" : undefined} onclick={() => choose(c.id)}>
         <span class="avatar" data-tint={i % 4}>{initials(c.name)}</span>
-        <span class="grow"><strong>{c.name}</strong><small>{count(c.devices.length)} · {total ? total + (total === 1 ? " share" : " shares") : "No shares"}</small></span>
+        <span class="grow">
+          <strong>{c.name}</strong>
+          {#if directory.hints.has(c.id)}<small class="fleet-hint">{directory.hints.get(c.id)}</small>{/if}
+          <small>{count(c.devices.length)} · {total ? total + (total === 1 ? " share" : " shares") : "No shares"}</small>
+        </span>
         <i class:live={c.devices.some(d => d.node?.online)}></i>
       </button>
     {/each}
-    {#if app.shareFleetOptions().some(f => !connections.some(c => c.id === f.key))}
+    {#if directory.recipients.some(f => !connections.some(c => c.id === f.key))}
       <button class="another" onclick={() => app.openShareFlow(null,null)}>Share with another fleet…</button>
     {/if}
   </nav>
   {#if current}
     {@const c = current}
     {@const link = c.link}
+    {@const hint = directory.hints.get(c.id)}
     {@const receivers = c.targets.filter(n => app.canReceiveShare(n.id))}
     {@const first = receivers.find(n => c.id === "fleet:person:" + canonicalNodeId(n.id))
       ?? receivers.find(n => n.online) ?? receivers[0]}
@@ -187,11 +189,11 @@
         <div class="line">
           <span class="avatar" data-tint={filtered.indexOf(c) % 4}>{initials(c.name)}</span>
           <div class="grow">
-            <h2>{c.audience}</h2>
+            <h2>{c.audience}{#if hint} <span class="fleet-hint">· {hint}</span>{/if}</h2>
             <small><span class:up={c.devices.some(d => d.node?.online)}>{c.devices.filter(d => d.node?.online).length} of {count(c.devices.length)} online</span>{#if link} · {grouped(link.number)}{/if}</small>
           </div>
           {#if first}
-            <button class="btn primary push" onclick={() => offer(first)}><Icon name="add" size={15}/> Share with {c.name}</button>
+            <button class="btn primary push" aria-label={"Share with " + directory.title(c.id, c.name)} onclick={() => offer(first)}><Icon name="add" size={15}/> Share with {c.name}</button>
           {/if}
         </div>
       </div>
@@ -254,7 +256,7 @@
         {#if first}<button class="btn small" onclick={() => app.focusNode(first.id)}>Show in Devices <Icon name="popout" size={13} /></button>{/if}
         {#if link}
           {#if removing === c.id}
-            <span>Disconnect these fleets and revoke their shares? Offline devices may take time to update.</span>
+            <span>Disconnect {hint ? directory.title(c.id, c.audience) : "these fleets"} and revoke their shares? Offline devices may take time to update.</span>
             <button class="btn small" onclick={() => removing = ""}>Cancel</button>
             <button class="btn small danger confirm" disabled={pending} onclick={() => act({ action: "remove", id: link.id })}>Confirm</button>
           {:else if app.isMe(link.local.anchor)}
@@ -263,7 +265,7 @@
             <small>Manage on {link.local.devices[0].label}</small>
           {/if}
         {:else if revoking}
-          <span>Stop sharing with {revoking.name}?</span>
+          <span>Stop sharing with {directory.title(c.id, revoking.name)}?</span>
           <button class="btn small" onclick={() => removing = ""}>Cancel</button>
           <button class="btn small danger confirm" onclick={() => {
             app.stopSharingWith(revoking.id);
@@ -333,6 +335,8 @@
   .identity,.invite{background:linear-gradient(110deg,#b065ca13,#9773ff06),var(--surface);padding:1.25em}
   .identity{border-bottom:1px solid var(--line)}
   .identity h2 {font-size:1.42em}
+  .fleet-hint {color:var(--accent-ink);font-weight:600;overflow-wrap:anywhere}
+  .identity .fleet-hint {font-size:.78em}
   .access summary {cursor:pointer;padding:.3em}
   .access details[open] {flex-basis:100%}
   .access {border-top:1px solid var(--line);padding:1em 1.25em}

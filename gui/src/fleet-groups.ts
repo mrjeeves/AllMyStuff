@@ -1,5 +1,7 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode, type MeshNode, type Person } from "./types";
+import { sharingConnections, sharingFleetHints } from "./device-shares";
+import { friendlyDeviceLabel } from "./device-presence";
 import type { FleetIdentity } from "./fleet-order";
 
 export { groupFleetRows, type FleetIdentity, type FleetGroup } from "./fleet-order";
@@ -22,6 +24,24 @@ export function sharingConnectionGroup(person: Person): FleetIdentity {
   const id = person.id.replace(/^(person|direct):/, "");
   if (app.isFleetMember(id)) return ownFleet();
   return app.deviceFleets.get(canonicalNodeId(id)) ?? { key: "device:" + person.id, label: person.name };
+}
+
+/** Match the names in Sharing and the share dialog, including offline
+ * connections that are absent from the dialog's available recipients. */
+export function sharingDirectory() {
+  const connections = sharingConnections(
+    app.sharePartners, app.direct.links, app.localId,
+    sharingConnectionGroup, id => app.machineByAnyId(id), canonicalNodeId,
+  );
+  const options = app.shareFleetOptions();
+  const hints = sharingFleetHints([...options, ...connections.map(c => ({
+    key: c.id, name: c.audience,
+    labels: c.devices.map(d => friendlyDeviceLabel(d.id, d.label, d.node?.label) ?? ""),
+  }))]);
+  const title = (key: string, name: string) => hints.has(key) ? name + " · " + hints.get(key) : name;
+  const recipients = options.map(f => ({ ...f, name: title(f.key, f.name) }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
+  return { connections, hints, recipients, title };
 }
 
 export function fleetGroupForDevice(node: MeshNode, visible?: readonly MeshNode[]): FleetIdentity {

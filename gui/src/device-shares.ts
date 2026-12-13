@@ -52,6 +52,55 @@ export function deviceShares<T extends Row>(
   return Array.from(groups, ([source, items]) => ({source, items: [...items.values()]}));
 }
 
+type SharingFleet = { key: string; name: string; labels: string[] };
+
+/** Resolve duplicate display names before filtering, using both saved
+ * connections and eligible recipients. These hints never select a recipient. */
+export function sharingFleetHints(fleets: SharingFleet[]) {
+  const normal = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+  const byName = new Map<string, Map<string, Set<string>>>();
+  for (const { key, name, labels } of fleets) {
+    const title = normal(name).replace(/[’']s fleet$/, "");
+    const peers = byName.get(title) ?? new Map<string, Set<string>>();
+    const devices = peers.get(key) ?? new Set<string>();
+    for (const label of labels) {
+      if (label.trim() && normal(label) !== title) devices.add(label.trim());
+    }
+    peers.set(key, devices);
+    byName.set(title, peers);
+  }
+
+  const hints = new Map<string, string>();
+  for (const peers of byName.values()) {
+    if (peers.size < 2) continue;
+    const counts = new Map<string, number>();
+    const suffixes = new Map<string, string[]>();
+    const suffix = (key: string) => key.split(":").pop()!.slice(-6);
+    for (const key of [...peers.keys()].sort()) {
+      const devices = peers.get(key)!;
+      const tag = suffix(key);
+      const matches = suffixes.get(tag) ?? [];
+      matches.push(key);
+      suffixes.set(tag, matches);
+      for (const label of new Set([...devices].map(normal))) counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    for (const [key, devices] of peers) {
+      const labels = [...devices].sort();
+      const unique = labels.find(label => counts.get(normal(label)) === 1);
+      if (unique) {
+        hints.set(key, unique);
+        continue;
+      }
+      // No distinctive device name. Keep the reference short even when
+      // identifiers share a prefix, without depending on row order or status.
+      const matches = suffixes.get(suffix(key))!;
+      const tag = "#" + suffix(key) + (matches.length > 1 ? "-" + (matches.indexOf(key) + 1) : "");
+      hints.set(key, [labels[0], tag].filter(Boolean).join(" "));
+    }
+  }
+  return hints;
+}
+
 type Connection = {
   id: string; name: string; audience: string; link?: DirectConnection;
   members: Map<string, { id: string; label: string; node?: MeshNode }>;
@@ -134,7 +183,7 @@ export function sharingConnections(
   }
 
   return [...groups.values()].sort((a,b) =>
-    Number(!!b.link) - Number(!!a.link) || a.name.localeCompare(b.name)
+    Number(!!b.link) - Number(!!a.link) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
   ).map(c => ({
     ...c,
     devices: [...c.members.values()],

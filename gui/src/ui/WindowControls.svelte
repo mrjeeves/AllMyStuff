@@ -13,9 +13,10 @@
       onclick={frame.toggle} use:frame.snapTarget>
       <svg viewBox="0 0 12 12" aria-hidden="true">
         {#if frame.maximized}
-          <path d="M3.5 3V1.5h7v7H9M1.5 3.5h7v7h-7z" />
+          <path d="M3.5 1v2.5H1M8.5 1v2.5H11M1 8.5h2.5V11M11 8.5H8.5V11" stroke-linecap="round" stroke-linejoin="round" />
         {:else}
-          <rect x="1.5" y="1.5" width="9" height="9" rx=".7" />
+          <path d="M3.5.5H10A1.5 1.5 0 0 1 11.5 2v6.5" stroke-linecap="round" />
+          <rect x=".5" y="3.5" width="8" height="8" rx="1" />
         {/if}
       </svg>
     </button>

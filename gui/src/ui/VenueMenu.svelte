@@ -28,7 +28,7 @@
   {#if app.meshVenues().length === 0}
     <p class="menu-empty">
       No venues yet. Configure each mesh under
-      <button class="linkish" onclick={() => { close(); app.openSettings("networks"); }}>Networking</button>.
+      <button class="linkish" onclick={() => { close(); app.openTask("networking"); }}>Networking</button>.
     </p>
   {/if}
 
@@ -61,7 +61,7 @@
       class="btn small wide"
       onclick={() => {
         close();
-        app.openSettings("networks");
+        app.openTask("networking");
       }}>⚙ Mesh venues…</button
     >
   </div>

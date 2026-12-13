@@ -5,6 +5,7 @@
     rooms: "M3 4h18v13H9l-6 4z M7 9h10 M7 13h6",
     terminal: "M2 4h20v16H2z M6 9l3 3-3 3m6 0h5",
     performance: "M2 12h5l3-8 4 16 3-8h5",
+    agents: "M10 3c.6 6.3 2.7 8.4 9 9-6.3.6-8.4 2.7-9 9-.6-6.3-2.7-8.4-9-9 6.3-.6 8.4-2.7 9-9ZM19 1v6m-3-3h6m-2 13v4m-2-2h4",
     remote: "M2 4h20v13H2z M12 17v4m-5 0h10",
     files: "M2 5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11H2z",
     newFolder: "M2 5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11H2zM9 13h6m-3-3v6",
@@ -34,7 +35,7 @@
     add: "M12 4v16M4 12h16",
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
-  const aliases: Record<string, string> = { Computers: "remote", Folders: "files", Shares: "sharing",
+  const aliases: Record<string, string> = { device: "remote", networking: "mesh", Computers: "remote", Folders: "files", Shares: "sharing",
     Support: "support", Terminals: "terminal", share: "sharing", map: "Drives", use: "sites", help: "support" };
 </script>
 

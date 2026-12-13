@@ -86,6 +86,12 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", monospace;
 }
 
+/* The Overview tile and Always On settings use the same status palette. */
+[data-always-on="off"] { --always-on-color: oklch(0.73 0.19 25); }
+[data-always-on="partial"] { --always-on-color: oklch(0.87 0.15 92); }
+[data-always-on="ready"] { --always-on-color: var(--ok); }
+[data-always-on="unknown"] { --always-on-color: var(--ink-soft); }
+
 * {
   box-sizing: border-box;
 }

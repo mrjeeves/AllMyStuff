@@ -1,7 +1,11 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
 import assert from "node:assert/strict";
-import { board, boardKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
-import { readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
+import { alwaysOnStatus } from "./always-on.ts";
+import { board, boardKey, starterKeys, overviewKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
+import { pages, primaryTasks, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
 
 function workspaceStorage(mode, feature) {
   const values = new Map();
@@ -14,50 +18,131 @@ function workspaceStorage(mode, feature) {
   };
 }
 
-test("old feature selections and saved shortcut IDs resolve to the same Tasks destination", () => {
-  const routes = {
-    "remote-control": "remote", sites: "sites", files: "files", "mapped-drives": "drives",
-    rooms: "rooms", sharing: "sharing", terminal: "terminal", support: "support", performance: "performance",
-  };
-  for (const [id, task] of Object.entries(routes)) {
-    const storage = workspaceStorage("features", id);
-    assert.equal(shortcuts.find(link => link.id === id)?.task, task);
-    const saved = readWorkspace(storage);
-    assert.deepEqual(saved, { mode: "tasks", task });
-    saveWorkspace(storage, saved.mode, saved.task);
-    assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
-    assert.deepEqual(readWorkspace(storage), saved);
-  }
-  assert.equal(taskLocation("drives").page, "files");
-  assert.equal(taskLocation("drives").filter, "Drives");
-});
-
-test("Settings destinations open once after migration and leave pins and Recent intact", () => {
-  for (const [id, settings] of Object.entries({ "always-on": "always_on", "private-networking": "networks", agents: "agents" })) {
-    const storage = workspaceStorage("features", id);
-    const key = "feature:" + id;
-    const pins = board("Grid", [{ key, title: id }, null, { key: "feature:rooms", title: "Rooms" }]);
-    writeBoard(storage, pins);
-    storage.setItem(recentKey, JSON.stringify([key, "feature:sites"]));
-    const saved = readWorkspace(storage);
-    assert.deepEqual(saved, { mode: "tasks", task: "home", settings });
-    saveWorkspace(storage, saved.mode, saved.task);
-    assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "home" });
-    assert.deepEqual(readBoard(storage), pins);
-    assert.deepEqual(readRecent(storage), [key, "feature:sites"]);
+test("0.4.2 resets every previous view to Tasks Overview only once", () => {
+  for (const mode of [undefined, "normal", "files", "features", "advanced", "devices", "tasks"]) {
+    for (const task of ["performance", "drives", "support", "files", "rooms"]) {
+      const storage = workspaceStorage(mode, "agents");
+      storage.setItem("allmystuff.task.v1", task);
+      storage.setItem(recentKey, JSON.stringify(["files"]));
+      const first = readWorkspace(storage);
+      assert.deepEqual(first, { mode: "tasks", task: "home" });
+      saveWorkspace(storage, first.mode, first.task);
+      assert.equal(storage.getItem("allmystuff.uiMode.v1"), null);
+      assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
+      assert.deepEqual(readRecent(storage), ["files"]);
+      assert.deepEqual(readWorkspace(storage), first);
+      saveWorkspace(storage, "tasks", task);
+      assert.deepEqual(readWorkspace(storage), { mode: "tasks", task });
+      saveWorkspace(storage, "devices", task);
+      assert.deepEqual(readWorkspace(storage), { mode: "devices", task });
+    }
   }
 });
 
-test("Devices keeps the last Tasks destination, including the old Files overlay exception", () => {
-  const storage = workspaceStorage("advanced", "rooms");
+test("Tasks and Devices preserve the last page and discard obsolete feature state", () => {
+  const storage = workspaceStorage("features", "agents");
+  for (const mode of ["tasks", "devices"]) {
+    for (const task of ["support", "drives", "performance"]) {
+      saveWorkspace(storage, mode, task);
+      assert.equal(storage.getItem("allmystuff.workspaceFeature.v1"), null);
+      assert.deepEqual(readWorkspace(storage), { mode, task });
+    }
+  }
+  assert.deepEqual(taskLocation("drives"), { page: "files", filter: "Drives", selected: undefined });
+  storage.setItem("allmystuff.task.v1", "constructor");
   assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "home" });
-  saveWorkspace(storage, "devices", "drives");
-  assert.deepEqual(readWorkspace(storage), { mode: "devices", task: "drives" });
-  assert.deepEqual(readWorkspace(workspaceStorage("advanced", "files")), { mode: "tasks", task: "files" });
-  for (const mode of [undefined, "normal", "features", "tasks"]) {
-    const invalid = workspaceStorage(mode, "obsolete");
-    invalid.setItem("allmystuff.task.v1", "constructor");
-    assert.deepEqual(readWorkspace(invalid), { mode: "tasks", task: "home" });
+});
+
+test("footer panels restore as Tasks without duplicate sidebar tabs or stale settings links", () => {
+  const storage = workspaceStorage();
+  for (const [id, page, title] of [
+    ["this-device", "device", "This Device"], ["private-networking", "networking", "Networking"],
+  ]) {
+    const shortcut = shortcuts.find(item => item.id === id);
+    assert.equal(shortcut.task, page);
+    assert.equal(shortcut.settings, undefined);
+    assert.equal(pages[page], title);
+    assert.equal(primaryTasks.includes(page), false);
+    saveWorkspace(storage, "tasks", shortcut.task);
+    assert.equal(taskLocation(readWorkspace(storage).task).page, page);
+  }
+});
+
+test("the forced board reset leaves Recent alone and keeps edits made after the upgrade", () => {
+  const storage = workspaceStorage();
+  const custom = board("Grid", [{ key: "files", title: "Files" }]);
+  const oldKey = "allmystuff.tasks.quickAccess.v1";
+  storage.setItem(oldKey, JSON.stringify(custom));
+  storage.setItem(recentKey, JSON.stringify(["files"]));
+  assert.equal(readBoard(storage), null);
+  assert.equal(storage.getItem(oldKey), null);
+  assert.deepEqual(readRecent(storage), ["files"]);
+  assert.deepEqual(starterKeys.slice(0,3), ["help", "feature:performance", "feature:agents"]);
+  assert.equal(starterKeys.length, 6);
+  assert.equal(shortcuts.find(s => s.id === "agents").settings, "agents");
+  writeBoard(storage, custom);
+  assert.deepEqual(readBoard(storage), custom);
+});
+
+test("Always On explains lost access on quit separately from opening the app at sign-in", () => {
+  const service = { supported: true, installed: true, running: true, enabled: true, scope: "system" };
+  assert.equal(alwaysOnStatus(service, true).warning, null);
+  const signIn = alwaysOnStatus(service, false);
+  assert.equal(signIn.offline, false);
+  assert.match(signIn.warning, /sign-in/);
+  assert.doesNotMatch(signIn.warning, /unreachable/);
+  for (const startup of [true, false, null]) {
+    for (const installed of [true, false]) {
+      const result = alwaysOnStatus({ ...service, installed, running: installed ? false : null }, startup);
+      assert.equal(result.state, installed ? "stopped" : "missing");
+      assert.match(result.warning, /unreachable.*quit/);
+    }
+  }
+  const manual = { ...service, enabled: false };
+  assert.match(alwaysOnStatus(manual, true).warning, /boot/);
+  assert.match(alwaysOnStatus({ ...manual, scope: "user" }, true).warning, /sign-in/);
+});
+
+test("the Always On tile shows two failures, a partial setup or a confirmed good state", () => {
+  const service = { supported: true, installed: true, running: true, enabled: true };
+  for (const [running, startup, expected] of [
+    [false, false, "off"], [false, true, "partial"], [true, false, "partial"], [true, true, "ready"],
+    [null, false, "partial"], [false, null, "partial"], [null, true, "unknown"], [true, null, "unknown"],
+  ]) {
+    const status = alwaysOnStatus({ ...service, running }, startup);
+    assert.equal(status.severity, expected);
+    assert.equal(!!status.warning, expected === "off" || expected === "partial");
+  }
+  const missing = { supported: true, installed: false };
+  assert.equal(alwaysOnStatus(missing, false).severity, "off");
+  assert.equal(alwaysOnStatus(missing, true).severity, "partial");
+  assert.equal(alwaysOnStatus({ ...service, enabled: false }, true).severity, "partial");
+  assert.equal(alwaysOnStatus(null, null).severity, "unknown");
+});
+
+test("an unavailable status is not treated as a stopped service or a disabled login item", () => {
+  for (const service of [null, { supported: false }, { supported: true, installed: true, running: null }]) {
+    assert.equal(alwaysOnStatus(service, null).warning, null);
+    assert.equal(alwaysOnStatus(service, true).warning, null);
+    assert.match(alwaysOnStatus(service, false).warning, /sign-in/);
+  }
+  assert.equal(alwaysOnStatus({ supported: true, installed: true, running: true }, null).warning, null);
+});
+
+test("the Always On reminder replaces only the default Agents slot without changing stored shortcuts", () => {
+  const storage = workspaceStorage();
+  const agents = { key: "feature:agents", title: "Agents" };
+  assert.equal(shortcuts.find(s => s.id === "always-on").settings, "always_on");
+  for (const layout of ["Spotlight", "Grid", "Compact"]) {
+    const alwaysOn = { key: "feature:always-on", title: "Always On", pinned: true };
+    for (const pin of [agents, { ...agents, pinned: true }, alwaysOn, { key: "files", title: "Files" }]) {
+      writeBoard(storage, board(layout, [null, null, pin]));
+      const saved = readBoard(storage).slots[2];
+      assert.equal(overviewKey(saved, 2, true), pin === agents ? "feature:always-on" : pin.key);
+      assert.equal(overviewKey(saved, 2, false), pin.key);
+      assert.equal(overviewKey(saved, 0, true), pin.key);
+      assert.equal(readBoard(storage).slots[2].key, pin.key);
+    }
   }
 });
 
@@ -102,6 +187,45 @@ test("bad preferences never shift a shortcut into another slot", () => {
   assert.equal(restored.slots.length, 6);
   assert.equal(restored.slots[0], null);
   assert.equal(restored.slots[1].key, "a");
+});
+
+test("Recent and Connect agree on remembered, pinned and missing monitors", () => {
+  // Exercise the Tasks actions with the console and its capability list stubbed.
+  const src = ts.createSourceFile("catalog.ts", readFileSync(new URL("./ui/tasks/catalog.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const functions = src.statements.filter(node => ts.isFunctionDeclaration(node)
+    && ["displayChoice", "recentDescription", "connectDisplay"].includes(node.name?.text));
+  const script = ts.transpileModule(functions.map(node => node.getText(src)).join("\n"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const node = { id: "desk", online: true };
+  const item = { page: "remote", node, live: true, status: "Online" };
+  const screens = [
+    { media: "camera", id: "desk:camera" },
+    { media: "display", id: "desk:screen" },
+    { media: "display", id: "desk:screen:2", label: "Left" },
+  ];
+  const opened = [];
+  const api = {};
+  vm.runInNewContext(script, {
+    exports: api, pages: { remote: "Remote control" }, consoleVideoLayoutKey: id => id,
+    app: {
+      lastDisplay: () => "desk:screen:2",
+      consoleVideoInputs: () => screens,
+      consoleAccess: () => ({ remote: true, control: false }),
+      openConsole: (...args) => opened.push(args),
+    },
+  });
+  assert.equal(api.recentDescription(item), "Display 2 · Left");
+  api.connectDisplay(node);
+  api.connectDisplay(node, "desk:screen");
+  screens.pop();
+  assert.equal(api.recentDescription(item), "Display 1 · Primary");
+  api.connectDisplay(node);
+  node.online = false;
+  api.connectDisplay(node);
+  assert.deepEqual(opened, [
+    ["desk", "desk:screen:2", true], ["desk", "desk:screen", true], ["desk", "desk:screen", true],
+  ]);
 });
 
 test("real display arrangement supports negative coordinates and rotation, and falls back for missing or mirrored geometry", () => {

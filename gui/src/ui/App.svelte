@@ -4,6 +4,7 @@
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
+  import { monitorToolbox } from "../toolbox-alerts.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
   // Runtime mobile tag on the root element: CSS can then target the real
@@ -78,6 +79,7 @@
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
+  monitorToolbox(mainWindow);
 
   onMount(() => connectPerformanceSettings(mainWindow));
   $effect(() => {
@@ -189,7 +191,7 @@
     // a real release-feed check in parallel.
     void Promise.allSettled([
       app.restartNetwork(),
-      ...(isMobile() ? [] : [app.checkUpdates()]),
+      ...(isMobile() ? [] : [app.checkUpdates(), app.loadAlwaysOn()]),
     ]);
   }
 
@@ -231,7 +233,7 @@
     if (mainWindow && isTauri() && !isMobile()) {
       void onPerformanceDestination((destination) => {
         if (destination === "storage") app.openSettings("files");
-        else if (destination === "private-networking") app.openSettings("networks");
+        else if (destination === "private-networking") app.openTask("networking");
         else if (destination === "always-on") app.openSettings("always_on");
         else app.openTask("remote");
       }).then((stop) => {
@@ -313,7 +315,7 @@
         <span class="net-anchor">
           <button
             class="chip net"
-            class:live={app.backendConnected && app.normalNetworks.length > 0}
+            class:live={app.backendConnected && app.activeMeshRows.length > 0}
             onclick={(e) => {
               e.stopPropagation();
               app.netMenuOpen = !app.netMenuOpen;
@@ -326,15 +328,15 @@
             <span class="net-label">
               {!app.backendConnected
                 ? "demo mode"
-                : app.normalNetworks.length > 1
-                  ? `${app.normalNetworks.length} meshes`
-                  : app.activeNormalNetwork
-                    ? app.meshLabel(app.activeNormalNetwork)
-                    : app.normalDisabledNets.length > 0
+                : app.activeMeshRows.length > 1
+                  ? `${app.activeMeshRows.length} meshes`
+                  : app.activeMeshRows[0]
+                    ? app.activeMeshRows[0].label
+                    : app.offMeshCount > 0
                       ? "meshes off"
                       : "no mesh"}
             </span>
-            {#if app.normalDisabledNets.length > 0}<span class="net-off" title="{app.normalDisabledNets.length} disabled">+{app.normalDisabledNets.length} off</span>{/if}
+            {#if app.offMeshCount > 0}<span class="net-off" title="{app.offMeshCount} disabled">+{app.offMeshCount} off</span>{/if}
             <span class="net-chevron" class:open={app.netMenuOpen} aria-hidden="true">▾</span>
           </button>
           {#if app.netMenuOpen}<NetworkMenu />{/if}

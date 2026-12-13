@@ -3,11 +3,12 @@
   import { app } from "../../store.svelte";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import type { TaskDestination } from "../../task-navigation";
+  import { primaryTasks, type TaskDestination } from "../../task-navigation";
+  import ThisDeviceTask from "./ThisDeviceTask.svelte";
+  import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
   import RoomsTab from "../RoomsTab.svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
-  import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import NetworkMenu from "../NetworkMenu.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
@@ -17,7 +18,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
-  import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
   let { storageAttention, onDismissStorageAttention, performanceMonitor }: {
     storageAttention: FilesStorageAttention | null;
@@ -26,7 +27,6 @@
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
-  const sections = Object.keys(pages) as Page[];
   const filters: Partial<Record<Page,string[]>> = {
     remote: ["Computers","KVMs"],
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
@@ -113,7 +113,7 @@
       case "share": app.openShareFlow(null,null); break;
       case "host": navigate("sites","Local ports"); break;
       case "use": navigate("sites","Available"); break;
-      case "offer": navigate("support","Offer"); break;
+      case "offer":
       case "help": navigate("support"); break;
     }
   }
@@ -161,7 +161,7 @@
 <div class="tasks">
   <aside>
     <nav aria-label="Tasks">
-      {#each sections as section}
+      {#each primaryTasks as section}
         <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
           title={pages[section]} onclick={() => {
             if (section === "performance" || section === "terminal") remember("feature:" + section);
@@ -176,15 +176,17 @@
       {/each}
     </nav>
     <div class="meshes">
-      <button class="chip net" aria-label="Meshes" aria-expanded={app.netMenuOpen} aria-haspopup="menu"
+      <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
+        aria-expanded={app.netMenuOpen} aria-haspopup="menu"
         onclick={() => app.netMenuOpen = !app.netMenuOpen}>
-        <Icon name="mesh" /><span>Meshes<small>{app.normalNetworks.length} on · {app.normalDisabledNets.length} off</small></span>
+        <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
         <Icon name="next" size={14} />
       </button>
-      {#if app.netMenuOpen}<NetworkMenu />{/if}
+      {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
     </div>
-    <button class="local" aria-label="This computer" title="Settings → This Device" onclick={() => app.openSettings("this_device")}>
-      <Icon name="remote" /><span>This computer<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+    <button class="local" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
+      onclick={() => navigate("device")}>
+      <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
     </button>
   </aside>
   <div class="viewport" class:filing={page === "files"} bind:this={viewport}>
@@ -226,15 +228,11 @@
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
         {:else if page === "terminal"}
           {@render search("Search terminal hosts")}
-        {:else if page === "support"}
-          <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
-            {filter === "Offer" ? "Get help" : "Help someone"}
-          </button>
         {/if}
       </div>
 
       {#if page === "home"}
-        <QuickAccess bind:this={quick} {items} {resolve} {go} bind:query />
+        <QuickAccess bind:this={quick} {items} {resolve} {go} {performanceMonitor} bind:query />
         <div class="below">
           <section aria-label="Recent">
             <div class="recent-head">
@@ -245,11 +243,12 @@
               {#each recentItems as item (item.key)}
                 <!-- Revisit a device in its chooser. Opening a recent item
                      must never implicitly take control or repeat a change. -->
-                <button title={item.title + " · " + item.detail} onclick={() => go(item, item.page !== "remote")}>
+                {@const description = recentDescription(item)}
+                <button title={item.title + " · " + description} onclick={() => go(item, item.page !== "remote")}>
                   <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
                   <span class="description">
                     <strong>{item.title}</strong>
-                    <small>{item.page === "remote" ? pages.remote + " · " + item.status : item.detail}</small>
+                    <small>{description}</small>
                   </span>
                 </button>
               {:else}
@@ -275,10 +274,14 @@
             </div>
           </section>
         </div>
+      {:else if page === "device"}
+        <ThisDeviceTask />
+      {:else if page === "networking"}
+        <NetworkingTask />
       {:else if page === "rooms"}
         <RoomsTab mode="directory" />
       {:else if page === "performance"}
-        <PerformanceWorkspace monitor={performanceMonitor} />
+        <PerformanceWorkspace monitor={performanceMonitor} onNetworking={() => navigate("networking")} />
       {:else if page === "terminal"}
         <div class="terminals">
           {#each visible as item, i (item.key)}
@@ -295,10 +298,7 @@
           {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
       {:else if page === "support"}
-        <div class="support" class:offer={filter === "Offer"}>
-          <div class="receive"><SupportWorkspace directoryOpen /></div>
-          <div class="assist"><HelpTab /></div>
-        </div>
+        <SupportWorkspace directoryOpen />
       {:else}
         <div class="split">
           <section class="index">
@@ -380,13 +380,14 @@
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
   nav button,.online,.local { color:var(--ink-soft); }
   nav button:hover,.row:hover,.local:hover,.alerts button:hover { background:var(--surface-2); color:var(--ink); }
-  nav button[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
-  .local { border-top:1px solid var(--line); border-radius:0; font-size:.93em; }
+  aside button[aria-current],.meshes .net[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
+  aside button[aria-current] > span { color:inherit; }
+  .local { font-size:.96em; }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
   .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
-    overflow:auto; width:min(19rem,85vw); max-height:calc(100dvh - 17rem); }
+    width:min(19rem,85vw); max-height:max(7rem,calc(100dvh - 17rem)); }
   .local span,.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
@@ -410,7 +411,7 @@
   .search input { min-width:0; flex:1; padding:.7em 0; color:var(--ink); outline:none; border:none; background:transparent; font:inherit; }
   .search input::placeholder { color:var(--ink-soft); }
   kbd { border:1px solid var(--line-strong); padding:0 .3em; border-radius:.3em; }
-  .below,.split,.support { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
+  .below,.split { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
   .below { margin-top:1.65em; }
   .below h2 { margin-bottom:.7em; }
   .below b { background:var(--warn-soft); color:var(--warn); border-radius:.45em; padding:.12em .5em; font-size:.78em; }
@@ -418,7 +419,7 @@
   .clear { border:0; padding:0 .3em; background:none; font-size:.9em; color:var(--ink-soft); }
   .clear:hover { color:var(--accent-ink); }
   .recent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
-  .recent button,.recent p,.alerts,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
+  .recent button,.recent p,.alerts { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
   .recent p { grid-column:1/-1; }
   .recent button { min-width:0; padding:.72em; }
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
@@ -443,12 +444,8 @@
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
   .nested::before { content:""; position:absolute; left:-1em; top:0; height:50%; width:1em; border:solid var(--line-strong); border-width:0 0 1px 1px; border-radius:0 0 0 .5em; }
-  .support { grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:start; }
-  .support.offer { grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
-  .assist { padding:1em; }
-  .offer .assist { order:-1; }
   @container tasks (max-width: 50em) {
-    .below,.support,.support.offer,.split { grid-template-columns:minmax(0,1fr); }
+    .below,.split { grid-template-columns:minmax(0,1fr); }
     .details { position:static; max-height:none; }
     .rows { max-height:35dvh; overflow:auto; }
   }

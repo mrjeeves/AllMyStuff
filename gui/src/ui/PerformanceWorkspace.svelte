@@ -17,7 +17,7 @@
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
-  let { onNetworking = () => app.openSettings("networks"), monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
+  let { onNetworking = () => app.openTask("networking"), monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onNetworking?: () => void;
     monitor: PerformanceMonitor;
     onCompact?: () => void;

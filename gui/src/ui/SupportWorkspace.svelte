@@ -1,23 +1,26 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { clipboardWrite, deviceSupport, isMobile, isTauri, machineSpecs, onBackendReady, type CecScope } from "../tauri";
+  import { clipboardWrite, isMobile, isTauri, machineSpecs, type CecScope } from "../tauri";
+  import { useSupportNumber } from "../support-number.svelte";
   import { displayName, humanBytes, type MachineSpecs } from "../types";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import LocalToolboxCard from "./LocalToolboxCard.svelte";
+  import HelpTab from "./HelpTab.svelte";
+  import SupportNumberTile from "./SupportNumberTile.svelte";
 
   let { directoryOpen = false }: { directoryOpen?: boolean } = $props();
 
   let specs = $state<MachineSpecs | null>(null);
   let readingSpecs = $state(false);
-  let supportNumber = $state("");
-  let error = $state("");
-  let discoveryAttempt = $state(0);
+  const support = useSupportNumber();
+  const supportNumber = $derived(support.raw);
+  const error = $derived(support.error);
   const desktop = isTauri();
   const local = $derived(app.localNode);
   const disks = $derived([...(specs?.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)));
   const os = $derived(specs?.os || local?.summary?.os);
-  const number = $derived(supportNumber.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const number = $derived(support.formatted);
   const scopeLabels: Record<CecScope, string> = {
     once: "This session only", three_hours: "Approved for 3 hours", forever: "Always approved",
   };
@@ -26,17 +29,6 @@
     // HelpTab refreshes the directory in Tasks. The standalone Support
     // window also needs current approvals.
     if (!directoryOpen) void app.loadCec();
-    if (!desktop) return;
-    let mounted = true;
-    let stopWatching = () => {};
-    void onBackendReady(() => { discoveryAttempt += 1; }).then((stop) => {
-      if (mounted) stopWatching = stop;
-      else stop();
-    }).catch((reason) => console.warn("Could not watch the Support backend:", reason));
-    return () => {
-      mounted = false;
-      stopWatching();
-    };
   });
 
   $effect(() => {
@@ -53,22 +45,6 @@
     return () => { current = false; };
   });
 
-  $effect(() => {
-    void discoveryAttempt;
-    supportNumber = "";
-    error = "";
-    if (!desktop || !app.backendConnected) return;
-    let current = true;
-    // The node makes the number reachable as part of reading device support.
-    void deviceSupport("this").then((status) => {
-      if (!current) return;
-      if (status.enabled && status.supportId) supportNumber = status.supportId;
-      else error = "Support couldn’t get a number for this device.";
-    }).catch((reason) => {
-      if (current) error = reason instanceof Error ? reason.message : String(reason);
-    });
-    return () => { current = false; };
-  });
 
   async function copyNumber() {
     if (!supportNumber) return;
@@ -81,31 +57,24 @@
   }
 </script>
 
-<div class="support-workspace" aria-label="Support workspace">
+<div class="support-workspace" class:directory={directoryOpen} aria-label="Support workspace">
   <section class="column" aria-label="Receive support">
-    <div class="support-card">
-      <div class="card-heading">
+    {#if number}
+      <SupportNumberTile big copy {number} ready onclick={() => void copyNumber()} />
+    {:else}
+      <div class="support-card">
         <h2>Your support number</h2>
-        {#if number}<span class="online">Ready for requests</span>{/if}
+        {#if error}
+          <p class="error" role="alert">{error}</p>
+          <button class="btn small" onclick={support.retry}>Try again</button>
+        {:else if desktop}
+          <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
+        {:else}
+          <p>Open Support in the AllMyStuff app to get your number.</p>
+        {/if}
       </div>
-      <p>Share this number with the person helping you.</p>
-      {#if number}
-        <button class="support-number" onclick={() => void copyNumber()}
-          aria-label={`Copy your support number ${number}`}>
-          <strong>{number}</strong>
-          <span>Copy number</span>
-        </button>
-      {:else if error}
-        <p class="error" role="alert">{error}</p>
-        <button class="btn small" onclick={() => { discoveryAttempt += 1; }}>Try again</button>
-      {:else if desktop}
-        <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
-      {:else}
-        <p>Open Support in the AllMyStuff app to get your number.</p>
-      {/if}
-      <p>Review their name and approve the request when it arrives.</p>
-    </div>
-    <div class="support-card">
+    {/if}
+    <div class="support-card" class:empty-access={!app.cecRequests.length && !app.cecGrantList.length}>
       <h2>Support access</h2>
       {#each app.cecRequests as request (request.session_id)}
         <div class="access-row">
@@ -129,7 +98,7 @@
         </div>
       {/each}
       {#if !app.cecRequests.length && !app.cecGrantList.length}
-        <p>Incoming requests and saved approvals appear here.</p>
+        <p>Share your number with someone you trust. Review their name before approving a request.</p>
       {/if}
     </div>
   </section>
@@ -183,12 +152,24 @@
       {#if readingSpecs}<p role="status">Reading device information…</p>{/if}
     </div>
   </section>
+  {#if directoryOpen}
+    <section class="support-card offer" aria-label="Offer support"><HelpTab /></section>
+  {/if}
 </div>
 
 <style>
   .support-workspace {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     align-items: start; gap: 0.8rem;
+  }
+  .directory { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  @container tasks (max-width: 54em) {
+    .directory { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .directory > .offer { grid-column: 1/-1; }
+  }
+  @container tasks (max-width: 38em) {
+    .directory { grid-template-columns: minmax(0, 1fr); }
+    .support-card.empty-access { display:none; }
   }
   .column, .support-card { display: grid; gap: 0.65rem; min-width: 0; }
   .support-card {
@@ -199,16 +180,9 @@
   h2 { font-size: calc(0.94 * var(--ui-font-unit, 1rem)); color: var(--ink); }
   p, dd { font-size: calc(0.8 * var(--ui-font-unit, 1rem)); line-height: 1.4; overflow-wrap: anywhere; }
   p { color: var(--ink-soft); }
-  .card-heading, .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
-  .card-heading, .grant { justify-content: space-between; }
+  .grant, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
+  .grant { justify-content: space-between; }
   .support-card > .btn { justify-self: start; }
-  .online { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ok); }
-  .support-number {
-    display: grid; justify-items: center; gap: 0.25rem; padding: 0.7rem 0.4rem;
-    background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--r-md); color: var(--ink);
-  }
-  .support-number strong { white-space: nowrap; font-size: clamp(1.35rem, 3vw, 2rem); font-variant-numeric: tabular-nums; }
-  .support-number span { font-size: calc(0.72 * var(--ui-font-unit, 1rem)); color: var(--ink-soft); }
   .access-row { padding: 0.6rem; border-radius: var(--r-sm); background: var(--surface-2); font-size: calc(0.85 * var(--ui-font-unit, 1rem)); }
   .access-row p, .access-row .actions { margin-top: 0.25rem; }
   .device-name { font-size: calc(1 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }

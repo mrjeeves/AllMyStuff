@@ -7,31 +7,27 @@
   // everything (servers, label, roster) intact.
   import { app } from "../store.svelte";
 
+  let { onManage = () => app.openTask("networking") }: { onManage?: () => void } = $props();
+
   function close() {
     app.netMenuOpen = false;
   }
 
-  // Close on a click anywhere outside the menu (the pill itself stops
-  // propagation so it can toggle).
+  // Keep the menu open for toggles inside it.
   function onWindowPointerDown(e: PointerEvent) {
     const t = e.target as Element | null;
     if (!t?.closest?.(".net-menu, .chip.net")) close();
   }
 
-  $effect(() => {
-    window.addEventListener("pointerdown", onWindowPointerDown);
-    return () => window.removeEventListener("pointerdown", onWindowPointerDown);
-  });
 </script>
+
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={event => { if (event.key === "Escape") close(); }}/>
 
 <div class="net-menu" role="menu" aria-label="Your meshes">
   <div class="menu-head">Your meshes</div>
 
-  {#if app.normalNetworks.length === 0 && app.normalDisabledNets.length === 0}
-    <p class="menu-empty">
-      No meshes yet: join or import one from
-      <button class="linkish" onclick={() => (close(), app.openSettings("networks"))}>Settings</button>.
-    </p>
+  {#if app.meshRows.length === 0}
+    <p class="menu-empty">Choose Manage Meshes to join or import a mesh.</p>
   {/if}
 
   {#each app.meshRows as m (m.key)}
@@ -74,13 +70,9 @@
   {/each}
 
   <div class="menu-foot">
-    <button
-      class="btn small wide"
-      onclick={() => {
-        close();
-        app.openSettings("networks");
-      }}>⚙ Manage meshes…</button
-    >
+    <button class="btn small wide" onclick={() => { close(); onManage(); }}>
+      <span aria-hidden="true">⚙</span> Manage Meshes
+    </button>
   </div>
 </div>
 
@@ -90,6 +82,8 @@
     top: calc(100% + 0.45rem);
     right: 0;
     width: 17.5rem;
+    max-height: 65dvh;
+    overflow: auto;
     background: var(--surface);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-md);
@@ -118,14 +112,6 @@
     color: var(--ink-soft);
     margin: 0 0 0.3rem;
     padding: 0 0.45rem;
-  }
-  .linkish {
-    border: none;
-    background: none;
-    color: var(--accent-ink);
-    padding: 0;
-    font-size: inherit;
-    text-decoration: underline;
   }
   .row {
     display: flex;
@@ -239,8 +225,11 @@
     box-shadow: inset 0 0 0 1px var(--c-fleet-soft);
   }
   .menu-foot {
+    position: sticky;
+    bottom: 0;
     margin-top: 0.35rem;
     padding-top: 0.35rem;
+    background: var(--surface);
     border-top: 1px solid var(--line);
   }
   .wide {

@@ -5,6 +5,7 @@
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
+  import ChatSection from "./settings/ChatSection.svelte";
   import DevicesSection from "./settings/DevicesSection.svelte";
   import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
   import PerformanceSection from "./settings/PerformanceSection.svelte";
@@ -17,6 +18,7 @@
     { id: "font_size", label: "Font Size", icon: "Aa" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "devices", label: "Devices", icon: "🖥" },
+    { id: "chat", label: "Chat", icon: "💬" },
     { id: "agents", label: "Agents", icon: "✦" },
     // "Always On" is desktop-only: it manages an OS background service
     // (systemd / launchd / the Windows SCM) and window/tray behaviour, none of
@@ -74,6 +76,8 @@
         <FilesSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />
+      {:else if app.settingsTab === "chat"}
+        <ChatSection />
       {:else if app.settingsTab === "always_on" && !isMobile()}
         <AlwaysOnSection />
       {:else if app.settingsTab === "performance" && !isMobile()}

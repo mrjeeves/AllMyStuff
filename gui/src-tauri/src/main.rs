@@ -942,6 +942,15 @@ async fn kvm_mesh_remove(
 }
 
 #[tauri::command]
+async fn chat_action(state: State<'_, AppState>, payload: Value) -> Result<Value, String> {
+    state
+        .node
+        .request("chat_action", payload)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn sharing_connection(state: State<'_, AppState>, payload: Value) -> Result<Value, String> {
     state
         .node
@@ -6138,6 +6147,7 @@ fn main() {
             kvm_mesh_add,
             kvm_mesh_remove,
             sharing_connection,
+            chat_action,
             share_grant,
             fleet_storage_status,
             set_performance_foreground,

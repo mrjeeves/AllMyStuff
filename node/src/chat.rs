@@ -1,0 +1,1083 @@
+//! Fleet conversations use approved Sharing links and our own signed roster.
+//! Store before acknowledging. Replaying a batch after a lost ack is harmless.
+//! A chat target is a highlight, never a restriction on the fleet audience.
+use super::*;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
+const PAGE: usize = 8;
+const OWN: &str = "own";
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+struct Group {
+    host: String,
+    title: String,
+    members: BTreeSet<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+struct Line {
+    id: String,
+    thread: String,
+    at: u64,
+    author: String,
+    name: String,
+    device: Option<String>,
+    text: String,
+    target: Option<String>,
+    group: Option<Group>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Wire {
+    Lines { lines: Vec<Line> },
+    Saved { ids: Vec<String> },
+    Identity { reveal: bool, updated: u64 },
+}
+
+#[derive(Clone)]
+struct Route {
+    network: String,
+    thread: String,
+    name: String,
+}
+
+struct Book {
+    me: String,
+    space: String,
+    name: String,
+    peers: HashMap<String, Route>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn new_id() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+impl Book {
+    fn allowed(&self, thread: &str) -> bool {
+        thread == OWN || self.peers.values().any(|r| r.thread == thread)
+    }
+
+    fn validate(&self, from: &str, route: &Route, line: &mut Line, known: Option<&Group>) -> bool {
+        if line.id.len() != 32
+            || !line.id.bytes().all(|c| c.is_ascii_hexdigit())
+            || line.text.trim().is_empty()
+            || line.text.len() > 8192
+            || line.at > now_ms() + 300_000
+            || line.name.len() > 512
+            || line.author.len() > 256
+            || line.thread.len() > 512
+            || line.device.as_ref().is_some_and(|s| s.len() > 512)
+            || line.target.as_ref().is_some_and(|s| s.len() > 256)
+        {
+            return false;
+        }
+        if let Some(group) = &line.group {
+            // Only the founding device can introduce the group and relay
+            // other members' messages. A reply never changes its roster.
+            if line.target.is_some()
+                || !line
+                    .thread
+                    .strip_prefix(&format!("group:{}:", group.host))
+                    .is_some_and(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+                || group.members.iter().any(|v| v.is_empty() || v.len() > 128)
+                || group.members.len() > 128
+                || group.title.is_empty()
+                || group.title.len() > 256
+                || ![from, &self.me, &group.host, &line.author]
+                    .iter()
+                    .all(|id| group.members.contains(*id))
+                || known.is_some_and(|g| g != group)
+            {
+                return false;
+            }
+            if from == group.host {
+                // Other member bylines are relayed by the host. Never let
+                // another fleet originate messages as us, even via a relay.
+                if line.author == self.me {
+                    return false;
+                }
+                if from != line.author {
+                    return route.thread == OWN
+                        || self.peers.get(&line.author).is_none_or(|r| r.thread != OWN);
+                }
+            } else if from != line.author
+                || (group.host == self.me && known.is_none())
+                || (group.host != self.me
+                    && (route.thread != OWN || !self.peers.contains_key(&group.host)))
+            {
+                return false;
+            }
+        } else if route.thread == OWN {
+            // Only a verified sibling may supply historical lines, and
+            // only for links also approved on this device.
+            return self.allowed(&line.thread)
+                && (line.thread != OWN
+                    || line.author == from
+                    || self
+                        .peers
+                        .get(&line.author)
+                        .is_some_and(|r| r.thread == OWN));
+        } else if line.thread != route.thread
+            || line.author != from
+            || line.target.as_ref().is_some_and(|id| {
+                id != &self.me && self.peers.get(id).is_none_or(|r| r.thread != OWN)
+            })
+        {
+            return false;
+        }
+        line.name.clone_from(&route.name);
+        true
+    }
+
+    fn recipients(&self, line: &Line) -> Vec<String> {
+        if line.group.is_none() && !self.allowed(&line.thread) {
+            return Vec::new();
+        }
+        self.peers
+            .iter()
+            .filter(|(peer, route)| {
+                if let Some(g) = &line.group {
+                    if !g.members.contains(*peer) {
+                        return false;
+                    }
+                    // Reply on the signed home mesh as well as to the host.
+                    // A remote host may not speak for a sibling. Skip its
+                    // redundant relay back to the fleet that wrote the line.
+                    if g.host == self.me {
+                        return route.thread == OWN
+                            || self
+                                .peers
+                                .get(&line.author)
+                                .is_none_or(|r| r.thread != route.thread);
+                    }
+                    return line.author == self.me && (**peer == g.host || route.thread == OWN);
+                }
+                route.thread == OWN || line.author == self.me && route.thread == line.thread
+            })
+            .map(|(peer, _)| peer.clone())
+            .collect()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Chat {
+    db: Mutex<Option<Connection>>,
+    closed: AtomicBool,
+    // At most one outstanding batch per peer. No idle polling.
+    active: Mutex<HashMap<String, tokio::sync::mpsc::Sender<()>>>,
+}
+
+fn setup(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS lines(
+        space TEXT, id TEXT, thread TEXT, at INTEGER, body TEXT, PRIMARY KEY(space,id));
+        CREATE INDEX IF NOT EXISTS history ON lines(space,thread,at,id);
+        CREATE TABLE IF NOT EXISTS delivery(
+        space TEXT, peer TEXT, id TEXT, done INTEGER DEFAULT 0, PRIMARY KEY(space,peer,id));
+        CREATE INDEX IF NOT EXISTS pending ON delivery(space,peer,done);
+        CREATE INDEX IF NOT EXISTS receipts ON delivery(space,id,done);
+        CREATE TABLE IF NOT EXISTS catchup(space TEXT,peer TEXT,through INTEGER,PRIMARY KEY(space,peer));
+        CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
+    )
+}
+
+fn group_of(db: &Connection, space: &str, thread: &str) -> anyhow::Result<Option<Group>> {
+    let body: Option<String> = db
+        .query_row(
+            "SELECT body FROM lines WHERE space=? AND thread=? LIMIT 1",
+            params![space, thread],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(body
+        .map(|s| serde_json::from_str::<Line>(&s))
+        .transpose()?
+        .and_then(|l| l.group))
+}
+
+fn store(db: &mut Connection, book: &Book, line: &Line, from: &str) -> anyhow::Result<bool> {
+    let tx = db.transaction()?;
+    let added = insert_line(&tx, book, line, from)?;
+    tx.commit()?;
+    Ok(added)
+}
+
+fn insert_line(
+    tx: &rusqlite::Transaction<'_>,
+    book: &Book,
+    line: &Line,
+    from: &str,
+) -> anyhow::Result<bool> {
+    let added = tx.execute(
+        "INSERT OR IGNORE INTO lines VALUES(?,?,?,?,?)",
+        params![
+            book.space,
+            line.id,
+            line.thread,
+            line.at,
+            serde_json::to_string(line)?
+        ],
+    )?;
+    if added == 0 {
+        return Ok(false);
+    }
+    for peer in book.recipients(line) {
+        tx.execute(
+            "INSERT OR IGNORE INTO delivery VALUES(?,?,?,?)",
+            params![
+                book.space,
+                peer,
+                line.id,
+                peer == from || peer == line.author
+            ],
+        )?;
+    }
+    Ok(true)
+}
+
+#[derive(Default)]
+struct Receipt {
+    saved: Vec<String>,
+    forward: BTreeSet<String>,
+    threads: BTreeSet<String>,
+}
+
+// Commit one network batch atomically. The caller acknowledges only after
+// SQLite has committed both the history and its forwarding obligations.
+fn receive_lines(
+    db: &mut Connection,
+    book: &Book,
+    peer: &str,
+    route: &Route,
+    lines: Vec<Line>,
+) -> anyhow::Result<Receipt> {
+    let tx = db.transaction()?;
+    let mut receipt = Receipt::default();
+    for mut line in lines {
+        let known = if line.group.is_some() {
+            group_of(&tx, &book.space, &line.thread)?
+        } else {
+            None
+        };
+        if !book.validate(peer, route, &mut line, known.as_ref()) {
+            continue;
+        }
+        if insert_line(&tx, book, &line, peer)? {
+            receipt.forward.extend(book.recipients(&line));
+            receipt.threads.insert(line.thread);
+        }
+        receipt.saved.push(line.id);
+    }
+    tx.commit()?;
+    Ok(receipt)
+}
+
+fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>> {
+    let mut q = db.prepare(
+        "SELECT l.body FROM delivery d JOIN lines l ON l.space=d.space AND l.id=d.id
+        WHERE d.space=? AND d.peer=? AND d.done=0 ORDER BY d.rowid",
+    )?;
+    let mut result = Vec::new();
+    for s in q.query_map(params![book.space, peer], |r| r.get::<_, String>(0))? {
+        let line: Line = serde_json::from_str(&s?)?;
+        if book.recipients(&line).iter().any(|p| p == peer) {
+            result.push(line);
+            if result.len() == PAGE {
+                break;
+            }
+        }
+    }
+    Ok(result)
+}
+
+// A device may have been added after messages were written, or been
+// missing from the local roster during startup. Only scan the new tail.
+fn catch_up(db: &mut Connection, book: &Book, peer: &str) -> anyhow::Result<()> {
+    if book.peers.get(peer).is_none_or(|r| r.thread != OWN) {
+        return Ok(());
+    }
+    let tx = db.transaction()?;
+    let after: i64 = tx
+        .query_row(
+            "SELECT through FROM catchup WHERE space=? AND peer=?",
+            params![book.space, peer],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    let end: i64 = tx.query_row("SELECT COALESCE(MAX(rowid),0) FROM lines", [], |r| r.get(0))?;
+    if end > after {
+        tx.execute(
+            "INSERT OR IGNORE INTO delivery(space,peer,id)
+             SELECT space,?1,id FROM lines WHERE space=?2 AND rowid>?3 AND thread NOT LIKE 'group:%'",
+            params![peer,book.space,after],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO catchup VALUES(?,?,?)",
+            params![book.space, peer, end],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn acknowledge(
+    db: &mut Connection,
+    space: &str,
+    peer: &str,
+    ids: &[String],
+) -> anyhow::Result<bool> {
+    let tx = db.transaction()?;
+    let mut count = 0;
+    for id in ids {
+        count += tx.execute(
+            "UPDATE delivery SET done=1 WHERE space=? AND peer=? AND id=? AND done=0",
+            params![space, peer, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(count > 0)
+}
+
+impl Chat {
+    // Release Windows file handles before the daemon wipes state and
+    // prevent a pending retry from recreating the archive during reset.
+    pub(super) fn close_for_reset(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.db.lock().take();
+        self.active.lock().clear();
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut Connection) -> anyhow::Result<T>) -> Result<T, String> {
+        let mut slot = self.db.lock();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("Chat is shutting down".into());
+        }
+        if slot.is_none() {
+            let dir =
+                allmystuff_protocol::myownmesh_state_dir().ok_or("Chat storage is unavailable")?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let path = dir.join("chat.sqlite3");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(&path)
+                    .map_err(|e| e.to_string())?;
+            }
+            let db = Connection::open(path).map_err(|e| e.to_string())?;
+            setup(&db).map_err(|e| e.to_string())?;
+            *slot = Some(db);
+        }
+        f(slot.as_mut().unwrap()).map_err(|e| e.to_string())
+    }
+
+    fn identity(&self, space: &str) -> Result<(bool, u64, String), String> {
+        self.with(|db| {
+            Ok(db
+                .query_row(
+                    "SELECT reveal,updated,writer FROM identity WHERE space=?",
+                    [space],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?
+                .unwrap_or_default())
+        })
+    }
+
+    fn reveal(&self, space: &str) -> Result<bool, String> {
+        Ok(self.identity(space)?.0)
+    }
+
+    fn save_identity(
+        &self,
+        space: &str,
+        writer: &str,
+        reveal: bool,
+        updated: u64,
+    ) -> Result<bool, String> {
+        // Several owners can change this preference. Reconnecting an older
+        // owner must never roll back a newer choice to hide device names.
+        if updated > now_ms() + 300_000 {
+            return Ok(false);
+        }
+        self.with(|db| {
+            Ok(db.execute(
+                "INSERT INTO identity VALUES(?,?,?,?) ON CONFLICT(space) DO UPDATE SET
+                reveal=excluded.reveal,updated=excluded.updated,writer=excluded.writer
+                WHERE excluded.updated > identity.updated OR
+                      (excluded.updated = identity.updated AND excluded.reveal < identity.reveal)",
+                params![space, reveal, updated, writer],
+            )? > 0)
+        })
+    }
+
+    fn history(&self, book: &Book, args: &Value) -> Result<Value, String> {
+        let thread = args["thread"].as_str();
+        let before = args["before"].as_i64().unwrap_or(i64::MAX);
+        self.with(|db| {
+            // Use authored time for display, but local insertion order for
+            // unread markers. A late replay must not replace a newer preview.
+            let query = if thread.is_some() {
+                "SELECT rowid,body FROM lines WHERE space=?1 AND thread=?2
+                 AND (at,id) < (SELECT at,id FROM lines WHERE rowid=?3 AND space=?1 AND thread=?2
+                                UNION ALL SELECT 9223372036854775807,'' LIMIT 1)
+                 ORDER BY at DESC,id DESC LIMIT 60"
+            } else {
+                "SELECT recent.seq,(SELECT body FROM lines l WHERE l.space=?1 AND l.thread=recent.thread
+                  ORDER BY at DESC,id DESC LIMIT 1) FROM
+                 (SELECT thread,MAX(rowid) seq FROM lines WHERE space=?1 AND ?2 IS NULL AND rowid<?3
+                  GROUP BY thread) recent ORDER BY recent.seq DESC"
+            };
+            let mut q = db.prepare(query)?;
+            let mut receipts = db.prepare(
+                "SELECT peer FROM delivery WHERE space=? AND id=? AND done=1",
+            )?;
+            let mut lines = Vec::new();
+            let rows = q.query_map(params![book.space, thread, before], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for entry in rows {
+                let (seq, body) = entry?;
+                let line: Line = serde_json::from_str(&body)?;
+                if line.group.is_none() && !book.allowed(&line.thread) {
+                    continue;
+                }
+                let mut value = serde_json::to_value(&line)?;
+                value["seq"] = json!(seq);
+                if thread.is_some() && line.author == book.me {
+                    let peers = receipts.query_map(params![book.space, line.id], |r| {
+                        r.get::<_, String>(0)
+                    })?;
+                    // A local archive copy isn't a receipt from another fleet.
+                    let mut saved = false;
+                    for peer in peers {
+                        let peer = peer?;
+                        let route = book.peers.get(&peer);
+                        let delivered = match &line.group {
+                            Some(g) if g.host != book.me => peer == g.host,
+                            Some(_) => route.is_some_and(|r| r.thread != OWN),
+                            None => route.is_some_and(|r| r.thread == line.thread),
+                        };
+                        if delivered {
+                            saved = true;
+                            break;
+                        }
+                    }
+                    value["saved"] = json!(saved);
+                }
+                lines.push(value);
+            }
+            Ok(Value::Array(lines))
+        })
+    }
+}
+impl Mesh {
+    fn chat_book(&self) -> Result<Book, String> {
+        let me = pubkey_part(&self.local_node_id().ok_or("Chat is starting")?).to_owned();
+        let network = self.fleet_network_id();
+        let name = match self.ownership.fleet_name() {
+            s if s.is_empty() => self.profile_label().unwrap_or_else(|| "My fleet".into()),
+            s => s,
+        };
+        let mut peers = HashMap::new();
+        for (link, label, remote) in self.direct.chat_contacts(&me, network.as_deref()) {
+            peers.insert(
+                remote,
+                Route {
+                    network: format!("ams-direct-{link}"),
+                    thread: format!("fleet:{link}"),
+                    name: label,
+                },
+            );
+        }
+        if let Some(network) = network {
+            for peer in self
+                .fleet_authorized
+                .lock()
+                .iter()
+                .filter(|peer| **peer != me)
+            {
+                peers.insert(
+                    peer.clone(),
+                    Route {
+                        network: network.clone(),
+                        thread: OWN.into(),
+                        name: name.clone(),
+                    },
+                );
+            }
+        }
+        let space = format!("{}:{}", me, self.ownership.fleet_display_id());
+        Ok(Book {
+            me,
+            space,
+            name,
+            peers,
+        })
+    }
+
+    fn chat_changed(&self, thread: &str) {
+        self.sink
+            .emit("allmystuff://chat-update", json!({"thread":thread}));
+    }
+
+    pub async fn chat_action(self: &Arc<Self>, args: &Value) -> Result<Value, String> {
+        let book = self.chat_book()?;
+        let action = args["action"].as_str().unwrap_or_default();
+        match action {
+            "list" | "history" => {
+                return Ok(
+                    json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?}),
+                )
+            }
+            "identity" => {
+                let network = self.fleet_network_id().ok_or("Start a fleet first")?;
+                if self.fleet_signed_role(&network).await.as_deref() != Some("owner")
+                    && !self.ownership.is_fleet_founder()
+                {
+                    return Err("Only a fleet owner can change message identity".into());
+                }
+                let reveal = args["reveal"]
+                    .as_bool()
+                    .ok_or("Choose a message identity")?;
+                let updated = now_ms().max(self.chat.identity(&book.space)?.1 + 1);
+                if !self
+                    .chat
+                    .save_identity(&book.space, &book.me, reveal, updated)?
+                {
+                    return Err("The owner setting changed. Try again.".into());
+                }
+                self.chat_changed("");
+                for (peer, r) in &book.peers {
+                    if r.thread == OWN {
+                        self.chat_background(
+                            peer.clone(),
+                            r.network.clone(),
+                            Wire::Identity { reveal, updated },
+                        );
+                    }
+                }
+                return Ok(json!(true));
+            }
+            "send" => {}
+            _ => return Err("Unknown chat operation".into()),
+        }
+        let text = args["text"].as_str().unwrap_or_default().trim();
+        if text.is_empty() || text.len() > 8192 {
+            return Err("Enter a message up to 8 KiB".into());
+        }
+        let mut thread = args["thread"].as_str().unwrap_or_default().to_owned();
+        let group = if let Some(fleets) = args["fleets"].as_array() {
+            let title = args["title"].as_str().unwrap_or_default().trim();
+            if title.is_empty() || title.len() > 256 {
+                return Err("Enter a group name".into());
+            }
+            if fleets.is_empty()
+                || !fleets.iter().all(|key| {
+                    key.as_str()
+                        .is_some_and(|s| s.starts_with("fleet:") && book.allowed(s))
+                })
+            {
+                return Err("Choose a connected fleet".into());
+            }
+            let mut members = BTreeSet::from([book.me.clone()]);
+            for (peer, r) in &book.peers {
+                if r.thread == OWN || fleets.iter().any(|key| key.as_str() == Some(&r.thread)) {
+                    members.insert(peer.clone());
+                }
+            }
+            if !(2..=128).contains(&members.len()) {
+                return Err("Choose a group with 2 to 128 devices".into());
+            }
+            thread = format!("group:{}:{}", book.me, new_id()?);
+            Some(Group {
+                host: book.me.clone(),
+                title: title.into(),
+                members,
+            })
+        } else if thread.starts_with("group:") {
+            let g = self
+                .chat
+                .with(|db| group_of(db, &book.space, &thread))?
+                .ok_or("Group unavailable")?;
+            if g.host != book.me && !book.peers.contains_key(&g.host) {
+                return Err("Connect to the group host first".into());
+            }
+            Some(g)
+        } else {
+            if !book.allowed(&thread) {
+                return Err("This fleet is no longer connected".into());
+            }
+            None
+        };
+        let target = args["target"].as_str().map(str::to_owned);
+        if let Some(id) = &target {
+            if group.is_some() || book.peers.get(id).is_none_or(|r| r.thread != thread) {
+                return Err("That device is no longer in this fleet".into());
+            }
+        }
+        let line = Line {
+            id: new_id()?,
+            thread,
+            at: now_ms(),
+            author: book.me.clone(),
+            name: book.name.clone(),
+            device: if self.chat.reveal(&book.space)? {
+                self.profile_label()
+            } else {
+                None
+            },
+            text: text.into(),
+            target,
+            group,
+        };
+        self.chat.with(|db| store(db, &book, &line, &book.me))?;
+        self.chat_changed(&line.thread);
+        for peer in book.recipients(&line) {
+            self.chat_flush(peer);
+        }
+        Ok(json!(line.thread))
+    }
+
+    fn chat_background(self: &Arc<Self>, peer: String, network: String, wire: Wire) {
+        let mesh = self.clone();
+        crate::spawn(async move {
+            if let Err(e) = mesh.chat_wire(&peer, &network, wire).await {
+                tracing::debug!("chat notification deferred: {e}");
+            }
+        });
+    }
+
+    async fn chat_wire(&self, peer: &str, network: &str, wire: Wire) -> Result<(), String> {
+        if self
+            .chat_book()?
+            .peers
+            .get(peer)
+            .is_none_or(|r| r.network != network)
+        {
+            return Err("Not a chat participant".into());
+        }
+        let resp = self
+            .client
+            .request(&Request::ChannelSendTo {
+                network: network.into(),
+                channel: CHANNEL.into(),
+                peer: peer.into(),
+                payload: json!(wire),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        if resp.ok {
+            Ok(())
+        } else {
+            Err(resp.error.unwrap_or_default())
+        }
+    }
+
+    pub(super) fn chat_peer_ready(self: &Arc<Self>, network: &str, peer: &str) {
+        let peer = pubkey_part(peer);
+        let Ok(book) = self.chat_book() else { return };
+        let Some(route) = book.peers.get(peer).filter(|r| r.network == network) else {
+            return;
+        };
+        if route.thread == OWN {
+            // A new fleet device needs the same archive as a returning
+            // sibling. Never backfill old messages to a newly connected fleet.
+            if let Err(e) = self.chat.with(|db| catch_up(db, &book, peer)) {
+                tracing::warn!("chat catch-up failed: {e}");
+            }
+            if let Ok((reveal, updated, writer)) = self.chat.identity(&book.space) {
+                if updated > 0 && (writer == book.me || self.ownership.is_fleet_founder()) {
+                    self.chat_background(
+                        peer.into(),
+                        network.into(),
+                        Wire::Identity { reveal, updated },
+                    );
+                }
+            }
+        }
+        self.chat_flush(peer.into());
+    }
+
+    pub(super) fn chat_flush(self: &Arc<Self>, peer: String) {
+        let mut active = self.chat.active.lock();
+        if let Some(wake) = active.get(&peer) {
+            // Coalesce acknowledgements, reconnects and newly queued messages.
+            let _ = wake.try_send(());
+            return;
+        }
+        let (tx, mut wake) = tokio::sync::mpsc::channel(1);
+        active.insert(peer.clone(), tx);
+        drop(active);
+        let mesh = Arc::downgrade(self);
+        crate::spawn(async move {
+            let mut failures = 0;
+            loop {
+                let Some(current) = mesh.upgrade() else {
+                    return;
+                };
+                let more = match current.chat_send_page(&peer).await {
+                    Ok(more) => more,
+                    Err(e) => {
+                        tracing::debug!("chat delivery deferred: {e}");
+                        true
+                    }
+                };
+                if !more || failures >= 3 {
+                    // Decide while holding the same lock used by chat_flush.
+                    // A late wakeup either continues this worker or starts a new one.
+                    let mut active = current.chat.active.lock();
+                    if wake.try_recv().is_err() {
+                        active.remove(&peer);
+                        return;
+                    }
+                    failures = 0;
+                    continue;
+                }
+                drop(current);
+                let delay = Duration::from_secs([2, 5, 15][failures]);
+                match tokio::time::timeout(delay, wake.recv()).await {
+                    Ok(Some(())) => failures = 0,
+                    Ok(None) => return,
+                    Err(_) => failures += 1,
+                }
+            }
+        });
+    }
+
+    async fn chat_send_page(&self, peer: &str) -> Result<bool, String> {
+        let book = self.chat_book()?;
+        let Some(r) = book.peers.get(peer) else {
+            return Ok(false);
+        };
+        let lines = self.chat.with(|db| pending(db, &book, peer))?;
+        if lines.is_empty() {
+            return Ok(false);
+        }
+        self.chat_wire(peer, &r.network, Wire::Lines { lines })
+            .await?;
+        Ok(true)
+    }
+
+    pub(super) async fn chat_receive(
+        self: &Arc<Self>,
+        network: &str,
+        from: &str,
+        payload: Value,
+    ) -> Result<(), String> {
+        let peer = pubkey_part(from);
+        let book = self.chat_book()?;
+        let Some(route) = book.peers.get(peer).filter(|r| r.network == network) else {
+            return Ok(());
+        };
+        match serde_json::from_value::<Wire>(payload).map_err(|e| e.to_string())? {
+            Wire::Identity { reveal, updated } => {
+                if route.thread == OWN
+                    && self.fleet_role_for(network, peer).await.as_deref() == Some("owner")
+                    && self
+                        .chat
+                        .save_identity(&book.space, peer, reveal, updated)?
+                {
+                    self.chat_changed("");
+                }
+            }
+            Wire::Saved { ids } => {
+                if ids.len() > PAGE {
+                    return Ok(());
+                }
+                let changed = self
+                    .chat
+                    .with(|db| acknowledge(db, &book.space, peer, &ids))?;
+                if changed {
+                    self.chat_changed("");
+                    self.chat_flush(peer.into());
+                }
+            }
+            Wire::Lines { lines } => {
+                if lines.len() > PAGE {
+                    return Ok(());
+                }
+                let Receipt {
+                    saved,
+                    forward,
+                    threads,
+                } = self
+                    .chat
+                    .with(|db| receive_lines(db, &book, peer, route, lines))?;
+                if !saved.is_empty() {
+                    self.chat_background(peer.into(), network.into(), Wire::Saved { ids: saved });
+                }
+                for thread in threads {
+                    self.chat_changed(&thread);
+                }
+                for other in forward {
+                    if other != peer {
+                        self.chat_flush(other);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAIR: &str = "fleet:ab";
+    fn book(me: &str, roster: &[(&str, &str)]) -> Book {
+        Book {
+            me: me.into(),
+            name: me.into(),
+            space: format!("{me}:1"),
+            peers: roster
+                .iter()
+                .map(|(peer, thread)| {
+                    (
+                        peer.to_string(),
+                        Route {
+                            network: format!("net-{thread}"),
+                            thread: thread.to_string(),
+                            name: format!("owner-{peer}"),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn line(i: usize, author: &str) -> Line {
+        Line {
+            id: format!("{i:032x}"),
+            at: i as u64,
+            author: author.into(),
+            name: "claimed byline".into(),
+            device: None,
+            target: None,
+            group: None,
+            thread: PAIR.into(),
+            text: format!("line {i}"),
+        }
+    }
+
+    fn database() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        setup(&db).unwrap();
+        db
+    }
+
+    #[test]
+    fn device_highlight_never_narrows_delivery_or_leaks_to_another_fleet() {
+        let a = book(
+            "a",
+            &[("laptop", OWN), ("b", PAIR), ("b2", PAIR), ("c", "fleet:c")],
+        );
+        let b = book("b", &[("a", PAIR), ("b2", OWN), ("c", "fleet:c")]);
+        let mut msg = line(1, "a");
+        let plain = a.recipients(&msg);
+        msg.target = Some("b2".into());
+        assert_eq!(plain, a.recipients(&msg));
+        assert_eq!(
+            BTreeSet::from(["laptop".to_owned(), "b".into(), "b2".into()]),
+            plain.into_iter().collect()
+        );
+        assert!(b.validate("a", &b.peers["a"], &mut msg, None));
+        assert_eq!(msg.name, "owner-a");
+        assert_eq!(b.recipients(&msg), vec!["b2"]);
+        msg.target = Some("c".into());
+        assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
+        msg.target = None;
+        msg.author = "b2".into();
+        assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
+        msg.author = "a".into();
+        msg.thread = OWN.into();
+        assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
+    }
+
+    #[test]
+    fn offline_outbox_survives_restart_lost_ack_and_duplicate_replay() {
+        let a = book("a", &[("b", PAIR), ("laptop", OWN)]);
+        let b = book("b", &[("a", PAIR), ("b2", OWN)]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chat.sqlite3");
+        {
+            let mut db = Connection::open(&path).unwrap();
+            setup(&db).unwrap();
+            for i in 0..PAGE + 2 {
+                assert!(store(&mut db, &a, &line(i, "a"), "a").unwrap());
+            }
+        }
+        let mut sender = Connection::open(&path).unwrap();
+        let mut receiver = database();
+        assert_eq!(pending(&sender, &a, "b").unwrap().len(), PAGE);
+        for retry in 0..3 {
+            let wire = Wire::Lines {
+                lines: pending(&sender, &a, "b").unwrap(),
+            };
+            let Wire::Lines { lines } = serde_json::from_value(json!(wire)).unwrap() else {
+                panic!()
+            };
+            let receipt = receive_lines(&mut receiver, &b, "a", &b.peers["a"], lines).unwrap();
+            let ids = receipt.saved;
+            assert_eq!(receipt.threads.is_empty(), retry == 1);
+            assert_eq!(ids.len(), if retry == 2 { 2 } else { PAGE });
+            if retry > 0 {
+                assert!(acknowledge(&mut sender, &a.space, "b", &ids).unwrap());
+                assert!(!acknowledge(&mut sender, &a.space, "b", &ids).unwrap());
+            }
+        }
+        assert!(pending(&sender, &a, "b").unwrap().is_empty());
+        assert_eq!(pending(&sender, &a, "laptop").unwrap().len(), PAGE);
+        assert_eq!(pending(&receiver, &b, "b2").unwrap().len(), PAGE);
+        assert_eq!(
+            receiver
+                .query_row("SELECT COUNT(*) FROM lines", [], |r| r.get::<_, usize>(0))
+                .unwrap(),
+            PAGE + 2
+        );
+        receiver.execute_batch("PRAGMA query_only=ON").unwrap();
+        assert!(receive_lines(&mut receiver, &b, "a", &b.peers["a"], vec![line(42, "a")]).is_err());
+    }
+
+    #[test]
+    fn backfill_only_to_signed_siblings_and_only_live_links() {
+        let mut db = database();
+        let mut a = book("a", &[("b", PAIR), ("c", "fleet:c")]);
+        for i in 0..PAGE {
+            store(&mut db, &a, &line(i, "a"), "a").unwrap();
+        }
+        catch_up(&mut db, &a, "c").unwrap();
+        assert!(pending(&db, &a, "c").unwrap().is_empty());
+        a.peers.insert(
+            "laptop".into(),
+            Route {
+                thread: OWN.into(),
+                name: "A".into(),
+                network: "net-own".into(),
+            },
+        );
+        catch_up(&mut db, &a, "laptop").unwrap();
+        catch_up(&mut db, &a, "laptop").unwrap();
+        assert_eq!(pending(&db, &a, "laptop").unwrap().len(), PAGE);
+        a.peers.remove("b");
+        let mut new = line(55, "a");
+        new.thread = OWN.into();
+        store(&mut db, &a, &new, "a").unwrap();
+        assert!(pending(&db, &a, "b").unwrap().is_empty());
+        assert_eq!(pending(&db, &a, "laptop").unwrap()[0].text, "line 55");
+        a.space = "a:2".into();
+        assert!(pending(&db, &a, "laptop").unwrap().is_empty());
+    }
+
+    #[test]
+    fn group_replies_relay_without_expanding_or_forging_the_roster() {
+        let a = book(
+            "a",
+            &[
+                ("b", PAIR),
+                ("b2", PAIR),
+                ("c", "fleet:c"),
+                ("d", "fleet:d"),
+            ],
+        );
+        let b = book("b", &[("a", PAIR), ("b2", OWN)]);
+        let c = book("c", &[("a", "fleet:c")]);
+        let mut msg = line(1, "a");
+        msg.thread = format!("group:a:{:032x}", 1);
+        let g = Group {
+            host: "a".into(),
+            title: "Team".into(),
+            members: ["a", "b", "b2", "c"].map(str::to_string).into(),
+        };
+        msg.group = Some(g.clone());
+        assert!(b.validate("a", &b.peers["a"], &mut msg, None));
+        assert_eq!(a.recipients(&msg).len(), 3);
+        let mut db = database();
+        store(&mut db, &a, &msg, "a").unwrap();
+        assert_eq!(
+            group_of(&db, &a.space, &msg.thread).unwrap(),
+            Some(g.clone())
+        );
+        msg.author = "b".into();
+        assert_eq!(b.recipients(&msg).len(), 2);
+        assert!(!a.validate("b", &a.peers["b"], &mut msg, None));
+        assert!(a.validate("b", &a.peers["b"], &mut msg, Some(&g)));
+        assert_eq!(a.recipients(&msg), vec!["c"]);
+        assert!(c.validate("a", &c.peers["a"], &mut msg, Some(&g)));
+        assert_eq!(msg.name, "owner-b");
+        msg.group.as_mut().unwrap().members.insert("d".into());
+        assert!(!a.validate("b", &a.peers["b"], &mut msg, Some(&g)));
+        assert!(!c.validate("a", &c.peers["a"], &mut msg, Some(&g)));
+    }
+
+    #[test]
+    fn identity_defaults_to_fleet_and_does_not_roll_back_on_reconnect() {
+        let chat = Chat {
+            db: Mutex::new(Some(database())),
+            ..Default::default()
+        };
+        assert!(!chat.reveal("abc").unwrap());
+        assert!(chat.save_identity("abc", "a", true, 10).unwrap());
+        assert!(chat.reveal("abc").unwrap());
+        assert!(!chat.reveal("other").unwrap());
+        assert!(chat.save_identity("abc", "b", false, 12).unwrap());
+        assert!(!chat.save_identity("abc", "a", true, 10).unwrap());
+        assert!(!chat.reveal("abc").unwrap());
+        chat.close_for_reset();
+        assert!(chat.reveal("abc").is_err());
+    }
+
+    #[test]
+    fn history_pages_by_time_but_tracks_new_arrivals_and_real_receipts() {
+        let mut db = database();
+        let a = book("a", &[("laptop", OWN), ("b", PAIR)]);
+        for i in (1..=61).rev() {
+            store(&mut db, &a, &line(i, "a"), "a").unwrap();
+        }
+        let ids = [line(61, "a").id];
+        acknowledge(&mut db, &a.space, "laptop", &ids).unwrap();
+        let chat = Chat {
+            db: Mutex::new(Some(db)),
+            ..Default::default()
+        };
+        assert!(!chat.reveal(&a.space).unwrap());
+        let list = chat.history(&a, &json!({})).unwrap();
+        assert_eq!(list[0]["at"], 61);
+        assert_eq!(list[0]["seq"], 61);
+        let rows = chat.history(&a, &json!({"thread":PAIR})).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 60);
+        assert_eq!(rows[0]["at"], 61);
+        assert_eq!(rows[0]["saved"], false);
+        let tail = chat
+            .history(&a, &json!({"thread":PAIR,"before":rows[59]["seq"]}))
+            .unwrap();
+        assert_eq!(tail.as_array().unwrap().len(), 1);
+        assert_eq!(tail[0]["at"], 1);
+        chat.with(|db| acknowledge(db, &a.space, "b", &ids))
+            .unwrap();
+        assert_eq!(
+            chat.history(&a, &json!({"thread":PAIR})).unwrap()[0]["saved"],
+            true
+        );
+    }
+}

@@ -2774,6 +2774,7 @@ export function roomWindowTarget(): string | null {
 export type RoomLocalEvent = { token: string } & (
   | { kind: "join" | "leave" | "leave-ask"; room: string }
   | { kind: "sync" }
+  | { kind: "chat"; room: string; line: import("./types").RoomChatLine }
   | { kind: "knock-done"; room: string; from: string }
   | { kind: "share-list"; room: string; files: SharedFileMeta[] }
   | { kind: "share-catalog"; room: string; files: SharedEntry[]; handoff?: boolean }

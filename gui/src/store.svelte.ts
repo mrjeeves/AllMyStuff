@@ -253,6 +253,7 @@ import {
   FEATURE_KVM,
   FEATURE_KVM_HOST_POWER,
   FEATURE_ROOMS,
+  FEATURE_CHAT,
   FEATURE_SITES,
   FEATURE_TERMINAL,
   isAppNode,
@@ -321,6 +322,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
   | "agents"
+  | "chat"
   | "font_size"
   | "performance"
   | "devices"
@@ -476,6 +478,7 @@ const LOCAL_FEATURES = [
   FEATURE_TERMINAL,
   FEATURE_FILES,
   FEATURE_ROOMS,
+  FEATURE_CHAT,
   FEATURE_CAMERA,
   FEATURE_SITES,
 ];
@@ -708,7 +711,7 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   taskLocation = $state<TaskLocation>({ page: "home" });
-  roomsDialog = $state<"join" | "create" | null>(null);
+  roomsDialog = $state<"join" | "create" | "directory" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -7342,7 +7345,7 @@ class AppStore {
       return;
     }
     if (!this.roomsSupported(node)) {
-      this.toast("warn", `${node.label} needs a newer AllMyStuff before it can use Rooms`);
+      this.toast("warn", `${node.label} needs a newer AllMyStuff before it can join a call`);
       return;
     }
 
@@ -7412,6 +7415,7 @@ class AppStore {
         : `Made the room “${clean}”: you host it`,
     );
     this.broadcastRoom(room, this.inviteMessage(room));
+    return room.id;
   }
 
   /** The host's roster/name/access re-statement — every invite broadcast
@@ -7699,6 +7703,9 @@ class AppStore {
   private handleRoomLocal(e: RoomLocalEvent) {
     if (e.token === this.windowToken) return;
     switch (e.kind) {
+      case "chat":
+        if (this.rooms.some((r) => r.id === e.room)) this.appendRoomChat(e.room, e.line);
+        break;
       case "knock-done": {
         if (e.room && e.from) this.dropKnock(e.room, e.from, false);
         break;
@@ -7931,16 +7938,17 @@ class AppStore {
   }
 
   /** Send a chat line to the room. */
-  sendRoomChat(text: string) {
-    const room = this.openRoom;
+  sendRoomChat(text: string, room = this.openRoom) {
     const line = text.trim();
     if (!room || !line) return;
-    this.appendRoomChat(room.id, {
+    const message: RoomChatLine = {
       from: canonicalNodeId(this.localId),
       fromLabel: this.node(this.localId)?.label ?? "Me",
       text: line,
       at: Date.now(),
-    });
+    };
+    this.appendRoomChat(room.id, message);
+    void emitRoomLocal({ token: this.windowToken, kind: "chat", room: room.id, line: message });
     this.broadcastRoom(room, { room: room.id, name: room.name, kind: "chat", text: line });
   }
 
@@ -8564,7 +8572,7 @@ class AppStore {
     };
     // Unread unless the line landed where you're already reading: this
     // room's panel with the chat sidebar showing.
-    if (this.roomOpenId !== roomId || !this.roomChatOpen) {
+    if (!this.isMe(line.from) && (this.roomOpenId !== roomId || !this.roomChatOpen)) {
       this.roomUnread = { ...this.roomUnread, [roomId]: (this.roomUnread[roomId] ?? 0) + 1 };
     }
   }

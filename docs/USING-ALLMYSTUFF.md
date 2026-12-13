@@ -134,7 +134,7 @@ The **Remote Control** option in Sharing covers all current and future
 monitors on that computer, plus sound, keyboard, mouse, and clipboard.
 Choosing **View only** for one session leaves the saved grant in place.
 
-Use **Rooms** when sharing an individual monitor or app for a session. A room's
+Use a room in **Chat** when sharing an individual monitor or app for a session. A room's
 selected source does not create a durable grant.
 
 On desktop, Remote Control opens a window once its interface is ready. Selecting
@@ -425,9 +425,37 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
 Choose **Edit venues** or **Edit meshes** to reveal settings for each
 entry. Open **Settings → Fleet** to manage your own fleet.
 
+## Chat
+
+Open **Tasks → Chat**. Choose your own fleet or a fleet you connected through
+**Sharing**. Expand a fleet to pick a device. An **@device** label draws
+attention to the message on that device. Everyone in both fleets can read it.
+Pick **Entire fleet** to clear the highlight.
+
+By default, people see one fleet name across all your devices. A fleet owner
+can open **Settings → Chat** and check **Show my device name alongside my
+messages**. New messages then include the sending device’s name as each device
+receives the setting. This only changes the displayed name. The same people
+receive the messages and device identities still authenticate the connection.
+
+Choose the pencil for **New group**, name it, select one or more connected
+fleets, and send the first message. Groups include the devices in those
+fleets and yours at creation time. The creating device relays messages
+between fleets, so leave it connected for live group conversations.
+
+Fleet and group messages are stored locally by the AMS node. Use a version
+with Chat on both ends. Queued messages retry when devices reconnect.
+Delivered means a device in the destination fleet or the group relay has
+saved a copy. There are no read receipts. Leave Always On running to receive
+messages when the desktop app is closed.
+
+Choose **Start call** to open a room. Its live chat and file offers belong
+to that session and stay separate from the saved conversation.
+
 ## Rooms
 
-Open **Tasks → Rooms** and choose **Create room** or **Join with an ID**.
+Open **Tasks → Chat → •••** and choose **Create room**, **Join with an ID**,
+or **Manage rooms**.
 Known rooms also appear on the device graph. Each shows whether you are in
 it and connects to the devices currently present. Select the room to join or
 reopen it.

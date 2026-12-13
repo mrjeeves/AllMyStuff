@@ -2,7 +2,8 @@
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
+  import { inbox } from "../chat.svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
@@ -83,6 +84,15 @@
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
+  onMount(() => mainWindow ? inbox.connect() : undefined);
+  $effect(() => {
+    if (!mainWindow) return;
+    void app.backendConnected;
+    void app.localId;
+    void app.fleetNetworkId;
+    void app.direct.links;
+    untrack(() => void inbox.refresh());
+  });
   monitorToolbox(mainWindow);
 
   onMount(frame.connect);
@@ -152,7 +162,7 @@
   }
 
 
-  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : "Create room");
+  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : app.roomsDialog === "directory" ? "Manage rooms" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.

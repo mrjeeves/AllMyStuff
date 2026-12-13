@@ -420,6 +420,27 @@ impl Connections {
             .unwrap_or_default()
     }
 
+    pub(super) fn chat_contacts(
+        &self,
+        me: &str,
+        network: Option<&str>,
+    ) -> Vec<(String, String, String)> {
+        let key = fleet_key(network, me);
+        self.inner
+            .lock()
+            .saved
+            .links
+            .iter()
+            .filter(|l| l.local.key == key && l.local.contains(me))
+            .flat_map(|l| {
+                l.remote
+                    .devices
+                    .iter()
+                    .map(|d| (l.id.clone(), l.remote.name.clone(), d.key.clone()))
+            })
+            .collect()
+    }
+
     fn links(&self) -> Vec<Link> {
         self.inner.lock().saved.links.clone()
     }
@@ -913,6 +934,9 @@ impl Mesh {
             for d in &link.local.devices {
                 if d.key != me {
                     self.direct_inventory(link, &fleet, &d.key, true);
+                    // A sibling's archive may have arrived before this link
+                    // was approved here. Resume after both scopes are known.
+                    self.chat_flush(d.key.clone());
                 }
             }
         }
@@ -1019,6 +1043,9 @@ impl Mesh {
     }
 
     pub(super) async fn direct_peer_ready(self: &Arc<Self>, network: &str, peer: &str) {
+        if managed(network) || self.is_fleet_network(network) {
+            self.chat_peer_ready(network, peer);
+        }
         if managed(network) {
             if self.direct.permits(network, peer) {
                 if let Some(link) = self.direct.by_peer(peer) {
@@ -1636,6 +1663,11 @@ mod tests {
         assert_ne!(a.dial, b.dial);
         assert!(sender.add(&a, &pc.anchor, None).unwrap().is_some());
         assert!(receiver.add(&b, &fleet.anchor, None).unwrap().is_some());
+        assert_eq!(sender.chat_contacts(&pc.anchor, None).len(), 2);
+        assert!(sender
+            .chat_contacts(&pc.anchor, Some("different fleet"))
+            .is_empty());
+        assert!(sender.chat_contacts("unrelated", None).is_empty());
         assert!(sender.permits(&a.network(), &fleet.devices[1].key));
         assert!(receiver.permits(&b.network(), &pc.anchor));
         assert!(!sender.permits(&room(&fleet.anchor), &fleet.anchor));
@@ -1648,6 +1680,7 @@ mod tests {
         sender.remove(&id, None).unwrap();
         assert!(sender.add(&a, &pc.anchor, None).is_err());
         assert!(!sender.permits(&a.network(), &fleet.anchor));
+        assert!(sender.chat_contacts(&pc.anchor, None).is_empty());
         for s in [sender, receiver] {
             std::fs::remove_file(s.path.unwrap()).unwrap();
         }

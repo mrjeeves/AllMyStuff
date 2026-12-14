@@ -1,22 +1,23 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatPrefs, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatPrefs, type ResourceCard, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
-type Snapshot = { preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
+type Snapshot = { securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
 }
 
 class Inbox {
+  securePeers = $state.raw<string[]>([]);
+  encryptedChat = $state(false);
   visible = $state.raw<MeshContact[]>([]);
   latest = $state.raw<ChatLine[]>([]);
   reveal = $state(false);
   selected = $state("");
-  target = $state<string|null>(null);
   messages = $state.raw<ChatLine[]>([]);
   error = $state("");
   hasOlder = $state(false);
@@ -97,7 +98,7 @@ class Inbox {
       this.reveal=false;
       this.version++;
       this.view++;
-      this.visible=[];this.latest=[];this.messages=[];this.selected="";this.target=null;
+      this.securePeers=[];this.encryptedChat=false;this.visible=[];this.latest=[];this.messages=[];this.selected="";
       for(const timer of this.timers.values())clearTimeout(timer);
       this.loading=false;this.timers.clear();this.editing.clear();this.prefs={};this.around="";
       this.drafts={};this.attachments={};this.unread={};
@@ -121,6 +122,8 @@ class Inbox {
       for(const [id,settings] of Object.entries(this.prefs)){
         if(settings.draft!==undefined && !this.editing.has(id))this.drafts[id]=settings.draft;
       }
+      this.securePeers=result.securePeers??[];
+      this.encryptedChat=!!result.securePeers;
       this.visible=result.visible ?? [];
       this.latest=result.lines;
       this.reveal=result.reveal;
@@ -147,10 +150,21 @@ class Inbox {
   }
 
   async change(thread:string,kind:string,value:string,id?:string,ids?:string[]){
+    if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to sync encrypted changes.");
     if(!this.supportsChanges)throw Error("Update the AMS node to use Chat actions.");
     await request({action:"change",thread,kind,value,id,ids});
   }
 
+  async compareKeys(device:string){
+    return request<string>({action:"compare_keys",device});
+  }
+  async library(thread:string,tab:string,before?:number){
+    return request<ChatLine[]>({action:"library",thread,tab,before});
+  }
+  async groupAction(thread:string,operation:string,device:string,fleet:string,title:string){
+    await request({action:"group",thread,operation,device,fleet,title});
+    await this.refresh();
+  }
   async search(query:string,saved:boolean,thread?:string,before?:number){
     if(!this.supportsChanges)return [];
     return request<ChatHit[]>({action:"search",query,saved,thread,before});
@@ -191,8 +205,7 @@ class Inbox {
     try{localStorage.setItem(this.account,JSON.stringify(this.reads));}catch{/* session only */}
   }
 
-  async select(row:Conversation, target:string|null=null){
-    this.target=target;
+  async select(row:Conversation){
     if(row.key===this.selected)return;
     this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
     if(!row.room && row.unavailable!=="upgrade")await this.load();
@@ -218,9 +231,10 @@ class Inbox {
     finally{if(n===this.view)this.loading=false;}
   }
 
-  async send(params:{reply?:string;thread?:string;target?:string|null;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
+  async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
+    if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
     if(file && !isTauri()) throw Error("Attachments require the desktop app.");
     if(isTauri())thread=await request<string>({action:"send",...params,text,file});
     else {
@@ -229,7 +243,7 @@ class Inbox {
         .filter(t=>t.key==="own"||params.fleets?.includes(t.key)).flatMap(t=>t.peers.map(p=>p.id))]}
         :this.demo.find(l=>l.thread===thread)?.group;
       this.demo.push({thread,id:crypto.randomUUID(),seq:this.demo.length+1,at:Date.now(),text,
-        author:this.me,name:app.fleetName,target:params.target,group,device:this.reveal?app.node(app.localId)?.label:null});
+        card:params.card,author:this.me,name:app.fleetName,group,device:this.reveal?app.node(app.localId)?.label:null});
     }
     await this.refresh();
     return thread;

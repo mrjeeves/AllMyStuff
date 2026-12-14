@@ -1,0 +1,83 @@
+# Chat security and compatibility
+
+## Before testing
+
+Use two updated nodes with disposable profiles first. The desktop window and the
+Always On service need to run compatible builds. Update every participating
+device before relying on delivery. A v1 client, including a browser that only
+speaks the older protocol, cannot exchange persistent messages with v2. Calls,
+room chat and Support sessions use separate protocols.
+
+On first use the node upgrades its local Chat database. **Back up the closed
+profile first** if you need to revert to an older binary. Older builds cannot
+open the encrypted archive. Restore the pre-upgrade backup to roll back.
+Keep the database and its key together when backing up an upgraded profile.
+Losing the key can make local history and the device’s pinned Chat identity
+unrecoverable.
+
+## Who can read a message?
+
+A fleet message goes to both fleets. An eligible device in the sending fleet can store
+and forward a message. Group members can relay each other’s messages.
+Those helpers are participants and can read the content. Intermediate network
+relays outside the conversation get encrypted Chat payloads. Timing, volume
+and routing information may still be visible.
+
+A resource card identifies something on the sending device. It cannot grant
+access. **Review sharing** opens the usual permission flow. A recipient
+uses the current catalog and existing authorization checks to open a resource.
+A Support card includes a support number and still needs normal session approval.
+
+## Checking a device
+
+1. Open **Chat → Details → People** and choose **Compare keys** beside the
+   device. Have the other person choose your device on their end.
+2. Compare every group of digits in person or on a phone call. The comparison
+   code covers both device IDs and both devices’ encryption and signing keys.
+3. If the codes differ, stop sending sensitive information and investigate
+   the device identities. A missing key can mean the device is still connecting
+   or running old software. A changed pinned key fails closed. There is no
+   automatic trust reset on reinstall.
+
+## Protocol for review
+
+- MyOwnMesh first authenticates the route. The existing device identity and
+  ordinary mesh fleet discovery proof still use classical signatures. First
+  contact relies on that authentication. Chat keys are pinned by device in the
+  local fleet context. The ML-DSA-65 introduction signs the device ID and both
+  public keys. See [key handling](../node/src/chat_secure.rs).
+- Each delivery on `allmystuff/chat/v2` uses HPKE with X-Wing
+  (ML-KEM-768 and X25519), HKDF-SHA256 and AES-256-GCM. A separate ML-DSA-65
+  signature covers the encrypted packet, sender, destination and network.
+  A signed original travels through eligible helpers. A signed change records
+  edits, reactions and other updates. Receipts use the same encrypted channel.
+  An absent key triggers a key introduction. There is no v1 plaintext retry.
+- This design uses long-lived recipient keys. It has no per-message ratchet or
+  forward secrecy against later compromise of a device’s Chat secret. Existing
+  history imported from older builds has no retroactive proof of authorship.
+  Signed home devices are trusted for older archive imports.
+- [Group policy](../node/src/chat_groups.rs) binds a group ID, revision,
+  owner, member devices and available key fingerprints. The owner signs roster
+  changes. Handover proofs carry authority across revisions. Groups allow 128
+  devices and up to eight ownership transfers to bound packet size and
+  verification cost. A participant needs a route to another member and the
+  keys needed to validate the roster. The owner can be offline after setup.
+  Leaving and removal propagate when devices sync. Offline members can have
+  an older roster. Removal cannot recall previously delivered copies.
+- [Attachment fetches](../node/src/chat_stream.rs) use fresh random keys
+  inside signed, encrypted requests. AES-GCM authenticates each chunk, its
+  order, length metadata and end marker. The receiver checks the file digest.
+  Original files, Fleetfiles replicas, downloaded copies, OS previews and
+  notification history have their own storage and privacy policies.
+- [Local archive](../node/src/chat_vault.rs) uses SQLCipher, including the
+  search index, queued messages and drafts saved by the node. The upgrade
+  copies rows into a staged database, rebuilds the index, checks integrity,
+  then replaces the old file. This cannot erase old backups or disk remnants.
+  Windows protects the random key with machine-scoped DPAPI so Always On can
+  reopen it. File ACLs remain important. Unix uses a private key file
+  (`.secrets/ams-chat.key`, mode 0600 on creation). Access to both files
+  on Unix or a compromised endpoint defeats this storage protection.
+
+These changes need independent protocol review and mixed-platform testing.
+They do not establish post-quantum authentication across all of AMS, formal
+certification, or compliance with a government security profile.

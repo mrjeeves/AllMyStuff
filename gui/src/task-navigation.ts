@@ -1,5 +1,5 @@
 const primaryPages = {
-  home: "Overview", remote: "Remote control", rooms: "Chat", devices: "Devices",
+  home: "Overview", rooms: "Chat", devices: "Devices", remote: "Remote control",
   files: "Files & drives", sites: "Services", sharing: "Sharing", support: "Support",
   terminal: "Terminal", performance: "Performance",
 };

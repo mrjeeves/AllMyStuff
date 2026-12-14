@@ -1,0 +1,182 @@
+//! Encrypt the dedicated attachment download stream. Each fetch requests
+//! a fresh key inside a signed hybrid envelope bound to its route + request.
+//! No keys or unverified file paths cross the GUI bridge.
+use super::*;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use sha2::{Digest, Sha256};
+
+pub(in crate::mesh) struct Stream {
+    secret: LessSafeKey,
+    index: u64,
+    expected: Option<(u64, String)>,
+    hash: Sha256,
+}
+impl Stream {
+    fn new(key: &[u8; 32], expected: Option<(u64, String)>) -> Self {
+        Self {
+            secret: LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).expect("32 byte key")),
+            index: 0,
+            expected,
+            hash: Sha256::new(),
+        }
+    }
+    fn aad(&mut self, total: u64, eof: bool) -> Aad<[u8; 17]> {
+        let mut data = [0u8; 17];
+        data[..8].copy_from_slice(&self.index.to_be_bytes());
+        data[8..16].copy_from_slice(&total.to_be_bytes());
+        data[16] = u8::from(eof);
+        self.index += 1;
+        Aad::from(data)
+    }
+    pub(in crate::mesh) fn seal(&mut self, data: &mut Vec<u8>, total: u64, eof: bool) -> bool {
+        let aad = self.aad(total, eof);
+        let nonce = rand::random::<[u8; 12]>();
+        if self
+            .secret
+            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), aad, data)
+            .is_err()
+        {
+            return false;
+        }
+        data.extend(nonce);
+        true
+    }
+    pub(in crate::mesh) fn decrypt(
+        &mut self,
+        bytes: &[u8],
+        total: u64,
+        eof: bool,
+    ) -> std::io::Result<Vec<u8>> {
+        let bad = || {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Attachment failed authentication",
+            )
+        };
+        let (size, _) = self.expected.as_ref().ok_or_else(bad)?;
+        if bytes.len() < 28 || total != *size {
+            return Err(bad());
+        }
+        let (cipher, nonce) = bytes.split_at(bytes.len() - 12);
+        let mut data = cipher.to_vec();
+        let aad = self.aad(total, eof);
+        let n = self
+            .secret
+            .open_in_place(
+                Nonce::try_assume_unique_for_key(nonce).map_err(|_| bad())?,
+                aad,
+                &mut data,
+            )
+            .map_err(|_| bad())?
+            .len();
+        data.truncate(n);
+        self.hash.update(&data);
+        if eof && format!("{:x}", self.hash.clone().finalize()) != self.expected.as_ref().unwrap().1
+        {
+            return Err(bad());
+        }
+        Ok(data)
+    }
+}
+
+impl Mesh {
+    pub(in crate::mesh) fn prepare_chat_download(
+        &self,
+        route: &str,
+        from: &str,
+        req: u64,
+        id: &str,
+    ) -> Result<String, String> {
+        let b = self.chat_book()?;
+        let peer = pubkey_part(from);
+        let key = rand::random::<[u8; 32]>();
+        let (file, request) = self.chat.with(|db| {
+            let file = visible_line(db, &b.space, id)?
+                .and_then(|l| l.attachment)
+                .ok_or_else(|| anyhow::anyhow!("This attachment is no longer available"))?;
+            anyhow::ensure!(
+                b.peers.contains_key(peer) && secure::signing(db, &b, peer)?.is_some(),
+                "Update the sending device for encrypted downloads"
+            );
+            let packet = secure::seal(
+                db,
+                &b,
+                peer,
+                &format!("attachment/{route}/{req}"),
+                &Wire::Fetch { id: id.into(), key },
+            )?;
+            Ok((file, format!("chat:{}", serde_json::to_string(&packet)?)))
+        })?;
+        let mut downloads = self.downloads.lock();
+        let sink = downloads
+            .get_mut(&(route.into(), req))
+            .ok_or("Register the Chat download first")?;
+        sink.chat_stream = Some(Stream::new(&key, Some((file.size, file.sha256))));
+        Ok(request)
+    }
+
+    pub(super) fn read_fetch(
+        &self,
+        route: &str,
+        from: &str,
+        req: u64,
+        token: &str,
+    ) -> Option<(String, Stream)> {
+        if token.len() > 10000 {
+            return None;
+        }
+        let b = self.chat_book().ok()?;
+        let peer = pubkey_part(from);
+        if !b.peers.contains_key(peer) {
+            return None;
+        }
+        let secure::Packet::SealedV2 {
+            enc,
+            body,
+            signature,
+        } = serde_json::from_str(token).ok()?
+        else {
+            return None;
+        };
+        let Wire::Fetch { id, key } = self
+            .chat
+            .with(|db| {
+                secure::open(
+                    db,
+                    &b,
+                    peer,
+                    &format!("attachment/{route}/{req}"),
+                    &enc,
+                    &body,
+                    &signature,
+                )
+            })
+            .ok()?
+        else {
+            return None;
+        };
+        Some((id, Stream::new(&key, None)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chunks_bind_order_size_ending_and_digest() {
+        let key = [4; 32];
+        let mut sender = Stream::new(&key, None);
+        let decrypt = || Stream::new(&key, Some((6, format!("{:x}", Sha256::digest(b"abcdef")))));
+        let (mut first, mut end) = (b"abc".to_vec(), b"def".to_vec());
+        assert!(sender.seal(&mut first, 6, false));
+        assert!(sender.seal(&mut end, 6, true));
+        assert!(decrypt().decrypt(&end, 6, true).is_err());
+        assert!(decrypt().decrypt(&first, 7, false).is_err());
+        assert!(decrypt().decrypt(&first, 6, true).is_err());
+        let mut reader = decrypt();
+        assert_eq!(reader.decrypt(&first, 6, false).unwrap(), b"abc");
+        assert_eq!(reader.decrypt(&end, 6, true).unwrap(), b"def");
+        first[0] ^= 1;
+        assert!(decrypt().decrypt(&first, 6, false).is_err());
+    }
+}

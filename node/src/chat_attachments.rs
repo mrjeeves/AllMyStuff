@@ -8,8 +8,8 @@ const PREFIX: &str = "Desktop/Attachments/";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Attachment {
     name: String,
-    size: u64,
-    sha256: String,
+    pub(super) size: u64,
+    pub(super) sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<String>,
 }
@@ -305,7 +305,15 @@ impl Mesh {
 
     fn authorize_attachment(&self, id: &str, peer: &str) -> Option<Line> {
         let book = self.chat_book().ok()?;
-        let line = self.chat.with(|db| lookup(db, &book.space, id)).ok()??;
+        let line = self
+            .chat
+            .with(|db| {
+                let Some(line) = lookup(db, &book.space, id)? else {
+                    return Ok(None);
+                };
+                Ok(groups::active(db, &book, pubkey_part(peer), &line)?.then_some(line))
+            })
+            .ok()??;
         (permitted(&book, &line, pubkey_part(peer)) && self.current_attachment(&line))
             .then_some(line)
     }
@@ -366,6 +374,17 @@ impl Mesh {
             id.to_owned(),
         );
         crate::spawn(async move {
+            let Some((id, stream)) = mesh.read_fetch(&route, &peer, req, &id) else {
+                mesh.send_file_event(
+                    route,
+                    peer,
+                    FileEvent::Err {
+                        req,
+                        reason: "Update both devices to download encrypted attachments.".into(),
+                    },
+                );
+                return;
+            };
             let source = mesh.attachment_body(&id, &peer).await;
             {
                 let st = mesh.state.lock();
@@ -383,13 +402,15 @@ impl Mesh {
                 }
             }
             if let Some(source) = source {
-                mesh.start_files_request(
+                mesh.start_files_request_in_root(
                     &route,
                     &peer,
                     FileEvent::Read {
                         req,
                         path: source.to_string_lossy().into_owned(),
                     },
+                    None,
+                    Some(stream),
                 );
             } else {
                 mesh.send_file_event(route,peer,FileEvent::Err{req,reason:"Attachment removed or unavailable. Try again when the sender's fleet is online.".into()});
@@ -454,6 +475,7 @@ mod tests {
         assert!(!permitted(&owner, &item, "bob"));
         item.author = "alice".into();
         item.group = Some(Group {
+            policy: None,
             host: "alice".into(),
             title: "Studio".into(),
             members: ["alice".into(), "bob".into()].into_iter().collect(),

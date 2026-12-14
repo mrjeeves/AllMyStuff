@@ -52,6 +52,8 @@ in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
 
 Open **Chat** and pick a fleet on a shared mesh to start a conversation.
 If you can’t see each other, connect by number in Chat or Sharing.
+Read [Chat security and compatibility](docs/CHAT.md) before upgrading an
+existing profile to encrypted Chat. Both ends need the new protocol.
 Entering that number in Support requests a help session instead.
 
 ## Install

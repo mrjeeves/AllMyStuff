@@ -8,6 +8,9 @@
   import { inbox } from "../../chat.svelte";
   import { address, reactionCounts, type ChatHit, type ChatLine, type Conversation, type PendingAttachment } from "../../chat";
   import { isMobile, isTauri, localFilePreview, onNativeFileDrag, pickFilesToShare } from "../../tauri";
+  import ChatDetails from "./ChatDetails.svelte";
+  import ChatOffer from "./ChatOffer.svelte";
+  import ChatResource from "./ChatResource.svelte";
   import ChatAttachment from "./ChatAttachment.svelte";
   import { humanBytes } from "../../types";
   import { FEATURE_CHAT } from "../../types";
@@ -40,8 +43,6 @@
   const date = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
   const stamp = (at:number) => new Date(at).toDateString() === new Date().toDateString() ? clock.format(at) : date.format(at);
   const initials = (s:string) => s.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
-  const deviceName = (id:string) => app.isMe(id) ? "This device" : app.machineByAnyId(id)?.label ??
-    fleets.flatMap(t=>t.peers).find(p=>p.id===id)?.label ?? id.slice(0,8);
   const label = (t:Conversation) => t.kind==="room" ? "Room" : t.kind==="group" ? "Group" : t.key==="own" ? "Your fleet" : "Fleet";
   const last = (t:Conversation) => t.room ? app.roomChat[t.room.id]?.at(-1) : latest.get(t.key);
   const newMeshChat = (t:Conversation) => !last(t) && (t.key.startsWith("fleet:mesh:") || t.unavailable==="upgrade");
@@ -111,7 +112,7 @@
     resetComposer();
     if(mode==="edit"){editing=m;editText=m.text;}
     else replying=m;
-    gallery=false;
+    detailsOpen=false;
     void tick().then(()=>input?.focus());
   }
   function write(value:string){
@@ -121,7 +122,7 @@
   async function jump(id="",thread=key){
     const t=inbox.threads.find(t=>t.key===thread);
     if(!t)return;
-    gallery=false;
+    detailsOpen=false;
     if(key!==thread || !expanded)await choose(t);
     if(inbox.selected!==thread)return;
     follow=!id;highlighted=id;
@@ -137,13 +138,12 @@
     if(!log || fetching)return;
     follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;
     showLatest=!follow;
-    if(log.scrollTop<80 && !follow && inbox.hasOlder && !gallery && !current?.room)void older();
+    if(log.scrollTop<80 && !follow && inbox.hasOlder && !detailsOpen && !current?.room)void older();
   }
   $effect(()=>{
     void key;
-    resetComposer();popup=undefined;highlighted="";showLatest=false;gallery=false;
+    resetComposer();popup=undefined;highlighted="";showLatest=false;offering=detailsOpen=false;
   });
-  const target = $derived(current?.peers.find(p=>p.id===inbox.target));
   const lines = $derived.by((): ChatLine[] => {
     if(!current?.room) return inbox.messages;
     return (app.roomChat[current.room.id] ?? []).map((line,i)=>{
@@ -158,7 +158,7 @@
   const needsUpdate = $derived(current?.kind === "fleet" && isTauri()
     ? current.peers.filter(p => {
         const features = app.machineByAnyId(p.id)?.features;
-        return p.online && features?.length && !features.includes(FEATURE_CHAT);
+        return p.online && ((features?.length && !features.includes(FEATURE_CHAT)) || (inbox.encryptedChat && !inbox.securePeers.includes(p.id)));
       })
     : []);
   const call = $derived.by(()=>{
@@ -177,7 +177,7 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || gallery || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     untrack(()=>{
       if (notifications.log.unread || notifications.loading) {
@@ -208,28 +208,29 @@
     if(id!==lastKey){follow=true;lastKey=id;}
     if(box && follow) void tick().then(()=>{box.scrollTop=box.scrollHeight;});
   });
-  async function choose(t:Conversation,peer:string|null=null){
+  async function choose(t:Conversation){
     firstUnread=t.room?"":(inbox.unread[t.key]?String(inbox.unread[t.key]):"");
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
     if(t.key===inbox.selected && inbox.around)await inbox.jump();
-    showLatest=false;gallery=menu=group=false; expanded=true;error="";follow=true;
-    await inbox.select(t,peer);
+    showLatest=false;offering=detailsOpen=menu=group=false; expanded=true;error="";follow=true;
+    await inbox.select(t);
     input?.focus();
   }
   let pane = $state<HTMLElement>();
   let dragging = $state(false);
-  let gallery = $state(false);
+  let detailsOpen = $state(false);
+  let offering = $state(false);
   let copying = $state("");
   const drafts = $derived(inbox.attachments);
   const pending = $derived(drafts[key] ?? []);
-  const canAttach = $derived(!editing && isTauri() && !isMobile() && !!key && (group || (!current?.room && !current?.unavailable)));
+  const canAttach = $derived((group || !current?.inactive) && !editing && isTauri() && !isMobile() && !!key && (group || (!current?.room && !current?.unavailable)));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
-  const shown = $derived(gallery ? lines.filter(m=>m.attachment && !m.removed) : lines.filter(m=>!m.withdrawn));
+  const shown = $derived(lines.filter(m=>!m.withdrawn));
 
 
   function queue(items:PendingAttachment[],conversation=key) {
     if(!canAttach || busy || key!==conversation || !items.length)return;
-    gallery=false;error="";
+    detailsOpen=false;error="";
     drafts[key]=[...pending,...items];
     input?.focus();
   }
@@ -285,6 +286,7 @@
     }catch{/* File cards also work without a thumbnail. */}
   }
   async function send(){
+    if(isTauri() && !inbox.encryptedChat && !current?.room){error="Update the Always On node to enable encrypted Chat.";return;}
     const text=draft.trim();
     if((!text && (!pending.length||editing))||busy)return;
     if(editing){
@@ -306,7 +308,7 @@
         return;
       }
       if(!creating && !current)return;
-      const destination=creating ? {title:name.trim(),fleets:[...chosen]} : address(current!,inbox.target);
+      const destination=creating ? {title:name.trim(),fleets:[...chosen]} : address(current!);
       let created:string|undefined;
       for(let i=0; i<Math.max(files.length,1); i++){
         const file=files[i];
@@ -329,7 +331,7 @@
         }
       }
       if(inbox.around && sending===key)await inbox.jump();
-      gallery=false;follow=true;
+      detailsOpen=false;follow=true;
       await tick();
       if(log)log.scrollTop=log.scrollHeight;
     }catch(e){error=String(e);}
@@ -425,9 +427,9 @@
         {#if !t.unavailable && t.kind==="fleet" && (openDevices===t.key || query && t.peers.some(p=>p.label.toLowerCase().includes(query.toLowerCase())))}
           <div class="tree">
             {#each t.peers as p (p.id)}
-              <button class:selected={key===t.key && inbox.target===p.id} onclick={()=>choose(t,p.id)} title="Highlight this device for everyone in the fleet">
-                <Icon name="device" size={15}/><span>{p.label}</span><i class:live={p.online}></i>
-              </button>
+              <div class="member" title={p.label+" · "+(p.online?"Online":"Offline")}>
+                <Icon name="device" size={15}/><span>{p.label}</span><i class:live={p.online} role="img" aria-label={p.online?"Online":"Offline"}></i>
+              </div>
             {/each}
           </div>
         {/if}
@@ -458,13 +460,13 @@
         {:else if current}
           {@render avatar(current)}
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
-            <small>{label(current)} · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
+            <small>{key==="own" ? current.hint : label(current)} · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
           </div>
-          {#if !current.room && current.unavailable!=="upgrade" && isTauri()}
-            <button class="btn small" aria-pressed={gallery} title="Attachments in this conversation" onclick={()=>gallery=!gallery}>{gallery?"Messages":"Files"}</button>
+          {#if !current.room && current.unavailable!=="upgrade" && isTauri() && inbox.encryptedChat}
+            <button class="btn small" aria-expanded={detailsOpen} title="People, shared media, files and saved messages" onclick={()=>detailsOpen=!detailsOpen}>Details</button>
           {/if}
           {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
-          {#if !current.unavailable && prefs.block!=="1"}
+          {#if !current.inactive && !current.unavailable && prefs.block!=="1"}
           <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" onclick={startCall}>
             <Icon name="remote" size={16}/>{call?"Open room":"Start call"}
           </button>
@@ -475,7 +477,7 @@
         <div class="new">
           <label>Group name<input placeholder="Design team" bind:value={name} maxlength="80"/></label>
           <h3>Invite fleets</h3>
-          <p>Everyone in your fleet is included. Choose the other fleets to invite. This device hosts the group and relays messages when connected.</p>
+          <p>Everyone in your fleet is included. Choose the other fleets to invite. Members can chat while you’re offline. You manage who belongs to the group.</p>
           {#each fleets.filter(f=>f.key!=="own" && !f.unavailable) as f}
             <label class="pick"><input type="checkbox" value={f.key} bind:group={chosen}/>{@render avatar(f)} {f.title} {f.hint??""} <small>{f.peers.length} devices</small></label>
           {:else}
@@ -488,32 +490,33 @@
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
-            {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000 || prev.target!==m.target}
+            {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
               <div class="day">{new Date(m.at).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</div>
             {/if}
-            {#if firstUnread && i===Math.max(0,shown.length-Number(firstUnread)) && !gallery && !inbox.around}
+            {#if firstUnread && i===Math.max(0,shown.length-Number(firstUnread)) && !detailsOpen && !inbox.around}
               <div class="divider">New messages</div>
             {/if}
             <div class="msg" data-id={m.id} class:mine class:first class:highlighted={highlighted===m.id}
               role="group" aria-label={m.name}
-              oncontextmenu={e=>{if(full&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
+              oncontextmenu={e=>{if(full&&!current?.inactive&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
               onpointerdown={e=>{if(e.pointerType==="touch"){const el=e.currentTarget;holding=setTimeout(()=>options(el,m),550);}}}
               onpointerup={()=>clearTimeout(holding)} onpointercancel={()=>clearTimeout(holding)} onpointermove={()=>clearTimeout(holding)}>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
               <div class="cluster">
-                <div class="bubble" class:forMe={m.target && app.isMe(m.target)} class:deleted={m.deleted}>
-                  {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}
+                <div class="bubble" class:deleted={m.deleted}>
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
                       <span>{m.quote?.text??""}</span>
                     </button>
                   {/if}
-                  {#if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}
+                  {#if m.card && !m.deleted}
+                    <ChatResource card={m.card}/>
+                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
-                {#if full && !m.deleted && !m.removed}
+                {#if full && !current.inactive && !m.deleted && !m.removed}
                   <button class="actions" aria-label="Message options" title="Reply, react and more" onclick={e=>options(e.currentTarget,m)}>•••</button>
                 {/if}
               </div>
@@ -524,13 +527,10 @@
                   {/each}
                 </div>
               {/if}
-              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if !current.room && app.isMe(m.author) && isTauri()}{" · "}{m.saved ? (m.group && !app.isMe(m.group.host) ? "Sent to host" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
+              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if !current.room && app.isMe(m.author) && isTauri()}{" · "}{m.saved ? (m.group ? "Reached a member" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
               {/if}</time>
             </div>
           {:else}
-            {#if gallery}
-              <div class="empty"><h2>No attachments here</h2><p>{inbox.hasOlder?"Load earlier messages to see older files.":"Drop a file or paste a screenshot in the message box."}</p></div>
-            {:else}
             <div class="empty">{@render avatar(current)}
               <h2>{current.title}</h2>
               {#if current.unavailable==="upgrade"}
@@ -541,11 +541,10 @@
                 <p>{current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
               {/if}
             </div>
-            {/if}
           {/each}
         </div>
       {/if}
-      {#if (showLatest || inbox.around) && !gallery}
+      {#if (showLatest || inbox.around) && !detailsOpen}
         <button class="latest btn small" onclick={()=>jump()}>↓ Latest{inbox.unread[key]?" · "+inbox.unread[key]+" new":""}</button>
       {/if}
       <footer>
@@ -563,22 +562,19 @@
         {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
         {#if full && prefs.block==="1"}
           <button class="btn" onclick={()=>inbox.change(key,"block","0").catch(e=>error=String(e))}>Unblock this chat</button>
+        {:else if !group && current?.inactive}
+          <small>You’re no longer in this group. Your history is still available.</small>
         {:else if !group && current?.unavailable}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
           {#if canConnectByNumber}<button class="btn" onclick={()=>connecting=true}>Connect by number</button>{/if}
         {:else}
-        {#if !group && needsUpdate.length}
-          <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Update AMS to receive Chat messages</small>
+        {#if isTauri() && !inbox.encryptedChat && !current?.room}
+          <small class="update">Update the Always On node to enable encrypted Chat.</small>
         {/if}
-        {#if !group && current?.kind==="fleet"}
-          <div class="audience">
-            <select aria-label="Highlight a device" value={target?.id??""} onchange={e=>inbox.target=e.currentTarget.value||null}>
-              <option value="">Entire fleet</option>
-              {#each current.peers as p}<option value={p.id}>@{p.label}</option>{/each}
-            </select>
-            <small>{target?"Highlighted for this device. Everyone receives it.":key==="own"?"Visible to everyone in your fleet":"Visible to everyone in both fleets"}</small>
-          </div>
-        {:else if selectedGroup}<small>{app.isMe(selectedGroup.host)?"Hosted here":"Group chat"} · {selectedGroup.members.length} devices</small>{/if}
+        {#if !group && needsUpdate.length}
+          <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Waiting for a secure connection. Update AMS on both devices if this continues.</small>
+        {/if}
+        {#if selectedGroup}<small>{app.isMe(selectedGroup.host)?"Group owner":"Group chat"} · {selectedGroup.members.length} devices</small>{/if}
         {#if canAttach && pending.length}
           <div class="pending">
             {#each pending as item,i}
@@ -591,6 +587,9 @@
           <small aria-live="polite">{copying?"Saving "+copying+" to Fleetfiles…":"A copy stays in Fleetfiles until you remove it."}</small>
         {/if}
         <div class="compose">
+          {#if full && current && inbox.encryptedChat && !editing}
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send a device, drive, Site or other resource" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+          {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy} onclick={pick}>
               <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.2-8.2"/></svg>
@@ -600,10 +599,20 @@
             oninput={e=>write(e.currentTarget.value)}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
           {#key key}<EmojiPicker {input} disabled={busy}/>{/key}
-          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
+          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat&&!current?.room)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
+      {#if current && !group}
+        {#key current.key}
+          {#if detailsOpen}
+            <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
+              {jump} {startCall}/>
+          {:else if offering}
+            <ChatOffer conversation={current} close={()=>offering=false} />
+          {/if}
+        {/key}
+      {/if}
     {:else}
       <div class="empty"><Icon name="rooms" size={42}/><h2>Start a conversation</h2>
         <p>Choose a fleet on your mesh to start chatting. If you don’t share a mesh, connect with a nine-digit number.</p>
@@ -624,23 +633,24 @@
   .space strong{color:#f4be54}
   .space p{margin:.3em 0 .7em;font-size:.93em}
   header{flex-wrap:wrap}
+  .compose .resource{color:var(--accent-ink);background:color-mix(in srgb,var(--accent-ink) 12%,transparent);border-radius:50%}
   .compose .attach{align-self:center;color:var(--accent-ink);flex:none}
   .bubble{min-width:0;max-width:100%;box-sizing:border-box}
   .chat{display:grid;grid-template-columns:clamp(18em,29%,25em) minmax(0,1fr);height:100%;min-height:0;color:var(--ink);font-size:1.04em}
   aside,section{display:flex;flex-direction:column;min-width:0;min-height:0}
   aside{border-right:1px solid var(--line);background:color-mix(in srgb,var(--surface) 69%,transparent);position:relative}
-  button,select,textarea,input{font:inherit;color:inherit}
+  button,textarea,input{font:inherit;color:inherit}
   button:not(.btn){background:none;border:0;cursor:pointer}
   button:not(.btn):hover{color:var(--accent-ink);background:var(--surface-2)}
   button:disabled{opacity:.55;cursor:default}
   h1,h2,h3,p{margin:0}
   h1{font-size:1.95em;letter-spacing:-.045em;margin-right:auto}
   h2{font-size:1.22em;letter-spacing:-.02em;overflow-wrap:anywhere}
-  .tools,.line,.row,.person,.tree button,header,.compose,.find,.pick,.audience{display:flex;align-items:center;gap:.65em}
+  .tools,.line,.row,.person,.tree .member,header,.compose,.find,.pick{display:flex;align-items:center;gap:.65em}
   .tools{padding:1.2em 1.1em .9em}
   .icon,.avatar,.send,.disclose{display:grid;place-items:center;flex:none;padding:0;border-radius:50%}
   button.icon{color:var(--accent-ink);background:var(--surface-2);height:2.3em;width:2.3em}
-  button.icon:hover,.tree button.selected{background:var(--accent-soft);color:var(--accent-ink)}
+  button.icon:hover{background:var(--accent-soft);color:var(--accent-ink)}
   .more{font-size:.98em}
   .options{display:grid;position:absolute;z-index:5;top:4.4em;right:1em;padding:.4em;background:var(--surface-2);border:1px solid var(--line-strong);border-radius:1em;box-shadow:0 1em 3em #0008}
   .options button{padding:.8em 1em;text-align:left}
@@ -698,14 +708,13 @@
   .disclose{margin-right:.3em;width:1.9em;height:1.9em;color:var(--ink-soft)}
   .disclose[aria-expanded=true]{transform:rotate(90deg)}
   .tree{border-left:1px solid var(--line-strong);margin:.1em .6em .65em 2em;padding-left:.7em}
-  .tree button{width:100%;padding:.52em;border-radius:.62em;font-size:.91em}
+  .tree .member{padding:.52em;font-size:.91em;color:var(--ink-soft)}
   .tree i,.line time,.pick small{margin-left:auto}
   small,.by,time,.preview,p{color:var(--ink-soft);line-height:1.4}
   small,.by,time{font-size:.84em}
   time{white-space:nowrap;font-variant-numeric:tabular-nums}
   .preview{font-size:.94em}
   .hint{padding:1em}
-  select{border:1px solid var(--line-strong);border-radius:2em;padding:.38em .72em;background:var(--surface-2);font-size:.86em;font-weight:600;max-width:50%}
   header{border-bottom:1px solid var(--line);padding:1em 1.45em;gap:.9em;background:#16142761}
   header .btn{display:flex;align-items:center;gap:.5em}
   .empty{margin:auto;text-align:center;max-width:25em;display:grid;gap:.8em;justify-items:center;padding:2em}
@@ -721,9 +730,6 @@
   .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--surface-2)}
   .mine .bubble{background:linear-gradient(112deg,#b21870,#a12685);border-radius:1.3em 1.3em .38em 1.3em;color:white}
   .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
-  .bubble.forMe{box-shadow:inset 0 0 0 1px #71e8c2}
-  .focus{font-weight:700;color:#78edca;font-size:.87em;margin-bottom:.25em}
-  .mine .focus{color:#ffe6f6}
   footer{display:grid;gap:.65em;padding:1em 1.45em 1.35em}
   .compose{padding:.38em .45em .38em 1em;align-items:flex-end;border-radius:1.65em}
   textarea{field-sizing:content;resize:none;line-height:1.4;padding:.47em .1em;max-height:9em}
@@ -745,7 +751,6 @@
     button.back{display:grid}
     header,.log,footer{padding:.8em}
     .msg{max-width:90%}
-    .audience{flex-wrap:wrap;gap:.4em}
     header .btn{flex:none}
   }
   @container tasks (max-width:24rem){

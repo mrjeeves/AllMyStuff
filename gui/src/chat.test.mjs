@@ -14,14 +14,14 @@ const book = {
   contact: (id,label) => ({id,label:label || id,online:false}), canonical:key=>key,
 };
 
-test("same-name fleets stay separate and offline devices stay addressable", () => {
+test("same-name fleets stay separate and offline devices stay visible", () => {
   const rows = chatDirectory(book,[],[]);
   assert.deepEqual(rows.map(r=>r.key),["own","fleet:a","fleet:b"]);
+  assert.equal(rows[0].title,"My devices");
+  assert.equal(rows[0].hint,book.name);
   assert.deepEqual(rows[0].peers.map(p=>p.id),["studio"]);
   assert.equal(rows[1].peers.length,2);
-  assert.deepEqual(address(rows[1],"a-pc"),{thread:"fleet:a",target:"a-pc"});
-  assert.deepEqual(address(rows[1],null),{thread:"fleet:a",target:null});
-  assert.throws(()=>address(rows[1],"b-pc"));
+  assert.deepEqual(address(rows[1]),{thread:"fleet:a"});
 });
 
 test("groups and existing room sessions stay distinct, even for matching names", () => {
@@ -30,7 +30,9 @@ test("groups and existing room sessions stay distinct, even for matching names",
   const rows = chatDirectory(book,rooms,latest);
   assert.deepEqual(rows.slice(-2).map(r=>r.key),["group:a:key","room:abc"]);
   assert.equal(rows.at(-1).room,rooms[0]);
-  assert.throws(()=>address(rows.at(-2),"b-pc"));
+  assert.deepEqual(address(rows.at(-2)),{thread:"group:a:key"});
+  const left=chatDirectory(book,[],[{...latest[0],inactive:true}]).at(-1);
+  assert.throws(()=>address(left),/no longer/);
 });
 
 test("history sorts replays, merges receipts and never duplicates a bubble", () => {
@@ -50,8 +52,7 @@ test("shared meshes surface fleets without invitation, even with identical names
   const rows = chatDirectory({...book,visible},[],[]);
   assert.deepEqual(rows.map(t=>t.key),["own","fleet:a","fleet:b","fleet:mesh:one","fleet:mesh:two"]);
   assert.deepEqual(rows[3].peers.map(p=>p.id),["alex","alice"]);
-  assert.deepEqual(address(rows[3],"alex"),{thread:"fleet:mesh:one",target:"alex"});
-  assert.throws(()=>address(rows[3],"bob"));
+  assert.deepEqual(address(rows[3]),{thread:"fleet:mesh:one"});
 });
 
 test("Chat uses the Devices claimant chain for pre-ID fleets without granting a route", () => {
@@ -69,7 +70,7 @@ test("Chat uses the Devices claimant chain for pre-ID fleets without granting a 
   assert.equal(rows.length,2);
   const older = rows.find(t=>t.peers.length===2);
   assert.equal(older.title,fleets.get("old").label);
-  assert.throws(()=>address(older,null));
+  assert.throws(()=>address(older));
   const visible = [{key:"member",thread:"fleet:mesh:proof",name:"Studio"}];
   const remaining = upgradeContacts(ids,fleets,visible,book.canonical);
   assert.deepEqual(remaining.map(p=>p.key),["other"]);
@@ -81,7 +82,7 @@ test("legacy visibility and archived chats never manufacture a route", () => {
   const rows = chatDirectory({...book,legacy},[],latest);
   assert.equal(rows.at(-1).unavailable,"offline");
   assert.equal(rows.at(-2).unavailable,"upgrade");
-  for (const row of rows.slice(-2)) assert.throws(()=>address(row,null));
+  for (const row of rows.slice(-2)) assert.throws(()=>address(row));
 });
 
 test("one attention summary counts unread messages and distinct chats and opens the newest", () => {

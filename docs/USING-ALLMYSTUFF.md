@@ -439,14 +439,14 @@ entry. Open **Settings → Fleet** to manage your own fleet.
 
 ## Chat
 
-Open **Tasks → Chat** and choose your own fleet or a fleet on a shared
-mesh. Both sides need a build that supports mesh chat. If you can’t see
+Open **Tasks → Chat** and choose **My devices** or a fleet on a shared
+mesh. Both sides need a build with encrypted Chat. If you can’t see
 the fleet, choose **Connect by number** to request a direct connection.
 Chat alone grants no device access.
 
-Expand a fleet to pick a device. An **@device** label draws
-attention to the message on that device. Everyone in both fleets can read it.
-Pick **Entire fleet** to clear the highlight.
+Expand a fleet to see its devices and who is online. Everyone in both
+fleets can read the conversation. Use **My devices** to send notes and files
+within your own fleet.
 
 By default, people see one fleet name across all your devices. A fleet owner
 can open **Settings → Chat** and check **Show my device name alongside my
@@ -456,14 +456,27 @@ receive the messages and device identities still authenticate the connection.
 
 Choose the pencil for **New group**, name it, select one or more visible or connected
 fleets, and send the first message. Groups include the devices in those
-fleets and yours at creation time. The creating device relays messages
-between fleets, so leave it connected for live group conversations.
+fleets and yours at creation time. In **Details → People**, owners can
+rename the group, invite another fleet, remove a fleet or device, or
+transfer ownership. Members can leave. The owner must transfer ownership
+before leaving. Members who can reach each other can keep chatting
+when the owner is offline.
 
-Fleet and group messages are stored locally by the AMS node. Use a version
-with Chat on both ends. Queued messages retry when devices reconnect.
-Delivered means a device in the destination fleet or the group relay has
-saved a copy. There are no read receipts. Leave Always On running to receive
-messages when the desktop app is closed.
+**Details** also collects media, files, links, resource cards and saved
+messages from the local archive. Choose a date to jump to the original.
+Use **Compare keys** with someone on a second channel to check their device.
+
+Use the sharing icon beside the paperclip to send a resource card. Cards
+can point to your device, shared folders, drives, Sites, Remote Control,
+Terminal or Support. Everyone in the conversation sees the card. Choose
+**Review sharing** to review permissions separately. Support still requires
+approval.
+
+The node encrypts the local Chat archive and search index. **Back up your
+profile before upgrading** if you need to run an older version again.
+Read [Chat security and compatibility](CHAT.md) for the migration, key
+storage and limits. Leave Always On running to receive messages when the
+desktop app is closed.
 
 Choose **Start call** to open a room. Its live chat and file offers belong
 to that session and stay separate from the saved conversation.
@@ -507,7 +520,8 @@ pasted screenshots and live room messages stay in the current session.
 **Queued** means this device saved the message. **Queued on fleet** means
 another device in your fleet has saved a copy. For a fleet conversation,
 **Delivered** means a destination device has acknowledged saving it.
-A reply sent to a group host shows **Sent to host**.
+**Reached a member** confirms that a device in another participating
+fleet acknowledged a group message. It does not indicate a read receipt.
 
 If you send a message while the other fleet is offline, leave the sending
 device online long enough for another fleet device to receive the message
@@ -517,17 +531,16 @@ recipient must recognize both devices in the sending fleet. Keep an
 **Always On** computer connected for the best chance of delivery. If
 no eligible device can reach the destination, the message waits.
 
-Use updated AMS nodes on participating devices. Older versions may show
-only the original text. Helpers deliver fleet messages. Group delivery
-still uses the group's founding device. Changes to text and file removals
-still need the originating device to sync with recipients.
+For encrypted Chat, update all participating nodes. Messages stay queued
+when a peer has no compatible key. Reconnect the original owner of a legacy
+group and have them send a message to upgrade its membership.
 
 ### Chat attachments
 
 In a desktop fleet or group conversation, drop files onto the conversation,
 use the paperclip, or paste a screenshot into the message box. Review the
-attachments and press **Send**. Choose **Files** in the conversation to browse
-attachments. Load earlier messages to see older files.
+attachments and press **Send**. Choose **Details → Files** to browse the full archive or
+**Details → Media** for images and videos.
 
 Chat saves a copy in **Fleetfiles → Desktop → Attachments**. Your fleet can
 open the copy from Fleetfiles. Other participants can download that file

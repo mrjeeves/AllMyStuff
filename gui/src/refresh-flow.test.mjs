@@ -23,7 +23,7 @@ test("parallel jobs report independently, then wait for both desktop checks", as
     },
     updates: () => updates.promise,
     alwaysOn: () => alwaysOn.promise,
-  }, assert.fail);
+  }, assert.fail, 0);
 
   assert.equal(summarizeRefresh(flow).running, 4);
   await settle();
@@ -60,7 +60,7 @@ test("failed checks do not cancel the remaining reads or fill the ring", async (
     scan: async () => { throw new Error("scan failed"); },
     meshes: () => meshes.promise,
     alwaysOn: async () => false,
-  }, label => warnings.push(label));
+  }, label => warnings.push(label), 0);
 
   await settle();
   assert.equal(flow.inventory.state, "done");
@@ -83,11 +83,32 @@ test("mobile skips desktop checks and distinguishes pending connections from suc
     devices: async progress => { progress.connecting = true; },
     updates: assert.fail,
     alwaysOn: assert.fail,
-  }, assert.fail);
+  }, assert.fail, 0);
   const result = summarizeRefresh(flow);
   assert.equal(result.checks.length, 4);
   assert.equal(result.finished, 3);
   assert.equal(result.busy, false);
   assert.equal(result.connecting, true);
   assert.equal(result.failed, false);
+});
+
+test("instant results appear one at a time, 750 ms apart, without delaying work", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.mock.method(performance, "now", () => Date.now());
+  const flow = newRefreshFlow(true);
+  const started = [];
+  const work = runRefresh(flow, Object.fromEntries(Object.keys(jobs).map(key =>
+    [key, async () => { started.push(key); }])), assert.fail);
+  await settle();
+  assert.equal(started.length, 6);
+  for (let n = 0; n < 6; n++) {
+    t.mock.timers.tick(749);
+    await settle();
+    assert.equal(summarizeRefresh(flow).finished, n);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(summarizeRefresh(flow).finished, n + 1);
+  }
+  await work;
+  assert.equal(summarizeRefresh(flow).busy, false);
 });

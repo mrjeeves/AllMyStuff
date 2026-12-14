@@ -62,7 +62,7 @@
   const alerts = $derived(items.filter(item => item.warning));
   const alertCount = $derived(
     app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
-      + Number(!!storageNotice) + Number(!!health.alerts.length),
+      + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
   );
 
   $effect(() => {
@@ -154,6 +154,11 @@
     navigate(item.page,"All",item.key);
   }
 
+  function openUnreadChat() {
+    inbox.jumpTo = inbox.attention.newest;
+    navigate("rooms");
+  }
+
   function changeAutoHideMouse(input: HTMLInputElement) {
     void saveAutoHideMouse(input.checked).catch(() => {
       input.checked = $autoHideMouse === true;
@@ -199,7 +204,7 @@
         }}>
         <Icon name={section} /><span>{pages[section]}</span>
         {#if section === "rooms" && inbox.total}
-          <strong class="incoming" aria-label="Unread messages">{inbox.total}</strong>
+          <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
         {:else if (section === "sharing" || section === "rooms") && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
@@ -302,6 +307,9 @@
               {:else if app.publicClaims}
                 {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
               {/if}
+              {#if inbox.attention.chats}
+                {@render alert("Chat", inbox.attention.label, openUnreadChat, "rooms")}
+              {/if}
               {#each alerts as item}
                 {@render alert(item.title,item.warning!,() => go(item,false))}
               {/each}
@@ -400,8 +408,8 @@
     <kbd>/</kbd>
   </label>
 {/snippet}
-{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" = "alert")}
-  <button onclick={open} title={message} class:claim={icon === "claim"}>
+{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" | "rooms" = "alert")}
+  <button onclick={open} title={message} class:accent={icon !== "alert"}>
     <Icon name={icon} />
     <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
   </button>
@@ -475,7 +483,7 @@
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
   .alerts { max-height:15em; overflow:auto; }
   .alerts button { width:100%; padding:1em; color:var(--warn); border-radius:0; }
-  .alerts button.claim { color:var(--accent-ink); }
+  .alerts button.accent { color:var(--accent-ink); }
   .alerts button+button { border-top:1px solid var(--line); }
   .description { display:grid; min-width:0; flex:1; color:var(--ink); gap:.2em; }
   small,p { font-size:.9em; color:var(--ink-soft); }

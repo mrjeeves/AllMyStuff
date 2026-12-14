@@ -4,7 +4,7 @@ import type { OwnedMember, VirtualRoom } from "./types";
 export type ChatLine = {
   seq: number; id: string; thread: string; author: string;
   at: number; text: string; name: string; device?: string | null; target?: string | null;
-  saved?: boolean;
+  saved?: boolean; unread?: number;
   group?: { title: string; host: string; members: string[] } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
@@ -81,6 +81,34 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
       peers:contacts(room.members.map(key => ({key}))),room});
   }
   return threads;
+}
+
+// Count only conversations Chat can open. A room has its own session
+// counter, while fleet and group messages use the local history cursor.
+export function unreadSummary(
+  threads: Conversation[], latest: ChatLine[], unread: Record<string, number>,
+  roomUnread: Record<string, number>, roomChat: Record<string, { at: number }[]>,
+) {
+  const previews = new Map(latest.map(m => [m.thread, m]));
+  const seen = new Set<string>();
+  let messages = 0, newest = "", time = -1, exact = true;
+  for (const { key, room } of threads) {
+    const count = room ? roomUnread[room.id] : unread[key];
+    if (!count || seen.has(key)) continue;
+    seen.add(key);
+    messages += count;
+    const preview = previews.get(key);
+    if (!room && preview?.unread == null) exact = false;
+    const at = (room ? roomChat[room.id]?.at(-1)?.at : preview?.at) ?? 0;
+    if (at > time) { newest = key; time = at; }
+  }
+  const chats = seen.size;
+  const chatLabel = chats === 1 ? "chat" : "chats";
+  // Older nodes only report the latest line, so stick to the chat count.
+  const label = exact
+    ? messages.toLocaleString() + (messages === 1 ? " unread message in " : " unread messages in ") + chats.toLocaleString() + " " + chatLabel
+    : chats.toLocaleString() + " unread " + chatLabel;
+  return { messages, chats, newest, label, exact };
 }
 
 export function address(conversation: Conversation, target: string | null) {

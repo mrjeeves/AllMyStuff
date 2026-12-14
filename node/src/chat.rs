@@ -191,6 +191,7 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         "CREATE TABLE IF NOT EXISTS lines(
         space TEXT, id TEXT, thread TEXT, at INTEGER, body TEXT, PRIMARY KEY(space,id));
         CREATE INDEX IF NOT EXISTS history ON lines(space,thread,at,id);
+        CREATE INDEX IF NOT EXISTS arrivals ON lines(space,thread);
         CREATE TABLE IF NOT EXISTS delivery(
         space TEXT, peer TEXT, id TEXT, done INTEGER DEFAULT 0, PRIMARY KEY(space,peer,id));
         CREATE INDEX IF NOT EXISTS pending ON delivery(space,peer,done);
@@ -456,6 +457,20 @@ impl Chat {
             let mut receipts = db.prepare(
                 "SELECT peer FROM delivery WHERE space=? AND id=? AND done=1",
             )?;
+            // Read cursors belong to the local UI. Count arrivals after each
+            // cursor, not gaps in the global rowid or just the newest preview.
+            // The arrivals index ends in SQLite's implicit rowid.
+            let reads = args["reads"].as_object().filter(|_| thread.is_none());
+            let mut unread = db.prepare_cached(
+                "SELECT COUNT(*) FROM lines WHERE space=?1 AND thread=?2 AND rowid>?3
+                 AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?4))",
+            )?;
+            let me = serde_json::to_string(&[&book.me])?;
+            let mine = serde_json::to_string(
+                &std::iter::once(&book.me)
+                    .chain(book.peers.iter().filter_map(|(key, route)| (route.thread == OWN).then_some(key)))
+                    .collect::<Vec<_>>(),
+            )?;
             let mut lines = Vec::new();
             let rows = q.query_map(params![book.space, thread, before], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -468,6 +483,18 @@ impl Chat {
                 }
                 let mut value = serde_json::to_value(&line)?;
                 value["seq"] = json!(seq);
+                if let Some(reads) = reads {
+                    let through = reads.get(&line.thread).and_then(Value::as_i64).unwrap_or(0);
+                    // Sibling devices are senders in the private fleet chat,
+                    // but copies of our own outgoing messages everywhere else.
+                    let excluded = if line.thread == OWN { &me } else { &mine };
+                    let count = if seq > through {
+                        unread.query_row(params![book.space, line.thread, through, excluded], |r| r.get::<_, i64>(0))?
+                    } else {
+                        0
+                    };
+                    value["unread"] = json!(count);
+                }
                 if thread.is_some() && line.author == book.me {
                     let peers = receipts.query_map(params![book.space, line.id], |r| {
                         r.get::<_, String>(0)
@@ -1063,6 +1090,40 @@ mod tests {
         assert!(!chat.reveal("abc").unwrap());
         chat.close_for_reset();
         assert!(chat.reveal("abc").is_err());
+    }
+
+    #[test]
+    fn unread_counts_are_per_thread_and_include_late_arrivals_but_not_our_own_echoes() {
+        let mut db = database();
+        let a = book("a", &[("laptop", OWN), ("b", PAIR)]);
+        let mut sibling = line(2, "laptop");
+        sibling.thread = OWN.into();
+        for msg in [
+            line(1, "b"),
+            sibling,
+            line(4, "b"),
+            line(6, "laptop"),
+            line(7, "a"),
+            line(3, "b"),
+        ] {
+            store(&mut db, &a, &msg, &msg.author).unwrap();
+        }
+        let chat = Chat {
+            db: Mutex::new(Some(db)),
+            ..Default::default()
+        };
+        let list = chat.history(&a, &json!({"reads":{(PAIR):1}})).unwrap();
+        assert_eq!(list[0]["author"], "a");
+        assert_eq!(list[0]["unread"], 2);
+        assert_eq!(list[1]["thread"], OWN);
+        assert_eq!(list[1]["unread"], 1);
+        let read = chat
+            .history(&a, &json!({"reads":{(PAIR):6,(OWN):2}}))
+            .unwrap();
+        assert!(read.as_array().unwrap().iter().all(|m| m["unread"] == 0));
+        assert!(chat.history(&a, &json!({})).unwrap()[0]
+            .get("unread")
+            .is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, chatDirectory, mergeHistory } from "./chat.ts";
+import { address, chatDirectory, mergeHistory, unreadSummary } from "./chat.ts";
 
 const makeLink = (id, me = "me") => ({
   id, local: { devices: [{ key: me }] },
@@ -60,4 +60,16 @@ test("legacy visibility and archived chats never manufacture a route", () => {
   assert.equal(rows.at(-1).unavailable,"offline");
   assert.equal(rows.at(-2).unavailable,"upgrade");
   for (const row of rows.slice(-2)) assert.throws(()=>address(row,null));
+});
+
+test("one attention summary counts unread messages and distinct chats and opens the newest", () => {
+  const threads = [{key:"own"}, {key:"group:a"}, {key:"room:b",room:{id:"b"}}, {key:"own"}];
+  const latest = [{thread:"own",at:300,unread:3}, {thread:"group:a",at:500,unread:2}];
+  const rooms = {b:[{at:600}]};
+  const summary = unreadSummary(threads,latest,{"own":3,"group:a":2,hidden:12},{b:4},rooms);
+  assert.equal(summary.label,"9 unread messages in 3 chats");
+  assert.equal(summary.newest,"room:b");
+  assert.equal(unreadSummary(threads,latest,{"group:a":1},{},rooms).label,"1 unread message in 1 chat");
+  assert.equal(unreadSummary(threads,latest,{},{},rooms).chats,0);
+  assert.equal(unreadSummary(threads,[],{own:1},{},rooms).label,"1 unread chat");
 });

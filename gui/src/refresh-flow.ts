@@ -49,17 +49,34 @@ interface RefreshJobs {
 // Start independent checks together. Only the local inventory needs the new
 // scan, and only the final peer read needs both it and the mesh requests.
 // A failure is local to its check, so the other results are still useful.
-export async function runRefresh(flow: RefreshFlow, jobs: RefreshJobs, warn: (label: string, error: unknown) => void) {
+export async function runRefresh(
+  flow: RefreshFlow,
+  jobs: RefreshJobs,
+  warn: (label: string, error: unknown) => void,
+  displayInterval = 750,
+) {
+  // Serialize only the reveals. Dependencies can start as soon as the
+  // underlying jobs finish, even when a result is waiting for its turn.
+  let reveals = Promise.resolve();
+  let lastReveal = performance.now();
   async function run(item: Check, work: Job) {
+    const started = performance.now();
     item.state = "running";
     const progress = { report: (message: string) => { item.detail = message; }, connecting: false };
+    let outcome: State;
     try {
       const result = await work(progress);
-      item.state = result === false ? "failed" : progress.connecting ? "connecting" : "done";
+      outcome = result === false ? "failed" : progress.connecting ? "connecting" : "done";
     } catch (error) {
-      item.state = "failed";
+      outcome = "failed";
       warn(item.label, error);
     }
+    reveals = reveals.then(async () => {
+      const wait = Math.ceil(Math.max(lastReveal, started) + displayInterval - performance.now());
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      item.state = outcome;
+      lastReveal = performance.now();
+    });
   }
 
   const scan = run(flow.scan, jobs.scan).then(() => run(flow.inventory, jobs.inventory));
@@ -69,4 +86,5 @@ export async function runRefresh(flow: RefreshFlow, jobs: RefreshJobs, warn: (la
     flow.alwaysOn && run(flow.alwaysOn, jobs.alwaysOn),
     Promise.all([scan, meshes]).then(() => run(flow.devices, jobs.devices)),
   ]);
+  await reveals;
 }

@@ -71,7 +71,7 @@
   });
 
   $effect(()=>{
-    if(!group && !current && rows.length && !query) {
+    if(!inbox.jumpTo && !group && !current && rows.length && !query) {
       const first=rows[0];
       untrack(()=>void inbox.select(first));
     }
@@ -80,7 +80,7 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || group || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || inbox.jumpTo || group || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     untrack(()=>{
       if (notifications.log.unread || notifications.loading) {

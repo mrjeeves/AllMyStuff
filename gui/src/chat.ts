@@ -3,7 +3,20 @@ import type { DirectConnection } from "./tauri";
 import type { OwnedMember, VirtualRoom } from "./types";
 
 export type PendingAttachment = {name:string; path?:string; png?:string; preview?:string};
+export const resourceKinds = {
+  device: {title:"Device", icon:"devices", cap:null},
+  folder: {title:"Shared folder", icon:"files", cap:"files"},
+  drive: {title:"Drive", icon:"files", cap:"files"},
+  site: {title:"Site", icon:"sites", cap:"sites"},
+  screen: {title:"View screen", icon:"remote", cap:"console"},
+  control: {title:"Remote Control", icon:"remote", cap:"console"},
+  terminal: {title:"Terminal", icon:"terminal", cap:"terminal"},
+  support: {title:"Support", icon:"support", cap:null},
+} as const;
+export type ResourceKind = keyof typeof resourceKinds;
+export type ResourceCard = {kind:ResourceKind;device:string;item:string;title:string};
 export type ChatLine = {
+  inactive?:boolean; card?:ResourceCard;
   attachment?: {name:string; size:number; sha256:string; preview?:string};
   withdrawn?: string;
   removed?: boolean;
@@ -13,13 +26,14 @@ export type ChatLine = {
   edited?:boolean; deleted?:boolean; bookmarked?:boolean;
   reactions?:{emoji:string;author:string}[];
   reply?:string; quote?:{name:string;author:string;text:string};
-  group?: { title: string; host: string; members: string[] } | null;
+  group?: { title: string; host: string; members: string[]; policy?:{rev:number} } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
 export type MeshContact = { key: string; thread: string; name: string };
 export type Conversation = {
   key: string; title: string; kind: "fleet" | "group" | "room";
   peers: Contact[]; room?: VirtualRoom; hint?: string;
+  inactive?:boolean;
   unavailable?: "offline" | "upgrade";
 };
 export type Directory = {
@@ -65,8 +79,8 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
     }
     return [...result.values()].sort((a,b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   }
-  if (mine) threads.push({key:"own",title:name || "My fleet",kind:"fleet",
-    peers:contacts(members.map(m => ({key:m.device,label:m.label}))), hint:"Your fleet"});
+  if (mine) threads.push({key:"own",title:"My devices",kind:"fleet",
+    peers:contacts(members.map(m => ({key:m.device,label:m.label}))), hint:name || "Your fleet"});
   for (const link of links) {
     if (!link.local.devices.some(d => canonical(d.key) === me)) continue;
     threads.push({ key:"fleet:" + link.id, title:link.remote.name || "Connected fleet", kind:"fleet",
@@ -96,7 +110,7 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
         kind:"fleet", peers:[], unavailable:"offline"});
     }
     if (!line.group) continue;
-    threads.push({key:line.thread,title:line.group.title,kind:"group",
+    threads.push({key:line.thread,title:line.group.title,kind:"group",inactive:line.inactive,
       peers:contacts(line.group.members.map(key => ({key})))});
   }
   for (const room of rooms) {
@@ -136,6 +150,7 @@ export function unreadSummary(
 }
 
 export function address(conversation: Conversation, target: string | null) {
+  if (conversation.inactive) throw Error("You are no longer in this group.");
   if (conversation.unavailable) throw Error("No shared mesh available for this conversation.");
   if (target && (conversation.kind !== "fleet" || !conversation.peers.some(p => p.id === target))) {
     throw Error("Choose a device in this fleet.");

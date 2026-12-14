@@ -881,7 +881,7 @@ export type RoomWireMessage = { room: string; name?: string } & (
  *  `FEATURE_ROOMS`). A member without it (an older build) never sees the
  *  room's invites or chat — the room panel badges them. */
 export const FEATURE_ROOMS = "rooms";
-export const FEATURE_CHAT = "chat";
+export const FEATURE_CHAT = "chat-v2";
 
 // ---- visual helpers ---------------------------------------------------
 

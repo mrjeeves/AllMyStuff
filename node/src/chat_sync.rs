@@ -47,6 +47,10 @@ impl Kind {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Change {
+    // Lets helpers relay the current text without retaining the superseded
+    // plaintext or assuming the sender's identity.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    revision: String,
     kind: Kind,
     target: String,
     line: Line,
@@ -106,6 +110,8 @@ impl Change {
             || l.at > now_ms() + 300_000
             || l.thread.is_empty()
             || l.thread.len() > 512
+            || l.leave
+            || l.card.is_some()
             || l.attachment.is_some()
             || l.withdrawn.is_some()
             || l.target.is_some()
@@ -221,9 +227,21 @@ fn apply(db: &Connection, b: &Book, change: &Change, from: &str) -> anyhow::Resu
             } else {
                 &l.text
             };
+            let mut updated = original;
+            updated.text = body.into();
+            if kind == Delete {
+                updated.card = None;
+            }
+            updated.signature.clone_from(&change.revision);
+            if !l.signature.is_empty()
+                && (updated.signature.is_empty()
+                    || !secure::valid_author(db, b, from, &updated, "")?)
+            {
+                return Ok(false);
+            }
             db.execute(
-                "UPDATE lines SET body=json_set(body,'$.text',?1) WHERE space=?2 AND id=?3",
-                params![body, b.space, target],
+                "UPDATE lines SET body=?1 WHERE space=?2 AND id=?3",
+                params![serde_json::to_string(&updated)?, b.space, target],
             )?;
             if kind == Delete {
                 // An older pending edit must never republish the deleted text.
@@ -260,10 +278,14 @@ fn local(
     };
     let prior:u64=db.query_row("SELECT coalesce(max(stamp),0) FROM chat_changes WHERE space=? AND thread=? AND kind=? AND target=?",
         params![b.space,thread,kind.key(),target],|r|r.get(0))?;
-    Ok(Change {
+    let mut change = Change {
+        revision: String::new(),
         kind,
         target: target.into(),
         line: Line {
+            card: None,
+            signature: String::new(),
+            leave: false,
             id: new_id().map_err(anyhow::Error::msg)?,
             thread: thread.into(),
             at: now_ms().max(prior + 1),
@@ -278,7 +300,29 @@ fn local(
             reply: None,
             handoff: vec![],
         },
-    })
+    };
+    if matches!(kind, Edit | Delete) {
+        if let Some(mut original) = visible_line(db, &b.space, target)?.filter(|m| m.author == b.me)
+        {
+            original.text = if kind == Delete {
+                "Message deleted".into()
+            } else {
+                value.to_owned()
+            };
+            if kind == Delete {
+                original.card = None;
+            }
+            secure::sign_line(db, b, &mut original, "")?;
+            change.revision = original.signature;
+        }
+    }
+    secure::sign_line(
+        db,
+        b,
+        &mut change.line,
+        &format!("{}:{}", kind.key(), target),
+    )?;
+    Ok(change)
 }
 
 fn receive(
@@ -298,6 +342,15 @@ fn receive(
         if c.kind.public() {
             let known = group_of(&tx, &b.space, &c.line.thread)?;
             if c.line.group.is_none() && r.thread != OWN && peer != c.line.author {
+                continue;
+            }
+            if c.line.group.as_ref().is_some_and(|g| g.policy.is_some())
+                && (known != c.line.group
+                    || !groups::validate(&tx, b, peer, &c.line, known.as_ref())?
+                    || !groups::participates(&tx, b, &c.line.thread, &c.line.author)?
+                    || !groups::participates(&tx, b, &c.line.thread, peer)?
+                    || !groups::participates(&tx, b, &c.line.thread, &b.me)?)
+            {
                 continue;
             }
             if !b.validate(peer, r, &mut c.line, known.as_ref()) {
@@ -362,8 +415,16 @@ pub(super) fn page(db: &Connection, b: &Book, peer: &str) -> anyhow::Result<Vec<
     let mut q=db.prepare_cached("SELECT c.body FROM chat_queue q JOIN chat_changes c ON c.space=q.space AND c.id=q.id WHERE q.space=? AND q.peer=? ORDER BY q.rowid")?;
     let mut result = vec![];
     for row in q.query_map(params![b.space, peer], |r| r.get::<_, String>(0))? {
-        let c: Change = serde_json::from_str(&row?)?;
-        if c.peers(b).iter().any(|p| p == peer) {
+        let mut c: Change = serde_json::from_str(&row?)?;
+        if c.line.author == b.me && c.line.signature.is_empty() {
+            secure::sign_line(
+                db,
+                b,
+                &mut c.line,
+                &format!("{}:{}", c.kind.key(), c.target),
+            )?;
+        }
+        if groups::active(db, b, peer, &c.line)? && c.peers(b).iter().any(|p| p == peer) {
             result.push(c);
         }
         if result.len() >= PAGE {
@@ -539,6 +600,12 @@ impl Mesh {
                         continue;
                     }
                 }
+                if kind.public() && thread.starts_with("group:") {
+                    anyhow::ensure!(
+                        groups::participates(&tx, b, thread, &b.me)?,
+                        "You left this group"
+                    );
+                }
                 let c = local(&tx, b, kind, thread, id, value)?;
                 if apply(&tx, b, &c, &b.me)? {
                     wake.extend(c.peers(b));
@@ -559,11 +626,24 @@ impl Mesh {
         b: &Book,
         peer: &str,
         r: &Route,
-        changes: Vec<Change>,
+        mut changes: Vec<Change>,
     ) -> Result<(), String> {
         if changes.len() > PAGE {
             return Ok(());
         }
+        self.chat.with(|db| {
+            changes.retain(|c| {
+                secure::valid_author(
+                    db,
+                    b,
+                    peer,
+                    &c.line,
+                    &format!("{}:{}", c.kind.key(), c.target),
+                )
+                .unwrap_or(false)
+            });
+            Ok(())
+        })?;
         let (ids, wake) = self.chat.with(|db| receive(db, b, peer, r, changes))?;
         if !ids.is_empty() {
             self.chat_background(peer.into(), r.network.clone(), Wire::Applied { ids });
@@ -653,6 +733,16 @@ mod tests {
             .unwrap()
             .iter()
             .all(|l| l["quote"].is_null()));
+        let mut card = json!({"action":"send","thread":"own","text":"Terminal","card":{"device":"b".repeat(52),"kind":"terminal","item":"","title":"Studio"}});
+        assert!(mesh.chat_action(&card).await.is_err());
+        card["card"]["device"] = json!(me);
+        mesh.chat_action(&card).await.unwrap();
+        let resources = mesh
+            .chat_action(&json!({"action":"library","thread":"own","tab":"Resources"}))
+            .await
+            .unwrap();
+        assert_eq!(resources[0]["card"], card["card"]);
+        assert!(resources[0].get("signature").is_none());
     }
     #[test]
     fn laptop_can_close_after_sync_and_receive_the_real_receipt_later() {
@@ -799,13 +889,21 @@ mod tests {
         let a = book("a", &[("b", PAIR), ("other", "fleet:other")]);
         let b = book("b", &[("a", PAIR)]);
         let mut db = database();
-        let m = line(1, "a");
+        let mut sender = database();
+        let secure::Packet::ChatKeyV2 { public, .. } = secure::hello(&sender, &a, false).unwrap()
+        else {
+            unreachable!()
+        };
+        secure::pin(&db, &b, "a", public).unwrap();
+        let mut m = line(1, "a");
+        store(&mut sender, &a, &m, "a").unwrap();
+        m = pending(&sender, &a, "b").unwrap().remove(0);
         let mut reply = line(2, "b");
         reply.reply = Some(m.id.clone());
         store(&mut db, &b, &m, "a").unwrap();
         store(&mut db, &b, &reply, "b").unwrap();
         let query = json!({"query":"résum"});
-        let edit = local(&db, &a, Edit, PAIR, &m.id, "Resume for Tuesday").unwrap();
+        let edit = local(&sender, &a, Edit, PAIR, &m.id, "Resume for Tuesday").unwrap();
         assert!(apply(
             &db,
             &b,
@@ -814,6 +912,14 @@ mod tests {
         )
         .is_err());
         receive(&mut db, &b, "a", &b.peers["a"], vec![edit.clone()]).unwrap();
+        assert!(secure::valid_author(
+            &db,
+            &b,
+            "a",
+            &visible_line(&db, &b.space, &m.id).unwrap().unwrap(),
+            ""
+        )
+        .unwrap());
         assert_eq!(search(&db, &b, &query).unwrap()[0]["id"], m.id);
         assert_eq!(
             search(&db, &b, &json!({"query":"résum","thread":"own"})).unwrap(),
@@ -827,7 +933,7 @@ mod tests {
         let mut v = json!({});
         decorate(&db, &b, &m, &mut v).unwrap();
         assert_eq!(v["reactions"][0]["emoji"], "👍");
-        let delete = local(&db, &a, Delete, PAIR, &m.id, "1").unwrap();
+        let delete = local(&sender, &a, Delete, PAIR, &m.id, "1").unwrap();
         receive(&mut db, &b, "a", &b.peers["a"], vec![delete, edit]).unwrap();
         assert_eq!(search(&db, &b, &query).unwrap(), json!([]));
         let mut v = json!({});

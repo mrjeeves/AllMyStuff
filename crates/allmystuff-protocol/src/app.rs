@@ -48,8 +48,9 @@ pub const CHANNEL_OWNED: &str = "allmystuff/owned/v1";
 /// peers that advertise [`FEATURE_ROOMS`] subscribe; an older peer never
 /// sees the channel, so the whole plane is additive.
 pub const CHANNEL_ROOMS: &str = "allmystuff/rooms/v1";
-/// Persistent fleet chat, restricted to signed siblings and approved links.
-pub const CHANNEL_CHAT: &str = "allmystuff/chat/v1";
+/// Hybrid-encrypted persistent Chat. Keep plaintext v1 traffic on a
+/// different channel so an older peer cannot silently downgrade a chat.
+pub const CHANNEL_CHAT: &str = "allmystuff/chat/v2";
 
 /// Fleet-private Files canvas metadata. It is subscribed everywhere so a
 /// network transition cannot strand it, but receivers accept it only on their
@@ -164,7 +165,7 @@ pub const FEATURE_FILES: &str = "files";
 /// older build) so nobody wonders why a message went unanswered.
 pub const FEATURE_ROOMS: &str = "rooms";
 /// Understands durable fleet conversations on the Chat channel.
-pub const FEATURE_CHAT: &str = "chat";
+pub const FEATURE_CHAT: &str = "chat-v2";
 
 /// Feature tag a node advertises in [`NodeProfile::features`] when it can
 /// host **sites** — reverse-proxy a TCP service it's listening on (a local

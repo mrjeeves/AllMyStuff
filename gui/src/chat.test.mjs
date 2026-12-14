@@ -17,6 +17,8 @@ const book = {
 test("same-name fleets stay separate and offline devices stay addressable", () => {
   const rows = chatDirectory(book,[],[]);
   assert.deepEqual(rows.map(r=>r.key),["own","fleet:a","fleet:b"]);
+  assert.equal(rows[0].title,"My devices");
+  assert.equal(rows[0].hint,book.name);
   assert.deepEqual(rows[0].peers.map(p=>p.id),["studio"]);
   assert.equal(rows[1].peers.length,2);
   assert.deepEqual(address(rows[1],"a-pc"),{thread:"fleet:a",target:"a-pc"});
@@ -31,6 +33,8 @@ test("groups and existing room sessions stay distinct, even for matching names",
   assert.deepEqual(rows.slice(-2).map(r=>r.key),["group:a:key","room:abc"]);
   assert.equal(rows.at(-1).room,rooms[0]);
   assert.throws(()=>address(rows.at(-2),"b-pc"));
+  const left=chatDirectory(book,[],[{...latest[0],inactive:true}]).at(-1);
+  assert.throws(()=>address(left,null),/no longer/);
 });
 
 test("history sorts replays, merges receipts and never duplicates a bubble", () => {

@@ -11,10 +11,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
 #[path = "chat_attachments.rs"]
 mod attachments;
+#[path = "chat_groups.rs"]
+mod groups;
+#[path = "chat_library.rs"]
+mod library;
 #[path = "chat_push.rs"]
 mod push;
+#[path = "chat_secure.rs"]
+mod secure;
+#[path = "chat_stream.rs"]
+pub(super) mod stream;
 #[path = "chat_sync.rs"]
 mod sync;
+#[path = "chat_vault.rs"]
+mod vault;
 #[path = "chat_visible.rs"]
 mod visible;
 const PAGE: usize = 8;
@@ -25,10 +35,43 @@ struct Group {
     host: String,
     title: String,
     members: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<groups::Policy>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Card {
+    kind: String,
+    device: String,
+    item: String,
+    title: String,
+}
+impl Card {
+    fn valid(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "device" | "folder" | "drive" | "site" | "screen" | "control" | "terminal" | "support"
+        ) && direct::valid_key(&self.device)
+            && self.title.len() <= 200
+            && !self.title.trim().is_empty()
+            && self.item.len() <= 512
+            && !self
+                .item
+                .chars()
+                .chain(self.title.chars())
+                .any(char::is_control)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 struct Line {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    signature: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    leave: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    card: Option<Card>,
     id: String,
     thread: String,
     at: u64,
@@ -52,6 +95,7 @@ struct Line {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
+    Fetch { id: String, key: [u8; 32] },
     Push(push::Pairing),
     Changes { changes: Vec<sync::Change> },
     Applied { ids: Vec<String> },
@@ -75,6 +119,9 @@ struct Book {
     mesh_id: Option<String>,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -96,6 +143,12 @@ impl Book {
     fn validate(&self, from: &str, route: &Route, line: &mut Line, known: Option<&Group>) -> bool {
         if line.id.len() != 32
             || !line.id.bytes().all(|c| c.is_ascii_hexdigit())
+            || line.card.as_ref().is_some_and(|c| {
+                !c.valid()
+                    || line.attachment.is_some()
+                    || line.withdrawn.is_some()
+                    || c.device != line.author
+            })
             || !attachments::valid(line)
             || line.reply.as_ref().is_some_and(|v| {
                 v == &line.id || v.len() != 32 || !v.bytes().all(|x| x.is_ascii_hexdigit())
@@ -112,6 +165,22 @@ impl Book {
             return false;
         }
         if let Some(group) = &line.group {
+            if group.policy.is_some() {
+                // The signed roster and author were checked before dispatch.
+                if line.target.is_some()
+                    || group.members.len() > 128
+                    || group.title.is_empty()
+                    || group.title.len() > 256
+                    || group
+                        .members
+                        .iter()
+                        .any(|id| id.is_empty() || id.len() > 128)
+                {
+                    return false;
+                }
+
+                return true;
+            }
             // Only the founding device can introduce the group and relay
             // other members' messages. A reply never changes its roster.
             if line.target.is_some()
@@ -168,7 +237,9 @@ impl Book {
         {
             return false;
         }
-        line.name.clone_from(&route.name);
+        if line.signature.is_empty() {
+            line.name.clone_from(&route.name);
+        }
         true
     }
 
@@ -180,6 +251,11 @@ impl Book {
             .iter()
             .filter(|(peer, route)| {
                 if let Some(g) = &line.group {
+                    if let Some(policy) = &g.policy {
+                        return (g.members.contains(*peer)
+                            || (groups::notice(line) && policy.removed.contains(*peer)))
+                            && *peer != &line.author;
+                    }
                     if !g.members.contains(*peer) {
                         return false;
                     }
@@ -230,13 +306,15 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
             endpoint TEXT, PRIMARY KEY(space,peer));
         CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
     )?;
+    db.execute_batch("CREATE INDEX IF NOT EXISTS group_revision ON lines(space,thread,coalesce(json_extract(body,'$.group.policy.rev'),0));CREATE TABLE IF NOT EXISTS chat_left(space TEXT,thread TEXT,device TEXT,revision INTEGER,PRIMARY KEY(space,thread,device))")?;
+    secure::setup(db)?;
     sync::setup(db)
 }
 
 fn group_of(db: &Connection, space: &str, thread: &str) -> anyhow::Result<Option<Group>> {
     let body: Option<String> = db
         .query_row(
-            "SELECT body FROM lines WHERE space=? AND thread=? LIMIT 1",
+            "SELECT body FROM lines WHERE space=? AND thread=? ORDER BY coalesce(json_extract(body,'$.group.policy.rev'),0) DESC,rowid DESC LIMIT 1",
             params![space, thread],
             |r| r.get(0),
         )
@@ -267,7 +345,11 @@ fn visible_line(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option
 
 fn store(db: &mut Connection, book: &Book, line: &Line, from: &str) -> anyhow::Result<bool> {
     let tx = db.transaction()?;
-    let added = insert_line(&tx, book, line, from)?;
+    let mut line = line.clone();
+    if from == book.me && line.author == book.me {
+        secure::sign_line(&tx, book, &mut line, "")?;
+    }
+    let added = insert_line(&tx, book, &line, from)?;
     tx.commit()?;
     Ok(added)
 }
@@ -306,6 +388,22 @@ fn insert_line(
              WHERE space=?1 AND id=?2 AND thread=?3 AND json_extract(body,'$.author')=?4",
             params![book.space, id, line.thread, line.author],
         )?;
+    }
+    if let Some(g) = line.group.as_ref().filter(|_| groups::notice(line)) {
+        for id in &g.policy.as_ref().unwrap().removed {
+            tx.execute(
+                "DELETE FROM chat_left WHERE space=? AND thread=? AND device=?",
+                params![book.space, line.thread, id],
+            )?;
+        }
+    }
+    if line.leave {
+        if let Some(policy) = line.group.as_ref().and_then(|g| g.policy.as_ref()) {
+            tx.execute(
+                "INSERT OR REPLACE INTO chat_left VALUES(?,?,?,?)",
+                params![book.space, line.thread, line.author, policy.rev],
+            )?;
+        }
     }
     for peer in book.recipients(line) {
         tx.execute(
@@ -347,6 +445,19 @@ fn receive_lines(
         } else {
             None
         };
+        if line.group.as_ref().is_some_and(|g| g.policy.is_some()) {
+            if !groups::validate(&tx, book, peer, &line, known.as_ref())?
+                || (!groups::participates(&tx, book, &line.thread, &book.me)?
+                    && !groups::notice(&line))
+                || (known == line.group
+                    && (!groups::participates(&tx, book, &line.thread, &line.author)?
+                        || !groups::participates(&tx, book, &line.thread, peer)?))
+            {
+                continue;
+            }
+        } else if line.leave {
+            continue;
+        }
         let handoff = std::mem::take(&mut line.handoff);
         if !book.validate(peer, route, &mut line, known.as_ref()) {
             continue;
@@ -410,6 +521,9 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
     };
     for s in q.query_map(params![book.space, peer], |r| r.get::<_, String>(0))? {
         let mut line: Line = serde_json::from_str(&s?)?;
+        if !groups::active(db, book, peer, &line)? {
+            continue;
+        }
         let helper = route.thread != OWN
             && line.group.is_none()
             && line.thread == route.thread
@@ -418,6 +532,9 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
                 .get(&line.author)
                 .is_some_and(|r| r.thread == OWN);
         if helper || book.recipients(&line).iter().any(|p| p == peer) {
+            if line.attachment.is_some() && attachments::removed(db, &book.space, &line)? {
+                continue;
+            }
             if line.group.is_none() && line.thread != OWN && line.withdrawn.is_none() {
                 if helper
                     && (sync::has(db, &book.space, &line.thread, "delivered", &line.id)?
@@ -443,6 +560,9 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
                         }
                     }
                 }
+            }
+            if line.author == book.me && line.signature.is_empty() {
+                secure::sign_line(db, book, &mut line, "")?;
             }
             result.push(line);
             if result.len() == PAGE {
@@ -472,7 +592,7 @@ fn catch_up(db: &mut Connection, book: &Book, peer: &str) -> anyhow::Result<()> 
     if end > after {
         tx.execute(
             "INSERT OR IGNORE INTO delivery(space,peer,id)
-             SELECT space,?1,id FROM lines WHERE space=?2 AND rowid>?3 AND thread NOT LIKE 'group:%'",
+             SELECT space,?1,id FROM lines WHERE space=?2 AND rowid>?3 AND (thread NOT LIKE 'group:%' OR (json_extract(body,'$.group.policy.rev') IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(body,'$.group.members') m WHERE m.value=?1)))",
             params![peer,book.space,after],
         )?;
         tx.execute(
@@ -522,20 +642,7 @@ impl Chat {
             let dir =
                 allmystuff_protocol::myownmesh_state_dir().ok_or("Chat storage is unavailable")?;
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let path = dir.join("chat.sqlite3");
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .mode(0o600)
-                    .open(&path)
-                    .map_err(|e| e.to_string())?;
-            }
-            let db = Connection::open(path).map_err(|e| e.to_string())?;
-            setup(&db).map_err(|e| e.to_string())?;
+            let db = vault::open(&dir).map_err(|e| e.to_string())?;
             *slot = Some(db);
         }
         f(slot.as_mut().unwrap()).map_err(|e| e.to_string())
@@ -638,6 +745,16 @@ impl Chat {
                 if line.attachment.is_some() {
                     value["removed"] = json!(attachments::removed(db, &book.space, &line)?);
                 }
+                if line.group.is_some() && thread.is_none() {
+                    if let Some(mut current)=group_of(db,&book.space,&line.thread)?{
+                        let mut left=db.prepare_cached("SELECT device FROM chat_left WHERE space=? AND thread=?")?;
+                        for id in left.query_map(params![book.space,line.thread],|r|r.get::<_,String>(0))?{
+                            current.members.remove(&id?);
+                        }
+                        value["inactive"]=json!(!current.members.contains(&book.me));
+                        value["group"]=json!(current);
+                    }
+                }
                 if let Some(reads) = reads {
                     let through = reads.get(&line.thread).and_then(Value::as_i64).unwrap_or(0);
                     // Sibling devices are senders in the private fleet chat,
@@ -663,6 +780,7 @@ impl Chat {
                             value["replicated"]=json!(true);
                         }
                         let delivered = match &line.group {
+                            Some(g) if g.policy.is_some() => g.members.contains(&peer) && route.is_some_and(|r|r.thread!=OWN),
                             Some(g) if g.host != book.me => peer == g.host,
                             Some(_) => route.is_some_and(|r| r.thread != OWN),
                             None => route.is_some_and(|r| r.thread == line.thread),
@@ -675,6 +793,10 @@ impl Chat {
                     value["saved"] = json!(saved);
                 }
                 sync::decorate(db,book,&line,&mut value)?;
+                library::presentation(&mut value);
+                if let Some(r)=book.peers.get(&line.author).filter(|r|r.thread!=OWN){
+                    value["name"]=json!(r.name);
+                }
                 lines.push(value);
             }
             Ok(Value::Array(lines))
@@ -742,6 +864,8 @@ impl Mesh {
                 let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
                 if action == "list" {
                     snapshot["visible"] = json!(book.mesh_contacts());
+                    snapshot["securePeers"] =
+                        json!(self.chat.with(|db| secure::peers(db, &book))?);
                     snapshot["preferences"] = self.chat.with(|db| sync::preferences(db, &book))?;
                 }
                 return Ok(snapshot);
@@ -778,6 +902,13 @@ impl Mesh {
             }
             "attachment_space" => return self.attachment_space(args),
             "trash_path" | "removed" => return self.remove_attachment(&book, args).await,
+            "compare_keys" => {
+                return self.chat.with(|db| {
+                    secure::comparison(db, &book, args["device"].as_str().unwrap_or_default())
+                })
+            }
+            "library" => return self.chat.with(|db| library::page(db, &book, args)),
+            "group" => return self.manage_group(&book, args),
             "send" => {}
             _ => return Err("Unknown chat operation".into()),
         }
@@ -786,6 +917,7 @@ impl Mesh {
             return Err("Enter a message up to 8 KiB".into());
         }
         let mut thread = args["thread"].as_str().unwrap_or_default().to_owned();
+        let message_id = new_id()?;
         let group = if let Some(fleets) = args["fleets"].as_array() {
             let title = args["title"].as_str().unwrap_or_default().trim();
             if title.is_empty() || title.len() > 256 {
@@ -809,18 +941,34 @@ impl Mesh {
                 return Err("Choose a group with 2 to 128 devices".into());
             }
             thread = format!("group:{}:{}", book.me, new_id()?);
-            Some(Group {
+            let mut g = Group {
                 host: book.me.clone(),
                 title: title.into(),
                 members,
-            })
+                policy: None,
+            };
+            self.chat
+                .with(|db| groups::issue(db, &book, &thread, &mut g, None, &message_id))?;
+            Some(g)
         } else if thread.starts_with("group:") {
             let g = self
                 .chat
                 .with(|db| group_of(db, &book.space, &thread))?
                 .ok_or("Group unavailable")?;
-            if g.host != book.me && !book.peers.contains_key(&g.host) {
-                return Err("Connect to the group host first".into());
+            if !self
+                .chat
+                .with(|db| groups::participates(db, &book, &thread, &book.me))?
+            {
+                return Err("You left this group".into());
+            }
+            let mut g = g;
+            if g.policy.is_none() {
+                if g.host == book.me {
+                    self.chat
+                        .with(|db| groups::issue(db, &book, &thread, &mut g, None, &message_id))?;
+                } else if !book.peers.contains_key(&g.host) {
+                    return Err("Reconnect the creator to upgrade this group".into());
+                }
             }
             Some(g)
         } else {
@@ -838,8 +986,19 @@ impl Mesh {
                 return Err("That device is no longer in this fleet".into());
             }
         }
+        let card: Option<Card> =
+            serde_json::from_value(args["card"].clone()).map_err(|_| "Invalid resource card")?;
+        if card
+            .as_ref()
+            .is_some_and(|c| !c.valid() || c.device != book.me || !args["file"].is_null())
+        {
+            return Err("Send a reference to a resource on this device".into());
+        }
         let mut line = Line {
-            id: new_id()?,
+            card,
+            signature: String::new(),
+            leave: false,
+            id: message_id,
             attachment: None,
             withdrawn: None,
             reply: None,
@@ -903,13 +1062,25 @@ impl Mesh {
         {
             return Err("Not a chat participant".into());
         }
+        let packet = self
+            .chat
+            .with(|db| secure::seal(db, &book, peer, network, &wire))?;
+        self.chat_packet(peer, network, packet).await
+    }
+
+    async fn chat_packet(
+        &self,
+        peer: &str,
+        network: &str,
+        packet: secure::Packet,
+    ) -> Result<(), String> {
         let resp = self
             .client
             .request(&Request::ChannelSendTo {
                 network: network.into(),
                 channel: CHANNEL.into(),
                 peer: peer.into(),
-                payload: json!(wire),
+                payload: json!(packet),
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -926,6 +1097,24 @@ impl Mesh {
         let Some(route) = book.peers.get(peer).filter(|r| r.network == network) else {
             return;
         };
+        if self
+            .chat
+            .with(|db| Ok(secure::signing(db, &book, peer)?.is_none()))
+            .unwrap_or(false)
+        {
+            let mesh = self.clone();
+            let id = peer.to_string();
+            let net = network.to_string();
+            crate::spawn(async move {
+                if let Ok(b) = mesh.chat_book() {
+                    if b.peers.get(&id).is_some_and(|r| r.network == net) {
+                        if let Ok(pkt) = mesh.chat.with(|db| secure::hello(db, &b, false)) {
+                            let _ = mesh.chat_packet(&id, &net, pkt).await;
+                        }
+                    }
+                }
+            });
+        }
         if route.thread == OWN {
             // A new fleet device needs the same archive as a returning
             // sibling. Never backfill old messages to a newly connected fleet.
@@ -1025,7 +1214,40 @@ impl Mesh {
         else {
             return Ok(());
         };
-        match serde_json::from_value::<Wire>(payload).map_err(|e| e.to_string())? {
+        // Only public keys are accepted before decryption. Never downgrade on
+        // an unknown version or infer encryption support from a display label.
+        let Ok(packet) = serde_json::from_value::<secure::Packet>(payload) else {
+            return Ok(());
+        };
+        let wire = match packet {
+            secure::Packet::ChatKeyV2 {
+                public,
+                proof,
+                reply,
+            } => {
+                let changed = self
+                    .chat
+                    .with(|db| secure::accept(db, &book, peer, public, &proof))?;
+                if !reply {
+                    let hello = self.chat.with(|db| secure::hello(db, &book, true))?;
+                    self.chat_packet(peer, network, hello).await?;
+                }
+                if changed {
+                    self.chat_changed("");
+                    self.chat_flush(peer.to_owned());
+                }
+                return Ok(());
+            }
+            secure::Packet::SealedV2 {
+                enc,
+                body,
+                signature,
+            } => self
+                .chat
+                .with(|db| secure::open(db, &book, peer, network, &enc, &body, &signature))?,
+        };
+        match wire {
+            Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
             Wire::Identity { reveal, updated } => {
                 if route.thread == OWN
@@ -1077,10 +1299,14 @@ impl Mesh {
                     }
                 }
             }
-            Wire::Lines { lines } => {
+            Wire::Lines { mut lines } => {
                 if lines.len() > PAGE {
                     return Ok(());
                 }
+                self.chat.with(|db| {
+                    lines.retain(|l| secure::valid_author(db, &book, peer, l, "").unwrap_or(false));
+                    Ok(())
+                })?;
                 let Receipt {
                     saved,
                     wakes,
@@ -1150,6 +1376,9 @@ mod tests {
 
     pub(super) fn line(i: usize, author: &str) -> Line {
         Line {
+            signature: String::new(),
+            leave: false,
+            card: None,
             id: format!("{i:032x}"),
             at: i as u64,
             author: author.into(),
@@ -1291,6 +1520,7 @@ mod tests {
         let mut msg = line(1, "a");
         msg.thread = format!("group:a:{:032x}", 1);
         let g = Group {
+            policy: None,
             host: "a".into(),
             title: "Team".into(),
             members: ["a", "b", "b2", "c"].map(str::to_string).into(),

@@ -1195,6 +1195,7 @@ fn persist_drive_reconnects(
 /// chunks stream into, where it lives, and progress accounting for the
 /// `allmystuff://file-progress` events.
 struct DownloadSink {
+    chat_stream: Option<chat::stream::Stream>,
     file: std::fs::File,
     /// In-progress bytes. Ordinary downloads write directly to their final
     /// destination; open-cache entries use a private `.part` path and rename
@@ -16316,7 +16317,7 @@ impl Mesh {
                 | FileEvent::Mkdir { .. }
                 | FileEvent::Rename { .. }
                 | FileEvent::Delete { .. } => {
-                    self.start_files_request_in_root(&frame.route, from, frame.event, root);
+                    self.start_files_request_in_root(&frame.route, from, frame.event, root, None);
                 }
                 // Response kinds (and `Fetch`, which only a `:shared` route
                 // serves) landing on the files host are a confused peer.
@@ -16358,7 +16359,7 @@ impl Mesh {
     /// unlike a shell, a request/response op is simply retried by the
     /// viewer.
     fn start_files_request(self: &Arc<Self>, route_id: &str, peer: &str, event: FileEvent) {
-        self.start_files_request_in_root(route_id, peer, event, None);
+        self.start_files_request_in_root(route_id, peer, event, None, None);
     }
 
     fn start_files_request_in_root(
@@ -16367,6 +16368,7 @@ impl Mesh {
         peer: &str,
         event: FileEvent,
         root: Option<std::path::PathBuf>,
+        mut chat_stream: Option<chat::stream::Stream>,
     ) {
         let excluded_volume_mounts = if matches!(&event, FileEvent::Volumes { .. }) {
             self.drive_mounts
@@ -16384,7 +16386,18 @@ impl Mesh {
         let rid = route_id.to_string();
         let peer = peer.to_string();
         crate::spawn(async move {
-            while let Some(ev) = rx.recv().await {
+            while let Some(mut ev) = rx.recv().await {
+                if let (
+                    Some(cipher),
+                    FileEvent::Chunk {
+                        data, total, eof, ..
+                    },
+                ) = (&mut chat_stream, &mut ev)
+                {
+                    if !cipher.seal(data, *total, *eof) {
+                        return;
+                    }
+                }
                 let seq = mesh.file_seq.fetch_add(1, Ordering::Relaxed);
                 let frame = FileFrame::new(&rid, seq, ev);
                 let Ok(payload) = serde_json::to_value(&frame) else {
@@ -16451,6 +16464,12 @@ impl Mesh {
             }
             r.peer.to_string()
         };
+        let mut event = event;
+        if let FileEvent::Fetch { req, token } = &mut event {
+            if let Some(id) = token.strip_prefix("chat:") {
+                *token = self.prepare_chat_download(&route_id, &peer, *req, id)?;
+            }
+        }
         let seq = self.file_seq.fetch_add(1, Ordering::Relaxed);
         let frame = FileFrame::new(&route_id, seq, event);
         let payload = serde_json::to_value(&frame).map_err(|e| e.to_string())?;
@@ -19125,6 +19144,7 @@ impl Mesh {
                 cache_entry: None,
                 written: 0,
                 reported_total: None,
+                chat_stream: None,
                 last_progress: std::time::Instant::now(),
             },
         );
@@ -19188,6 +19208,7 @@ impl Mesh {
                 cache_entry: Some(entry.clone()),
                 written: 0,
                 reported_total: None,
+                chat_stream: None,
                 last_progress: std::time::Instant::now(),
             },
         );
@@ -19229,7 +19250,14 @@ impl Mesh {
         let Some(sink) = map.get_mut(&key) else {
             return false;
         };
-        if let Err(e) = sink.write_chunk(data, *total, *eof) {
+        let plaintext = sink
+            .chat_stream
+            .as_mut()
+            .map(|s| s.decrypt(data, *total, *eof))
+            .transpose();
+        if let Err(e) = plaintext
+            .and_then(|bytes| sink.write_chunk(bytes.as_deref().unwrap_or(data), *total, *eof))
+        {
             let failed = map.remove(&key);
             drop(map);
             if let Some(failed) = failed {
@@ -24397,6 +24425,7 @@ mod tests {
             cache_entry: None,
             written: 0,
             reported_total: None,
+            chat_stream: None,
             last_progress: std::time::Instant::now(),
         };
         sink.write_chunk(b"abc", 6, false).unwrap();
@@ -24464,6 +24493,7 @@ mod tests {
             cache_entry: None,
             written: 0,
             reported_total: None,
+            chat_stream: None,
             last_progress: std::time::Instant::now(),
         };
         let plane = crate::files::FilesPlane::new();

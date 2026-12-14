@@ -53,7 +53,7 @@
       <button class="danger" onclick={()=>set("block","1")}>Block messages</button>
     {:else if mode==="forward" && message}
       <strong>Forward text to</strong>
-      {#each inbox.threads.filter(t=>t.key!==key && !t.room && !t.unavailable && inbox.prefs[t.key]?.block!=="1") as t (t.key)}
+      {#each inbox.threads.filter(t=>t.key!==key && !t.room && !t.inactive && !t.unavailable && inbox.prefs[t.key]?.block!=="1") as t (t.key)}
         <button onclick={()=>message && forward(message,t)}>{t.title}{t.hint?" · "+t.hint:""}</button>
       {:else}<p>No other conversations available.</p>{/each}
     {:else if mode==="alias"}
@@ -76,11 +76,11 @@
       </div>
       <button onclick={()=>{if(message)compose("reply",message);close();}}>Reply</button>
       <button onclick={()=>run(()=>clipboardWrite(message!.text))}>Copy text</button>
-      {#if !message.attachment}<button onclick={()=>mode="forward"}>Forward</button>{/if}
+      {#if !message.attachment && !message.card}<button onclick={()=>mode="forward"}>Forward</button>{/if}
       <button onclick={()=>set("bookmark",message?.bookmarked?"0":"1",message?.id)}>{message.bookmarked?"Unpin from Saved":"Pin to Saved"}</button>
       {#if message.author===inbox.me && !message.attachment}
         <hr/>
-        <button onclick={()=>{if(message)compose("edit",message);close();}}>Edit</button>
+        {#if !message.card}<button onclick={()=>{if(message)compose("edit",message);close();}}>Edit</button>{/if}
         <button class="danger" onclick={()=>mode="delete"}>Delete…</button>
       {/if}
     {:else}

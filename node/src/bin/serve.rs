@@ -43,6 +43,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+#[path = "serve/launchd_log.rs"]
+mod launchd_log;
+
 use allmystuff_node::control_client::ControlClient;
 use allmystuff_node::daemon_spawn::{self, DaemonChild};
 use allmystuff_node::mesh::Mesh;
@@ -420,6 +424,10 @@ async fn run<F: Future<Output = ()>>(
     wait_for_existing_owner: bool,
     shutdown: F,
 ) -> ExitCode {
+    #[cfg(target_os = "macos")]
+    if wait_for_existing_owner {
+        launchd_log::start();
+    }
     let runtime_owner = node_control::RuntimeOwner::current();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

@@ -391,3 +391,22 @@ test("a multi-item edit preserves all unrelated original scopes, including parti
   assert.deepEqual(diffSelection(draft).changes,[]);
   assert.deepEqual(diffSelection(toggleChoice(draft,options[0].key)).next,original.slice(2));
 });
+
+test("dismissed console parts stay together and separate from outgoing and active items", () => {
+  const sender = {id:"person:desk",name:"Studio"};
+  const machine = () => undefined;
+  const saved = [{person:sender,nodes:[],out_grants:[row("me","terminal","generic").grant],
+    in_grants:[row("desk","site:10","generic").grant],
+    dismissed_grants:[row("desk","screen","display").grant,row("desk","control","input").grant]},
+    {person:{id:"person:other",name:"Studio"},nodes:[],out_grants:[],
+     in_grants:[row("other","screen","display").grant]}];
+  const records = sharingRecords([],saved,machine);
+  const rows = sharingConnections(records,[],"me",p=>({key:p.id,label:p.name}),machine,canon);
+  const studio = rows.find(c=>c.id===sender.id);
+  assert.equal(itemCount(studio.incoming),1);
+  assert.equal(itemCount(studio.outgoing),1);
+  assert.equal(itemCount(studio.dismissed),1);
+  assert.equal(studio.dismissed[0].items[0].label,"Remote Control");
+  assert.equal(studio.dismissed[0].items[0].rows.length,2);
+  assert.equal(itemCount(rows.find(c=>c.id==="person:other").dismissed),0);
+});

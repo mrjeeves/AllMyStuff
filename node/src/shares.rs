@@ -65,6 +65,8 @@ pub struct ShareSnapshot {
     pub grants: Vec<Grant>,
     pub out_grants: Vec<Grant>,
     pub in_grants: Vec<Grant>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dismissed_grants: Vec<Grant>,
 }
 
 /// The durable part of the record.
@@ -561,6 +563,7 @@ fn snapshot(row: &PersistedShare) -> ShareSnapshot {
         grants: union_grants(row),
         out_grants: row.out_grants.clone(),
         in_grants: row.in_grants.clone(),
+        dismissed_grants: Vec::new(),
     }
 }
 

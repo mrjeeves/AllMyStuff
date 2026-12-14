@@ -88,6 +88,7 @@ export async function sharingConnection(payload:
   | { action: "invite"; number: string }
   | { action: "accept" | "decline"; ticket: string }
   | { action: "replace"; id: string; source: string; grants: Grant[]; expected: string[] }
+  | { action: "dismiss" | "restore"; items: { source: string; id: string }[] }
   | { action: "remove"; id: string }
 ) {
   const { invoke } = await import("@tauri-apps/api/core");

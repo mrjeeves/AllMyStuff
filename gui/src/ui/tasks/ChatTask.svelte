@@ -39,11 +39,14 @@
     fleets.flatMap(t=>t.peers).find(p=>p.id===id)?.label ?? id.slice(0,8);
   const label = (t:Conversation) => t.kind==="room" ? "Room" : t.kind==="group" ? "Group" : t.key==="own" ? "Your fleet" : "Fleet";
   const last = (t:Conversation) => t.room ? app.roomChat[t.room.id]?.at(-1) : latest.get(t.key);
+  const newMeshChat = (t:Conversation) => !last(t) && (t.key.startsWith("fleet:mesh:") || t.unavailable==="upgrade");
   const rows = $derived.by(()=>{
     const term=query.trim().toLowerCase();
     return inbox.threads.filter(t=>[t.title,t.hint,label(t),last(t)?.text,...t.peers.map(p=>p.label)]
-      .join(" ").toLowerCase().includes(term)).sort((a,b)=>(last(b)?.at??0)-(last(a)?.at??0));
+      .join(" ").toLowerCase().includes(term)).sort((a,b)=>
+        (last(b)?.at??0)-(last(a)?.at??0) || Number(newMeshChat(a))-Number(newMeshChat(b)));
   });
+  const firstVisible = $derived(rows.find(newMeshChat));
   const target = $derived(current?.peers.find(p=>p.id===inbox.target));
   const lines = $derived.by((): ChatLine[] => {
     if(!current?.room) return inbox.messages;
@@ -152,7 +155,6 @@
   <aside>
     <div class="tools">
       <h1>Chat</h1>
-      <button class="icon" title="Connect a fleet" aria-label="Connect a fleet" onclick={()=>{menu=false;connecting=true;}}><Icon name="sharing"/></button>
       <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
       <button class="icon more" title="Chat and room options" aria-label="Chat and room options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
@@ -168,27 +170,28 @@
     {#if app.direct.requests.length}
       <button class="btn small" onclick={()=>connecting=true}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
     {/if}
-    <label class="find"><Icon name="search" size={16}/><input aria-label="Search chats" placeholder="Search chats or devices" bind:value={query}/></label>
+    <label class="find"><Icon name="search" size={16}/><input aria-label="Search chats" placeholder="Search chats, fleets or devices" bind:value={query}/></label>
     <nav aria-label="Conversations">
       {#each rows as t (t.key)}
         {@const line=last(t)}
+        {#if t===firstVisible}<h3 class="visible">On your meshes</h3>{/if}
         {@const unread=t.room ? app.roomUnread[t.room.id] : inbox.unread[t.key]}
         <div class="row" class:active={key===t.key}>
           <button class="person" aria-pressed={key===t.key} onclick={()=>choose(t)}>
             {@render avatar(t)}
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if line}<time>{stamp(line.at)}</time>{/if}</span>
-              <small>{t.hint||label(t)} · {t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}</small>
+              <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
               {#if line}<span class="preview">{line.text}</span>{/if}
             </span>
             {#if unread}<b aria-label="Unread" class="dot"></b>{/if}
           </button>
-          {#if t.kind==="fleet" && t.peers.length}
+          {#if !t.unavailable && t.kind==="fleet" && t.peers.length}
             <button class="disclose" aria-label={"Devices in "+t.title} aria-expanded={openDevices===t.key}
               onclick={()=>openDevices=openDevices===t.key?"":t.key}><Icon name="next" size={15}/></button>
           {/if}
         </div>
-        {#if t.kind==="fleet" && (openDevices===t.key || query && t.peers.some(p=>p.label.toLowerCase().includes(query.toLowerCase())))}
+        {#if !t.unavailable && t.kind==="fleet" && (openDevices===t.key || query && t.peers.some(p=>p.label.toLowerCase().includes(query.toLowerCase())))}
           <div class="tree">
             {#each t.peers as p (p.id)}
               <button class:selected={key===t.key && inbox.target===p.id} onclick={()=>choose(t,p.id)} title="Highlight this device for everyone in the fleet">
@@ -198,9 +201,10 @@
           </div>
         {/if}
       {:else}
-        <p class="hint">{query?"No matching conversations":"Connect a fleet or create a room to get started."}</p>
+        <p class="hint">{query?"No matching conversations":"Fleets on your meshes appear here automatically."}</p>
       {/each}
     </nav>
+    <div class="fallback">Can’t see a fleet? <button onclick={()=>{menu=false;connecting=true;}}>Connect by number</button></div>
     {#if inbox.error && !current}<p class="error hint" role="alert">{inbox.error}</p>{/if}
   </aside>
 
@@ -214,9 +218,11 @@
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
             <small>{label(current)} · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
           </div>
+          {#if !current.unavailable}
           <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" onclick={startCall}>
             <Icon name="remote" size={16}/>{call?"Open room":"Start call"}
           </button>
+          {/if}
         {/if}
       </header>
       {#if group}
@@ -224,7 +230,7 @@
           <label>Group name<input placeholder="Design team" bind:value={name} maxlength="80"/></label>
           <h3>Invite fleets</h3>
           <p>Everyone in your fleet is included. Choose the other fleets to invite. This device hosts the group and relays messages when connected.</p>
-          {#each fleets.filter(f=>f.key!=="own") as f}
+          {#each fleets.filter(f=>f.key!=="own" && !f.unavailable) as f}
             <label class="pick"><input type="checkbox" value={f.key} bind:group={chosen}/>{@render avatar(f)} {f.title} {f.hint??""} <small>{f.peers.length} devices</small></label>
           {:else}
             <button class="btn" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
@@ -251,13 +257,17 @@
           {:else}
             <div class="empty">{@render avatar(current)}
               <h2>{current.title}</h2>
-              <p>{current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
+              <p>{current.unavailable==="upgrade" ? "Update AllMyStuff on both sides to chat over a shared mesh, or connect by number." : current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
             </div>
           {/each}
         </div>
       {/if}
       <footer>
         {#if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
+        {#if !group && current?.unavailable}
+          {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
+          <button class="btn" onclick={()=>connecting=true}>Connect by number</button>
+        {:else}
         {#if !group && needsUpdate.length}
           <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Update AMS to receive Chat messages</small>
         {/if}
@@ -276,10 +286,11 @@
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
           <button class="send" aria-label="Send message" disabled={busy||!draft.trim()} onclick={send}><Icon name="up" size={20}/></button>
         </div>
+        {/if}
       </footer>
     {:else}
       <div class="empty"><Icon name="rooms" size={42}/><h2>Start a conversation</h2>
-        <p>Connect using a nine-digit number, or join a room with an ID.</p>
+        <p>Choose a fleet on your mesh to start chatting. If you don’t share a mesh, connect with a nine-digit number.</p>
         <button class="btn primary" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
         <button class="btn" onclick={()=>app.roomsDialog="join"}>Join with an ID</button>
       </div>
@@ -311,6 +322,9 @@
   .find:focus-within,.compose:focus-within{border-color:var(--accent)}
   nav,.log,.new{min-height:0;overflow:auto;flex:1;scrollbar-gutter:stable}
   nav{padding:0 .4em 1em .65em}
+  .visible{font-size:.88em;color:var(--ink-soft);margin:1em .9em .55em}
+  .fallback{border-top:1px solid var(--line);padding:1em .6em;text-align:center;font-size:.9em}
+  .fallback button{color:var(--accent-ink);padding:.3em;font-weight:650;border-radius:.5em}
   .row{gap:0;border-radius:1em;margin-bottom:.28em}
   .row:hover{background:var(--surface-2)}
   .row.active{background:linear-gradient(115deg,var(--accent-soft),#b66bff18);box-shadow:inset 0 0 0 1px #fc65bf50}

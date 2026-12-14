@@ -50,7 +50,8 @@ in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
 | Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
 | Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
 
-Use **Connect a fleet** in Chat or Sharing to find each other by number.
+Open **Chat** and pick a fleet on a shared mesh to start a conversation.
+If you can’t see each other, connect by number in Chat or Sharing.
 Entering that number in Support requests a help session instead.
 
 ## Install

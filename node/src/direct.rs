@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 pub(super) const CHANNEL: &str = "allmystuff/direct/v1";
+#[path = "incoming.rs"]
+mod incoming;
 const TTL: u64 = 180;
 const MAX_DEVICES: usize = 128;
 const PREFIX: &str = "ams-direct-";
@@ -252,6 +254,10 @@ enum Wire {
         error: Option<String>,
         grants: Vec<Grant>,
     },
+    Incoming {
+        changes: incoming::Preferences,
+        request: bool,
+    },
     Grants {
         grants: Vec<Grant>,
     },
@@ -281,6 +287,8 @@ struct Saved {
     links: Vec<Link>,
     #[serde(default)]
     retired: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    incoming: HashMap<String, incoming::Preferences>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -855,6 +863,11 @@ impl Mesh {
                     .map_err(|_| "Missing previous selection")?;
                 self.direct_edit(id, source, expected, grants).await?;
             }
+            "dismiss" | "restore" => {
+                let items = serde_json::from_value(args["items"].clone())
+                    .map_err(|_| "Choose received items")?;
+                self.change_incoming(items, action == "dismiss")?;
+            }
             "remove" => {
                 let id = args["id"].as_str().unwrap_or("");
                 let me = self.direct_me()?;
@@ -1082,8 +1095,18 @@ impl Mesh {
         }
     }
 
+    pub(super) fn fleet_services_ready(self: &Arc<Self>, network: &str, peer: &str) {
+        let peer = pubkey_part(peer);
+        self.chat_peer_ready(network, peer);
+        if self.direct_me().is_ok_and(|me| me != peer) {
+            self.sync_incoming(network, peer);
+        }
+    }
+
     pub(super) async fn direct_peer_ready(self: &Arc<Self>, network: &str, peer: &str) {
-        if managed(network) || self.is_fleet_network(network) {
+        if self.is_fleet_network(network) {
+            self.fleet_services_ready(network, peer);
+        } else {
             self.chat_peer_ready(network, peer);
         }
         if managed(network) {
@@ -1537,6 +1560,9 @@ impl Mesh {
                     && self.direct.inner.lock().saved.retired.contains(&id) =>
             {
                 self.direct_background(network.into(), peer.into(), Wire::Remove { id });
+            }
+            Wire::Incoming { changes, request } => {
+                self.receive_incoming(network, peer, changes, request)?;
             }
             Wire::MeshInventory { entries, reply }
                 if self.is_fleet_network(network)

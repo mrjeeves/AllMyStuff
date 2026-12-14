@@ -8,9 +8,11 @@ export type ChatLine = {
   group?: { title: string; host: string; members: string[] } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
+export type MeshContact = { key: string; thread: string; name: string };
 export type Conversation = {
   key: string; title: string; kind: "fleet" | "group" | "room";
   peers: Contact[]; room?: VirtualRoom; hint?: string;
+  unavailable?: "offline" | "upgrade";
 };
 export type Directory = {
   me: string;
@@ -18,6 +20,8 @@ export type Directory = {
   name: string;
   members: OwnedMember[];
   links: DirectConnection[];
+  visible?: MeshContact[];
+  legacy?: MeshContact[];
   contact: (id: string, label?: string) => Contact | null;
   canonical: (id: string) => string;
 };
@@ -44,7 +48,29 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
     threads.push({ key:"fleet:" + link.id, title:link.remote.name || "Connected fleet", kind:"fleet",
       peers:contacts(link.remote.devices) });
   }
+  // Only the node can assign a routable mesh conversation. Display labels
+  // and cached fleet IDs are useful for finding older peers, never for sending.
+  const listed = new Set(threads.flatMap(t => t.peers.map(p => p.id)));
+  const meshThreads = new Map<string, Conversation>();
+  for (const entry of [...(book.visible ?? []), ...(book.legacy ?? [])].sort((a,b) => a.key.localeCompare(b.key))) {
+    const [device] = contacts([entry]);
+    if (!device || listed.has(device.id)) continue;
+    listed.add(device.id);
+    const row = meshThreads.get(entry.thread) ?? {
+      key:entry.thread, title:entry.name, kind:"fleet", peers:[] as Contact[],
+      unavailable:entry.thread.startsWith("upgrade:") ? "upgrade" : undefined,
+    };
+    row.peers.push(device);
+    meshThreads.set(entry.thread, row);
+  }
+  for (const row of meshThreads.values()) row.peers.sort((a,b) => a.label.localeCompare(b.label));
+  threads.push(...[...meshThreads.values()].sort((a,b) => a.title.localeCompare(b.title) || a.key.localeCompare(b.key)));
+  const own = new Set([me,...members.map(m=>canonical(m.device))]);
   for (const line of latest) {
+    if (!line.group && line.thread.startsWith("fleet:mesh:") && !meshThreads.has(line.thread)) {
+      threads.push({key:line.thread, title:own.has(line.author) ? "Fleet conversation" : line.name,
+        kind:"fleet", peers:[], unavailable:"offline"});
+    }
     if (!line.group) continue;
     threads.push({key:line.thread,title:line.group.title,kind:"group",
       peers:contacts(line.group.members.map(key => ({key})))});
@@ -58,6 +84,7 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
 }
 
 export function address(conversation: Conversation, target: string | null) {
+  if (conversation.unavailable) throw Error("No shared mesh available for this conversation.");
   if (target && (conversation.kind !== "fleet" || !conversation.peers.some(p => p.id === target))) {
     throw Error("Choose a device in this fleet.");
   }

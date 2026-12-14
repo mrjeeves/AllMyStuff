@@ -33,7 +33,7 @@ export function sharingDirectory() {
   const visible = new Set(options.map(f => f.key));
   const available = app.catalog.nodes.filter(n => !app.isMyDevice(n.id) && app.canReceiveShare(n.id)
     && visible.has(app.receiverFleet(n.id)?.key ?? ""));
-  const records = app.sharingRecords.filter(p => p.sharedByYou.length || p.sharedWithYou.length || p.nodes.length);
+  const records = app.sharingRecords.filter(p => p.sharedByYou.length || p.sharedWithYou.length || p.dismissed?.length || p.nodes.length);
   const inventory = Object.entries(app.direct.meshSources ?? {}).flatMap(([source, entries]) =>
     !app.isMyDevice(source) ? [] : entries.flatMap(r => {
       const node = app.machineByAnyId(r.nodes[0]);

@@ -1,15 +1,17 @@
 import { app, canonicalNodeId } from "./store.svelte";
+import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, mergeHistory, type ChatLine, type Conversation } from "./chat";
+import { chatDirectory, mergeHistory, type ChatLine, type Conversation, type MeshContact } from "./chat";
 import { sharingFleetHints } from "./device-shares";
 
-type Snapshot = { lines:ChatLine[]; reveal:boolean };
+type Snapshot = { lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
 }
 
 class Inbox {
+  visible = $state.raw<MeshContact[]>([]);
   latest = $state.raw<ChatLine[]>([]);
   reveal = $state(false);
   selected = $state("");
@@ -28,12 +30,21 @@ class Inbox {
   me = $derived(canonicalNodeId(app.localId));
   ownDevices = $derived(new Set([this.me,...(app.ownedFleet?.members ?? []).map(m=>canonicalNodeId(m.device))]));
   threads = $derived.by(() => {
+    const seen = new Set([...this.visible.map(p=>p.key),...app.direct.links.flatMap(l=>l.remote.devices.map(p=>p.key))]
+      .map(key=>app.receiverFleet(key)?.key).filter(Boolean));
+    const legacy: MeshContact[] = [];
+    for (const node of app.catalog.nodes) {
+      if (!node.online || !isAppNode(node) || !node.fleetId || app.isMyDevice(node.id) ||
+          app.isKvm(node) || app.isCecOnlyNode(node) || app.isCecCustomer(node.id)) continue;
+      const fleet = app.receiverFleet(node.id);
+      if (fleet && !seen.has(fleet.key)) legacy.push({key:node.id, thread:"upgrade:"+fleet.key,name:fleet.label});
+    }
     const rows = chatDirectory({
       me:this.me, mine:app.inFleet, name:app.fleetName, members:app.ownedFleet?.members ?? [],
-      links:app.direct.links, canonical:canonicalNodeId,
+      links:app.direct.links, canonical:canonicalNodeId, visible:this.visible, legacy,
       contact:(id,label)=>{
         const n=app.machineByAnyId(id);
-        if (app.isKvm(n) || app.isCecCustomer(id)) return null;
+        if (app.isKvm(n) || app.isCecCustomer(id) || (n && app.isCecOnlyNode(n))) return null;
         return {id,label:n?.label || label || id.slice(0,9),online:!!n?.online};
       },
     },app.rooms,this.latest);
@@ -68,16 +79,17 @@ class Inbox {
       this.reveal=false;
       this.version++;
       this.view++;
-      this.latest=[];this.messages=[];this.selected="";this.target=null;
+      this.visible=[];this.latest=[];this.messages=[];this.selected="";this.target=null;
       this.drafts={};this.unread={};
       try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
     }
     const n=++this.version;
     try {
-      const result=isTauri()?await request<Snapshot>({action:"list"}):{
+      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list"}):{
         reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
       };
       if(n!==this.version)return;
+      this.visible=result.visible ?? [];
       this.latest=result.lines;
       this.reveal=result.reveal;
       this.error="";
@@ -99,10 +111,11 @@ class Inbox {
     this.target=target;
     if(row.key===this.selected)return;
     this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
-    if(!row.room)await this.load();
+    if(!row.room && row.unavailable!=="upgrade")await this.load();
   }
 
   async load(older=false){
+    if (this.selected.startsWith("upgrade:")) return;
     const key=this.selected,n=++this.view;
     const before=older ? this.messages[0]?.seq : undefined;
     try{

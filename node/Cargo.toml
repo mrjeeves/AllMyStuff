@@ -119,6 +119,9 @@ dirs = "5"
 parking_lot = "0.12"
 rusqlite = { version = "0.32", features = ["bundled"] }
 sha2 = "0.10"
+# Bind shared-mesh chat identities to the authenticated device, independently
+# of display names and other peers' self-reported fleet IDs.
+ring = "0.17"
 bytes = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls"] }
 futures-util = "0.3"

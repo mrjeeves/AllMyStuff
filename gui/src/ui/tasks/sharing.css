@@ -196,3 +196,14 @@
 @container ams-share (max-width:510px){
   #ams-inline-sharing .cell .check{width:auto}
 }
+
+#ams-inline-sharing .bulk{margin-left:auto}
+#ams-inline-sharing .receivedItem{display:inline-flex;align-items:stretch;max-width:100%;border:1px solid #28414e;background:#0e222d;border-radius:9px}
+#ams-inline-sharing .receivedItem .launch{border:0;border-radius:8px 0 0 8px}
+#ams-inline-sharing .receivedItem .hrow{font-size:.9em;padding:6px 10px;color:var(--soft);overflow-wrap:anywhere}
+#ams-inline-sharing .visibility{min-width:32px;padding:4px 10px;color:var(--sea);border-left:1px solid #28414e;border-radius:0 8px 8px 0}
+#ams-inline-sharing .launch+.visibility{font-size:1.18em;color:var(--soft)}
+#ams-inline-sharing .visibility:enabled:hover,#ams-inline-sharing .archive.active{background:#17363e;color:#9efff8}
+#ams-inline-sharing .launch+.visibility:enabled:hover{background:#40192e;color:#ff95b8}
+#ams-inline-sharing .receivedItem .visibility{min-height:32px}
+@container ams-share (max-width: 600px){#ams-inline-sharing .receivedItem .visibility{min-width:44px;min-height:44px}}

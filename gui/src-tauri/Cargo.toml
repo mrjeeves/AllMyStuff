@@ -93,6 +93,9 @@ allmystuff-service = { path = "../../crates/allmystuff-service" }
 # (wake.rs); pipewire consumes the portal's stream. All four crates are
 # already in the resolved tree (Tauri's Linux stack; xcap links the same
 # pipewire), so this adds features, not second compiles.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+notify-rust = { version = "=4.18.2", default-features = false, features = ["z-with-tokio"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 libc = "0.2"
@@ -120,6 +123,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResp
 # kill-on-close — daemon_spawn::tie_daemon_lifetime), same story: the
 # version the tree already resolves.
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.8.1"
 clipboard-win = "5.4"
 windows = { version = "0.61", features = [
     "Win32_Foundation",

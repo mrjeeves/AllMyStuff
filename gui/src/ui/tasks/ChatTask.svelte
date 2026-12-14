@@ -80,9 +80,20 @@
     void expanded;
     void logHeight;
     if (!t || group || !focused || !layoutWidth || !log?.clientWidth) return;
+    inbox.reading=t.key;
     if(t.room) {
       if(app.roomUnread[t.room.id])app.roomUnread[t.room.id]=0;
     } else if(lines.length) inbox.read(t.key);
+    return ()=>{inbox.reading="";};
+  });
+  $effect(()=>{
+    const key=inbox.jumpTo;
+    if (!key) return;
+    const row=inbox.threads.find(t=>t.key===key);
+    untrack(()=>{
+      inbox.jumpTo="";
+      if (row) {query="";connecting=false;void choose(row);}
+    });
   });
   $effect(()=>{
     const box=log;

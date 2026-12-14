@@ -468,6 +468,21 @@ messages when the desktop app is closed.
 Choose **Start call** to open a room. Its live chat and file offers belong
 to that session and stay separate from the saved conversation.
 
+### Notifications
+
+Open **Settings → Notifications** on each device. On desktop, alerts are on
+by default while AllMyStuff is running, including in the tray. On mobile
+and in supported browsers, enable them there and allow the system prompt.
+Use **Send test notification** to check delivery without contacting anyone.
+The app must be running and receiving messages. There is no push service
+for a closed app or a suspended phone.
+
+Choose Chat, Support messages, and Support requests and decisions separately.
+Previews show the sender and message text wherever your system displays
+notifications, including the lock screen. Turn off **Show message previews**
+to keep the sender visible and hide the text. Opening a notification never
+grants access. Review the request and verify the code inside AllMyStuff.
+
 ## Rooms
 
 Open **Tasks → Chat → •••** and choose **Create room**, **Join with an ID**,

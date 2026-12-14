@@ -3,6 +3,7 @@
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
   import { onMount, untrack } from "svelte";
+  import { startNotifications } from "../notifications.svelte";
   import { inbox } from "../chat.svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
@@ -84,6 +85,7 @@
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
+  onMount(() => mainWindow ? startNotifications() : undefined);
   onMount(() => mainWindow ? inbox.connect() : undefined);
   $effect(() => {
     if (!mainWindow) return;

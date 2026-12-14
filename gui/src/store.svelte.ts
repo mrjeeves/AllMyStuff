@@ -5,6 +5,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // components call. The connection rules live in `catalog.ts`; this layer
 // is about *intent* and *feedback*.
 
+import { incomingSupport, notify } from "./notifications";
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
 import { driveAlertsKey, readDriveAlerts, writeDriveAlerts } from "./files-mapped-drives";
@@ -322,6 +323,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "notifications"
   | "agents"
   | "chat"
   | "font_size"
@@ -1760,7 +1762,19 @@ class AppStore {
       this.cecSessions = [session, ...this.cecSessions.filter((item) => item.sessionId !== session.sessionId)];
       this.finishCecDial(session);
     });
-    await onCecChat((event) => this.appendChat(event.peer, event.message));
+    await onCecChat(({ peer, message }) => {
+      // The node echoes outgoing lines too. Its sender role is determined
+      // by the dialed directory, just as in cec_chat_send.
+      const customer = this.cecPeerFor(peer);
+      const grant = this.cecGrantList.find(g => sameMachine(g.technician, peer));
+      const active = this.cecSessions.find(s => s.node && sameMachine(s.node, peer) && s.state === "active");
+      const incoming = incomingSupport(message.from, !!customer, !!(grant || active));
+      if (incoming && !this.chatThread(peer).some(m => m.id === message.id)) {
+        notify({kind: "supportChat", id: message.id, peer, text: message.text,
+          sender: customer ? this.cecCustomerName(customer) : grant?.agent_name || active?.name || "Technician"});
+      }
+      this.appendChat(peer, message);
+    });
     this.loadRooms();
     if (!isTauri()) {
       this.seedDemoFleet();
@@ -1922,6 +1936,7 @@ class AppStore {
     // list; a session/grant change keeps the tab in step. (The tab's visibility
     // is the manual keyboard-gesture reveal — it isn't driven by these events.)
     await onCecRequest((r) => {
+      notify({kind: "request", id: r.session_id, sender: r.agent_name || "A technician", control: r.want_control});
       this.cecRequests = [r, ...this.cecRequests.filter((p) => p.tech !== r.tech)];
       this.toast("info", `${r.agent_name || "A technician"} is trying to connect (code ${r.verification_code})`);
     });
@@ -8557,6 +8572,12 @@ class AppStore {
   // The rooms plane's local helpers.
 
   private appendRoomChat(roomId: string, line: RoomChatLine) {
+    if (line.from && !this.isMe(line.from)) {
+      const { who, machine } = this.roomChatWho(line);
+      notify({kind: "chat", id: line.from + ":" + line.at, thread: "room:" + roomId,
+        sender: who + (machine ? " · " + machine : ""), text: line.text,
+        context: this.rooms.find(r => r.id === roomId)?.name});
+    }
     this.roomChat = {
       ...this.roomChat,
       [roomId]: [...(this.roomChat[roomId] ?? []), line].slice(-200),
@@ -9848,6 +9869,11 @@ class AppStore {
       ? pending.sessionId === session.sessionId
       : !!session.node && this.isSameMachine(pending.node, session.node);
     if (!matches) return;
+    if (session.state === "active" || session.state === "denied") {
+      const customer = this.cecPeerFor(pending.node);
+      notify({kind: session.state === "active" ? "approved" : "declined", id: session.sessionId,
+        sender: customer ? this.cecCustomerName(customer) : "The user"});
+    }
     if (session.state === "active") {
       this.cecAwaitingApproval = null;
       const peer = canonicalNodeId(pending.node);

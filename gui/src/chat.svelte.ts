@@ -1,7 +1,7 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, mergeHistory, unreadSummary, type ChatPrefs, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatPrefs, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
@@ -44,15 +44,11 @@ class Inbox {
   me = $derived(canonicalNodeId(app.localId));
   ownDevices = $derived(new Set([this.me,...(app.ownedFleet?.members ?? []).map(m=>canonicalNodeId(m.device))]));
   threads = $derived.by(() => {
-    const seen = new Set([...this.visible.map(p=>p.key),...app.direct.links.flatMap(l=>l.remote.devices.map(p=>p.key))]
-      .map(key=>app.receiverFleet(key)?.key).filter(Boolean));
-    const legacy: MeshContact[] = [];
-    for (const node of app.catalog.nodes) {
-      if (!node.online || !isAppNode(node) || !node.fleetId || app.isMyDevice(node.id) ||
-          app.isKvm(node) || app.isCecOnlyNode(node) || app.isCecCustomer(node.id)) continue;
-      const fleet = app.receiverFleet(node.id);
-      if (fleet && !seen.has(fleet.key)) legacy.push({key:node.id, thread:"upgrade:"+fleet.key,name:fleet.label});
-    }
+    const candidates = app.catalog.nodes.filter(node =>
+      node.online && isAppNode(node) && !app.isMyDevice(node.id) && !app.isKvm(node) &&
+      !app.isCecOnlyNode(node) && !app.isCecCustomer(node.id)
+    ).map(node => node.id);
+    const legacy = upgradeContacts(candidates, app.deviceFleets, this.visible, canonicalNodeId);
     const rows = chatDirectory({
       me:this.me, mine:app.inFleet, name:app.fleetName, members:app.ownedFleet?.members ?? [],
       links:app.direct.links, canonical:canonicalNodeId, visible:this.visible, legacy,

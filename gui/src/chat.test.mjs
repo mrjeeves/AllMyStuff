@@ -1,6 +1,7 @@
+import { deviceFleetIndex } from "./device-fleets.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { messageParts, reactionCounts, address, chatDirectory, mergeHistory, unreadSummary } from "./chat.ts";
+import { messageParts, reactionCounts, address, chatDirectory, upgradeContacts, mergeHistory, unreadSummary } from "./chat.ts";
 
 const makeLink = (id, me = "me") => ({
   id, local: { devices: [{ key: me }] },
@@ -51,6 +52,27 @@ test("shared meshes surface fleets without invitation, even with identical names
   assert.deepEqual(rows[3].peers.map(p=>p.id),["alex","alice"]);
   assert.deepEqual(address(rows[3],"alex"),{thread:"fleet:mesh:one",target:"alex"});
   assert.throws(()=>address(rows[3],"bob"));
+});
+
+test("Chat uses the Devices claimant chain for pre-ID fleets without granting a route", () => {
+  const nodes = [
+    {id:"old", label:"Old PC", fleetName:"Studio", owner:null},
+    {id:"member", label:"Laptop", owner:"old"},
+    {id:"other", label:"New PC", fleetName:"Studio", fleetId:"a".repeat(64)},
+    {id:"unknown", label:"Unclaimed", owner:null},
+  ];
+  const fleets = deviceFleetIndex({nodes, shares:[], profiles:new Map(), links:book.links,
+    local:"me", mine:new Set(["studio"])},book.canonical);
+  const ids = [...nodes.map(n=>n.id),"a-pc","me"];
+  const legacy = upgradeContacts(ids,fleets,[],book.canonical);
+  const rows = chatDirectory({...book,legacy},[],[]).filter(t=>t.unavailable);
+  assert.equal(rows.length,2);
+  const older = rows.find(t=>t.peers.length===2);
+  assert.equal(older.title,fleets.get("old").label);
+  assert.throws(()=>address(older,null));
+  const visible = [{key:"member",thread:"fleet:mesh:proof",name:"Studio"}];
+  const remaining = upgradeContacts(ids,fleets,visible,book.canonical);
+  assert.deepEqual(remaining.map(p=>p.key),["other"]);
 });
 
 test("legacy visibility and archived chats never manufacture a route", () => {

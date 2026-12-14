@@ -62,7 +62,7 @@
   let highlighted=$state("");
   let firstUnread=$state("");
   let holding:ReturnType<typeof setTimeout>|undefined;
-  const full=$derived(inbox.supportsChanges && !!current && !current.room && !group);
+  const full=$derived(inbox.supportsChanges && !!current && !current.room && current.unavailable!=="upgrade" && !group);
   const prefs=$derived(inbox.prefs[key]??{});
   const unreadFor=(t:Conversation)=>t.room?app.roomUnread[t.room.id]:inbox.unread[t.key];
   const pin=(t:Conversation)=>Number(inbox.prefs[t.key]?.pin)||0;
@@ -153,6 +153,8 @@
   });
   const isMine=(m:ChatLine)=>app.isMe(m.author) || (!current?.room && current?.key!=="own" && inbox.ownDevices.has(m.author));
   const selectedGroup = $derived(latest.get(key)?.group);
+  const canConnectByNumber = $derived(current?.unavailable!=="upgrade" ||
+    current.peers.some(p => app.machineByAnyId(p.id)?.features?.includes(FEATURE_CHAT)));
   const needsUpdate = $derived(current?.kind === "fleet" && isTauri()
     ? current.peers.filter(p => {
         const features = app.machineByAnyId(p.id)?.features;
@@ -175,7 +177,7 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || inbox.jumpTo || group || gallery || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || gallery || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     untrack(()=>{
       if (notifications.log.unread || notifications.loading) {
@@ -458,7 +460,7 @@
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
             <small>{label(current)} · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
           </div>
-          {#if !current.room && isTauri()}
+          {#if !current.room && current.unavailable!=="upgrade" && isTauri()}
             <button class="btn small" aria-pressed={gallery} title="Attachments in this conversation" onclick={()=>gallery=!gallery}>{gallery?"Messages":"Files"}</button>
           {/if}
           {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
@@ -531,7 +533,13 @@
             {:else}
             <div class="empty">{@render avatar(current)}
               <h2>{current.title}</h2>
-              <p>{current.unavailable==="upgrade" ? "Update AllMyStuff on both sides to chat over a shared mesh, or connect by number." : current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
+              {#if current.unavailable==="upgrade"}
+                <p>To chat on this mesh, update AllMyStuff on one of these devices.</p>
+                <p>{current.peers.map(p=>p.label).join(" · ")}</p>
+                {#if canConnectByNumber}<p>You can also connect by number with a device that supports Chat.</p>{/if}
+              {:else}
+                <p>{current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
+              {/if}
             </div>
             {/if}
           {/each}
@@ -557,7 +565,7 @@
           <button class="btn" onclick={()=>inbox.change(key,"block","0").catch(e=>error=String(e))}>Unblock this chat</button>
         {:else if !group && current?.unavailable}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
-          <button class="btn" onclick={()=>connecting=true}>Connect by number</button>
+          {#if canConnectByNumber}<button class="btn" onclick={()=>connecting=true}>Connect by number</button>{/if}
         {:else}
         {#if !group && needsUpdate.length}
           <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Update AMS to receive Chat messages</small>

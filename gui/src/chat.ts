@@ -1,3 +1,4 @@
+import type { FleetIdentity } from "./fleet-order";
 import type { DirectConnection } from "./tauri";
 import type { OwnedMember, VirtualRoom } from "./types";
 
@@ -32,6 +33,22 @@ export type Directory = {
   contact: (id: string, label?: string) => Contact | null;
   canonical: (id: string) => string;
 };
+
+// Devices can resolve older fleets through their claimant chain. Reuse that
+// display identity for discovery only. A verified sibling takes precedence.
+export function upgradeContacts(
+  candidates: string[], fleets: ReadonlyMap<string, FleetIdentity>,
+  visible: MeshContact[], canonical: Directory["canonical"],
+): MeshContact[] {
+  const verified = new Set(visible.map(peer => fleets.get(canonical(peer.key))?.key));
+  const contacts: MeshContact[] = [];
+  for (const id of candidates) {
+    const fleet = fleets.get(canonical(id));
+    if (!fleet?.key.startsWith("fleet:") || verified.has(fleet.key)) continue;
+    contacts.push({key:id, thread:"upgrade:"+fleet.key, name:fleet.label});
+  }
+  return contacts;
+}
 
 // A device is an attention target within one shared conversation. It never
 // replaces the fleet as recipient, even when it is the only device online.

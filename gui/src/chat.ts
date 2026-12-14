@@ -21,7 +21,7 @@ export type ChatLine = {
   withdrawn?: string;
   removed?: boolean;
   seq: number; id: string; thread: string; author: string;
-  at: number; text: string; name: string; device?: string | null; target?: string | null;
+  at: number; text: string; name: string; device?: string | null;
   saved?: boolean; unread?: number; replicated?:boolean; seen?:boolean;
   edited?:boolean; deleted?:boolean; bookmarked?:boolean;
   reactions?:{emoji:string;author:string}[];
@@ -64,8 +64,7 @@ export function upgradeContacts(
   return contacts;
 }
 
-// A device is an attention target within one shared conversation. It never
-// replaces the fleet as recipient, even when it is the only device online.
+// Keep the device list for presence and search. A fleet has one conversation.
 export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: ChatLine[]) {
   const threads: Conversation[] = [];
   const { me, mine, name, members, links, contact, canonical } = book;
@@ -149,13 +148,10 @@ export function unreadSummary(
   return { messages, chats, newest, label, exact };
 }
 
-export function address(conversation: Conversation, target: string | null) {
+export function address(conversation: Conversation) {
   if (conversation.inactive) throw Error("You are no longer in this group.");
   if (conversation.unavailable) throw Error("No shared mesh available for this conversation.");
-  if (target && (conversation.kind !== "fleet" || !conversation.peers.some(p => p.id === target))) {
-    throw Error("Choose a device in this fleet.");
-  }
-  return {thread:conversation.key,target};
+  return {thread:conversation.key};
 }
 
 export function mergeHistory(previous: ChatLine[], incoming: ChatLine[]) {

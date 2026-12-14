@@ -17,8 +17,7 @@ unrecoverable.
 
 ## Who can read a message?
 
-A fleet message is intended for both fleets. Highlighting a device only draws
-attention to the message. An eligible device in the sending fleet can store
+A fleet message goes to both fleets. An eligible device in the sending fleet can store
 and forward a message. Group members can relay each other’s messages.
 Those helpers are participants and can read the content. Intermediate network
 relays outside the conversation get encrypted Chat payloads. Timing, volume

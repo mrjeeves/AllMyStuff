@@ -114,7 +114,6 @@ impl Change {
             || l.card.is_some()
             || l.attachment.is_some()
             || l.withdrawn.is_some()
-            || l.target.is_some()
             || l.reply.is_some()
             || !l.handoff.is_empty()
             || l.device.is_some()
@@ -293,7 +292,6 @@ fn local(
             name: b.name.clone(),
             device: None,
             text: value.into(),
-            target: None,
             group,
             attachment: None,
             withdrawn: None,

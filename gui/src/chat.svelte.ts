@@ -18,7 +18,6 @@ class Inbox {
   latest = $state.raw<ChatLine[]>([]);
   reveal = $state(false);
   selected = $state("");
-  target = $state<string|null>(null);
   messages = $state.raw<ChatLine[]>([]);
   error = $state("");
   hasOlder = $state(false);
@@ -99,7 +98,7 @@ class Inbox {
       this.reveal=false;
       this.version++;
       this.view++;
-      this.securePeers=[];this.encryptedChat=false;this.visible=[];this.latest=[];this.messages=[];this.selected="";this.target=null;
+      this.securePeers=[];this.encryptedChat=false;this.visible=[];this.latest=[];this.messages=[];this.selected="";
       for(const timer of this.timers.values())clearTimeout(timer);
       this.loading=false;this.timers.clear();this.editing.clear();this.prefs={};this.around="";
       this.drafts={};this.attachments={};this.unread={};
@@ -206,8 +205,7 @@ class Inbox {
     try{localStorage.setItem(this.account,JSON.stringify(this.reads));}catch{/* session only */}
   }
 
-  async select(row:Conversation, target:string|null=null){
-    this.target=target;
+  async select(row:Conversation){
     if(row.key===this.selected)return;
     this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
     if(!row.room && row.unavailable!=="upgrade")await this.load();
@@ -233,7 +231,7 @@ class Inbox {
     finally{if(n===this.view)this.loading=false;}
   }
 
-  async send(params:{card?:ResourceCard;reply?:string;thread?:string;target?:string|null;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
+  async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
@@ -245,7 +243,7 @@ class Inbox {
         .filter(t=>t.key==="own"||params.fleets?.includes(t.key)).flatMap(t=>t.peers.map(p=>p.id))]}
         :this.demo.find(l=>l.thread===thread)?.group;
       this.demo.push({thread,id:crypto.randomUUID(),seq:this.demo.length+1,at:Date.now(),text,
-        card:params.card,author:this.me,name:app.fleetName,target:params.target,group,device:this.reveal?app.node(app.localId)?.label:null});
+        card:params.card,author:this.me,name:app.fleetName,group,device:this.reveal?app.node(app.localId)?.label:null});
     }
     await this.refresh();
     return thread;

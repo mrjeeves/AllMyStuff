@@ -26,7 +26,7 @@
     busy=true;
     try{
       const card={kind,device:inbox.me,item:kind==="support"?support.raw:selection?.id??"",title};
-      await inbox.send({...address(conversation,inbox.target),card},spec.title+" · "+title);
+      await inbox.send({...address(conversation),card},spec.title+" · "+title);
       close();
     }catch(e){error=String(e);}
     finally{busy=false;}

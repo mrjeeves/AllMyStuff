@@ -250,8 +250,8 @@ test("four displays use the host's two-by-two positions, preserving selection or
   assert.equal(screenLayout(screens.map(() => ({}))), null);
 });
 
-test("Chat follows Remote control and Devices remains a restorable Tasks page", () => {
-  assert.deepEqual(primaryTasks.slice(0, 4), ["home", "remote", "rooms", "devices"]);
+test("Chat follows Overview, then Devices and Remote control, and Devices remains restorable", () => {
+  assert.deepEqual(primaryTasks.slice(0, 4), ["home", "rooms", "devices", "remote"]);
   const storage = workspaceStorage();
   saveWorkspace(storage, "tasks", "devices");
   assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "devices" });

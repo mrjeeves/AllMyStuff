@@ -337,7 +337,6 @@ impl Mesh {
                 name: b.name.clone(),
                 device: None,
                 text: text.into(),
-                target: None,
                 group: Some(g),
                 attachment: None,
                 withdrawn: None,

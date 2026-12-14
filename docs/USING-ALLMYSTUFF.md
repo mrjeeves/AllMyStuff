@@ -444,9 +444,9 @@ mesh. Both sides need a build with encrypted Chat. If you can’t see
 the fleet, choose **Connect by number** to request a direct connection.
 Chat alone grants no device access.
 
-Expand a fleet to pick a device. An **@device** label draws
-attention to the message on that device. Everyone in both fleets can read it.
-Pick **Entire fleet** to clear the highlight.
+Expand a fleet to see its devices and who is online. Everyone in both
+fleets can read the conversation. Use **My devices** to send notes and files
+within your own fleet.
 
 By default, people see one fleet name across all your devices. A fleet owner
 can open **Settings → Chat** and check **Show my device name alongside my

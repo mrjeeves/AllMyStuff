@@ -1,7 +1,7 @@
 //! Fleet conversations use a shared mesh or an approved direct link.
 //! Only the signed home roster receives archive sync and identity changes.
 //! Store before acknowledging. Replaying a batch after a lost ack is harmless.
-//! A chat target is a highlight, never a restriction on the fleet audience.
+//! Fleet conversations always address the full fleet.
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -79,7 +79,6 @@ struct Line {
     name: String,
     device: Option<String>,
     text: String,
-    target: Option<String>,
     group: Option<Group>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment: Option<attachments::Attachment>,
@@ -160,15 +159,13 @@ impl Book {
             || line.author.len() > 256
             || line.thread.len() > 512
             || line.device.as_ref().is_some_and(|s| s.len() > 512)
-            || line.target.as_ref().is_some_and(|s| s.len() > 256)
         {
             return false;
         }
         if let Some(group) = &line.group {
             if group.policy.is_some() {
                 // The signed roster and author were checked before dispatch.
-                if line.target.is_some()
-                    || group.members.len() > 128
+                if group.members.len() > 128
                     || group.title.is_empty()
                     || group.title.len() > 256
                     || group
@@ -183,11 +180,10 @@ impl Book {
             }
             // Only the founding device can introduce the group and relay
             // other members' messages. A reply never changes its roster.
-            if line.target.is_some()
-                || !line
-                    .thread
-                    .strip_prefix(&format!("group:{}:", group.host))
-                    .is_some_and(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+            if !line
+                .thread
+                .strip_prefix(&format!("group:{}:", group.host))
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))
                 || group.members.iter().any(|v| v.is_empty() || v.len() > 128)
                 || group.members.len() > 128
                 || group.title.is_empty()
@@ -231,9 +227,6 @@ impl Book {
             // in that same remote fleet. Names and display IDs never qualify.
             || (line.author != from && line.withdrawn.is_some())
             || (line.author != from && self.peers.get(&line.author).is_none_or(|r|r.thread!=route.thread))
-            || line.target.as_ref().is_some_and(|id| {
-                id != &self.me && self.peers.get(id).is_none_or(|r| r.thread != OWN)
-            })
         {
             return false;
         }
@@ -980,12 +973,6 @@ impl Mesh {
             }
             None
         };
-        let target = args["target"].as_str().map(str::to_owned);
-        if let Some(id) = &target {
-            if group.is_some() || book.peers.get(id).is_none_or(|r| r.thread != thread) {
-                return Err("That device is no longer in this fleet".into());
-            }
-        }
         let card: Option<Card> =
             serde_json::from_value(args["card"].clone()).map_err(|_| "Invalid resource card")?;
         if card
@@ -1013,7 +1000,6 @@ impl Mesh {
                 None
             },
             text: text.into(),
-            target,
             group,
         };
         if let Some(id) = args["reply"].as_str() {
@@ -1384,7 +1370,6 @@ mod tests {
             author: author.into(),
             name: "claimed byline".into(),
             device: None,
-            target: None,
             group: None,
             thread: PAIR.into(),
             text: format!("line {i}"),
@@ -1402,26 +1387,21 @@ mod tests {
     }
 
     #[test]
-    fn device_highlight_never_narrows_delivery_or_leaks_to_another_fleet() {
+    fn delivery_includes_both_fleets_and_excludes_other_fleets() {
         let a = book(
             "a",
             &[("laptop", OWN), ("b", PAIR), ("b2", PAIR), ("c", "fleet:c")],
         );
         let b = book("b", &[("a", PAIR), ("b2", OWN), ("c", "fleet:c")]);
         let mut msg = line(1, "a");
-        let plain = a.recipients(&msg);
-        msg.target = Some("b2".into());
-        assert_eq!(plain, a.recipients(&msg));
+        assert!(json!(msg).get("target").is_none());
         assert_eq!(
             BTreeSet::from(["laptop".to_owned(), "b".into(), "b2".into()]),
-            plain.into_iter().collect()
+            a.recipients(&msg).into_iter().collect()
         );
         assert!(b.validate("a", &b.peers["a"], &mut msg, None));
         assert_eq!(msg.name, "owner-a");
         assert_eq!(b.recipients(&msg), vec!["b2"]);
-        msg.target = Some("c".into());
-        assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
-        msg.target = None;
         msg.author = "b2".into();
         assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
         msg.author = "a".into();

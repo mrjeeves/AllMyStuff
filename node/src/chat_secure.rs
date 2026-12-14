@@ -143,7 +143,9 @@ pub(super) fn comparison(db: &Connection, b: &Book, peer: &str) -> anyhow::Resul
     pair.sort_unstable_by_key(|p| p.0);
     let digest = Sha256::digest(serde_json::to_vec(&("ams-chat-compare-v2", pair))?);
     let code = digest
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| format!("{:02X}{:02X}", c[0], c[1]))
         .collect::<Vec<_>>()
         .join(" ");

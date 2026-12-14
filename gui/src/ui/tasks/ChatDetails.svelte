@@ -8,9 +8,9 @@
   import ChatText from "../ChatText.svelte";
   import Icon from "./Icon.svelte";
 
-  let { conversation, group, close, jump, highlight, startCall }:{
+  let { conversation, group, close, jump, startCall }:{
     conversation:Conversation; group:ChatLine["group"]; close:()=>void;
-    jump:(id:string)=>void; highlight:(id:string)=>void; startCall:()=>void;
+    jump:(id:string)=>void; startCall:()=>void;
   }=$props();
   const tabs=["People","Media","Files","Links","Resources","Saved"];
   const active=$derived(!conversation.inactive&&!conversation.unavailable);
@@ -116,7 +116,7 @@
         </div>
       {/if}
       <h4>{own?"My devices":group?"Group members":"Fleet devices"} · {ids.length}</h4>
-      {#if own}<p>Send notes and files to all your devices. Highlight one to draw attention there.</p>{/if}
+      {#if own}<p>Send notes and files to all your devices.</p>{/if}
       {#each ids as id (id)}
         {@const me=id===inbox.me}
         {@const online=me||conversation.peers.some(p=>p.id===id&&p.online)}
@@ -129,9 +129,7 @@
           {#if !me && verified && active}
             <button class="btn small" aria-expanded={comparing===id} onclick={()=>compare(id)}>Compare keys</button>
           {/if}
-          {#if !me && active && !group}
-            <button class="btn small" onclick={()=>highlight(id)}>Highlight</button>
-          {:else if owner && !me}
+          {#if owner && !me}
             <details>
               <summary>Manage</summary>
               <button class="btn small" onclick={()=>stage("remove",id)}>Remove</button>

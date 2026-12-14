@@ -364,7 +364,6 @@ mod tests {
         assert_ne!(thread, a.peers["c"].thread);
         let mut msg = line(42, "a");
         msg.thread = thread.clone();
-        msg.target = Some("b2".into());
         let mut db = database();
         assert!(store(&mut db, &a, &msg, "a").unwrap());
         assert!(pending(&db, &a, "c").unwrap().is_empty());

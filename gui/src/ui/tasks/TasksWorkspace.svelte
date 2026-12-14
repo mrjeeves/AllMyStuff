@@ -46,7 +46,10 @@
   let viewport = $state<HTMLElement>();
   let details = $state<HTMLElement>();
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
-  const health = useToolboxAlerts(() => page === "home");
+  const health = useToolboxAlerts();
+  const deviceTitle = $derived(health.alerts.length
+    ? pages.device + " · Toolbox " + (health.issue ? "issue" : "warning") + " — " + health.description
+    : pages.device);
   const items = $derived(catalog(locations));
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
@@ -212,9 +215,14 @@
     </button>
     {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
   </div>
-  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
+  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
     onclick={() => navigate("device")}>
-    <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+    {#if health.alerts.length}
+      <i class="toolbox-icon" class:issue={health.issue} aria-hidden="true">⚒︎</i>
+    {:else}
+      <Icon name="device" />
+    {/if}
+    <span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
   </button>
 </aside>
 {#if page !== "devices"}
@@ -423,6 +431,9 @@
   aside button[aria-current] > span { color:inherit; }
   .incoming { margin-left:auto; color:var(--accent-ink); }
   .local { font-size:.96em; }
+  .toolbox-icon { flex:none; width:18px; text-align:center; color:var(--warn);
+    font:normal 19px/1 "Segoe UI Symbol", "Apple Symbols", sans-serif; }
+  .toolbox-icon.issue { color:var(--danger); }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }

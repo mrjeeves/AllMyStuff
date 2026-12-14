@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { app } from "../../store.svelte";
-  import { appVersion, isTauri } from "../../tauri";
+  import { appVersion, isMobile, isTauri } from "../../tauri";
   import { displayName, humanBytes, MEDIA } from "../../types";
   import Icon from "./Icon.svelte";
+  import LocalToolboxCard from "../LocalToolboxCard.svelte";
   import NotificationHistory from "../NotificationHistory.svelte";
 
   let draft = $state<string | null>(null);
@@ -15,6 +16,7 @@
   let rebootTimer: ReturnType<typeof setTimeout>;
   let copyTimer: ReturnType<typeof setTimeout>;
 
+  const hasToolbox = isTauri() && !isMobile();
   const node = $derived(app.localNode);
   const hostname = $derived(node?.hostname?.trim());
   const name = $derived(app.identity?.label?.trim() || node?.label || hostname || "This device");
@@ -138,7 +140,7 @@
     {/if}
   </section>
 
-  <div class="columns">
+  <div class="columns" class:paired={hasToolbox && !connections.length}>
     <section>
       <h2><Icon name="device" size={20}/>Device details</h2>
       <dl>
@@ -155,24 +157,27 @@
       {#if !specs}<p class="empty">Hardware details will appear after a device scan.</p>{/if}
     </section>
 
-    <section class="network">
-      <h2><Icon name="mesh" size={20}/>Network</h2>
-      <button class="link" onclick={() => app.openSettings("fleet")}>
-        <span>Fleet</span><strong>{app.inFleet ? app.fleetName || app.fleetOwnerName() || "Joined" : "Not joined"}</strong><Icon name="next" size={15}/>
-      </button>
-      <div class="counts">
-        <div><b>{app.activeMeshRows.length}</b>Meshes on</div>
-        <div><b>{onlinePeers.length}</b>Other devices online</div>
-      </div>
-      <div class="connections">
-        <h3>Active connections <span>{connections.length}</span></h3>
-        {#each connections as connection (connection.id)}
-          <div class="route"><span>{connection.kind}</span><strong>{connection.direction} {connection.peer}</strong></div>
-        {:else}
-          <p>No active connections.</p>
-        {/each}
-      </div>
-    </section>
+    <div class="device-side">
+      <section class="network">
+        <h2><Icon name="mesh" size={20}/>Network</h2>
+        <button class="link" onclick={() => app.openSettings("fleet")}>
+          <span>Fleet</span><strong>{app.inFleet ? app.fleetName || app.fleetOwnerName() || "Joined" : "Not joined"}</strong><Icon name="next" size={15}/>
+        </button>
+        <div class="counts">
+          <div><b>{app.activeMeshRows.length}</b>Meshes on</div>
+          <div><b>{onlinePeers.length}</b>Other devices online</div>
+        </div>
+        <div class="connections">
+          <h3>Active connections <span>{connections.length}</span></h3>
+          {#each connections as connection (connection.id)}
+            <div class="route"><span>{connection.kind}</span><strong>{connection.direction} {connection.peer}</strong></div>
+          {:else}
+            <p>No active connections.</p>
+          {/each}
+        </div>
+      </section>
+      {#if hasToolbox}<LocalToolboxCard />{/if}
+    </div>
   </div>
 
   <NotificationHistory />
@@ -192,8 +197,13 @@
 
 <style>
   .device,.columns { display:grid; gap:1.1em; grid-template-columns:minmax(0,1fr); }
+  .device-side { min-width:0; display:grid; gap:1.1em; container:device-side / inline-size; }
   .columns { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); align-items:start; }
   section { min-width:0; background:var(--surface); border:1px solid var(--line-strong); border-radius:1.1em; padding:1.35em; }
+  .columns.paired { align-items:stretch; }
+  .paired .device-side { grid-template-rows:1fr auto; }
+  .paired .link { padding-block:.7em; }
+  .paired .connections { margin-top:.85em; padding-top:.8em; }
   .identity,.actions,.rename,.status,form,.id,h2,h3,.link,.route { display:flex; align-items:center; gap:.65em; }
   .identity { gap:1.45em; padding:1.6em; flex-wrap:wrap;
     background:radial-gradient(ellipse 52% 190% at 8% 0%,var(--accent-soft),transparent),

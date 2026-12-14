@@ -69,9 +69,9 @@ export function monitorToolbox(mainWindow: boolean) {
   });
 }
 
-export function useToolboxAlerts(enabled: () => boolean = () => true) {
+export function useToolboxAlerts() {
   const priority = { issue: 0, attention: 1, unknown: 2, passed: 3 };
-  const alerts = $derived(enabled() && latest
+  const alerts = $derived(latest
     ? latest.checks.filter(check => check.state !== "passed")
       .sort((a, b) => priority[a.state] - priority[b.state]) : []);
   const issue = $derived(alerts.some(check => check.state === "issue"));

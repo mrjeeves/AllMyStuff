@@ -1,6 +1,6 @@
 const primaryPages = {
-  home: "Overview", remote: "Remote control", devices: "Devices", files: "Files & drives",
-  sites: "Services", sharing: "Sharing", rooms: "Chat", support: "Support",
+  home: "Overview", remote: "Remote control", rooms: "Chat", devices: "Devices",
+  files: "Files & drives", sites: "Services", sharing: "Sharing", support: "Support",
   terminal: "Terminal", performance: "Performance",
 };
 // The two footer destinations have their own controls below the main task list.

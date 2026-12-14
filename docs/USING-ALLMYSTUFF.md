@@ -468,6 +468,12 @@ messages when the desktop app is closed.
 Choose **Start call** to open a room. Its live chat and file offers belong
 to that session and stay separate from the saved conversation.
 
+Choose the smiley beside the message box to search for emoji, browse
+categories or change the skin tone. You can also paste emoji or use your
+device’s emoji keyboard. A line containing only one to five emoji appears
+larger. Use **Shift+Enter** in Chat to start a separate line. Six or more
+emoji and lines that include text stay at the usual size.
+
 ### Chat attachments
 
 In a desktop fleet or group conversation, drop files onto the conversation,

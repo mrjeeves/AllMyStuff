@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmojiPicker from "../EmojiPicker.svelte";
+  import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { notifications } from "../../notifications.svelte";
@@ -365,7 +367,7 @@
             <div class="msg" class:mine class:first>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
               <div class="bubble" class:forMe={m.target && app.isMe(m.target)}>
-                {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}{#if !m.attachment || m.text!=="📎 "+m.attachment.name}{m.text}{/if}{#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}</div>
+                {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}{#if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}{#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}</div>
               <time>{clock.format(m.at)}{#if !current.room && app.isMe(m.author) && isTauri()}
                 · {m.saved ? (m.group && !app.isMe(m.group.host) ? "Sent to host" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : "Queued"}
               {/if}</time>
@@ -427,6 +429,7 @@
           <textarea onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
             oninput={e=>inbox.drafts[key]=e.currentTarget.value}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
+          {#key key}<EmojiPicker {input} disabled={busy}/>{/key}
           <button class="send" aria-label="Send message" disabled={busy||(!draft.trim()&&!pending.length)} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
@@ -519,6 +522,7 @@
   .by{font-weight:650;margin:0 .55em .1em}
   .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--surface-2)}
   .mine .bubble{background:linear-gradient(112deg,#b21870,#a12685);border-radius:1.3em 1.3em .38em 1.3em;color:white}
+  .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
   .bubble.forMe{box-shadow:inset 0 0 0 1px #71e8c2}
   .focus{font-weight:700;color:#78edca;font-size:.87em;margin-bottom:.25em}
   .mine .focus{color:#ffe6f6}

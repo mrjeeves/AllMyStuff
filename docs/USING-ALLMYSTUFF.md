@@ -474,6 +474,54 @@ device’s emoji keyboard. A line containing only one to five emoji appears
 larger. Use **Shift+Enter** in Chat to start a separate line. Six or more
 emoji and lines that include text stay at the usual size.
 
+### Messages and conversation controls
+
+Hover over a message and choose **•••**, right-click it, or press and hold
+on a touchscreen. React, quote a reply, copy text or pin a message to
+**Saved**. Choose the same reaction again to remove it. Select a quote
+to jump to the original. You can forward text to another conversation.
+Sending the attachment itself requires sharing it there separately.
+
+On the device that wrote a text message, choose **Edit** or **Delete…**.
+Updated participants receive the change when they sync. Deleting text
+cannot erase screenshots, exported copies or previous notifications. Use
+the attachment card's **Remove** action to stop sharing a file.
+
+Search the local archive by words in messages or attachment names.
+Select a match to see it in context and **Latest** to return. Scroll up
+to load earlier messages. The menu in the conversation header lets you
+search just that chat, pin it, set a private nickname, mark it unread,
+mute alerts, archive it or block incoming messages. Find archived chats
+in the **•••** menu next to **Chat**. Blocking a conversation leaves
+existing shares and permissions in place.
+
+Read state, text drafts, nicknames, pins, saved messages, and notification
+preferences for a conversation sync within your own fleet. The other
+fleet receives delivery acknowledgements only. Drafts are saved after
+a short pause. If two devices change the same preference or draft while
+offline, the newest revision wins when they reconnect. Unsent files,
+pasted screenshots and live room messages stay in the current session.
+
+### How delivery works
+
+**Queued** means this device saved the message. **Queued on fleet** means
+another device in your fleet has saved a copy. For a fleet conversation,
+**Delivered** means a destination device has acknowledged saving it.
+A reply sent to a group host shows **Sent to host**.
+
+If you send a message while the other fleet is offline, leave the sending
+device online long enough for another fleet device to receive the message
+and its pending destinations. That helper can deliver it later even if the
+sender is asleep. It needs a valid route to the same destination, and the
+recipient must recognize both devices in the sending fleet. Keep an
+**Always On** computer connected for the best chance of delivery. If
+no eligible device can reach the destination, the message waits.
+
+Use updated AMS nodes on participating devices. Older versions may show
+only the original text. Helpers deliver fleet messages. Group delivery
+still uses the group's founding device. Changes to text and file removals
+still need the originating device to sync with recipients.
+
 ### Chat attachments
 
 In a desktop fleet or group conversation, drop files onto the conversation,

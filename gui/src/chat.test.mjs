@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, chatDirectory, mergeHistory, unreadSummary } from "./chat.ts";
+import { messageParts, reactionCounts, address, chatDirectory, mergeHistory, unreadSummary } from "./chat.ts";
 
 const makeLink = (id, me = "me") => ({
   id, local: { devices: [{ key: me }] },
@@ -81,4 +81,18 @@ test("Chat removal survives pagination and only affects the matching author and 
   assert.equal(mergeHistory([event],[file])[0].removed,true);
   assert.equal(mergeHistory([file],[{...event,author:"other"}])[0].removed,undefined);
   assert.equal(mergeHistory([file],[{...event,thread:"other"}])[0].removed,undefined);
+});
+
+test("Chat links open HTTP(S) only and inline code never becomes a link",()=>{
+  const parts=messageParts("**Review** https://example.org/notes. "+String.fromCharCode(96)+"https://example.org/private"+String.fromCharCode(96)+" javascript:alert(1) file:///private https://alice:password@example.org/");
+  assert.deepEqual(parts.filter(p=>p.href).map(p=>p.href),["https://example.org/notes"]);
+  assert.equal(parts.find(p=>p.format==="bold").value,"Review");
+  assert.equal(parts.find(p=>p.format==="code").value,"https://example.org/private");
+  assert.equal(messageParts("<img onerror='oops'>")[0].format,"plain");
+});
+
+test("reaction pills retain the local selection and aggregate across devices",()=>{
+  const m={reactions:[{author:"a",emoji:"❤️"},{author:"b",emoji:"👍"},{author:"c",emoji:"❤️"}]};
+  assert.deepEqual(reactionCounts(m,"c"),[{emoji:"❤️",count:2,mine:true},{emoji:"👍",count:1,mine:false}]);
+  assert.deepEqual(reactionCounts({},"a"),[]);
 });

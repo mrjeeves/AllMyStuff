@@ -8,7 +8,10 @@ export type ChatLine = {
   removed?: boolean;
   seq: number; id: string; thread: string; author: string;
   at: number; text: string; name: string; device?: string | null; target?: string | null;
-  saved?: boolean; unread?: number;
+  saved?: boolean; unread?: number; replicated?:boolean; seen?:boolean;
+  edited?:boolean; deleted?:boolean; bookmarked?:boolean;
+  reactions?:{emoji:string;author:string}[];
+  reply?:string; quote?:{name:string;author:string;text:string};
   group?: { title: string; host: string; members: string[] } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
@@ -133,4 +136,31 @@ export function mergeHistory(previous: ChatLine[], incoming: ChatLine[]) {
     }
   }
   return [...byId.values()].sort((a,b) => a.at - b.at || a.id.localeCompare(b.id));
+}
+
+export type ChatPrefs = Partial<Record<"draft"|"mute"|"pin"|"archive"|"block"|"alias"|"unread",string>>;
+export type ChatHit = Pick<ChatLine,"thread"|"id"|"seq"|"text"|"name"|"author"|"at">;
+
+export function messageParts(text:string) {
+  // Tokenize only the few formats we render. Never pass message HTML to the webview.
+  return text.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|https?:\/\/[^\s<>"'\x60]+[\w/#=&%~-])/gi).map((value,i)=>{
+    if(i%2===1){
+      if(value.startsWith("\x60"))return {value:value.slice(1,-1),href:"",format:"code"};
+      if(value.startsWith("**"))return {value:value.slice(2,-2),href:"",format:"bold"};
+      try{
+        const url=new URL(value);
+        if(!url.username && !url.password && /^https?:$/.test(url.protocol))return {value,href:url.href,format:"link"};
+      }catch{/* Plain text for invalid URLs. */}
+    }
+    return {value,href:"",format:"plain"};
+  });
+}
+
+export function reactionCounts(m:ChatLine, me:string){
+  const grouped=new Map<string,{emoji:string;count:number;mine:boolean}>();
+  for(const {emoji,author} of m.reactions??[]){
+    const item=grouped.get(emoji)??{emoji,count:0,mine:false};
+    item.count++;item.mine ||= author===me;grouped.set(emoji,item);
+  }
+  return [...grouped.values()].sort((a,b)=>b.count-a.count||a.emoji.localeCompare(b.emoji));
 }

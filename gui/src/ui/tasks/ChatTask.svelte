@@ -1,11 +1,12 @@
 <script lang="ts">
   import EmojiPicker from "../EmojiPicker.svelte";
+  import ChatMenu from "./ChatMenu.svelte";
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { notifications } from "../../notifications.svelte";
   import { inbox } from "../../chat.svelte";
-  import { address, type ChatLine, type Conversation, type PendingAttachment } from "../../chat";
+  import { address, reactionCounts, type ChatHit, type ChatLine, type Conversation, type PendingAttachment } from "../../chat";
   import { isMobile, isTauri, localFilePreview, onNativeFileDrag, pickFilesToShare } from "../../tauri";
   import ChatAttachment from "./ChatAttachment.svelte";
   import { humanBytes } from "../../types";
@@ -33,7 +34,6 @@
   let lastKey = "";
   const current = $derived(inbox.active);
   const key = $derived(group ? "new" : current?.key ?? "");
-  const draft = $derived(inbox.drafts[key] ?? "");
   const latest = $derived(new Map(inbox.latest.map(m => [m.thread,m])));
   const fleets = $derived(inbox.threads.filter(t=>t.kind==="fleet"));
   const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
@@ -45,13 +45,104 @@
   const label = (t:Conversation) => t.kind==="room" ? "Room" : t.kind==="group" ? "Group" : t.key==="own" ? "Your fleet" : "Fleet";
   const last = (t:Conversation) => t.room ? app.roomChat[t.room.id]?.at(-1) : latest.get(t.key);
   const newMeshChat = (t:Conversation) => !last(t) && (t.key.startsWith("fleet:mesh:") || t.unavailable==="upgrade");
+  let filter=$state<"All"|"Unread"|"Saved"|"Archived">("All");
+  let searchBox=$state<HTMLInputElement>();
+  let within=$state("");
+  let hits=$state.raw<ChatHit[]>([]);
+  let moreHits=$state(false);
+  let searching=$state(false);
+  let searchSeq=0;
+  let popup=$state<{message?:ChatLine;anchor:DOMRect;thread:string}>();
+  let replying=$state<ChatLine>();
+  let editing=$state<ChatLine>();
+  let editText=$state("");
+  const draft = $derived(editing?editText:inbox.drafts[key] ?? "");
+  let fetching=$state(false);
+  let showLatest=$state(false);
+  let highlighted=$state("");
+  let firstUnread=$state("");
+  let holding:ReturnType<typeof setTimeout>|undefined;
+  const full=$derived(inbox.supportsChanges && !!current && !current.room && !group);
+  const prefs=$derived(inbox.prefs[key]??{});
+  const unreadFor=(t:Conversation)=>t.room?app.roomUnread[t.room.id]:inbox.unread[t.key];
+  const pin=(t:Conversation)=>Number(inbox.prefs[t.key]?.pin)||0;
   const rows = $derived.by(()=>{
     const term=query.trim().toLowerCase();
-    return inbox.threads.filter(t=>[t.title,t.hint,label(t),last(t)?.text,...t.peers.map(p=>p.label)]
-      .join(" ").toLowerCase().includes(term)).sort((a,b)=>
-        (last(b)?.at??0)-(last(a)?.at??0) || Number(newMeshChat(a))-Number(newMeshChat(b)));
+    if(filter==="Saved"||within)return [];
+    return inbox.threads.filter(t=>{
+      const archived=inbox.prefs[t.key]?.archive==="1";
+      if(!term && (filter==="Archived")!==archived)return false;
+      if(filter==="Unread"&&!unreadFor(t))return false;
+      return [t.title,t.hint,label(t),!inbox.supportsChanges?last(t)?.text:"",...t.peers.map(p=>p.label)].join(" ").toLowerCase().includes(term);
+    }).sort((a,b)=>pin(b)-pin(a)||(last(b)?.at??0)-(last(a)?.at??0)||Number(newMeshChat(a))-Number(newMeshChat(b)));
   });
-  const firstVisible = $derived(rows.find(newMeshChat));
+  const mark=(t:Conversation)=>pin(t)?"Pinned":newMeshChat(t)?"On your meshes":last(t)?"Messages":"Available";
+  const showResults=$derived(inbox.supportsChanges && (!!query.trim() || filter==="Saved"));
+
+  async function search(text:string,saved:boolean,thread:string,n:number,before?:number){
+    try{
+      const result=await inbox.search(text,saved,thread||undefined,before);
+      if(n!==searchSeq)return;
+      hits=before?[...hits,...result]:result;moreHits=result.length===40;
+    }catch(e){if(n===searchSeq)error=String(e);}
+    finally{if(n===searchSeq)searching=false;}
+  }
+  $effect(()=>{
+    const text=query.trim(), saved=filter==="Saved", thread=within;
+    // Changes to the archive (including unsaving a hit) invalidate the results.
+    void inbox.latest;
+    const n=++searchSeq;hits=[];moreHits=false;searching=showResults;
+    if(!showResults)return;
+    const timer=setTimeout(()=>void search(text,saved,thread,n),180);
+    return ()=>clearTimeout(timer);
+  });
+  function findHere(){
+    within=key;filter="All";query="";expanded=false;
+    void tick().then(()=>searchBox?.focus());
+  }
+  function options(el:EventTarget|null,message?:ChatLine){
+    if(!full || !(el instanceof Element) || message?.deleted)return;
+    popup={anchor:el.getBoundingClientRect(),message,thread:key};
+  }
+  function resetComposer(){
+    editing=replying=undefined;editText="";
+  }
+  function compose(mode:"reply"|"edit",m:ChatLine){
+    resetComposer();
+    if(mode==="edit"){editing=m;editText=m.text;}
+    else replying=m;
+    gallery=false;
+    void tick().then(()=>input?.focus());
+  }
+  function write(value:string){
+    if(editing)editText=value;
+    else inbox.draft(key,value);
+  }
+  async function jump(id="",thread=key){
+    const t=inbox.threads.find(t=>t.key===thread);
+    if(!t)return;
+    gallery=false;
+    if(key!==thread || !expanded)await choose(t);
+    if(inbox.selected!==thread)return;
+    follow=!id;highlighted=id;
+    if(!id||!lines.some(m=>m.id===id))await inbox.jump(id);
+    await tick();
+    if(!id && log){log.scrollTop=log.scrollHeight;showLatest=false;}
+    else {
+      const el=log?.querySelector<HTMLElement>('[data-id="'+id+'"]');
+      el?.scrollIntoView({block:"center"});
+    }
+  }
+  function scrolled(){
+    if(!log || fetching)return;
+    follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;
+    showLatest=!follow;
+    if(log.scrollTop<80 && !follow && inbox.hasOlder && !gallery && !current?.room)void older();
+  }
+  $effect(()=>{
+    void key;
+    resetComposer();popup=undefined;highlighted="";showLatest=false;gallery=false;
+  });
   const target = $derived(current?.peers.find(p=>p.id===inbox.target));
   const lines = $derived.by((): ChatLine[] => {
     if(!current?.room) return inbox.messages;
@@ -70,12 +161,12 @@
     : []);
   const call = $derived.by(()=>{
     if (!current || current.room) return current?.room;
-    return app.rooms.find(r=>r.name===current.title && r.members.length===current.peers.length+1 &&
+    return app.rooms.find(r=>r.name===(inbox.prefs[current.key]?.alias?current.hint:current.title) && r.members.length===current.peers.length+1 &&
       current.peers.every(p=>r.members.some(m=>canonicalNodeId(m)===p.id)));
   });
 
   $effect(()=>{
-    if(!inbox.jumpTo && !group && !current && rows.length && !query) {
+    if(!inbox.jumpTo && !group && !current && rows.length && !query && !within && filter==="All") {
       const first=rows[0];
       untrack(()=>void inbox.select(first));
     }
@@ -84,7 +175,7 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || inbox.jumpTo || group || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || inbox.jumpTo || group || gallery || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     untrack(()=>{
       if (notifications.log.unread || notifications.loading) {
@@ -93,7 +184,7 @@
     });
     if(t.room) {
       if(app.roomUnread[t.room.id])app.roomUnread[t.room.id]=0;
-    } else if(lines.length) inbox.read(t.key);
+    } else if(lines.length && !fetching && !inbox.loading) inbox.read(t.key);
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
@@ -116,7 +207,10 @@
     if(box && follow) void tick().then(()=>{box.scrollTop=box.scrollHeight;});
   });
   async function choose(t:Conversation,peer:string|null=null){
-    gallery=menu=group=false; expanded=true;error="";follow=true;
+    firstUnread=t.room?"":(inbox.unread[t.key]?String(inbox.unread[t.key]):"");
+    if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
+    if(t.key===inbox.selected && inbox.around)await inbox.jump();
+    showLatest=false;gallery=menu=group=false; expanded=true;error="";follow=true;
     await inbox.select(t,peer);
     input?.focus();
   }
@@ -126,14 +220,11 @@
   let copying = $state("");
   const drafts = $derived(inbox.attachments);
   const pending = $derived(drafts[key] ?? []);
-  const canAttach = $derived(isTauri() && !isMobile() && !!key && (group || (!current?.room && !current?.unavailable)));
+  const canAttach = $derived(!editing && isTauri() && !isMobile() && !!key && (group || (!current?.room && !current?.unavailable)));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
   const shown = $derived(gallery ? lines.filter(m=>m.attachment && !m.removed) : lines.filter(m=>!m.withdrawn));
 
-  $effect(()=>{
-    void key;
-    gallery=false;
-  });
+
   function queue(items:PendingAttachment[],conversation=key) {
     if(!canAttach || busy || key!==conversation || !items.length)return;
     gallery=false;error="";
@@ -159,7 +250,7 @@
     reader.readAsDataURL(file);
   }
   onMount(()=>{
-    if(!isTauri() || isMobile())return;
+    if(!isTauri() || isMobile())return ()=>{clearTimeout(holding);inbox.flushDrafts();};
     const off=onNativeFileDrag(event=>{
       dragging=false;
       if(event.type==="leave" || !pane || !canAttach || busy)return;
@@ -167,7 +258,7 @@
       if(event.type==="drop")paths(event.paths);
       else dragging=true;
     });
-    return ()=>{void off.then(stop=>stop());};
+    return ()=>{clearTimeout(holding);inbox.flushDrafts();void off.then(stop=>stop());};
   });
   async function preview(file:PendingAttachment){
     if(file.preview || !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) return;
@@ -193,7 +284,13 @@
   }
   async function send(){
     const text=draft.trim();
-    if((!text && !pending.length)||busy)return;
+    if((!text && (!pending.length||editing))||busy)return;
+    if(editing){
+      busy=true;
+      try{await inbox.change(key,"edit",text,editing.id);resetComposer();await inbox.refresh();}
+      catch(e){error=String(e);}finally{busy=false;}
+      return;
+    }
     busy=true;error="";
     const sending=key;
     const session=app.fleetNetworkId;
@@ -214,12 +311,13 @@
         if(file){copying=file.name;await preview(file);}
         if(session!==app.fleetNetworkId)throw Error("Your fleet changed. Select a conversation again.");
         const caption=(i===0 && text) || (file ? "📎 "+file.name : "");
-        const id:string=await inbox.send(created ? {thread:created}:destination,caption,file);
+        const id:string=await inbox.send(created ? {thread:created}:{...destination,reply:i===0?replying?.id:undefined},caption,file);
         if(session!==app.fleetNetworkId)return;
         if(creating)created=id;
         if(file) drafts[created??sending]=files.slice(i+1);
         if(i===0){
-          if(inbox.drafts[sending]?.trim()===text)inbox.drafts[sending]="";
+          if(inbox.drafts[sending]?.trim()===text)inbox.draft(sending,"",true);
+          if(key===sending)replying=undefined;
           if(created){
             drafts[sending]=[];
             const thread=inbox.threads.find(t=>t.key===created);
@@ -228,6 +326,7 @@
           }
         }
       }
+      if(inbox.around && sending===key)await inbox.jump();
       gallery=false;follow=true;
       await tick();
       if(log)log.scrollTop=log.scrollHeight;
@@ -235,16 +334,17 @@
     finally {busy=false;copying="";input?.focus();}
   }
   async function older(){
-    if(!log)return;
-    const before=log.scrollHeight;follow=false;
-    await inbox.load(true);await tick();
-    log.scrollTop+=log.scrollHeight-before;
+    if(!log||fetching)return;
+    fetching=true;
+    const before=log.scrollHeight, previous=key;follow=false;
+    try{await inbox.load(true);await tick();if(log && key===previous)log.scrollTop+=log.scrollHeight-before;}
+    finally{fetching=false;}
   }
   function startCall(){
     if(!current)return;
     if(call)app.joinRoom(call.id);
     else {
-      const id=app.createRoom(current.title,current.peers.map(p=>p.id));
+      const id=app.createRoom(inbox.prefs[current.key]?.alias?current.hint??"Call":current.title,current.peers.map(p=>p.id));
       app.joinRoom(id);
     }
   }
@@ -257,8 +357,11 @@
   </span>
 {/snippet}
 
-<svelte:window onfocus={()=>focused=true} onblur={()=>focused=false}
-  onkeydown={e=>{ if(e.key==="Escape") menu=false; }}/>
+<svelte:window onpagehide={()=>inbox.flushDrafts()} onfocus={()=>focused=true} onblur={()=>focused=false}
+  onkeydown={e=>{ if(e.key==="Escape"&&!popup){menu=false;resetComposer();} }}/>
+{#if popup && current && popup.thread===key}
+  <ChatMenu conversation={current} message={popup.message} anchor={popup.anchor} close={()=>popup=undefined} {compose} find={findHere}/>
+{/if}
 {#if connecting}
   <ConnectFleet caption="Open chat" close={()=>connecting=false} proceed={id=>{
     const thread = fleets.find(t=>t.key==="fleet:"+id);
@@ -273,6 +376,7 @@
       <button class="icon more" title="Chat and room options" aria-label="Chat and room options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
         <div class="options">
+          {#if inbox.supportsChanges}<button onclick={()=>{filter="Archived";menu=false;query=within="";expanded=false;}}>Archived chats</button>{/if}
           <button onclick={()=>{menu=false;app.roomsDialog="create";}}>Create room</button>
           <button onclick={()=>{menu=false;app.roomsDialog="join";}}>Join with an ID</button>
           <button onclick={()=>{menu=false;app.roomsDialog="directory";}}>Manage rooms</button>
@@ -284,21 +388,32 @@
     {#if app.direct.requests.length}
       <button class="btn small" onclick={()=>connecting=true}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
     {/if}
-    <label class="find"><Icon name="search" size={16}/><input aria-label="Search chats" placeholder="Search chats, fleets or devices" bind:value={query}/></label>
+    <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search messages, fleets or devices"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
+    {#if inbox.supportsChanges}
+      <div class="filters">
+        {#if within}<button class="within" onclick={()=>{within=query="";expanded=true;}}>‹ {current?.title} ×</button>
+        {:else}
+          {#each ["All","Unread","Saved"] as tab}
+            <button aria-pressed={filter===tab} onclick={()=>{filter=tab as typeof filter;query="";}}>{tab}</button>
+          {/each}
+          {#if filter==="Archived"}<button aria-pressed="true" onclick={()=>filter="All"}>Archived ×</button>{/if}
+        {/if}
+      </div>
+    {/if}
     <nav aria-label="Conversations">
-      {#each rows as t (t.key)}
+      {#each rows as t,j (t.key)}
         {@const line=last(t)}
-        {#if t===firstVisible}<h3 class="visible">On your meshes</h3>{/if}
+        {#if !query && (!j||mark(rows[j-1])!==mark(t))}<h3 class="visible">{mark(t)}</h3>{/if}
         {@const unread=t.room ? app.roomUnread[t.room.id] : inbox.unread[t.key]}
         <div class="row" class:active={key===t.key}>
           <button class="person" aria-pressed={key===t.key} onclick={()=>choose(t)}>
             {@render avatar(t)}
             <span class="name">
-              <span class="line"><strong>{t.title}</strong>{#if line}<time>{stamp(line.at)}</time>{/if}</span>
+              <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if line}<span class="preview">{line.text}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{line.text}</span>{/if}
             </span>
-            {#if unread}<b aria-label="Unread" class="dot"></b>{/if}
+            {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
           {#if !t.unavailable && t.kind==="fleet" && t.peers.length}
             <button class="disclose" aria-label={"Devices in "+t.title} aria-expanded={openDevices===t.key}
@@ -315,8 +430,18 @@
           </div>
         {/if}
       {:else}
-        <p class="hint">{query?"No matching conversations":"Fleets on your meshes appear here automatically."}</p>
+        {#if !showResults}<p class="hint">{within?"Type to search this conversation":filter!=="All"?"No "+filter.toLowerCase()+" conversations":query?"No matching conversations":"Fleets on your meshes appear here automatically."}</p>{/if}
       {/each}
+      {#if showResults}
+        <h3 class="visible">{filter==="Saved"?"Pinned messages":"Messages"}</h3>
+        {#each hits as hit (hit.id)}
+          <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
+            <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
+            <small>{stamp(hit.at)}</small><span>{hit.text}</span>
+          </button>
+        {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
+        {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
+      {/if}
     </nav>
     <div class="fallback">Can’t see a fleet? <button onclick={()=>{menu=false;connecting=true;}}>Connect by number</button></div>
     {#if inbox.error && !current}<p class="error hint" role="alert">{inbox.error}</p>{/if}
@@ -336,7 +461,8 @@
           {#if !current.room && isTauri()}
             <button class="btn small" aria-pressed={gallery} title="Attachments in this conversation" onclick={()=>gallery=!gallery}>{gallery?"Messages":"Files"}</button>
           {/if}
-          {#if !current.unavailable}
+          {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
+          {#if !current.unavailable && prefs.block!=="1"}
           <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" onclick={startCall}>
             <Icon name="remote" size={16}/>{call?"Open room":"Start call"}
           </button>
@@ -355,8 +481,8 @@
           {/each}
         </div>
       {:else if current}
-        <div class="log" bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={()=>{if(log)follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;}}>
-          {#if inbox.hasOlder && !current.room}<button class="btn small" onclick={older}>Load earlier messages</button>{/if}
+        <div class="log" bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={scrolled}>
+          {#if inbox.hasOlder && !current.room}<button class="btn small" disabled={fetching} onclick={older}>{fetching?"Loading…":"Load earlier messages"}</button>{/if}
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
@@ -364,12 +490,39 @@
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
               <div class="day">{new Date(m.at).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</div>
             {/if}
-            <div class="msg" class:mine class:first>
+            {#if firstUnread && i===Math.max(0,shown.length-Number(firstUnread)) && !gallery && !inbox.around}
+              <div class="divider">New messages</div>
+            {/if}
+            <div class="msg" data-id={m.id} class:mine class:first class:highlighted={highlighted===m.id}
+              role="group" aria-label={m.name}
+              oncontextmenu={e=>{if(full&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
+              onpointerdown={e=>{if(e.pointerType==="touch"){const el=e.currentTarget;holding=setTimeout(()=>options(el,m),550);}}}
+              onpointerup={()=>clearTimeout(holding)} onpointercancel={()=>clearTimeout(holding)} onpointermove={()=>clearTimeout(holding)}>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
-              <div class="bubble" class:forMe={m.target && app.isMe(m.target)}>
-                {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}{#if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}{#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}</div>
-              <time>{clock.format(m.at)}{#if !current.room && app.isMe(m.author) && isTauri()}
-                · {m.saved ? (m.group && !app.isMe(m.group.host) ? "Sent to host" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : "Queued"}
+              <div class="cluster">
+                <div class="bubble" class:forMe={m.target && app.isMe(m.target)} class:deleted={m.deleted}>
+                  {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}
+                  {#if m.reply && !m.deleted}
+                    <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
+                      <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
+                      <span>{m.quote?.text??""}</span>
+                    </button>
+                  {/if}
+                  {#if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}
+                  {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
+                </div>
+                {#if full && !m.deleted && !m.removed}
+                  <button class="actions" aria-label="Message options" title="Reply, react and more" onclick={e=>options(e.currentTarget,m)}>•••</button>
+                {/if}
+              </div>
+              {#if m.reactions?.length && !m.deleted}
+                <div class="reactions">
+                  {#each reactionCounts(m,inbox.me) as r (r.emoji)}
+                    <button aria-pressed={r.mine} onclick={()=>inbox.change(key,"react",r.mine?"off":r.emoji,m.id).catch(e=>error=String(e))}>{r.emoji} {r.count}</button>
+                  {/each}
+                </div>
+              {/if}
+              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if !current.room && app.isMe(m.author) && isTauri()}{" · "}{m.saved ? (m.group && !app.isMe(m.group.host) ? "Sent to host" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
               {/if}</time>
             </div>
           {:else}
@@ -384,7 +537,14 @@
           {/each}
         </div>
       {/if}
+      {#if (showLatest || inbox.around) && !gallery}
+        <button class="latest btn small" onclick={()=>jump()}>↓ Latest{inbox.unread[key]?" · "+inbox.unread[key]+" new":""}</button>
+      {/if}
       <footer>
+        {#if replying || editing}
+          <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{(editing??replying)?.text}</span></div>
+        {/if}
         {#if space}
           <div class="space" role="alert">
             <strong>Needs {humanBytes(+space[1])} · {humanBytes(+space[2])} available</strong>
@@ -393,7 +553,9 @@
             <button class="btn small" onclick={()=>app.openTask("files")}>Files &amp; Drives</button>
           </div>
         {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
-        {#if !group && current?.unavailable}
+        {#if full && prefs.block==="1"}
+          <button class="btn" onclick={()=>inbox.change(key,"block","0").catch(e=>error=String(e))}>Unblock this chat</button>
+        {:else if !group && current?.unavailable}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
           <button class="btn" onclick={()=>connecting=true}>Connect by number</button>
         {:else}
@@ -427,10 +589,10 @@
             </button>
           {/if}
           <textarea onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
-            oninput={e=>inbox.drafts[key]=e.currentTarget.value}
+            oninput={e=>write(e.currentTarget.value)}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
           {#key key}<EmojiPicker {input} disabled={busy}/>{/key}
-          <button class="send" aria-label="Send message" disabled={busy||(!draft.trim()&&!pending.length)} onclick={send}><Icon name="up" size={20}/></button>
+          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
@@ -496,7 +658,35 @@
   .name{min-width:0;flex:1;display:grid;gap:.23em}
   strong,.preview,.tree span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   strong{letter-spacing:-.01em}
-  .dot{background:var(--accent-ink);width:.55em;height:.55em;border-radius:50%;flex:none}
+  .filters,.cluster,.reactions{display:flex;align-items:center;gap:.32em;max-width:100%}
+  .cluster{min-width:0}
+  .filters{margin:0 1.1em .4em;flex-wrap:wrap}
+  .filters button,.reactions button{padding:.36em .78em;border-radius:1.5em;background:var(--surface-2);font-size:.88em;font-weight:600}
+  .filters button[aria-pressed=true],.reactions button[aria-pressed=true]{color:var(--accent-ink);background:var(--accent-soft);box-shadow:inset 0 0 0 1px #f553a74a}
+  .within{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .badge{border-radius:2em;background:var(--accent);color:white;min-width:1.6em;font-size:.82em;text-align:center;padding:.18em .4em;font-variant-numeric:tabular-nums}
+  .preview em{color:var(--accent-ink);font-style:normal;font-weight:650}
+  .mine .cluster{flex-direction:row-reverse}
+  button.actions{opacity:0;color:var(--ink-soft);border-radius:1em;flex:none;padding:.4em .55em;font-size:.85em;transition:opacity .14s}
+  .msg:hover .actions,.msg:focus-within .actions{opacity:1}
+  @media(hover:none){button.actions{opacity:.8}}
+  .reactions{margin:0 .2em;flex-wrap:wrap}
+  .reactions button{padding:.23em .55em}
+  .divider{display:flex;align-items:center;width:100%;gap:1em;margin:1em 0 .35em;font-size:.85em;font-weight:650;color:var(--accent-ink)}
+  .divider::before,.divider::after{content:"";height:1px;background:var(--line-strong);flex:1}
+  .hit,.context{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.25em .5em;width:100%;text-align:left;padding:.7em .8em;border-radius:.8em}
+  .hit span,.context span,.quote span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;grid-column:1/-1}
+  .hit span,.context span{font-size:.92em;color:var(--ink-soft)}
+  .context,button.quote{background:var(--surface-2);border-left:3px solid var(--accent);border-radius:.4em}
+  .context button{font-size:1.3em;padding:0 .4em}
+  button.quote{display:grid;grid-template-columns:minmax(0,1fr);width:100%;text-align:left;background:#0003;padding:.52em .8em;margin:.15em 0 .45em;font-size:.88em;white-space:normal;border-left-color:currentColor}
+  button.quote:hover{background:#0005;color:inherit}
+  .quote strong{display:block}
+  .highlighted .bubble{box-shadow:0 0 0 2px #70e8dc}
+  .msg .bubble.deleted{color:var(--ink-soft);background:var(--surface-2);font-style:italic}
+  button.latest{position:relative;margin:-2.8em auto .4em;box-shadow:0 5px 24px #0006}
+  @container tasks (max-width: 36rem){button.actions{opacity:.85}header .btn{font-size:.84em}}
+
   .disclose{margin-right:.3em;width:1.9em;height:1.9em;color:var(--ink-soft)}
   .disclose[aria-expanded=true]{transform:rotate(90deg)}
   .tree{border-left:1px solid var(--line-strong);margin:.1em .6em .65em 2em;padding-left:.7em}
@@ -520,7 +710,7 @@
   .msg.first{margin-top:.65em}
   .msg time{margin:.08em .55em;font-size:.78em}
   .by{font-weight:650;margin:0 .55em .1em}
-  .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--surface-2)}
+  .bubble{font-size:1.05em;line-height:1.45;padding:.52em .95em;white-space:normal;overflow-wrap:anywhere;border-radius:1.3em 1.3em 1.3em .38em;background:var(--surface-2)}
   .mine .bubble{background:linear-gradient(112deg,#b21870,#a12685);border-radius:1.3em 1.3em .38em 1.3em;color:white}
   .msg .bubble:has(> :global(.emoji-only):only-child){background:none;padding:0 .22em}
   .bubble.forMe{box-shadow:inset 0 0 0 1px #71e8c2}

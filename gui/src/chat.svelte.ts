@@ -1,11 +1,11 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, mergeHistory, unreadSummary, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, mergeHistory, unreadSummary, type ChatPrefs, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
-type Snapshot = { lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
+type Snapshot = { preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
@@ -25,6 +25,12 @@ class Inbox {
   // Session-only like text drafts. A trip to Files & Drives to make
   // room must not discard a pasted screenshot or a partial batch.
   attachments = $state<Record<string,PendingAttachment[]>>({});
+  prefs = $state.raw<Record<string,ChatPrefs>>({});
+  supportsChanges = $state(false);
+  around = $state("");
+  loading = $state(false);
+  private timers = new Map<string,ReturnType<typeof setTimeout>>();
+  private editing = new Set<string>();
   private demo:ChatLine[] = [];
   reading = $state("");
   jumpTo = $state("");
@@ -60,6 +66,10 @@ class Inbox {
       key:r.key,name:r.title,labels:r.peers.map(p=>p.label)
     })));
     for (const row of rows) if (!row.hint) row.hint=hints.get(row.key);
+    for(const row of rows){
+      const alias=this.prefs[row.key]?.alias;
+      if(alias){row.hint=row.title;row.title=alias;}
+    }
     return rows;
   });
   active = $derived(this.threads.find(t=>t.key===this.selected));
@@ -92,6 +102,8 @@ class Inbox {
       this.version++;
       this.view++;
       this.visible=[];this.latest=[];this.messages=[];this.selected="";this.target=null;
+      for(const timer of this.timers.values())clearTimeout(timer);
+      this.loading=false;this.timers.clear();this.editing.clear();this.prefs={};this.around="";
       this.drafts={};this.attachments={};this.unread={};
       try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
     }
@@ -107,6 +119,12 @@ class Inbox {
         if (this.changed.get(thread) === seq) this.changed.delete(thread);
       }
       const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now());
+      this.loading=!!this.selected && !this.selected.startsWith("room:") && !this.selected.startsWith("upgrade:");
+      this.supportsChanges=!!result.preferences;
+      this.prefs=result.preferences??{};
+      for(const [id,settings] of Object.entries(this.prefs)){
+        if(settings.draft!==undefined && !this.editing.has(id))this.drafts[id]=settings.draft;
+      }
       this.visible=result.visible ?? [];
       this.latest=result.lines;
       this.reveal=result.reveal;
@@ -114,7 +132,12 @@ class Inbox {
       this.unread=Object.fromEntries(result.lines.map(m=>[m.thread,
         m.seq <= (this.reads[m.thread] ?? 0) ? 0 :
           m.unread ?? Number(m.author !== this.me && (m.thread === "own" || !this.ownDevices.has(m.author)))]));
+      for(const [id,p] of Object.entries(this.prefs)){
+        if(p.block==="1")this.unread[id]=0;
+        else if(p.unread==="1")this.unread[id]=Math.max(1,this.unread[id]??0);
+      }
       for (const line of incoming) {
+        if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
         notify({kind:"chat", id:line.id, thread:line.thread, text:line.text,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
@@ -122,9 +145,51 @@ class Inbox {
     }catch(e){if(n===this.version)this.error=String(e);}
   }
 
+  quiet(key:string){
+    const p=this.prefs[key];
+    return p?.block==="1" || Number(p?.mute)>Date.now();
+  }
+
+  async change(thread:string,kind:string,value:string,id?:string,ids?:string[]){
+    if(!this.supportsChanges)throw Error("Update the AMS node to use Chat actions.");
+    await request({action:"change",thread,kind,value,id,ids});
+  }
+
+  async search(query:string,saved:boolean,thread?:string,before?:number){
+    if(!this.supportsChanges)return [];
+    return request<ChatHit[]>({action:"search",query,saved,thread,before});
+  }
+
+  // Save only settled text. Paths and clipboard bytes stay on the composing device.
+  draft(key:string,text:string,now=false) {
+    this.drafts[key]=text;
+    if(!this.supportsChanges || !key || key==="new" || key.startsWith("room:"))return;
+    clearTimeout(this.timers.get(key));
+    const account=this.account;
+    this.editing.add(key);
+    const save=async()=>{
+      this.timers.delete(key);
+      if(this.account!==account)return;
+      try {
+        await this.change(key,"draft",text);
+        if(account===this.account && !this.timers.has(key) && this.drafts[key]===text)this.editing.delete(key);
+      }catch(e){if(account===this.account)this.error=String(e);}
+    };
+    if(now || !text)void save();
+    else this.timers.set(key,setTimeout(save,650));
+  }
+  flushDrafts(){
+    for(const id of [...this.timers.keys()])this.draft(id,this.drafts[id]??"",true);
+  }
+
   read(key:string) {
     const seq=this.latest.find(m=>m.thread===key)?.seq;
-    if(!seq||this.reads[key]===seq)return;
+    if(!seq||this.reads[key]===seq || this.messages.some(m=>m.thread!==key))return;
+    if(this.supportsChanges){
+      const ids=this.messages.filter(m=>!m.seen && !m.withdrawn && !m.deleted && m.author!==this.me &&
+        (key==="own"||!this.ownDevices.has(m.author))).map(m=>m.id).slice(-120);
+      if(ids.length)void this.change(key,"read","1",undefined,ids).catch(e=>this.error=String(e));
+    }
     this.unread[key]=0;
     this.reads[key]=seq;
     try{localStorage.setItem(this.account,JSON.stringify(this.reads));}catch{/* session only */}
@@ -133,24 +198,31 @@ class Inbox {
   async select(row:Conversation, target:string|null=null){
     this.target=target;
     if(row.key===this.selected)return;
-    this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
+    this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
     if(!row.room && row.unavailable!=="upgrade")await this.load();
+  }
+
+  async jump(id=""){
+    this.around=id;this.messages=[];this.hasOlder=false;
+    await this.load();
   }
 
   async load(older=false){
     if (this.selected.startsWith("upgrade:")) return;
+    this.loading=true;
     const key=this.selected,n=++this.view;
     const before=older ? this.messages[0]?.seq : undefined;
     try{
-      const lines=isTauri()?(await request<Snapshot>({action:"history",thread:key,before})).lines
+      const lines=isTauri()?(await request<Snapshot>({action:"history",thread:key,before,around:older?undefined:this.around||undefined})).lines
         :this.demo.filter(m=>m.thread===key);
       if(n!==this.view||key!==this.selected)return;
       if(older || !this.messages.length)this.hasOlder=lines.length===60;
       this.messages=mergeHistory(this.messages,lines);
     }catch(e){this.error=String(e);}
+    finally{if(n===this.view)this.loading=false;}
   }
 
-  async send(params:{thread?:string;target?:string|null;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
+  async send(params:{reply?:string;thread?:string;target?:string|null;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
     if(file && !isTauri()) throw Error("Attachments require the desktop app.");

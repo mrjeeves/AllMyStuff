@@ -132,8 +132,16 @@ fn targets(db: &Connection, space: &str, id: &str) -> anyhow::Result<Vec<String>
     let peers = rows.collect::<Result<Vec<String>, _>>()?;
     // A withdrawal still needs delivery, but must not wake a browser or
     // leave a pending alert for a file removed during the grace period.
-    if !peers.is_empty() && visible_line(db, space, id)?.is_none() {
-        return Ok(Vec::new());
+    if !peers.is_empty() {
+        let Some(line) = visible_line(db, space, id)? else {
+            return Ok(Vec::new());
+        };
+        if sync::quiet(db, space, &line.thread)?
+            || sync::has(db, space, &line.thread, "read", id)?
+            || sync::has(db, space, &line.thread, "delete", id)?
+        {
+            return Ok(Vec::new());
+        }
     }
     Ok(peers)
 }

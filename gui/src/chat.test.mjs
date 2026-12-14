@@ -1,6 +1,7 @@
+import { deviceFleetIndex } from "./device-fleets.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { address, chatDirectory, mergeHistory, unreadSummary } from "./chat.ts";
+import { messageParts, reactionCounts, address, chatDirectory, upgradeContacts, mergeHistory, unreadSummary } from "./chat.ts";
 
 const makeLink = (id, me = "me") => ({
   id, local: { devices: [{ key: me }] },
@@ -53,6 +54,27 @@ test("shared meshes surface fleets without invitation, even with identical names
   assert.throws(()=>address(rows[3],"bob"));
 });
 
+test("Chat uses the Devices claimant chain for pre-ID fleets without granting a route", () => {
+  const nodes = [
+    {id:"old", label:"Old PC", fleetName:"Studio", owner:null},
+    {id:"member", label:"Laptop", owner:"old"},
+    {id:"other", label:"New PC", fleetName:"Studio", fleetId:"a".repeat(64)},
+    {id:"unknown", label:"Unclaimed", owner:null},
+  ];
+  const fleets = deviceFleetIndex({nodes, shares:[], profiles:new Map(), links:book.links,
+    local:"me", mine:new Set(["studio"])},book.canonical);
+  const ids = [...nodes.map(n=>n.id),"a-pc","me"];
+  const legacy = upgradeContacts(ids,fleets,[],book.canonical);
+  const rows = chatDirectory({...book,legacy},[],[]).filter(t=>t.unavailable);
+  assert.equal(rows.length,2);
+  const older = rows.find(t=>t.peers.length===2);
+  assert.equal(older.title,fleets.get("old").label);
+  assert.throws(()=>address(older,null));
+  const visible = [{key:"member",thread:"fleet:mesh:proof",name:"Studio"}];
+  const remaining = upgradeContacts(ids,fleets,visible,book.canonical);
+  assert.deepEqual(remaining.map(p=>p.key),["other"]);
+});
+
 test("legacy visibility and archived chats never manufacture a route", () => {
   const legacy = [{key:"old",thread:"upgrade:old",name:"Older device"}];
   const latest = [{thread:"fleet:mesh:one",author:"alice",name:"Studio"}];
@@ -81,4 +103,18 @@ test("Chat removal survives pagination and only affects the matching author and 
   assert.equal(mergeHistory([event],[file])[0].removed,true);
   assert.equal(mergeHistory([file],[{...event,author:"other"}])[0].removed,undefined);
   assert.equal(mergeHistory([file],[{...event,thread:"other"}])[0].removed,undefined);
+});
+
+test("Chat links open HTTP(S) only and inline code never becomes a link",()=>{
+  const parts=messageParts("**Review** https://example.org/notes. "+String.fromCharCode(96)+"https://example.org/private"+String.fromCharCode(96)+" javascript:alert(1) file:///private https://alice:password@example.org/");
+  assert.deepEqual(parts.filter(p=>p.href).map(p=>p.href),["https://example.org/notes"]);
+  assert.equal(parts.find(p=>p.format==="bold").value,"Review");
+  assert.equal(parts.find(p=>p.format==="code").value,"https://example.org/private");
+  assert.equal(messageParts("<img onerror='oops'>")[0].format,"plain");
+});
+
+test("reaction pills retain the local selection and aggregate across devices",()=>{
+  const m={reactions:[{author:"a",emoji:"❤️"},{author:"b",emoji:"👍"},{author:"c",emoji:"❤️"}]};
+  assert.deepEqual(reactionCounts(m,"c"),[{emoji:"❤️",count:2,mine:true},{emoji:"👍",count:1,mine:false}]);
+  assert.deepEqual(reactionCounts({},"a"),[]);
 });

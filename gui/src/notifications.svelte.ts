@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
 import { app } from "./store.svelte";
@@ -221,9 +222,36 @@ export const notifications = new Notifications();
 
 export function startNotifications() {
   const gate = new NoticeGate();
+  // Let a foreground sibling's read event cancel a redundant desktop banner.
+  // Coalesce bursts per conversation without polling the fleet.
+  const pending=new Map<string,ReturnType<typeof setTimeout>>();
+  const stopSync=$effect.root(()=>{
+    let cleared=new Set<string>();
+    $effect(()=>{
+      if(!inbox.supportsChanges || !notifications.log.unread || notifications.loading){
+        cleared.clear();return;
+      }
+      const read=new Set(inbox.latest.filter(m=>!inbox.unread[m.thread] && (m.seen||m.deleted||inbox.ownDevices.has(m.author))).map(m=>m.thread));
+      for(const thread of read){
+        if(!cleared.has(thread))untrack(()=>void notifications.change({action:"thread",thread}));
+      }
+      cleared=read;
+    });
+  });
   const stop = onNotice(event => {
     const focused = document.hasFocus() && !document.hidden && !app.settingsOpen;
     if (focused && event.kind === "supportChat" && app.supportChatNode === event.peer) return;
+    if(event.kind==="chat" && inbox.supportsChanges){
+      const {thread}=event;
+      clearTimeout(pending.get(thread));
+      pending.set(thread,setTimeout(()=>{
+        pending.delete(thread);
+        if(!inbox.unread[thread] || inbox.quiet(thread) || inbox.reading===thread ||
+           !inbox.latest.some(m=>m.id===event.id && !m.seen && !m.deleted))return;
+        notifications.receive(event,gate,inbox.reading);
+      },900));
+      return;
+    }
     notifications.receive(event, gate, focused ? inbox.reading : "");
   });
   async function listenForClick() {
@@ -244,5 +272,5 @@ export function startNotifications() {
     return undefined;
   }
   const unlisten = listenForClick().catch(() => undefined);
-  return () => { stop(); routes.clear(); void unlisten.then(off => off?.()); };
+  return () => { stop();stopSync();for(const timer of pending.values())clearTimeout(timer);routes.clear(); void unlisten.then(off => off?.()); };
 }

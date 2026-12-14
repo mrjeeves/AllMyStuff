@@ -13,6 +13,8 @@ pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
 mod attachments;
 #[path = "chat_push.rs"]
 mod push;
+#[path = "chat_sync.rs"]
+mod sync;
 #[path = "chat_visible.rs"]
 mod visible;
 const PAGE: usize = 8;
@@ -40,12 +42,19 @@ struct Line {
     attachment: Option<attachments::Attachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     withdrawn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reply: Option<String>,
+    // Only populated in flight to a signed sibling. Never archive a delivery instruction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    handoff: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
     Push(push::Pairing),
+    Changes { changes: Vec<sync::Change> },
+    Applied { ids: Vec<String> },
     Lines { lines: Vec<Line> },
     Saved { ids: Vec<String> },
     Identity { reveal: bool, updated: u64 },
@@ -88,6 +97,9 @@ impl Book {
         if line.id.len() != 32
             || !line.id.bytes().all(|c| c.is_ascii_hexdigit())
             || !attachments::valid(line)
+            || line.reply.as_ref().is_some_and(|v| {
+                v == &line.id || v.len() != 32 || !v.bytes().all(|x| x.is_ascii_hexdigit())
+            })
             || line.text.trim().is_empty()
             || line.text.len() > 8192
             || line.at > now_ms() + 300_000
@@ -146,7 +158,10 @@ impl Book {
                         .get(&line.author)
                         .is_some_and(|r| r.thread == OWN));
         } else if line.thread != route.thread
-            || line.author != from
+            // A helper can speak only for a device independently verified
+            // in that same remote fleet. Names and display IDs never qualify.
+            || (line.author != from && line.withdrawn.is_some())
+            || (line.author != from && self.peers.get(&line.author).is_none_or(|r|r.thread!=route.thread))
             || line.target.as_ref().is_some_and(|id| {
                 id != &self.me && self.peers.get(id).is_none_or(|r| r.thread != OWN)
             })
@@ -214,7 +229,8 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         CREATE TABLE IF NOT EXISTS web_push(space TEXT, peer TEXT, secret BLOB NOT NULL,
             endpoint TEXT, PRIMARY KEY(space,peer));
         CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
-    )
+    )?;
+    sync::setup(db)
 }
 
 fn group_of(db: &Connection, space: &str, thread: &str) -> anyhow::Result<Option<Group>> {
@@ -309,6 +325,7 @@ fn insert_line(
 struct Receipt {
     saved: Vec<String>,
     wakes: Vec<String>,
+    helpers: BTreeSet<String>,
     forward: BTreeSet<String>,
     threads: BTreeSet<String>,
 }
@@ -330,10 +347,46 @@ fn receive_lines(
         } else {
             None
         };
+        let handoff = std::mem::take(&mut line.handoff);
         if !book.validate(peer, route, &mut line, known.as_ref()) {
             continue;
         }
-        if insert_line(&tx, book, &line, peer)? {
+        if route.thread != OWN && sync::setting(&tx, &book.space, &line.thread, "block")? == "1" {
+            receipt.saved.push(line.id);
+            continue;
+        }
+        let added = insert_line(&tx, book, &line, peer)?;
+        // A sibling's archive copy may beat the original sender to us.
+        // Adopt the sender's outstanding destinations once even in that case.
+        if route.thread == OWN
+            && line.author == peer
+            && line.withdrawn.is_none()
+            && line.group.is_none()
+            && line.thread != OWN
+            && !handoff.is_empty()
+            && (added
+                || visible_line(&tx, &book.space, &line.id)?.is_some_and(|saved| {
+                    saved.author == peer && saved.thread == line.thread && saved.group.is_none()
+                }))
+            && !sync::has(&tx, &book.space, &line.thread, "delivered", &line.id)?
+        {
+            for to in handoff.into_iter().take(128) {
+                if to.len() > 256
+                    || to == book.me
+                    || book.peers.get(&to).is_some_and(|r| r.thread != line.thread)
+                {
+                    continue;
+                }
+                if tx.execute(
+                    "INSERT OR IGNORE INTO delivery VALUES(?,?,?,0)",
+                    params![book.space, to, line.id],
+                )? > 0
+                {
+                    receipt.helpers.insert(to);
+                }
+            }
+        }
+        if added {
             if push::incoming(book, &line) {
                 receipt.wakes.push(line.id.clone());
             }
@@ -352,9 +405,45 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
         WHERE d.space=? AND d.peer=? AND d.done=0 ORDER BY d.rowid",
     )?;
     let mut result = Vec::new();
+    let Some(route) = book.peers.get(peer) else {
+        return Ok(result);
+    };
     for s in q.query_map(params![book.space, peer], |r| r.get::<_, String>(0))? {
-        let line: Line = serde_json::from_str(&s?)?;
-        if book.recipients(&line).iter().any(|p| p == peer) {
+        let mut line: Line = serde_json::from_str(&s?)?;
+        let helper = route.thread != OWN
+            && line.group.is_none()
+            && line.thread == route.thread
+            && book
+                .peers
+                .get(&line.author)
+                .is_some_and(|r| r.thread == OWN);
+        if helper || book.recipients(&line).iter().any(|p| p == peer) {
+            if line.group.is_none() && line.thread != OWN && line.withdrawn.is_none() {
+                if helper
+                    && (sync::has(db, &book.space, &line.thread, "delivered", &line.id)?
+                        || sync::has(db, &book.space, &line.thread, "delete", &line.id)?
+                        || (line.attachment.is_some()
+                            && attachments::removed(db, &book.space, &line)?))
+                {
+                    continue;
+                }
+                if route.thread == OWN
+                    && line.author == book.me
+                    && !sync::has(db, &book.space, &line.thread, "delivered", &line.id)?
+                {
+                    let mut destinations = db.prepare_cached(
+                        "SELECT peer FROM delivery WHERE space=? AND id=? AND done=0",
+                    )?;
+                    for dest in destinations
+                        .query_map(params![book.space, line.id], |r| r.get::<_, String>(0))?
+                    {
+                        let id = dest?;
+                        if book.peers.get(&id).is_some_and(|r| r.thread == line.thread) {
+                            line.handoff.push(id);
+                        }
+                    }
+                }
+            }
             result.push(line);
             if result.len() == PAGE {
                 break;
@@ -391,10 +480,12 @@ fn catch_up(db: &mut Connection, book: &Book, peer: &str) -> anyhow::Result<()> 
             params![book.space, peer, end],
         )?;
     }
+    sync::backfill(&tx, book, peer)?;
     tx.commit()?;
     Ok(())
 }
 
+#[cfg(test)]
 fn acknowledge(
     db: &mut Connection,
     space: &str,
@@ -494,6 +585,11 @@ impl Chat {
         let thread = args["thread"].as_str();
         let before = args["before"].as_i64().unwrap_or(i64::MAX);
         self.with(|db| {
+            let before=if let (Some(thread),Some(id))=(thread,args["around"].as_str()) {
+                db.query_row("SELECT rowid FROM lines WHERE space=?1 AND thread=?2 AND (at,id) >
+                    (SELECT at,id FROM lines WHERE space=?1 AND thread=?2 AND id=?3)
+                    ORDER BY at,id LIMIT 1 OFFSET 24",params![book.space,thread,id],|row|row.get::<_,i64>(0)).optional()?.unwrap_or(i64::MAX)
+            }else{before};
             // Use authored time for display, but local insertion order for
             // unread markers. A late replay must not replace a newer preview.
             let query = if thread.is_some() {
@@ -511,12 +607,14 @@ impl Chat {
             let mut receipts = db.prepare(
                 "SELECT peer FROM delivery WHERE space=? AND id=? AND done=1",
             )?;
-            // Read cursors belong to the local UI. Count arrivals after each
-            // cursor, not gaps in the global rowid or just the newest preview.
+            // Combine local arrival cursors with exact message IDs seen on
+            // sibling devices. Their SQLite row numbers are unrelated.
             // The arrivals index ends in SQLite's implicit rowid.
             let reads = args["reads"].as_object().filter(|_| thread.is_none());
             let mut unread = db.prepare_cached(
                 "SELECT COUNT(*) FROM lines WHERE space=?1 AND thread=?2 AND rowid>?3
+                 AND json_extract(body,'$.withdrawn') IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind IN ('read','delete'))
                  AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?4))",
             )?;
             let me = serde_json::to_string(&[&book.me])?;
@@ -561,6 +659,9 @@ impl Chat {
                     for peer in peers {
                         let peer = peer?;
                         let route = book.peers.get(&peer);
+                        if line.group.is_none() && line.thread!=OWN && route.is_some_and(|r|r.thread==OWN){
+                            value["replicated"]=json!(true);
+                        }
                         let delivered = match &line.group {
                             Some(g) if g.host != book.me => peer == g.host,
                             Some(_) => route.is_some_and(|r| r.thread != OWN),
@@ -573,6 +674,7 @@ impl Chat {
                     }
                     value["saved"] = json!(saved);
                 }
+                sync::decorate(db,book,&line,&mut value)?;
                 lines.push(value);
             }
             Ok(Value::Array(lines))
@@ -640,9 +742,11 @@ impl Mesh {
                 let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
                 if action == "list" {
                     snapshot["visible"] = json!(book.mesh_contacts());
+                    snapshot["preferences"] = self.chat.with(|db| sync::preferences(db, &book))?;
                 }
                 return Ok(snapshot);
             }
+            "change" | "search" => return self.change_action(&book, args),
             "identity" => {
                 let network = self.fleet_network_id().ok_or("Start a fleet first")?;
                 if self.fleet_signed_role(&network).await.as_deref() != Some("owner")
@@ -738,6 +842,8 @@ impl Mesh {
             id: new_id()?,
             attachment: None,
             withdrawn: None,
+            reply: None,
+            handoff: vec![],
             thread,
             at: now_ms(),
             author: book.me.clone(),
@@ -751,6 +857,18 @@ impl Mesh {
             target,
             group,
         };
+        if let Some(id) = args["reply"].as_str() {
+            let ok = self.chat.with(|db| {
+                Ok(
+                    visible_line(db, &book.space, id)?.is_some_and(|m| m.thread == line.thread)
+                        && !sync::has(db, &book.space, &line.thread, "delete", id)?,
+                )
+            })?;
+            if !ok {
+                return Err("The message you’re replying to is unavailable".into());
+            }
+            line.reply = Some(id.to_string());
+        }
         if !args["file"].is_null() {
             self.import_attachment(&book, &mut line, &args["file"])
                 .await?;
@@ -879,12 +997,17 @@ impl Mesh {
             return Ok(false);
         };
         let lines = self.chat.with(|db| pending(db, &book, peer))?;
-        if lines.is_empty() {
-            return Ok(false);
+        let changes = self.chat.with(|db| sync::page(db, &book, peer))?;
+        let pending = !lines.is_empty() || !changes.is_empty();
+        if !lines.is_empty() {
+            self.chat_wire(peer, &r.network, Wire::Lines { lines })
+                .await?;
         }
-        self.chat_wire(peer, &r.network, Wire::Lines { lines })
-            .await?;
-        Ok(true)
+        if !changes.is_empty() {
+            self.chat_wire(peer, &r.network, Wire::Changes { changes })
+                .await?;
+        }
+        Ok(pending)
     }
 
     pub(super) async fn chat_receive(
@@ -914,16 +1037,44 @@ impl Mesh {
                     self.chat_changed("");
                 }
             }
+            Wire::Changes { changes } => self.receive_changes(&book, peer, route, changes)?,
+            Wire::Applied { ids } => {
+                if ids.len() > PAGE {
+                    return Ok(());
+                }
+                let count = self.chat.with(|db| {
+                    let tx = db.transaction()?;
+                    let mut n = 0;
+                    for id in ids {
+                        n += tx.execute(
+                            "DELETE FROM chat_queue WHERE space=? AND peer=? AND id=?",
+                            params![book.space, peer, id],
+                        )?;
+                    }
+                    tx.commit()?;
+                    Ok(n)
+                })?;
+                if count > 0 {
+                    self.chat_flush(peer.into());
+                }
+            }
             Wire::Saved { ids } => {
                 if ids.len() > PAGE {
                     return Ok(());
                 }
                 let changed = self
                     .chat
-                    .with(|db| acknowledge(db, &book.space, peer, &ids))?;
+                    .with(|db| sync::acknowledge_delivery(db, &book, peer, &ids))?;
                 if changed {
                     self.chat_changed("");
                     self.chat_flush(peer.into());
+                    if route.thread != OWN {
+                        for (id, r) in &book.peers {
+                            if r.thread == OWN {
+                                self.chat_flush(id.clone());
+                            }
+                        }
+                    }
                 }
             }
             Wire::Lines { lines } => {
@@ -933,12 +1084,26 @@ impl Mesh {
                 let Receipt {
                     saved,
                     wakes,
+                    helpers,
                     forward,
                     threads,
                 } = self
                     .chat
                     .with(|db| receive_lines(db, &book, peer, route, lines))?;
                 self.notify_browsers(&book, &wakes);
+                if !helpers.is_empty() {
+                    // Give direct delivery and its receipt the first chance.
+                    // Re-read the durable queue and route after the grace period.
+                    let weak = Arc::downgrade(self);
+                    crate::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        if let Some(mesh) = weak.upgrade() {
+                            for to in helpers {
+                                mesh.chat_flush(to);
+                            }
+                        }
+                    });
+                }
                 if !saved.is_empty() {
                     self.chat_background(peer.into(), network.into(), Wire::Saved { ids: saved });
                 }
@@ -996,6 +1161,8 @@ mod tests {
             text: format!("line {i}"),
             attachment: None,
             withdrawn: None,
+            reply: None,
+            handoff: vec![],
         }
     }
 

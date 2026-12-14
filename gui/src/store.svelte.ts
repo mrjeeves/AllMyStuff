@@ -5,6 +5,7 @@ import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // components call. The connection rules live in `catalog.ts`; this layer
 // is about *intent* and *feedback*.
 
+import { newRefreshFlow, runRefresh, summarizeRefresh, type DeviceProgress, type RefreshFlow } from "./refresh-flow";
 import { incomingSupport, notify } from "./notifications";
 import { durableGrantCapability, screenShareKey } from "./screen-shares";
 import { mappedDriveLabel } from "./drive-label";
@@ -1163,8 +1164,9 @@ class AppStore {
   /** Briefly true right after driving a mesh turned a venue back on, so the
    *  venues pill can shimmer to say "something here changed". */
   venuePillShimmer = $state(false);
-  restartFlow = $state<{ label: string; status: "wait" | "go" | "ok" | "error" }[] | null>(null);
-  refreshing = $derived(this.restartFlow?.some(step => step.status === "go" || step.status === "wait") ?? false);
+  private restartFlow = $state<RefreshFlow | null>(null);
+  refreshProgress = $derived(this.restartFlow && summarizeRefresh(this.restartFlow));
+  refreshing = $derived(this.refreshProgress?.busy ?? false);
   private refreshDismiss?: ReturnType<typeof setTimeout>;
   /** The mesh whose members are expanded in Networking. */
   rosterNetwork = $state<string | null>(null);
@@ -1797,7 +1799,7 @@ class AppStore {
     // Update discovery starts before mesh hydration and hardware scans. Those
     // can take seconds on a cold Windows launch; version checking must not wait
     // behind them or depend on the later background ticker.
-    await onUpdateChecked((o) => this.applyUpdateChecked(o));
+    await onUpdateChecked((o) => void this.applyUpdateChecked(o));
     if (isTauri() && !isMobile()) void this.checkUpdates();
     // The rooms plane goes live *before* the first data pull. A room window
     // joins the instant its identity lands (set by `hydrateFromBackend`,
@@ -2110,7 +2112,7 @@ class AppStore {
    *  customer roster), and each poll ends with a sweep that drops the
    *  capabilities, routes and grace stamps of machines that left the
    *  catalog — a support box runs for days while customers come and go. */
-  async syncMeshGraph() {
+  async syncMeshGraph(progress?: DeviceProgress) {
     if (!isTauri()) return;
     // Live peers are keyed by the full device id (`{pubkey}-{suffix}`) — the
     // same id presence + capabilities use, so they merge into one node.
@@ -2150,7 +2152,8 @@ class AppStore {
     const offlineCanons = new Set<string>();
     const cecCanons = new Set<string>();
     const ordinaryCanons = new Set<string>();
-    for (const net of nets) {
+    for (const [index, net] of nets.entries()) {
+      progress?.report("Reading devices · Mesh " + (index + 1) + " of " + nets.length);
       const netName = this.meshLabel(net);
       // The CEC Support area never contributes its ROSTER: hundreds of
       // customers hold standing residence there and churn daily, and every
@@ -2227,6 +2230,11 @@ class AppStore {
           if (extra?.endpoints?.length) e.endpoints = extra.endpoints;
         }
         const canon = canonicalNodeId(p.device_id);
+        // An empty mesh can stay in "joining" indefinitely. Only an actual
+        // peer in transition should leave the device check amber.
+        if (progress && (p.status === "handshaking" || p.status === "reconnecting")) {
+          progress.connecting = true;
+        }
         if (CONNECTED_STATUSES.has(p.status)) {
           e.connectedLabel ??= label;
           activeCanons.add(canon);
@@ -2401,8 +2409,10 @@ class AppStore {
     // role change, a device that left, one re-claimed out from under us —
     // converges on the graph within a poll, not only when the backend happens
     // to emit an `allmystuff://owned` event.
+    progress?.report("Syncing fleet details");
     await this.loadOwnedFleet();
-    void this.loadFleetMfa();
+    if (progress) await this.loadFleetMfa();
+    else void this.loadFleetMfa();
 
     const knownCanon = new Set([...known.keys()].map(canonicalNodeId));
     // Devices no longer on any active mesh fall off the graph. We used to only
@@ -9073,9 +9083,11 @@ class AppStore {
   async refreshNetworkLists() {
     if (!isTauri()) return;
     try {
-      const [nets, disabled] = await Promise.all([meshNetworks(), disabledNetworks()]);
-      this.networks = nets ?? [];
-      this.disabledNets = disabled ?? [];
+      const [nets, disabled] = await Promise.allSettled([meshNetworks(), disabledNetworks()]);
+      if (nets.status === "rejected") throw nets.reason;
+      if (disabled.status === "rejected") throw disabled.reason;
+      this.networks = nets.value;
+      this.disabledNets = disabled.value;
     } catch (e) {
       if (this.meshStatus !== "disconnected") {
         this.toast("warn", `Couldn't load networks: ${errMsg(e)}`);
@@ -9137,45 +9149,37 @@ class AppStore {
       return;
     }
     clearTimeout(this.refreshDismiss);
-    this.restartFlow = ["This device", "Meshes", "Devices"].map(label => ({ label, status: "wait" }));
-    const steps = this.restartFlow;
-    const run = async (index: number, work: () => Promise<void>) => {
-      const step = steps[index];
-      step.status = "go";
-      try {
-        await work();
-        step.status = "ok";
-      } catch (error) {
-        step.status = "error";
-        this.toast("warn", step.label + " · " + errMsg(error));
-      }
-    };
+    this.restartFlow = newRefreshFlow(!isMobile());
+    const joined = [...this.networks];
     try {
-      await Promise.all([
-        run(0, async () => {
-          await requestNodeRefresh();
+      await runRefresh(this.restartFlow, {
+        scan: () => requestNodeRefresh(),
+        inventory: async () => {
           if (!await this.hydrateFromBackend()) throw new Error("Couldn’t rescan this device");
-        }),
-        run(1, async () => {
-          const joined = [...this.networks];
+        },
+        meshes: async ({ report }) => {
           const failures: string[] = [];
-          for (const network of joined) {
+          for (const [index, network] of joined.entries()) {
+            report("Refreshing mesh " + (index + 1) + " of " + joined.length);
             try {
               await networkReconnect({ network: network.config_id || network.network_id });
             } catch (error) {
               failures.push(networkDisplayName(network) + " · " + errMsg(error));
             }
           }
+          report("Reading mesh membership");
+          const listed = await this.refreshNetworkLists();
           if (failures.length) throw new Error(failures.join(", "));
-        }),
-      ]);
-      // A successful reconnect request only starts negotiation. Report the
-      // actual list/peer reads here, never promise that every peer is online.
-      await run(2, async () => {
-        const lists = await this.refreshNetworkLists();
-        const peers = await this.syncMeshGraph();
-        if (!lists || !peers) throw new Error("Some device information is unavailable");
-      });
+          return listed;
+        },
+        // Reconnect only queues ICE. Report what the peer snapshot actually
+        // shows without polling or waiting indefinitely for offline devices.
+        devices: async (progress) => {
+          if (!await this.syncMeshGraph(progress)) throw new Error("Some device information is unavailable");
+        },
+        updates: () => this.checkUpdates(),
+        alwaysOn: () => this.loadAlwaysOn(),
+      }, (label, error) => this.toast("warn", label + " · " + errMsg(error)));
     } finally {
       // Only the time the completed result stays visible is cosmetic.
       this.refreshDismiss = setTimeout(() => { this.restartFlow = null; }, 1600);
@@ -10239,10 +10243,14 @@ class AppStore {
     // invoke them there (the Settings pane shows a plain About instead).
     if (!isTauri() || isMobile()) return;
     try {
-      this.updateInfo = await updateStatus();
-      this.componentVersions = (await componentStatus())?.rows ?? [];
+      const info = await updateStatus();
+      if (info) this.updateInfo = info;
+      const components = await componentStatus();
+      if (components) this.componentVersions = components.rows;
+      return info != null && components != null;
     } catch (e) {
       this.toast("warn", `Couldn't read update status: ${errMsg(e)}`);
+      return false;
     }
   }
 
@@ -10402,10 +10410,12 @@ class AppStore {
    *  something newer than what you're running" are worth interrupting for —
    *  the routine up-to-date / not-due / disabled ticks refresh the Updates
    *  pane quietly and say nothing. */
-  private applyUpdateChecked(o: CheckOutcome) {
-    this.updateOutcome = o;
-    void this.loadUpdateStatus();
-    this.showUpdateNotice(o);
+  private applyUpdateChecked(o: CheckOutcome | null) {
+    if (o) {
+      this.updateOutcome = o;
+      this.showUpdateNotice(o);
+    }
+    return this.loadUpdateStatus();
   }
 
   /** Keep an available update visible until the user acts or dismisses it. */
@@ -10450,12 +10460,11 @@ class AppStore {
     this.updateOutcome = null;
     try {
       const outcome = await updateCheck();
-      if (outcome) this.applyUpdateChecked(outcome);
-      this.updateInfo = (await updateStatus()) ?? this.updateInfo;
-      // Routine outcomes stay in the Updates pane; an available release gets
-      // the persistent inline-action notice in applyUpdateChecked.
+      const loaded = await this.applyUpdateChecked(outcome);
+      return outcome != null && loaded;
     } catch (e) {
       this.toast("warn", `Update check failed: ${errMsg(e)}`);
+      return false;
     } finally {
       this.updateBusy = false;
     }
@@ -10517,12 +10526,13 @@ class AppStore {
     const now = Date.now();
     if (!force && now - this.lastAlwaysOnRead < 60_000) return;
     this.lastAlwaysOnRead = now;
-    await Promise.all([this.loadServiceStatus(), this.loadAutostart()]);
+    const checks = await Promise.all([this.loadServiceStatus(), this.loadAutostart()]);
+    return !checks.includes(false);
   }
 
   async loadServiceStatus() {
     if (!isTauri() || this.serviceBusy) return;
-    await this.readServiceStatus();
+    return this.readServiceStatus();
   }
 
   private async readServiceStatus() {
@@ -10530,8 +10540,10 @@ class AppStore {
     try {
       const result = await serviceStatus();
       if (request === this.serviceRead) this.serviceInfo = result;
+      return result != null;
     } catch (e) {
       this.toast("warn", `Couldn't read service status: ${errMsg(e)}`);
+      return false;
     }
   }
 
@@ -10648,8 +10660,10 @@ class AppStore {
     try {
       const result = await autostartGet();
       if (request === this.startupRead) this.autostartEnabled = result;
+      return result != null;
     } catch (e) {
       this.toast("warn", `Couldn't read startup setting: ${errMsg(e)}`);
+      return false;
     }
   }
 

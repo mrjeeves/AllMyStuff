@@ -207,14 +207,6 @@
     }
   }
 
-  function refresh() {
-    if (app.refreshing) return;
-    void Promise.allSettled([
-      app.restartNetwork(),
-      ...(isMobile() ? [] : [app.checkUpdates(), app.loadAlwaysOn()]),
-    ]);
-  }
-
   onMount(() => {
     if (
       consoleTarget ||
@@ -367,7 +359,7 @@
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
-        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={refresh} title="Rescan this device and refresh connections" aria-label="Refresh">↻</button>
+        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title="Rescan this device and refresh connections" aria-label="Refresh">↻</button>
         <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
           ⚙
         </button>
@@ -388,7 +380,6 @@
         </div>
       {/snippet}
     </TasksWorkspace>
-    <RefreshProgress />
     <RoomPanel />
   </main>
 
@@ -485,7 +476,7 @@
   {#if app.settingsOpen || taskPage !== "support"}
     <CecApprovalPrompt />
   {/if}
-  <Toasts />
+  <Toasts><RefreshProgress /></Toasts>
 </div>
 {/if}
 

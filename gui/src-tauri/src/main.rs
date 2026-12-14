@@ -59,6 +59,7 @@ mod console_window;
 mod host_wifi;
 mod local_file_operations;
 mod mapped_file_drives;
+mod os_notifications;
 mod performance_monitor;
 mod performance_settings;
 mod main_window;
@@ -6148,6 +6149,7 @@ fn main() {
             kvm_mesh_remove,
             sharing_connection,
             chat_action,
+            os_notifications::show_os_notification,
             share_grant,
             fleet_storage_status,
             set_performance_foreground,

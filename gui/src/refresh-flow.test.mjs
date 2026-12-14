@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
+import { newRefreshFlow, runRefresh, summarizeRefresh } from "./refresh-flow.ts";
+
+const ok = async () => true;
+const jobs = { scan: ok, inventory: ok, meshes: ok, devices: ok, updates: ok, alwaysOn: ok };
+
+test("parallel jobs report independently, then wait for both desktop checks", async () => {
+  const flow = newRefreshFlow(true);
+  const scan = Promise.withResolvers();
+  const inventory = Promise.withResolvers();
+  const devices = Promise.withResolvers();
+  const updates = Promise.withResolvers();
+  const alwaysOn = Promise.withResolvers();
+  const work = runRefresh(flow, {
+    ...jobs,
+    scan: () => scan.promise,
+    inventory: () => inventory.promise,
+    devices: ({ report }) => {
+      report("Reading devices · Mesh 2 of 6");
+      return devices.promise;
+    },
+    updates: () => updates.promise,
+    alwaysOn: () => alwaysOn.promise,
+  }, assert.fail, 0);
+
+  assert.equal(summarizeRefresh(flow).running, 4);
+  await settle();
+  assert.equal(flow.meshes.state, "done");
+  assert.equal(flow.scan.state, "running");
+  assert.equal(flow.devices.state, "queued");
+  scan.resolve();
+  await settle();
+  assert.equal(flow.inventory.state, "running");
+  assert.equal(flow.devices.state, "queued");
+  inventory.resolve();
+  await settle();
+  assert.match(summarizeRefresh(flow).detail, /Mesh 2 of 6/);
+  devices.resolve();
+  await settle();
+  assert.equal(summarizeRefresh(flow).running, 2);
+  updates.resolve(true);
+  await settle();
+  assert.equal(summarizeRefresh(flow).finished, 5);
+  assert.equal(summarizeRefresh(flow).busy, true);
+  assert.equal(summarizeRefresh(flow).detail, flow.alwaysOn.detail);
+  alwaysOn.resolve(true);
+  await work;
+  assert.equal(summarizeRefresh(flow).finished, 6);
+  assert.equal(summarizeRefresh(flow).busy, false);
+});
+
+test("failed checks do not cancel the remaining reads or fill the ring", async () => {
+  const flow = newRefreshFlow(true);
+  const meshes = Promise.withResolvers();
+  const warnings = [];
+  const work = runRefresh(flow, {
+    ...jobs,
+    scan: async () => { throw new Error("scan failed"); },
+    meshes: () => meshes.promise,
+    alwaysOn: async () => false,
+  }, label => warnings.push(label), 0);
+
+  await settle();
+  assert.equal(flow.inventory.state, "done");
+  assert.equal(flow.devices.state, "queued");
+  meshes.reject(new Error("mesh offline"));
+  await work;
+  assert.equal(flow.devices.state, "done");
+  assert.deepEqual(warnings, ["Device scan", "Meshes"]);
+  const result = summarizeRefresh(flow);
+  assert.equal(result.finished, 3);
+  assert.equal(result.busy, false);
+  assert.equal(result.failed, true);
+  assert.match(result.detail, /Always On/);
+});
+
+test("mobile skips desktop checks and distinguishes pending connections from success", async () => {
+  const flow = newRefreshFlow(false);
+  await runRefresh(flow, {
+    ...jobs,
+    devices: async progress => { progress.connecting = true; },
+    updates: assert.fail,
+    alwaysOn: assert.fail,
+  }, assert.fail, 0);
+  const result = summarizeRefresh(flow);
+  assert.equal(result.checks.length, 4);
+  assert.equal(result.finished, 3);
+  assert.equal(result.busy, false);
+  assert.equal(result.connecting, true);
+  assert.equal(result.failed, false);
+});
+
+test("instant results appear one at a time, 750 ms apart, without delaying work", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  t.mock.method(performance, "now", () => Date.now());
+  const flow = newRefreshFlow(true);
+  const started = [];
+  const work = runRefresh(flow, Object.fromEntries(Object.keys(jobs).map(key =>
+    [key, async () => { started.push(key); }])), assert.fail);
+  await settle();
+  assert.equal(started.length, 6);
+  for (let n = 0; n < 6; n++) {
+    t.mock.timers.tick(749);
+    await settle();
+    assert.equal(summarizeRefresh(flow).finished, n);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(summarizeRefresh(flow).finished, n + 1);
+  }
+  await work;
+  assert.equal(summarizeRefresh(flow).busy, false);
+});

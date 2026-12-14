@@ -22,7 +22,7 @@
         <p>Run system checks and open diagnostic tools for this computer.</p>
       {/if}
       {#if health.checkedAt}
-        <time datetime={new Date(health.checkedAt).toISOString()}>Last checked {timestamps.format(health.checkedAt)}</time>
+        <time datetime={new Date(health.checkedAt).toISOString()} title={"Last checked " + timestamps.format(health.checkedAt)}><span>Last checked </span>{timestamps.format(health.checkedAt)}</time>
       {/if}
     </div>
     {#if alerts.length}<span class="attention-dot" class:issue title={description} aria-hidden="true"></span>{/if}
@@ -87,6 +87,18 @@
   @keyframes toolbox-label-breath {
     0%, 100% { text-shadow: 0 0 2px color-mix(in oklab, var(--warn) 12%, transparent); }
     50% { text-shadow: 0 0 6px color-mix(in oklab, var(--warn) 30%, transparent); }
+  }
+  /* Keep the Support layout on narrow cards. On This Device, use the
+     available width beside the status for the launch action. */
+  @container device-side (min-width: 28rem) {
+    .toolbox-card { grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:.78rem 1rem; }
+    .card-heading { align-items:center; }
+    .card-copy { display:flex; align-items:baseline; flex-wrap:wrap; column-gap:.65rem; }
+    .card-copy p { order:1; flex-basis:100%; }
+    .card-copy time { margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .card-copy time span { display:none; }
+    .attention-dot { margin:0; }
+    .toolbox-launch { white-space:nowrap; }
   }
   @media (prefers-reduced-motion: reduce) {
     .attention-dot::after, .toolbox-label.alerting { animation: none; }

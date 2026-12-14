@@ -46,7 +46,10 @@
   let viewport = $state<HTMLElement>();
   let details = $state<HTMLElement>();
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
-  const health = useToolboxAlerts(() => page === "home");
+  const health = useToolboxAlerts();
+  const deviceTitle = $derived(health.alerts.length
+    ? pages.device + " · Toolbox " + (health.issue ? "issue" : "warning") + " — " + health.description
+    : pages.device);
   const items = $derived(catalog(locations));
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
@@ -59,7 +62,7 @@
   const alerts = $derived(items.filter(item => item.warning));
   const alertCount = $derived(
     app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
-      + Number(!!storageNotice) + Number(!!health.alerts.length),
+      + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
   );
 
   $effect(() => {
@@ -151,6 +154,11 @@
     navigate(item.page,"All",item.key);
   }
 
+  function openUnreadChat() {
+    inbox.jumpTo = inbox.attention.newest;
+    navigate("rooms");
+  }
+
   function changeAutoHideMouse(input: HTMLInputElement) {
     void saveAutoHideMouse(input.checked).catch(() => {
       input.checked = $autoHideMouse === true;
@@ -196,7 +204,7 @@
         }}>
         <Icon name={section} /><span>{pages[section]}</span>
         {#if section === "rooms" && inbox.total}
-          <strong class="incoming" aria-label="Unread messages">{inbox.total}</strong>
+          <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
         {:else if (section === "sharing" || section === "rooms") && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
@@ -212,9 +220,14 @@
     </button>
     {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
   </div>
-  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={pages.device} aria-current={page === "device" ? "page" : undefined}
+  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
     onclick={() => navigate("device")}>
-    <Icon name="device" /><span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
+    {#if health.alerts.length}
+      <i class="toolbox-icon" class:issue={health.issue} aria-hidden="true">⚒︎</i>
+    {:else}
+      <Icon name="device" />
+    {/if}
+    <span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
   </button>
 </aside>
 {#if page !== "devices"}
@@ -293,6 +306,9 @@
                 {@render alert("Temporary public claiming is on", "Review or stop the offer on joined meshes", reviewPublicClaiming)}
               {:else if app.publicClaims}
                 {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
+              {/if}
+              {#if inbox.attention.chats}
+                {@render alert("Chat", inbox.attention.label, openUnreadChat, "rooms")}
               {/if}
               {#each alerts as item}
                 {@render alert(item.title,item.warning!,() => go(item,false))}
@@ -392,8 +408,8 @@
     <kbd>/</kbd>
   </label>
 {/snippet}
-{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" = "alert")}
-  <button onclick={open} title={message} class:claim={icon === "claim"}>
+{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" | "rooms" = "alert")}
+  <button onclick={open} title={message} class:accent={icon !== "alert"}>
     <Icon name={icon} />
     <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
   </button>
@@ -423,6 +439,9 @@
   aside button[aria-current] > span { color:inherit; }
   .incoming { margin-left:auto; color:var(--accent-ink); }
   .local { font-size:.96em; }
+  .toolbox-icon { flex:none; width:18px; text-align:center; color:var(--warn);
+    font:normal 19px/1 "Segoe UI Symbol", "Apple Symbols", sans-serif; }
+  .toolbox-icon.issue { color:var(--danger); }
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
@@ -464,7 +483,7 @@
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
   .alerts { max-height:15em; overflow:auto; }
   .alerts button { width:100%; padding:1em; color:var(--warn); border-radius:0; }
-  .alerts button.claim { color:var(--accent-ink); }
+  .alerts button.accent { color:var(--accent-ink); }
   .alerts button+button { border-top:1px solid var(--line); }
   .description { display:grid; min-width:0; flex:1; color:var(--ink); gap:.2em; }
   small,p { font-size:.9em; color:var(--ink-soft); }

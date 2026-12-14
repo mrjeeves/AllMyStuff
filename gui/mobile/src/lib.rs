@@ -143,7 +143,9 @@ fn client_log(line: String) {
 /// build `main.rs` calls it directly.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init());
 
     // With the engine: boot the whole piled-together stack (embedded daemon
     // → node engine → presence) on a background task so the UI comes up

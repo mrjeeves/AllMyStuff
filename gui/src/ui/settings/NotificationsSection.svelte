@@ -1,0 +1,110 @@
+<script lang="ts">
+  import { notifications as alerts } from "../../notifications.svelte";
+  import { parseLimit, historyLimit, type Preferences } from "../../notifications";
+
+  let draft = $state(String(alerts.limit));
+  let confirming = $state(false);
+  const count = $derived(parseLimit(draft));
+  const remove = $derived(count ? Math.max(0, alerts.log.total - count) : 0);
+  function applyLimit(event: SubmitEvent) {
+    event.preventDefault();
+    if (!count) return;
+    if (remove && !confirming) { confirming = true; return; }
+    confirming = false;
+    draft = String(count);
+    void alerts.setLimit(count);
+  }
+
+  const options = [
+    ["chat", "Chat", "New messages from fleets, groups and rooms."],
+    ["supportChat", "Support messages", "Messages from a technician or someone you’re helping."],
+    ["approvals", "Support requests and decisions", "Someone asks to connect, accepts your request or declines it."],
+  ] as const;
+  function toggle(node: HTMLInputElement, key: keyof Preferences) {
+    const next = node.checked;
+    node.checked = alerts.prefs[key];
+    void alerts.set(key, next);
+  }
+</script>
+
+{#snippet option(key: keyof Preferences, title: string, detail: string)}
+  <label>
+    <span><strong>{title}</strong><small>{detail}</small></span>
+    <input type="checkbox" role="switch" checked={alerts.prefs[key]}
+      disabled={alerts.busy}
+      onchange={e => toggle(e.currentTarget, key)} />
+  </label>
+{/snippet}
+
+<section>
+  <h3>Notifications</h3>
+  <small>Choose what appears under the bell and in This Device. History stays on this device.</small>
+  <div class="block">
+    {@render option("enabled", "Show system notifications", "Show alerts outside the app while AllMyStuff is running.")}
+    {#each options as item}
+      {@render option(item[0], item[1], item[2])}
+    {/each}
+  </div>
+  <div class="block">
+    {@render option("previews", "Show message previews", "Include the sender and message text, even on the lock screen if your system allows it. Turning this off also removes text from saved previews.")}
+    <div class="example">
+      <strong>Alex · Studio</strong>
+      <span>{alerts.prefs.previews ? "Can you check the new mix?" : "New message"}</span>
+    </div>
+  </div>
+  <form class="block" onsubmit={applyLimit}>
+    <div class="retention">
+      <label for="notification-limit"><strong>History limit</strong></label>
+      <input id="notification-limit" type="text" inputmode="numeric" autocomplete="off"
+        aria-invalid={!count} aria-describedby="limit-info" bind:value={draft}
+        oninput={() => confirming = false} />
+      <button class="btn small" disabled={!count || count === alerts.limit || alerts.loading}>
+        {confirming && remove ? "Confirm limit" : "Apply"}
+      </button>
+    </div>
+    <small id="limit-info">Older alerts drop off automatically. Default {historyLimit.toLocaleString()}. Larger limits use more storage.</small>
+    {#if !count}
+      <small role="alert">Enter a positive whole number using digits only.</small>
+    {:else if confirming && remove}
+      <small role="alert">This removes the oldest {remove.toLocaleString()} {remove === 1 ? "notification" : "notifications"} from this device.</small>
+      <button class="btn small" type="button" onclick={() => { confirming = false; draft = String(alerts.limit); }}>Cancel</button>
+    {/if}
+    {#if alerts.storageError}<small role="alert">Couldn’t update notification history. Check available storage.</small>{/if}
+  </form>
+  <div class="test">
+    <button class="btn" disabled={!alerts.prefs.enabled || alerts.busy} onclick={() => alerts.test()}>Send test notification</button>
+    <small>Open AllMyStuff to review a request. Alerts never grant access.</small>
+  </div>
+  {#if alerts.error}
+    <small role="alert">{alerts.error}</small>
+  {:else if alerts.tested}
+    <small role="status">Test sent. If you didn’t see it, check your system notification settings and Do Not Disturb.</small>
+  {/if}
+</section>
+
+<style>
+  section { display: grid; gap: .68rem; }
+  h3 { margin: 0; font-size: 1.2rem; }
+  .block, .example { padding: 0 1rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); }
+  label, .test { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  label { padding: .58rem 0; cursor: pointer; }
+  label + label { border-top: 1px solid var(--line); }
+  label:has(:disabled) { opacity: .62; cursor: default; }
+  label span, .example { display: grid; gap: .2rem; }
+  strong { font-size: .9rem; }
+  small, .example span { font-size: .82rem; color: var(--ink-soft); line-height: 1.45; overflow-wrap: anywhere; }
+  .example { display:flex; gap:.65rem; align-items:baseline; flex-wrap:wrap; background: var(--surface); margin: 0 0 .65rem; padding: .5rem .75rem; border-left: 3px solid var(--accent); }
+  .test { flex-wrap: wrap; gap: .6rem; }
+  .test small { flex: 1 1 14rem; }
+  form.block { display:grid; gap:.36rem; padding-block:.7rem; }
+  .retention { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; }
+  .retention label { margin-right:auto; padding:0; }
+  .retention input { background:var(--surface); border:1px solid var(--line-strong); border-radius:var(--r-sm);
+    width:9em; min-width:0; padding:.42em .65em; color:var(--ink); font:inherit; font-variant-numeric:tabular-nums; }
+  input[type="checkbox"] { appearance: none; margin: 0; flex: none; width: 2.2rem; height: 1.25rem; padding: .14rem;
+    border-radius: 1rem; border: 1px solid var(--line-strong); background: var(--surface); cursor: inherit; }
+  input:checked { background: var(--accent); }
+  input[type="checkbox"]::before { content: ""; display: block; width: .83rem; height: .83rem; border-radius: 50%; background: var(--ink); }
+  input[type="checkbox"]:checked::before { transform: translateX(.95rem); background: white; }
+  [role="alert"] { color: var(--danger); }
+</style>

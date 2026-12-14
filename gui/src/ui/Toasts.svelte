@@ -1,8 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { app } from "../store.svelte";
+
+  let { children }: { children?: Snippet } = $props();
 </script>
 
-<div class="toasts" class:refreshing={!!app.restartFlow}
+<div class="toasts" class:refreshing={!!app.refreshProgress}
   class:graph={app.taskLocation.page === "devices"} aria-live="polite">
   {#each app.toasts as t (t.id)}
     <div class="toast {t.kind}">
@@ -24,6 +27,7 @@
       {/if}
     </div>
   {/each}
+  {@render children?.()}
 </div>
 
 <style>
@@ -39,8 +43,8 @@
     align-items: center;
     pointer-events: none;
   }
-  .toasts.refreshing { bottom: calc(max(1.25rem, env(safe-area-inset-bottom)) + 3.1rem); }
-  .toasts.refreshing.graph { bottom: 7.5rem; }
+  .toasts.refreshing { bottom: max(1.25rem, env(safe-area-inset-bottom)); }
+  .toasts.refreshing.graph { bottom: 4.4rem; }
   .toast {
     background: var(--surface-2);
     border: 1px solid var(--line-strong);

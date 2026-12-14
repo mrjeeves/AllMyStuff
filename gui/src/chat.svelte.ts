@@ -1,7 +1,8 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, mergeHistory, type ChatLine, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, mergeHistory, unreadSummary, type ChatLine, type Conversation, type MeshContact } from "./chat";
+import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
 type Snapshot = { lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
@@ -22,6 +23,10 @@ class Inbox {
   unread = $state<Record<string,number>>({});
   drafts = $state<Record<string,string>>({});
   private demo:ChatLine[] = [];
+  reading = $state("");
+  jumpTo = $state("");
+  private changed = new Map<string, number>();
+  private changeSeq = 0;
   private version = 0;
   private view = 0;
   private account = "";
@@ -55,12 +60,14 @@ class Inbox {
     return rows;
   });
   active = $derived(this.threads.find(t=>t.key===this.selected));
-  total = $derived(this.threads.reduce((n,t)=>n+(t.room ? app.roomUnread[t.room.id] ?? 0 : this.unread[t.key] ?? 0),0));
+  attention = $derived(unreadSummary(this.threads, this.latest, this.unread, app.roomUnread, app.roomChat));
+  total = $derived(this.attention.messages);
 
   connect() {
     let stop=false, unlisten:(()=>void) | undefined;
     if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
-      unlisten=await listen("allmystuff://chat-update",()=>{
+      unlisten=await listen<{thread:string}>("allmystuff://chat-update",({payload})=>{
+        if(payload?.thread) this.changed.set(payload.thread, ++this.changeSeq);
         if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
           this.refreshTimer=undefined;
           void this.refresh();
@@ -75,6 +82,8 @@ class Inbox {
     if(isTauri() && (!app.backendConnected || this.me==="this")) return;
     const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
     if (this.account!==account) {
+      if (this.account) this.changed.clear();
+      this.jumpTo="";
       this.account=account;
       this.reveal=false;
       this.version++;
@@ -83,18 +92,29 @@ class Inbox {
       this.drafts={};this.unread={};
       try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
     }
+    // Leave events received during this request for the next refresh.
+    const changed = new Map(this.changed);
     const n=++this.version;
     try {
-      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list"}):{
+      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads}}):{
         reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
       };
       if(n!==this.version)return;
+      for (const [thread, seq] of changed) {
+        if (this.changed.get(thread) === seq) this.changed.delete(thread);
+      }
+      const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now());
       this.visible=result.visible ?? [];
       this.latest=result.lines;
       this.reveal=result.reveal;
       this.error="";
       this.unread=Object.fromEntries(result.lines.map(m=>[m.thread,
-        m.author!==this.me && m.seq>(this.reads[m.thread]??0)?1:0]));
+        m.seq <= (this.reads[m.thread] ?? 0) ? 0 :
+          m.unread ?? Number(m.author !== this.me && (m.thread === "own" || !this.ownDevices.has(m.author)))]));
+      for (const line of incoming) {
+        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text,
+          sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
+      }
       if(this.selected && !this.selected.startsWith("room:")) await this.load();
     }catch(e){if(n===this.version)this.error=String(e);}
   }

@@ -2,6 +2,7 @@
   let { name, size = 18 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
     home: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    bell: "M18 9a6 6 0 1 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0M12 2v1",
     rooms: "M3 4h18v13H9l-6 4z M7 9h10 M7 13h6",
     terminal: "M2 4h20v16H2z M6 9l3 3-3 3m6 0h5",
     performance: "M2 12h5l3-8 4 16 3-8h5",

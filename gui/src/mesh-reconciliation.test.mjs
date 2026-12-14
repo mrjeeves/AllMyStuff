@@ -217,6 +217,16 @@ test("mesh polling reuses unchanged catalog state and applies real changes on th
     assert.deepEqual(app.catalog.nodes.map(({ id }) => id), [fleetId]);
     assert.deepEqual(app.catalog.capabilities.map(({ node }) => node), [fleetId, fleetId, fleetId]);
     assert.strictEqual(app.catalog.capabilities.find(({ id }) => id === projector.id), projector);
+
+    // An idle mesh waiting for its first announce is not a pending device.
+    rows.other = [];
+    app.networks[1].phase = "joining";
+    const progress = { report() {}, connecting: false };
+    await app.syncMeshGraph(progress);
+    assert.equal(progress.connecting, false);
+    rows.other = [{ ...guestPeer, status: "reconnecting" }];
+    await app.syncMeshGraph(progress);
+    assert.equal(progress.connecting, true);
     assert.deepEqual(unexpectedCommands, []);
   } finally {
     await server?.close();

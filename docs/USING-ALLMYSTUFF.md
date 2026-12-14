@@ -468,14 +468,46 @@ messages when the desktop app is closed.
 Choose **Start call** to open a room. Its live chat and file offers belong
 to that session and stay separate from the saved conversation.
 
+Choose the smiley beside the message box to search for emoji, browse
+categories or change the skin tone. You can also paste emoji or use your
+device’s emoji keyboard. A line containing only one to five emoji appears
+larger. Use **Shift+Enter** in Chat to start a separate line. Six or more
+emoji and lines that include text stay at the usual size.
+
+### Chat attachments
+
+In a desktop fleet or group conversation, drop files onto the conversation,
+use the paperclip, or paste a screenshot into the message box. Review the
+attachments and press **Send**. Choose **Files** in the conversation to browse
+attachments. Load earlier messages to see older files.
+
+Chat saves a copy in **Fleetfiles → Desktop → Attachments**. Your fleet can
+open the copy from Fleetfiles. Other participants can download that file
+when a device in the sending fleet can supply it. They do not get access to
+the folder. Update both desktops to use attachment cards. Files offered in
+a live room still belong to that session.
+
+**Settings → Chat** and **Settings → Storage** edit the same **Attachment
+storage** limit. By default, Chat can use all remaining protected Fleetfiles
+space. A custom limit caps the total for that folder within your allocation.
+If a batch runs out of space, make room in Files & Drives or adjust Storage.
+The unsent items stay in the conversation draft while the app is open.
+
+On the sending device, choose **Remove** on the file card and confirm.
+The desktop moves the Fleetfiles copy to your operating system’s Recycle
+Bin or Trash. The file stops counting against your Fleetfiles allowance.
+Other devices learn about removal when they sync. Restoring the file does
+not reactivate the old link. Send it again to share it. The original file
+and copies already downloaded stay where they are.
+
 ### Notifications
 
 Open **Settings → Notifications** on each device. On desktop, alerts are on
 by default while AllMyStuff is running, including in the tray. On mobile
 and in supported browsers, enable them there and allow the system prompt.
 Use **Send test notification** to check delivery without contacting anyone.
-The app must be running and receiving messages. There is no push service
-for a closed app or a suspended phone.
+Ordinary alerts need the app to be running and receiving messages.
+For Chat in a closed browser, you can also [pair a trusted computer](#chat-alerts-for-a-closed-browser).
 
 Choose Chat, Support messages, and Support requests and decisions separately.
 Previews show the sender and message text wherever your system displays
@@ -495,6 +527,29 @@ this local history with **Show system notifications** turned off.
 
 Opening a notification never
 grants access. Review the request and verify the code inside AllMyStuff.
+
+### Chat alerts for a closed browser
+
+A browser can pair with one trusted computer on its signed fleet. Use a
+computer running Always On so it can receive Chat while the browser is
+closed. In the web app, open **Settings → Notifications**, allow system
+notifications and turn on **Chat**. Choose the computer under **Chat when
+the app is closed**, select **Check device**, then **Enable Web Push**.
+Both devices need a build with Web Push support.
+
+The computer waits five seconds for normal delivery before asking your
+browser’s push provider to wake the app. It sends an empty request. The
+provider can see delivery timing and the computer’s IP address. The alert
+contains no message, sender name or link supplied by a peer. Open it to
+sync Chat through your fleet. Only new messages queued for that browser
+on that computer qualify. Old history, live Support sessions and room
+activity outside this queue do not trigger a wake.
+
+Use **Turn off Web Push** in the browser to revoke the subscription.
+Pairing stores a signing key and the subscription endpoint in the
+computer’s local Chat database. Protect that file like your Chat history.
+If you remove the browser from the signed roster, the computer stops
+sending to it. No AMS notification server or incoming port is required.
 
 ## Rooms
 

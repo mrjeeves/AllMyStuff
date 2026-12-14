@@ -16197,6 +16197,9 @@ impl Mesh {
             // allow-list (the room's members, as the uploader stated them)
             // is the gate, re-cleared per request.
             match &frame.event {
+                FileEvent::Fetch { req, token } if token.starts_with("chat:") => {
+                    self.fetch_chat_attachment(&frame.route, from, *req, &token[5..]);
+                }
                 FileEvent::Fetch { req, token } => match self.shared_path_for(token, from) {
                     Some(path) => self.start_files_request(
                         &frame.route,
@@ -17155,8 +17158,20 @@ impl Mesh {
         json!({ "profiles": self.service_profiles.snapshot() })
     }
 
-    pub fn fleetfiles_local_desktop(&self) -> Result<Value, String> {
+    pub fn fleetfiles_local_desktop(self: &Arc<Self>) -> Result<Value, String> {
         let desktop = prepare_fleetfiles_root()?.join("Desktop");
+        // Make the dedicated folder available before the first message. A
+        // conflicting user file must not stop the rest of Files opening.
+        if self.fleetfiles_available {
+            if let Some(me) = self.local_node_id() {
+                let dir = desktop.join("Attachments");
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    if let Err(e) = self.capture_attachment(&dir, pubkey_part(&me)) {
+                        tracing::debug!("Could not index Attachments: {e}");
+                    }
+                }
+            }
+        }
         // A Fleetfiles path is one logical directory entry whose materialized
         // inode/file-id differs on every replica. Give every fleet member the
         // same non-secret namespace instead of keying layout to a replica.
@@ -17234,11 +17249,13 @@ impl Mesh {
             .list()
             .into_iter()
             .find(|mount| mount.route == crate::drive_mount::FLEETFILES_ROUTE);
+        let (used, attachments) = self.fleetfiles.attachment_usage().unwrap_or_default();
         json!({
             "plan": self.storage_plan.snapshot(),
             "profiles": self.service_profiles.snapshot(),
             "mount": mount,
-            "logicalUsedBytes": self.fleetfiles.logical_used_bytes(),
+            "logicalUsedBytes": used,
+            "attachmentUsedBytes": attachments,
             "protectedCapacityBytes": self.fleetfiles_capacity(),
         })
     }
@@ -17480,11 +17497,13 @@ impl Mesh {
         let targets = targets.into_iter().collect::<Vec<_>>();
         let queued_targets = targets.clone();
         let replica = self.fleetfiles.clone();
+        let original = from.clone();
         tokio::task::spawn_blocking(move || {
             replica.native_namespace_change(&from, to.as_deref(), &actor, &queued_targets)
         })
         .await
         .map_err(|error| error.to_string())??;
+        self.chat_file_deleted(&original);
         for target in targets {
             self.schedule_fleetfiles_drain(&target);
         }
@@ -21263,6 +21282,16 @@ impl Mesh {
             return Ok(());
         };
 
+        self.publish_fleetfiles_change(mutation).await
+    }
+
+    async fn publish_fleetfiles_change(
+        self: &Arc<Self>,
+        mutation: LocalMutation,
+    ) -> Result<(), String> {
+        if let LocalMutation::Delete { path, .. } = &mutation {
+            self.chat_file_deleted(path);
+        }
         let local = self.local_node_id().unwrap_or_default();
         let plan = self.storage_plan.snapshot();
         let local_is_allocated = plan

@@ -613,6 +613,7 @@ export function fleetStorageLocalVolumes(): Promise<FleetStorageVolume[]> {
 
 
 export interface FleetStoragePolicy {
+  attachmentLimitBytes?: number | null;
   replicas: number;
   reservePercent: number;
   versionRetentionDays: number;
@@ -648,6 +649,7 @@ export interface FleetStorageStatus {
   };
   profiles: FleetServiceProfile[];
   logicalUsedBytes: number;
+  attachmentUsedBytes?: number;
   protectedCapacityBytes: number;
 }
 
@@ -2200,14 +2202,14 @@ export function roomScopeLeave(room: string): Promise<null> {
 /** Pick local files to share, via the OS open dialog (multi-select).
  *  Returns the chosen absolute paths (empty if cancelled, or in web mode
  *  where there's no native picker). */
-export async function pickFilesToShare(): Promise<string[]> {
+export async function pickFilesToShare(title = "Share files with the room"): Promise<string[]> {
   if (!isTauri()) return [];
   try {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const picked = await open({
       multiple: true,
       directory: false,
-      title: "Share files with the room",
+      title,
     });
     if (picked == null) return [];
     return Array.isArray(picked) ? picked : [picked];

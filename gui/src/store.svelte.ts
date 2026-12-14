@@ -8126,6 +8126,19 @@ class AppStore {
     this.broadcastRoom(room, { room: roomId, name: room.name, kind: "shares", files });
   }
 
+  cancelSharedDownload(token: string) {
+    const pending = this.sharedDownloads[token];
+    if (pending?.state !== "fetching") return;
+    delete this.sharedDownloads[token];
+    for (const [key, value] of Object.entries(this.sharedReqToken)) {
+      if (value !== token) continue;
+      delete this.sharedReqToken[key];
+      const route = key.slice(0, key.lastIndexOf(":"));
+      const req = Number(key.slice(route.length + 1));
+      void fileDownloadCancel(route, req).catch(() => {}).finally(() => disconnectRoute(route));
+    }
+  }
+
   /** Download one shared file — peer-to-peer from its uploader, by token.
    *  Opens a `:shared` fetch route to them, registers the disk sink, and
    *  sends the fetch; progress + completion arrive on the file-progress /
@@ -8142,11 +8155,18 @@ class AppStore {
       token: file.token, name: file.name, done: 0, total: file.size, state: "fetching", note: "",
     };
     this.sharedDownloads = { ...this.sharedDownloads, [file.token]: pending };
+    const attempt = this.sharedDownloads[file.token];
     let routeId: string | null = null;
     const req = this.sharedReqSeq++;
     try {
       routeId = await this.sharedConnect(from);
+      if (this.sharedDownloads[file.token] !== attempt) { void disconnectRoute(routeId); return; }
       const dest = await fileDownload(routeId, req, file.name);
+      if (this.sharedDownloads[file.token] !== attempt) {
+        await fileDownloadCancel(routeId, req).catch(() => {});
+        void disconnectRoute(routeId);
+        return;
+      }
       this.sharedReqToken[`${routeId}:${req}`] = file.token;
       this.sharedDownloads = {
         ...this.sharedDownloads,
@@ -8155,6 +8175,8 @@ class AppStore {
       await fileSend(routeId, { kind: "fetch", req, token: file.token });
     } catch (e) {
       const failedRoute = routeId;
+      if (this.sharedDownloads[file.token] !== attempt &&
+          (!failedRoute || this.sharedReqToken[failedRoute + ":" + req] !== file.token)) return;
       if (failedRoute) {
         delete this.sharedReqToken[`${failedRoute}:${req}`];
         void fileDownloadCancel(failedRoute, req)

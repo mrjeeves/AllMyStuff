@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmojiPicker from "./EmojiPicker.svelte";
+  import ChatText from "./ChatText.svelte";
   // The call panel of a virtual room — what "joining" opens. It reads
   // like any call app you've used: a dark stage with a tile per person
   // present (screen shares take the stage, people ride a filmstrip), a
@@ -29,6 +31,7 @@
 
   const room = $derived(app.openRoom);
   let chatInput = $state("");
+  let composer = $state<HTMLInputElement>();
   let chatLog = $state<HTMLDivElement | null>(null);
   // The screen-selection popover (like Zoom's): shown when there's more
   // than one monitor to choose between.
@@ -423,7 +426,7 @@
                   <span class="line-who">{by.who}</span>
                   {#if by.machine}<span class="line-machine">· {by.machine}</span>{/if}
                   <span class="line-at">{timeOf(line.at)}</span>
-                  <div class="line-text">{line.text}</div>
+                  <div class="line-text"><ChatText text={line.text}/></div>
                 </div>
               {:else}
                 <p class="chat-empty">
@@ -434,10 +437,12 @@
             </div>
             <div class="chat-send">
               <input
+                bind:this={composer}
                 placeholder="Message the room…"
                 bind:value={chatInput}
-                onkeydown={(e) => e.key === "Enter" && sendChat()}
+                onkeydown={(e) => e.key === "Enter" && !e.isComposing && sendChat()}
               />
+              <EmojiPicker input={composer}/>
               <button class="btn small primary" onclick={sendChat}>Send</button>
             </div>
           </aside>

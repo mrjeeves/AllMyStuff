@@ -54,6 +54,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
 mod backend_recovery;
+mod chat_files;
 mod console_window;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
@@ -944,11 +945,7 @@ async fn kvm_mesh_remove(
 
 #[tauri::command]
 async fn chat_action(state: State<'_, AppState>, payload: Value) -> Result<Value, String> {
-    state
-        .node
-        .request("chat_action", payload)
-        .await
-        .map_err(|e| e.to_string())
+    chat_files::action(&state.node, payload).await
 }
 
 #[tauri::command]
@@ -2733,6 +2730,7 @@ async fn local_file_mkdir(
 async fn local_file_rename(path: String, name: String) -> Result<LocalFileEntry, String> {
     tokio::task::spawn_blocking(move || {
         let from = PathBuf::from(path);
+        chat_files::guard(&from)?;
         let parent = from.parent().ok_or("that item has no parent folder")?;
         let to = safe_child(parent, &name)?;
         if to.exists() {
@@ -2757,6 +2755,9 @@ async fn local_file_rename(path: String, name: String) -> Result<LocalFileEntry,
 #[tauri::command]
 async fn local_file_trash(paths: Vec<String>) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
+        for path in &paths {
+            chat_files::guard(std::path::Path::new(path))?;
+        }
         for path in paths {
             trash::delete(PathBuf::from(path)).map_err(|e| e.to_string())?;
         }
@@ -2775,6 +2776,11 @@ async fn local_file_operation_apply(
 ) -> Result<local_file_operations::FileOperationAttempt, String> {
     let operations = state.local_file_operations.clone();
     tokio::task::spawn_blocking(move || {
+        if kind == local_file_operations::LocalFileOperationKind::Move {
+            for path in &paths {
+                chat_files::guard(std::path::Path::new(path))?;
+            }
+        }
         operations
             .lock()
             .apply(paths, destination, kind, resolutions.unwrap_or_default())

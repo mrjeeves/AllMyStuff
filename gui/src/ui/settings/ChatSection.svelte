@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AttachmentStorage from "./AttachmentStorage.svelte";
   import { inbox } from "../../chat.svelte";
   import { app } from "../../store.svelte";
 
@@ -27,6 +28,7 @@
 <div class="section">
   <h3>Chat</h3>
   <p>Choose how your fleet appears in conversations.</p>
+  <AttachmentStorage />
   <div class="block">
     <div class="option">
       <label>

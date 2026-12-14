@@ -1,4 +1,6 @@
 <script lang="ts">
+  import EmojiPicker from "./EmojiPicker.svelte";
+  import ChatText from "./ChatText.svelte";
   // Chat lives beside the Toolbox and can also render in its own window.
   import { onMount, tick } from "svelte";
   import { app } from "../store.svelte";
@@ -29,6 +31,7 @@
       app.cecPeerFor(app.consoleNodeId ?? undefined)?.number === cust.number,
   );
   let draft = $state("");
+  let composer = $state<HTMLTextAreaElement>();
   let threadEl = $state<HTMLDivElement | null>(null);
   let removeArmed = $state(false);
 
@@ -66,7 +69,7 @@
 
   function onKey(e: KeyboardEvent) {
     // Enter sends; Shift+Enter keeps a newline for a longer instruction.
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
     }
@@ -185,7 +188,7 @@
       {#each thread as m (m.id)}
         <div class="row" class:mine={m.from === "technician"}>
           <div class="bubble">
-            <span class="text">{m.text}</span>
+            <span class="text"><ChatText text={m.text}/></span>
             <span class="ts">{fmtTime(m.ts)}</span>
           </div>
         </div>
@@ -198,9 +201,11 @@
       class="input"
       rows="1"
       placeholder="Write a message… (Enter to send)"
+      bind:this={composer}
       bind:value={draft}
       onkeydown={onKey}
     ></textarea>
+    <EmojiPicker input={composer}/>
     <button class="send" onclick={send} disabled={draft.trim().length === 0}>
       Send
     </button>
@@ -354,6 +359,11 @@
     background: var(--accent-soft);
     border-color: oklch(0.64 0.255 350 / 0.35);
   }
+  .row .bubble:has(:global(.emoji-only)) {
+    background: transparent;
+    border-color: transparent;
+    padding-block: 0;
+  }
   .text {
     white-space: pre-wrap;
     word-break: break-word;
@@ -377,6 +387,7 @@
     background: oklch(0.135 0.022 285 / 0.6);
   }
   .input {
+    min-width: 0;
     flex: 1;
     resize: none;
     max-height: 8rem;

@@ -35,6 +35,30 @@
   const connections = $derived(directory.connections);
   type Connection = typeof connections[number];
   type Group = Connection["outgoing"][number];
+  let archive = $state(false);
+  const hiddenCount = $derived(connections.reduce((sum,c)=>sum+itemCount(c.dismissed),0));
+  const dismissed = $derived(archive && hiddenCount > 0);
+  const received = (c:Connection) => dismissed ? c.dismissed : c.incoming;
+  function showDismissed(value:boolean) {
+    archive=value;
+    opened=false;
+    searching="";
+    more=expanded=notice="";
+    removing=false;
+  }
+  async function visibility(groups: Group[]) {
+    if (dirty) return;
+    const action = dismissed ? "restore" : "dismiss";
+    const items = groups.flatMap(g=>g.items.flatMap(item=>item.rows.map(r=>({source:g.source,id:r.grant.id}))));
+    pending=true;
+    try {
+      await sharingConnection({action,items});
+      await app.refreshSession();
+      if (!hiddenCount) archive=false;
+      app.toast("ok",count(itemCount(groups))+(action==="dismiss" ? " dismissed for your fleet" : " restored for your fleet"));
+    } catch(e) {app.toast("warn",String(e));}
+    finally {pending=false;}
+  }
   function labelFor(id: string) {
     const n = app.machineByAnyId(id);
     return n ? displayName(n) : id.slice(0,10) + "…";
@@ -56,9 +80,17 @@
     }
     return undefined;
   }
-  const filtered = $derived(connections.filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
+  // An incoming-only fleet can leave the list without blocking a future
+  // outgoing share. Search still finds available recipients on the mesh.
+  function inDirectory(c: Connection) {
+    if (dismissed) return c.dismissed.length > 0;
+    if (c.link || c.incoming.length || c.outgoing.length) return true;
+    if (c.partners.some(p => p.id === initial?.partner)) return true;
+    return c.targets.length > 0 && (!c.dismissed.length || !!searching.trim());
+  }
+  const filtered = $derived(connections.filter(inDirectory).filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
     ...c.partners.map(p => p.name),
-    ...[...c.outgoing,...c.incoming].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])]
+    ...[...(dismissed ? [] : c.outgoing),...received(c)].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])]
     .join(" ").toLowerCase().includes(searching.trim().toLowerCase())));
   const current = $derived(filtered.find(c => c.id === selected)
     ?? filtered.find(c => initial?.grant && initial.filter === "With you"
@@ -70,6 +102,7 @@
     if (initial?.key !== lastInitial) {
       lastInitial = initial?.key;
       selected = searching = "";
+      archive=false;
     }
     if (lastFleet !== (current?.id ?? "")) {
       lastFleet = current?.id ?? "";
@@ -112,7 +145,7 @@
     }
     return {sender, receiver, route, name, original, options, selected};
   }
-  const rows = $derived(current ? sources.map(node => ({node,row:drafts[node.id] ?? source(current!,node)})) : []);
+  const rows = $derived(current && !dismissed ? sources.map(node => ({node,row:drafts[node.id] ?? source(current!,node)})) : []);
   const changes = $derived(Object.values(drafts).map(diffSelection).filter(d => d.changes.length));
   const total = $derived(changes.reduce((n,d) => n + d.changes.length,0));
   const dirty = $derived(total > 0 || pending || !!picking);
@@ -209,6 +242,10 @@
     {:else if number.error}
       <button class="txt" onclick={number.retry}>Retry number</button>
     {/if}
+    {#if hiddenCount}
+      <button class="pill archive" class:active={dismissed} aria-pressed={dismissed} disabled={dirty}
+        onclick={()=>showDismissed(!dismissed)}>{dismissed ? "Back to Sharing" : "Dismissed ("+hiddenCount+")"}</button>
+    {/if}
     <button class="pill" disabled={dirty} onclick={()=>connecting=true}>
       <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
     </button>
@@ -220,13 +257,13 @@
         {current ? directory.title(current.id,current.name) : "Choose a fleet"} {@render caret()}
       </button>
       <div class="navContent">
-        <div class="navTitle spread">FLEETS <span class="count">{filtered.length}</span></div>
+        <div class="navTitle spread">{dismissed ? "DISMISSED" : "FLEETS"} <span class="count">{filtered.length}</span></div>
         <label class="lookup hrow"><Icon name="search" />
           <input type="search" disabled={dirty} aria-label="Find a fleet, device or item" placeholder="Find a fleet, device or item" bind:value={searching} />
         </label>
         {#each filtered as c (c.id)}
-          {@const out = itemCount(c.outgoing)}
-          {@const inc = itemCount(c.incoming)}
+          {@const out = dismissed ? 0 : itemCount(c.outgoing)}
+          {@const inc = itemCount(received(c))}
           <button class="person" aria-current={current?.id===c.id} disabled={dirty && current?.id!==c.id}
             title={dirty ? "Apply or discard your changes first" : c.audience} onclick={()=>{selected=c.id;opened=false}}>
             <span class="avatar" style:--tint={colors[connections.indexOf(c)%colors.length]}>{initials(c.name)}</span>
@@ -234,7 +271,7 @@
               {#if directory.hints.has(c.id)}<em>{directory.hints.get(c.id)}</em>{/if}
               <span class="stats">
                 {#if out}<span><b>↗</b> {out} by you</span>{/if}
-                {#if inc}<span><b class="cyan">↙</b> {inc} with you</span>{/if}
+                {#if inc}<span><b class="cyan">↙</b> {inc} {dismissed ? "dismissed" : "with you"}</span>{/if}
                 {#if !out && !inc}No items shared{/if}
               </span>
             </span>
@@ -300,6 +337,7 @@
           </section>
         {/if}
 
+        {#if !dismissed}
         <section class="sec access">
           <div class="hrow headline"><b class="pink">↗</b><h3>Share with {name}</h3>
             <span class="count">{count(rows.reduce((n,r)=>n+r.row.selected.length,0))}</span>
@@ -399,9 +437,17 @@
             </div>
           {/if}
         </section>
+        {/if}
         <section class="sec incoming">
-          <div class="hrow headline"><b class="cyan">↙</b><h3>Shared with you</h3><span class="count">{count(itemCount(c.incoming))}</span></div>
-          {#each c.incoming as group (group.source)}
+          <div class="hrow headline"><b class="cyan">↙</b><h3>{dismissed ? "Dismissed" : "Shared with you"}</h3><span class="count">{count(itemCount(received(c)))}</span>
+            {#if received(c).length}
+              <button class="txt bulk" disabled={dirty} onclick={()=>visibility(received(c))}>{dismissed ? "Restore all" : "Dismiss all"}</button>
+            {/if}
+          </div>
+          {#if received(c).length}
+            <p class="sub">{dismissed ? "Restore items to your fleet while the sender still shares them." : "Dismiss hides an item across your fleet. Restore it anytime from Dismissed."}</p>
+          {/if}
+          {#each received(c) as group (group.source)}
             {@const node = app.machineByAnyId(group.source)}
             {@const label = node ? displayName(node) : c.members.get(group.source)?.label || labelFor(group.source)}
             <div class="their">
@@ -409,14 +455,26 @@
               <div class="tools">
                 {#each group.items as item}
                   {@const launch = openResource(node,item)}
-                  <button class="launch" disabled={!launch} onclick={launch} aria-label={"Open "+item.label+" on "+label}>
-                    <Icon name={item.kind}/>{item.label}<span aria-hidden="true">↗</span>
-                  </button>
+                  <span class="receivedItem">
+                    {#if dismissed}
+                      <span class="hrow"><Icon name={item.kind}/>{item.label}</span>
+                    {:else}
+                      <button class="launch" disabled={!launch} onclick={launch} aria-label={"Open "+item.label+" on "+label}>
+                        <Icon name={item.kind}/>{item.label}<span aria-hidden="true">↗</span>
+                      </button>
+                    {/if}
+                    <button class="visibility" disabled={dirty}
+                      aria-label={(dismissed ? "Restore " : "Dismiss ")+item.label+" from "+label}
+                      title={dismissed ? "Restore to your fleet" : "Dismiss for your fleet"}
+                      onclick={()=>visibility([{source:group.source,items:[item]}])}>{dismissed ? "Restore" : "×"}</button>
+                  </span>
                 {/each}
               </div>
             </div>
           {:else}
-            <div class="nothing">{name} hasn’t shared anything with you yet.</div>
+            <div class="nothing">{#if c.dismissed.length}
+              <button class="txt" disabled={dirty} onclick={()=>{selected=c.id;showDismissed(true)}}>View dismissed items from {name}</button>
+            {:else}{name} hasn’t shared anything with you yet.{/if}</div>
           {/each}
         </section>
       </article>

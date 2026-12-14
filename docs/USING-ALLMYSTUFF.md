@@ -399,7 +399,11 @@ to see who belongs to the fleet.
   change several rows at once. To edit another computer in your own fleet,
   it must be online and you must be its fleet owner or manager.
 - **Shared with you** lists what you can open on each of their devices.
-  Changing what you share leaves those incoming items alone.
+  Use **×** beside an item or **Dismiss all** for the selected fleet.
+  Dismissals sync across your devices, including when they reconnect.
+  Open **Dismissed** to restore an item or all items still shared with you.
+  New, different items still appear. Dismissing an item leaves the sender’s
+  grant, your outgoing shares and the connection intact.
 
 Uncheck an item and apply to revoke it. To remove the direct route,
 expand the connection details next to the fleet name and select
@@ -435,7 +439,12 @@ entry. Open **Settings → Fleet** to manage your own fleet.
 
 ## Chat
 
-Open **Tasks → Chat**. Choose your own fleet or select **Connect a fleet** to add someone by number. Expand a fleet to pick a device. An **@device** label draws
+Open **Tasks → Chat** and choose your own fleet or a fleet on a shared
+mesh. Both sides need a build that supports mesh chat. If you can’t see
+the fleet, choose **Connect by number** to request a direct connection.
+Chat alone grants no device access.
+
+Expand a fleet to pick a device. An **@device** label draws
 attention to the message on that device. Everyone in both fleets can read it.
 Pick **Entire fleet** to clear the highlight.
 
@@ -445,7 +454,7 @@ messages**. New messages then include the sending device’s name as each device
 receives the setting. This only changes the displayed name. The same people
 receive the messages and device identities still authenticate the connection.
 
-Choose the pencil for **New group**, name it, select one or more connected
+Choose the pencil for **New group**, name it, select one or more visible or connected
 fleets, and send the first message. Groups include the devices in those
 fleets and yours at creation time. The creating device relays messages
 between fleets, so leave it connected for live group conversations.

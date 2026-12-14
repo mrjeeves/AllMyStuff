@@ -36,3 +36,28 @@ test("history sorts replays, merges receipts and never duplicates a bubble", () 
   const a={id:"a",at:2,saved:false}, b={id:"b",at:2}, c={id:"c",at:1};
   assert.deepEqual(mergeHistory([a,b],[c,{...a,saved:true},b]),[c,{...a,saved:true},b]);
 });
+
+test("shared meshes surface fleets without invitation, even with identical names", () => {
+  const visible = [
+    {key:"alice",thread:"fleet:mesh:one",name:"Studio"},
+    {key:"bob",thread:"fleet:mesh:two",name:"Studio"},
+    {key:"alex",thread:"fleet:mesh:one",name:"Studio"},
+    {key:"alice",thread:"fleet:mesh:one",name:"Studio"},
+    {key:"studio",thread:"fleet:mesh:myself",name:"Home"},
+    {key:"a-pc",thread:"fleet:mesh:direct",name:"Studio"},
+  ];
+  const rows = chatDirectory({...book,visible},[],[]);
+  assert.deepEqual(rows.map(t=>t.key),["own","fleet:a","fleet:b","fleet:mesh:one","fleet:mesh:two"]);
+  assert.deepEqual(rows[3].peers.map(p=>p.id),["alex","alice"]);
+  assert.deepEqual(address(rows[3],"alex"),{thread:"fleet:mesh:one",target:"alex"});
+  assert.throws(()=>address(rows[3],"bob"));
+});
+
+test("legacy visibility and archived chats never manufacture a route", () => {
+  const legacy = [{key:"old",thread:"upgrade:old",name:"Older device"}];
+  const latest = [{thread:"fleet:mesh:one",author:"alice",name:"Studio"}];
+  const rows = chatDirectory({...book,legacy},[],latest);
+  assert.equal(rows.at(-1).unavailable,"offline");
+  assert.equal(rows.at(-2).unavailable,"upgrade");
+  for (const row of rows.slice(-2)) assert.throws(()=>address(row,null));
+});

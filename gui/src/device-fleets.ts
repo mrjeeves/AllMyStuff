@@ -155,7 +155,7 @@ export function deviceFleetIndex({ nodes, shares, links, mine, local, profiles }
     labels.set(sender, share.person.name);
     if (reserved.has(sender)) continue;
     const sources = new Set<string>();
-    for (const grant of share.in_grants ?? []) {
+    for (const grant of [...(share.in_grants ?? []), ...(share.dismissed_grants ?? [])]) {
       const cap = grant.capability ?? "";
       const colon = cap.indexOf(":");
       if (colon > 0) sources.add(canon(cap.slice(0, colon)));

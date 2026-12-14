@@ -174,7 +174,7 @@ export function shareChanges(before: Selection, after: Selection) {
 
 type Partner = {
   person: Person; nodes: MeshNode[]; bound?: string[];
-  sharedByYou: Row[]; sharedWithYou: Row[];
+  sharedByYou: Row[]; sharedWithYou: Row[]; dismissed?: Row[];
 };
 
 /** Graph nodes have one relationship slot. An offline sender may have none,
@@ -187,11 +187,15 @@ export function sharingRecords(live: Partner[], saved: Share[], machine: (id: st
     const person = share.person;
     const previous = records.get(person.id);
     const key = person.id.replace(/^(person|direct):/, "");
-    const holder = previous?.nodes[0] ?? machine(key) ?? {id:key};
     const nodes = previous?.nodes ?? [];
-    const rows = (grants: Grant[]) => grants.map(grant => ({grant,node:holder}));
+    // Legacy incoming grants without a capability use the saved sender
+    // as their source, even if a sibling is the first device online.
+    const sender = machine(key) ?? {id:key};
+    const rows = (grants: Grant[], node: {id:string}) => grants.map(grant => ({grant,node}));
     records.set(person.id, { person, nodes, bound: share.nodes,
-      sharedByYou: rows(share.out_grants), sharedWithYou: rows(share.in_grants) });
+      sharedByYou: rows(share.out_grants, nodes[0] ?? sender),
+      sharedWithYou: rows(share.in_grants, sender),
+      dismissed: rows(share.dismissed_grants ?? [], sender) });
   }
   return [...records.values()];
 }
@@ -205,7 +209,7 @@ type Connection = {
   members: Map<string, { id: string; label: string; node?: MeshNode }>;
   partners: Person[];
   targets: MeshNode[];
-  sent: Row[]; received: Row[];
+  sent: Row[]; received: Row[]; hidden: Row[];
 };
 
 /** Build the sidebar, both directions and the device list together. Never
@@ -222,7 +226,7 @@ export function sharingConnections(
     if (existing) return existing;
     const c: Connection = {
       id: group.key, name: group.label.replace(/[’']s fleet$/, ""), audience: group.label, link,
-      members: new Map(), partners: [], targets: [], sent: [], received: [],
+      members: new Map(), partners: [], targets: [], sent: [], received: [], hidden: [],
     };
     groups.set(group.key, c);
     return c;
@@ -280,18 +284,20 @@ export function sharingConnections(
   // A source may have moved to another fleet since the bundled share.
   // Attribute every copy to its current device, even if the sender is offline.
   for (const p of partners) {
-    for (const row of p.sharedWithYou) {
-      const source = grantSource(row, null, canonical);
-      const label = row.grant.label?.split(": ")[0] || source;
-      let c = byDevice.get(source);
-      if (!c) {
-        // Even when two bundles disagree about a missing device, show
-        // that source once. Do not pick a fleet by iteration order.
-        c = connection(identify({ id: "person:" + source, name: label }));
-        byDevice.set(source, c);
+    for (const [rows, destination] of [[p.sharedWithYou, "received"], [p.dismissed ?? [], "hidden"]] as const) {
+      for (const row of rows) {
+        const source = grantSource(row, null, canonical);
+        const label = row.grant.label?.split(": ")[0] || source;
+        let c = byDevice.get(source);
+        if (!c) {
+          // Even when two bundles disagree about a missing device, show
+          // that source once. Do not pick a fleet by iteration order.
+          c = connection(identify({ id: "person:" + source, name: label }));
+          byDevice.set(source, c);
+        }
+        member(c, source, label);
+        c[destination].push(row);
       }
-      member(c, source, label);
-      c.received.push(row);
     }
   }
 
@@ -302,5 +308,6 @@ export function sharingConnections(
     devices: [...c.members.values()],
     outgoing: deviceShares(c.sent, local, canonical),
     incoming: deviceShares(c.received, null, canonical),
+    dismissed: deviceShares(c.hidden, null, canonical),
   }));
 }

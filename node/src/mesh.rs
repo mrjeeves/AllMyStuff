@@ -3887,7 +3887,7 @@ impl Mesh {
             if let Some(network) = self.fleet_network_id() {
                 let peers = self.fleet_authorized.lock().clone();
                 for peer in peers {
-                    self.chat_peer_ready(&network, &peer);
+                    self.fleet_services_ready(&network, &peer);
                 }
             }
             self.emit_status("live", None);
@@ -4536,7 +4536,7 @@ impl Mesh {
             // enabled here.
             let mut scoped = profile.clone();
             scoped.claimable = profile.claimable && self.claimable_advertised_on(&network);
-            let Ok(payload) = serde_json::to_value(&scoped) else {
+            let Ok(payload) = self.chat_presence(&scoped, &network) else {
                 continue;
             };
             let _ = self
@@ -4872,6 +4872,9 @@ impl Mesh {
                 // this for so long. The profile is lenient about absent/older
                 // fields now (they default), so a hard error here is genuinely
                 // malformed input worth seeing.
+                let chat_proof = payload
+                    .get("chat_fleet")
+                    .and_then(|p| serde_json::from_value(p.clone()).ok());
                 let parsed = serde_json::from_value::<NodeProfile>(payload);
                 if let Err(e) = &parsed {
                     tracing::warn!("dropping presence advert from {}: {e}", short_id(&from));
@@ -4987,6 +4990,9 @@ impl Mesh {
                             );
                             self.process_effects(effects).await;
                         }
+                    }
+                    if !is_self && channel == CHANNEL_PRESENCE {
+                        self.chat_observe(&from, &network, &profile, chat_proof);
                     }
                     let changed = {
                         let mut st = self.state.lock();
@@ -8590,7 +8596,9 @@ impl Mesh {
         // Durable shares retain the compatible union used to reclassify peers,
         // plus the authoritative outbound/inbound split the sharing UI renders.
         // Do not make the GUI reconstruct authorship from capability ids.
-        let shares = self.shares.snapshots();
+        let mut shares = self.shares.snapshots();
+        self.direct
+            .filter_incoming(&self.ownership.fleet_display_id(), &mut shares);
         json!({
             "ready": true,
             "me": me,
@@ -13561,7 +13569,7 @@ impl Mesh {
             self.direct_membership_changed();
             if let Some(network) = self.fleet_network_id() {
                 for peer in added {
-                    self.chat_peer_ready(&network, &peer);
+                    self.fleet_services_ready(&network, &peer);
                 }
             }
         }
@@ -13694,7 +13702,7 @@ impl Mesh {
         }
         // Same per-network claimable scoping as `broadcast_presence`.
         profile.claimable = profile.claimable && self.claimable_advertised_on(network);
-        if let Ok(payload) = serde_json::to_value(&profile) {
+        if let Ok(payload) = self.chat_presence(&profile, network) {
             let _ = self
                 .client
                 .request(&Request::ChannelSendTo {
@@ -14142,6 +14150,7 @@ impl Mesh {
         // long-lived state (shares, fleet membership + the signed-roster cache,
         // the saved networks, exposed sites) is untouched (see
         // [`Mesh::prune_unjoined_peers`]).
+        self.retain_chat_routes(&networks);
         self.prune_unjoined_peers().await;
         self.subscribe_channels(client_id, &networks).await;
         // The joined set changed — re-learn each connected peer's network from
@@ -25790,7 +25799,7 @@ mod tests {
         }
     }
 
-    struct NoopSink;
+    pub(super) struct NoopSink;
     impl UiSink for NoopSink {
         fn emit(&self, _event: &str, _payload: Value) {}
         fn restart(&self) -> ! {

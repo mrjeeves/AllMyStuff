@@ -58,6 +58,7 @@ export interface Share {
   out_grants?: Grant[];
   /** Grants authored by the other person: what I may do with their stuff. */
   in_grants?: Grant[];
+  dismissed_grants?: Grant[];
 }
 
 /** NanoKVM JSON response envelope. HTTP success alone is not enough: `code`

@@ -192,6 +192,7 @@ pub fn run() {
             commands::kvm_detach,
             commands::kvm_mesh_add,
             commands::kvm_mesh_remove,
+            commands::chat_action,
             commands::sharing_connection,
             commands::share_grant,
             commands::share_revoke,

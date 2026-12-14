@@ -53,7 +53,7 @@
     {@const id = connected.id}
     <button class="btn primary" onclick={() => { dialog.close(); proceed(id); }}>{caption}</button>
   {:else}
-    <p>Connect to chat and see each other in Devices. Sharing files or controls takes a separate step.</p>
+    <p>Use a number to reach a fleet outside your meshes. You’ll see each other in Chat and Devices. Sharing files or controls takes a separate step.</p>
     {#if number.formatted}
       <button class="btn my-number" title="Copy your number" onclick={copyNumber}>Your number <b>{number.formatted}</b> Copy</button>
     {:else if number.error}

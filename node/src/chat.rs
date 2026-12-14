@@ -1,4 +1,5 @@
-//! Fleet conversations use approved Sharing links and our own signed roster.
+//! Fleet conversations use a shared mesh or an approved direct link.
+//! Only the signed home roster receives archive sync and identity changes.
 //! Store before acknowledging. Replaying a batch after a lost ack is harmless.
 //! A chat target is a highlight, never a restriction on the fleet audience.
 use super::*;
@@ -8,6 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
+#[path = "chat_visible.rs"]
+mod visible;
 const PAGE: usize = 8;
 const OWN: &str = "own";
 
@@ -51,6 +54,7 @@ struct Book {
     space: String,
     name: String,
     peers: HashMap<String, Route>,
+    mesh_id: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -123,8 +127,8 @@ impl Book {
             }
         } else if route.thread == OWN {
             // Only a verified sibling may supply historical lines, and
-            // only for links also approved on this device.
-            return self.allowed(&line.thread)
+            // only for local conversations and approved direct links.
+            return self.archive_allowed(&line.thread)
                 && (line.thread != OWN
                     || line.author == from
                     || self
@@ -144,7 +148,7 @@ impl Book {
     }
 
     fn recipients(&self, line: &Line) -> Vec<String> {
-        if line.group.is_none() && !self.allowed(&line.thread) {
+        if line.group.is_none() && !self.archive_allowed(&line.thread) {
             return Vec::new();
         }
         self.peers
@@ -176,6 +180,7 @@ impl Book {
 #[derive(Default)]
 pub(super) struct Chat {
     db: Mutex<Option<Connection>>,
+    visible: Mutex<visible::Visible>,
     closed: AtomicBool,
     // At most one outstanding batch per peer. No idle polling.
     active: Mutex<HashMap<String, tokio::sync::mpsc::Sender<()>>>,
@@ -458,7 +463,7 @@ impl Chat {
             for entry in rows {
                 let (seq, body) = entry?;
                 let line: Line = serde_json::from_str(&body)?;
-                if line.group.is_none() && !book.allowed(&line.thread) {
+                if line.group.is_none() && !book.archive_allowed(&line.thread) {
                     continue;
                 }
                 let mut value = serde_json::to_value(&line)?;
@@ -527,12 +532,15 @@ impl Mesh {
             }
         }
         let space = format!("{}:{}", me, self.ownership.fleet_display_id());
-        Ok(Book {
+        let mut book = Book {
             me,
             space,
             name,
             peers,
-        })
+            mesh_id: None,
+        };
+        self.mesh_routes(&mut book);
+        Ok(book)
     }
 
     fn chat_changed(&self, thread: &str) {
@@ -545,9 +553,11 @@ impl Mesh {
         let action = args["action"].as_str().unwrap_or_default();
         match action {
             "list" | "history" => {
-                return Ok(
-                    json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?}),
-                )
+                let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
+                if action == "list" {
+                    snapshot["visible"] = json!(book.mesh_contacts());
+                }
+                return Ok(snapshot);
             }
             "identity" => {
                 let network = self.fleet_network_id().ok_or("Start a fleet first")?;
@@ -597,7 +607,7 @@ impl Mesh {
                         .is_some_and(|s| s.starts_with("fleet:") && book.allowed(s))
                 })
             {
-                return Err("Choose a connected fleet".into());
+                return Err("Choose a visible or connected fleet".into());
             }
             let mut members = BTreeSet::from([book.me.clone()]);
             for (peer, r) in &book.peers {
@@ -625,7 +635,10 @@ impl Mesh {
             Some(g)
         } else {
             if !book.allowed(&thread) {
-                return Err("This fleet is no longer connected".into());
+                return Err(
+                    "This fleet is no longer visible. Rejoin a shared mesh or connect by number."
+                        .into(),
+                );
             }
             None
         };
@@ -668,11 +681,11 @@ impl Mesh {
     }
 
     async fn chat_wire(&self, peer: &str, network: &str, wire: Wire) -> Result<(), String> {
-        if self
-            .chat_book()?
+        let book = self.chat_book()?;
+        if book
             .peers
             .get(peer)
-            .is_none_or(|r| r.network != network)
+            .is_none_or(|r| !self.mesh_route_matches(peer, network, r, &book))
         {
             return Err("Not a chat participant".into());
         }
@@ -786,7 +799,11 @@ impl Mesh {
     ) -> Result<(), String> {
         let peer = pubkey_part(from);
         let book = self.chat_book()?;
-        let Some(route) = book.peers.get(peer).filter(|r| r.network == network) else {
+        let Some(route) = book
+            .peers
+            .get(peer)
+            .filter(|r| self.mesh_route_matches(peer, network, r, &book))
+        else {
             return Ok(());
         };
         match serde_json::from_value::<Wire>(payload).map_err(|e| e.to_string())? {
@@ -845,11 +862,12 @@ mod tests {
     use super::*;
 
     const PAIR: &str = "fleet:ab";
-    fn book(me: &str, roster: &[(&str, &str)]) -> Book {
+    pub(super) fn book(me: &str, roster: &[(&str, &str)]) -> Book {
         Book {
             me: me.into(),
             name: me.into(),
             space: format!("{me}:1"),
+            mesh_id: None,
             peers: roster
                 .iter()
                 .map(|(peer, thread)| {
@@ -866,7 +884,7 @@ mod tests {
         }
     }
 
-    fn line(i: usize, author: &str) -> Line {
+    pub(super) fn line(i: usize, author: &str) -> Line {
         Line {
             id: format!("{i:032x}"),
             at: i as u64,
@@ -880,7 +898,7 @@ mod tests {
         }
     }
 
-    fn database() -> Connection {
+    pub(super) fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         setup(&db).unwrap();
         db

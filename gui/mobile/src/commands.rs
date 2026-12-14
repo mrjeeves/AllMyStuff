@@ -239,6 +239,14 @@ pub async fn kvm_mesh_remove(
 // ---- sharing with people -------------------------------------------------
 
 #[tauri::command]
+pub async fn chat_action(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    payload: Value,
+) -> Result<Value, String> {
+    state.engine()?.request("chat_action", payload).await
+}
+
+#[tauri::command]
 pub async fn sharing_connection(
     state: tauri::State<'_, crate::engine::EngineState>,
     payload: Value,

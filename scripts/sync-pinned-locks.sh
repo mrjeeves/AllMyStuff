@@ -29,7 +29,7 @@ if [[ "$MODE" == "sync" ]]; then
   tmp="${MANIFEST}.tmp.$$"
   trap 'rm -f "$tmp"' EXIT
   awk -v pin="$PIN" '
-    /^(myownmesh(-core)?|interceptor|turn|webrtc-util) = .*tag = "/ {
+    /^(myownmesh(-core)?|interceptor|turn|webrtc-mdns|webrtc-util) = .*tag = "/ {
       sub(/tag = "[^"]+"/, "tag = \"" pin "\"")
     }
     { print }
@@ -38,7 +38,7 @@ if [[ "$MODE" == "sync" ]]; then
   trap - EXIT
 fi
 
-for package in myownmesh myownmesh-core interceptor turn webrtc-util; do
+for package in myownmesh myownmesh-core interceptor turn webrtc-mdns webrtc-util; do
   grep -Eq "^${package} = .*tag = \"${PIN}\"" "$MANIFEST" \
     || fail "$MANIFEST does not pin $package to .myownmesh-rev ($PIN)"
 done
@@ -64,5 +64,15 @@ while IFS= read -r source; do
     || fail "$LOCK disagrees with .myownmesh-rev ($PIN): $source"
 done < <(grep 'source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=' "$LOCK" || true)
 ((source_count > 0)) || fail "$LOCK contains no pinned MyOwnMesh packages"
+
+# Cargo can leave an unused patch in the lock while resolving WebRTC to the
+# registry version. Only a real package entry counts, and no second copy
+# may bypass the mDNS socket fix.
+awk -v source="source = \"git+https://github.com/mrjeeves/MyOwnMesh?tag=${PIN}#" '
+  /^\[\[/ { package = /^\[\[package\]\]/; mdns = 0 }
+  package && /^name = "webrtc-mdns"/ { mdns = 1; seen++ }
+  mdns && index($0, source) == 1 { patched++ }
+  END { exit !(seen == 1 && patched == 1) }
+' "$LOCK" || fail "$LOCK must resolve webrtc-mdns only from MyOwnMesh $PIN"
 
 echo "pinned Cargo locks agree with MyOwnMesh $PIN"

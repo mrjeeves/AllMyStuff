@@ -3,7 +3,8 @@
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
   import { onMount, untrack } from "svelte";
-  import { startNotifications } from "../notifications.svelte";
+  import { notifications, startNotifications } from "../notifications.svelte";
+  import NotificationBell from "./NotificationBell.svelte";
   import { inbox } from "../chat.svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
@@ -85,6 +86,11 @@
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow) app.restoreWorkspace();
+  $effect(() => {
+    if (!mainWindow) return;
+    const device = inbox.me;
+    untrack(() => void notifications.useDevice(device));
+  });
   onMount(() => mainWindow ? startNotifications() : undefined);
   onMount(() => mainWindow ? inbox.connect() : undefined);
   $effect(() => {
@@ -356,6 +362,7 @@
         </button>
       {/if}
       <div class="tools" data-tauri-drag-region={frame.drag}>
+        <NotificationBell />
         <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
@@ -493,6 +500,7 @@
     min-height: 0;
   }
   .topbar {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     container: toolbar / inline-size;

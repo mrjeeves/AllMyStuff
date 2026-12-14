@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { content, defaults, incomingLines, NoticeGate, notify, onNotice, preferences, incomingSupport } from "./notifications.ts";
+import { historyItem, historyLimit, parseLimit, redact, content, defaults, incomingLines, NoticeGate, notify, onNotice, preferences, incomingSupport } from "./notifications.ts";
 
 const now = 1_800_000_000_000;
 const message = { kind: "chat", thread: "fleet:studio", id: "one", sender: "Sam", text: "Still there?" };
@@ -34,27 +34,27 @@ test("defaults, explicit opt-in, disabled categories and corrupt preferences", (
   assert.equal(preferences('{"previews":"false"}', true).previews, true);
   for (const [event, category] of [[message,"chat"], [{...message,kind:"supportChat"},"supportChat"], [request,"approvals"]]) {
     const opts = preferences(JSON.stringify({ [category]: false }), true);
-    assert.equal(new NoticeGate().accept(event, opts, "", now), false);
-    assert.equal(new NoticeGate().accept(event, {...defaults,enabled:false}, "", now), false);
+    assert.equal(new NoticeGate().accept(event, opts, ""), false);
+    assert.equal(new NoticeGate().banner(event, {...defaults,enabled:false}, now), false);
   }
 });
 
 test("no repeats after focus changes, and independent threads with the same ID still alert", () => {
   const gate = new NoticeGate();
-  assert.equal(gate.accept(message, defaults, message.thread, now), false);
-  assert.equal(gate.accept(message, defaults, "", now + 1), false);
-  assert.equal(gate.accept({...message, thread:"room:two"}, defaults, message.thread, now), true);
-  assert.equal(gate.accept(request, defaults, "", now), true);
-  assert.equal(gate.accept(request, defaults, "", now), false);
-  assert.equal(gate.accept({...request, kind:"approved"}, defaults, "", now), true);
+  assert.equal(gate.accept(message, defaults, message.thread), false);
+  assert.equal(gate.accept(message, defaults, ""), false);
+  assert.equal(gate.accept({...message, thread:"room:two"}, defaults, message.thread), true);
+  assert.equal(gate.accept(request, defaults, ""), true);
+  assert.equal(gate.accept(request, defaults, ""), false);
+  assert.equal(gate.accept({...request, kind:"approved"}, defaults, ""), true);
 });
 
 test("a chat burst cannot crowd out Support decisions", () => {
   const gate = new NoticeGate();
-  const send = (id, at) => gate.accept({...message,id},defaults,"",at);
+  const send = (id, at) => gate.banner({...message,id},defaults,at);
   for (let i = 0; i < 5; i++) assert.equal(send(String(i),now), true);
   assert.equal(send("six",now), false);
-  assert.equal(gate.accept(request, defaults, "", now), true);
+  assert.equal(gate.banner(request, defaults, now), true);
   assert.equal(send("seven",now+10000), true);
 });
 
@@ -77,4 +77,27 @@ test("without the main window listener no other webview dispatches alerts", () =
   stop();
   notify(request);
   assert.deepEqual(seen, [message]);
+});
+
+test("positive whole-number limits are user controlled, including large archives", () => {
+  assert.equal(historyLimit, 1000);
+  assert.equal(parseLimit(" 1250000 "), 1250000);
+  assert.equal(parseLimit("1"), 1);
+  for (const invalid of [null, "", "-1", "0", "1.1", "23e4", "2MB", "9007199254740992"]) {
+    assert.equal(parseLimit(invalid), null);
+  }
+});
+
+test("local history is independent of banner delivery and excludes request credentials", () => {
+  const gate = new NoticeGate();
+  const prefs = { ...defaults, enabled:false };
+  assert.equal(gate.accept(message, prefs, ""), true);
+  assert.equal(gate.banner(message, prefs, now), false);
+  const item = historyItem({...request, verification_code:"456789"}, 23, now, true);
+  assert.doesNotMatch(JSON.stringify(item), /456789|secret-id/);
+  assert.equal(redact(item), item);
+  const line = historyItem(message, 24, now, true);
+  assert.equal(redact(line).body, "New message");
+  assert.equal(redact(line).thread, message.thread);
+  assert.equal(line.read, 0);
 });

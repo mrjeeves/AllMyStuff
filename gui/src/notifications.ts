@@ -69,20 +69,52 @@ export function content(event: Notice, preview: boolean) {
   }
 }
 
+export const historyLimit = 1000;
+export const pageSize = 50;
+export type HistoryItem = {
+  id: number; at: number; read: 0 | 1; kind: Notice["kind"] | "test";
+  title: string; body: string; thread?: string; peer?: string;
+};
+
+export function historyItem(event: Notice, id: number, at: number, preview: boolean): HistoryItem {
+  return {
+    id, at, read: 0, kind: event.kind, ...content(event, preview),
+    ...(event.kind === "chat" ? { thread: event.thread } : {}),
+    ...(event.kind === "supportChat" ? { peer: event.peer } : {}),
+  };
+}
+
+export function redact(item: HistoryItem): HistoryItem {
+  return (item.kind === "chat" || item.kind === "supportChat") && item.body !== "New message"
+    ? { ...item, body: "New message" } : item;
+}
+
+export function parseLimit(raw: string | null) {
+  const text = raw?.trim();
+  if (!text || !/^[0-9]+$/.test(text)) return null;
+  const value = Number(text);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
 export class NoticeGate {
   private seen = new Set<string>();
   private recent: number[] = [];
 
-  accept(event: Notice, prefs: Preferences, reading: string, now: number) {
+  accept(event: Notice, prefs: Preferences, reading: string) {
     const category = event.kind === "chat" || event.kind === "supportChat" ? event.kind : "approvals";
     const scope = event.kind === "chat" ? event.thread : event.kind === "supportChat" ? event.peer : "";
     const key = JSON.stringify([event.kind, scope, event.id]);
     if (this.seen.has(key)) return false;
     this.seen.add(key);
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!);
-    if (!prefs.enabled || !prefs[category] || (event.kind === "chat" && reading === scope)) return false;
+    return prefs[category] && !(event.kind === "chat" && reading === scope);
+  }
+
+  // The OS switch and burst limit only affect banners. Keep the local inbox useful even in quiet mode.
+  banner(event: Notice, prefs: Preferences, now: number) {
+    if (!prefs.enabled) return false;
     // Bound banner bursts across threads. Never crowd out an approval with chat.
-    if (category !== "approvals") {
+    if (event.kind === "chat" || event.kind === "supportChat") {
       this.recent = this.recent.filter(t => now - t < 10_000);
       if (this.recent.length >= 5) return false;
       this.recent.push(now);

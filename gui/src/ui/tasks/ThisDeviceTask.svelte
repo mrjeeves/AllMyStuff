@@ -4,6 +4,7 @@
   import { appVersion, isTauri } from "../../tauri";
   import { displayName, humanBytes, MEDIA } from "../../types";
   import Icon from "./Icon.svelte";
+  import NotificationHistory from "../NotificationHistory.svelte";
 
   let draft = $state<string | null>(null);
   let field = $state<HTMLInputElement>();
@@ -173,6 +174,8 @@
       </div>
     </section>
   </div>
+
+  <NotificationHistory />
 
   {#if node}
     <details ontoggle={event => { if (!event.currentTarget.open) rebootArmed = false; }}>

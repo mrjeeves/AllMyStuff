@@ -1,0 +1,165 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { app } from "../store.svelte";
+  import { notifications as alerts } from "../notifications.svelte";
+  import { pageSize, redact } from "../notifications";
+  import Icon from "./tasks/Icon.svelte";
+
+  let { compact = false, close = () => {} }: { compact?: boolean; close?: () => void } = $props();
+  let panel: HTMLElement;
+  let list = $state<HTMLDivElement>();
+  let clearing = $state(false);
+  const log = $derived(alerts.log);
+  const entries = $derived(compact ? log.recent : log.rows);
+  const pages = $derived(Math.ceil(log.total / pageSize));
+  const stamp = new Intl.DateTimeFormat(undefined, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+
+  $effect(() => {
+    const location = app.taskLocation;
+    if (!compact && location.page === "device" && location.selected === "notifications") {
+      void tick().then(() => {
+        panel?.focus({ preventScroll:true });
+        panel?.scrollIntoView({ block:"nearest" });
+      });
+    }
+  });
+
+  async function changePage(index: number) {
+    await alerts.page(index);
+    await tick();
+    if (list) list.scrollTop = 0;
+  }
+
+  function clear(action: "clear" | "clearRead") {
+    clearing = false;
+    void alerts.change({ action });
+  }
+</script>
+
+<section class:compact bind:this={panel} tabindex="-1" aria-label={compact ? "Recent notifications" : "Notification history"}>
+  <header>
+    <h2>
+      {#if !compact}<Icon name="bell" size={19}/>{/if}
+      {compact ? "Notifications" : "Notification history"}
+      {#if log.unread}<span class="badge">{log.unread.toLocaleString()} unread</span>{/if}
+    </h2>
+    <div class="actions">
+      {#if log.unread}
+        <button class="link" onclick={() => alerts.change({action:"readAll"})}>Mark all read</button>
+      {/if}
+      {#if !compact && log.total}
+        <button class="link" aria-expanded={clearing} onclick={() => clearing = !clearing}>Clear…</button>
+      {/if}
+      <button class="icon" title="Notification settings" aria-label="Notification settings"
+        onclick={() => { close(); app.openSettings("notifications"); }}><Icon name="settings" size={17}/></button>
+    </div>
+  </header>
+
+  {#if clearing && log.total}
+    <div class="confirm">
+      <span>Clear notification history on this device? Chats and Support requests stay in place.</span>
+      <div class="actions">
+        <button class="btn small" onclick={() => clearing = false}>Cancel</button>
+        {#if log.total > log.unread}<button class="btn small" onclick={() => clear("clearRead")}>Clear read</button>{/if}
+        <button class="btn small danger" onclick={() => clear("clear")}>Clear all</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if alerts.storageError}
+    <p role="alert">Couldn’t update local notification history. Check available storage.</p>
+  {:else if !entries.length}
+    <p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>
+  {:else}
+    <div class="list" bind:this={list} class:archive={!compact}>
+      {#each entries as entry (entry.id)}
+        {@const item = alerts.prefs.previews ? entry : redact(entry)}
+        {@const chat = item.kind === "chat"}
+        <div class="row" class:unread={!item.read}>
+          <button class="open" onclick={() => { close(); alerts.open(item); }}>
+            <span class="glyph" class:chat class:test={item.kind === "test"}>
+              <Icon name={chat ? "rooms" : item.kind === "test" ? "bell" : "support"} size={17}/>
+            </span>
+            <span class="message">
+              <span class="meta">
+                {#if !item.read}<i aria-label="Unread"></i>{/if}
+                <strong>{item.title}</strong>
+                <time datetime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString()}>{stamp.format(item.at)}</time>
+              </span>
+              <span class="body">{item.body}</span>
+            </span>
+          </button>
+          {#if !compact}
+            <button class="icon dismiss" aria-label={"Dismiss notification from " + item.title}
+              title="Dismiss notification" onclick={() => alerts.change({action:"remove",id:item.id})}>×</button>
+          {/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if compact}
+    <button class="all" onclick={() => {
+      close();
+      void alerts.page(0);
+      app.openTask("device", undefined, "notifications");
+    }}>View all notifications <Icon name="next" size={15}/></button>
+  {:else if pages > 1}
+    <footer>
+      <span>{(log.page * pageSize + 1).toLocaleString()}–{Math.min((log.page+1)*pageSize,log.total).toLocaleString()} of {log.total.toLocaleString()}</span>
+      <button class="btn small" disabled={!log.page} onclick={() => changePage(log.page-1)}>Newer</button>
+      <button class="btn small" disabled={log.page+1 >= pages} onclick={() => changePage(log.page+1)}>Older</button>
+    </footer>
+  {/if}
+</section>
+
+<style>
+  section { min-width:0; padding:1.12em 1.3em; background:var(--surface); border:1px solid var(--line-strong);
+    border-radius:1.1em; outline:none; }
+  section:focus-visible { border-color:var(--accent); }
+  section.compact { padding:.9em; font-size:.93em; border-radius:var(--r-lg); }
+  header,h2,.actions,.row,.open,.meta,.confirm,.all,footer { display:flex; align-items:center; gap:.65em; }
+  header,h2,.actions,.confirm,footer { flex-wrap:wrap; }
+  header,.confirm,.all { justify-content:space-between; }
+  h2 { font-size:1.16em; letter-spacing:-.02em; margin:0; gap:.48em; }
+  .compact h2 { font-size:1.05em; }
+  .badge { color:var(--accent-ink); background:var(--accent-soft); font-size:.72em; border-radius:1em;
+    padding:.25em .6em; letter-spacing:0; font-weight:650; }
+  button { cursor:pointer; color:inherit; }
+  .link,.icon,.open,.all { background:none; border:0; padding:0; font:inherit; }
+  .link,.all { color:var(--accent-ink); font-size:.91em; font-weight:600; }
+  .link:hover,.all:hover { text-decoration:underline; }
+  .icon { flex:none; width:1.85em; height:1.85em; display:grid; place-items:center; color:var(--ink-soft); border-radius:50%; }
+  .dismiss { font-size:1.22em; }
+  .icon:hover { background:var(--surface-2); color:var(--ink); }
+  .confirm,p { font-size:.91em; line-height:1.5; margin:.8em 0 0; color:var(--ink-soft); }
+  .confirm { background:var(--surface-2); padding:.8em; border-radius:var(--r-sm); }
+  .confirm>span { flex:1 1 16em; }
+  .list { margin-top:.72em; max-height:min(26em,54dvh); overflow:auto; overscroll-behavior:contain; }
+  .compact .list { max-height:none; }
+  .archive .body { white-space:normal; overflow-wrap:anywhere; }
+  .row { gap:.18em; padding:0 .22em; border-radius:var(--r-sm); }
+  .row + .row { margin-top:.22em; }
+  .unread { background:color-mix(in srgb, var(--accent-soft) 55%,transparent); }
+  .row:hover,.row:focus-within { background:var(--surface-2); }
+  .open { padding:.7em .4em; min-width:0; flex:1; text-align:left; gap:.8em; }
+  .glyph { display:grid; place-items:center; flex:none; width:2.2em; height:2.2em; border-radius:.7em;
+    color:var(--ok); background:var(--ok-soft); }
+  .glyph.chat { color:var(--accent-ink); background:var(--accent-soft); }
+  .glyph.test { color:var(--ink-soft); background:var(--surface-2); }
+  .message { display:grid; grid-template-columns:minmax(0,1fr); gap:.2em; flex:1; min-width:0; }
+  .meta { gap:.45em; min-width:0; }
+  .meta i { width:.47em; height:.47em; flex:none; border-radius:50%; background:var(--accent); }
+  strong,.body { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  time { margin-left:auto; white-space:nowrap; color:var(--ink-soft); font-size:.8em; }
+  .body { color:var(--ink-soft); font-size:.92em; }
+  .all,footer { margin-top:.6em; padding-top:.9em; border-top:1px solid var(--line); }
+  .all { width:100%; padding-inline:.45em; }
+  footer span { margin-right:auto; color:var(--ink-soft); font-size:.88em; }
+  @container tasks (width < 32em) {
+    section { padding:1em; }
+    .meta { flex-wrap:wrap; }
+    time { width:100%; }
+    .glyph { display:none; }
+  }
+</style>

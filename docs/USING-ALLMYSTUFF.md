@@ -480,7 +480,20 @@ for a closed app or a suspended phone.
 Choose Chat, Support messages, and Support requests and decisions separately.
 Previews show the sender and message text wherever your system displays
 notifications, including the lock screen. Turn off **Show message previews**
-to keep the sender visible and hide the text. Opening a notification never
+to keep the sender visible and remove the text from saved message previews.
+
+The bell shows the newest five notifications. Its dot means you have unread
+alerts. Select **View all notifications** for the full history in **This Device**,
+50 at a time. Open an alert to read it, or choose **Mark all read**. Dismiss a
+single item with **×** or use **Clear…** to clear read alerts or the entire
+history. These controls leave conversations and Support requests intact.
+
+**History limit** defaults to 1,000 notifications per device. Enter a positive
+whole number and choose **Apply**. When the list reaches the limit, each new
+alert replaces the oldest one. Larger limits use more storage. You can keep
+this local history with **Show system notifications** turned off.
+
+Opening a notification never
 grants access. Review the request and verify the code inside AllMyStuff.
 
 ## Rooms

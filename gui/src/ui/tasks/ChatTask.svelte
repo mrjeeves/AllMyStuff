@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
+  import { notifications } from "../../notifications.svelte";
   import { inbox } from "../../chat.svelte";
   import { address, type ChatLine, type Conversation } from "../../chat";
   import { isTauri } from "../../tauri";
@@ -79,8 +80,13 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || group || !focused || !layoutWidth || !log?.clientWidth) return;
+    if (!t || group || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
+    untrack(()=>{
+      if (notifications.log.unread || notifications.loading) {
+        void notifications.change({ action:"thread", thread:t.key });
+      }
+    });
     if(t.room) {
       if(app.roomUnread[t.room.id])app.roomUnread[t.room.id]=0;
     } else if(lines.length) inbox.read(t.key);

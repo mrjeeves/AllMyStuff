@@ -448,6 +448,29 @@ Expand a fleet to pick a device. An **@device** label draws
 attention to the message on that device. Everyone in both fleets can read it.
 Pick **Entire fleet** to clear the highlight.
 
+### Chat alerts for a closed browser
+
+A browser can pair with one trusted computer on its signed fleet. Use a
+computer running Always On so it can receive Chat while the browser is
+closed. In the web app, open **Settings → Notifications**, allow system
+notifications and turn on **Chat**. Choose the computer under **Chat when
+the app is closed**, select **Check device**, then **Enable Web Push**.
+Both devices need a build with Web Push support.
+
+The computer waits five seconds for normal delivery before asking your
+browser’s push provider to wake the app. It sends an empty request. The
+provider can see delivery timing and the computer’s IP address. The alert
+contains no message, sender name or link supplied by a peer. Open it to
+sync Chat through your fleet. Only new messages queued for that browser
+on that computer qualify. Old history, live Support sessions and room
+activity outside this queue do not trigger a wake.
+
+Use **Turn off Web Push** in the browser to revoke the subscription.
+Pairing stores a signing key and the subscription endpoint in the
+computer’s local Chat database. Protect that file like your Chat history.
+If you remove the browser from the signed roster, the computer stops
+sending to it. No AMS notification server or incoming port is required.
+
 By default, people see one fleet name across all your devices. A fleet owner
 can open **Settings → Chat** and check **Show my device name alongside my
 messages**. New messages then include the sending device’s name as each device

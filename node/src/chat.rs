@@ -9,6 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
+#[path = "chat_push.rs"]
+mod push;
 #[path = "chat_visible.rs"]
 mod visible;
 const PAGE: usize = 8;
@@ -37,6 +39,7 @@ struct Line {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Wire {
+    Push(push::Pairing),
     Lines { lines: Vec<Line> },
     Saved { ids: Vec<String> },
     Identity { reveal: bool, updated: u64 },
@@ -182,6 +185,7 @@ pub(super) struct Chat {
     db: Mutex<Option<Connection>>,
     visible: Mutex<visible::Visible>,
     closed: AtomicBool,
+    wakes: Mutex<HashMap<(String, String), String>>,
     // At most one outstanding batch per peer. No idle polling.
     active: Mutex<HashMap<String, tokio::sync::mpsc::Sender<()>>>,
 }
@@ -196,6 +200,8 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS pending ON delivery(space,peer,done);
         CREATE INDEX IF NOT EXISTS receipts ON delivery(space,id,done);
         CREATE TABLE IF NOT EXISTS catchup(space TEXT,peer TEXT,through INTEGER,PRIMARY KEY(space,peer));
+        CREATE TABLE IF NOT EXISTS web_push(space TEXT, peer TEXT, secret BLOB NOT NULL,
+            endpoint TEXT, PRIMARY KEY(space,peer));
         CREATE TABLE IF NOT EXISTS identity(space TEXT PRIMARY KEY, reveal INTEGER, updated INTEGER, writer TEXT);",
     )
 }
@@ -257,6 +263,7 @@ fn insert_line(
 #[derive(Default)]
 struct Receipt {
     saved: Vec<String>,
+    wakes: Vec<String>,
     forward: BTreeSet<String>,
     threads: BTreeSet<String>,
 }
@@ -282,6 +289,9 @@ fn receive_lines(
             continue;
         }
         if insert_line(&tx, book, &line, peer)? {
+            if push::incoming(book, &line) {
+                receipt.wakes.push(line.id.clone());
+            }
             receipt.forward.extend(book.recipients(&line));
             receipt.threads.insert(line.thread);
         }
@@ -664,6 +674,9 @@ impl Mesh {
             group,
         };
         self.chat.with(|db| store(db, &book, &line, &book.me))?;
+        if push::incoming(&book, &line) {
+            self.notify_browsers(&book, std::slice::from_ref(&line.id));
+        }
         self.chat_changed(&line.thread);
         for peer in book.recipients(&line) {
             self.chat_flush(peer);
@@ -807,6 +820,7 @@ impl Mesh {
             return Ok(());
         };
         match serde_json::from_value::<Wire>(payload).map_err(|e| e.to_string())? {
+            Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
             Wire::Identity { reveal, updated } => {
                 if route.thread == OWN
                     && self.fleet_role_for(network, peer).await.as_deref() == Some("owner")
@@ -835,11 +849,13 @@ impl Mesh {
                 }
                 let Receipt {
                     saved,
+                    wakes,
                     forward,
                     threads,
                 } = self
                     .chat
                     .with(|db| receive_lines(db, &book, peer, route, lines))?;
+                self.notify_browsers(&book, &wakes);
                 if !saved.is_empty() {
                     self.chat_background(peer.into(), network.into(), Wire::Saved { ids: saved });
                 }

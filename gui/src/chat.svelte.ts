@@ -1,7 +1,7 @@
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
-import { chatDirectory, mergeHistory, unreadSummary, type ChatLine, type Conversation, type MeshContact } from "./chat";
+import { chatDirectory, mergeHistory, unreadSummary, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
@@ -22,6 +22,9 @@ class Inbox {
   hasOlder = $state(false);
   unread = $state<Record<string,number>>({});
   drafts = $state<Record<string,string>>({});
+  // Session-only like text drafts. A trip to Files & Drives to make
+  // room must not discard a pasted screenshot or a partial batch.
+  attachments = $state<Record<string,PendingAttachment[]>>({});
   private demo:ChatLine[] = [];
   reading = $state("");
   jumpTo = $state("");
@@ -89,7 +92,7 @@ class Inbox {
       this.version++;
       this.view++;
       this.visible=[];this.latest=[];this.messages=[];this.selected="";this.target=null;
-      this.drafts={};this.unread={};
+      this.drafts={};this.attachments={};this.unread={};
       try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
     }
     // Leave events received during this request for the next refresh.
@@ -147,10 +150,11 @@ class Inbox {
     }catch(e){this.error=String(e);}
   }
 
-  async send(params:{thread?:string;target?:string|null;fleets?:string[];title?:string},text:string) {
+  async send(params:{thread?:string;target?:string|null;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
-    if(isTauri())thread=await request<string>({action:"send",...params,text});
+    if(file && !isTauri()) throw Error("Attachments require the desktop app.");
+    if(isTauri())thread=await request<string>({action:"send",...params,text,file});
     else {
       thread??="group:"+crypto.randomUUID();
       const group=params.title?{title:params.title,host:this.me,members:[this.me,...this.threads
@@ -161,6 +165,12 @@ class Inbox {
     }
     await this.refresh();
     return thread;
+  }
+
+  async removeAttachment(id:string) {
+    await request({action:"remove",id});
+    this.messages=this.messages.map(m=>m.id===id ? {...m,removed:true}:m);
+    await this.refresh();
   }
 
   async identify(reveal: boolean) {

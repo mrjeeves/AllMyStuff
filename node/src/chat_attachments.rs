@@ -1,0 +1,590 @@
+//! Attachment messages contain a descriptor. Fleetfiles owns all file bytes,
+//! versioning and replication. Never accept a path from the wire.
+use super::*;
+use std::fs;
+
+const PREFIX: &str = "Desktop/Attachments/";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Attachment {
+    name: String,
+    size: u64,
+    sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<String>,
+}
+
+fn hex(s: &str, n: usize) -> bool {
+    s.len() == n
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn portable(name: &str) -> bool {
+    name.len() <= 180
+        && !name.contains('/')
+        && crate::fleetfiles::validate_portable_path(name).is_ok()
+}
+
+fn preview_ok(s: &str) -> bool {
+    s.len() <= 8192
+        && s.starts_with("/9j/")
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+}
+
+pub(super) fn valid(line: &Line) -> bool {
+    match (&line.attachment, &line.withdrawn) {
+        (Some(file), None) => {
+            hex(&line.id, 32)
+                && portable(&file.name)
+                && hex(&file.sha256, 64)
+                && file.size <= 9_007_199_254_740_991
+                && file.preview.as_deref().is_none_or(preview_ok)
+        }
+        (None, Some(id)) => hex(id, 32) && id != &line.id,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn logical(line: &Line) -> Option<String> {
+    let file = line.attachment.as_ref()?;
+    valid(line).then(|| format!("{PREFIX}{}--{}", line.id, file.name))
+}
+
+// Tombstones travel through the same outbox, including delayed and out of
+// order deliveries. A peer cannot retract another author's attachment.
+pub(super) fn removed(db: &Connection, space: &str, line: &Line) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lines WHERE space=?1
+      AND json_extract(body,'$.withdrawn') IS NOT NULL AND json_extract(body,'$.withdrawn')=?2
+      AND thread=?3 AND json_extract(body,'$.author')=?4)",
+        params![space, line.id, line.thread, line.author],
+        |r| r.get(0),
+    )
+}
+
+fn lookup(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option<Line>> {
+    let body: Option<String> = db
+        .query_row(
+            "SELECT body FROM lines WHERE space=? AND id=?",
+            params![space, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(body) = body else { return Ok(None) };
+    let line: Line = serde_json::from_str(&body)?;
+    Ok((logical(&line).is_some() && !removed(db, space, &line)?).then_some(line))
+}
+
+fn permitted(book: &Book, line: &Line, peer: &str) -> bool {
+    let Some(route) = book.peers.get(peer) else {
+        return false;
+    };
+    // An inbound message, even with a guessed hash, never publishes our files.
+    if line.author != book.me && book.peers.get(&line.author).is_none_or(|r| r.thread != OWN) {
+        return false;
+    }
+    if let Some(g) = &line.group {
+        g.members.contains(peer) && g.members.contains(&book.me) && g.members.contains(&line.author)
+    } else {
+        route.thread == line.thread || route.thread == OWN
+    }
+}
+
+fn remaining(capacity: u64, used: u64, limit: Option<u64>, attachments: u64) -> u64 {
+    capacity
+        .saturating_sub(used)
+        .min(limit.unwrap_or(u64::MAX).saturating_sub(attachments))
+}
+
+impl Mesh {
+    fn check_space(&self, size: u64) -> Result<u64, String> {
+        let (used, attachments) = self.fleetfiles.attachment_usage()?;
+        let limit = self
+            .storage_plan
+            .snapshot()
+            .policy
+            .value
+            .attachment_limit_bytes;
+        let available = remaining(self.fleetfiles_capacity(), used, limit, attachments);
+        if !self.fleetfiles_available || size > available {
+            return Err(format!("attachment-space:{size}:{available}"));
+        }
+        Ok(available)
+    }
+
+    pub(super) fn attachment_space(&self, args: &Value) -> Result<Value, String> {
+        let size = args["size"].as_u64().ok_or("Missing attachment size")?;
+        let available = self.check_space(size)?;
+        Ok(json!({"available":available,"root":self.fleetfiles.root(),"stage":new_id()?}))
+    }
+
+    pub(super) async fn import_attachment(
+        self: &Arc<Self>,
+        book: &Book,
+        line: &mut Line,
+        file: &Value,
+    ) -> Result<(), String> {
+        let stage = file["stage"]
+            .as_str()
+            .ok_or("Select the attachment again")?;
+        let name = file["name"]
+            .as_str()
+            .filter(|s| portable(s))
+            .ok_or("Choose a shorter filename valid on all Fleetfiles devices")?
+            .to_owned();
+        if !hex(stage, 32) {
+            return Err("Invalid staged attachment".into());
+        }
+        let preview = file["preview"]
+            .as_str()
+            .filter(|s| preview_ok(s))
+            .map(str::to_owned);
+        let _guard = self.chat.importing.lock().await;
+        let root = self.fleetfiles.root().to_owned();
+        let staging = root.join(".allmystuff-staging");
+        let dir = root.join("Desktop").join("Attachments");
+        let source = staging.join(format!("chat-{stage}"));
+        let path = dir.join(format!("{}--{name}", line.id));
+        let meta = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.len() != file["size"].as_u64().ok_or("Missing size")? {
+            return Err("The attachment changed while sending".into());
+        }
+        self.check_space(meta.len())?;
+        if self.chat_book()?.space != book.space {
+            return Err("The fleet changed. Select your conversation again.".into());
+        }
+        let actor = book.me.clone();
+        let mesh = self.clone();
+        let dest = path.clone();
+        let (size, sha256) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            mesh.reconcile_local_storage_allocations();
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let base = root.canonicalize().map_err(|e| e.to_string())?;
+            for (folder, expected) in [
+                (&dir, base.join("Desktop").join("Attachments")),
+                (&staging, base.join(".allmystuff-staging")),
+            ] {
+                if folder.canonicalize().map_err(|e| e.to_string())? != expected {
+                    return Err("The attachment directory cannot be redirected".into());
+                }
+            }
+            mesh.capture_attachment(&dir, &actor)?;
+            if fs::symlink_metadata(&dest).is_ok() {
+                return Err("Attachment already exists".into());
+            }
+            fs::rename(source, &dest)
+                .map_err(|e| format!("Save attachment to Fleetfiles · {e}"))?;
+            let result = mesh.capture_attachment(&dest, &actor).and_then(|_| {
+                let logical = format!("{PREFIX}{}", dest.file_name().unwrap().to_string_lossy());
+                mesh.fleetfiles
+                    .current_file_version(&logical)?
+                    .map(|(_, size, hash)| (size, hash))
+                    .ok_or("Fleetfiles could not index this attachment".to_owned())
+            });
+            if result.is_err() {
+                mesh.rollback_import(&dest, &actor)
+            }
+            result
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        line.attachment = Some(Attachment {
+            name,
+            size,
+            sha256,
+            preview,
+        });
+        match self.chat.with(|db| store(db, book, line, &book.me)) {
+            Ok(true) => Ok(()),
+            result => {
+                self.rollback_import(&path, &book.me);
+                Err(result
+                    .err()
+                    .unwrap_or_else(|| "The message already exists".into()))
+            }
+        }
+    }
+
+    fn rollback_import(self: &Arc<Self>, path: &std::path::Path, actor: &str) {
+        // Only a just-created, unpublished copy. Never unlink a user's original.
+        if fs::remove_file(path).is_ok() {
+            let _ = self.capture_attachment(path, actor);
+        }
+    }
+
+    pub(in crate::mesh) fn capture_attachment(
+        self: &Arc<Self>,
+        path: &std::path::Path,
+        actor: &str,
+    ) -> Result<(), String> {
+        if let Some(change) = self.fleetfiles.capture(path, actor)? {
+            let mesh = self.clone();
+            crate::spawn(async move {
+                let Ok(_guard) = mesh.fleetfiles_transfer_gate.acquire().await else {
+                    return;
+                };
+                if let Err(e) = mesh.publish_fleetfiles_change(change).await {
+                    tracing::debug!("Chat attachment replication deferred: {e}");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn withdraw(self: &Arc<Self>, book: &Book, line: Line) -> Result<(), String> {
+        let mut event = line;
+        event.withdrawn = Some(event.id);
+        event.id = new_id()?;
+        event.at = now_ms();
+        event.attachment = None;
+        event.text = "Attachment removed".into();
+        if self.chat.with(|db| {
+            if lookup(db, &book.space, event.withdrawn.as_deref().unwrap())?.is_none() {
+                return Ok(false);
+            }
+            store(db, book, &event, &book.me)
+        })? {
+            self.chat_changed(&event.thread);
+            for peer in book.recipients(&event) {
+                self.chat_flush(peer);
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::mesh) fn chat_file_deleted(self: &Arc<Self>, path: &str) {
+        let Some((id, _)) = path.strip_prefix(PREFIX).and_then(|s| s.split_once("--")) else {
+            return;
+        };
+        if !hex(id, 32) {
+            return;
+        }
+        let Ok(book) = self.chat_book() else { return };
+        if let Ok(Some(line)) = self.chat.with(|db| lookup(db, &book.space, id)) {
+            if line.author == book.me && logical(&line).as_deref() == Some(path) {
+                if let Err(e) = self.withdraw(&book, line) {
+                    tracing::warn!("Could not withdraw attachment: {e}")
+                }
+            }
+        }
+    }
+
+    pub(super) async fn remove_attachment(
+        self: &Arc<Self>,
+        book: &Book,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let id = args["id"].as_str().ok_or("Missing attachment")?;
+        let Some(line) = self.chat.with(|db| lookup(db, &book.space, id))? else {
+            return Ok(Value::Null);
+        };
+        if line.author != book.me {
+            return Err("Only the sender can remove an attachment".into());
+        }
+        let logical = logical(&line).ok_or("Missing attachment")?;
+        let path = self.fleetfiles.root().join(&logical);
+        if args["action"] == "trash_path" {
+            if !self.current_attachment(&line) {
+                return Err("The file has changed. Check Attachments in Files & Drives.".into());
+            }
+            return self.fleetfiles_materialize(logical).await;
+        }
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err("Move the attachment to the Recycle Bin or Trash first".into());
+        }
+        self.capture_attachment(&path, &book.me)?;
+        self.withdraw(book, line)?;
+        Ok(Value::Null)
+    }
+
+    fn current_attachment(&self, line: &Line) -> bool {
+        let Some(path) = logical(line) else {
+            return false;
+        };
+        let file = line.attachment.as_ref().unwrap();
+        self.fleetfiles
+            .current_file_version(&path)
+            .ok()
+            .flatten()
+            .is_some_and(|(_, size, hash)| size == file.size && hash == file.sha256)
+    }
+
+    fn authorize_attachment(&self, id: &str, peer: &str) -> Option<Line> {
+        let book = self.chat_book().ok()?;
+        let line = self.chat.with(|db| lookup(db, &book.space, id)).ok()??;
+        (permitted(&book, &line, pubkey_part(peer)) && self.current_attachment(&line))
+            .then_some(line)
+    }
+
+    async fn attachment_body(&self, id: &str, peer: &str) -> Option<PathBuf> {
+        let line = self.authorize_attachment(id, peer)?;
+        let path = logical(&line)?;
+        let (version, size, hash) = self.fleetfiles.current_file_version(&path).ok()??;
+        let file = line.attachment?;
+        if file.sha256 != hash || file.size != size {
+            return None;
+        }
+        // A sender without a local allocation may still be waiting for
+        // the first replica. Verify its ordinary file into the Fleetfiles
+        // cache on demand. Never open an online-only Windows placeholder.
+        if line.author == self.chat_book().ok()?.me && !self.fleetfiles.has_body(&hash, size) {
+            let replica = self.fleetfiles.clone();
+            let logical = path.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let source = replica.root().join(&logical);
+                let Ok(meta) = source.symlink_metadata() else {
+                    return;
+                };
+                if !meta.is_file() {
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::MetadataExt;
+                    if meta.file_attributes() & 0x0040_1400 != 0 {
+                        return;
+                    }
+                }
+                let _ = replica.recover_body(&logical, &source);
+            })
+            .await;
+        }
+        self.fetch_fleetfiles_body(&path, &version, size, &hash)
+            .await
+            .ok()?;
+        let source = self.fleetfiles.local_body_source(&hash, size).ok()??;
+        // A revoke, delete or change while retrieving a replica wins.
+        self.authorize_attachment(id, peer)?;
+        Some(source)
+    }
+
+    pub(in crate::mesh) fn fetch_chat_attachment(
+        self: &Arc<Self>,
+        route: &str,
+        peer: &str,
+        req: u64,
+        id: &str,
+    ) {
+        let (mesh, route, peer, id) = (
+            self.clone(),
+            route.to_owned(),
+            peer.to_owned(),
+            id.to_owned(),
+        );
+        crate::spawn(async move {
+            let source = mesh.attachment_body(&id, &peer).await;
+            {
+                let st = mesh.state.lock();
+                if !st
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.route(&route))
+                    .is_some_and(|r| {
+                        r.is_active()
+                            && is_shared_route(&r.route)
+                            && pubkey_part(r.peer.as_str()) == pubkey_part(&peer)
+                    })
+                {
+                    return;
+                }
+            }
+            if let Some(source) = source {
+                mesh.start_files_request(
+                    &route,
+                    &peer,
+                    FileEvent::Read {
+                        req,
+                        path: source.to_string_lossy().into_owned(),
+                    },
+                );
+            } else {
+                mesh.send_file_event(route,peer,FileEvent::Err{req,reason:"Attachment removed or unavailable. Try again when the sender's fleet is online.".into()});
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::chat::tests::{book, database, line};
+
+    fn sample() -> Line {
+        let mut item = line(1, "alice");
+        item.attachment = Some(Attachment {
+            name: "Notes.txt".into(),
+            size: 4,
+            sha256: "a".repeat(64),
+            preview: None,
+        });
+        item
+    }
+
+    #[test]
+    fn limit_is_nested_in_available_fleetfiles_space() {
+        assert_eq!(remaining(100, 80, None, 10), 20);
+        assert_eq!(remaining(100, 80, Some(15), 10), 5);
+        assert_eq!(remaining(100, 110, Some(150), 10), 0);
+        assert_eq!(remaining(100, 80, Some(5), 10), 0);
+    }
+
+    #[test]
+    fn wire_never_selects_a_path_or_spoofs_a_local_share() {
+        let owner = book(
+            "alice",
+            &[
+                ("laptop", OWN),
+                ("bob", "fleet:ab"),
+                ("outsider", "fleet:cd"),
+            ],
+        );
+        let mut item = sample();
+        for name in [
+            "..",
+            "folder/file",
+            "..\\secret",
+            "file:stream",
+            "con.txt",
+            "bad.",
+        ] {
+            item.attachment.as_mut().unwrap().name = name.into();
+            assert!(logical(&item).is_none(), "{name}");
+        }
+        let mut item = sample();
+        assert!(permitted(&owner, &item, "bob"));
+        assert!(!permitted(&owner, &item, "outsider"));
+        assert!(!permitted(&owner, &item, "unlisted"));
+        item.author = "laptop".into();
+        assert!(permitted(&owner, &item, "bob"));
+        item.author = "bob".into();
+        assert!(!permitted(&owner, &item, "bob"));
+        item.author = "alice".into();
+        item.group = Some(Group {
+            host: "alice".into(),
+            title: "Studio".into(),
+            members: ["alice".into(), "bob".into()].into_iter().collect(),
+        });
+        assert!(!permitted(&owner, &item, "laptop"));
+        assert!(permitted(&owner, &item, "bob"));
+    }
+
+    #[test]
+    fn withdrawal_matches_author_space_and_conversation_even_on_replay() {
+        let mut db = database();
+        let b = book("bob", &[("alice", "fleet:ab")]);
+        let mut item = sample();
+        item.attachment.as_mut().unwrap().preview = Some("/9j/".into());
+        let mut event = line(2, "someone");
+        event.withdrawn = Some(item.id.clone());
+        store(&mut db, &b, &event, "someone").unwrap();
+        assert!(!removed(&db, &b.space, &item).unwrap());
+        event.author = "alice".into();
+        event.id = new_id().unwrap();
+        event.thread = "fleet:other".into();
+        store(&mut db, &b, &event, "alice").unwrap();
+        assert!(!removed(&db, &b.space, &item).unwrap());
+        event.id = new_id().unwrap();
+        event.thread = item.thread.clone();
+        store(&mut db, &b, &event, "alice").unwrap();
+        store(&mut db, &b, &item, "alice").unwrap();
+        assert!(lookup(&db, &b.space, &item.id).unwrap().is_none());
+        assert!(!removed(&db, "another", &item).unwrap());
+        let body: String = db
+            .query_row("SELECT body FROM lines WHERE id=?1", [&item.id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(serde_json::from_str::<Line>(&body)
+            .unwrap()
+            .attachment
+            .unwrap()
+            .preview
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn staged_copy_is_fetchable_then_releases_space_after_os_trash() {
+        // The engine keeps the first registered handle for the whole test
+        // process, so it must outlive this individual Tokio test.
+        static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
+            std::sync::LazyLock::new(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .unwrap()
+            });
+        crate::set_runtime(RUNTIME.handle().clone());
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Fleetfiles");
+        let mut mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        let sender = "a".repeat(52);
+        let sibling = "b".repeat(52);
+        {
+            let m = Arc::get_mut(&mut mesh).unwrap();
+            m.fleetfiles = Arc::new(FleetfilesReplica::memory(root.clone()));
+            m.storage_plan = StoragePlanStore::memory();
+            m.ownership = Arc::new(Ownership::memory());
+            m.ownership.start_fleet(&sender, "PC", "Studio").unwrap();
+            *m.chat.db.lock() = Some(database());
+            m.state.lock().session = Some(Session::new(sender.as_str()));
+            m.fleet_authorized.lock().insert(sibling.clone());
+            m.storage_plan
+                .set_policy(
+                    &sender,
+                    StoragePolicy {
+                        replicas: 1,
+                        attachment_limit_bytes: Some(4),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            m.storage_plan
+                .set_allocation(&sender, sibling.clone(), "volume".into(), 1000, true)
+                .unwrap();
+        }
+        let plan = mesh
+            .chat_action(&json!({"action":"attachment_space","size":4}))
+            .await
+            .unwrap();
+        let stage = plan["stage"].as_str().unwrap();
+        let path = root
+            .join(".allmystuff-staging")
+            .join(format!("chat-{stage}"));
+        fs::write(&path, b"data").unwrap();
+        let args = json!({"action":"send","thread":"own","text":"Notes","file":{"stage":stage,"size":4,"name":"notes.txt"}});
+        mesh.chat_action(&args).await.unwrap();
+        assert_eq!(mesh.fleetfiles.attachment_usage().unwrap(), (4, 4));
+        assert!(mesh.check_space(1).is_err());
+        let history = mesh
+            .chat_action(&json!({"action":"history","thread":"own"}))
+            .await
+            .unwrap();
+        let id = history["lines"][0]["id"].as_str().unwrap();
+        assert!(mesh.attachment_body(id, "outsider").await.is_none());
+        let source = mesh.attachment_body(id, &sibling).await.unwrap();
+        assert_eq!(fs::read(source).unwrap(), b"data");
+        let trash = mesh
+            .chat_action(&json!({"action":"trash_path","id":id}))
+            .await
+            .unwrap();
+        let removed = json!({"action":"removed","id":id});
+        assert!(mesh.chat_action(&removed).await.is_err());
+        // Simulate the user's desktop moving the copy out, without touching their real Trash.
+        let path = PathBuf::from(trash["path"].as_str().unwrap());
+        fs::rename(&path, temp.path().join("recycled")).unwrap();
+        mesh.chat_action(&removed).await.unwrap();
+        assert_eq!(mesh.fleetfiles.attachment_usage().unwrap(), (0, 0));
+        assert_eq!(mesh.check_space(4).unwrap(), 4);
+        assert!(mesh.attachment_body(id, &sibling).await.is_none());
+        fs::rename(temp.path().join("recycled"), &path).unwrap();
+        mesh.fleetfiles.capture(&path, &sender).unwrap();
+        assert!(mesh.attachment_body(id, &sibling).await.is_none());
+    }
+}

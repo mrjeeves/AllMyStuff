@@ -26,6 +26,9 @@ pub struct PlanStamp {
 pub struct StoragePolicy {
     #[serde(alias = "ordinaryReplicas")]
     pub replicas: u8,
+    /// None lets Chat use all remaining protected Fleetfiles capacity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_limit_bytes: Option<u64>,
     pub reserve_percent: u8,
     pub version_retention_days: u16,
     pub rebalance_gib_per_day: u32,
@@ -36,6 +39,7 @@ impl Default for StoragePolicy {
     fn default() -> Self {
         Self {
             replicas: 2,
+            attachment_limit_bytes: None,
             reserve_percent: 10,
             version_retention_days: 30,
             rebalance_gib_per_day: 50,
@@ -417,7 +421,7 @@ impl StoragePlanStore {
     }
 
     #[cfg(test)]
-    fn memory() -> Self {
+    pub(crate) fn memory() -> Self {
         Self::load_at(None)
     }
 }

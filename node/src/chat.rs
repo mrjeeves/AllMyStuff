@@ -9,6 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
+#[path = "chat_attachments.rs"]
+mod attachments;
 #[path = "chat_visible.rs"]
 mod visible;
 const PAGE: usize = 8;
@@ -32,6 +34,10 @@ struct Line {
     text: String,
     target: Option<String>,
     group: Option<Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment: Option<attachments::Attachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    withdrawn: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,6 +84,7 @@ impl Book {
     fn validate(&self, from: &str, route: &Route, line: &mut Line, known: Option<&Group>) -> bool {
         if line.id.len() != 32
             || !line.id.bytes().all(|c| c.is_ascii_hexdigit())
+            || !attachments::valid(line)
             || line.text.trim().is_empty()
             || line.text.len() > 8192
             || line.at > now_ms() + 300_000
@@ -180,6 +187,7 @@ impl Book {
 #[derive(Default)]
 pub(super) struct Chat {
     db: Mutex<Option<Connection>>,
+    importing: tokio::sync::Mutex<()>,
     visible: Mutex<visible::Visible>,
     closed: AtomicBool,
     // At most one outstanding batch per peer. No idle polling.
@@ -192,6 +200,8 @@ fn setup(db: &Connection) -> rusqlite::Result<()> {
         space TEXT, id TEXT, thread TEXT, at INTEGER, body TEXT, PRIMARY KEY(space,id));
         CREATE INDEX IF NOT EXISTS history ON lines(space,thread,at,id);
         CREATE INDEX IF NOT EXISTS arrivals ON lines(space,thread);
+        CREATE INDEX IF NOT EXISTS chat_withdrawals ON lines(space,json_extract(body,'$.withdrawn'))
+            WHERE json_extract(body,'$.withdrawn') IS NOT NULL;
         CREATE TABLE IF NOT EXISTS delivery(
         space TEXT, peer TEXT, id TEXT, done INTEGER DEFAULT 0, PRIMARY KEY(space,peer,id));
         CREATE INDEX IF NOT EXISTS pending ON delivery(space,peer,done);
@@ -240,6 +250,22 @@ fn insert_line(
     )?;
     if added == 0 {
         return Ok(false);
+    }
+    // Remove the small inline preview from history and pending deliveries
+    // in the same transaction, even when withdrawal arrived first.
+    let revoked = if let Some(id) = &line.withdrawn {
+        Some(id)
+    } else if line.attachment.is_some() && attachments::removed(tx, &book.space, line)? {
+        Some(&line.id)
+    } else {
+        None
+    };
+    if let Some(id) = revoked {
+        tx.execute(
+            "UPDATE lines SET body=json_remove(body,'$.attachment.preview')
+             WHERE space=?1 AND id=?2 AND thread=?3 AND json_extract(body,'$.author')=?4",
+            params![book.space, id, line.thread, line.author],
+        )?;
     }
     for peer in book.recipients(line) {
         tx.execute(
@@ -483,6 +509,9 @@ impl Chat {
                 }
                 let mut value = serde_json::to_value(&line)?;
                 value["seq"] = json!(seq);
+                if line.attachment.is_some() {
+                    value["removed"] = json!(attachments::removed(db, &book.space, &line)?);
+                }
                 if let Some(reads) = reads {
                     let through = reads.get(&line.thread).and_then(Value::as_i64).unwrap_or(0);
                     // Sibling devices are senders in the private fleet chat,
@@ -615,6 +644,8 @@ impl Mesh {
                 }
                 return Ok(json!(true));
             }
+            "attachment_space" => return self.attachment_space(args),
+            "trash_path" | "removed" => return self.remove_attachment(&book, args).await,
             "send" => {}
             _ => return Err("Unknown chat operation".into()),
         }
@@ -675,8 +706,10 @@ impl Mesh {
                 return Err("That device is no longer in this fleet".into());
             }
         }
-        let line = Line {
+        let mut line = Line {
             id: new_id()?,
+            attachment: None,
+            withdrawn: None,
             thread,
             at: now_ms(),
             author: book.me.clone(),
@@ -690,7 +723,12 @@ impl Mesh {
             target,
             group,
         };
-        self.chat.with(|db| store(db, &book, &line, &book.me))?;
+        if !args["file"].is_null() {
+            self.import_attachment(&book, &mut line, &args["file"])
+                .await?;
+        } else {
+            self.chat.with(|db| store(db, &book, &line, &book.me))?;
+        }
         self.chat_changed(&line.thread);
         for peer in book.recipients(&line) {
             self.chat_flush(peer);
@@ -922,6 +960,8 @@ mod tests {
             group: None,
             thread: PAIR.into(),
             text: format!("line {i}"),
+            attachment: None,
+            withdrawn: None,
         }
     }
 

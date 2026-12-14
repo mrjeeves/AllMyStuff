@@ -1,7 +1,11 @@
 import type { DirectConnection } from "./tauri";
 import type { OwnedMember, VirtualRoom } from "./types";
 
+export type PendingAttachment = {name:string; path?:string; png?:string; preview?:string};
 export type ChatLine = {
+  attachment?: {name:string; size:number; sha256:string; preview?:string};
+  withdrawn?: string;
+  removed?: boolean;
   seq: number; id: string; thread: string; author: string;
   at: number; text: string; name: string; device?: string | null; target?: string | null;
   saved?: boolean; unread?: number;
@@ -122,5 +126,11 @@ export function address(conversation: Conversation, target: string | null) {
 export function mergeHistory(previous: ChatLine[], incoming: ChatLine[]) {
   const byId = new Map(previous.map(m => [m.id, m]));
   for (const m of incoming) byId.set(m.id, m);
+  for (const event of byId.values()) {
+    const original = event.withdrawn && byId.get(event.withdrawn);
+    if (original && original.attachment && original.author === event.author && original.thread === event.thread) {
+      byId.set(original.id, {...original, removed:true});
+    }
+  }
   return [...byId.values()].sort((a,b) => a.at - b.at || a.id.localeCompare(b.id));
 }

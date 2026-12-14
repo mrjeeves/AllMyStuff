@@ -326,6 +326,10 @@ pub struct FleetfilesReplica {
 }
 
 impl FleetfilesReplica {
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     fn database_path() -> Option<PathBuf> {
         allmystuff_protocol::myownmesh_state_dir()
             .map(|dir| dir.join("allmystuff-fleetfiles.sqlite3"))
@@ -674,6 +678,21 @@ impl FleetfilesReplica {
 
     pub fn subscribe_logical_changes(&self) -> tokio::sync::watch::Receiver<()> {
         self.logical_changes.subscribe()
+    }
+
+    pub(crate) fn attachment_usage(&self) -> Result<(u64, u64), String> {
+        // A single snapshot of live logical files. Replicas and retained
+        // versions do not consume the sender's allowance a second time.
+        self.connection
+            .lock()
+            .query_row(
+                "SELECT COALESCE(SUM(size),0),
+             COALESCE(SUM(CASE WHEN path GLOB 'Desktop/Attachments/*' THEN size END),0)
+             FROM path_versions WHERE tombstone=0 AND kind='file'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| format!("Check Fleetfiles space: {e}"))
     }
 
     pub fn logical_used_bytes(&self) -> u64 {
@@ -1711,6 +1730,9 @@ impl FleetfilesReplica {
         targets: &[String],
     ) -> Result<(), String> {
         validate_portable_path(from)?;
+        if from.eq_ignore_ascii_case("Desktop/Attachments") {
+            return Err("The Attachments folder stays on your Fleetfiles desktop".into());
+        }
         if let Some(to) = to {
             validate_portable_path(to)?;
             if to == from || to.starts_with(&format!("{from}/")) {
@@ -2966,7 +2988,7 @@ fn portable_relative(root: &Path, path: &Path) -> Result<String, String> {
     Ok(path)
 }
 
-fn validate_portable_path(path: &str) -> Result<(), String> {
+pub(crate) fn validate_portable_path(path: &str) -> Result<(), String> {
     if path.is_empty()
         || path.len() > MAX_PATH_BYTES
         || path.starts_with('/')

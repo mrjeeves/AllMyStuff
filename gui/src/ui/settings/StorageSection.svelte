@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AttachmentStorage from "./AttachmentStorage.svelte";
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { coalesceLatestBy } from "../../files-canvas";
@@ -148,7 +149,10 @@
     saving = "policy";
     error = "";
     try {
-      await fleetStorageSetPolicy({ ...policy, ...patch });
+      // Chat and Storage share this record. Preserve changes made in
+      // the other panel even if its plan notification is still in flight.
+      const current = await fleetStorageStatus();
+      await fleetStorageSetPolicy({ ...current.plan.policy.value, ...patch });
       status = await fleetStorageStatus();
     } catch (cause) {
       error = String(cause);
@@ -193,6 +197,7 @@
       <label class="metered"><input type="checkbox" checked={policy.pauseOnMetered} disabled={saving === "policy"} onchange={(event) => void updatePolicy({ pauseOnMetered: event.currentTarget.checked })} /><span>Pause maintenance on metered networks</span></label>
     </div>
 
+  <AttachmentStorage />
     <div class="resources">
       <div class="resources-head"><b>Devices and storage</b><span>Native paths remain private.</span></div>
       {#each nodes as node (node.id)}

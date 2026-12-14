@@ -468,6 +468,32 @@ messages when the desktop app is closed.
 Choose **Start call** to open a room. Its live chat and file offers belong
 to that session and stay separate from the saved conversation.
 
+### Chat attachments
+
+In a desktop fleet or group conversation, drop files onto the conversation,
+use the paperclip, or paste a screenshot into the message box. Review the
+attachments and press **Send**. Choose **Files** in the conversation to browse
+attachments. Load earlier messages to see older files.
+
+Chat saves a copy in **Fleetfiles → Desktop → Attachments**. Your fleet can
+open the copy from Fleetfiles. Other participants can download that file
+when a device in the sending fleet can supply it. They do not get access to
+the folder. Update both desktops to use attachment cards. Files offered in
+a live room still belong to that session.
+
+**Settings → Chat** and **Settings → Storage** edit the same **Attachment
+storage** limit. By default, Chat can use all remaining protected Fleetfiles
+space. A custom limit caps the total for that folder within your allocation.
+If a batch runs out of space, make room in Files & Drives or adjust Storage.
+The unsent items stay in the conversation draft while the app is open.
+
+On the sending device, choose **Remove** on the file card and confirm.
+The desktop moves the Fleetfiles copy to your operating system’s Recycle
+Bin or Trash. The file stops counting against your Fleetfiles allowance.
+Other devices learn about removal when they sync. Restoring the file does
+not reactivate the old link. Send it again to share it. The original file
+and copies already downloaded stay where they are.
+
 ### Notifications
 
 Open **Settings → Notifications** on each device. On desktop, alerts are on

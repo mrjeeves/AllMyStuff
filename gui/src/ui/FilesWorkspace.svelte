@@ -3115,7 +3115,9 @@
 
 
   function displayName(item: WorkspaceEntry): string {
-    return nativeFileDisplayName(item.name, platform);
+    const name = item.logicalPath?.startsWith("Desktop/Attachments/")
+      ? item.name.replace(/^[a-f0-9]{32}--/, "") : item.name;
+    return nativeFileDisplayName(name, platform);
   }
 
   function windowsLinkExtension(item: WorkspaceEntry): ".lnk" | ".url" | null {
@@ -3215,6 +3217,7 @@
 
   function copyOrCutSelection(kind: "copy" | "move", seed?: WorkspaceEntry) {
     const items = selectedFileItems(seed);
+    if (kind === "move" && items.some(attachmentFolder)) return app.toast("info", "Attachments stays on your Fleetfiles desktop.");
     if (!items.length) return;
     if (!items.every((item) => item.binding.kind === "local")) {
       app.toast("warn", "Copy and cut currently require files materialized on this computer");
@@ -3502,8 +3505,13 @@
     pendingItemRenameTimer = null;
   }
 
+  function attachmentFolder(item: WorkspaceEntry) {
+    const normalize = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+    return item.dir && !!fleetfilesRootPath && item.binding.kind === "local" &&
+      normalize(item.path) === normalize(fleetfilesRootPath) + "/attachments";
+  }
   function beginItemRename(item: WorkspaceEntry) {
-    if (item.virtualItem) return;
+    if (item.virtualItem || attachmentFolder(item)) return;
     cancelPendingItemRename();
     context = null;
     if (!selectedIds.has(item.id) || selectedIds.size !== 1) void select(item);
@@ -4374,6 +4382,7 @@ function newTransferId(): string {
   }
 
   async function moveToTrash(items: WorkspaceEntry[]) {
+    if (items.some(attachmentFolder)) return app.toast("info", "Attachments stays on your Fleetfiles desktop. You can remove individual files.");
     const first = items[0];
     if (!first || fileOperationBusy) return;
     const remote = first.binding.kind === "remote";
@@ -5187,8 +5196,8 @@ function newTransferId(): string {
       {/if}
       <hr />
       {#if !context.item.virtualItem}
-        <button onclick={() => { beginItemRename(context!.item); context = null; }}>Rename</button>
-        <button onclick={() => { void copyOrCutSelection("move", context!.item); }}>Cut</button>
+        <button disabled={attachmentFolder(context.item)} onclick={() => { beginItemRename(context!.item); context = null; }}>Rename</button>
+        <button disabled={attachmentFolder(context.item)} onclick={() => { void copyOrCutSelection("move", context!.item); }}>Cut</button>
         <button onclick={() => { void copyOrCutSelection("copy", context!.item); }}>Copy</button>
         {#if context.item.dir && context.item.binding.kind === "local"}
           <button onclick={() => { void pasteFiles(context!.item); }}>Paste into folder</button>
@@ -5198,7 +5207,7 @@ function newTransferId(): string {
         <hr />
         <button onclick={() => { void navigator.clipboard.writeText(context!.item.path); context = null; }}>Copy path</button>
         <hr />
-        <button class="danger" onclick={() => { void moveToTrash([context!.item]); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
+        <button class="danger" disabled={attachmentFolder(context.item)} onclick={() => { void moveToTrash([context!.item]); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
       {/if}
     </div>
   {/if}

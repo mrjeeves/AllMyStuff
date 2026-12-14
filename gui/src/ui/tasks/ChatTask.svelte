@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { tick, untrack } from "svelte";
+  import { tick, untrack, onMount } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { notifications } from "../../notifications.svelte";
   import { inbox } from "../../chat.svelte";
-  import { address, type ChatLine, type Conversation } from "../../chat";
-  import { isTauri } from "../../tauri";
+  import { address, type ChatLine, type Conversation, type PendingAttachment } from "../../chat";
+  import { isMobile, isTauri, localFilePreview, onNativeFileDrag, pickFilesToShare } from "../../tauri";
+  import ChatAttachment from "./ChatAttachment.svelte";
+  import { humanBytes } from "../../types";
   import { FEATURE_CHAT } from "../../types";
   import Icon from "./Icon.svelte";
 
@@ -112,30 +114,123 @@
     if(box && follow) void tick().then(()=>{box.scrollTop=box.scrollHeight;});
   });
   async function choose(t:Conversation,peer:string|null=null){
-    menu=group=false; expanded=true;error="";follow=true;
+    gallery=menu=group=false; expanded=true;error="";follow=true;
     await inbox.select(t,peer);
     input?.focus();
   }
+  let pane = $state<HTMLElement>();
+  let dragging = $state(false);
+  let gallery = $state(false);
+  let copying = $state("");
+  const drafts = $derived(inbox.attachments);
+  const pending = $derived(drafts[key] ?? []);
+  const canAttach = $derived(isTauri() && !isMobile() && !!key && (group || (!current?.room && !current?.unavailable)));
+  const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
+  const shown = $derived(gallery ? lines.filter(m=>m.attachment && !m.removed) : lines.filter(m=>!m.withdrawn));
+
+  $effect(()=>{
+    void key;
+    gallery=false;
+  });
+  function queue(items:PendingAttachment[],conversation=key) {
+    if(!canAttach || busy || key!==conversation || !items.length)return;
+    gallery=false;error="";
+    drafts[key]=[...pending,...items];
+    input?.focus();
+  }
+  function paths(files:string[],conversation=key){
+    queue(files.map(path=>({path,name:path.split(/[\\/]/).pop()||"File"})),conversation);
+  }
+  async function pick(){
+    const conversation=key;
+    paths(await pickFilesToShare("Attach files to Chat"),conversation);
+  }
+  function paste(event:ClipboardEvent){
+    if(!canAttach||busy)return;
+    const file=Array.from(event.clipboardData?.files ?? []).find(f=>f.type==="image/png");
+    if(!file)return;
+    event.preventDefault();
+    const conversation=key;
+    const reader=new FileReader();
+    reader.onload=()=>queue([{name:"Screenshot.png",png:String(reader.result).split(",")[1]}],conversation);
+    reader.onerror=()=>error="Couldn’t read the screenshot. Try pasting again.";
+    reader.readAsDataURL(file);
+  }
+  onMount(()=>{
+    if(!isTauri() || isMobile())return;
+    const off=onNativeFileDrag(event=>{
+      dragging=false;
+      if(event.type==="leave" || !pane || !canAttach || busy)return;
+      if(!pane.contains(document.elementFromPoint(event.x,event.y)))return;
+      if(event.type==="drop")paths(event.paths);
+      else dragging=true;
+    });
+    return ()=>{void off.then(stop=>stop());};
+  });
+  async function preview(file:PendingAttachment){
+    if(file.preview || !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) return;
+    try{
+      const image=new Image();
+      if(file.png) image.src="data:image/png;base64,"+file.png;
+      else if(file.path){
+        const result=await localFilePreview(file.path);
+        if(result.kind!=="image")return;
+        image.src="data:"+result.mime+";base64,"+result.data;
+      }else return;
+      await image.decode();
+      const ratio=Math.min(1,200/image.width,140/image.height);
+      const canvas=document.createElement("canvas");
+      canvas.width=Math.max(1,Math.round(image.width*ratio));
+      canvas.height=Math.max(1,Math.round(image.height*ratio));
+      canvas.getContext("2d")?.drawImage(image,0,0,canvas.width,canvas.height);
+      for(const quality of [.75,.48,.28]){
+        const jpeg=canvas.toDataURL("image/jpeg",quality).split(",")[1];
+        if(jpeg?.length<=8192){file.preview=jpeg; break;}
+      }
+    }catch{/* File cards also work without a thumbnail. */}
+  }
   async function send(){
     const text=draft.trim();
-    if(!text||busy)return;
+    if((!text && !pending.length)||busy)return;
     busy=true;error="";
     const sending=key;
+    const session=app.fleetNetworkId;
+    const files=canAttach?[...pending]:[];
+    const creating=group;
     try {
-      if(group) {
-        if(!name.trim() || !chosen.length)throw Error("Give your group a name and choose a fleet.");
-        const id=await inbox.send({title:name.trim(),fleets:chosen},text);
-        const created=inbox.threads.find(t=>t.key===id);
-        if(created)await choose(created);
-        chosen=[];name="";
-      } else if(current?.room)app.sendRoomChat(text,current.room);
-      else if(current)await inbox.send(address(current,inbox.target),text);
-      if(inbox.drafts[sending]?.trim()===text)inbox.drafts[sending]="";
-      follow=true;
+      if(creating && (!name.trim() || !chosen.length))throw Error("Give your group a name and choose a fleet.");
+      if(!creating && current?.room){
+        app.sendRoomChat(text,current.room);
+        inbox.drafts[sending]="";
+        return;
+      }
+      if(!creating && !current)return;
+      const destination=creating ? {title:name.trim(),fleets:[...chosen]} : address(current!,inbox.target);
+      let created:string|undefined;
+      for(let i=0; i<Math.max(files.length,1); i++){
+        const file=files[i];
+        if(file){copying=file.name;await preview(file);}
+        if(session!==app.fleetNetworkId)throw Error("Your fleet changed. Select a conversation again.");
+        const caption=(i===0 && text) || (file ? "📎 "+file.name : "");
+        const id:string=await inbox.send(created ? {thread:created}:destination,caption,file);
+        if(session!==app.fleetNetworkId)return;
+        if(creating)created=id;
+        if(file) drafts[created??sending]=files.slice(i+1);
+        if(i===0){
+          if(inbox.drafts[sending]?.trim()===text)inbox.drafts[sending]="";
+          if(created){
+            drafts[sending]=[];
+            const thread=inbox.threads.find(t=>t.key===created);
+            if(thread && key===sending) await choose(thread);
+            chosen=[];name="";
+          }
+        }
+      }
+      gallery=false;follow=true;
       await tick();
       if(log)log.scrollTop=log.scrollHeight;
     }catch(e){error=String(e);}
-    finally {busy=false;input?.focus();}
+    finally {busy=false;copying="";input?.focus();}
   }
   async function older(){
     if(!log)return;
@@ -225,7 +320,8 @@
     {#if inbox.error && !current}<p class="error hint" role="alert">{inbox.error}</p>{/if}
   </aside>
 
-  <section>
+  <section bind:this={pane}>
+    {#if dragging}<div class="drop">Drop to attach to {group?"new group":current?.title}</div>{/if}
     {#if group || current}
       <header>
         <button class="icon back" aria-label="Back to conversations" onclick={()=>{expanded=false;menu=false;}}><Icon name="back"/></button>
@@ -235,6 +331,9 @@
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
             <small>{label(current)} · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
           </div>
+          {#if !current.room && isTauri()}
+            <button class="btn small" aria-pressed={gallery} title="Attachments in this conversation" onclick={()=>gallery=!gallery}>{gallery?"Messages":"Files"}</button>
+          {/if}
           {#if !current.unavailable}
           <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" onclick={startCall}>
             <Icon name="remote" size={16}/>{call?"Open room":"Start call"}
@@ -256,8 +355,8 @@
       {:else if current}
         <div class="log" bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={()=>{if(log)follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;}}>
           {#if inbox.hasOlder && !current.room}<button class="btn small" onclick={older}>Load earlier messages</button>{/if}
-          {#each lines as m,i (m.id)}
-            {@const prev=lines[i-1]}
+          {#each shown as m,i (m.id)}
+            {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000 || prev.target!==m.target}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
@@ -266,21 +365,32 @@
             <div class="msg" class:mine class:first>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
               <div class="bubble" class:forMe={m.target && app.isMe(m.target)}>
-                {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}{m.text}</div>
+                {#if m.target}<div class="focus">@{deviceName(m.target)}</div>{/if}{#if !m.attachment || m.text!=="📎 "+m.attachment.name}{m.text}{/if}{#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}</div>
               <time>{clock.format(m.at)}{#if !current.room && app.isMe(m.author) && isTauri()}
                 · {m.saved ? (m.group && !app.isMe(m.group.host) ? "Sent to host" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : "Queued"}
               {/if}</time>
             </div>
           {:else}
+            {#if gallery}
+              <div class="empty"><h2>No attachments here</h2><p>{inbox.hasOlder?"Load earlier messages to see older files.":"Drop a file or paste a screenshot in the message box."}</p></div>
+            {:else}
             <div class="empty">{@render avatar(current)}
               <h2>{current.title}</h2>
               <p>{current.unavailable==="upgrade" ? "Update AllMyStuff on both sides to chat over a shared mesh, or connect by number." : current.room?"Messages here last for this session. Open the room for calls, screens and shared files.":"Start the conversation. Messages sync across your fleet."}</p>
             </div>
+            {/if}
           {/each}
         </div>
       {/if}
       <footer>
-        {#if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
+        {#if space}
+          <div class="space" role="alert">
+            <strong>Needs {humanBytes(+space[1])} · {humanBytes(+space[2])} available</strong>
+            <p>Chat keeps a copy in your fleet’s Attachments folder. Check the attachment limit and storage allocations, or free up space in Fleetfiles.</p>
+            <button class="btn small" onclick={()=>app.openSettings("files")}>Storage settings</button>
+            <button class="btn small" onclick={()=>app.openTask("files")}>Files &amp; Drives</button>
+          </div>
+        {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
         {#if !group && current?.unavailable}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
           <button class="btn" onclick={()=>connecting=true}>Connect by number</button>
@@ -297,11 +407,27 @@
             <small>{target?"Highlighted for this device. Everyone receives it.":key==="own"?"Visible to everyone in your fleet":"Visible to everyone in both fleets"}</small>
           </div>
         {:else if selectedGroup}<small>{app.isMe(selectedGroup.host)?"Hosted here":"Group chat"} · {selectedGroup.members.length} devices</small>{/if}
+        {#if canAttach && pending.length}
+          <div class="pending">
+            {#each pending as item,i}
+              <button disabled={busy} title={"Remove "+item.name} onclick={()=>{drafts[key]=pending.filter((_,n)=>i!==n);error="";}}>
+                {#if item.png}<img src={"data:image/png;base64,"+item.png} alt=""/>{/if}
+                <span>{item.name}</span> ×
+              </button>
+            {/each}
+          </div>
+          <small aria-live="polite">{copying?"Saving "+copying+" to Fleetfiles…":"A copy stays in Fleetfiles until you remove it."}</small>
+        {/if}
         <div class="compose">
-          <textarea rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
+          {#if canAttach}
+            <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy} onclick={pick}>
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.2-8.2"/></svg>
+            </button>
+          {/if}
+          <textarea onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
             oninput={e=>inbox.drafts[key]=e.currentTarget.value}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
-          <button class="send" aria-label="Send message" disabled={busy||!draft.trim()} onclick={send}><Icon name="up" size={20}/></button>
+          <button class="send" aria-label="Send message" disabled={busy||(!draft.trim()&&!pending.length)} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
@@ -315,6 +441,18 @@
   </section>
 </div>
 <style>
+  section{position:relative}
+  .drop{pointer-events:none;position:absolute;inset:.65em;background:#121022ef;border:2px dashed var(--accent-ink);border-radius:1em;z-index:4;display:grid;place-content:center;font-size:1.2em;font-weight:650}
+  .pending{display:flex;gap:.5em;overflow:auto}
+  .pending button:not(.btn){display:flex;gap:.5em;align-items:center;padding:.4em .75em;border-radius:.8em;background:var(--surface-2);flex:none}
+  .pending span{max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pending img{width:3.2em;height:2.6em;object-fit:cover;border-radius:.4em}
+  .space{border:1px solid #f4be544f;border-radius:1em;padding:.85em 1em;background:#f4be540a}
+  .space strong{color:#f4be54}
+  .space p{margin:.3em 0 .7em;font-size:.93em}
+  header{flex-wrap:wrap}
+  .compose .attach{align-self:center;color:var(--accent-ink);flex:none}
+  .bubble{min-width:0;max-width:100%;box-sizing:border-box}
   .chat{display:grid;grid-template-columns:clamp(18em,29%,25em) minmax(0,1fr);height:100%;min-height:0;color:var(--ink);font-size:1.04em}
   aside,section{display:flex;flex-direction:column;min-width:0;min-height:0}
   aside{border-right:1px solid var(--line);background:color-mix(in srgb,var(--surface) 69%,transparent);position:relative}

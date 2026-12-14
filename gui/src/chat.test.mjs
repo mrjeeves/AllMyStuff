@@ -73,3 +73,12 @@ test("one attention summary counts unread messages and distinct chats and opens 
   assert.equal(unreadSummary(threads,latest,{},{},rooms).chats,0);
   assert.equal(unreadSummary(threads,[],{own:1},{},rooms).label,"1 unread chat");
 });
+
+test("Chat removal survives pagination and only affects the matching author and thread", () => {
+  const file = {id:"asset", thread:"fleet:b", author:"sender", at:1, attachment:{name:"photo.png"}};
+  const event = {id:"remove", thread:"fleet:b", author:"sender", at:2, withdrawn:"asset"};
+  assert.equal(mergeHistory([file],[event])[0].removed,true);
+  assert.equal(mergeHistory([event],[file])[0].removed,true);
+  assert.equal(mergeHistory([file],[{...event,author:"other"}])[0].removed,undefined);
+  assert.equal(mergeHistory([file],[{...event,thread:"other"}])[0].removed,undefined);
+});

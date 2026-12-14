@@ -44,8 +44,38 @@ fn should_emit_daemon_line(
         .unwrap_or(true)
 }
 
+/// Older mesh workers can print hundreds of thousands of receive failures a
+/// second. Ignore the timestamp and report a sample with a count each minute.
+/// Keep draining the pipe even when a line is suppressed.
+#[derive(Default)]
+struct SocketErrorFilter {
+    last: Option<std::time::Instant>,
+    skipped: u64,
+}
+
+impl SocketErrorFilter {
+    fn allow(&mut self, line: &mut String, now: std::time::Instant) -> bool {
+        if !line.contains("Error receiving from socket connection:") {
+            return true;
+        }
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(60))
+        {
+            self.skipped += 1;
+            return false;
+        }
+        self.last = Some(now);
+        if self.skipped > 0 {
+            line.push_str(&format!(" ({} receive errors suppressed)", self.skipped));
+            self.skipped = 0;
+        }
+        true
+    }
+}
+
 /// Forward a spawned daemon's output to the node's inherited stream while
-/// applying the narrow compatibility dedupe above. The mesh control protocol
+/// applying the narrow filters above. The mesh control protocol
 /// uses its local socket, not stdio, so piping the human log cannot affect it.
 fn pump_daemon_output<R: std::io::Read + Send + 'static>(
     reader: R,
@@ -56,11 +86,14 @@ fn pump_daemon_output<R: std::io::Read + Send + 'static>(
         use std::io::BufRead as _;
         use std::io::Write as _;
         let persist = crate::diagnostics::debug_logging_enabled();
-        for line in std::io::BufReader::new(reader)
+        let mut socket_errors = SocketErrorFilter::default();
+        for mut line in std::io::BufReader::new(reader)
             .lines()
             .map_while(Result::ok)
         {
-            if !should_emit_daemon_line(&line, &seen_open_silent_drift) {
+            if !socket_errors.allow(&mut line, std::time::Instant::now())
+                || !should_emit_daemon_line(&line, &seen_open_silent_drift)
+            {
                 continue;
             }
             if persist {
@@ -847,6 +880,25 @@ pub async fn ensure_daemon_running(client: &ControlClient) -> Result<Option<Daem
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socket_error_flood_keeps_a_sample_and_preserves_other_lines() {
+        let mut filter = SocketErrorFilter::default();
+        let now = std::time::Instant::now();
+        let error =
+            "ERROR Error receiving from socket connection: Os { code: 57, kind: NotConnected }";
+        assert!(filter.allow(&mut error.to_string(), now));
+        for i in 0..100_000 {
+            assert!(!filter.allow(&mut format!("{i} {error}"), now));
+        }
+        assert!(filter.allow(&mut "ERROR peer disconnected".to_string(), now));
+        let mut next = error.to_string();
+        assert!(filter.allow(&mut next, now + Duration::from_secs(60)));
+        assert!(next.ends_with("(100000 receive errors suppressed)"));
+        let mut recovered = error.to_string();
+        assert!(filter.allow(&mut recovered, now + Duration::from_secs(120)));
+        assert_eq!(recovered, error);
+    }
 
     #[test]
     fn semverish_parses_tags_and_bare_versions() {

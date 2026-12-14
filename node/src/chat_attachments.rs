@@ -66,16 +66,7 @@ pub(super) fn removed(db: &Connection, space: &str, line: &Line) -> rusqlite::Re
 }
 
 fn lookup(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option<Line>> {
-    let body: Option<String> = db
-        .query_row(
-            "SELECT body FROM lines WHERE space=? AND id=?",
-            params![space, id],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(body) = body else { return Ok(None) };
-    let line: Line = serde_json::from_str(&body)?;
-    Ok((logical(&line).is_some() && !removed(db, space, &line)?).then_some(line))
+    Ok(visible_line(db, space, id)?.filter(|line| logical(line).is_some()))
 }
 
 fn permitted(book: &Book, line: &Line, peer: &str) -> bool {

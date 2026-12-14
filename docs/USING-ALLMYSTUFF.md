@@ -506,8 +506,8 @@ Open **Settings → Notifications** on each device. On desktop, alerts are on
 by default while AllMyStuff is running, including in the tray. On mobile
 and in supported browsers, enable them there and allow the system prompt.
 Use **Send test notification** to check delivery without contacting anyone.
-The app must be running and receiving messages. There is no push service
-for a closed app or a suspended phone.
+Ordinary alerts need the app to be running and receiving messages.
+For Chat in a closed browser, you can also [pair a trusted computer](#chat-alerts-for-a-closed-browser).
 
 Choose Chat, Support messages, and Support requests and decisions separately.
 Previews show the sender and message text wherever your system displays
@@ -527,6 +527,29 @@ this local history with **Show system notifications** turned off.
 
 Opening a notification never
 grants access. Review the request and verify the code inside AllMyStuff.
+
+### Chat alerts for a closed browser
+
+A browser can pair with one trusted computer on its signed fleet. Use a
+computer running Always On so it can receive Chat while the browser is
+closed. In the web app, open **Settings → Notifications**, allow system
+notifications and turn on **Chat**. Choose the computer under **Chat when
+the app is closed**, select **Check device**, then **Enable Web Push**.
+Both devices need a build with Web Push support.
+
+The computer waits five seconds for normal delivery before asking your
+browser’s push provider to wake the app. It sends an empty request. The
+provider can see delivery timing and the computer’s IP address. The alert
+contains no message, sender name or link supplied by a peer. Open it to
+sync Chat through your fleet. Only new messages queued for that browser
+on that computer qualify. Old history, live Support sessions and room
+activity outside this queue do not trigger a wake.
+
+Use **Turn off Web Push** in the browser to revoke the subscription.
+Pairing stores a signing key and the subscription endpoint in the
+computer’s local Chat database. Protect that file like your Chat history.
+If you remove the browser from the signed roster, the computer stops
+sending to it. No AMS notification server or incoming port is required.
 
 ## Rooms
 

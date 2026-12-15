@@ -164,6 +164,10 @@ pub const FEATURE_FILES: &str = "files";
 /// leave presence, and chat. The room UI badges members without it (an
 /// older build) so nobody wonders why a message went unanswered.
 pub const FEATURE_ROOMS: &str = "rooms";
+
+/// The peer accepts Opus on the audio track for source-initiated room
+/// offers. This is separate from room membership and multi-lane support.
+pub const FEATURE_ROOM_OPUS: &str = "room-opus-v1";
 /// Understands durable fleet conversations on the Chat channel.
 pub const FEATURE_CHAT: &str = "chat-v2";
 

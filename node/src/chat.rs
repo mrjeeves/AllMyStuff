@@ -277,7 +277,10 @@ pub(super) struct Chat {
     importing: tokio::sync::Mutex<()>,
     visible: Mutex<visible::Visible>,
     closed: AtomicBool,
-    wakes: Mutex<HashMap<(String, String), String>>,
+    wakes: Mutex<HashMap<(String, String), push::Batch>>,
+    // A verified frame from a returning device can arrive before (or instead of)
+    // a discovery event. Resume only the outboxes that ran out of fast retries.
+    parked: Mutex<HashSet<String>>,
     // At most one outstanding batch per peer. No idle polling.
     active: Mutex<HashMap<String, tokio::sync::mpsc::Sender<()>>>,
 }
@@ -316,6 +319,18 @@ fn group_of(db: &Connection, space: &str, thread: &str) -> anyhow::Result<Option
         .map(|s| serde_json::from_str::<Line>(&s))
         .transpose()?
         .and_then(|l| l.group))
+}
+
+fn excluded_senders(b: &Book, own: bool) -> serde_json::Result<String> {
+    serde_json::to_string(
+        &std::iter::once(&b.me)
+            .chain(
+                b.peers
+                    .iter()
+                    .filter_map(|(key, route)| (!own && route.thread == OWN).then_some(key)),
+            )
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn visible_line(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option<Line>> {
@@ -624,6 +639,8 @@ impl Chat {
         self.closed.store(true, Ordering::SeqCst);
         self.db.lock().take();
         self.active.lock().clear();
+        self.parked.lock().clear();
+        self.wakes.lock().clear();
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> anyhow::Result<T>) -> Result<T, String> {
@@ -681,6 +698,81 @@ impl Chat {
         })
     }
 
+    // A receipt can race an inbox refresh. The latest preview can also be a
+    // newer, outgoing line. Resolve only the IDs from the committed arrival
+    // event, applying the same visibility and read rules as the conversation.
+    fn arrivals(&self, b: &Book, ids: &[Value]) -> Result<Vec<Value>, String> {
+        self.with(|db| {
+            let mut result = vec![];
+            for id in ids.iter().take(128).filter_map(Value::as_str) {
+                let Some(l) = visible_line(db, &b.space, id)? else {continue};
+                if !push::incoming(b, &l)
+                    || (l.group.is_none() && !b.archive_allowed(&l.thread))
+                    || sync::quiet(db, &b.space, &l.thread)?
+                    || sync::has(db, &b.space, &l.thread, "read", id)?
+                    || sync::has(db, &b.space, &l.thread, "delete", id)?
+                {
+                    continue;
+                }
+                let name = b.peers.get(&l.author).filter(|r|r.thread!=OWN)
+                    .map_or(&l.name, |r| &r.name);
+                result.push(json!({"id":id,"thread":l.thread,"author":l.author,
+                    "name":name,"device":l.device,"at":l.at,"text":l.text.chars().take(200).collect::<String>(),
+                    "group":l.group.map(|g|json!({"title":g.title}))}));
+            }
+            Ok(result)
+        })
+    }
+
+    // Local arrival numbers never cross the wire. Resolve a bounded slice
+    // of the displayed snapshot into the same exact IDs used by signed reads.
+    fn read_window(&self, b: &Book, args: &Value) -> Result<Value, String> {
+        let thread = args["thread"].as_str().ok_or("Choose a chat")?;
+        let after = args["after"].as_i64().unwrap_or(0);
+        let through = args["through"].as_i64().ok_or("Missing read boundary")?;
+        self.with(|db| {
+            anyhow::ensure!(b.archive_allowed(thread) || group_of(db, &b.space, thread)?.is_some(), "Conversation unavailable");
+            let mut q = db.prepare_cached(
+                "SELECT rowid,id FROM lines WHERE space=?1 AND thread=?2 AND rowid>?3 AND rowid<=?4
+                 AND json_extract(body,'$.withdrawn') IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind IN ('read','delete'))
+                 AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?5))
+                 ORDER BY rowid LIMIT 120",
+            )?;
+            let excluded = excluded_senders(b, thread == OWN)?;
+            let mut rows = q.query(params![b.space, thread, after, through, excluded])?;
+            let mut ids = vec![];
+            let mut last = after;
+            while let Some(row) = rows.next()? {
+                last = row.get(0)?;
+                ids.push(row.get::<_, String>(1)?);
+            }
+            Ok(json!({"through":if ids.len()<120 {through} else {last},"ids":ids}))
+        })
+    }
+
+    // Resolve pending local notifications, including older pages and receipts
+    // received while the GUI was closed. No message text leaves the database.
+    fn read_status(&self, b: &Book, args: &Value) -> Result<Value, String> {
+        let ids = args["ids"]
+            .as_array()
+            .filter(|ids| ids.len() <= 256)
+            .ok_or("Invalid notification batch")?;
+        self.with(|db| {
+            let mut q = db.prepare_cached(
+                "SELECT l.id FROM lines l WHERE l.space=?1 AND l.id IN (SELECT value FROM json_each(?2))
+                 AND EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=l.space
+                  AND c.thread=l.thread AND c.target=l.id AND c.kind IN ('read','delete'))",
+            )?;
+            let found = q
+                .query_map(params![b.space, serde_json::to_string(ids)?], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!(found))
+        })
+    }
+
     fn history(&self, book: &Book, args: &Value) -> Result<Value, String> {
         let thread = args["thread"].as_str();
         let before = args["before"].as_i64().unwrap_or(i64::MAX);
@@ -717,12 +809,8 @@ impl Chat {
                  AND NOT EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind IN ('read','delete'))
                  AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?4))",
             )?;
-            let me = serde_json::to_string(&[&book.me])?;
-            let mine = serde_json::to_string(
-                &std::iter::once(&book.me)
-                    .chain(book.peers.iter().filter_map(|(key, route)| (route.thread == OWN).then_some(key)))
-                    .collect::<Vec<_>>(),
-            )?;
+            let me = excluded_senders(book, true)?;
+            let mine = excluded_senders(book, false)?;
             let mut lines = Vec::new();
             let rows = q.query_map(params![book.space, thread, before], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -853,9 +941,15 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
+            "read_window" => return self.chat.read_window(&book, args),
+            "read_status" => return self.chat.read_status(&book, args),
             "list" | "history" => {
                 let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
                 if action == "list" {
+                    snapshot["readWindow"] = json!(true);
+                    if let Some(ids) = args["arrivals"].as_array() {
+                        snapshot["arrivals"] = json!(self.chat.arrivals(&book, ids)?);
+                    }
                     snapshot["visible"] = json!(book.mesh_contacts());
                     snapshot["securePeers"] =
                         json!(self.chat.with(|db| secure::peers(db, &book))?);
@@ -1040,18 +1134,17 @@ impl Mesh {
     }
 
     async fn chat_wire(&self, peer: &str, network: &str, wire: Wire) -> Result<(), String> {
-        let book = self.chat_book()?;
-        if book
-            .peers
-            .get(peer)
-            .is_none_or(|r| !self.mesh_route_matches(peer, network, r, &book))
-        {
-            return Err("Not a chat participant".into());
-        }
-        let packet = self
-            .chat
-            .with(|db| secure::seal(db, &book, peer, network, &wire))?;
+        let packet = self.chat_seal(peer, network, &wire)?;
         self.chat_packet(peer, network, packet).await
+    }
+
+    fn chat_seal(&self, peer: &str, network: &str, wire: &Wire) -> Result<secure::Packet, String> {
+        let book = self.chat_book()?;
+        let (_, wire_id) = self
+            .chat_route(peer, network, &book)
+            .ok_or("Not a chat participant")?;
+        self.chat
+            .with(|db| secure::seal(db, &book, peer, &wire_id, wire))
     }
 
     async fn chat_packet(
@@ -1074,6 +1167,12 @@ impl Mesh {
             Ok(())
         } else {
             Err(resp.error.unwrap_or_default())
+        }
+    }
+
+    pub(super) fn chat_peer_returned(self: &Arc<Self>, network: &str, peer: &str) {
+        if self.chat.parked.lock().contains(pubkey_part(peer)) {
+            self.chat_peer_ready(network, peer);
         }
     }
 
@@ -1101,17 +1200,21 @@ impl Mesh {
                 }
             });
         }
+        self.chat_resume(&book, peer, route);
+    }
+
+    fn chat_resume(self: &Arc<Self>, book: &Book, peer: &str, route: &Route) {
         if route.thread == OWN {
             // A new fleet device needs the same archive as a returning
             // sibling. Never backfill old messages to a newly connected fleet.
-            if let Err(e) = self.chat.with(|db| catch_up(db, &book, peer)) {
+            if let Err(e) = self.chat.with(|db| catch_up(db, book, peer)) {
                 tracing::warn!("chat catch-up failed: {e}");
             }
             if let Ok((reveal, updated, writer)) = self.chat.identity(&book.space) {
                 if updated > 0 && (writer == book.me || self.ownership.is_fleet_founder()) {
                     self.chat_background(
                         peer.into(),
-                        network.into(),
+                        route.network.clone(),
                         Wire::Identity { reveal, updated },
                     );
                 }
@@ -1122,6 +1225,7 @@ impl Mesh {
 
     pub(super) fn chat_flush(self: &Arc<Self>, peer: String) {
         let mut active = self.chat.active.lock();
+        self.chat.parked.lock().remove(&peer);
         if let Some(wake) = active.get(&peer) {
             // Coalesce acknowledgements, reconnects and newly queued messages.
             let _ = wake.try_send(());
@@ -1150,6 +1254,9 @@ impl Mesh {
                     let mut active = current.chat.active.lock();
                     if wake.try_recv().is_err() {
                         active.remove(&peer);
+                        if more {
+                            current.chat.parked.lock().insert(peer.clone());
+                        }
                         return;
                     }
                     failures = 0;
@@ -1193,11 +1300,7 @@ impl Mesh {
     ) -> Result<(), String> {
         let peer = pubkey_part(from);
         let book = self.chat_book()?;
-        let Some(route) = book
-            .peers
-            .get(peer)
-            .filter(|r| self.mesh_route_matches(peer, network, r, &book))
-        else {
+        let Some((route, wire_id)) = self.chat_route(peer, network, &book) else {
             return Ok(());
         };
         // Only public keys are accepted before decryption. Never downgrade on
@@ -1214,14 +1317,21 @@ impl Mesh {
                 let changed = self
                     .chat
                     .with(|db| secure::accept(db, &book, peer, public, &proof))?;
-                if !reply {
+                // A returning phone already has a pinned key. Its verified
+                // introduction is a readiness signal even when nothing changed.
+                let sent = if !reply {
                     let hello = self.chat.with(|db| secure::hello(db, &book, true))?;
-                    self.chat_packet(peer, network, hello).await?;
-                }
+                    self.chat_packet(peer, network, hello).await
+                } else {
+                    Ok(())
+                };
                 if changed {
                     self.chat_changed("");
-                    self.chat_flush(peer.to_owned());
                 }
+                if changed || !reply {
+                    self.chat_resume(&book, peer, route);
+                }
+                sent?;
                 return Ok(());
             }
             secure::Packet::SealedV2 {
@@ -1230,8 +1340,17 @@ impl Mesh {
                 signature,
             } => self
                 .chat
-                .with(|db| secure::open(db, &book, peer, network, &enc, &body, &signature))?,
+                .with(|db| secure::open(db, &book, peer, &wire_id, &enc, &body, &signature))?,
         };
+        if network != wire_id {
+            self.chat.visible.lock().log_binding(peer);
+        }
+        // Only an authenticated peer can restart its parked delivery. Never
+        // wake the other direction on every receipt (which would echo forever).
+        let parked = self.chat.parked.lock().remove(peer);
+        if parked {
+            self.chat_flush(peer.into());
+        }
         match wire {
             Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
@@ -1319,8 +1438,14 @@ impl Mesh {
                 if !saved.is_empty() {
                     self.chat_background(peer.into(), network.into(), Wire::Saved { ids: saved });
                 }
+                // Preserve the per-thread event for older desktop clients.
+                // Only one copy of the committed batch is needed per refresh.
+                let mut arrivals = wakes;
                 for thread in threads {
-                    self.chat_changed(&thread);
+                    self.sink.emit(
+                        "allmystuff://chat-update",
+                        json!({"thread":thread,"arrivals":std::mem::take(&mut arrivals)}),
+                    );
                 }
                 for other in forward {
                     if other != peer {
@@ -1407,6 +1532,68 @@ mod tests {
         msg.author = "a".into();
         msg.thread = OWN.into();
         assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
+    }
+
+    #[test]
+    fn returning_phone_resumes_parked_delivery_without_sending_a_message() {
+        let mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        let initial = book("desktop", &[("sender", PAIR)]);
+        let mut db = database();
+        let msg = line(1, "sender");
+        store(&mut db, &initial, &msg, "sender").unwrap();
+        let b = book("desktop", &[("sender", PAIR), ("phone", OWN)]);
+        *mesh.chat.db.lock() = Some(db);
+        // Substitute the existing delivery worker to inspect its wakeup.
+        let (tx, mut wake) = tokio::sync::mpsc::channel(1);
+        mesh.chat.active.lock().insert("phone".into(), tx);
+        mesh.chat.parked.lock().insert("phone".into());
+        mesh.chat_resume(&b, "phone", &b.peers["phone"]);
+        wake.try_recv().unwrap();
+        assert!(!mesh.chat.parked.lock().contains("phone"));
+        mesh.chat
+            .with(|db| {
+                assert_eq!(pending(db, &b, "phone")?[0].id, msg.id);
+                acknowledge(db, &b.space, "phone", &[msg.id])?;
+                Ok(())
+            })
+            .unwrap();
+        mesh.chat_resume(&b, "phone", &b.peers["phone"]);
+        assert!(mesh
+            .chat
+            .with(|db| pending(db, &b, "phone"))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn notifications_follow_committed_arrivals_even_after_a_newer_preview() {
+        let chat = Chat::default();
+        let b = book("desktop", &[("sender", PAIR), ("phone", OWN)]);
+        let mut db = database();
+        let mut msg = line(1, "sender");
+        msg.at = now_ms();
+        let mut newer = line(2, "desktop");
+        newer.at = msg.at + 1;
+        store(&mut db, &b, &newer, "desktop").unwrap();
+        let receipt =
+            receive_lines(&mut db, &b, "sender", &b.peers["sender"], vec![msg.clone()]).unwrap();
+        let duplicate =
+            receive_lines(&mut db, &b, "sender", &b.peers["sender"], vec![msg.clone()]).unwrap();
+        assert!(duplicate.wakes.is_empty());
+        let ids: Vec<_> = receipt.wakes.into_iter().map(Value::String).collect();
+        *chat.db.lock() = Some(db);
+        let arrivals = chat.arrivals(&b, &ids).unwrap();
+        assert_eq!(arrivals[0]["id"], msg.id);
+        assert!(arrivals[0].get("signature").is_none());
+        assert_eq!(chat.history(&b, &json!({})).unwrap()[0]["id"], newer.id);
+        assert!(chat.arrivals(&b, &[json!(newer.id)]).unwrap().is_empty());
+        assert!(chat
+            .arrivals(&book("other", &[("sender", PAIR)]), &ids)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -1575,6 +1762,30 @@ mod tests {
         assert!(chat.history(&a, &json!({})).unwrap()[0]
             .get("unread")
             .is_none());
+    }
+
+    #[test]
+    fn reads_cover_multiple_pages_without_clearing_a_racing_arrival() {
+        let mut db = database();
+        let a = book("a", &[("laptop", OWN), ("b", PAIR)]);
+        for i in 1..=124 {
+            let msg = line(i, if i == 2 { "laptop" } else { "b" });
+            store(&mut db, &a, &msg, &msg.author).unwrap();
+        }
+        let chat = Chat {
+            db: Mutex::new(Some(db)),
+            ..Default::default()
+        };
+        let window = |after: i64| {
+            chat.read_window(&a, &json!({"thread":PAIR,"after":after,"through":123}))
+                .unwrap()
+        };
+        let page = window(0);
+        assert_eq!(page["ids"].as_array().unwrap().len(), 120);
+        assert_eq!(page["through"], 121);
+        let last = window(121);
+        assert_eq!(last["ids"], json!([line(122, "b").id, line(123, "b").id]));
+        assert_eq!(last["through"], 123);
     }
 
     #[test]

@@ -73,6 +73,7 @@ struct Peer {
     fleet: String,
     name: String,
     networks: BTreeSet<String>,
+    logged_binding: bool,
 }
 
 #[derive(Default)]
@@ -106,14 +107,27 @@ impl Visible {
             fleet: cert.key.clone(),
             name: name.clone(),
             networks: BTreeSet::new(),
+            logged_binding: false,
         });
         if entry.fleet != cert.key {
             entry.networks.clear();
+            entry.logged_binding = false;
             entry.fleet = cert.key;
         }
         let renamed = entry.name != name;
         entry.name = name;
         entry.networks.insert(network.into()) || renamed
+    }
+
+    // One diagnostic per visible peer, without logging mesh names, packet
+    // bodies or key material, even on a busy conversation.
+    pub(super) fn log_binding(&mut self, peer: &str) {
+        if let Some(p) = self.peers.get_mut(peer) {
+            if !p.logged_binding {
+                p.logged_binding = true;
+                tracing::debug!(peer = %short_id(peer), "Chat authenticated on mapped mesh");
+            }
+        }
     }
 
     fn add_routes(&self, book: &mut Book, joined: &[String], preferred: &HashMap<String, String>) {
@@ -225,21 +239,31 @@ impl Mesh {
         visible.add_routes(book, &st.networks, &st.peer_networks);
     }
 
-    pub(super) fn mesh_route_matches(
+    /// A daemon channel is addressed by a device-local config ID. Bind
+    /// signatures and encryption to the common rendezvous ID of that exact
+    /// channel, even if the preferred route changed after the packet left.
+    /// Never take the network binding from the remote packet.
+    pub(super) fn chat_route<'a>(
         &self,
         peer: &str,
-        network: &str,
-        route: &Route,
-        book: &Book,
-    ) -> bool {
-        route.network == network
-            || (route.thread.starts_with(PREFIX)
-                && book.mesh_id.as_ref().is_some_and(|me| {
-                    self.state.lock().networks.iter().any(|n| n == network)
-                        && self.chat.visible.lock().peers.get(peer).is_some_and(|p| {
-                            p.networks.contains(network) && pair(me, &p.fleet) == route.thread
-                        })
-                }))
+        config: &str,
+        book: &'a Book,
+    ) -> Option<(&'a Route, String)> {
+        let route = book.peers.get(peer)?;
+        let st = self.state.lock();
+        let wire = st.wire_networks.get(config)?;
+        if route.network != config {
+            let mine = book.mesh_id.as_ref()?;
+            let visible = self.chat.visible.lock();
+            let sender = visible.peers.get(peer)?;
+            if !route.thread.starts_with(PREFIX)
+                || !sender.networks.contains(config)
+                || pair(mine, &sender.fleet) != route.thread
+            {
+                return None;
+            }
+        }
+        Some((route, wire.clone()))
     }
 
     pub(in crate::mesh) fn retain_chat_routes(&self, joined: &[String]) {
@@ -261,22 +285,179 @@ mod tests {
     use super::super::tests::{book, database, line};
     use super::*;
 
+    fn device(key: &str) -> Arc<Mesh> {
+        let mut mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.ownership.start_fleet(key, "PC", "Studio").unwrap();
+        m.shares = Arc::new(Shares::load_at(None));
+        *m.chat.db.lock() = Some(database());
+        m.state.lock().session = Some(Session::new(key));
+        m.state
+            .lock()
+            .set_networks(&json!({"networks":[{"config_id":"shared","network_id":"shared"}]}));
+        mesh
+    }
+
+    fn paired_meshes() -> (Arc<Mesh>, Arc<Mesh>, String, String) {
+        let a = "a".repeat(52);
+        let b = "b".repeat(52);
+        let left = device(&a);
+        let right = device(&b);
+        for (local, alias, remote, peer) in [
+            (&left, "net_left", &right, &b),
+            (&right, "net_right", &left, &a),
+        ] {
+            let mut st = local.state.lock();
+            st.set_networks(&json!({"networks":[
+                {"config_id":alias,"network_id":"studio"},
+                {"config_id":"other","network_id":"office"}
+            ]}));
+            st.peer_networks.insert(peer.clone(), "other".into());
+            drop(st);
+            let cert = remote.chat.visible.lock().identity(remote, peer).unwrap();
+            for config in [alias, "other"] {
+                local
+                    .chat
+                    .visible
+                    .lock()
+                    .observe(peer, config, Some(cert.clone()), "PC".into());
+            }
+            let src = remote.chat_book().unwrap();
+            let dst = local.chat_book().unwrap();
+            let secure::Packet::ChatKeyV2 { public, proof, .. } = remote
+                .chat
+                .with(|db| secure::hello(db, &src, false))
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            local
+                .chat
+                .with(|db| secure::accept(db, &dst, peer, public, &proof))
+                .unwrap();
+        }
+        (left, right, a, b)
+    }
+
+    #[tokio::test]
+    async fn upgrade_reseals_queued_messages_without_repinning() {
+        let (left, right, a, b) = paired_meshes();
+        let src = left.chat_book().unwrap();
+        let dst = right.chat_book().unwrap();
+        let mut m = line(1, &a);
+        m.thread = src.peers[&b].thread.clone();
+        left.chat.with(|db| store(db, &src, &m, &a)).unwrap();
+        let page = || left.chat.with(|db| pending(db, &src, &b)).unwrap();
+        let original = left
+            .chat
+            .with(|db| secure::comparison(db, &src, &b))
+            .unwrap();
+
+        // A 0.5.3 sender signs its local config ID. The upgraded receiver
+        // must refuse it and the sender must still have a pending line.
+        let lines = page();
+        assert_eq!(lines.len(), 1);
+        let legacy = left
+            .chat
+            .with(|db| secure::seal(db, &src, &b, "net_left", &Wire::Lines { lines }))
+            .unwrap();
+        assert_eq!(
+            right
+                .chat_receive("net_right", &a, json!(legacy))
+                .await
+                .unwrap_err(),
+            "Invalid packet signature"
+        );
+
+        // Upgrade in place. Exercise the durable queue and signed receipt
+        // without sending test data to a running daemon.
+        let secure::Packet::SealedV2 {
+            enc,
+            body,
+            signature,
+        } = left
+            .chat_seal(&b, "net_left", &Wire::Lines { lines: page() })
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let (route, wire) = right.chat_route(&a, "net_right", &dst).unwrap();
+        let saved = right
+            .chat
+            .with(|db| {
+                let Wire::Lines { lines } =
+                    secure::open(db, &dst, &a, &wire, &enc, &body, &signature)?
+                else {
+                    unreachable!()
+                };
+                assert!(secure::valid_author(db, &dst, &a, &lines[0], "")?);
+                Ok(receive_lines(db, &dst, &a, route, lines)?.saved)
+            })
+            .unwrap();
+        assert_eq!(saved, vec![m.id]);
+        let reply = right
+            .chat_seal(&a, "net_right", &Wire::Saved { ids: saved })
+            .unwrap();
+        let (tx, mut wake) = tokio::sync::mpsc::channel(1);
+        left.chat.active.lock().insert(b.clone(), tx);
+        left.chat_receive("net_left", &b, json!(reply))
+            .await
+            .unwrap();
+        wake.try_recv().unwrap();
+        assert!(page().is_empty());
+        assert_eq!(
+            original,
+            right
+                .chat
+                .with(|db| secure::comparison(db, &dst, &a))
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_uses_shared_network_across_different_local_config_ids() {
+        let (left, right, a, b) = paired_meshes();
+        // Both peers prefer "other". Always bind to the actual arrival
+        // network, even when it is a secondary route for the same fleet.
+        let msg = Wire::Applied { ids: vec![] };
+        let pkt = json!(left.chat_seal(&b, "net_left", &msg).unwrap());
+        right
+            .chat_receive("net_right", &a, pkt.clone())
+            .await
+            .unwrap();
+        assert!(right.chat_receive("other", &a, pkt.clone()).await.is_err());
+        let reply = json!(right.chat_seal(&a, "net_right", &msg).unwrap());
+        left.chat_receive("net_left", &b, reply).await.unwrap();
+        // A legacy client using the actual shared ID can still interoperate.
+        let src = left.chat_book().unwrap();
+        let old = left
+            .chat
+            .with(|db| secure::seal(db, &src, &b, "studio", &msg))
+            .unwrap();
+        right
+            .chat_receive("net_right", &a, json!(old))
+            .await
+            .unwrap();
+        // Reusing a local config name for a different mesh invalidates old frames.
+        right.state.lock().set_networks(&json!({"networks":[
+            {"config_id":"net_right","network_id":"renamed"}
+        ]}));
+        assert!(right.chat_receive("net_right", &a, pkt).await.is_err());
+        assert!(right.chat_seal(&a, "other", &msg).is_err());
+        // Missing daemon metadata must not make a local alias a trusted binding.
+        right
+            .state
+            .lock()
+            .set_networks(&json!({"networks":[{"config_id":"net_right"}]}));
+        assert!(right.chat_seal(&a, "net_right", &msg).is_err());
+    }
+
     #[tokio::test]
     async fn presence_to_chat_directory_needs_no_connection_or_grant() {
-        fn device(key: &str) -> Arc<Mesh> {
-            let mut mesh = Mesh::new(
-                Arc::new(ControlClient::new().unwrap()),
-                Arc::new(crate::mesh::tests::NoopSink),
-            );
-            let m = Arc::get_mut(&mut mesh).unwrap();
-            m.ownership = Arc::new(Ownership::memory());
-            m.ownership.start_fleet(key, "PC", "Studio").unwrap();
-            m.shares = Arc::new(Shares::load_at(None));
-            *m.chat.db.lock() = Some(database());
-            m.state.lock().session = Some(Session::new(key));
-            m.state.lock().networks = vec!["shared".into()];
-            mesh
-        }
         let sender = "a".repeat(52);
         let a = device(&sender);
         let b = device(&"b".repeat(52));

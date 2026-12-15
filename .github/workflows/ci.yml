@@ -132,6 +132,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           workspaces: node
+          # Vendored OpenSSL objects depend on the runner's glibc version.
+          key: ${{ matrix.os }}
       # libgtk-3-dev + libwayland-dev aren't a webview dependency — they pull
       # the X11 / XCB / Wayland system libs that the screen-capture (xcap) and
       # input (enigo, xcb) crates link against. The GUI backend job gets these
@@ -285,6 +287,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           workspaces: gui/src-tauri
+          # Vendored OpenSSL objects depend on the runner's glibc version.
+          key: ${{ matrix.os }}
       - name: Linux webview + audio deps
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         timeout-minutes: 20

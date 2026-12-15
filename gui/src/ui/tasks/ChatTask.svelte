@@ -30,7 +30,6 @@
   let error = $state("");
   let input = $state<HTMLTextAreaElement>();
   let log = $state<HTMLDivElement>();
-  let focused = $state(document.hasFocus());
   let layoutWidth = $state(0);
   let logHeight = $state(0);
   let follow = true;
@@ -177,16 +176,12 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || !focused || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
-    untrack(()=>{
-      if (notifications.log.unread || notifications.loading) {
-        void notifications.change({ action:"thread", thread:t.key });
-      }
-    });
     if(t.room) {
+      untrack(()=>void notifications.change({action:"thread",thread:t.key}));
       if(app.roomUnread[t.room.id])app.roomUnread[t.room.id]=0;
-    } else if(lines.length && !fetching && !inbox.loading) inbox.read(t.key);
+    } else if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
@@ -361,7 +356,7 @@
   </span>
 {/snippet}
 
-<svelte:window onpagehide={()=>inbox.flushDrafts()} onfocus={()=>focused=true} onblur={()=>focused=false}
+<svelte:window onpagehide={()=>inbox.flushDrafts()}
   onkeydown={e=>{ if(e.key==="Escape"&&!popup){menu=false;resetComposer();} }}/>
 {#if popup && current && popup.thread===key}
   <ChatMenu conversation={current} message={popup.message} anchor={popup.anchor} close={()=>popup=undefined} {compose} find={findHere}/>

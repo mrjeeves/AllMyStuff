@@ -1,3 +1,4 @@
+import { ChatActivity } from "./chat-activity";
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
 import { isTauri } from "./tauri";
@@ -5,7 +6,8 @@ import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatP
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
-type Snapshot = { securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
+type ChatUpdate = { thread?: string; arrivals?: string[] };
+type Snapshot = { readWindow?:boolean; arrivals?:ChatLine[]; securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
@@ -33,14 +35,26 @@ class Inbox {
   private timers = new Map<string,ReturnType<typeof setTimeout>>();
   private editing = new Set<string>();
   private demo:ChatLine[] = [];
-  reading = $state("");
+  // Only sampled by event handlers. Making this reactive creates feedback
+  // when the Chat view clears its reading marker during effect cleanup.
+  reading = "";
+  historyReady = $state(false);
+  private activity = new ChatActivity();
+  private activeSince = $state(0);
+  attentive() { return this.activeSince!==0 && this.activity.current(); }
+  readWindow = false;
+  private committing = new Set<string>();
   jumpTo = $state("");
   private changed = new Map<string, number>();
+  private arrivals = new Set<string>();
   private changeSeq = 0;
   private version = 0;
   private view = 0;
   private account = "";
   private reads:Record<string,number> = {};
+  // Earlier builds advanced local cursors before signing and skipped older
+  // pages. Repair those gaps only when the person next views that chat.
+  private confirmed:Record<string,number> = {};
   private refreshTimer:ReturnType<typeof setTimeout> | undefined;
   me = $derived(canonicalNodeId(app.localId));
   ownDevices = $derived(new Set([this.me,...(app.ownedFleet?.members ?? []).map(m=>canonicalNodeId(m.device))]));
@@ -74,25 +88,31 @@ class Inbox {
   total = $derived(this.attention.messages);
 
   connect() {
+    const stopActivity = this.activity.watch(active => { this.activeSince = active ? Date.now() : 0; });
     let stop=false, unlisten:(()=>void) | undefined;
+    const changed = (update?:ChatUpdate) => {
+      if(update?.thread && !update.arrivals) this.changed.set(update.thread, ++this.changeSeq);
+      for(const id of update?.arrivals ?? []) {
+        this.arrivals.add(id);
+        if(this.arrivals.size>128)this.arrivals.delete(this.arrivals.values().next().value!);
+      }
+      if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
+        this.refreshTimer=undefined;
+        void this.refresh();
+      },100);
+    };
     if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
-      unlisten=await listen<{thread:string}>("allmystuff://chat-update",({payload})=>{
-        if(payload?.thread) this.changed.set(payload.thread, ++this.changeSeq);
-        if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
-          this.refreshTimer=undefined;
-          void this.refresh();
-        },100);
-      });
+      unlisten=await listen<ChatUpdate>("allmystuff://chat-update",({payload})=>changed(payload));
       if(stop) unlisten();
     });
-    return ()=>{stop=true; unlisten?.();clearTimeout(this.refreshTimer);};
+    return ()=>{stopActivity();stop=true; unlisten?.();clearTimeout(this.refreshTimer);};
   }
 
   async refresh() {
     if(isTauri() && (!app.backendConnected || this.me==="this")) return;
     const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
     if (this.account!==account) {
-      if (this.account) this.changed.clear();
+      if (this.account) {this.changed.clear();this.arrivals.clear();}
       this.jumpTo="";
       this.account=account;
       this.reveal=false;
@@ -103,21 +123,25 @@ class Inbox {
       this.loading=false;this.timers.clear();this.editing.clear();this.prefs={};this.around="";
       this.drafts={};this.attachments={};this.unread={};
       try { this.reads=JSON.parse(localStorage.getItem(account)??"{}")??{}; }catch{this.reads={};}
+      try { this.confirmed=JSON.parse(localStorage.getItem(account+".confirmed")??"{}")??{}; }catch{this.confirmed={};}
     }
     // Leave events received during this request for the next refresh.
     const changed = new Map(this.changed);
+    const arrivals = [...this.arrivals];
     const n=++this.version;
     try {
-      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads}}):{
+      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads},arrivals:arrivals.length ? arrivals : undefined}):{
         reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
       };
       if(n!==this.version)return;
       for (const [thread, seq] of changed) {
         if (this.changed.get(thread) === seq) this.changed.delete(thread);
       }
-      const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now());
+      for(const id of arrivals)this.arrivals.delete(id);
+      const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now(),result.arrivals);
       this.loading=!!this.selected && !this.selected.startsWith("room:") && !this.selected.startsWith("upgrade:");
       this.supportsChanges=!!result.preferences;
+      this.readWindow=!!result.readWindow;
       this.prefs=result.preferences??{};
       for(const [id,settings] of Object.entries(this.prefs)){
         if(settings.draft!==undefined && !this.editing.has(id))this.drafts[id]=settings.draft;
@@ -137,7 +161,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text,
+        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected && !this.selected.startsWith("room:")) await this.load();
@@ -192,17 +216,66 @@ class Inbox {
     for(const id of [...this.timers.keys()])this.draft(id,this.drafts[id]??"",true);
   }
 
-  read(key:string) {
-    const seq=this.latest.find(m=>m.thread===key)?.seq;
-    if(!seq||this.reads[key]===seq || this.messages.some(m=>m.thread!==key))return;
-    if(this.supportsChanges){
-      const ids=this.messages.filter(m=>!m.seen && !m.withdrawn && !m.deleted && m.author!==this.me &&
-        (key==="own"||!this.ownDevices.has(m.author))).map(m=>m.id).slice(-120);
-      if(ids.length)void this.change(key,"read","1",undefined,ids).catch(e=>this.error=String(e));
+  // Only local queries use sequence numbers. Replication always uses signed
+  // per-message changes so a late or differently ordered arrival stays unread.
+  async readStatus(ids:string[]) {
+    const result = new Set<string>();
+    const account = this.account;
+    if(this.readWindow) for(let i=0;i<ids.length;i+=256) {
+      const found = await request<string[]>({action:"read_status",ids:ids.slice(i,i+256)});
+      if(account!==this.account)return new Set<string>();
+      for(const id of found)result.add(id);
     }
-    this.unread[key]=0;
-    this.reads[key]=seq;
-    try{localStorage.setItem(this.account,JSON.stringify(this.reads));}catch{/* session only */}
+    return result;
+  }
+
+  read(key:string) {
+    const line=this.latest.find(m=>m.thread===key);
+    if(!line || !this.attentive() || this.reading!==key || (this.readWindow ? this.confirmed : this.reads)[key]===line.seq ||
+        this.messages.some(m=>m.thread!==key))return;
+    const token=JSON.stringify([this.account,key]);
+    if(this.committing.has(token))return;
+    this.committing.add(token);
+    void this.commitRead(key,line,this.account).finally(()=>{
+      this.committing.delete(token);
+      // Another refresh may have finished while the archive was committing.
+      if(this.reading===key && this.historyReady && !this.loading &&
+          this.latest.find(m=>m.thread===key)?.seq!==line.seq)this.read(key);
+    });
+  }
+
+  private async commitRead(key:string,line:ChatLine,account:string) {
+    const {seq}=line;
+    const viewing=()=>account===this.account && this.reading===key && this.attentive() && !app.settingsOpen;
+    try {
+      if(this.supportsChanges && (line.unread!==0 || (this.readWindow && this.confirmed[key]!==this.reads[key]))) {
+        if(this.readWindow) {
+          let after=this.confirmed[key]??0;
+          while(after<seq && viewing()) {
+            const batch=await request<{through:number;ids:string[]}>({action:"read_window",thread:key,after,through:seq});
+            if(!viewing() || !(batch.through>after && batch.through<=seq))return;
+            if(batch.ids.length)await this.change(key,"read","1",undefined,batch.ids);
+            if(account!==this.account)return;
+            after=batch.through;
+            this.confirmed[key]=after;
+          }
+          if(after<seq)return;
+        } else {
+          // The GUI may have upgraded before Always On.
+          const ids=this.messages.filter(m=>!m.seen && !m.withdrawn && !m.deleted && m.author!==this.me &&
+            (key==="own"||!this.ownDevices.has(m.author))).map(m=>m.id).slice(-120);
+          if(ids.length)await this.change(key,"read","1",undefined,ids);
+        }
+      }
+      if(account!==this.account)return;
+      this.reads[key]=seq;
+      if(this.latest.find(m=>m.thread===key)?.seq===seq && this.prefs[key]?.unread!=="1")this.unread[key]=0;
+      if(this.readWindow)this.confirmed[key]=seq;
+      try{
+        localStorage.setItem(account,JSON.stringify(this.reads));
+        if(this.readWindow)localStorage.setItem(account+".confirmed",JSON.stringify(this.confirmed));
+      }catch{/* session only */}
+    } catch(e) { if(account===this.account)this.error=String(e); }
   }
 
   async select(row:Conversation){
@@ -218,6 +291,7 @@ class Inbox {
 
   async load(older=false){
     if (this.selected.startsWith("upgrade:")) return;
+    if(!older)this.historyReady=false;
     this.loading=true;
     const key=this.selected,n=++this.view;
     const before=older ? this.messages[0]?.seq : undefined;
@@ -227,6 +301,7 @@ class Inbox {
       if(n!==this.view||key!==this.selected)return;
       if(older || !this.messages.length)this.hasOlder=lines.length===60;
       this.messages=mergeHistory(this.messages,lines);
+      if(!older)this.historyReady=true;
     }catch(e){this.error=String(e);}
     finally{if(n===this.view)this.loading=false;}
   }

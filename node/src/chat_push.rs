@@ -146,6 +146,28 @@ fn targets(db: &Connection, space: &str, id: &str) -> anyhow::Result<Vec<String>
     Ok(peers)
 }
 
+// A burst is one pending wake per browser, independent of the number of
+// conversations. A read/withdrawal of the newest ID must not hide earlier IDs.
+#[derive(Default)]
+pub(super) struct Batch(std::collections::VecDeque<String>);
+impl Batch {
+    fn add(&mut self, id: String) {
+        if self.0.len() >= 128 {
+            self.0.pop_front();
+        }
+        self.0.push_back(id);
+    }
+
+    fn pending(&self, db: &Connection, space: &str, peer: &str) -> anyhow::Result<bool> {
+        for id in self.0.iter().rev() {
+            if targets(db, space, id)?.iter().any(|p| p == peer) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct Pairing {
     request: String,
@@ -206,11 +228,11 @@ impl Mesh {
             return;
         }
         let Ok(items) = self.chat.with(|db| {
-            let mut items = HashMap::new();
+            let mut items = HashMap::<String, Vec<String>>::new();
             for id in ids {
                 for peer in targets(db, &book.space, id)? {
                     if sibling(book, &peer) {
-                        items.insert(peer, id.clone());
+                        items.entry(peer).or_default().push(id.clone());
                     }
                 }
             }
@@ -218,45 +240,91 @@ impl Mesh {
         }) else {
             return;
         };
-        for (peer, id) in items {
+        for (peer, ids) in items {
             let slot = (book.space.clone(), peer);
-            if self.chat.wakes.lock().insert(slot.clone(), id).is_some() {
-                continue;
+            {
+                let mut wakes = self.chat.wakes.lock();
+                let running = wakes.contains_key(&slot);
+                let batch = wakes.entry(slot.clone()).or_default();
+                for id in ids {
+                    batch.add(id);
+                }
+                if running {
+                    continue;
+                }
             }
-            let mesh = self.clone();
+            let mesh = Arc::downgrade(self);
             crate::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                let id = mesh.chat.wakes.lock().remove(&slot);
-                if let Some(id) = id {
-                    let _ = mesh.wake_browser(&slot.0, &slot.1, &id).await;
+                // Fixed first deadline, then one reminder at most every 15s.
+                // Merge arrivals during the HTTP request and the cooldown.
+                let mut delay = 5;
+                loop {
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                    let Some(mesh) = mesh.upgrade() else { return };
+                    let batch = {
+                        let mut wakes = mesh.chat.wakes.lock();
+                        let Some(batch) = wakes.get_mut(&slot) else {
+                            return;
+                        };
+                        if batch.0.is_empty() {
+                            wakes.remove(&slot);
+                            return;
+                        }
+                        std::mem::take(batch)
+                    };
+                    for attempt in 0..3 {
+                        match mesh.wake_browser(&slot.0, &slot.1, &batch).await {
+                            Ok(true) => {
+                                delay = 15;
+                                break;
+                            }
+                            Ok(false) => {
+                                delay = 5;
+                                break;
+                            }
+                            Err(_) if attempt < 2 => {
+                                tokio::time::sleep(Duration::from_secs([5, 15][attempt])).await;
+                            }
+                            // Never log provider endpoints, subscription secrets or message text.
+                            Err(_) => tracing::debug!(
+                                "Chat push deferred after transient provider failures"
+                            ),
+                        }
+                    }
                 }
             });
         }
     }
 
-    async fn wake_browser(&self, space: &str, peer: &str, id: &str) -> anyhow::Result<()> {
+    // True only when the push provider accepted the wake. Each attempt
+    // rechecks eligibility and the current subscription after waiting.
+    async fn wake_browser(&self, space: &str, peer: &str, batch: &Batch) -> anyhow::Result<bool> {
         let Ok(book) = self.chat_book() else {
-            return Ok(());
+            return Ok(false);
         };
         if book.space != space || !sibling(&book, peer) {
-            return Ok(());
+            return Ok(false);
         }
-        let Ok(Some((raw, secret))) = self.chat.with(|db| {
-            if !targets(db, space, id)?.iter().any(|p| p == peer) {
-                return Ok(None);
-            }
-            Ok(db
-                .query_row(
-                    "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2",
-                    params![space, peer],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-                )
-                .optional()?)
-        }) else {
-            return Ok(());
+        let Some((raw, secret)) = self
+            .chat
+            .with(|db| {
+                if !batch.pending(db, space, peer)? {
+                    return Ok(None);
+                }
+                Ok(db
+                    .query_row(
+                        "SELECT endpoint,secret FROM web_push WHERE space=?1 AND peer=?2",
+                        params![space, peer],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+                    )
+                    .optional()?)
+            })
+            .map_err(anyhow::Error::msg)?
+        else {
+            return Ok(false);
         };
         let Some(url) = endpoint(&raw) else {
-            return Ok(());
+            return Ok(false);
         };
         let auth = authorization(&url, &secret)?;
         let client = reqwest::Client::builder()
@@ -279,7 +347,15 @@ impl Mesh {
                 )?)
             });
         }
-        Ok(())
+        let status = result.status();
+        anyhow::ensure!(
+            !status.is_server_error() && status.as_u16() != 429 && status.as_u16() != 408,
+            "Temporary push provider error"
+        );
+        if !status.is_success() {
+            tracing::debug!(code = status.as_u16(), "Chat push rejected");
+        }
+        Ok(status.is_success())
     }
 }
 
@@ -337,6 +413,29 @@ mod tests {
             assert!(!claims
                 .to_string()
                 .contains(url.path().trim_start_matches('/')));
+        }
+    }
+
+    #[test]
+    fn newest_receipt_does_not_cancel_a_different_pending_wake() {
+        let mut db = database();
+        let book = book("pc", &[("phone", OWN), ("sender", "fleet:ab")]);
+        let key = pair(&db, &book, "phone", "prepare", "", "")
+            .unwrap()
+            .1
+            .unwrap();
+        pair(&db, &book, "phone", "subscribe", URL, &key).unwrap();
+        let mut batch = Batch::default();
+        for i in 1..=2 {
+            let mut l = line(i, "sender");
+            l.at = now_ms();
+            batch.add(l.id.clone());
+            receive_lines(&mut db, &book, "sender", &book.peers["sender"], vec![l]).unwrap();
+        }
+        assert!(batch.pending(&db, &book.space, "phone").unwrap());
+        for i in [2, 1] {
+            sync::acknowledge_delivery(&mut db, &book, "phone", &[line(i, "sender").id]).unwrap();
+            assert_eq!(batch.pending(&db, &book.space, "phone").unwrap(), i == 2);
         }
     }
 

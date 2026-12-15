@@ -49,6 +49,10 @@ A Support card includes a support number and still needs normal session approval
 - Each delivery on `allmystuff/chat/v2` uses HPKE with X-Wing
   (ML-KEM-768 and X25519), HKDF-SHA256 and AES-256-GCM. A separate ML-DSA-65
   signature covers the encrypted packet, sender, destination and network.
+  Both the signature and the encryption use the shared MyOwnMesh
+  `network_id` of the actual channel. Each device uses its own `config_id`
+  only for local routing. When upgrading from 0.5.3, update both ends if
+  they saved the same mesh with different local IDs. Keep the existing keys.
   A signed original travels through eligible helpers. A signed change records
   edits, reactions and other updates. Receipts use the same encrypted channel.
   An absent key triggers a key introduction. There is no v1 plaintext retry.

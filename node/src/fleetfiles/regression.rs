@@ -140,10 +140,34 @@ fn damaged_stored_copy_permits_refetch() {
     r.persist_mutation_content(&a).unwrap();
     r.published(&FleetfilesMetadata::from_mutation(&a)).unwrap();
     let p = r.local_body_source(&digest(b"test"), 4).unwrap().unwrap();
+    let modified = p.metadata().unwrap().modified().unwrap();
     fs::write(&p, b"junk").unwrap();
+    // Reproduce a same-tick write deterministically on fast and slow filesystems.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
     fs::remove_file(r.root().join(FILE)).unwrap();
     assert!(!r.has_body(&digest(b"test"), 4));
     assert!(r.materialize(FILE).unwrap().is_none());
+}
+#[test]
+fn working_file_rewrite_with_unchanged_timestamp_is_reverified() {
+    let (_t, r) = new_replica(false);
+    let path = r.root().join(FILE);
+    let data = vec![1; 1024 * 1024 + 1];
+    let hash = digest(&data);
+    let size = data.len() as u64;
+    fs::write(&path, &data).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    file.set_modified(when).unwrap();
+    assert!(r.verify(&path, size, &hash));
+    fs::write(&path, vec![2; data.len()]).unwrap();
+    file.set_modified(when).unwrap();
+    assert!(!r.verify(&path, size, &hash));
 }
 #[test]
 fn interrupted_publish_recovers_immutable_version() {

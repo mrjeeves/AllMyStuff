@@ -80,6 +80,19 @@ impl FleetfilesReplica {
         Ok(())
     }
     pub(super) fn verify(&self, path: &Path, size: u64, hash: &str) -> bool {
+        // Working files are editable. Two different saves can have the same
+        // length and filesystem timestamp, even down to the reported nanos.
+        resident(path)
+            && path.metadata().is_ok_and(|md| md.len() == size)
+            && hash_file(path).is_ok_and(|(n, h)| n == size && h == hash)
+    }
+
+    pub(super) fn verify_immutable(&self, path: &Path, size: u64, hash: &str) -> bool {
+        // Only amortize hashing across repeated range reads of large,
+        // content-addressed bodies. Small files fit in a single read.
+        if size <= 1024 * 1024 {
+            return self.verify(path, size, hash);
+        }
         if !resident(path) {
             return false;
         }
@@ -92,6 +105,15 @@ impl FleetfilesReplica {
         let Ok(modified) = md.modified() else {
             return false;
         };
+        // Avoid reusing a result obtained within the filesystem's timestamp
+        // resolution on coarse Unix mounts. Windows reads in 1 MiB ranges.
+        #[cfg(unix)]
+        if !modified
+            .elapsed()
+            .is_ok_and(|age| age >= Duration::from_secs(2))
+        {
+            return self.verify(path, size, hash);
+        }
         if self
             .recovery
             .verified
@@ -147,7 +169,7 @@ impl FleetfilesReplica {
         durable_only: bool,
     ) -> Result<Option<PathBuf>, String> {
         for path in self.sources(hash, size, durable_only)? {
-            if self.verify(&path, size, hash) {
+            if self.verify_immutable(&path, size, hash) {
                 if !durable_only && path.starts_with(self.root.join(".allmystuff-staging/cache-v1"))
                 {
                     self.connection.lock().execute("UPDATE content_cache SET accessed_at=unixepoch() WHERE sha256=?1 AND accessed_at < unixepoch()-60",params![hash]).map_err(err)?;

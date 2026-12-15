@@ -1657,7 +1657,7 @@ impl FleetfilesReplica {
             return Ok(());
         }
         let target = self.outbound_content_path(sha256);
-        if self.verify(&target, size, sha256) {
+        if self.verify_immutable(&target, size, sha256) {
             return Ok(());
         }
         let parent = target
@@ -1701,12 +1701,12 @@ impl FleetfilesReplica {
             )
             .optional()
             .map_err(|error| format!("locate queued Fleetfiles content: {error}"))?
-            .filter(|path| self.verify(Path::new(path), size, sha256))
+            .filter(|path| self.verify_immutable(Path::new(path), size, sha256))
         {
             return Ok(PathBuf::from(path));
         }
         let outbound = self.outbound_content_path(sha256);
-        if self.verify(&outbound, size, sha256) {
+        if self.verify_immutable(&outbound, size, sha256) {
             return Ok(outbound);
         }
         let visible = resolve_portable(&self.root, logical_path)?;
@@ -2743,7 +2743,7 @@ impl FleetfilesReplica {
             .ok_or("Fleetfiles body cache target has no parent")?;
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("create Fleetfiles body cache shard: {error}"))?;
-        if !self.verify(&target, size, sha256) {
+        if !self.verify_immutable(&target, size, sha256) {
             std::fs::copy(source, &target)
                 .map_err(|error| format!("cache Fleetfiles body: {error}"))?;
         }

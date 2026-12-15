@@ -40,6 +40,33 @@ export function availabilityLabel(item?: Availability): string {
   }[item.state];
 }
 
+/** Explain the badge from this device's perspective, independently of fleet copies. */
+export function availabilityHint(item?: Availability): string {
+  if (!item) return "Checking whether this item is available on this device.";
+  switch (item.state) {
+    case "folder": {
+      const count = item.files ?? 0;
+      const summary = !count ? "This folder has no files."
+        : count === 1 ? (item.known ? "The file is up to date on this device." : "The file isn’t up to date on this device.")
+        : `${item.known ?? 0} of ${count} files are up to date on this device.`;
+      return item.pinned ? summary + " New files will be kept offline." : summary;
+    }
+    case "local": return "You can open this file offline. It isn’t pinned to this device.";
+    case "pinned": return "This device keeps a copy for offline use and gets updates when connected.";
+    case "stored": return "Fleetfiles can open this file from storage on this device, even offline.";
+    case "online": return "Open this file to download it from another device in your fleet.";
+    case "waiting": return "You chose to keep this file offline. The download hasn’t finished yet.";
+    case "downloading": {
+      const t = item.transfer;
+      const progress = t?.total ? ` (${Math.min(100, Math.floor(100 * t.sent / t.total))}%)` : "";
+      return `Downloading to this device${progress}.` + (item.pinned ? " It will be kept offline." : "");
+    }
+    case "unavailable": return "This device can’t get the file right now. Check Sync activity for details.";
+    case "changed": return "The local file may differ from the fleet version. Check version history before replacing it.";
+    case "unknown": return "No device has confirmed a copy recently. Try Download now to look for one.";
+  }
+}
+
 export function syncLabel(item: Availability | undefined, goal: number): string {
   if (!item) return "Checking";
   if (item.issue) return "Needs attention";

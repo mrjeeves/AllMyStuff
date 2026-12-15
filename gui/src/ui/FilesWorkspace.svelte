@@ -5049,7 +5049,7 @@ function newTransferId(): string {
             >
               <span class="file-icon" use:loadThumbnail={item} use:loadNativeIcon={item} style={`width:${grid.iconSize}px;height:${grid.iconSize}px;font-size:${grid.iconSize}px`}>
                 {#if thumbnails[item.id]}<img draggable={false} src={thumbnails[item.id]} alt="" />{:else if nativeIconFor(item)}<img draggable={false} src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}
-                {#if item.logicalPath}<FileAvailability item={itemStatus(item)} compact/>{/if}
+                {#if item.logicalPath}<FileAvailability item={itemStatus(item)} goal={sync?.goal ?? 1} compact/>{/if}
               </span>
               {#if item.logicalPath}{@render more(item)}{/if}
               {#if editingItemId === item.id}

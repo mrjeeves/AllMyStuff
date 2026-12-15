@@ -2764,18 +2764,35 @@
     nativeIcons = next;
   }
 
-  function loadNativeIcon(node: HTMLElement, item: WorkspaceEntry) {
-    if ((item.logicalPath && !item.logicalMaterialized) || item.computerNode || item.binding.kind !== "local" || platform !== "windows" || nativeIconFor(item)) return {};
-    let cancelled = false;
-    const observer = new IntersectionObserver((events) => {
-      if (!events.some((event) => event.isIntersecting)) return;
-      observer.disconnect();
-      void requestNativeIcon(item)
-        .then((data) => { if (!cancelled) retainNativeIcon(item.id, data); })
-        .catch(() => {});
-    }, { rootMargin: "120px" });
-    observer.observe(node);
-    return { destroy() { cancelled = true; observer.disconnect(); } };
+  function loadNativeIcon(node: HTMLElement, initial: WorkspaceEntry) {
+    // The virtualized details list and preview reuse DOM nodes across folders,
+    // searches and scrolls. Rebind only when the native target changes.
+    let observer: IntersectionObserver | undefined;
+    let target: WorkspaceEntry | undefined;
+    function clear() {
+      observer?.disconnect();
+      observer = undefined;
+      target = undefined;
+    }
+    function update(item: WorkspaceEntry) {
+      if (platform !== "windows" || !nativeEntryPath(item) || nativeIconFor(item)) {
+        clear();
+        return;
+      }
+      if (target?.id === item.id && target.path === item.path) return;
+      clear();
+      target = item;
+      observer = new IntersectionObserver((events, source) => {
+        if (source !== observer || !events.some(event => event.isIntersecting)) return;
+        source.disconnect();
+        void requestNativeIcon(item)
+          .then(data => { if (source === observer) retainNativeIcon(item.id, data); })
+          .catch(() => {});
+      }, { rootMargin: "120px" });
+      observer.observe(node);
+    }
+    update(initial);
+    return { update, destroy: clear };
   }
 
   async function select(item: WorkspaceEntry, event?: MouseEvent | PointerEvent) {

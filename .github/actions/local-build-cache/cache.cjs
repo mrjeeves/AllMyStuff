@@ -9,6 +9,7 @@ const workspaces = {
   gui: [],
   'gui-mobile': ['gui/mobile'],
   node: ['node'],
+  'node-intel': ['node'],
   'gui-backend': ['gui/src-tauri', 'gui/mobile'],
   bundles: ['.', 'node', 'gui/src-tauri'],
   check: ['.'],

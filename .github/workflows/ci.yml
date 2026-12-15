@@ -128,12 +128,9 @@ jobs:
         # ffmpeg-next 6.1 requires FFmpeg 6 headers. Ubuntu 26.04 ships
         # FFmpeg 8, which removed avfft.h; migrate the bindings deliberately
         # before changing this reference platform.
-        # Exercise the release floor and both shipped Mac/Linux CPUs too.
-        os: [ubuntu-24.04, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel, windows-latest]
-        # The Intel Mac can build locally. Its privileged SMB test runs
-        # separately on a disposable Intel host using the same binaries.
+        # Intel macOS runs the same steps independently below.
+        os: [ubuntu-24.04, ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-latest]
         include:
-          - { os: macos-15-intel, builder: ams-mac-arm64 }
           - { os: windows-latest, builder: ams-win-x64 }
     runs-on: *trusted_runner
     # The Opus bundled by `audiopus_sys` (via the `opus` crate) declares an
@@ -141,9 +138,9 @@ jobs:
     # outright. This shim re-enables the old policy floor for every CMake build
     # in the job (Opus, and mozjpeg via nokhwa). Same fix the GUI backend and
     # release jobs carry.
-    env:
+    env: &node_env
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-    steps:
+    steps: &node_steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -268,9 +265,22 @@ jobs:
         working-directory: node
         run: cargo test --locked --features hwenc
 
+  # A dependency on the full node matrix would hold the Intel mount test
+  # behind unrelated platform queues and skip it if another build fails.
+  node-intel:
+    name: Node · ${{ matrix.os }}
+    needs: builders
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15-intel, builder: ams-mac-arm64 }
+    runs-on: *trusted_runner
+    env: *node_env
+    steps: *node_steps
+
   intel-smb:
     name: Native Intel SMB interoperability
-    needs: [builders, node]
+    needs: [builders, node-intel]
     if: contains(fromJSON(needs.builders.outputs.available || '[]'), 'ams-mac-arm64')
     runs-on: macos-15-intel
     timeout-minutes: 5

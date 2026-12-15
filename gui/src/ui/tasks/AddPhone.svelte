@@ -14,6 +14,7 @@
   const service = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
   let dialog: HTMLDialogElement;
   let step = $state<"install" | "link" | "done">("install");
+  const stage = $derived(["install", "link", "done"].indexOf(step));
   let manual = $state(false);
   let text = $state("");
   let invite = $state("");
@@ -68,7 +69,7 @@
       invite = text = "";
       void app.loadAlwaysOn();
     } catch {
-      error = "Couldn’t link. Keep the phone open and check both devices are online. Check the code, then try again.";
+      error = "Check the code and keep both apps online. Then try again.";
     } finally {
       busy = false;
     }
@@ -79,76 +80,97 @@
   oncancel={e => { if (busy) e.preventDefault(); }} onclose={close}>
   <div class="bar">
     <strong>Add phone</strong>
-    {#each ["Get the app", "Link", "Alerts"] as label, i}
-      <span class:active={["install", "link", "done"][i] === step}>{i+1} · {label}</span>
+    {#each ["Install", "Link", "Alerts"] as label, i}
+      <span class:active={i === stage} class:complete={i < stage} aria-current={i === stage ? "step" : undefined}>
+        <b>{i < stage ? "✓" : i + 1}</b>{label}
+      </span>
     {/each}
     <button class="dismiss" aria-label="Close" disabled={busy} onclick={close}>×</button>
   </div>
   <div class="body">
     {#if step === "done"}
       <h2 id="phone-title"><span class="ok">✓</span> Phone added</h2>
-      <p>On your phone, tap <strong>Turn on notifications</strong>, then <strong>Allow</strong>. Wait for the name of a PC to appear.</p>
-      <div class="note">
-        <strong>{service.running ? "Always On is running" : "Keep AllMyStuff open"}</strong>
-        <p>{service.running ? "This PC can send Chat alerts while it’s awake and online, even if you close the window." : "To send Chat alerts after you quit, set up Always On. Keep this PC awake and online."}</p>
+      <p>On your phone, tap <strong>Turn on notifications → Allow</strong>.</p>
+      <div class="service">
+        <Icon name="remote" size={24}/>
+        <div>
+          <strong class:ok={service.running}>{service.running ? "Always On is running" : "Keep AllMyStuff open"}</strong>
+          <p>{service.running ? "Keep this PC awake and online." : "Use Always On to send alerts after you quit."}</p>
+        </div>
+        <button class="btn small" onclick={() => { close(); app.openSettings("always_on"); }}>Always On settings</button>
       </div>
-      <div class="buttons">
-        <button class="btn" onclick={() => { close(); app.openSettings("always_on"); }}>Always On settings</button>
-        <button class="btn primary" onclick={close}>Done</button>
-      </div>
+      <div class="buttons"><button class="btn primary" onclick={close}>Done</button></div>
     {:else if otherOwner}
-      <h2 id="phone-title">Use the PC that owns your fleet</h2>
-      <p>Open AllMyStuff there and click <strong>Overview → Add phone</strong>. Only the owner can add a device.</p>
+      <h2 id="phone-title">Use your fleet’s owner PC</h2>
+      <p>Open AllMyStuff there. Choose <strong>Overview → Add phone</strong>.</p>
     {:else if !available}
       <h2 id="phone-title">Waiting for this PC to connect…</h2>
-      <p>Check that AllMyStuff is online. This page will update when it’s ready.</p>
     {:else if step === "install"}
       <div class="pair">
         <img alt="Open AllMyStuff on your phone" src={qrUrl(website)} />
         <div>
-          <h2 id="phone-title">Get the phone app</h2>
-          <p>Use your phone’s <strong>Camera</strong> to scan this code, or open <strong>allmystuff.works/app</strong>.</p>
-          <p>Tap <strong>Add to Home Screen</strong>. Open the new AllMyStuff icon on your phone.</p>
+          <h2 id="phone-title">Get AllMyStuff</h2>
+          <ol>
+            <li>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6l1.5-2h5L16 6h4q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Scan with your phone’s <strong>Camera</strong>.</span>
+            </li>
+            <li><Icon name="add" size={20}/><span>Tap <strong>Add to Home Screen</strong>.</span></li>
+            <li>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="var(--accent)" stroke="none"/><path d="M12 7 7 16h10Z" stroke="white"/><g fill="white" stroke="none"><circle cx="12" cy="7" r="2.4"/><circle cx="7" cy="16" r="2.2"/><circle cx="17" cy="16" r="2.2"/></g></svg>
+              <span>Open the <strong>AllMyStuff</strong> icon.</span>
+            </li>
+          </ol>
         </div>
       </div>
       <div class="buttons">
+        <span class="url">Or visit <strong>allmystuff.works/app</strong></span>
         <button class="btn primary" onclick={() => link()}>I opened the app <Icon name="next" size={16} /></button>
       </div>
     {:else}
       <form onsubmit={approve}>
-        <div class="pair">
-          {#if !manual}
-            {#if remaining && !busy}
+        {#if busy}
+          <h2 id="phone-title" role="status">Linking your phone…</h2>
+          <p>Keep both apps open. This can take a minute.</p>
+        {:else if !manual && !remaining}
+          <h2 id="phone-title">Code expired</h2>
+          <p>Get a new code and scan it in AllMyStuff.</p>
+        {:else}
+          <div class="pair">
+            {#if !manual}
               <img alt="Private link code for the AllMyStuff scanner" src={qrUrl(invite)} />
-            {:else}
-              <div class="placeholder">
-                {#if busy}Connecting…
-                {:else}Code expired <button type="button" class="btn" onclick={() => link()}>New code</button>{/if}
-              </div>
             {/if}
-          {/if}
-          <div>
-            <h2 id="phone-title">Link your phone</h2>
-            {#if manual}
-              <p>On your phone, tap <strong>Use an ID instead</strong>. Type or paste the entire ID here.</p>
-            {:else}
-              <p>In <strong>AllMyStuff</strong> on the phone, tap <strong>Scan PC code</strong>. Point it at this new code.</p>
-              <p class="expiry">{busy ? "Keep both apps open. This can take a minute." : remaining ? "Use within " + Math.floor(remaining/60) + ":" + String(remaining%60).padStart(2,"0") : "Scan a new code to continue"}</p>
-            {/if}
-            <label for="phone-id">{manual ? "Private ID" : "Six digits on your phone"}</label>
-            <input id="phone-id" bind:value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
-              inputmode={manual ? "text" : "numeric"} placeholder={manual ? "xxxx-xxxx-…" : "000 000"}
-              disabled={busy || (!manual && !remaining)} oninput={() => error = ""} />
+            <div>
+              <h2 id="phone-title">{manual ? "Use a private ID" : "Scan in AllMyStuff"}</h2>
+              <p>On your phone, tap <strong>{manual ? "Use an ID instead" : "Scan PC code"}</strong>.</p>
+              <label for="phone-id">{manual ? "Full ID from your phone" : "6 digits from your phone"}</label>
+              <input id="phone-id" bind:value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
+                inputmode={manual ? "text" : "numeric"} placeholder={manual ? "xxxx-xxxx-…" : "••• •••"}
+                oninput={() => error = ""} />
+              {#if !manual}
+                <div class="expiry" class:soon={remaining <= 30}>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+                  {Math.floor(remaining/60)}:{String(remaining%60).padStart(2,"0")} left
+                </div>
+              {/if}
+            </div>
           </div>
-        </div>
-        {#if text && !valid && (manual || remaining)}
-          <p>{manual ? "Check all 26 letters and numbers. Spaces and dashes are fine." : "Enter all six digits."}</p>
+          {#if text && !valid && (manual || /[^\d\s]/.test(text) || value.length > 6)}
+            <p role="alert">{manual ? "Check all 26 letters and numbers." : "Enter six digits."}</p>
+          {/if}
+          <p class="notice">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
+            <span>Only add your own phone. It gets access to your devices.</span>
+          </p>
         {/if}
-        <p class="note">Only add your own phone. It will have access to your devices. You’re allowing this one claim over the internet.</p>
         {#if error}<p role="alert">{error}</p>{/if}
         <div class="buttons">
           <button type="button" class="link" disabled={busy} onclick={() => link(!manual)}>{manual ? "Use camera" : "Use an ID instead"}</button>
-          <button class="btn primary" disabled={!valid || busy}>{busy ? "Linking…" : "Add this phone"}</button>
+          {#if !manual && !remaining && !busy}
+            <button type="button" class="btn primary" onclick={() => link()}>New code</button>
+          {:else}
+            <button class="btn primary" disabled={!valid || busy}>{busy ? "Linking…" : "Add this phone"}</button>
+          {/if}
         </div>
       </form>
     {/if}
@@ -162,21 +184,35 @@
   .bar,.buttons,.pair { display:flex; align-items:center; gap:1em; }
   .bar { padding:1em 1.6em; border-bottom:1px solid var(--line); font-size:.89em; color:var(--ink-soft); flex-wrap:wrap; }
   .bar strong { margin-right:auto; font-size:1.15em; }
-  .bar .active { color:var(--accent-ink); font-weight:700; }
+  .bar span,.notice,.expiry,li,.service { display:flex; align-items:center; gap:.55em; }
+  .bar span { font-weight:650; gap:.4em; }
+  .bar .active { color:var(--accent-ink); }
+  .bar .complete { color:var(--ok); }
+  .bar b { display:grid; place-items:center; width:1.65em; height:1.65em; border-radius:50%; border:1px solid var(--line); }
+  .active b { background:var(--accent-soft); border-color:currentColor; }
+  ol { display:grid; gap:.85em; margin:1.2em 0 0; padding:0; }
+  li,.notice,.url { color:var(--ink-soft); font-size:.94em; line-height:1.4; }
+  .url { margin-right:auto; }
+  li :global(svg),.notice svg,.expiry svg { flex:none; width:1.4em; height:1.4em; color:var(--accent-ink); }
+  svg { fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .notice { margin:1em 0 0; }
+  .notice svg,.expiry svg { color:inherit; width:1.1em; height:1.1em; }
   .body { padding:1.5em; }
   .pair { gap:1.4em; }
   .pair > div { min-width:0; flex:1; }
-  .pair img, .pair .placeholder { flex:none; width:min(12rem,40%); aspect-ratio:1; border-radius:.75em; image-rendering:pixelated; }
-  .placeholder { display:grid; align-content:center; justify-items:center; gap:.8em; background:var(--surface-2); }
+  .pair img { flex:none; width:min(12rem,40%); aspect-ratio:1; border-radius:.75em; image-rendering:pixelated; }
   h2 { margin:0; font-size:1.45em; line-height:1.15; }
   p { color:var(--ink-soft); line-height:1.5; margin:.6em 0 0; }
   strong { color:var(--ink); }
-  .expiry,.ok { color:var(--ok); font-weight:600; font-size:.92em; font-variant-numeric:tabular-nums; }
-  .note { margin-top:1.3em; padding:.85em 1em; font-size:.92em; border:1px solid var(--line); background:var(--surface-2); border-radius:.8em; }
-  .note p { margin-top:.25em; }
+  .ok { color:var(--ok); }
+  .expiry { margin-top:.65em; font-size:.85em; font-variant-numeric:tabular-nums; color:var(--ink-soft); gap:.4em; }
+  .soon { color:var(--warn); }
+  .service { margin-top:1.4em; padding:1em; gap:.9em; flex-wrap:wrap; border:1px solid var(--line); border-radius:.8em; background:var(--surface-2); }
+  .service div { flex:1 1 13em; }
+  .service p { margin-top:.25em; font-size:.92em; }
   label { display:block; font-weight:600; margin:1em 0 .4em; font-size:.95em; }
   input { width:100%; box-sizing:border-box; background:var(--bg); color:inherit; border:1px solid var(--line); border-radius:.5em; padding:.6em; font:inherit; }
-  input.digits { letter-spacing:.18em; font:700 1.32em monospace; }
+  input.digits { letter-spacing:.21em; font:700 1.4em monospace; padding:.48em; font-variant-numeric:tabular-nums; }
   input:focus { outline:2px solid var(--accent); }
   .buttons { margin-top:1.4em; justify-content:flex-end; flex-wrap:wrap; }
   .dismiss,.link { background:none; border:none; color:var(--ink-soft); cursor:pointer; }
@@ -187,7 +223,7 @@
   [role=alert] { color:var(--danger); }
   @media(max-width:520px) {
     .pair { flex-direction:column; align-items:stretch; }
-    .pair img,.pair .placeholder { width:11rem; align-self:center; }
+    .pair img { width:11rem; align-self:center; }
     .bar span { display:none; }
   }
 </style>

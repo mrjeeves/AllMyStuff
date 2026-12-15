@@ -3077,6 +3077,32 @@ async fn fleetfiles_version_history(
 }
 
 #[tauri::command]
+async fn fleetfiles_activity(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Value, String> {
+    state
+        .node
+        .request("fleetfiles_activity", json!({"paths":paths}))
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn fleetfiles_storage_action(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    action: String,
+) -> Result<Value, String> {
+    state
+        .node
+        .request(
+            "fleetfiles_storage_action",
+            json!({"paths":paths,"action":action}),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
 async fn fleetfiles_materialize(state: State<'_, AppState>, path: String) -> Result<Value, String> {
     state
         .node
@@ -6173,6 +6199,8 @@ fn main() {
             fleetfiles_logical_list,
             fleetfiles_logical_search,
             fleetfiles_version_history,
+            fleetfiles_activity,
+            fleetfiles_storage_action,
             fleetfiles_materialize,
             fleetfiles_restore_version,
             fleet_storage_set_policy,

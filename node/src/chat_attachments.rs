@@ -211,16 +211,8 @@ impl Mesh {
         path: &std::path::Path,
         actor: &str,
     ) -> Result<(), String> {
-        if let Some(change) = self.fleetfiles.capture(path, actor)? {
-            let mesh = self.clone();
-            crate::spawn(async move {
-                let Ok(_guard) = mesh.fleetfiles_transfer_gate.acquire().await else {
-                    return;
-                };
-                if let Err(e) = mesh.publish_fleetfiles_change(change).await {
-                    tracing::debug!("Chat attachment replication deferred: {e}");
-                }
-            });
+        if self.fleetfiles.capture(path, actor)?.is_some() {
+            self.fleetfiles_repair.notify_one();
         }
         Ok(())
     }

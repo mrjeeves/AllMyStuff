@@ -1505,6 +1505,15 @@ pub async fn dispatch(
             let limit: usize = try_arg!(arg(a, "limit"));
             json_result(mesh.fleetfiles_version_history(path, cursor, limit))
         }
+        "fleetfiles_activity" => {
+            let paths: Vec<String> = try_arg!(arg(a, "paths"));
+            json_result(mesh.fleetfiles_activity(paths).await)
+        }
+        "fleetfiles_storage_action" => {
+            let paths: Vec<String> = try_arg!(arg(a, "paths"));
+            let action: String = try_arg!(arg(a, "action"));
+            json_result(mesh.fleetfiles_storage_action(paths, action).await)
+        }
         "fleetfiles_materialize" => {
             let path: String = try_arg!(arg(a, "path"));
             json_result(mesh.fleetfiles_materialize(path).await)

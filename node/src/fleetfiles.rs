@@ -6,6 +6,11 @@
 //! is metadata, not a file index: it contains only managed Fleetfiles objects
 //! and one current version/tombstone per logical path.
 
+mod availability;
+mod recovery;
+#[cfg(test)]
+mod regression;
+use recovery::{resident, Recovery};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -300,6 +305,7 @@ impl FleetfilesMessage {
 }
 
 struct Inbound {
+    touched: std::time::Instant,
     path: String,
     version: VersionStamp,
     size: u64,
@@ -312,6 +318,7 @@ struct Inbound {
 }
 
 pub struct FleetfilesReplica {
+    recovery: Recovery,
     root: PathBuf,
     connection: Mutex<Connection>,
     storage_allocations: Mutex<Vec<StorageAllocationRoot>>,
@@ -565,11 +572,13 @@ impl FleetfilesReplica {
                 )
                 .expect("Fleetfiles path search migration must record");
         }
+        recovery::init(&connection).expect("initialize Fleetfiles recovery");
         let staging = root.join(".allmystuff-staging");
         let _ = std::fs::create_dir_all(&staging);
         let _ = crate::files::mark_internal_staging_hidden(&staging);
         Self {
             root,
+            recovery: Recovery::default(),
             connection: Mutex::new(connection),
             storage_allocations: Mutex::new(Vec::new()),
             local_device: Mutex::new(None),
@@ -588,10 +597,12 @@ impl FleetfilesReplica {
     /// watcher events collapse naturally when capture sees the same version.
     pub fn start_watcher(&self) -> Result<mpsc::Receiver<LocalChange>, String> {
         let (tx, rx) = mpsc::sync_channel(CHANGE_QUEUE);
-        let scan_tx = tx.clone();
+        *self.recovery.scan.lock() = Some(tx.clone());
         let overflowed = self.overflowed.clone();
         let root = self.root.clone();
-        let scan_root = root.clone();
+
+        #[cfg(windows)]
+        let native = self.recovery.native.clone();
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 let Ok(event) = result else {
@@ -602,10 +613,12 @@ impl FleetfilesReplica {
                     return;
                 }
                 #[cfg(windows)]
-                if matches!(
-                    event.kind,
-                    notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
-                ) {
+                if native.load(Ordering::Acquire)
+                    && matches!(
+                        event.kind,
+                        notify::EventKind::Modify(notify::event::ModifyKind::Name(_))
+                    )
+                {
                     // The native provider journals the complete rename, including
                     // online-only descendants, before changing logical paths.
                     return;
@@ -631,7 +644,24 @@ impl FleetfilesReplica {
             .watch(&self.root, RecursiveMode::Recursive)
             .map_err(|error| format!("watch Fleetfiles root: {error}"))?;
         *self.watcher.lock() = Some(watcher);
-        let _ = std::thread::Builder::new()
+        self.rescan();
+        Ok(rx)
+    }
+
+    pub(crate) fn request_scan(&self) {
+        self.overflowed.store(true, Ordering::Relaxed);
+    }
+    pub(crate) fn rescan(&self) {
+        let Some(scan_tx) = self.recovery.scan.lock().clone() else {
+            return;
+        };
+        let scan_root = self.root.clone();
+        let scanning = self.recovery.scanning.clone();
+        if scanning.swap(true, Ordering::AcqRel) {
+            self.request_scan();
+            return;
+        }
+        if std::thread::Builder::new()
             .name("fleetfiles-reconcile".into())
             .spawn(move || {
                 let root = scan_root.clone();
@@ -668,8 +698,13 @@ impl FleetfilesReplica {
                         }
                     }
                 }
-            });
-        Ok(rx)
+                scanning.store(false, Ordering::Release);
+            })
+            .is_err()
+        {
+            self.recovery.scanning.store(false, Ordering::Release);
+            self.request_scan()
+        }
     }
 
     pub fn take_overflow(&self) -> bool {
@@ -977,10 +1012,26 @@ impl FleetfilesReplica {
     }
 
     fn probe_materializations(&self, entries: &mut [LogicalEntry]) {
+        let db = self.connection.lock();
         for entry in entries {
-            entry.materialized = resolve_portable(&self.root, &entry.path)
-                .map(|candidate| candidate.exists())
-                .unwrap_or(false);
+            let Ok(candidate) = resolve_portable(&self.root, &entry.path) else {
+                continue;
+            };
+            if let Some(hash) = entry.sha256.as_deref() {
+                entry.materialized =
+                    recovery::working(&db, &entry.path, &candidate, entry.size, hash);
+                entry.content_available = entry.materialized || self.stored(&db, hash, entry.size);
+            } else {
+                #[cfg(windows)]
+                {
+                    entry.materialized = crate::windows_cloud_files::on_disk_attributes(&candidate)
+                        .is_some_and(|flags| flags & 16 != 0)
+                }
+                #[cfg(not(windows))]
+                {
+                    entry.materialized = candidate.is_dir()
+                }
+            }
         }
     }
 
@@ -1021,19 +1072,9 @@ impl FleetfilesReplica {
         for row in rows {
             let (counter, actor, kind, size, sha256, tombstone, recorded_at) =
                 row.map_err(|error| format!("decode Fleetfiles history: {error}"))?;
-            let content_available = sha256.as_deref().is_some_and(|hash| {
-                connection
-                    .query_row(
-                        "SELECT EXISTS(
-                           SELECT 1 FROM content_replicas WHERE sha256=?1
-                           UNION ALL
-                           SELECT 1 FROM content_cache WHERE sha256=?1
-                         )",
-                        params![hash],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .unwrap_or(false)
-            });
+            let content_available = sha256
+                .as_deref()
+                .is_some_and(|hash| self.stored(&connection, hash, size));
             entries.push(VersionHistoryEntry {
                 path: path.to_string(),
                 version: VersionStamp { counter, actor },
@@ -1301,6 +1342,14 @@ impl FleetfilesReplica {
     /// Returning `None` means the namespace is known but another replica must
     /// supply the body; it never means the file does not exist logically.
     pub fn materialize(&self, path: &str) -> Result<Option<String>, String> {
+        self.materialize_version(path, None)
+    }
+    pub(crate) fn materialize_version(
+        &self,
+        path: &str,
+        expected: Option<&VersionStamp>,
+    ) -> Result<Option<String>, String> {
+        let _guard = self.recovery.writes.lock();
         validate_portable_path(path)?;
         let current = {
             let connection = self.connection.lock();
@@ -1309,6 +1358,9 @@ impl FleetfilesReplica {
         let Some(current) = current else {
             return Ok(None);
         };
+        if expected.is_some_and(|v| v != &current.version) {
+            return Err("This file changed. Reopen it for the latest version.".into());
+        }
         if current.tombstone {
             return Ok(None);
         }
@@ -1321,19 +1373,10 @@ impl FleetfilesReplica {
         let Some(hash) = current.sha256.as_deref() else {
             return Err("current Fleetfiles file has no content hash".into());
         };
-        if target.is_file() {
-            match hash_file(&target) {
-                Ok((size, actual)) if size == current.size && actual == hash => {
-                    return Ok(Some(target.to_string_lossy().into_owned()));
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::debug!(
-                        "could not validate Fleetfiles materialization {}: {error}",
-                        target.display()
-                    );
-                }
-            }
+        if self.verify(&target, current.size, hash) {
+            recovery::remember(&self.connection.lock(), path, &target, hash, current.size)?;
+            self.sync_pin(path, &target)?;
+            return Ok(Some(target.to_string_lossy().into_owned()));
         }
         let Some(source) = self.local_body_source(hash, current.size)? else {
             return Ok(None);
@@ -1354,7 +1397,13 @@ impl FleetfilesReplica {
             let _ = std::fs::remove_file(&staging);
             return Err("Fleetfiles materialization body failed verification".into());
         }
+        let db = self.connection.lock();
+        recovery::preserve(&db, path, &target, Some(hash))?;
         replace_file(&staging, &target)?;
+        recovery::remember(&db, path, &target, hash, current.size)?;
+        drop(db);
+        self.sync_pin(path, &target)?;
+        self.logical_changes.send_replace(());
         Ok(Some(target.to_string_lossy().into_owned()))
     }
 
@@ -1362,6 +1411,7 @@ impl FleetfilesReplica {
     /// watcher captures this write as a brand-new current version, so restore
     /// never rewinds clocks or destroys the version being replaced.
     pub fn restore_version(&self, path: &str, version: &VersionStamp) -> Result<String, String> {
+        let _guard = self.recovery.writes.lock();
         validate_portable_path(path)?;
         let historical: Option<(String, u64)> = self
             .connection
@@ -1398,6 +1448,7 @@ impl FleetfilesReplica {
             let _ = std::fs::remove_file(&staging);
             return Err("Fleetfiles history body failed restore verification".into());
         }
+        recovery::preserve(&self.connection.lock(), path, &target, Some(&hash))?;
         replace_file(&staging, &target)?;
         Ok(target.to_string_lossy().into_owned())
     }
@@ -1606,11 +1657,8 @@ impl FleetfilesReplica {
             return Ok(());
         }
         let target = self.outbound_content_path(sha256);
-        if target.is_file() {
-            let (actual_size, actual_hash) = hash_file(&target)?;
-            if actual_size == size && actual_hash == sha256 {
-                return Ok(());
-            }
+        if self.verify_immutable(&target, size, sha256) {
+            return Ok(());
         }
         let parent = target
             .parent()
@@ -1626,6 +1674,13 @@ impl FleetfilesReplica {
             let _ = std::fs::remove_file(&staging);
             return Err("Fleetfiles outbound content changed before it could be queued".into());
         }
+        crate::persist::sync_file(
+            &OpenOptions::new()
+                .write(true)
+                .open(&staging)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
         replace_file(&staging, &target)
     }
 
@@ -1646,17 +1701,16 @@ impl FleetfilesReplica {
             )
             .optional()
             .map_err(|error| format!("locate queued Fleetfiles content: {error}"))?
-            .filter(|path| Path::new(path).is_file())
+            .filter(|path| self.verify_immutable(Path::new(path), size, sha256))
         {
             return Ok(PathBuf::from(path));
         }
         let outbound = self.outbound_content_path(sha256);
-        if outbound.is_file() {
+        if self.verify_immutable(&outbound, size, sha256) {
             return Ok(outbound);
         }
         let visible = resolve_portable(&self.root, logical_path)?;
-        let (actual_size, actual_hash) = hash_file(&visible)?;
-        if actual_size == size && actual_hash == sha256 {
+        if self.verify(&visible, size, sha256) {
             Ok(visible)
         } else {
             Err("queued Fleetfiles content body is no longer available".into())
@@ -1729,6 +1783,7 @@ impl FleetfilesReplica {
         actor: &str,
         targets: &[String],
     ) -> Result<(), String> {
+        let _guard = self.recovery.writes.lock();
         validate_portable_path(from)?;
         if from.eq_ignore_ascii_case("Desktop/Attachments") {
             return Err("The Attachments folder stays on your Fleetfiles desktop".into());
@@ -1795,6 +1850,14 @@ impl FleetfilesReplica {
                         tombstone: false,
                     };
                     put_metadata_version(&transaction, &metadata)?;
+                    for table in ["working_versions", "file_intents"] {
+                        transaction
+                            .execute(
+                                &format!("UPDATE OR REPLACE {table} SET path=?2 WHERE path=?1"),
+                                params![path, metadata.path],
+                            )
+                            .map_err(|e| e.to_string())?;
+                    }
                     for target in targets {
                         queue_metadata_on(&transaction, target, &metadata)?;
                     }
@@ -1884,6 +1947,7 @@ impl FleetfilesReplica {
     }
 
     pub fn apply_metadata(&self, metadata: &FleetfilesMetadata) -> Result<bool, String> {
+        let _guard = self.recovery.writes.lock();
         validate_metadata(metadata)?;
         let connection = self.connection.lock();
         if let Some(current) = read_current(&connection, &metadata.path)? {
@@ -1923,6 +1987,7 @@ impl FleetfilesReplica {
             metadata.tombstone,
         )?;
         self.logical_changes.send_replace(());
+        self.pins_changed().notify_one();
         Ok(true)
     }
 
@@ -1944,6 +2009,7 @@ impl FleetfilesReplica {
         if device.is_empty() || device.len() > 512 {
             return Err("invalid Fleetfiles replica receipt device".into());
         }
+        self.logical_changes.send_replace(());
         self.connection
             .lock()
             .execute(
@@ -1963,8 +2029,8 @@ impl FleetfilesReplica {
         self.connection
             .lock()
             .query_row(
-                "SELECT COUNT(*) FROM replica_receipts
-                 WHERE path=?1 AND counter=?2 AND actor=?3",
+                "SELECT COUNT(DISTINCT device) FROM replica_receipts JOIN version_history USING(sha256,size)
+                 WHERE version_history.path=?1 AND version_history.counter=?2 AND version_history.actor=?3",
                 params![path, version.counter, version.actor],
                 |row| row.get(0),
             )
@@ -2004,13 +2070,15 @@ impl FleetfilesReplica {
             pending.push(match kind.as_str() {
                 "file" => LocalMutation::File {
                     operation,
+                    source: match self.queued_content_source(&connection,&path,size,sha256.as_deref()){
+                        Ok(source)=>source,
+                        Err(e)=>{
+                            connection.execute("INSERT OR REPLACE INTO file_issues VALUES (?1,?2,unixepoch())",params![path,e]).map_err(recovery::err)?;
+                            connection.execute("UPDATE content_version_queue SET queued_at=unixepoch()+1 WHERE target=?1 AND path=?2 AND counter=?3 AND actor=?4",params![target,path,version.counter,version.actor]).map_err(recovery::err)?;
+                            continue
+                        }
+                    },
                     version,
-                    source: self.queued_content_source(
-                        &connection,
-                        &path,
-                        size,
-                        sha256.as_deref(),
-                    )?,
                     path,
                     size,
                     sha256: sha256.ok_or("queued Fleetfiles file has no content hash")?,
@@ -2051,16 +2119,7 @@ impl FleetfilesReplica {
             )
             .map_err(|error| format!("acknowledge Fleetfiles replica: {error}"))?;
         if let Some(hash) = sha256 {
-            let still_queued: bool = connection
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM content_version_queue WHERE sha256=?1)",
-                    params![hash],
-                    |row| row.get(0),
-                )
-                .unwrap_or(true);
-            if !still_queued {
-                let _ = std::fs::remove_file(self.outbound_content_path(hash));
-            }
+            self.release_snapshot(&connection, hash);
         }
         Ok(())
     }
@@ -2083,6 +2142,7 @@ impl FleetfilesReplica {
         actor: &str,
         reconcile_only: bool,
     ) -> Result<Option<LocalMutation>, String> {
+        let _guard = self.recovery.writes.lock();
         let relative = portable_relative(&self.root, path)?;
         if relative.is_empty() || relative.starts_with(".allmystuff-staging/") {
             return Ok(None);
@@ -2100,7 +2160,7 @@ impl FleetfilesReplica {
             use std::os::windows::fs::MetadataExt;
             !metadata.is_dir()
                 && (metadata.file_attributes() & 0x0040_1000 != 0
-                    || crate::windows_cloud_files::is_in_sync(path))
+                    || (!reconcile_only && crate::windows_cloud_files::is_in_sync(path)))
         }) {
             return Ok(None);
         }
@@ -2151,25 +2211,42 @@ impl FleetfilesReplica {
                     && *old_tombstone == tombstone
             })
         {
+            if let Some(hash) = &sha256 {
+                recovery::remember(&connection, &relative, path, hash, size)?
+            }
             return Ok(None);
         }
-        // Another replica can remove a logical path while its unchanged bytes
-        // are still on this device. Startup inventory must not republish them.
-        if reconcile_only && kind == "file" && existing.is_some_and(|entry| entry.5) {
-            let unchanged = connection
-                .query_row(
-                    "SELECT size=?2 AND sha256=?3 FROM version_history
-                 WHERE path=?1 AND kind='file' AND tombstone=0
-                 ORDER BY counter DESC,actor DESC LIMIT 1",
-                    params![relative, size, sha256],
-                    |row| row.get::<_, bool>(0),
-                )
-                .optional()
-                .map_err(|error| format!("read Fleetfiles file before deletion: {error}"))?;
-            if unchanged == Some(true) {
+        if tombstone
+            && (reconcile_only
+                || existing.is_none()
+                || !self.root.is_dir()
+                || connection
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM local_evictions WHERE path=?1)",
+                        [&relative],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(|e| e.to_string())?)
+        {
+            return Ok(None);
+        }
+        if let Some(hash) = &sha256 {
+            if existing.is_some()
+                && recovery::previous(&connection, &relative, size, hash, reconcile_only)?
+            {
                 return Ok(None);
             }
         }
+        drop(connection);
+        // The durable intent and ledger must never depend on a mutable path.
+        let mut source = path.to_path_buf();
+        if let Some(hash) = &sha256 {
+            self.ensure_outbound_body(path, size, hash)?;
+            source = self
+                .verified_source(hash, size, true)?
+                .unwrap_or_else(|| self.outbound_content_path(hash));
+        }
+        let connection = self.connection.lock();
         let counter: u64 = connection
             .query_row(
                 "SELECT COALESCE(MAX(counter), 0) + 1 FROM path_versions",
@@ -2181,15 +2258,33 @@ impl FleetfilesReplica {
             counter,
             actor: actor.to_string(),
         };
-        put_version(
-            &connection,
-            &relative,
-            &version,
-            kind,
-            size,
-            sha256.as_deref(),
-            tombstone,
+        let tx = connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        put_metadata_version(
+            &tx,
+            &FleetfilesMetadata {
+                operation: operation_id(&version, &relative),
+                path: relative.clone(),
+                version: version.clone(),
+                kind: kind.into(),
+                size,
+                sha256: sha256.clone(),
+                tombstone,
+            },
         )?;
+        tx.execute(
+            "INSERT INTO local_outbox VALUES(?1,?2,?3)",
+            params![relative, counter, actor],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(hash) = &sha256 {
+            recovery::remember(&tx, &relative, path, hash, size)?;
+        } else {
+            tx.execute("DELETE FROM working_versions WHERE path=?1", [&relative])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         drop(connection);
         self.logical_changes.send_replace(());
         let operation = operation_id(&version, &relative);
@@ -2200,7 +2295,7 @@ impl FleetfilesReplica {
                 path: relative,
                 size,
                 sha256: sha256.expect("file hash"),
-                source: path.to_path_buf(),
+                source,
             },
             "directory" => LocalMutation::Directory {
                 operation,
@@ -2231,7 +2326,7 @@ impl FleetfilesReplica {
             let connection = self.connection.lock();
             read_current(&connection, &path)?
         };
-        let mut materialize = !cache_only;
+        let mut materialize = !cache_only && !self.evicted(&path)?;
         if let Some(current) = current {
             if current.version > version {
                 let known_history: bool = self
@@ -2279,6 +2374,7 @@ impl FleetfilesReplica {
                 }
             }
         }
+        self.expire(std::time::Duration::from_secs(120));
         let mut inbound = self.inbound.lock();
         if inbound.len() >= MAX_INBOUND
             && !inbound.contains_key(&(from.to_string(), operation.clone()))
@@ -2288,7 +2384,7 @@ impl FleetfilesReplica {
         let staging = self
             .root
             .join(".allmystuff-staging")
-            .join(safe_operation_name(&operation));
+            .join(safe_operation_name(&format!("{from}:{operation}")));
         let file = OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -2299,6 +2395,7 @@ impl FleetfilesReplica {
         inbound.insert(
             (from.to_string(), operation),
             Inbound {
+                touched: std::time::Instant::now(),
                 path,
                 version,
                 size,
@@ -2344,10 +2441,14 @@ impl FleetfilesReplica {
             .write_all(data)
             .map_err(|error| format!("write Fleetfiles chunk: {error}"))?;
         transfer.received = end;
+        if !data.is_empty() {
+            transfer.touched = std::time::Instant::now();
+        }
         Ok(())
     }
 
     pub fn commit_file(&self, from: &str, operation: &str) -> Result<String, String> {
+        let _guard = self.recovery.writes.lock();
         let key = (from.to_string(), operation.to_string());
         let mut transfer = self
             .inbound
@@ -2407,6 +2508,23 @@ impl FleetfilesReplica {
             )?;
         }
         if !transfer.materialize
+            && !transfer.cache_only
+            && current
+                .as_ref()
+                .is_none_or(|v| v.version < transfer.version)
+        {
+            put_version(
+                &connection,
+                &transfer.path,
+                &transfer.version,
+                "file",
+                transfer.size,
+                Some(&transfer.sha256),
+                false,
+            )?;
+            self.logical_changes.send_replace(());
+        }
+        if !transfer.materialize
             || current.is_some_and(|current| current.version > transfer.version)
         {
             append_version_history(
@@ -2426,7 +2544,15 @@ impl FleetfilesReplica {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("create Fleetfiles parent: {error}"))?;
         }
+        recovery::preserve(&connection, &transfer.path, &target, Some(&transfer.sha256))?;
         replace_file(&transfer.staging, &target)?;
+        recovery::remember(
+            &connection,
+            &transfer.path,
+            &target,
+            &transfer.sha256,
+            transfer.size,
+        )?;
         put_version(
             &connection,
             &transfer.path,
@@ -2436,11 +2562,14 @@ impl FleetfilesReplica {
             Some(&transfer.sha256),
             false,
         )?;
+        drop(connection);
+        self.pins_changed().notify_one();
         self.logical_changes.send_replace(());
         Ok(transfer.path)
     }
 
     pub fn apply_directory(&self, version: VersionStamp, path: &str) -> Result<bool, String> {
+        let _guard = self.recovery.writes.lock();
         validate_portable_path(path)?;
         if let Some(current) = read_current(&self.connection.lock(), path)? {
             if current.version > version {
@@ -2478,6 +2607,7 @@ impl FleetfilesReplica {
     }
 
     pub fn apply_delete(&self, version: VersionStamp, path: &str) -> Result<bool, String> {
+        let _guard = self.recovery.writes.lock();
         validate_portable_path(path)?;
         if let Some(current) = read_current(&self.connection.lock(), path)? {
             if current.version > version {
@@ -2500,8 +2630,17 @@ impl FleetfilesReplica {
         }
         let target = resolve_portable(&self.root, path)?;
         match std::fs::symlink_metadata(&target) {
-            Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(&target),
-            Ok(_) => std::fs::remove_file(&target),
+            Ok(metadata) if metadata.is_dir() => match std::fs::remove_dir(&target) {
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                    self.issue(path, "Folder kept because it still contains files");
+                    return Ok(false);
+                }
+                other => other,
+            },
+            Ok(_) => {
+                recovery::preserve(&self.connection.lock(), path, &target, None)?;
+                std::fs::remove_file(&target)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
         }
@@ -2520,18 +2659,10 @@ impl FleetfilesReplica {
     }
 
     fn has_local_content(&self, sha256: &str, size: u64) -> bool {
-        let replica: Option<String> = self
-            .connection
-            .lock()
-            .query_row(
-                "SELECT path FROM content_replicas WHERE sha256=?1 AND size=?2 LIMIT 1",
-                params![sha256, size],
-                |row| row.get(0),
-            )
-            .optional()
+        self.verified_source(sha256, size, true)
             .ok()
-            .flatten();
-        replica.is_some_and(|path| Path::new(&path).is_file())
+            .flatten()
+            .is_some()
     }
 
     pub(crate) fn local_body_source(
@@ -2539,47 +2670,10 @@ impl FleetfilesReplica {
         sha256: &str,
         size: u64,
     ) -> Result<Option<PathBuf>, String> {
-        validate_hash(sha256)?;
-        let connection = self.connection.lock();
-        let replica = connection
-            .query_row(
-                "SELECT path FROM content_replicas WHERE sha256=?1 AND size=?2
-                 ORDER BY verified_at DESC LIMIT 1",
-                params![sha256, size],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|error| format!("locate Fleetfiles content body: {error}"))?;
-        let cached = connection
-            .query_row(
-                "SELECT path FROM content_cache WHERE sha256=?1 AND size=?2",
-                params![sha256, size],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(|error| format!("locate Fleetfiles cached body: {error}"))?;
-        drop(connection);
-        if let Some(path) = replica.filter(|path| Path::new(path).is_file()) {
-            return Ok(Some(PathBuf::from(path)));
+        if let Some(p) = self.verified_source(sha256, size, false)? {
+            return Ok(Some(p));
         }
-        let Some(path) = cached else {
-            return self.recover_materialized_body(sha256, size);
-        };
-        if !Path::new(&path).is_file() {
-            let _ = self.connection.lock().execute(
-                "DELETE FROM content_cache WHERE sha256=?1 AND path=?2",
-                params![sha256, path],
-            );
-            return self.recover_materialized_body(sha256, size);
-        }
-        self.connection
-            .lock()
-            .execute(
-                "UPDATE content_cache SET accessed_at=unixepoch() WHERE sha256=?1",
-                params![sha256],
-            )
-            .map_err(|error| format!("touch Fleetfiles cached body: {error}"))?;
-        Ok(Some(PathBuf::from(path)))
+        self.recover_materialized_body(sha256, size)
     }
 
     fn recover_materialized_body(
@@ -2587,20 +2681,10 @@ impl FleetfilesReplica {
         sha256: &str,
         size: u64,
     ) -> Result<Option<PathBuf>, String> {
-        // Windows' namespace contains placeholders: opening one here would
-        // recursively ask this same provider to hydrate its missing body.
-        #[cfg(windows)]
-        {
-            let _ = (sha256, size);
-            Ok(None)
-        }
-        #[cfg(not(windows))]
-        {
-            self.recover_physical_body(sha256, size)
-        }
+        // Never open a placeholder from its own Cloud Files callback.
+        self.recover_physical_body(sha256, size)
     }
 
-    #[cfg(any(not(windows), test))]
     fn recover_physical_body(&self, sha256: &str, size: u64) -> Result<Option<PathBuf>, String> {
         let paths = {
             let connection = self.connection.lock();
@@ -2619,8 +2703,9 @@ impl FleetfilesReplica {
         for path in paths {
             validate_portable_path(&path)?;
             let candidate = self.root.join(&path);
-            if !std::fs::symlink_metadata(&candidate)
-                .is_ok_and(|meta| meta.is_file() && meta.len() == size)
+            if !resident(&candidate)
+                || !std::fs::symlink_metadata(&candidate)
+                    .is_ok_and(|meta| meta.is_file() && meta.len() == size)
             {
                 continue;
             }
@@ -2630,7 +2715,7 @@ impl FleetfilesReplica {
             if !candidate.starts_with(&root) {
                 continue;
             }
-            if hash_file(&candidate)? != (size, sha256.to_string()) {
+            if !self.verify(&candidate, size, sha256) {
                 continue;
             }
             self.persist_cached_content(&candidate, size, sha256)?;
@@ -2658,7 +2743,7 @@ impl FleetfilesReplica {
             .ok_or("Fleetfiles body cache target has no parent")?;
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("create Fleetfiles body cache shard: {error}"))?;
-        if !target.is_file() {
+        if !self.verify_immutable(&target, size, sha256) {
             std::fs::copy(source, &target)
                 .map_err(|error| format!("cache Fleetfiles body: {error}"))?;
         }
@@ -2706,7 +2791,7 @@ impl FleetfilesReplica {
                     |row| row.get::<_, i64>(0),
                 )
                 .unwrap_or(0);
-            let keep_newest = kept == 0;
+            let keep_newest = kept == 0 || hash == sha256;
             let keep = keep_newest
                 || (accessed >= cutoff
                     && kept < BODY_CACHE_ENTRIES
@@ -2832,7 +2917,6 @@ fn queue_metadata_on(
     ).map(|_|()).map_err(|error|format!("queue Fleetfiles metadata: {error}"))
 }
 
-#[cfg(windows)]
 fn put_metadata_version(
     connection: &Connection,
     metadata: &FleetfilesMetadata,
@@ -4404,6 +4488,9 @@ mod tests {
         let replica = FleetfilesReplica::memory(root.clone());
         let mutation = replica.capture(&file, "local-device").unwrap().unwrap();
         replica.queue_for("offline-peer", &mutation).unwrap();
+        replica
+            .published(&FleetfilesMetadata::from_mutation(&mutation))
+            .unwrap();
 
         std::fs::write(&file, b"second body").unwrap();
         let pending = replica.pending_for("offline-peer", 8).unwrap();

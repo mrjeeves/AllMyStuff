@@ -96,6 +96,8 @@ mod direct;
 #[path = "toolbox_mesh.rs"]
 mod toolbox_mesh;
 
+mod fleetfiles_sync;
+
 pub struct Mesh {
     client: Arc<ControlClient>,
     /// The media plane's dedicated daemon connection: frame chunks ride it
@@ -196,6 +198,9 @@ pub struct Mesh {
     /// transactions, so peers never count this machine as holding a replica.
     fleetfiles_available: bool,
     fleetfiles_transfer_gate: Arc<Semaphore>,
+    fleetfiles_fetches: [tokio::sync::Mutex<()>; 32],
+    fleetfiles_retry: tokio::sync::Notify,
+    fleetfiles_repair: tokio::sync::Notify,
     fleetfiles_waiters: Mutex<HashMap<(String, String), oneshot::Sender<FleetfilesMessage>>>,
     fleetfiles_draining: Mutex<HashSet<String>>,
     /// User-initiated scans/transfers, keyed by UI-minted id. The flag makes
@@ -2443,6 +2448,9 @@ impl Mesh {
             fleetfiles: Arc::new(fleetfiles),
             fleetfiles_available,
             fleetfiles_transfer_gate: Arc::new(Semaphore::new(2)),
+            fleetfiles_fetches: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
+            fleetfiles_retry: Default::default(),
+            fleetfiles_repair: Default::default(),
             fleetfiles_waiters: Mutex::new(HashMap::new()),
             fleetfiles_draining: Mutex::new(HashSet::new()),
             drive_relationships: Mutex::new(drive_relationships),
@@ -3592,6 +3600,7 @@ impl Mesh {
         match watcher {
             Ok(changes) => {
                 let mesh = self.clone();
+                let runtime = tokio::runtime::Handle::current();
                 let _ = std::thread::Builder::new()
                     .name("amst-fleetfiles-watch".into())
                     .spawn(move || {
@@ -3601,14 +3610,19 @@ impl Mesh {
                         loop {
                             match changes.recv_timeout(Duration::from_millis(100)) {
                                 Ok(change) => {
-                                    if pending.len() < MAX_PENDING || pending.contains_key(&change.path) {
+                                    if pending.len() < MAX_PENDING
+                                        || pending.contains_key(&change.path)
+                                    {
                                         let deadline = Instant::now() + SETTLE;
-                                        pending.entry(change.path).and_modify(|pending| {
-                                            pending.0 = deadline;
-                                            pending.1 &= change.reconcile_only;
-                                        }).or_insert((deadline, change.reconcile_only));
+                                        pending
+                                            .entry(change.path)
+                                            .and_modify(|pending| {
+                                                pending.0 = deadline;
+                                                pending.1 &= change.reconcile_only;
+                                            })
+                                            .or_insert((deadline, change.reconcile_only));
                                     } else {
-                                        tracing::warn!("Fleetfiles watcher coalescer reached its bounded path limit; reconciliation is required");
+                                        mesh.fleetfiles.request_scan();
                                     }
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -3622,20 +3636,21 @@ impl Mesh {
                                 .collect::<Vec<_>>();
                             for (path, reconcile_only) in ready {
                                 pending.remove(&path);
-                                let mesh = mesh.clone();
-                                crate::spawn(async move {
-                                    if let Err(error) = mesh.replicate_fleetfiles_change(path, reconcile_only).await {
-                                        tracing::warn!("Fleetfiles change was not replicated: {error}");
-                                    }
-                                });
-                            }
-                            if mesh.fleetfiles.take_overflow() {
-                                tracing::warn!("Fleetfiles watcher overflowed its bounded queue; reconciliation is required");
+                                if let Err(error) = runtime.block_on(
+                                    mesh.clone()
+                                        .replicate_fleetfiles_change(path.clone(), reconcile_only),
+                                ) {
+                                    mesh.fleetfiles.issue(&path.to_string_lossy(), &error);
+                                    mesh.fleetfiles.request_scan();
+                                }
                             }
                         }
                     });
             }
             Err(error) => tracing::warn!("couldn't watch Fleetfiles changes: {error}"),
+        }
+        if self.fleetfiles_available {
+            self.start_fleetfiles_repair();
         }
         let native_mesh = self.clone();
         crate::spawn(async move {
@@ -3654,12 +3669,23 @@ impl Mesh {
                 }
             }
             if let Some(root) = fleetfiles {
-                if let Err(error) = native_mesh
-                    .drive_mounts
-                    .mount_fleetfiles(native_mesh.clone(), root)
-                    .await
-                {
-                    tracing::warn!("couldn't mount Fleetfiles: {error}");
+                let mut guard = Some(_native_startup);
+                let mut delay = 2;
+                loop {
+                    let result = native_mesh
+                        .drive_mounts
+                        .mount_fleetfiles(native_mesh.clone(), root.clone())
+                        .await;
+                    drop(guard.take());
+                    match result {
+                        Ok(_) => {
+                            native_mesh.fleetfiles.set_mount_error(None);
+                            break;
+                        }
+                        Err(error) => native_mesh.fleetfiles.set_mount_error(Some(error)),
+                    }
+                    tokio::select! {_=tokio::time::sleep(Duration::from_secs(delay))=>{},_=native_mesh.fleetfiles_retry.notified()=>{}}
+                    delay = (delay * 2).min(30);
                 }
             }
         });
@@ -17232,21 +17258,17 @@ impl Mesh {
             .filter(|allocation| allocation.enabled)
             .collect::<Vec<_>>();
         let replica_count = snapshot.policy.value.replicas.max(1);
-        let failure_domains = enabled
-            .iter()
-            .map(|allocation| allocation.device.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        if failure_domains.len() < usize::from(replica_count) {
-            return 0;
+        let mut budgets = HashMap::new();
+        for allocation in enabled {
+            *budgets
+                .entry(pubkey_part(&allocation.device))
+                .or_insert(0u128) += u128::from(allocation.quota_bytes);
         }
-        let allocated = enabled.iter().fold(0_u128, |total, allocation| {
-            total.saturating_add(u128::from(allocation.quota_bytes))
-        });
-        let after_reserve = allocated.saturating_mul(u128::from(
-            100_u8.saturating_sub(snapshot.policy.value.reserve_percent),
-        )) / 100;
-        let protected = after_reserve / u128::from(replica_count);
-        protected.min(u128::from(u64::MAX)) as u64
+        fleetfiles_sync::protected_capacity(
+            budgets.into_values().collect(),
+            replica_count,
+            snapshot.policy.value.reserve_percent,
+        )
     }
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -17286,6 +17308,7 @@ impl Mesh {
             "plan": self.storage_plan.snapshot(),
             "profiles": self.service_profiles.snapshot(),
             "mount": mount,
+            "mountError": self.fleetfiles.mount_error(),
             "logicalUsedBytes": used,
             "attachmentUsedBytes": attachments,
             "protectedCapacityBytes": self.fleetfiles_capacity(),
@@ -17328,6 +17351,12 @@ impl Mesh {
         size: u64,
         sha256: &str,
     ) -> Result<(), String> {
+        let key = sha256
+            .bytes()
+            .fold(0usize, |h, c| h.wrapping_mul(31).wrapping_add(c as usize));
+        let _fetch = self.fleetfiles_fetches[key % self.fleetfiles_fetches.len()]
+            .lock()
+            .await;
         if self.fleetfiles.has_body(sha256, size) {
             return Ok(());
         }
@@ -17392,7 +17421,7 @@ impl Mesh {
                         size,
                         sha256: sha256.to_string(),
                     },
-                    Duration::from_secs(60 * 60),
+                    Duration::from_secs(10),
                 )
                 .await
                 .and_then(committed_result);
@@ -17413,17 +17442,32 @@ impl Mesh {
     }
 
     pub async fn fleetfiles_materialize(&self, path: String) -> Result<Value, String> {
-        if let Some(materialized) = self.fleetfiles.materialize(&path)? {
-            return Ok(json!({ "path": materialized }));
-        }
-        if let Some((version, size, sha256)) = self.fleetfiles.current_file_version(&path)? {
-            if sha256.is_empty() {
-                return Err("current Fleetfiles file has no content hash".into());
+        let expected = self.fleetfiles.current_file_version(&path)?;
+        let try_local = || {
+            let replica = self.fleetfiles.clone();
+            let path = path.clone();
+            let expected = expected.clone();
+            tokio::task::spawn_blocking(move || {
+                replica.materialize_version(&path, expected.as_ref().map(|v| &v.0))
+            })
+        };
+        let mut result = try_local().await.map_err(|e| e.to_string())??;
+        if result.is_none() {
+            let (version, size, hash) = expected
+                .as_ref()
+                .ok_or("This Fleetfiles item no longer exists")?;
+            if let Err(e) = self
+                .fetch_fleetfiles_body(&path, version, *size, hash)
+                .await
+            {
+                self.fleetfiles.issue(&path, &e);
+                return Err(e);
             }
-            self.fetch_fleetfiles_body(&path, &version, size, &sha256)
-                .await?;
+            result = try_local().await.map_err(|e| e.to_string())??;
         }
-        Ok(json!({ "path": self.fleetfiles.materialize(&path)? }))
+        let local = result.ok_or("The requested version is unavailable on this device")?;
+        self.fleetfiles.clear_transient(&path);
+        Ok(json!({"path":local}))
     }
 
     pub async fn fleetfiles_recover_body(
@@ -17453,16 +17497,28 @@ impl Mesh {
     }
 
     #[cfg(windows)]
+    pub(crate) fn cloud_version(
+        &self,
+        path: &str,
+    ) -> Result<(crate::fleetfiles::VersionStamp, u64, String), String> {
+        self.fleetfiles
+            .current_file_version(path)?
+            .ok_or_else(|| "That Fleetfiles file no longer exists".to_string())
+    }
+    #[cfg(windows)]
     pub(crate) async fn cloud_fleetfiles_read(
         &self,
         path: &str,
         offset: u64,
         length: u64,
+        expected: &(crate::fleetfiles::VersionStamp, u64, String),
     ) -> Result<Vec<u8>, String> {
-        let (version, size, hash) = self
-            .fleetfiles
-            .current_file_version(path)?
-            .ok_or("that Fleetfiles file no longer exists")?;
+        let (version, size, hash) = expected.clone();
+        if &self.cloud_version(path)? != expected {
+            return Err(
+                "The file changed during download. Reopen it to get the new version.".into(),
+            );
+        }
         self.fetch_fleetfiles_body(path, &version, size, &hash)
             .await?;
         let source = self
@@ -17498,11 +17554,6 @@ impl Mesh {
         from: String,
         to: Option<String>,
     ) -> Result<(), String> {
-        let _permit = self
-            .fleetfiles_transfer_gate
-            .acquire()
-            .await
-            .map_err(|_| "Fleetfiles scheduler stopped")?;
         let local = self
             .resolve_local_id()
             .await
@@ -17679,7 +17730,12 @@ impl Mesh {
         let (size, sha256) = self.fleetfiles.file_version(&path, &version)?;
         self.fetch_fleetfiles_body(&path, &version, size, &sha256)
             .await?;
-        Ok(json!({ "path": self.fleetfiles.restore_version(&path, &version)? }))
+        let restored = self.fleetfiles.restore_version(&path, &version)?;
+        let actor = self.local_node_id().ok_or("The local node is not ready")?;
+        self.fleetfiles
+            .capture(std::path::Path::new(&restored), pubkey_part(&actor))?;
+        self.fleetfiles_repair.notify_one();
+        Ok(json!({"path":restored}))
     }
 
     async fn local_may_manage_storage(&self) -> bool {
@@ -21298,11 +21354,6 @@ impl Mesh {
         path: PathBuf,
         reconcile_only: bool,
     ) -> Result<(), String> {
-        let _permit = self
-            .fleetfiles_transfer_gate
-            .acquire()
-            .await
-            .map_err(|_| "Fleetfiles transfer scheduler stopped")?;
         self.reconcile_local_storage_allocations();
         let actor = self
             .resolve_local_id()
@@ -21319,11 +21370,10 @@ impl Mesh {
         })
         .await
         .map_err(|error| format!("Fleetfiles capture worker stopped: {error}"))??;
-        let Some(mutation) = mutation else {
-            return Ok(());
-        };
-
-        self.publish_fleetfiles_change(mutation).await
+        if mutation.is_some() {
+            self.fleetfiles_repair.notify_one();
+        }
+        Ok(())
     }
 
     async fn publish_fleetfiles_change(
@@ -21333,14 +21383,24 @@ impl Mesh {
         if let LocalMutation::Delete { path, .. } = &mutation {
             self.chat_file_deleted(path);
         }
-        let local = self.local_node_id().unwrap_or_default();
+        let local = self
+            .local_node_id()
+            .ok_or("Waiting for Fleetfiles identity")?;
+        if local.is_empty() {
+            return Err("Waiting for Fleetfiles identity".into());
+        }
         let plan = self.storage_plan.snapshot();
         let local_is_allocated = plan
             .allocations
             .iter()
             .any(|allocation| allocation.enabled && same_node(&allocation.device, &local));
         let local_is_replica = if local_is_allocated {
-            match self.fleetfiles.persist_mutation_content(&mutation) {
+            let replica = self.fleetfiles.clone();
+            let body = mutation.clone();
+            match tokio::task::spawn_blocking(move || replica.persist_mutation_content(&body))
+                .await
+                .map_err(|e| e.to_string())?
+            {
                 Ok(stored) => stored,
                 Err(error) => {
                     tracing::warn!("could not place local Fleetfiles content: {error}");
@@ -21371,7 +21431,7 @@ impl Mesh {
             .allocations
             .into_iter()
             .filter(|allocation| allocation.enabled && !same_node(&allocation.device, &local))
-            .map(|allocation| allocation.device)
+            .map(|allocation| pubkey_part(&allocation.device).to_string())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
@@ -21429,37 +21489,14 @@ impl Mesh {
         for target in &metadata_targets {
             self.fleetfiles.queue_metadata(target, &metadata)?;
         }
-        let mut send_error = None;
-        for target in &metadata_targets {
-            let online = evidence
-                .get(pubkey_part(target))
-                .is_some_and(|(online, _)| *online);
-            if online && self.peer_supports_feature(target, FEATURE_FLEETFILES_LEDGER) {
-                match self.send_fleetfiles_metadata(target, &metadata).await {
-                    Ok(()) => self.fleetfiles.acknowledge_metadata(target, &metadata)?,
-                    Err(error) => {
-                        send_error = Some(error);
-                    }
-                }
+        self.fleetfiles.published(&metadata)?;
+        metadata_targets.extend(targets);
+        for target in metadata_targets {
+            if evidence.get(pubkey_part(&target)).is_some_and(|e| e.0) {
+                self.schedule_fleetfiles_drain(&target);
             }
         }
-        for target in targets {
-            let online = evidence
-                .get(pubkey_part(&target))
-                .is_some_and(|(online, _)| *online);
-            if online {
-                match self.send_fleetfiles_mutation(&target, &mutation).await {
-                    Ok(()) => {
-                        self.fleetfiles.record_replica_receipt(&target, &mutation)?;
-                        self.fleetfiles.acknowledge(&target, &mutation)?;
-                    }
-                    Err(error) => {
-                        send_error = Some(error);
-                    }
-                }
-            }
-        }
-        send_error.map_or(Ok(()), Err)
+        Ok(())
     }
     /// Drain only when presence tells us the peer is reachable. The per-peer
     /// guard prevents duplicate presence frames from creating overlapping
@@ -21498,11 +21535,6 @@ impl Mesh {
                     && !same_node(&allocation.device, &local)
                     && same_node(&allocation.device, target)
             });
-        let _permit = self
-            .fleetfiles_transfer_gate
-            .acquire()
-            .await
-            .map_err(|_| "Fleetfiles transfer scheduler stopped")?;
         let supports_ledger = self.peer_supports_feature(target, FEATURE_FLEETFILES_LEDGER);
         if supports_ledger {
             loop {
@@ -21556,11 +21588,26 @@ impl Mesh {
             if pending.is_empty() {
                 break;
             }
+            let mut failure = None;
             for mutation in &pending {
-                self.send_fleetfiles_mutation(target, mutation).await?;
+                let _permit = self
+                    .fleetfiles_transfer_gate
+                    .acquire()
+                    .await
+                    .map_err(|_| "Fleetfiles transfer scheduler stopped")?;
+                let metadata = FleetfilesMetadata::from_mutation(mutation);
+                if let Err(e) = self.send_fleetfiles_mutation(target, mutation).await {
+                    self.fleetfiles.defer(target, &metadata, &e);
+                    failure = Some(e);
+                    continue;
+                }
+                self.fleetfiles.clear_transient(&metadata.path);
                 self.fleetfiles.record_replica_receipt(target, mutation)?;
                 self.fleetfiles.acknowledge(target, mutation)?;
                 tokio::task::yield_now().await;
+            }
+            if let Some(e) = failure {
+                return Err(e);
             }
             if pending.len() < BATCH {
                 break;
@@ -21748,28 +21795,6 @@ impl Mesh {
         Ok(())
     }
 
-    async fn send_fleetfiles_metadata(
-        &self,
-        peer: &str,
-        metadata: &FleetfilesMetadata,
-    ) -> Result<(), String> {
-        let bytes = serde_json::to_vec(metadata)
-            .map_err(|error| format!("encode Fleetfiles metadata: {error}"))?
-            .len();
-        self.pace_fleetfiles_metadata(peer, bytes).await;
-        let reply = self
-            .send_fleetfiles_and_wait(
-                peer,
-                &metadata.operation,
-                FleetfilesMessage::Metadata {
-                    metadata: metadata.clone(),
-                },
-                Duration::from_secs(30),
-            )
-            .await?;
-        committed_result(reply)
-    }
-
     async fn send_fleetfiles_mutation(
         &self,
         peer: &str,
@@ -21869,7 +21894,9 @@ impl Mesh {
                 }
 
                 let mut reader = ChunkReader::open(source)?;
+                let _activity = self.fleetfiles.upload(peer, operation, path, *size);
                 while let Some((offset, data)) = reader.next_chunk()? {
+                    _activity.update(offset);
                     if !cache_only {
                         self.pace_fleetfiles_content(peer, data.len()).await?;
                     }
@@ -21958,21 +21985,38 @@ impl Mesh {
                 "a Fleetfiles acknowledgement is already pending for that operation".into(),
             );
         }
-        if let Err(error) = self.send_fleetfiles_message(peer, message).await {
-            self.fleetfiles_waiters.lock().remove(&key);
-            return Err(error);
-        }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(_)) => {
-                self.fleetfiles_waiters.lock().remove(&key);
-                Err("Fleetfiles acknowledgement channel closed".into())
+        let mut rx = rx;
+        let body = format!("{operation}-body");
+        let result = async {
+            tokio::time::timeout(timeout, self.send_fleetfiles_message(peer, message))
+                .await
+                .map_err(|_| "Fleetfiles send timed out")??;
+            loop {
+                match tokio::time::timeout(timeout, &mut rx).await {
+                    Ok(reply) => {
+                        return reply
+                            .map_err(|_| "Fleetfiles acknowledgement channel closed".to_string())
+                    }
+                    Err(_)
+                        if operation.starts_with("body-fetch-")
+                            && self.fleetfiles.progressing(
+                                peer,
+                                &body,
+                                Duration::from_secs(25),
+                            ) =>
+                    {
+                        continue
+                    }
+                    Err(_) => return Err("Fleetfiles transfer stalled".into()),
+                }
             }
-            Err(_) => {
-                self.fleetfiles_waiters.lock().remove(&key);
-                Err("Fleetfiles replica did not acknowledge the operation in time".into())
-            }
         }
+        .await;
+        self.fleetfiles_waiters.lock().remove(&key);
+        if result.is_err() && operation.starts_with("body-fetch-") {
+            self.fleetfiles.discard_transfer(peer, &body);
+        }
+        result
     }
 
     fn local_has_fleetfiles_allocation(&self) -> bool {

@@ -15,6 +15,18 @@
   let password = $state("");
 
   const status = $derived(app.wifiStatus);
+  let disconnect = $state<{ node: string; ssid: string | null } | null>(null);
+  $effect(() => {
+    if (disconnect && (disconnect.node !== node || !status?.connected ||
+        disconnect.ssid !== (status.ssid ?? null) || app.wifiBusy)) disconnect = null;
+  });
+
+  function confirmDisconnect() {
+    if (!disconnect || disconnect.node !== node || !status?.connected ||
+        disconnect.ssid !== (status.ssid ?? null) || app.wifiBusy) return;
+    disconnect = null;
+    void app.disconnectKvmWifi(node);
+  }
   // The network THIS computer is on. Nearly always the one the KVM should
   // join, so it leads the list and pre-fills the field.
   const hostCurrent = $derived(app.wifiHostCurrent);
@@ -60,6 +72,7 @@
   }
 
   function connect(): void {
+    disconnect = null;
     void app.connectKvmWifi(node, ssid, password);
   }
 </script>
@@ -194,11 +207,19 @@
           {app.wifiBusy ? "Connecting…" : "Connect"}
         </button>
 
-        {#if status.connected}
+        {#if status.connected && disconnect}
+          <div class="disconnect" role="group" aria-labelledby="disconnect-warning">
+            <p id="disconnect-warning">
+              Disconnect from {disconnect.ssid || "Wi-Fi"}? The KVM may go offline.
+            </p>
+            <button class="btn" onclick={() => { disconnect = null; }}>Cancel</button>
+            <button class="btn danger" disabled={app.wifiBusy} onclick={confirmDisconnect}>Disconnect Wi-Fi</button>
+          </div>
+        {:else if status.connected}
           <button
             class="btn danger"
             disabled={app.wifiBusy}
-            onclick={() => app.promptDisconnectKvmWifi(node, status?.ssid ?? null)}
+            onclick={() => { disconnect = { node, ssid: status?.ssid ?? null }; }}
           >
             Disconnect
           </button>
@@ -209,6 +230,8 @@
 </div>
 
 <style>
+  .disconnect { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+  .disconnect p { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
   .wifi {
     width: min(26rem, 100%);
     box-sizing: border-box;

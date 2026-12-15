@@ -6522,13 +6522,6 @@ class AppStore {
     }
   }
 
-  promptDisconnectKvmWifi(nodeId: string, ssid: string | null): void {
-    const network = ssid ? `\"${ssid}\"` : "the current network";
-    if (window.confirm(`Disconnect this KVM from ${network}? It may go offline if Wi-Fi is its only connection.`)) {
-      void this.disconnectKvmWifi(nodeId);
-    }
-  }
-
   async disconnectKvmWifi(nodeId: string): Promise<void> {
     if (this.wifiBusy) return;
     this.wifiError = null;

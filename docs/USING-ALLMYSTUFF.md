@@ -250,7 +250,41 @@ scroll. The sidebar's **Mapped drives** section opens connected folders and
 groups **AllMyStuff** mappings separately from **Native mappings** added
 through the operating system. See [Map a drive or folder](#map-a-drive-or-folder).
 
+### Keep a file on this device
+
+In **Fleetfiles**, right-click the file or folder, press **Shift+F10**, or
+choose **…**. The menu names the device where the change applies.
+
+- **Download now** gets the current version. **Keep available offline** also
+  asks this device to keep getting new versions. Folders include future files.
+  Wait for **Kept offline** on the files before disconnecting.
+- **Stop keeping offline** leaves the working file in place. **Free up space**
+  releases replaceable local data. It leaves your fleet's allocated storage
+  and history alone. If the option is disabled, read the reason underneath.
+- **On this device** means a working copy is present. **In local storage**
+  means local storage can supply a copy when you open the file. **Online
+  only** needs another device. **Location unknown** means this device lacks
+  recent confirmation. Try **Download now** to request the exact version.
+- **Fleet sync** shows the storage confirmations known here. A file can be
+  available offline and still need another storage copy. Remote confirmations
+  age out after a day. An unconfirmed copy can still exist.
+
+Open **Activity** to see transfers you start and automatic Fleetfiles sync
+in one list. You can cancel an active transfer when available, retry sync,
+and review queued copies, problems and recent changes. Sleeping devices
+can have file list updates waiting even when no
+file transfers remain. **Retry sync** requests another scan and delivery
+attempt. If you see a file marked **(local edit …)**, compare it with the
+current version before deciding which one to keep.
+
 ### Work with files
+
+On Windows, right-click one Fleetfiles item and choose **Windows context
+menu…** for Explorer commands such as Properties. **Shift + right-click**
+goes straight to that menu for a local item. For an online-only file, choose
+**Download for Windows menu…** to get a local copy without launching the file.
+On macOS and Linux, use **Show in Finder** or **Show in Files** and right-click
+there. Downloading a file for these commands doesn't pin it.
 
 - Use **Ctrl+C**, **Ctrl+X**, and **Ctrl+V** to copy, cut, and paste. On macOS,
   use **Command** in place of **Ctrl**. Use **Delete** (or **Command+Delete**

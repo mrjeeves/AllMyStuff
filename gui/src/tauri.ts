@@ -724,6 +724,14 @@ export function fleetfilesVersionHistory(
   return requiredInvoke("fleetfiles_version_history", { path, cursor, limit });
 }
 
+export function fleetfilesActivity(paths: string[]): Promise<import("./files-availability").FleetfilesActivity> {
+  return requiredInvoke("fleetfiles_activity", { paths });
+}
+
+export function fleetfilesStorageAction(paths: string[], action: import("./files-availability").StorageAction): Promise<{completed?: number; failed?: string[]}> {
+  return requiredInvoke("fleetfiles_storage_action", { paths, action });
+}
+
 export function fleetfilesMaterialize(path: string): Promise<{ path: string | null }> {
   return requiredInvoke("fleetfiles_materialize", { path });
 }

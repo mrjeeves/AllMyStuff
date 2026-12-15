@@ -77,6 +77,10 @@ The node persists these distinct responsibilities:
 | path_versions | Current logical winner or tombstone for each managed path |
 | fleetfiles_path_search | Rebuildable trigram index over current logical paths |
 | version_history | Append-only metadata for every observed version |
+| working_versions | Last local working content and file stamp, separate from current metadata |
+| local_outbox | Captured versions awaiting placement and delivery scheduling |
+| file_intents / local_evictions | Device-local folder and file preferences, plus intentional working copy removals |
+| file_issues | Local recovery and conflict notices |
 | metadata_history_queue | Exact per-peer metadata versions not yet acknowledged |
 | content_version_queue | Exact per-target bodies not yet verified and acknowledged |
 | replica_receipts | Observed successful durable placements; never inferred from policy |
@@ -113,12 +117,21 @@ adjust individual contributions in Settings.
 ## Replication and reconnect recovery
 
 Local filesystem notifications and a bounded startup walk enter the same
-capture path. A file mutation is hashed, appended to the logical version
-ledger, snapshotted if an offline send needs stable bytes, and queued
-independently for:
+capture path. Capture verifies an immutable source and commits the local
+outbox entry in the same transaction as the ledger version. The worker
+places content, queues metadata for fleet members and schedules bodies for
+selected storage devices before retiring the outbox entry. Chat attachments
+use the same worker. A bounded placement review revisits locally authored
+files. Directory removal requires an empty folder. When a remote change
+would replace unrecorded working bytes, Fleetfiles saves a separate sibling
+and reports the conflict.
 
-1. namespace/history delivery to every fleet member; and
-2. content delivery only to selected enabled storage devices.
+Device preferences use the closest explicit path rule. Downloading and
+pinning use the same resolver as opening. Windows uses the Cloud Files pin
+and dehydrate operations. On other platforms a persistent local eviction
+record prevents the watcher from publishing a remote deletion. Listing
+checks file metadata and recorded working stamps. Opening verifies content
+and checks the requested version again after a fetch.
 
 Queues are append-only by **(target, path, counter, actor)**. Reconnect drains
 them in bounded batches until empty or until reachability/policy pauses the

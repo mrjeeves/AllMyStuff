@@ -8729,7 +8729,7 @@ impl Mesh {
         }
         if !self.peer_supports_feature(&node, allmystuff_protocol::FEATURE_DEVICE_SUPPORT) {
             return Err(
-                "update AllMyStuff on that computer to manage its support number and approvals"
+                "update AllMyStuff on that computer to manage its Connect Number and approvals"
                     .into(),
             );
         }
@@ -9003,7 +9003,7 @@ impl Mesh {
     pub async fn cec_ask_help(self: &Arc<Self>, on: bool) -> Result<Value, String> {
         self.cec_stop_asking_help().await;
         if on {
-            return Err("Connect using the support number instead.".into());
+            return Err("Enter the device’s nine-digit number instead.".into());
         }
         Ok(json!({ "asking": false }))
     }
@@ -9016,7 +9016,7 @@ impl Mesh {
     pub async fn cec_help_watch(self: &Arc<Self>, on: bool) -> Result<Value, String> {
         self.cec_stop_asking_help().await;
         if on {
-            return Err("Connect using the device's support number.".into());
+            return Err("Enter the device’s nine-digit number.".into());
         }
         Ok(json!({ "watching": false }))
     }
@@ -9036,7 +9036,7 @@ impl Mesh {
         let digits = crate::cec::number_digits(&number);
         if digits.len() != 9 {
             return Err(format!(
-                "'{number}' isn't a support number (9 digits, spacing optional)"
+                "'{number}' is invalid. Enter nine digits, with or without spaces."
             ));
         }
         // The area is where customers are — be on it before looking.
@@ -9046,7 +9046,7 @@ impl Mesh {
         let (_, watcher_config) = crate::cec::help_watch_network_config();
         self.cec_join_silent(&area, watcher_config).await?;
         let node = self.cec_member_by_number(&area, &digits).await.ok_or_else(|| {
-            format!("No device with support number {} is online. Ask them to show their number in Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
+            format!("No device with the number {} is online. Ask them to check their number in Support or check that their KVM is online, then try again.", crate::cec::grouped_number(&digits))
         })?;
         self.cec_dial_node(node, agent_name).await
     }
@@ -12159,7 +12159,7 @@ impl Mesh {
         if network == claim_code_network_id("") {
             return Err("enter the claim code shown on the device".into());
         }
-        tracing::info!("remote claim: joining rendezvous {network}");
+        tracing::info!("remote claim: joining private rendezvous");
         let _ = self
             .client
             .request(&Request::NetworkAdd {

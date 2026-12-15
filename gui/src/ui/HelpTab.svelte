@@ -88,7 +88,7 @@
     <SupportDial />
     {#if app.cecDialingNumber}
       <div class="dial-status">
-        <p class="notice" role="status">Finding that support number…</p>
+        <p class="notice" role="status">Looking up that Connect Number…</p>
         <button class="btn small" onclick={() => void app.cancelCecDial()}>Cancel</button>
       </div>
     {/if}
@@ -131,7 +131,7 @@
                 <b class="name">{name}<span class="host">{hostTail(name, c.hostname)}</span></b>
               </button>
               <span class="sub">
-                <span class="num" title={`Support number ${groupNumber(c.number)}`}>#{groupNumber(c.number)}</span>
+                <span class="num" title={`Connect Number ${groupNumber(c.number)}`}>#{groupNumber(c.number)}</span>
                 <span class="meta">· {lastUsedLabel(c.last_used)}</span>
               </span>
             {/if}

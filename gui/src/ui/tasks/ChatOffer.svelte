@@ -54,9 +54,9 @@
   {:else if kind==="site"}<button class="btn" onclick={()=>app.openTask("sites")}>Expose a Site first ↗</button>
   {:else if kind==="folder"}<p>Share a folder with this fleet first.</p>
   {:else if kind==="drive"}<p>Opens this device’s files for anyone with file access.</p>
-  {:else if kind==="support"}<strong>{support.formatted || support.error || "Getting your support number…"}</strong>
+  {:else if kind==="support"}<strong>{support.formatted || support.error || "Getting your Connect Number…"}</strong>
   {/if}
-  <p>{kind==="support"?"Everyone in this chat will see your number. You still approve each session.":"Everyone in this chat will see the card. Sending it leaves access permissions unchanged."}</p>
+  <p>{kind==="support"?"Everyone in this chat will see your Connect Number. You still approve each session.":"Everyone in this chat will see the card. Sending it leaves access permissions unchanged."}</p>
   {#if error}<p role="alert">{error}</p>{/if}
   <div class="row">
     {#if target && spec.cap}

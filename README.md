@@ -48,7 +48,7 @@ in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
 | Reach a computer from your phone | [Connect your browser](#connect-your-browser), then open **Remote control**, **Files & drives**, or **Terminal**. |
 | Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
 | Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
-| Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
+| Get help with this computer | Give a trusted helper your nine-digit [Connect Number](docs/USING-ALLMYSTUFF.md#support) and review their request. |
 
 Open **Chat** and pick a fleet on a shared mesh to start a conversation.
 If you can’t see each other, connect by number in Chat or Sharing.
@@ -84,30 +84,38 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. On the computer you want to reach, open **Settings → Fleet** and
-   start a fleet if you don’t already have one.
-   Open the [web app](https://allmystuff.works/app/) on your phone and
-   give the browser a name you’ll recognize.
-2. Join the same mesh on both devices at **Public (MyOwnMesh)**.
-   Pick a unique mesh name. **Anyone on that mesh can claim your browser
-   while the offer is active.**
-3. When you’re ready at the computer, choose **Publish for 5 minutes**
-   in the browser. On the computer, open **Settings → Fleet → Ready to claim**.
-   Verify the browser name, select **Claim**, then **Allow once and claim**
-   if prompted.
-4. On your phone, open **Remote control** and select the computer and display.
+1. **On your PC**, choose **Start a fleet**. If you're past setup, choose
+   **Overview → Add phone** on the computer that owns your fleet.
+2. **On your phone**, scan the first square with Camera or open
+   [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
+   Open the new icon and name your phone. A browser tab can have a separate
+   identity and miss alerts when closed.
+3. **On your PC**, click **I opened the app**. If asked, name this computer
+   and click **Show PC code**.
+4. **In AllMyStuff on your phone**, tap **Scan PC code**. Allow camera access
+   and point the phone at the new square. Only scan your own PC.
+5. **On your PC**, type the six digits from the phone and click **Add this phone**.
+   This gives the phone access to your devices. Keep both apps open.
+6. **On your phone**, tap **Turn on notifications**, then **Allow** if asked.
+   Look for the name of an online PC. [Keep it running](docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser)
+   for Chat alerts and call invitations while the phone app is closed.
+
+No camera? Choose **Use an ID instead** on both devices and enter the full
+private ID on your PC. If **Add phone** is missing, enter the ID under
+**Settings → Fleet → Claim a remote device**, choose **Claim device**, and
+approve once if asked. Never share the codes with anyone.
 
 ## Your first fleet
 
-1. Open AllMyStuff on two computers on the same local network. Give each
-   one a name you’ll recognize.
-2. On the first, choose **Start a fleet**, enter your own name as the
-   **Fleet owner name**, and choose **Start fleet**.
-3. On the second, choose **Join a fleet**. This makes it ready to claim.
-4. On the first, open **Overview → Needs attention**. Select the second
-   computer, verify its name, and choose **Claim**.
-5. Open **Remote control**, select the computer and a display, then
-   choose **Connect**.
+1. Open AllMyStuff on two computers on the same network.
+2. On the first, choose **Start a fleet → Link another computer**.
+3. On the second, choose **Join my fleet**. Name it and click **Make claimable**.
+4. On the first, check the name of each computer, then choose **Review → Claim**.
+5. Open **Remote control**, select the computer and a display, then choose **Connect**.
+
+Using one computer? On the **Link another computer** screen, choose
+**Start with just this computer**. Enter your computer’s name and your own
+name, then click **Start my fleet**. Add devices later from **Overview**.
 
 Skipped setup? Use **Settings → Fleet** to start a fleet and **Devices →
 Make claimable** on the second computer’s own card to offer it. For machines
@@ -127,7 +135,7 @@ See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
 | [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop out monitors, and manage [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) video, power, and install media. |
 | [Networking](docs/USING-ALLMYSTUFF.md#meshes) | Manage venues, meshes, and your fleet. |
 | [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
-| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a support number and the recipient's approval. |
+| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a Connect Number and the recipient's approval. |
 | [Sites](docs/USING-ALLMYSTUFF.md#sites) | Reach an authorized web service or other TCP service through a saved local address. |
 | [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |

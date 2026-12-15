@@ -20,7 +20,7 @@ you used. Press **/** on Overview to search. The Tasks sidebar stays with
 you on **Devices** too. At the bottom, open **Meshes** for quick switches
 or **This Device** to rename this computer and check its connections.
 
-- **Quick access** starts with your support number, a Performance preview,
+- **Quick access** starts with your Connect Number, a Performance preview,
   and a shortcut to **Settings → Agents**. An [Always On](#always-on)
   reminder can take the third spot until startup and the service are both on.
   A shortcut you pin there takes priority.
@@ -56,25 +56,28 @@ need to release or reclaim devices to refresh the grouping.
 
 ## First time setup
 
-Give **this device** a name you will recognize, such as Studio PC. Then
-choose how it should belong to a fleet.
+Choose **Join my fleet** if another computer will claim this one.
+Choose **Start a fleet** if this computer will be the first one.
 
-- **Start a fleet** on the first computer. Enter **your name** as the fleet
-  owner, then choose **Start fleet**. Studio PC is the computer's name.
-  Your name identifies its fleet.
-- **Join a fleet** on a computer you want to add. This makes the computer
-  claimable. Complete the claim from a computer already in your fleet.
+- **Phone** – [Add your phone](../README.md#connect-your-browser).
+  Install the Home Screen app first, then name the devices and link them.
+- **Second computer** – Choose **Link another computer**. On that second
+  computer, choose **Join my fleet**, name it and click **Make claimable**.
+  On the first computer, verify the second computer’s name, then click
+  **Review → Claim**. The first successful claim creates your fleet.
+- **Just this computer** – Choose **Link another computer → Start with just
+  this computer**. Enter a computer name and your own name as the owner.
+  Click **Start my fleet**.
 
-Choose **Skip tour** or interact elsewhere in the app to leave setup. You
-can start a fleet later under **Settings → Fleet → Fleet owner**. Use
-**This Device** in the sidebar to change this computer's name.
+You can **Skip for now**. Use **Overview → Add phone** to link a phone
+later, or start a solo fleet under **Settings → Fleet**.
 
 ## Add a computer to your fleet
 
-Install and open AllMyStuff on both computers on the same local network.
+Install and open AllMyStuff on both computers on the same trusted network.
 
-1. On the new computer, choose **Join a fleet** during setup. If you skipped
-   setup, open **Devices** and choose **Make claimable** on its own card.
+1. On the new computer, choose **Join my fleet → Make claimable**.
+   If you skipped setup, open **Devices** and choose **Make claimable** on its own card.
 2. On the computer already in your fleet, choose the new computer under
    **Overview → Needs attention**. You can also choose **Add device** from
    Overview or Remote control. If nothing is offering, this opens Fleet settings.
@@ -122,7 +125,7 @@ include their C/C++ runtime, including in portable downloads and self-updates.
 
 A remote claim ID adds a computer to your fleet. To work with someone
 else's computer while they keep ownership, use [Sharing](#share-with-another-person)
-or [Support](#support) with their nine-digit number.
+or [Support](#support) with their nine-digit Connect Number.
 
 ## Remote control
 
@@ -369,13 +372,14 @@ details.
 Use **Sharing** to give another fleet ongoing access. Every row is one
 of your computers. Each checked item is available to all current and future
 devices in the selected fleet. A shared mesh is enough to get started.
-You can also connect directly using a nine-digit number.
+You can also connect directly using a nine-digit Connect Number.
 
 ### Connect two fleets
 
-1. Select **Connect a fleet** in **Chat** or **Sharing**. One person copies
-   **Your number** and sends it to the other.
-2. Enter the other person’s nine-digit number and select **Send request**.
+1. In **Chat**, choose **Can’t see a fleet? → Connect by number**. In
+   **Sharing**, choose **Connect a fleet**. One person copies
+   **Your Connect Number** and sends it to the other.
+2. Enter the other person’s Connect Number and select **Send request**.
 3. Compare the codes on both computers. If they match and you recognize
    the other person, the recipient chooses **Connect fleets**. An owner or
    manager approves for the fleet. A standalone computer acts as a fleet of one.
@@ -441,7 +445,10 @@ entry. Open **Settings → Fleet** to manage your own fleet.
 
 Open **Tasks → Chat** and choose **My devices** or a fleet on a shared
 mesh. Both sides need a build with encrypted Chat. If you can’t see
-the fleet, choose **Connect by number** to request a direct connection.
+the fleet, choose **Can’t see a fleet?**. Use **Connect by number** to
+request a direct connection, or **Turn on or join a mesh** to find fleets on
+a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
+people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
 
 Expand a fleet to see its devices and who is online. Everyone in both
@@ -478,8 +485,11 @@ Read [Chat security and compatibility](CHAT.md) for the migration, key
 storage and limits. Leave Always On running to receive messages when the
 desktop app is closed.
 
-Choose **Start call** to open a room. Its live chat and file offers belong
-to that session and stay separate from the saved conversation.
+Choose **Start call** to open a room and send an invitation in Chat.
+Choose **Join** on the invitation. If you missed the live room invite,
+the host may need to approve you. The browser can join the text chat.
+Use the desktop app for voice and video. Live room chat and file offers
+belong to that session. The invitation stays in the saved conversation.
 
 Choose the smiley beside the message box to search for emoji, browse
 categories or change the skin tone. You can also paste emoji or use your
@@ -607,7 +617,21 @@ grants access. Review the request and verify the code inside AllMyStuff.
 
 ### Chat alerts for a closed browser
 
-Pair the browser with an online computer in your signed fleet. **Always On**
+For a new phone, follow [Connect your browser](../README.md#connect-your-browser).
+The first square opens the web app. Scan the second square inside AllMyStuff
+to link it to your PC. If the five minutes run out, choose **New code** on
+the computer and scan again. To resume on your phone, go to **Settings → Fleet**.
+
+Open AllMyStuff from the Home Screen before linking. A tab can be a
+different device. If you linked the tab first, the Home Screen app may
+ask you to link again. Allow notifications and wait for **Ready for Chat alerts**.
+The phone needs internet even when its screen is off. A call invitation
+triggers the same generic Chat alert as a message. Open Chat to join.
+The PC named there has accepted the phone’s subscription and is online.
+If it goes offline, wake it and open AllMyStuff. If you blocked alerts,
+allow them in your phone’s notification settings and reopen the app.
+
+**Always On**
 lets that computer receive Chat when you close its desktop window. In the
 web app, open **Settings → Notifications**, grant permission and enable
 **Chat** and **Chat when the app is closed**. Leave **Send from** on
@@ -709,10 +733,10 @@ overhead. Use **Manage meshes** to review this computer's joined networks.
 
 ## Support
 
-Open **Tasks → Support**. Your support number comes first. Select it to copy
+Open **Tasks → Support**. Your Connect Number comes first. Select it to copy
 the number. **Offer support** is on the right, or at the bottom on narrow
-screens. To help someone, enter your name and their nine-digit support
-number. They review your request before a connection opens. Reconnect from
+screens. To help someone, enter your name and their nine-digit
+Connect Number. They review your request before a connection opens. Reconnect from
 **Saved devices** or remove a saved device when you no longer need it.
 
 To receive help, share the number on the **Get help** tile with someone
@@ -745,11 +769,13 @@ opens its tools directly. Supported remote applications run on that
 computer and appear in their own windows on yours. Both people share the
 same desktop input, so coordinate before using the mouse or keyboard.
 
-### Support-number approval
+<a id="support-number-approval"></a>
+
+### Approve a support request
 
 In **Devices**, open the gear menu on this computer or an eligible PC or
 KVM in your fleet and select **Support**. The dialog
-shows **that device's number**. Share it with the person helping you, approve
+shows **that device’s Connect Number**. Share it with the person helping you, approve
 or decline a pending request, or choose **Approve current or next request**.
 With no request pending this opens a five-minute wait for one request.
 Pressing again refreshes that wait. One request consumes it and receives

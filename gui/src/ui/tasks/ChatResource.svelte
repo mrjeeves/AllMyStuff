@@ -64,7 +64,7 @@
 <div class="link">
   <div class="symbol"><Icon name={spec.icon} size={21}/></div>
   <div>
-    <small>{spec.title} · {self?"This device":node?.label??"Device unavailable"}</small>
+    <small>{support ? "Connect Number" : spec.title} · {self?"This device":node?.label??"Device unavailable"}</small>
     <strong>{support ? card.item.replace(/(\d{3})(?=\d)/g,"$1 ") : card.title}</strong>
   </div>
   {#if error}<small role="alert">{error}</small>{/if}

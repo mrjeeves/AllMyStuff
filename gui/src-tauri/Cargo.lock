@@ -140,27 +140,22 @@ dependencies = [
 name = "allmystuff-gui"
 version = "0.5.3"
 dependencies = [
- "allmystuff-bridge",
  "allmystuff-graph",
  "allmystuff-inventory",
  "allmystuff-node",
  "allmystuff-protocol",
  "allmystuff-service",
- "allmystuff-session",
  "allmystuff-updater",
  "base64 0.22.1",
  "clipboard-win",
- "core-foundation 0.10.1",
  "dirs 5.0.1",
  "gtk",
  "libc",
- "libloading 0.8.9",
  "notify",
  "notify-rust",
  "objc2-app-kit",
  "objc2-foundation",
  "parking_lot",
- "pipewire",
  "png 0.18.1",
  "reqwest 0.12.28",
  "serde",
@@ -180,8 +175,6 @@ dependencies = [
  "trash",
  "windows 0.61.3",
  "windows-sys 0.60.2",
- "xcb",
- "zbus",
 ]
 
 [[package]]
@@ -220,7 +213,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hpke",
- "http-body-util",
  "hyper",
  "hyper-util",
  "interprocess",

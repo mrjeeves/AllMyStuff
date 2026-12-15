@@ -173,7 +173,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "hpke",
- "http-body-util",
  "hyper",
  "hyper-util",
  "interprocess",

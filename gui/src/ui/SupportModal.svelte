@@ -55,14 +55,14 @@
       <p class="err">{error || "Couldn't read support status. Check that this device is online."}</p>
       <button class="btn" disabled={busy} onclick={() => void refresh(false)}>Try again</button>
     {:else}
-      <div><p>Support number</p><strong class="number">{number || "Starting…"}</strong></div>
+      <div><p>Connect Number</p><strong class="number">{number || "Starting…"}</strong></div>
       <p>Share this number with the person helping you, then approve their request below.</p>
       {#if status.approvalRemainingSeconds !== undefined}
         <p>{seconds > 0 ? `Waiting for one request · ${countdown} left` : "Approval window closed"}</p>
         <button class="btn primary" disabled={busy} onclick={() => void decide("arm")}>
           {seconds > 0 ? "Refresh 5-minute window" : "Approve current or next request"}
         </button>
-        <p>Wait up to 5 minutes for one support-number request, then grant 3 hours of access. Press again to refresh the wait.</p>
+        <p>Wait up to 5 minutes for one support request, then grant 3 hours of access. Press again to refresh the wait.</p>
       {:else}
         <p>Update this device to enable support-request approvals here.</p>
       {/if}

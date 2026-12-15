@@ -2096,7 +2096,7 @@
         <span class="nm-icon" aria-hidden="true">🛟</span>
         <span class="nm-text">
           <span class="nm-label">Support</span>
-          <span class="nm-sub">support number and approvals</span>
+          <span class="nm-sub">Connect Number and approvals</span>
         </span>
       </button>
     {/if}

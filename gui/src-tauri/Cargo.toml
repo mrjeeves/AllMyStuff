@@ -68,49 +68,23 @@ tempfile = "3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# AllMyStuff's own library crates — the scanner, the graph model, the wire
-# types, the hardware→capability bridge, the session types, and the updater.
-# `main.rs` uses these directly (e.g. `scan_self`, the update commands); the
-# rest of the engine reaches them through `allmystuff-node`.
+# Library crates used directly by the shell.
 allmystuff-inventory = { path = "../../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../../crates/allmystuff-graph" }
 allmystuff-protocol = { path = "../../crates/allmystuff-protocol" }
-allmystuff-bridge = { path = "../../crates/allmystuff-bridge" }
-allmystuff-session = { path = "../../crates/allmystuff-session" }
 allmystuff-updater = { path = "../../crates/allmystuff-updater" }
 # Install/manage the OS background service in-process — the same crate the CLI
 # uses, so the "Always On" tab needs no separate `allmystuff` binary to find.
 allmystuff-service = { path = "../../crates/allmystuff-service" }
 
-# PR_SET_PDEATHSIG for the daemon lifetime tie (see
-# daemon_spawn::tie_daemon_lifetime) — the kernel SIGKILLs the daemon
-# when a crashed or force-killed app can no longer clean up after itself.
-# libloading dlopens libpulse-simple at runtime for system-audio capture
-# (the monitor of the default sink) — dlopen rather than a link-time
-# dependency so the binary still runs on a box without a pulse server.
-# zbus drives the ScreenCast portal with restore tokens
-# (wayland_capture.rs) and the ScreenSaver keep-awake inhibitor
-# (wake.rs); pipewire consumes the portal's stream. All four crates are
-# already in the resolved tree (Tauri's Linux stack; xcap links the same
-# pipewire), so this adds features, not second compiles.
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 notify-rust = { version = "=4.18.2", default-features = false, features = ["z-with-tokio"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 libc = "0.2"
-libloading = "0.8"
-zbus = "5"
-pipewire = "0.9"
-# DPMS ForceLevel(On) — the X11/XWayland "light the panel now" call
-# (wake::force_display_on). Same xcb the tree already builds for xcap;
-# the dpms feature just generates one more extension module.
-xcb = { version = "1", features = ["dpms"] }
 
-# IOKit power assertions (NoDisplaySleep) while hosting a screen stream —
-# wake.rs. core-foundation is already in the resolved tree via Tauri.
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
 libc = "0.2"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString", "NSUserNotification"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSResponder", "NSWindow", "objc2-core-foundation"] }

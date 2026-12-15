@@ -717,12 +717,12 @@ impl Mesh {
     async fn direct_invite(self: &Arc<Self>, number: &str) -> Result<(), String> {
         let digits = crate::cec::number_digits(number);
         if digits.len() != 9 {
-            return Err("Enter a nine-digit number".into());
+            return Err("Enter a nine-digit Connect Number.".into());
         }
         let local = self.direct_side().await?;
         let fleet = local.fleet;
         if support_id_from_device(&local.anchor) == digits {
-            return Err("Enter someone else’s number".into());
+            return Err("Enter the other device’s Connect Number.".into());
         }
         self.cec_online().await?;
         let area = allmystuff_cec_protocol::HELP_NETWORK_ID.to_string();
@@ -733,10 +733,14 @@ impl Mesh {
             .map_err(|e| e.to_string())?;
         let keys = directory_matches(response.data.as_ref(), &digits);
         if keys.is_empty() {
-            return Err("Number not found. Ask them to open Sharing in an updated AllMyStuff and try again.".into());
+            return Err(
+                "Connect Number not found. Ask them to open Sharing and check their number.".into(),
+            );
         }
         if keys.len() != 1 {
-            return Err("More than one online device has that number. Try again later.".into());
+            return Err(
+                "More than one online device has that Connect Number. Try again later.".into(),
+            );
         }
         let peer = keys.into_iter().next().unwrap();
         if local.contains(&peer) || self.sender_may_control(&peer) {

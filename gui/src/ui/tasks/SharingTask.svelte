@@ -208,8 +208,8 @@
     finally {pending=false;removing=false;}
   }
   async function copyNumber() {
-    try { await clipboardWrite(number.raw); app.toast("ok","Number copied"); }
-    catch { app.toast("warn","Couldn’t copy your number"); }
+    try { await clipboardWrite(number.raw); app.toast("ok","Connect Number copied"); }
+    catch { app.toast("warn","Couldn’t copy your Connect Number"); }
   }
 </script>
 
@@ -238,9 +238,9 @@
   <header class="bar">
     <h1>Sharing</h1>
     {#if number.formatted}
-      <button class="number hrow" title="Copy your number" onclick={copyNumber}>Your number <strong>{number.formatted}</strong></button>
+      <button class="number hrow" title="Copy your Connect Number" onclick={copyNumber}>Your Connect Number <strong>{number.formatted}</strong></button>
     {:else if number.error}
-      <button class="txt" onclick={number.retry}>Retry number</button>
+      <button class="txt" onclick={number.retry}>Retry Connect Number</button>
     {/if}
     {#if hiddenCount}
       <button class="pill archive" class:active={dismissed} aria-pressed={dismissed} disabled={dirty}
@@ -479,7 +479,7 @@
         </section>
       </article>
     {:else}
-      <div class="nothing">{searching ? "Try a different name or item." : "Connect a fleet using a nine-digit number, or join a mesh you both use."}</div>
+      <div class="nothing">{searching ? "Try a different name or item." : "Use their Connect Number or join a mesh you both use."}</div>
     {/if}
   </div>
 </div>

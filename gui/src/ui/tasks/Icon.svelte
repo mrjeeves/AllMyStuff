@@ -35,6 +35,11 @@
     claim: "M2 4h20v13H2z M12 17v4m-5 0h10 M9 10.5h6m-3-3v6",
     alert: "M12 2L1 21h22zM12 9v4m0 4v.1",
     next: "M9 5l7 7-7 7",
+    keypad: "M5 5h.1 M12 5h.1 M19 5h.1 M5 12h.1 M12 12h.1 M19 12h.1 M5 19h.1 M12 19h.1 M19 19h.1",
+    lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3",
+    close: "M5 5l14 14M19 5L5 19",
+    eye: "M2 12q10-15 20 0-10 15-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+    copy: "M8 8h13v13H8z M5 16H3V3h13v2",
     add: "M12 4v16M4 12h16",
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
@@ -42,7 +47,7 @@
     Support: "support", Terminals: "terminal", share: "sharing", map: "Drives", use: "sites", help: "support" };
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "keypad" ? 3.6 : 1.8}
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">
   <path d={paths[aliases[name] ?? name]} />
 </svg>

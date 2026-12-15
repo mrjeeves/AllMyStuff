@@ -1,0 +1,2 @@
+self-hosted-runner:
+  labels: [ams-mac-arm64, ams-win-x64, ams-linux-x64]

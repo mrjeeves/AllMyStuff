@@ -1,0 +1,20 @@
+name: Probe builders
+
+# A standalone run lets the selector cancel unanswered probes without
+# cancelling CI. This workflow never checks out code or receives secrets.
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  ping:
+    if: github.repository == 'mrjeeves/AllMyStuff' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [ams-mac-arm64, ams-win-x64, ams-linux-x64]
+    name: ${{ matrix.label }}
+    runs-on: [self-hosted, "${{ matrix.label }}"]
+    timeout-minutes: 1
+    steps:
+      - shell: bash
+        run: echo "$RUNNER_OS $RUNNER_ARCH ready"

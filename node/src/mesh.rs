@@ -1963,6 +1963,10 @@ struct State {
     /// Every joined network. Presence is broadcast on all of them so peers
     /// find each other regardless of which network the daemon lists first.
     networks: Vec<String>,
+    /// Local daemon config ID -> shared, normalized MyOwnMesh network ID.
+    /// Only the local ID addresses a daemon channel. Only the shared ID
+    /// can bind both endpoints to the same network in a signed transcript.
+    wire_networks: HashMap<String, String>,
     /// Which network each peer was last seen on (canonical pubkey → network
     /// config_id). You can be on several networks at once and a given peer may
     /// only share one of them, so control/media must be addressed to the
@@ -2003,6 +2007,30 @@ struct State {
 }
 
 impl State {
+    /// Replace both views together on startup and after a join, edit or leave.
+    fn set_networks(&mut self, list: &Value) -> Vec<String> {
+        self.networks.clear();
+        self.wire_networks.clear();
+        if let Some(entries) = list.get("networks").and_then(Value::as_array) {
+            for entry in entries {
+                let Some(config) = entry.get("config_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                self.networks.push(config.to_owned());
+                if let Some(wire) = entry
+                    .get("network_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                {
+                    self.wire_networks
+                        .insert(config.to_owned(), wire.to_owned());
+                }
+            }
+        }
+        self.network = self.networks.first().cloned();
+        self.networks.clone()
+    }
+
     fn reserve_kvm_power_request(&mut self, peer: &str, boot: u64, network: &str) -> bool {
         if self
             .kvm_power_requests
@@ -2439,6 +2467,7 @@ impl Mesh {
                 session: None,
                 network: None,
                 networks: Vec::new(),
+                wire_networks: HashMap::new(),
                 peer_networks: HashMap::new(),
                 peer_claimable_networks: HashMap::new(),
                 local_claim_sighted: HashSet::new(),
@@ -3729,18 +3758,15 @@ impl Mesh {
         // same-LAN claimer with zero setup.
         self.ensure_claim_networks().await;
         // Every joined network; route control/media operate on the primary.
-        let networks = self.fetch_networks().await;
-        let primary = networks.first().cloned();
-
-        {
+        let joined = self.fetch_networks().await;
+        let networks = {
             let mut st = self.state.lock();
             st.client_id = Some(client_id);
             st.session = Some(Session::new(me.clone()));
             st.kvm_power_requests.clear();
             st.profile = Some(profile.clone());
-            st.network = primary.clone();
-            st.networks = networks.clone();
-        }
+            st.set_networks(&joined)
+        };
 
         // Probe the daemon's binary-media-pipe capability up front (the version
         // pin can't gate it — the feature predates a release). This gates the
@@ -4301,27 +4327,12 @@ impl Mesh {
         }
     }
 
-    /// All joined networks' config ids. The daemon wraps the list as
-    /// `{ "networks": [...] }`, so we read that field (an earlier version
-    /// called `as_array()` on the wrapper and always got nothing — which left
-    /// presence un-subscribed and peers unable to see each other).
-    async fn fetch_networks(&self) -> Vec<String> {
-        let Some(resp) = self.client.request(&Request::NetworksList).await.ok() else {
-            return Vec::new();
-        };
-        resp.data
-            .as_ref()
-            .and_then(|d| d.get("networks"))
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|n| {
-                        n.get("config_id")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string)
-                    })
-                    .collect()
-            })
+    async fn fetch_networks(&self) -> Value {
+        self.client
+            .request(&Request::NetworksList)
+            .await
+            .ok()
+            .and_then(|resp| resp.data)
             .unwrap_or_default()
     }
 
@@ -14137,16 +14148,15 @@ impl Mesh {
     pub async fn sync_networks(self: &Arc<Self>) {
         let client_id = { self.state.lock().client_id };
         let Some(client_id) = client_id else { return };
-        let networks = self.fetch_networks().await;
-        let primary = networks.first().cloned();
-        {
+        let joined = self.fetch_networks().await;
+        let networks = {
             let mut st = self.state.lock();
-            st.networks = networks.clone();
-            st.network = primary.clone();
+            let networks = st.set_networks(&joined);
             if !networks.iter().any(|n| n == LOCAL_CLAIM_NETWORK_ID) {
                 st.local_claim_sighted.clear();
             }
-        }
+            networks
+        };
         // A network reset (one disabled, removed, or left — its config_id is
         // gone from the joined set) leaves behind ghosts: peers and the
         // network-derived data we cached for them while it was up. Drop those

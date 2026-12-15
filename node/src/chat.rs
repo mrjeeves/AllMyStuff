@@ -1074,18 +1074,17 @@ impl Mesh {
     }
 
     async fn chat_wire(&self, peer: &str, network: &str, wire: Wire) -> Result<(), String> {
-        let book = self.chat_book()?;
-        if book
-            .peers
-            .get(peer)
-            .is_none_or(|r| !self.mesh_route_matches(peer, network, r, &book))
-        {
-            return Err("Not a chat participant".into());
-        }
-        let packet = self
-            .chat
-            .with(|db| secure::seal(db, &book, peer, network, &wire))?;
+        let packet = self.chat_seal(peer, network, &wire)?;
         self.chat_packet(peer, network, packet).await
+    }
+
+    fn chat_seal(&self, peer: &str, network: &str, wire: &Wire) -> Result<secure::Packet, String> {
+        let book = self.chat_book()?;
+        let (_, wire_id) = self
+            .chat_route(peer, network, &book)
+            .ok_or("Not a chat participant")?;
+        self.chat
+            .with(|db| secure::seal(db, &book, peer, &wire_id, wire))
     }
 
     async fn chat_packet(
@@ -1241,11 +1240,7 @@ impl Mesh {
     ) -> Result<(), String> {
         let peer = pubkey_part(from);
         let book = self.chat_book()?;
-        let Some(route) = book
-            .peers
-            .get(peer)
-            .filter(|r| self.mesh_route_matches(peer, network, r, &book))
-        else {
+        let Some((route, wire_id)) = self.chat_route(peer, network, &book) else {
             return Ok(());
         };
         // Only public keys are accepted before decryption. Never downgrade on
@@ -1285,8 +1280,11 @@ impl Mesh {
                 signature,
             } => self
                 .chat
-                .with(|db| secure::open(db, &book, peer, network, &enc, &body, &signature))?,
+                .with(|db| secure::open(db, &book, peer, &wire_id, &enc, &body, &signature))?,
         };
+        if network != wire_id {
+            self.chat.visible.lock().log_binding(peer);
+        }
         // Only an authenticated peer can restart its parked delivery. Never
         // wake the other direction on every receipt (which would echo forever).
         let parked = self.chat.parked.lock().remove(peer);

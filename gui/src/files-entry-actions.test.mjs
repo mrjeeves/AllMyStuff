@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFileOpener, nativeAction, nativeEntryPath, prepareFleetfile } from "./files-entry-actions.ts";
+import { readFileSync } from "node:fs";
+import { createFileOpener, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "./files-entry-actions.ts";
 
 const entry = { id: "fleet-file", path: "C:\\Fleetfiles\\Desktop\\file.txt", binding: { kind: "local" }, logicalPath: "Desktop/file.txt", logicalMaterialized: false, virtualItem: true };
 
@@ -62,4 +63,40 @@ test("native open failures are reported and allow a later retry", async () => {
   await open(entry, async () => { retried = true; });
   assert.equal(retried, true);
   assert.deepEqual(busy, [true, false, true, false]);
+});
+
+test("the removal menu pins the original items through a refresh and refuses stale targets", () => {
+  const first = { ...entry, virtualItem: false, logicalMaterialized: true, namespaceVersion: 7,
+    binding: { kind: "local", deviceId: "pc", nativeId: "a" } };
+  const second = { ...first, id: "next", path: "C:\\Other", binding: { ...first.binding, nativeId: "b" } };
+  const plan = planRemoval([first, second]);
+  assert.ok(plan.isCurrent([second, { ...first }]));
+  assert.ok(!plan.isCurrent([first]));
+  for (const change of [{ namespaceVersion: 8 }, { virtualItem: true }, { modified: 1 },
+      { binding: { ...first.binding, nativeId: "replacement" } }]) {
+    assert.ok(!plan.isCurrent([{ ...first, ...change }, second]));
+  }
+  first.path = "C:\\Renamed";
+  assert.ok(!plan.isCurrent([first, second]));
+  assert.equal(plan.targets[0].path, entry.path);
+});
+
+test("a remote removal cannot change routes, mix devices or include virtual entries", () => {
+  const remote = { id: "doc", path: "/doc", binding: { kind: "remote", deviceId: "server", routeId: "1", nativeId: "doc" } };
+  const replacement = { ...remote, binding: { ...remote.binding, routeId: "2" } };
+  const plan = planRemoval([remote]);
+  assert.ok(plan.isCurrent([remote]));
+  assert.ok(!plan.isCurrent([replacement]));
+  assert.equal(planRemoval([]), null);
+  assert.equal(planRemoval([remote, replacement]), null);
+  assert.equal(planRemoval([remote, { ...remote, binding: { ...remote.binding, deviceId: "other" } }]), null);
+  assert.equal(planRemoval([remote, { ...remote, binding: { ...remote.binding, kind: "local" } }]), null);
+  assert.equal(planRemoval([entry]), null);
+  assert.equal(planRemoval([{ ...remote, computerNode: true }]), null);
+});
+
+test("destructive actions never use Tauri's asynchronous window.confirm as a boolean", () => {
+  for (const path of ["./ui/FilesWorkspace.svelte", "./ui/KvmWifiModal.svelte", "./store.svelte.ts"]) {
+    assert.doesNotMatch(readFileSync(new URL(path, import.meta.url), "utf8"), /\bwindow\.confirm\s*\(/);
+  }
 });

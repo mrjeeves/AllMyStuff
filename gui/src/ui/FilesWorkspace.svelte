@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
-  import { createFileOpener, nativeAction, nativeEntryPath, prepareFleetfile } from "../files-entry-actions";
+  import { createFileOpener, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "../files-entry-actions";
   import type { FilesMappedDrive } from "../files-mapped-drives";
   import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
   import Icon from "./tasks/Icon.svelte";
@@ -194,7 +194,13 @@
   let fleetSearchGeneration = 0;
   let viewportElement = $state<HTMLElement | null>(null);
   let records = $state<CanvasRecord[]>([]);
-  let context = $state<{ x: number; y: number; item: WorkspaceEntry } | null>(null);
+  type Removal = {
+    plan: NonNullable<ReturnType<typeof planRemoval>>;
+    generation: number;
+    subject: string;
+  };
+  let context = $state<{ x: number; y: number; item: WorkspaceEntry; removal?: Removal } | null>(null);
+  const trashName = $derived(platform === "windows" ? "Recycle Bin" : "Trash");
   let workspaceContext = $state<{ x: number; y: number; anchorX: number | null; anchorY: number | null } | null>(null);
   let suppressContextMenuUntil = 0;
   let clipboardIntent: { paths: string[]; kind: "copy" | "move" } | null = null;
@@ -3239,6 +3245,10 @@
   }
 
   function fileCommandKeydown(event: KeyboardEvent) {
+    if (context?.removal) {
+      if (event.key === "Escape") { event.preventDefault(); context = null; }
+      return;
+    }
     if (!active || event.defaultPrevented || event.isComposing || event.altKey || event.repeat ||
       map !== "files" || displayLoading || fileOperationBusy ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
@@ -3257,7 +3267,7 @@
       const items = selectedFileItems();
       if (!items.length) return;
       event.preventDefault();
-      void moveToTrash(items);
+      requestRemoval(items);
       return;
     }
     if (!command) return;
@@ -4419,37 +4429,56 @@ function newTransferId(): string {
     }
   }
 
-  async function moveToTrash(items: WorkspaceEntry[]) {
+  function requestRemoval(items: WorkspaceEntry[], menu?: Element | null) {
     if (items.some(attachmentFolder)) return app.toast("info", "Attachments stays on your Fleetfiles desktop. You can remove individual files.");
     const first = items[0];
-    if (!first || fileOperationBusy) return;
-    const remote = first.binding.kind === "remote";
-    if (items.some((item) => item.binding.kind !== first.binding.kind)) {
+    if (!first || fileOperationBusy || context?.removal) return;
+    const plan = planRemoval(items);
+    if (!plan) {
       app.toast("warn", "Select files from one location to delete them");
       return;
     }
-    const action = remote ? "Permanently delete" : `Move to the ${platform === "windows" ? "Recycle Bin" : "Trash"}`;
-    const subject = items.length === 1 ? `“${displayName(first)}”` : `${items.length} selected items`;
-    if (!window.confirm(`${action} ${subject}?`)) return;
-    const generation = navigationGeneration;
     cancelPendingItemRename();
+    workspaceContext = null;
+    const anchor = menu ?? document.querySelector(`[data-files-entry-id="${CSS.escape(first.id)}"]`);
+    const rect = anchor?.getBoundingClientRect();
+    context = {
+      item: first,
+      x: rect?.left ?? window.innerWidth / 2,
+      y: rect?.top ?? window.innerHeight / 2,
+      removal: {
+        plan, generation: navigationGeneration,
+        subject: items.length === 1 ? displayName(first) : `${items.length} selected items`,
+      },
+    };
+  }
+
+  async function confirmRemoval() {
+    const pending = context?.removal;
+    if (!pending || fileOperationBusy) return;
+    context = null;
+    const { plan, generation } = pending;
+    if (!active || generation !== navigationGeneration || !plan.isCurrent(visible)) {
+      app.toast("warn", "The selection changed. Select the items again.");
+      return;
+    }
     fileOperationBusy = true;
     try {
-      if (remote) {
-        for (const item of items) {
-          const session = remoteSession(item.binding.deviceId);
-          if (!session) throw new Error("That device's Files connection is no longer active");
+      if (plan.kind === "remote") {
+        for (const item of plan.targets) {
+          const session = remoteSession(plan.deviceId);
+          if (!session || session.routeId !== plan.routeId) throw new Error("That device's Files connection is no longer active");
           await remoteRequest(session, { kind: "delete", path: item.path } as Omit<FileEvent, "req">);
           if (generation === navigationGeneration) entries = entries.filter((entry) => entry.id !== item.id);
         }
       } else {
-        await localFileTrash(items.map((item) => item.path));
+        await localFileTrash(plan.targets.map((item) => item.path));
       }
     } catch (error) {
       app.toast("warn", String(error));
     } finally {
       fileOperationBusy = false;
-      if (generation === navigationGeneration && !remote) refreshWorkspace();
+      if (generation === navigationGeneration && plan.kind === "local") refreshWorkspace();
     }
   }
 
@@ -5322,7 +5351,28 @@ function newTransferId(): string {
     </aside>
   {/if}
 
-  {#if context}
+  {#if context?.removal}
+    {@const pending = context.removal}
+    {@const permanent = pending.plan.kind === "remote"}
+    <div class="context-menu item-menu removal-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`}
+      role="group" aria-labelledby="removal-title" aria-describedby="removal-target">
+      <strong id="removal-title">{permanent ? "Delete permanently?" : `Move to ${trashName}?`}</strong>
+      <span id="removal-target">
+        <bdi>{pending.subject}</bdi>
+        {#if permanent}
+          <small>On {context.item.binding.deviceLabel}. This can’t be undone.</small>
+        {:else if context.item.logicalPath}
+          <small>This removes {pending.plan.targets.length === 1 ? "it" : "them"} from Fleetfiles on all devices.</small>
+        {/if}
+      </span>
+      <div class="menu-row">
+        <button onclick={() => { context = null; }}>Cancel</button>
+        <button class="danger" disabled={fileOperationBusy} onclick={confirmRemoval}>
+          {permanent ? "Delete permanently" : `Move to ${trashName}`}
+        </button>
+      </div>
+    </div>
+  {:else if context}
     {@const target = context.item}
     {@const native = nativeAction(target, selectedIds.size)}
     <div class="context-menu item-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
@@ -5369,7 +5419,10 @@ function newTransferId(): string {
         {/if}
         <button onclick={() => { void navigator.clipboard.writeText(context!.item.path); context = null; }}>Copy path</button>
         <hr />
-        <button class="danger" disabled={attachmentFolder(context.item)} onclick={() => { void moveToTrash([context!.item]); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
+        <button class="danger" disabled={fileOperationBusy || attachmentFolder(target)}
+          onclick={(event) => requestRemoval([target], event.currentTarget.closest(".item-menu"))}>
+          {target.binding.kind === "remote" ? "Delete from device" : `Move to ${trashName}`}
+        </button>
       {/if}
     </div>
   {/if}
@@ -5673,6 +5726,13 @@ function newTransferId(): string {
   .item-menu .menu-row {display:flex;align-items:stretch}
   .item-menu .menu-row button {flex:1;text-align:center;padding-inline:.25rem}
   .item-menu .menu-row button + button {box-shadow:inset 1px 0 var(--line)}
+  .removal-menu {display:grid;gap:.35rem;overflow-wrap:anywhere}
+  .removal-menu > strong {padding:.35rem .5rem 0;color:var(--ink)}
+  .removal-menu > span {padding:0 .5rem .2rem;color:var(--ink-soft)}
+  .removal-menu small {display:block;margin-top:.2rem;font-size:.92em}
+  .removal-menu .menu-row {border-top:1px solid var(--line);padding-top:.3rem}
+  .removal-menu .menu-row .danger {flex:2;font-weight:650}
+  .removal-menu button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
   .storage-tools {display:grid;gap:.12rem;text-align:left;overflow-wrap:anywhere;padding:.16em}
   .storage-heading,.storage-state {display:flex;align-items:center;justify-content:space-between;gap:.35rem;padding-left:.5rem;min-width:0}
   .storage-state {flex-wrap:wrap;padding-right:.5rem}

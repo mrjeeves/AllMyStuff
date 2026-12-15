@@ -25,6 +25,37 @@ export function nativeAction(entry: Entry & { dir?: boolean }, selectionSize: nu
   return entry.dir ? "folder" : "download";
 }
 
+type RemovalEntry = Entry & {
+  binding: { kind: "local" | "remote"; deviceId: string; nativeId: string; routeId?: string };
+  namespaceVersion?: number;
+  modified?: number | null;
+};
+
+// The directory can refresh under an open menu. Pin the identities, paths and
+// remote route we showed, and reject the entire request if any have changed.
+export function planRemoval(items: RemovalEntry[]) {
+  const source = items[0]?.binding;
+  if (!source || items.some(item => item.computerNode || item.virtualItem || !item.path ||
+    item.binding.kind !== source.kind || item.binding.deviceId !== source.deviceId ||
+    item.binding.routeId !== source.routeId)) return null;
+  const { kind, deviceId, routeId } = source;
+  const targets = items.map(({ id, path, binding, namespaceVersion, modified }) =>
+    ({ id, path, nativeId: binding.nativeId, namespaceVersion, modified }));
+  return {
+    kind, deviceId, routeId, targets,
+    isCurrent(visible: RemovalEntry[]) {
+      const byId = new Map(visible.map(entry => [entry.id, entry]));
+      return targets.every(target => {
+        const entry = byId.get(target.id);
+        return entry && !entry.virtualItem && !entry.computerNode && entry.path === target.path &&
+          entry.binding.kind === kind && entry.binding.deviceId === deviceId && entry.binding.routeId === routeId &&
+          entry.binding.nativeId === target.nativeId && entry.namespaceVersion === target.namespaceVersion &&
+          entry.modified === target.modified;
+      });
+    },
+  };
+}
+
 export async function prepareFleetfile(
   entry: Entry,
   materialize: (path: string) => Promise<{ path: string | null }>,

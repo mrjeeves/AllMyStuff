@@ -6,7 +6,29 @@
   import { claimFor, phoneId, phoneInvite, readInvite } from "../../phone-setup";
   import Icon from "./Icon.svelte";
 
-  let { close }: { close: () => void } = $props();
+  let { close, firstRun = false }: { close: () => void; firstRun?: boolean } = $props();
+  let naming = $state<"phone" | "computer" | null>(null);
+  let deviceName = $derived(app.identity?.label || app.localNode?.label || "");
+
+  async function setUpComputer(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || !deviceName.trim()) return;
+    busy = true;
+    error = "";
+    try {
+      if (!await app.setIdentityLabel(deviceName.trim())) throw new Error();
+      if (naming === "computer") {
+        close();
+      } else {
+        naming = null;
+        link();
+      }
+    } catch {
+      error = "Couldn’t save this name. Check your connection and try again.";
+    } finally {
+      busy = false;
+    }
+  }
   const website = "https://allmystuff.works/app/";
   const owner = $derived(canonicalNodeId(app.localId));
   const available = $derived(app.backendConnected && /^[a-z2-7]{52}$/.test(owner));
@@ -14,7 +36,8 @@
   const service = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
   let dialog: HTMLDialogElement;
   let step = $state<"install" | "link" | "done">("install");
-  const stage = $derived(["install", "link", "done"].indexOf(step));
+  const steps = $derived(firstRun ? ["Install", "Name", "Link", "Alerts"] : ["Install", "Link", "Alerts"]);
+  const stage = $derived(naming ? 1 : step === "install" ? 0 : steps.length - (step === "link" ? 2 : 1));
   let manual = $state(false);
   let text = $state("");
   let invite = $state("");
@@ -79,18 +102,33 @@
 <dialog bind:this={dialog} aria-labelledby="phone-title" aria-modal="true"
   oncancel={e => { if (busy) e.preventDefault(); }} onclose={close}>
   <div class="bar">
-    <strong>Add phone</strong>
-    {#each ["Install", "Link", "Alerts"] as label, i}
+    <strong>{firstRun ? "Welcome" : "Add phone"}</strong>
+    {#if naming !== "computer"}
+    {#each steps as label, i}
       <span class:active={i === stage} class:complete={i < stage} aria-current={i === stage ? "step" : undefined}>
         <b>{i < stage ? "✓" : i + 1}</b>{label}
       </span>
     {/each}
+    {/if}
     <button class="dismiss" aria-label="Close" disabled={busy} onclick={close}>×</button>
   </div>
   <div class="body">
-    {#if step === "done"}
+    {#if naming}
+      <form onsubmit={setUpComputer}>
+        <h2 id="phone-title">Name this computer</h2>
+        <p>Pick a name you’ll recognize on your other devices.</p>
+        <label for="pc-name">Device name</label>
+        <input id="pc-name" required maxlength="120" bind:value={deviceName} placeholder="Studio PC" />
+        {#if error}<p role="alert">{error}</p>{/if}
+        <div class="buttons">
+          <button class="link" type="button" disabled={busy} onclick={() => { naming = null; error = ""; }}>Back</button>
+          <button class="btn primary" disabled={busy || !deviceName.trim()}>{naming === "computer" ? "Save name" : "Show PC code"}</button>
+        </div>
+      </form>
+    {:else if step === "done"}
       <h2 id="phone-title"><span class="ok">✓</span> Phone added</h2>
       <p>On your phone, tap <strong>Turn on notifications → Allow</strong>.</p>
+      <p>This PC can send Chat alerts and call invites while the phone app is closed. Keep both devices online.</p>
       <div class="service">
         <Icon name="remote" size={24}/>
         <div>
@@ -109,7 +147,7 @@
       <div class="pair">
         <img alt="Open AllMyStuff on your phone" src={qrUrl(website)} />
         <div>
-          <h2 id="phone-title">Get AllMyStuff</h2>
+          <h2 id="phone-title">Add your phone</h2>
           <ol>
             <li>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6l1.5-2h5L16 6h4q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -123,10 +161,17 @@
           </ol>
         </div>
       </div>
+      <p class="tip"><Icon name="bell" size={21}/><span><strong>Link from the Home Screen icon.</strong> A closed browser tab may miss messages and call invites.</span></p>
       <div class="buttons">
         <span class="url">Or visit <strong>allmystuff.works/app</strong></span>
-        <button class="btn primary" onclick={() => link()}>I opened the app <Icon name="next" size={16} /></button>
+        <button class="btn primary" onclick={() => firstRun ? naming = "phone" : link()}>I opened the app <Icon name="next" size={16} /></button>
       </div>
+      {#if firstRun}
+        <div class="alternatives">
+          <button class="link" onclick={() => naming = "computer"}>Just name this computer</button>
+          <button class="dismiss skip" onclick={close}>Skip</button>
+        </div>
+      {/if}
     {:else}
       <form onsubmit={approve}>
         {#if busy}
@@ -142,7 +187,7 @@
             {/if}
             <div>
               <h2 id="phone-title">{manual ? "Use a private ID" : "Scan in AllMyStuff"}</h2>
-              <p>On your phone, tap <strong>{manual ? "Use an ID instead" : "Scan PC code"}</strong>.</p>
+              <p>In the Home Screen app, tap <strong>{manual ? "Use an ID instead" : "Scan PC code"}</strong>.</p>
               <label for="phone-id">{manual ? "Full ID from your phone" : "6 digits from your phone"}</label>
               <input id="phone-id" bind:value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
                 inputmode={manual ? "text" : "numeric"} placeholder={manual ? "xxxx-xxxx-…" : "••• •••"}
@@ -217,6 +262,11 @@
   .buttons { margin-top:1.4em; justify-content:flex-end; flex-wrap:wrap; }
   .dismiss,.link { background:none; border:none; color:var(--ink-soft); cursor:pointer; }
   .dismiss { font-size:1.65em; line-height:1; border-radius:.25em; }
+  .tip,.alternatives { display:flex; align-items:center; gap:.8em; margin-top:1.1em; font-size:.94em; }
+  .tip { padding:.8em 1em; background:var(--surface-2); border-radius:.8em; }
+  .tip :global(svg) { flex:none; color:var(--accent-ink); }
+  .alternatives { border-top:1px solid var(--line); padding-top:.9em; }
+  .dismiss.skip { font-size:1em; }
   .dismiss:focus-visible { outline:2px solid var(--accent-ink); }
   .link { margin-right:auto; color:var(--accent-ink); }
   .link:hover { text-decoration:underline; }

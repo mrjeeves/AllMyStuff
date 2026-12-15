@@ -8,9 +8,9 @@
   import ChatText from "../ChatText.svelte";
   import Icon from "./Icon.svelte";
 
-  let { conversation, group, close, jump, startCall }:{
+  let { conversation, group, close, jump, startCall, callLabel, inviting }:{
     conversation:Conversation; group:ChatLine["group"]; close:()=>void;
-    jump:(id:string)=>void; startCall:()=>void;
+    jump:(id:string)=>void; startCall:()=>void; callLabel:string; inviting:boolean;
   }=$props();
   const tabs=["People","Media","Files","Links","Resources","Saved"];
   const active=$derived(!conversation.inactive&&!conversation.unavailable);
@@ -100,7 +100,7 @@
     {#if tab==="People"}
       {#if active}
         <div class="tools">
-          <button class="btn small" onclick={startCall}><Icon name="remote" size={15}/> Start call</button>
+          <button class="btn small" onclick={startCall} disabled={inviting}><Icon name="remote" size={15}/> {callLabel}</button>
           <button class="btn small" onclick={()=>inbox.change(conversation.key,"mute",muted?"0":String(Number.MAX_SAFE_INTEGER)).catch(e=>error=String(e))}>{muted?"Unmute":"Mute"}</button>
           {#if owner}<button class="btn small" onclick={()=>stage("rename")}>Rename</button>{/if}
         </div>

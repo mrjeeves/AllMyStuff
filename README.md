@@ -84,19 +84,21 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. **On your PC**, open AllMyStuff and choose **Overview → Add phone**.
-   If you already have a fleet, use the computer that owns it.
-2. **On your phone**, use the Camera app to scan the first square or go to
-   [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to Home
-   Screen**. Open the new AllMyStuff icon.
-3. **On your PC**, click **I opened the app**. A new square appears.
+1. **On your PC**, open AllMyStuff. If setup isn't open, choose **Overview → Add phone**.
+   If you have a fleet, use the computer that owns it.
+2. **On your phone**, scan the first square with Camera or open
+   [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
+   Open the new icon and name your phone. A browser tab can have a separate
+   identity and miss alerts when closed.
+3. **On your PC**, click **I opened the app**. If asked, name this computer
+   and click **Show PC code**.
 4. **In AllMyStuff on your phone**, tap **Scan PC code**. Allow camera access
    and point the phone at the new square. Only scan your own PC.
 5. **On your PC**, type the six digits from the phone and click **Add this phone**.
    This gives the phone access to your devices. Keep both apps open.
 6. **On your phone**, tap **Turn on notifications**, then **Allow** if asked.
    Look for the name of an online PC. [Keep it running](docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser)
-   to get Chat alerts when the phone app is closed.
+   for Chat alerts and call invitations while the phone app is closed.
 
 No camera? Choose **Use an ID instead** on both devices and enter the full
 private ID on your PC. If **Add phone** is missing, enter the ID under
@@ -107,9 +109,9 @@ approve once if asked. Never share the codes with anyone.
 
 1. Open AllMyStuff on two computers on the same local network. Give each
    one a name you’ll recognize.
-2. On the first, choose **Start a fleet**, enter your own name as the
+2. On the first, open **Settings → Fleet**, enter your own name as the
    **Fleet owner name**, and choose **Start fleet**.
-3. On the second, choose **Join a fleet**. This makes it ready to claim.
+3. On the second, open **Devices** and choose **Make claimable** on its own card.
 4. On the first, open **Overview → Needs attention**. Select the second
    computer, verify its name, and choose **Claim**.
 5. Open **Remote control**, select the computer and a display, then

@@ -59,7 +59,7 @@
   import RefreshProgress from "./RefreshProgress.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
-  import FirstRunTour, { FIRST_RUN_KEY } from "./FirstRunTour.svelte";
+  import AddPhone from "./tasks/AddPhone.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
@@ -137,31 +137,33 @@
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
-  let tourOpen = $state(false);
-  let tourConsidered = $state(false);
-  const previewTour = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
+  // Respect earlier dismissals, including those from the old tour.
+  const FIRST_RUN_KEY = "allmystuff.firstRunTour.v1";
+  let setupOpen = $state(false);
+  let setupConsidered = $state(false);
+  const previewSetup = !isTauri() && new URLSearchParams(window.location.search).get("onboarding") === "1";
 
   $effect(() => {
-    if (tourConsidered || !mainWindow) return;
-    if (!previewTour && (!isTauri() || !app.backendConnected || !app.localNode || !app.ownedFleet)) return;
-    tourConsidered = true;
-    if (!previewTour && app.inFleet) return;
+    if (setupConsidered || !mainWindow) return;
+    if (!previewSetup && (!isTauri() || !app.backendConnected || !app.localNode || !app.ownedFleet)) return;
+    setupConsidered = true;
+    if (!previewSetup && app.inFleet) return;
     try {
-      if (!previewTour && localStorage.getItem(FIRST_RUN_KEY)) return;
-    } catch { /* the tour can still be dismissed for this session */ }
+      if (!previewSetup && localStorage.getItem(FIRST_RUN_KEY)) return;
+    } catch { /* setup can still be dismissed for this session */ }
     app.openTask("home");
-    tourOpen = true;
+    setupOpen = true;
   });
 
   $effect(() => {
     if (taskPage === "files") void refreshFleetStorageHealth();
   });
 
-  function closeTour() {
-    tourOpen = false;
-    if (previewTour) return;
+  function closeSetup() {
+    setupOpen = false;
+    if (previewSetup) return;
     try { localStorage.setItem(FIRST_RUN_KEY, "seen"); }
-    catch { /* the tour can still be dismissed for this session */ }
+    catch { /* setup can still be dismissed for this session */ }
   }
 
   function closeRoomManager() {
@@ -395,8 +397,8 @@
     </div>
   {/if}
 
-  {#if tourOpen}
-    <FirstRunTour preview={previewTour} onClose={closeTour} />
+  {#if setupOpen}
+    <AddPhone firstRun close={closeSetup} />
   {/if}
 
   {#if app.settingsOpen}

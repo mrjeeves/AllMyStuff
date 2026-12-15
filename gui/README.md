@@ -16,7 +16,7 @@ gui/
 │   │   ├── App.svelte        # shell: top bar + stage + sheets; ?console=/?terminal=/
 │   │   │                     #   ?files=/?room=/?video=/?cec=/?chat= render a popout host
 │   │   ├── tasks/            # Tasks sidebar, Quick access, Recent and task pages
-│   │   ├── FirstRunTour.svelte         # device naming, join or start a fleet, owner name
+│   │   ├── tasks/AddPhone.svelte       # first run and Overview → Add phone
 │   │   ├── Graph.svelte      # the device and room graph (radial/grid/list)
 │   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
 │   │   ├── Console.svelte    # remote screen (+ console-touch.ts trackpad model,

@@ -223,7 +223,7 @@
     </button>
     {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
   </div>
-  <button class="local" data-tour-target="this-device" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
+  <button class="local" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
     onclick={() => navigate("device")}>
     {#if health.alerts.length}
       <i class="toolbox-icon" class:issue={health.issue} aria-hidden="true">⚒︎</i>
@@ -267,7 +267,7 @@
           {#if page === "home" && isTauri() && !isMobile()}
             <button class="btn" aria-haspopup="dialog" onclick={() => showPhone = true}>Add phone</button>
           {/if}
-          <button class="action" data-tour-target="add-device" onclick={addDevice}><Icon name="add" />Add device</button>
+          <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>

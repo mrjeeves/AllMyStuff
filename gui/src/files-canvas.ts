@@ -19,7 +19,28 @@ export function coalesceLatestBy<T>(items: readonly T[], keyOf: (item: T) => str
   return order.map((key) => latest.get(key)!);
 }
 
+// A click may come from another branch of the tree or a fleet-wide search.
+// Only listings establish parentage. Opening a folder can reveal ancestors
+// that are already present, but must never graft it onto the current folder.
+export function revealFleetFolder<T extends {entry: {logicalPath?: string}; children: T[]; expanded: boolean}>(
+  roots: readonly T[], path: string,
+): T | undefined {
+  const parts = path.split("/");
+  if (parts[0] !== "Desktop") return undefined;
+  let branch = roots;
+  let prefix = "Desktop";
+  for (let i = 1; i < parts.length; i++) {
+    prefix += "/" + parts[i];
+    const node = branch.find(row => row.entry.logicalPath === prefix);
+    if (!node || i === parts.length - 1) return node;
+    node.expanded = true;
+    branch = node.children;
+  }
+  return undefined;
+}
+
 export interface Point { x: number; y: number }
+
 export interface Rect extends Point { width: number; height: number }
 export interface NativeLocationCrumb {
   label: string;

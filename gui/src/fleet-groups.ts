@@ -8,7 +8,7 @@ export { groupFleetRows, type FleetIdentity, type FleetGroup } from "./fleet-ord
 
 const unknownFleet: FleetIdentity = { key: "unknown", label: "Unknown fleet" };
 
-function ownFleet(): FleetIdentity {
+export function ownFleet(): FleetIdentity {
   return {
     key: "mine",
     label: app.fleetName ? `${app.fleetName}'s fleet` : app.inFleet ? "Your fleet" : "Your devices",

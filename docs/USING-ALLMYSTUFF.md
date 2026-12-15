@@ -54,6 +54,21 @@ devices may still be grouped by their original claimant. Update the
 computers and KVM firmware, then refresh as they come online. You don't
 need to release or reclaim devices to refresh the grouping.
 
+### Find or forget a device
+
+Open **Settings → Devices** to search by device name, fleet, mesh or device
+ID. Your fleet comes first. Expand an offline device to check its last known
+system details and when this computer last saw it. These details are local
+to this computer and can be a few minutes behind.
+
+- **Known** explains why a device is listed, such as fleet membership,
+  shared access or a saved device. Use **Manage fleet** for fleet members.
+- **Discovered** shows devices seen on a mesh that have no other known
+  relationship with you. **Save** remembers a device without granting access.
+- **Forget offline** applies only to the filtered discoveries in the
+  confirmation. Devices that come online or become known are kept.
+  A device can reappear the next time you share a mesh.
+
 ## First time setup
 
 Choose **Join my fleet** if another computer will claim this one.

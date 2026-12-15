@@ -70,6 +70,7 @@
   } from "../tauri";
   import {
     coalesceLatestBy,
+    revealFleetFolder,
     contains,
     containingFrame,
     desktopColumnPosition,
@@ -157,6 +158,7 @@
   let ownLocations = $state<LocalFileLocation[]>([]);
   const locations = $derived(task?.places ?? ownLocations);
   const driveList = untrack(() => task?.drives) ?? useFilesDriveList();
+  const localDrives = $derived(locations.filter(place => place.kind === "volume" && !driveList.hasPath(place.path)));
   const mappedDrives = $derived(driveList.groups);
   const mappedDrivesReady = $derived(driveList.ready);
   let resolvedDriveRoots = $state<Record<string, string>>({});
@@ -1055,7 +1057,8 @@
         nextCursor = listing.next_cursor ?? null;
         completePage = !nextCursor;
       }
-      const adopted = await adoptWorkspaceEntries(node.id, candidates);
+      // Logical entries already have the same identity as the main listing.
+      const adopted = node.entry.logicalPath ? candidates : await adoptWorkspaceEntries(node.id, candidates);
       node.children = mergeNavigatorFolders(node.children, adopted);
       node.nextCursor = nextCursor;
       node.complete = completePage;
@@ -1107,7 +1110,7 @@
             nextCursor = listing.next_cursor ?? null;
             completePage = !nextCursor;
           }
-          const adopted = await adoptWorkspaceEntries("fleet:home", candidates);
+          const adopted = source.kind === "logical" ? candidates : await adoptWorkspaceEntries("fleet:home", candidates);
           navigatorFolders = mergeNavigatorFolders(navigatorFolders, adopted);
           upsertNavigatorRootSource({ ...source, cursor: nextCursor, complete: completePage });
         } catch (error) {
@@ -1151,31 +1154,6 @@
       if (child) return child;
     }
     return null;
-  }
-
-  function expandNavigatorAncestors(targetId: string, nodes = navigatorFolders): boolean {
-    for (const node of nodes) {
-      if (node.id === targetId) return true;
-      if (!expandNavigatorAncestors(targetId, node.children)) continue;
-      node.expanded = true;
-      return true;
-    }
-    return false;
-  }
-
-  function revealLogicalNavigatorEntry(entry: WorkspaceEntry) {
-    if (!entry.dir || localCopiesView) return;
-    if (fleetHome) {
-      navigatorFolders = mergeNavigatorFolders(navigatorFolders, [entry]);
-      expandNavigatorAncestors(entry.id);
-      return;
-    }
-    const parent = findNavigatorNode(navigatorFolderCurrent);
-    if (!parent) return;
-    parent.children = mergeNavigatorFolders(parent.children, [entry]);
-    parent.loaded = true;
-    parent.expanded = true;
-    expandNavigatorAncestors(entry.id);
   }
 
   function receiveRemote(session: RemoteSession, event: FileEvent) {
@@ -1695,6 +1673,14 @@
       entries = listing.entries.map(logicalWorkspaceEntry);
       nextCursor = listing.nextCursor ?? null;
       complete = !listing.nextCursor;
+      const folder = revealFleetFolder(navigatorFolders, logicalPath);
+      if (folder && !folder.loaded && !folder.loading) {
+        // Reuse the actual page. Expanding the tree won't fetch it again.
+        folder.children = mergeNavigatorFolders(folder.children, entries);
+        folder.nextCursor = nextCursor;
+        folder.complete = complete;
+        folder.loaded = true;
+      }
       thumbnails = {};
       thumbnailOrder = [];
       if (remember) {
@@ -2736,6 +2722,7 @@
   }
 
   function nativeIconFor(item: WorkspaceEntry): string | null {
+    if (item.logicalPath && item.dir) return null;
     return item.shellIcon || nativeIcons[item.id] || null;
   }
 
@@ -2779,18 +2766,37 @@
     nativeIcons = next;
   }
 
-  function loadNativeIcon(node: HTMLElement, item: WorkspaceEntry) {
-    if ((item.logicalPath && !item.logicalMaterialized) || item.computerNode || item.binding.kind !== "local" || platform !== "windows" || nativeIconFor(item)) return {};
-    let cancelled = false;
-    const observer = new IntersectionObserver((events) => {
-      if (!events.some((event) => event.isIntersecting)) return;
-      observer.disconnect();
-      void requestNativeIcon(item)
-        .then((data) => { if (!cancelled) retainNativeIcon(item.id, data); })
-        .catch(() => {});
-    }, { rootMargin: "120px" });
-    observer.observe(node);
-    return { destroy() { cancelled = true; observer.disconnect(); } };
+  function loadNativeIcon(node: HTMLElement, initial: WorkspaceEntry) {
+    // The virtualized details list and preview reuse DOM nodes across folders,
+    // searches and scrolls. Rebind only when the native target changes.
+    let observer: IntersectionObserver | undefined;
+    let target: WorkspaceEntry | undefined;
+    function clear() {
+      observer?.disconnect();
+      observer = undefined;
+      target = undefined;
+    }
+    function update(item: WorkspaceEntry) {
+      // A Fleetfiles folder has one appearance regardless of which device
+      // holds it. Only native folders and local files need a shell lookup.
+      if (platform !== "windows" || (item.logicalPath && item.dir) || !nativeEntryPath(item) || nativeIconFor(item)) {
+        clear();
+        return;
+      }
+      if (target?.id === item.id && target.path === item.path) return;
+      clear();
+      target = item;
+      observer = new IntersectionObserver((events, source) => {
+        if (source !== observer || !events.some(event => event.isIntersecting)) return;
+        source.disconnect();
+        void requestNativeIcon(item)
+          .then(data => { if (source === observer) retainNativeIcon(item.id, data); })
+          .catch(() => {});
+      }, { rootMargin: "120px" });
+      observer.observe(node);
+    }
+    update(initial);
+    return { update, destroy: clear };
   }
 
   async function select(item: WorkspaceEntry, event?: MouseEvent | PointerEvent) {
@@ -2865,7 +2871,6 @@
       await navigateComputer(item.binding.deviceId, item.binding.deviceLabel);
       return;
     }
-    revealLogicalNavigatorEntry(item);
     if (item.logicalPath) {
       if (item.dir) {
         if (searchingFleet) {
@@ -2979,6 +2984,7 @@
 
   function icon(item: WorkspaceEntry): string {
     if (item.computerNode) return "\u{1F5A5}\u{FE0F}";
+    if (item.logicalPath && item.dir) return "📁";
     if (item.virtualItem && item.dir) return "\u{1F4BD}";
     if (item.dir) return item.symlink ? "🗂️" : "📁";
     const ext = item.name.split(".").pop()?.toLowerCase();
@@ -4716,29 +4722,26 @@ function newTransferId(): string {
       {/each}
     </div>
     {/if}
-    {#if task}
+    {#if task && localDrives.length}
       <section class="local-places">
-        <h3>This computer</h3>
-        {#each locations as place (place.id)}
-          {@const volume = place.kind === "volume"}
+        <h3>This Device</h3>
+        {#each localDrives as place (place.id)}
           {@const here = !fleetHome && !logicalDirectory && !currentRemoteDirectory && map === "files" && sameNativePath(place.path, path)}
-          {#if !volume || !driveList.hasPath(place.path)}
-            <button class:current={here} class:volume aria-current={here ? "location" : undefined}
-              data-files-navigator-path={place.path} data-files-navigator-device-id={app.localId}
-              data-files-navigator-device-label={app.localNode?.label || "This device"} data-files-navigator-label={place.label}
-              class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, place.path)}
-              title={place.path} onclick={() => {
-                task?.remember(volume ? "volume:" + place.path : "local:" + place.id);
-                void openMappedDrive(place.path);
-              }}>
-              <Icon name={volume ? "Drives" : place.id === "desktop" ? "remote" : place.id === "pictures" ? "picture" : "files"} size={16}/>
-              <span>{place.label}</span>
-              {#if place.capacity && place.capacity[0] > 0}
-                  <small>{humanBytes(place.capacity[1])} free</small>
-                <DriveUsageMeter name={place.label} total={place.capacity[0]} used={Math.max(0,place.capacity[0] - place.capacity[1])}/>
-              {/if}
-            </button>
-          {/if}
+          <button class:current={here} class="volume" aria-current={here ? "location" : undefined}
+            data-files-navigator-path={place.path} data-files-navigator-device-id={app.localId}
+            data-files-navigator-device-label={app.localNode?.label || "This device"} data-files-navigator-label={place.label}
+            class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, place.path)}
+            title={place.path} onclick={() => {
+              task?.remember("volume:" + place.path);
+              void openMappedDrive(place.path);
+            }}>
+            <Icon name="Drives" size={16}/>
+            <span>{place.label}</span>
+            {#if place.capacity && place.capacity[0] > 0}
+              <small>{humanBytes(place.capacity[1])} free</small>
+              <DriveUsageMeter name={place.label} total={place.capacity[0]} used={Math.max(0,place.capacity[0] - place.capacity[1])}/>
+            {/if}
+          </button>
         {/each}
       </section>
     {/if}

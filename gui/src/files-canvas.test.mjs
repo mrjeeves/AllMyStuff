@@ -1,8 +1,25 @@
 import assert from "node:assert/strict";
-import { driveSourceLabel, nativeFolderChild } from "./files-canvas.ts";
+import { driveSourceLabel, nativeFolderChild, revealFleetFolder } from "./files-canvas.ts";
 import test from "node:test";
 
 import { coalesceLatestBy, containingFrame, descendantsOf, desktopColumnPosition, FILE_TILE_SIZES, fileReferenceId, fileTileSizeLabel, fleetfilesLogicalPath, framesInPaintOrder, hydrateCanvasRecords, isLegacyAutoRowPlacement, isWorkspaceFileReplyKind, mergeCanvasRecords, nativeFileDisplayName, nativeFileGridMetrics, nativeLocationTrail, nativeWindowsLinkExtension, nearestFileTileSize, normalizeFrameNesting, planFleetfilesPlacementMigration, rectsIntersect, resolveDesktopTileCollisions, routeActivationOutcome, sharedFilesystemObject, translateCanvasPoint } from "./files-canvas.ts";
+
+test("opening a sibling, the same folder or a search hit never reparents it in the sidebar", () => {
+  const folder = (logicalPath, children = []) => ({entry: { logicalPath }, children, expanded: false});
+  const team = folder("Desktop/Projects/Team");
+  const projects = folder("Desktop/Projects", [team]);
+  const attachments = folder("Desktop/Attachments");
+  const roots = [projects, attachments];
+  for (const item of [projects, attachments, attachments, team]) {
+    assert.equal(revealFleetFolder(roots, item.entry.logicalPath), item);
+  }
+  assert.equal(projects.expanded, true);
+  assert.equal(attachments.expanded, false);
+  assert.equal(revealFleetFolder(roots, "Desktop/Other/Team"), undefined);
+  assert.deepEqual(roots, [projects, attachments]);
+  assert.deepEqual(projects.children, [team]);
+  assert.deepEqual(attachments.children, []);
+});
 
 test("overlapping snapshots keep stable order and the latest value per domain key", () => {
   const rows = [

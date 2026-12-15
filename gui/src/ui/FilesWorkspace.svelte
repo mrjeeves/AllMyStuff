@@ -70,6 +70,7 @@
   } from "../tauri";
   import {
     coalesceLatestBy,
+    revealFleetFolder,
     contains,
     containingFrame,
     desktopColumnPosition,
@@ -1055,7 +1056,8 @@
         nextCursor = listing.next_cursor ?? null;
         completePage = !nextCursor;
       }
-      const adopted = await adoptWorkspaceEntries(node.id, candidates);
+      // Logical entries already have the same identity as the main listing.
+      const adopted = node.entry.logicalPath ? candidates : await adoptWorkspaceEntries(node.id, candidates);
       node.children = mergeNavigatorFolders(node.children, adopted);
       node.nextCursor = nextCursor;
       node.complete = completePage;
@@ -1107,7 +1109,7 @@
             nextCursor = listing.next_cursor ?? null;
             completePage = !nextCursor;
           }
-          const adopted = await adoptWorkspaceEntries("fleet:home", candidates);
+          const adopted = source.kind === "logical" ? candidates : await adoptWorkspaceEntries("fleet:home", candidates);
           navigatorFolders = mergeNavigatorFolders(navigatorFolders, adopted);
           upsertNavigatorRootSource({ ...source, cursor: nextCursor, complete: completePage });
         } catch (error) {
@@ -1151,31 +1153,6 @@
       if (child) return child;
     }
     return null;
-  }
-
-  function expandNavigatorAncestors(targetId: string, nodes = navigatorFolders): boolean {
-    for (const node of nodes) {
-      if (node.id === targetId) return true;
-      if (!expandNavigatorAncestors(targetId, node.children)) continue;
-      node.expanded = true;
-      return true;
-    }
-    return false;
-  }
-
-  function revealLogicalNavigatorEntry(entry: WorkspaceEntry) {
-    if (!entry.dir || localCopiesView) return;
-    if (fleetHome) {
-      navigatorFolders = mergeNavigatorFolders(navigatorFolders, [entry]);
-      expandNavigatorAncestors(entry.id);
-      return;
-    }
-    const parent = findNavigatorNode(navigatorFolderCurrent);
-    if (!parent) return;
-    parent.children = mergeNavigatorFolders(parent.children, [entry]);
-    parent.loaded = true;
-    parent.expanded = true;
-    expandNavigatorAncestors(entry.id);
   }
 
   function receiveRemote(session: RemoteSession, event: FileEvent) {
@@ -1695,6 +1672,14 @@
       entries = listing.entries.map(logicalWorkspaceEntry);
       nextCursor = listing.nextCursor ?? null;
       complete = !listing.nextCursor;
+      const folder = revealFleetFolder(navigatorFolders, logicalPath);
+      if (folder && !folder.loaded && !folder.loading) {
+        // Reuse the actual page. Expanding the tree won't fetch it again.
+        folder.children = mergeNavigatorFolders(folder.children, entries);
+        folder.nextCursor = nextCursor;
+        folder.complete = complete;
+        folder.loaded = true;
+      }
       thumbnails = {};
       thumbnailOrder = [];
       if (remember) {
@@ -2865,7 +2850,6 @@
       await navigateComputer(item.binding.deviceId, item.binding.deviceLabel);
       return;
     }
-    revealLogicalNavigatorEntry(item);
     if (item.logicalPath) {
       if (item.dir) {
         if (searchingFleet) {

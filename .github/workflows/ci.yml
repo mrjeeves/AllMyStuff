@@ -130,8 +130,10 @@ jobs:
         # before changing this reference platform.
         # Exercise the release floor and both shipped Mac/Linux CPUs too.
         os: [ubuntu-24.04, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel, windows-latest]
-        # Native SMB tests on macOS and Linux require privileged OS operations.
+        # The Intel Mac can build locally. Its privileged SMB test runs
+        # separately on a disposable Intel host using the same binaries.
         include:
+          - { os: macos-15-intel, builder: ams-mac-arm64 }
           - { os: windows-latest, builder: ams-win-x64 }
     runs-on: *trusted_runner
     # The Opus bundled by `audiopus_sys` (via the `opus` crate) declares an
@@ -150,6 +152,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Use native ARM tools to produce x86_64 binaries. Cargo runs the
+      # resulting tests via Rosetta. Hosted Intel keeps its native defaults.
+      - &intel_target
+        name: Target Intel macOS
+        if: matrix.os == 'macos-15-intel' && runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          rustup target add x86_64-apple-darwin
+          echo 'CARGO_BUILD_TARGET=x86_64-apple-darwin' >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
         with:
@@ -217,9 +228,11 @@ jobs:
         run: |
           set -euo pipefail
           host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo metadata --locked --format-version 1 --filter-platform "$host" |
+          cargo metadata --locked --format-version 1 --filter-platform "${CARGO_BUILD_TARGET:-$host}" |
             python ../scripts/check-smb-licenses.py --check-notices ../docs/THIRD-PARTY-SMB-NOTICES.txt
-      - name: native SMB client interoperability (sparse files beyond 4 GiB)
+      - name: Prepare native SMB test and run it on hosted builders
+        env:
+          BUILDER_ENVIRONMENT: ${{ runner.environment }}
         if: runner.os != 'Windows'
         timeout-minutes: 5
         working-directory: node
@@ -230,46 +243,52 @@ jobs:
             python3 -c 'import sys,json; rows=[json.loads(line) for line in sys.stdin]; print(next(row["executable"] for row in rows if row.get("reason")=="compiler-artifact" and row.get("target",{}).get("name")=="allmystuff-serve" and row.get("executable")))')
           test_binary=$(cargo test --locked --lib --no-run --message-format=json |
             python3 -c 'import sys,json; rows=[json.loads(line) for line in sys.stdin]; print(next(row["executable"] for row in rows if row.get("reason")=="compiler-artifact" and row.get("profile",{}).get("test") and row.get("target",{}).get("kind")==["lib"] and row.get("executable")))')
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
-            # Match release identity. Apple Silicon's linker signs ad hoc;
-            # Intel's unsigned cargo executables need the explicit step.
-            codesign --force --sign - "$helper_binary"
-            codesign --force --sign - "$test_binary"
-            codesign --verify --strict "$helper_binary"
-            # Fresh headless VMs may not have loaded Apple's built-in SMB
-            # filesystem yet. Load the OS component, as Linux does for cifs;
-            # the actual mount still runs as the unprivileged desktop user.
-            sudo /usr/bin/kmutil load --bundle-identifier com.apple.filesystems.smbfs
-            sudo /usr/bin/kmutil showloaded --bundle-identifier com.apple.filesystems.smbfs
-          fi
-          test_name=unix_smb_mount::tests::native_smb_client_reads_and_writes_beyond_four_gib
-          if [[ "${{ runner.os }}" == "Linux" ]]; then
-            sudo modprobe cifs
-            sudo env ALLMYSTUFF_TEST_NATIVE_SMB_HELPER="$helper_binary" "$test_binary" --exact "$test_name" --ignored --test-threads=1 --nocapture
+          if [[ "$BUILDER_ENVIRONMENT" == github-hosted ]]; then
+            bash ../scripts/ci-native-smb.sh "$helper_binary" "$test_binary"
           else
-              # NetFS authorizes custom locations with UI. Prepare one empty
-              # standard volume so unattended CI needs no consent dialog;
-              # mounting and all file I/O still run as the ordinary user.
-              fixture="/Volumes/AMS SMB CI ${GITHUB_RUN_ID}"
-              sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "$fixture"
-              trap 'if [[ -e "$fixture" ]]; then sudo rmdir "$fixture"; fi' EXIT
-              export ALLMYSTUFF_TEST_NATIVE_SMB_MOUNT="$fixture"
-              if ! ALLMYSTUFF_TEST_NATIVE_SMB_HELPER="$helper_binary" "$test_binary" --exact "$test_name" --ignored --test-threads=1 --nocapture; then
-                id
-                stat -f 'Console owner: %Su (%u)' /dev/console
-                ls -l /dev/nsmb* 2>/dev/null || true
-                # Only this disposable fixture runs here. Redact generated
-                # credentials if an OS diagnostic happens to include one.
-                sudo /usr/bin/log show --last 1m --style compact --info --debug \
-                  --predicate '(process == "kernel" OR process == "NetAuthSysAgent" OR process == "NetAuthAgent" OR process == "allmystuff-serve") AND (eventMessage CONTAINS[c] "smb" OR eventMessage CONTAINS[c] "mount")' \
-                  | sed -E 's/[[:xdigit:]]{64}/<redacted>/g' | tail -80 || true
-                exit 1
-              fi
+            # Never mount a test volume or use sudo on a personal Mac.
+            for binary in "$helper_binary" "$test_binary"; do
+              test "$(lipo -archs "$binary")" = x86_64
+            done
+            mkdir -p "$RUNNER_TEMP/intel-smb"
+            cp "$helper_binary" "$RUNNER_TEMP/intel-smb/allmystuff-serve"
+            cp "$test_binary" "$RUNNER_TEMP/intel-smb/node-tests"
           fi
+      - name: Hand off Intel SMB binaries
+        if: matrix.os == 'macos-15-intel' && runner.environment == 'self-hosted'
+        uses: actions/upload-artifact@v4
+        with:
+          name: intel-smb
+          path: ${{ runner.temp }}/intel-smb/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       - name: test (hwenc)
         if: matrix.os == 'ubuntu-24.04'
         working-directory: node
         run: cargo test --locked --features hwenc
+
+  intel-smb:
+    name: Native Intel SMB interoperability
+    needs: [builders, node]
+    if: contains(fromJSON(needs.builders.outputs.available || '[]'), 'ams-mac-arm64')
+    runs-on: macos-15-intel
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: intel-smb
+          path: ${{ runner.temp }}/intel-smb
+      - name: Test sparse files beyond 4 GiB on native Intel macOS
+        working-directory: node
+        shell: bash
+        run: |
+          binaries="$RUNNER_TEMP/intel-smb"
+          chmod +x "$binaries/allmystuff-serve" "$binaries/node-tests"
+          bash ../scripts/ci-native-smb.sh "$binaries/allmystuff-serve" "$binaries/node-tests"
 
   # The Tauri backend (its own workspace): cpal audio bridge + mesh session
   # + control client. Compile-checked on all three platforms — this is what
@@ -286,6 +305,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, builder: ams-linux-x64 }
           - { os: macos-15, builder: ams-mac-arm64 }
+          - { os: macos-15-intel, builder: ams-mac-arm64 }
           - { os: windows-latest, builder: ams-win-x64 }
     runs-on: *trusted_runner
     # Skip bundling the myownmesh daemon sidecar here — CI only needs to
@@ -306,6 +326,7 @@ jobs:
       - uses: ./.github/actions/local-build-cache
         if: runner.environment == 'self-hosted'
       - uses: dtolnay/rust-toolchain@stable
+      - *intel_target
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
         with:

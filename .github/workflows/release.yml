@@ -45,10 +45,10 @@ jobs:
           # MyOwnLLM so users get the same portability promise across apps.
           - { name: linux-x86_64,   builder: ams-linux-x64, os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu, bundle_args: "" }
           - { name: linux-aarch64,  os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, bundle_args: "" }
-          # macOS 14 runners retired on 2026-11-02. Build each macOS target
-          # on its native architecture so native dependencies match the app.
+          # Both targets can use the same Mac. The explicit Cargo and Tauri
+          # targets select the product architecture, including both sidecars.
           - { name: macos-aarch64,  builder: ams-mac-arm64, os: macos-15,         target: aarch64-apple-darwin, bundle_args: "" }
-          - { name: macos-x86_64,   os: macos-15-intel,   target: x86_64-apple-darwin, bundle_args: "" }
+          - { name: macos-x86_64,   builder: ams-mac-arm64, os: macos-15-intel,   target: x86_64-apple-darwin, bundle_args: "" }
           # NSIS is the supported Windows installer: its install/uninstall
           # hooks provision the privileged interactive host. Do not also ship
           # an MSI that silently omits that required setup.
@@ -247,16 +247,34 @@ jobs:
 
       # Tauri signs its app/bundled copies. The original standalone binaries
       # are uploaded separately and used by the installer/self-updater too.
-      - name: Sign portable macOS binaries
+      - name: Check macOS architectures and sign portable binaries
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
+          case "${{ matrix.platform.target }}" in
+            x86_64-apple-darwin) cpu=x86_64 ;;
+            aarch64-apple-darwin) cpu=arm64 ;;
+            *) exit 1 ;;
+          esac
+          verify_cpu() {
+            local actual
+            actual=$(lipo -archs "$1")
+            if [[ "$actual" != "$cpu" ]]; then
+              echo "::error::$1 contains $actual, expected $cpu"
+              exit 1
+            fi
+          }
+          app="gui/src-tauri/target/${{ matrix.platform.target }}/release/bundle/macos/AllMyStuff.app"
+          for binary in allmystuff-gui allmystuff-serve myownmesh; do
+            verify_cpu "$app/Contents/MacOS/$binary"
+          done
           for binary in \
             target/${{ matrix.platform.target }}/release/allmystuff \
             target/${{ matrix.platform.target }}/release/amst \
             node/target/${{ matrix.platform.target }}/release/allmystuff-serve \
             gui/src-tauri/target/${{ matrix.platform.target }}/release/allmystuff-gui; do
+            verify_cpu "$binary"
             codesign --force --sign - "$binary"
             codesign --verify --strict "$binary"
           done
@@ -361,7 +379,7 @@ jobs:
           (cd dist-bin && shasum -a 256 "$NAME" > "$NAME.sha256")
           # Preserve the Tauri asset name used by existing download links.
           arch=x64
-          if [[ "$RUNNER_ARCH" == ARM64 ]]; then arch=aarch64; fi
+          if [[ "${{ matrix.platform.target }}" == aarch64-apple-darwin ]]; then arch=aarch64; fi
           cp "dist-bin/$NAME" "dist-bin/AllMyStuff_${arch}.app.tar.gz"
 
       # Package the portable node binary so a headless box can fetch

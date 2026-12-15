@@ -52,6 +52,16 @@ jobs:
               ;;
           esac
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check the Intel Mac target and Rosetta
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo test --locked -p allmystuff-cec-protocol --target x86_64-apple-darwin
+          cargo build --locked --release --bin amst --target x86_64-apple-darwin
+          intel=target/x86_64-apple-darwin/release/amst
+          test "$(lipo -archs "$intel")" = x86_64
+          /usr/bin/arch -x86_64 "$intel" --version
       - name: Prefetch locked dependencies for the native release
         shell: bash
         run: |

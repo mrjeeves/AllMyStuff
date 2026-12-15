@@ -17,4 +17,10 @@ jobs:
     timeout-minutes: 1
     steps:
       - shell: bash
-        run: echo "$RUNNER_OS $RUNNER_ARCH ready"
+        run: |
+          # Both Mac targets share this runner. Check translation before
+          # assigning Intel test executables to an Apple Silicon host.
+          if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == ARM64 ]]; then
+            /usr/bin/arch -x86_64 /usr/bin/true
+          fi
+          echo "$RUNNER_OS $RUNNER_ARCH ready"

@@ -3,6 +3,7 @@ import test from "node:test";
 import { createServer } from "vite";
 
 import { PRESENCE_GRACE_MS } from "./device-presence.ts";
+import { directoryNodes } from "./device-directory.ts";
 import { reconcileMeshCapabilities } from "./mesh-catalog.ts";
 
 function endpoint(node, name) {
@@ -113,6 +114,83 @@ function peer(deviceId, label, endpoints) {
     },
   };
 }
+
+test("offline fleet names survive sparse profiles and restart, while pending keys stay separate", async (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const originalWindow = globalThis.window;
+  const saved = new Map();
+  let server;
+  t.after(async () => {
+    await server?.close();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value),
+  } });
+  let now = 1700000000000;
+  t.mock.method(Date, "now", () => now);
+  const key = "fixture-workstation";
+  const pending = {device_id:"visitor-AB123", label:"Family PC", status:"pending_approval"};
+  const fleet = {in_fleet:true, network_id:"private", members:[
+    {device:key, label:""}, {device:"editor", label:"Editing PC"}, {device:"studio", label:"Studio"},
+  ]};
+  const peers = {lan:[{...pending, device_id:"unrelated"}], closed:[peer(key+"-AB123", "Work PC", []), pending]};
+  const lan = [{device_id:"editor", label:"Old name"}, {device_id:"visitor", label:"Family PC"}];
+  globalThis.window = {location:{search:""}, __TAURI_INTERNALS__:{invoke:async (command, args) => {
+    if (command === "mesh_peers") return {peers:structuredClone(peers[args.network])};
+    if (command === "mesh_roster_list") return {roster:args.network === "lan" ? structuredClone(lan) : []};
+    if (command === "owned_roster") return structuredClone(fleet);
+    if (command === "fleet_mfa_status") return {enrolled:false};
+    throw new Error(command);
+  }}};
+  server = await createServer({server:{middlewareMode:true, hmr:false, watch:null}});
+  const {app, canonicalNodeId} = await server.ssrLoadModule("/src/store.svelte.ts");
+  const {graphFleetDevices} = await server.ssrLoadModule("/src/fleet-groups.ts");
+  app.localId = "local";
+  app.networks = [{config_id:"lan",network_id:"local-mesh"}, {config_id:"closed",network_id:"private"}];
+  await app.syncMeshGraph();
+  assert.equal(app.machineByAnyId("editor").label, "Editing PC");
+  assert.equal(app.machineByAnyId("studio").online, false);
+  assert.equal(app.machineByAnyId(key).label, "Work PC");
+  app.applySessionSnapshot({ready:true, peers:[{node:key+"-AB123",label:"Renamed PC"}]});
+  app.applySessionSnapshot({ready:true, peers:[{node:key+"-XY123",label:key}]});
+  assert.equal(app.machineByAnyId(key).label, "Renamed PC");
+  peers.closed = [pending];
+  now += PRESENCE_GRACE_MS + 1;
+  await app.syncMeshGraph();
+  assert.equal(app.machineByAnyId(key).online, false);
+  assert.equal(app.machineByAnyId(key).label, "Renamed PC");
+  assert.equal(app.deviceNotes.get(key).seen, 1700000000000);
+  assert.deepEqual([...app.pendingFleetDevices], [["visitor","Family PC"]]);
+  assert.equal(app.isFleetMember("visitor"), false);
+  assert.equal(graphFleetDevices().some(n => n.label === "Family PC"), false);
+  const directory = () => directoryNodes(app.catalog.nodes, fleet.members, [], app.deviceNotes,
+    canonicalNodeId, app.pendingFleetDevices);
+  assert.equal(directory().filter(n => canonicalNodeId(n.id) === "visitor").length, 1);
+  lan.splice(1);
+  now += 31 * 86400000;
+  const restarted = new app.constructor();
+  restarted.localId = "local";
+  restarted.networks = app.networks;
+  await restarted.syncMeshGraph();
+  assert.equal(restarted.machineByAnyId(key).label, "Renamed PC");
+  assert.equal(restarted.machineByAnyId(key).online, false);
+  assert.equal(restarted.deviceNotes.get(key).seen, 1700000000000);
+  await app.syncMeshGraph();
+  assert.equal(directory().find(n => n.id === "visitor")?.label, "Family PC");
+  fleet.members.push({device:"visitor",label:"Family PC"});
+  await app.syncMeshGraph();
+  assert.equal(app.pendingFleetDevices.size, 0);
+  assert.equal(app.isFleetMember("visitor"), true);
+  assert.equal(graphFleetDevices().filter(n => n.id === "visitor").length, 1);
+  fleet.members.pop();
+  peers.closed = [];
+  await app.syncMeshGraph();
+  assert.equal(directory().some(n => n.id === "visitor"), false);
+});
 
 test("mesh polling reuses unchanged catalog state and applies real changes on the next poll", async (t) => {
   let now = 1000;

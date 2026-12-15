@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, canonicalNodeId } from "../../store.svelte";
-  import { friendlyDeviceLabel, shortId } from "../../device-presence";
+  import { shortId } from "../../device-presence";
   import { directoryNodes } from "../../device-directory";
   import { fleetGroupForDevice, groupFleetRows, ownFleet } from "../../fleet-groups";
   import { sharingFleetHints } from "../../device-shares";
@@ -13,8 +13,9 @@
   let expanded = $state("");
   let confirmation = $state<{ ids: string[]; bulk: boolean } | null>(null);
   let busy = $state(false);
+  const fleetMesh = $derived(app.meshLabel(app.networks.find(net => app.isFleetMesh(net))));
   const devices = $derived(directoryNodes(app.catalog.nodes, app.ownedFleet?.members ?? [],
-    app.rememberedDevices, app.deviceNotes, canonicalNodeId).filter(n => !app.isCecOnlyNode(n)));
+    app.rememberedDevices, app.deviceNotes, canonicalNodeId, app.pendingFleetDevices).filter(n => !app.isCecOnlyNode(n)));
   const rows = $derived.by(() => devices.map(node => {
     const id = canonicalNodeId(node.id);
     const saved = app.deviceNotes.get(id);
@@ -22,8 +23,10 @@
     const member = app.isFleetMember(node.id);
     const kept = app.rememberedDevices.includes(id);
     const reason = app.deviceRetention(node);
-    const group = local || member ? ownFleet() : fleetGroupForDevice(node, devices);
-    const label = friendlyDeviceLabel(node.id, node.label, saved?.label, saved?.hostname) || shortId(id);
+    const pending = app.pendingFleetDevices.has(id);
+    const fleet = local || member ? ownFleet() : fleetGroupForDevice(node, devices);
+    const group = pending && fleet.key === "unknown" ? {key:"pending", label:"Pending fleet connections"} : fleet;
+    const label = app.deviceLabel(node.id, node.label) || app.pendingFleetDevices.get(id) || shortId(id);
     const hostname = node.hostname || saved?.hostname;
     const name = displayName({ label, hostname });
     const nets = node.networks?.length ? node.networks : saved?.networks ?? [];
@@ -34,7 +37,7 @@
     const online = local || node.online;
     const detail = os || model || (kvm ? "Hardware KVM" : isAppNode(node) ? "AllMyStuff"
       : member || kept ? "No system details yet" : "Mesh discovery");
-    return { node, id, name, group, local, member, kept, reason, online, nets, saved, os, model, version, kvm, detail };
+    return { node, id, name, group, local, member, pending, kept, reason, online, nets, saved, os, model, version, kvm, detail };
   }).sort((a,b) => Number(b.local) - Number(a.local) || Number(b.online) - Number(a.online)
     || a.name.localeCompare(b.name) || a.id.localeCompare(b.id)));
   const groups = $derived(groupFleetRows(rows, row => row.group));
@@ -43,13 +46,14 @@
   }))));
   const matched = $derived.by(() => {
     const q = search.trim().toLowerCase();
-    return rows.filter(r => !q || [r.name, r.id, r.group.label, r.os, r.model, ...r.nets]
+    return rows.filter(r => !q || [r.name, r.id, r.group.label, r.os, r.model, r.pending ? fleetMesh : "", ...r.nets]
       .some(v => v?.toLowerCase().includes(q)));
   });
   const tabs = $derived({ All: matched, Known: matched.filter(r => r.reason), Discovered: matched.filter(r => !r.reason) });
   const visible = $derived(groupFleetRows(tabs[view], row => row.group));
-  const offline = $derived(tabs.Discovered.filter(r => !r.online && !r.node.recentlyConnected));
+  const offline = $derived(tabs.Discovered.filter(r => !r.pending && !r.online && !r.node.recentlyConnected));
   const online = $derived(rows.filter(r => r.online).length);
+  const waiting = $derived(rows.filter(r => r.pending && !r.online).length);
   const seenTime = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle:"medium", timeStyle:"short" });
 
   function reset() { expanded = ""; confirmation = null; }
@@ -62,7 +66,7 @@
       if (pending.bulk) await app.forgetDiscoveredDevices(pending.ids);
       else {
         const row = rows.find(r => r.id === pending.ids[0]);
-        if (row && !row.local && !row.member && !app.directConnection(row.id)) {
+        if (row && !row.local && !row.member && !row.pending && !app.directConnection(row.id)) {
           await app.forgetNode(row.node.id);
         }
       }
@@ -77,7 +81,8 @@
 <section class="directory" aria-label="Device directory">
   <header>
     <h3>Devices</h3>
-    <span class="status live">{online} online</span><span>·</span><span>{rows.length - online} offline</span>
+    <span class="status live">{online} online</span><span>·</span><span>{rows.length - online - waiting} offline</span>
+    {#if waiting}<span>·</span><span class="pending">{waiting} pending</span>{/if}
   </header>
   <input type="search" placeholder="Find a device, fleet, mesh or ID" aria-label="Find a device, fleet, mesh or ID"
     bind:value={search} oninput={reset} />
@@ -121,21 +126,26 @@
               <span class="icon" class:kvm={r.kvm}><Icon name={r.kvm ? "KVMs" : isAppNode(r.node) || r.member || r.saved ? "remote" : "host"} size={19}/></span>
               <span class="identity">
                 <strong title={r.name}>{r.name}</strong>
-                <span>{r.reason || "Discovered"} · {r.detail}</span>
+                <span>{r.pending ? fleetMesh : r.reason || "Discovered"} · {r.detail}</span>
               </span>
-              <span class="status" class:live={r.online}>{r.online ? "Online" : "Offline"}</span>
+              <span class="status" class:live={r.online} class:pending={r.pending && !r.online}>{r.online ? "Online" : r.pending ? "Pending" : "Offline"}</span>
               <span class="arrow"><Icon name="next" size={15}/></span>
             </button>
-            {#if !r.reason}
+            {#if !r.reason && !r.pending}
               <button class="save" title="Remember this device without granting access" onclick={() => { app.rememberDevice(r.id); reset(); }}>Save</button>
             {/if}
           </div>
           {#if open}
             <div class="details">
+              {#if r.pending}
+                <p>Your private mesh sees this device. Its ID is waiting for approval before it can join your fleet.</p>
+              {/if}
               <dl>
-                <dt>{r.online ? "Meshes" : "Last known meshes"}</dt>
-                <dd>{#each r.nets as net}<span class="tag">{net}</span>{:else}None reported{/each}</dd>
-                {#if !r.online}
+                {#if !r.pending || r.nets.length}
+                  <dt>{r.online ? "Meshes" : "Last known meshes"}</dt>
+                  <dd>{#each r.nets as net}<span class="tag">{net}</span>{:else}None reported{/each}</dd>
+                {/if}
+                {#if !r.online && (!r.pending || r.saved?.seen)}
                   <dt>Last seen</dt>
                   <dd>{r.saved?.seen ? seenTime(r.saved.seen) : "No recorded connection"}</dd>
                 {/if}
@@ -164,7 +174,7 @@
                     {#if r.kept}
                       <button onclick={() => { app.unrememberDevice(r.id); reset(); }}>Remove from saved</button>
                     {/if}
-                    {#if !app.directConnection(r.id)}
+                    {#if !r.pending && !app.directConnection(r.id)}
                       <button class="danger" disabled={busy} onclick={() => confirmation = { ids: [r.id], bulk: false }}>Forget…</button>
                     {/if}
                   {/if}
@@ -218,6 +228,7 @@
   .status {gap:.35rem;color:var(--ink-soft);font-size:.9em;font-variant-numeric:tabular-nums}
   .status::before {content:"";display:block;border-radius:50%;width:.44rem;height:.44rem;background:currentColor}
   .live {color:var(--ok)}
+  .pending {color:var(--warn)}
   .arrow {color:var(--ink-soft)}
   .open .arrow {transform:rotate(90deg)}
   .details {border-top:1px solid var(--line);margin:0 .85rem;padding:.75rem 0;overflow-wrap:anywhere}

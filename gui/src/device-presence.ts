@@ -1,3 +1,19 @@
+/** The stable machine identity inside a mesh device id: the bare pubkey,
+ *  with MyOwnMesh's 5-char display suffix (`-AB12C`) stripped. The daemon's
+ *  roster/peer list reports a device by its bare pubkey, while AllMyStuff
+ *  presence and `IdentityShow` report the *display id* (`pubkey-SUFFIX`).
+ *  Keying graph nodes by this canonical form collapses both views of one
+ *  machine into a single node. Mirrors `myownmesh-core`'s
+ *  `signing::pubkey_part` (suffix = 5 alphanumeric chars after the last `-`). */
+export function canonicalNodeId(id: string): string {
+  const dash = id.lastIndexOf("-");
+  if (dash > 0) {
+    const suffix = id.slice(dash + 1);
+    if (suffix.length === 5 && /^[0-9a-zA-Z]+$/.test(suffix)) return id.slice(0, dash);
+  }
+  return id;
+}
+
 // Keep names and graph visibility independent of short-lived transport state.
 export const PRESENCE_GRACE_MS = 45_000;
 
@@ -6,10 +22,13 @@ export function shortId(id: string): string {
 }
 
 export function friendlyDeviceLabel(id: string, ...labels: (string | undefined)[]): string | undefined {
+  const key = canonicalNodeId(id);
   const abbreviated = shortId(id);
   for (const candidate of labels) {
     const label = candidate?.trim();
-    if (label && label !== id && label !== abbreviated) return label;
+    // An offline roster and a live session use different forms of the same
+    // key. Neither form (including a previous suffix) is a friendly name.
+    if (label && label !== abbreviated && label !== shortId(key) && canonicalNodeId(label) !== key) return label;
   }
   return undefined;
 }

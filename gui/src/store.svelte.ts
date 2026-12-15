@@ -28,7 +28,7 @@ import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } fro
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { advanceDevicePresence, canonicalNodeId, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -416,21 +416,7 @@ function sameServerSet(a: string[], b: string[]): boolean {
   return sa.every((x, i) => x === sb[i]);
 }
 
-/** The stable machine identity inside a mesh device id: the bare pubkey,
- *  with MyOwnMesh's 5-char display suffix (`-AB12C`) stripped. The daemon's
- *  roster/peer list reports a device by its bare pubkey, while AllMyStuff
- *  presence and `IdentityShow` report the *display id* (`pubkey-SUFFIX`).
- *  Keying graph nodes by this canonical form collapses both views of one
- *  machine into a single node. Mirrors `myownmesh-core`'s
- *  `signing::pubkey_part` (suffix = 5 alphanumeric chars after the last `-`). */
-export function canonicalNodeId(id: string): string {
-  const dash = id.lastIndexOf("-");
-  if (dash > 0) {
-    const suffix = id.slice(dash + 1);
-    if (suffix.length === 5 && /^[0-9a-zA-Z]+$/.test(suffix)) return id.slice(0, dash);
-  }
-  return id;
-}
+export { canonicalNodeId };
 
 const displayPreferencePrefix = "allmystuff.console.display.v1.";
 
@@ -1661,10 +1647,32 @@ class AppStore {
 
   /** Canonical pubkeys of every device in your owned fleet (you included), so
    *  the graph/drawer can badge co-owned machines as one group. */
-  fleetMemberIds = $derived.by(() => {
-    const set = new Set<string>();
-    for (const m of this.ownedFleet?.members ?? []) set.add(canonicalNodeId(m.device));
-    return set;
+  private fleetMemberLabels = $derived(new Map(
+    (this.ownedFleet?.members ?? []).map(m => [canonicalNodeId(m.device), m.label] as const),
+  ));
+  fleetMemberIds = $derived(new Set(this.fleetMemberLabels.keys()));
+  private retainedDeviceIds = $derived(new Set([...this.rememberedDevices, ...this.fleetMemberIds]));
+
+  /** Display only. A name never establishes membership or reachability. */
+  deviceLabel(id: string, ...current: (string | undefined)[]): string | undefined {
+    const key = canonicalNodeId(id);
+    const saved = this.deviceNotes.get(key);
+    return friendlyDeviceLabel(id, ...current, saved?.label, this.profileDetails.get(key)?.label,
+      this.fleetMemberLabels.get(key), saved?.hostname);
+  }
+
+  // The mesh may know a key before the signed fleet admits it. Keep this
+  // separate from both the graph's live peers and the membership index.
+  pendingFleetDevices = $derived.by(() => {
+    const pending = new Map<string, string>();
+    const mesh = this.networks.find(net => this.isFleetMesh(net));
+    if (mesh) for (const join of this.pendingJoins) {
+      const id = canonicalNodeId(join.peer.device_id);
+      if (join.networkId === mesh.config_id && id && !this.isMe(id) && !this.isFleetMember(id)) {
+        pending.set(id, friendlyDeviceLabel(id, join.peer.label) ?? "");
+      }
+    }
+    return pending;
   });
 
   /** Whether a node is part of your owned fleet (linked by the shared key).
@@ -2252,6 +2260,11 @@ class AppStore {
       }
       rosterAll.push(...roster);
     }
+    // Resolve names against this poll's signed membership before consulting
+    // other meshes. Local discovery can still carry an older machine name.
+    progress?.report("Syncing fleet details");
+    await this.readOwnedFleet();
+    for (const id of this.fleetMemberIds) ordinaryCanons.add(id);
     // Support peers remain in the catalog for the dedicated CEC console, but
     // a node reached *only* through CEC plumbing is not an ordinary graph
     // device. If that same machine is also present on Local, a fleet, or a
@@ -2261,7 +2274,7 @@ class AppStore {
     // A connected link on any mesh wins. A confirmed disconnect can clear
     // reachability immediately while the card keeps its slot for the grace.
     const now = Date.now();
-    const kept = new Set(this.rememberedDevices);
+    const kept = this.retainedDeviceIds;
     const local = canonicalNodeId(this.localId);
     if (local && local !== "this") this.deviceNotes = this.deviceHistory.open(local, kept, now);
     for (const canon of new Set([...this.devicePresence.keys(), ...activeCanons])) {
@@ -2282,16 +2295,23 @@ class AppStore {
     // Only surface a roster entry as its own offline node when no live peer
     // already covers that pubkey — otherwise one machine would show twice.
     const known = new Map(live);
-    const liveCanons = new Set([...live.keys()].map(canonicalNodeId));
+    const knownCanon = new Set([...live.keys()].map(canonicalNodeId));
+    const includeOffline = (id: string) => {
+      const key = canonicalNodeId(id);
+      if (!key || knownCanon.has(key)) return;
+      knownCanon.add(key);
+      known.set(id, { app: false, features: [] });
+    };
     const rosterLabels = new Map<string, string>();
     for (const r of rosterAll) {
       const canon = canonicalNodeId(r.device_id);
       const label = friendlyDeviceLabel(r.device_id, r.label);
       if (label && !rosterLabels.has(canon)) rosterLabels.set(canon, label);
-      if (!liveCanons.has(canon) && !known.has(r.device_id)) {
-        known.set(r.device_id, { app: false, features: [] });
-      }
+      includeOffline(r.device_id);
     }
+    // A signed member can be missing from the transport's roster during
+    // reconnect. Keep its card without inventing a connection or endpoints.
+    for (const id of this.fleetMemberIds) includeOffline(id);
     // Upsert a node per known device (never the local machine). Discovered
     // devices start *unclaimed* — they're on the mesh but not yet yours; you
     // claim them (only if they offer it) or mark them shared from their
@@ -2326,15 +2346,12 @@ class AppStore {
       const node = nodesById.get(id) ?? nodesByCanon.get(canon);
       // A connecting peer can be only an ID. Keep the cached or roster
       // name until a connected peer or a full device profile names it.
-      const label = friendlyDeviceLabel(
+      const label = this.deviceLabel(
         id,
         node?.hostname ? node.label : info.connectedLabel,
         node?.label,
-        rosterLabels.get(canon),
-        this.deviceNotes.get(canon)?.label,
-        this.profileDetails.get(canon)?.label,
-        info.label,
-      ) ?? shortId(id);
+        node?.hostname,
+      ) ?? friendlyDeviceLabel(id, rosterLabels.get(canon), info.label) ?? shortId(id);
       const { online, recentlyConnected } = devicePresenceState(this.devicePresence.get(canon), now);
       if (!node) {
         this.catalog.nodes.push({
@@ -2413,16 +2430,10 @@ class AppStore {
     // Recently-connected machines get the same grace as a transient status:
     // a daemon restarting mid-poll reports *nobody* for a few seconds, and
     // without the grace that blanks the whole graph offline and back.
-    // Refresh the fleet roster every poll so fleet status — a new member, a
-    // role change, a device that left, one re-claimed out from under us —
-    // converges on the graph within a poll, not only when the backend happens
-    // to emit an `allmystuff://owned` event.
-    progress?.report("Syncing fleet details");
-    await this.loadOwnedFleet();
+    this.reconcileFleetRelationships();
     if (progress) await this.loadFleetMfa();
     else void this.loadFleetMfa();
 
-    const knownCanon = new Set([...known.keys()].map(canonicalNodeId));
     // Devices no longer on any active mesh fall off the graph. We used to only
     // flip them offline and never remove them, so a node from a mesh you've
     // since disabled or left lingered (and "randomly reappeared"). Now: keep
@@ -2484,7 +2495,7 @@ class AppStore {
       for (const id of activeCanons) {
         const n = nodesByCanon.get(id);
         if (!n || this.isLocalMachine(id) || this.isCecOnlyNode(n)) continue;
-        if (kept.has(id) || this.isFleetMember(id) || this.directConnection(id) || n.relationship.kind === "shared") {
+        if (kept.has(id) || this.directConnection(id) || n.relationship.kind === "shared") {
           seen.set(id, n);
         }
       }
@@ -2643,9 +2654,15 @@ class AppStore {
       // daemon's roster/peer view created (the bare-pubkey "not on AllMyStuff"
       // twin), rather than a second node keyed by the display id.
       let node = this.nodeByCanonical(p.node);
-      const label = friendlyDeviceLabel(p.node, p.label, node?.label,
-        this.deviceNotes.get(canonicalNodeId(p.node))?.label) ?? shortId(p.node);
-      const presence = devicePresenceState(this.devicePresence.get(canonicalNodeId(p.node)), Date.now());
+      const label = this.deviceLabel(p.node, p.label, node?.label) ??
+        friendlyDeviceLabel(p.node, p.hostname, node?.hostname) ?? shortId(p.node);
+      const key = canonicalNodeId(p.node);
+      const presence = devicePresenceState(this.devicePresence.get(key), Date.now());
+      // A full name can arrive after the last successful mesh poll. Keep
+      // that detail even if the very next poll is a disconnect.
+      if (presence.online && this.deviceNotes.has(key)) {
+        this.deviceNotes = this.deviceHistory.updateName(key, label, p.hostname);
+      }
       if (!node) {
         // A freshly-discovered peer starts unclaimed — claim it (only if it
         // offers itself) or mark it shared from its drawer.
@@ -10050,9 +10067,9 @@ class AppStore {
     const node = this.nodeByCanonical(canon);
     if (!node || this.isCecOnlyNode(node)) return;
     const local = canonicalNodeId(this.localId);
-    if (local && local !== "this") this.deviceHistory.open(local, new Set(this.rememberedDevices), Date.now());
+    if (local && local !== "this") this.deviceHistory.open(local, this.retainedDeviceIds, Date.now());
     const when = this.devicePresence.get(canon)?.connectedAt ?? this.deviceNotes.get(canon)?.seen ?? 0;
-    this.deviceNotes = this.deviceHistory.observe([[canon, node]], new Set(this.rememberedDevices), when);
+    this.deviceNotes = this.deviceHistory.observe([[canon, node]], this.retainedDeviceIds, when);
   }
 
   unrememberDevice(nodeId: string) {
@@ -10178,6 +10195,11 @@ class AppStore {
   }
 
   async loadOwnedFleet() {
+    await this.readOwnedFleet();
+    this.reconcileFleetRelationships();
+  }
+
+  private async readOwnedFleet() {
     if (!isTauri()) return;
     try {
       const r = await ownedRoster();
@@ -10186,7 +10208,6 @@ class AppStore {
           this.localNode.claimable = !r.in_fleet && !!r.claimable;
         }
         if (!sameMeshSnapshot(this.ownedFleet, r)) this.ownedFleet = r;
-        this.reconcileFleetRelationships();
       }
     } catch {
       /* no daemon yet — claim still simulates a fleet in demo mode */

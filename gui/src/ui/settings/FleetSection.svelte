@@ -197,23 +197,11 @@
     }
   }
 
-  // Resolve a roster device id to its display name the same way the graph and
-  // drawer do: by *canonical* machine match, not a strict id equality. A
-  // roster id can be a different form of the same machine's id (bare pubkey vs
-  // display id), so the strict lookup missed it and the name vanished.
-  function nodeLabel(device: string): string {
-    const n = app.machineByAnyId(device);
-    return n ? displayName(n) : "";
-  }
-
   function memberName(m: { device: string; label: string }): string {
-    // This device always knows its own name, even when the roster didn't stamp
-    // a label on it. Otherwise prefer the live node's name, then the roster
-    // label, then a short id as a last resort.
-    if (app.isMe(m.device)) {
-      return (app.localNode ? displayName(app.localNode) : "") || nodeLabel(m.device) || m.label || "This device";
-    }
-    return nodeLabel(m.device) || m.label || m.device.slice(0, 12);
+    const self = app.isMe(m.device);
+    const node = (self && app.localNode) || app.machineByAnyId(m.device);
+    const label = app.deviceLabel(m.device, node?.label) || node?.hostname || (self ? "This device" : m.device.slice(0, 12));
+    return displayName({label, hostname:node?.hostname});
   }
 
   // "View on the graph": the explicit way out of Settings to a device. Clicking

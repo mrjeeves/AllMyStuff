@@ -20,6 +20,13 @@ test("a sparse reconnect uses the roster name on first sight and the most recent
   assert.equal(friendlyDeviceLabel(id, " ", id, shortId(id)), undefined);
 });
 
+test("a bare public key or a rotated display suffix never replaces a name", () => {
+  const id = "deviceidentity012345";
+  assert.equal(friendlyDeviceLabel(id + "-ABCDE", id, "Office PC"), "Office PC");
+  assert.equal(friendlyDeviceLabel(id, id + "-12345", "Office PC"), "Office PC");
+  assert.equal(friendlyDeviceLabel(id + "-ABCDE", id + "-12345", shortId(id)), undefined);
+});
+
 test("a link leaving marks the device offline and keeps its graph position through a reconnect", () => {
   const connected = advanceDevicePresence(undefined, true, false, 1000);
   const offline = advanceDevicePresence(connected, false, true, 2500);

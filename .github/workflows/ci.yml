@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Keep debug assertions in CI, but avoid generating and caching debug
+# symbols for the dev and test dependency trees.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -310,23 +316,13 @@ jobs:
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         timeout-minutes: 20
         uses: ./.github/actions/linux-desktop-deps
-      # Tauri's build script wants the frontend dist to exist.
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: gui/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
-          cache-dependency-path: gui/pnpm-lock.yaml
-      - name: build frontend (for tauri build script)
-        working-directory: gui
-        run: |
-          pnpm install --frozen-lockfile --prefer-offline
-          pnpm build
-      - name: cargo check backend
+      # Both shells use devUrl in CI. The GUI front-end job builds dist
+      # once, and release packaging still builds and embeds the assets.
+      # Build the normal binary with the test profile so cargo test can
+      # reuse the compiled dependencies, including vendored native code.
+      - name: Build backend
         working-directory: gui/src-tauri
-        run: cargo check --locked
+        run: cargo build --locked --profile test --bins
       # The backend has real unit tests now (the terminal's PTY host runs a
       # live openpty/ConPTY round-trip per OS) — run them where they run.
       - name: cargo test backend
@@ -334,7 +330,7 @@ jobs:
         run: cargo test --locked
       # Android checks the shell without native dependencies. Exercise the
       # actual mobile pin and the embedded daemon's Unix socket on one host
-      # that already has the webview, audio dependencies and frontend build.
+      # that already has the webview and audio dependencies.
       # Keep its target separate. Tauri stages a desktop sidecar named
       # myownmesh where Cargo needs a directory for the embedded crate.
       - name: Test embedded mobile mesh and identity migration
@@ -361,21 +357,6 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           workspaces: gui/mobile
-      # tauri's build script / generate_context! want the frontend dist to
-      # exist — it's the same build the desktop shell consumes.
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: gui/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
-          cache-dependency-path: gui/pnpm-lock.yaml
-      - name: build frontend (for tauri build script)
-        working-directory: gui
-        run: |
-          pnpm install --frozen-lockfile --prefer-offline
-          pnpm build
       - name: cargo check mobile shell (android target, no engine)
         working-directory: gui/mobile
         run: cargo check --locked --no-default-features --target aarch64-linux-android

@@ -84,30 +84,38 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. On the computer you want to reach, open **Settings → Fleet** and
-   start a fleet if you don’t already have one.
-   Open the [web app](https://allmystuff.works/app/) on your phone and
-   give the browser a name you’ll recognize.
-2. Join the same mesh on both devices at **Public (MyOwnMesh)**.
-   Pick a unique mesh name. **Anyone on that mesh can claim your browser
-   while the offer is active.**
-3. When you’re ready at the computer, choose **Publish for 5 minutes**
-   in the browser. On the computer, open **Settings → Fleet → Ready to claim**.
-   Verify the browser name, select **Claim**, then **Allow once and claim**
-   if prompted.
-4. On your phone, open **Remote control** and select the computer and display.
+1. **On your PC**, choose **Start a fleet**. If you're past setup, choose
+   **Overview → Add phone** on the computer that owns your fleet.
+2. **On your phone**, scan the first square with Camera or open
+   [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
+   Open the new icon and name your phone. A browser tab can have a separate
+   identity and miss alerts when closed.
+3. **On your PC**, click **I opened the app**. If asked, name this computer
+   and click **Show PC code**.
+4. **In AllMyStuff on your phone**, tap **Scan PC code**. Allow camera access
+   and point the phone at the new square. Only scan your own PC.
+5. **On your PC**, type the six digits from the phone and click **Add this phone**.
+   This gives the phone access to your devices. Keep both apps open.
+6. **On your phone**, tap **Turn on notifications**, then **Allow** if asked.
+   Look for the name of an online PC. [Keep it running](docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser)
+   for Chat alerts and call invitations while the phone app is closed.
+
+No camera? Choose **Use an ID instead** on both devices and enter the full
+private ID on your PC. If **Add phone** is missing, enter the ID under
+**Settings → Fleet → Claim a remote device**, choose **Claim device**, and
+approve once if asked. Never share the codes with anyone.
 
 ## Your first fleet
 
-1. Open AllMyStuff on two computers on the same local network. Give each
-   one a name you’ll recognize.
-2. On the first, choose **Start a fleet**, enter your own name as the
-   **Fleet owner name**, and choose **Start fleet**.
-3. On the second, choose **Join a fleet**. This makes it ready to claim.
-4. On the first, open **Overview → Needs attention**. Select the second
-   computer, verify its name, and choose **Claim**.
-5. Open **Remote control**, select the computer and a display, then
-   choose **Connect**.
+1. Open AllMyStuff on two computers on the same network.
+2. On the first, choose **Start a fleet → Link another computer**.
+3. On the second, choose **Join my fleet**. Name it and click **Make claimable**.
+4. On the first, check the name of each computer, then choose **Review → Claim**.
+5. Open **Remote control**, select the computer and a display, then choose **Connect**.
+
+Using one computer? On the **Link another computer** screen, choose
+**Start with just this computer**. Enter your computer’s name and your own
+name, then click **Start my fleet**. Add devices later from **Overview**.
 
 Skipped setup? Use **Settings → Fleet** to start a fleet and **Devices →
 Make claimable** on the second computer’s own card to offer it. For machines

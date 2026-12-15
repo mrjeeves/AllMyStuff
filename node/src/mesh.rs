@@ -12159,7 +12159,7 @@ impl Mesh {
         if network == claim_code_network_id("") {
             return Err("enter the claim code shown on the device".into());
         }
-        tracing::info!("remote claim: joining rendezvous {network}");
+        tracing::info!("remote claim: joining private rendezvous");
         let _ = self
             .client
             .request(&Request::NetworkAdd {

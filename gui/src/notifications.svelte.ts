@@ -1,3 +1,4 @@
+import { callPreview } from "./chat-call";
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
@@ -240,7 +241,9 @@ class Notifications {
 
   receive(event: Notice, gate: NoticeGate, reading: string, alert = true) {
     if (!gate.accept(event, this.prefs, reading)) return;
-    const item = historyItem(event, this.newId(), Date.now(), this.prefs.previews);
+    // A room identifier belongs in the signed conversation, never the OS preview.
+    const message = event.kind === "chat" ? { ...event, text: callPreview(event.text) } : event;
+    const item = historyItem(message, this.newId(), Date.now(), this.prefs.previews);
     const banner = alert && gate.banner(event, this.prefs, item.at);
     if(item.kind==="chat"){
       if(!inbox.readWindow)delete item.messageId;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
+  import { callInvite, callPreview, invitedRoom, shouldInvite } from "../../chat-call";
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
@@ -345,12 +346,45 @@
     try{await inbox.load(true);await tick();if(log && key===previous)log.scrollTop+=log.scrollHeight-before;}
     finally{fetching=false;}
   }
-  function startCall(){
-    if(!current)return;
-    if(call)app.joinRoom(call.id);
-    else {
-      const id=app.createRoom(inbox.prefs[current.key]?.alias?current.hint??"Call":current.title,current.peers.map(p=>p.id));
-      app.joinRoom(id);
+  const browserOnly = false;
+  let inviting = $state(false);
+  const canInvite = $derived(!current?.room && !browserOnly && shouldInvite(call,
+    canonicalNodeId(app.localId), call ? app.roomPresence[call.id] ?? [] : [], !!call && app.isJoined(call.id)));
+
+  const callLabel = $derived(canInvite ? "Start call" : call ? "Open room" : "Create room");
+
+  async function startCall() {
+    const thread = current;
+    if (!thread || inviting || thread.inactive || thread.unavailable || prefs.block === "1") return;
+    const notify = canInvite;
+    const id = call?.id ?? app.createRoom(inbox.prefs[thread.key]?.alias ? thread.hint ?? "Call" : thread.title,
+      thread.peers.map(p => p.id));
+    app.joinRoom(id);
+    if (!notify) return;
+    inviting = true;
+    try {
+      await inbox.send(address(thread), callInvite(id));
+    } catch {
+      app.toast("warn", "The room opened, but the Chat invitation couldn’t be sent.");
+    } finally {
+      inviting = false;
+    }
+  }
+
+  async function joinInvitation(id: string) {
+    if (app.pendingKnocks.includes(id)) return;
+    const origin = inbox.selected;
+    try {
+      // The chat message can arrive before the live roster, especially after sleep.
+      // Asking the host preserves the existing invitation and approval checks.
+      if (!await app.knockRoom(id)) return;
+      if (browserOnly && origin === inbox.selected) {
+        const row = inbox.threads.find(t => t.room?.id === id);
+        if (row) await choose(row);
+        else app.toast("info", "After approval, open the room in Chat.");
+      }
+    } catch {
+      app.toast("warn", "Couldn’t reach the host. Try again when they’re online.");
     }
   }
 </script>
@@ -416,7 +450,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{line.text}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -468,8 +502,8 @@
           {/if}
           {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
           {#if !current.inactive && !current.unavailable && prefs.block!=="1"}
-          <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" onclick={startCall}>
-            <Icon name="remote" size={16}/>{call?"Open room":"Start call"}
+          <button class="btn small" title="Start or join a room for video, audio, screen sharing and files" disabled={inviting} onclick={startCall}>
+            <Icon name="remote" size={16}/>{callLabel}
           </button>
           {/if}
         {/if}
@@ -491,6 +525,7 @@
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
+            {@const invite = !current.room && invitedRoom(m)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
               <div class="day">{new Date(m.at).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</div>
@@ -512,7 +547,23 @@
                       <span>{m.quote?.text??""}</span>
                     </button>
                   {/if}
-                  {#if m.card && !m.deleted}
+                  {#if invite}
+                    {@const known = app.rooms.some(room => room.id === invite)}
+                    {@const waiting = !known && app.pendingKnocks.includes(invite)}
+                    <div class="invitation">
+                      <Icon name="remote" size={20}/>
+                      <div>
+                        <strong>Call invitation</strong>
+                        {#if browserOnly}<small>Join text chat here. Use the desktop app for voice and video.</small>
+                        {:else if !known}<small>The host may need to let you in.</small>{/if}
+                      </div>
+                      {#if !current.inactive && prefs.block !== "1"}
+                        <button class="btn small" disabled={waiting} onclick={() => joinInvitation(invite)}>
+                          {waiting ? "Requested" : app.isJoined(invite) ? "Open" : "Join"}
+                        </button>
+                      {/if}
+                    </div>
+                  {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
@@ -608,7 +659,7 @@
         {#key current.key}
           {#if detailsOpen}
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
-              {jump} {startCall}/>
+              {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
             <ChatOffer conversation={current} close={()=>offering=false} />
           {/if}
@@ -624,6 +675,11 @@
   </section>
 </div>
 <style>
+  .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
+  .invitation div { flex:1 1 8em; }
+  .invitation small { display:block; margin-top:.25em; line-height:1.35; }
+  .invitation button { color:var(--ink); background:var(--surface-2); min-width:4.6em; }
+
   section{position:relative}
   .drop{pointer-events:none;position:absolute;inset:.65em;background:#121022ef;border:2px dashed var(--accent-ink);border-radius:1em;z-index:4;display:grid;place-content:center;font-size:1.2em;font-weight:650}
   .pending{display:flex;gap:.5em;overflow:auto}

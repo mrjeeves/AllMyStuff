@@ -56,25 +56,28 @@ need to release or reclaim devices to refresh the grouping.
 
 ## First time setup
 
-Give **this device** a name you will recognize, such as Studio PC. Then
-choose how it should belong to a fleet.
+Choose **Join my fleet** if another computer will claim this one.
+Choose **Start a fleet** if this computer will be the first one.
 
-- **Start a fleet** on the first computer. Enter **your name** as the fleet
-  owner, then choose **Start fleet**. Studio PC is the computer's name.
-  Your name identifies its fleet.
-- **Join a fleet** on a computer you want to add. This makes the computer
-  claimable. Complete the claim from a computer already in your fleet.
+- **Phone** – [Add your phone](../README.md#connect-your-browser).
+  Install the Home Screen app first, then name the devices and link them.
+- **Second computer** – Choose **Link another computer**. On that second
+  computer, choose **Join my fleet**, name it and click **Make claimable**.
+  On the first computer, verify the second computer’s name, then click
+  **Review → Claim**. The first successful claim creates your fleet.
+- **Just this computer** – Choose **Link another computer → Start with just
+  this computer**. Enter a computer name and your own name as the owner.
+  Click **Start my fleet**.
 
-Choose **Skip tour** or interact elsewhere in the app to leave setup. You
-can start a fleet later under **Settings → Fleet → Fleet owner**. Use
-**This Device** in the sidebar to change this computer's name.
+You can **Skip for now**. Use **Overview → Add phone** to link a phone
+later, or start a solo fleet under **Settings → Fleet**.
 
 ## Add a computer to your fleet
 
-Install and open AllMyStuff on both computers on the same local network.
+Install and open AllMyStuff on both computers on the same trusted network.
 
-1. On the new computer, choose **Join a fleet** during setup. If you skipped
-   setup, open **Devices** and choose **Make claimable** on its own card.
+1. On the new computer, choose **Join my fleet → Make claimable**.
+   If you skipped setup, open **Devices** and choose **Make claimable** on its own card.
 2. On the computer already in your fleet, choose the new computer under
    **Overview → Needs attention**. You can also choose **Add device** from
    Overview or Remote control. If nothing is offering, this opens Fleet settings.
@@ -482,8 +485,11 @@ Read [Chat security and compatibility](CHAT.md) for the migration, key
 storage and limits. Leave Always On running to receive messages when the
 desktop app is closed.
 
-Choose **Start call** to open a room. Its live chat and file offers belong
-to that session and stay separate from the saved conversation.
+Choose **Start call** to open a room and send an invitation in Chat.
+Choose **Join** on the invitation. If you missed the live room invite,
+the host may need to approve you. The browser can join the text chat.
+Use the desktop app for voice and video. Live room chat and file offers
+belong to that session. The invitation stays in the saved conversation.
 
 Choose the smiley beside the message box to search for emoji, browse
 categories or change the skin tone. You can also paste emoji or use your
@@ -611,7 +617,21 @@ grants access. Review the request and verify the code inside AllMyStuff.
 
 ### Chat alerts for a closed browser
 
-Pair the browser with an online computer in your signed fleet. **Always On**
+For a new phone, follow [Connect your browser](../README.md#connect-your-browser).
+The first square opens the web app. Scan the second square inside AllMyStuff
+to link it to your PC. If the five minutes run out, choose **New code** on
+the computer and scan again. To resume on your phone, go to **Settings → Fleet**.
+
+Open AllMyStuff from the Home Screen before linking. A tab can be a
+different device. If you linked the tab first, the Home Screen app may
+ask you to link again. Allow notifications and wait for **Ready for Chat alerts**.
+The phone needs internet even when its screen is off. A call invitation
+triggers the same generic Chat alert as a message. Open Chat to join.
+The PC named there has accepted the phone’s subscription and is online.
+If it goes offline, wake it and open AllMyStuff. If you blocked alerts,
+allow them in your phone’s notification settings and reopen the app.
+
+**Always On**
 lets that computer receive Chat when you close its desktop window. In the
 web app, open **Settings → Notifications**, grant permission and enable
 **Chat** and **Chat when the app is closed**. Leave **Send from** on

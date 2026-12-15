@@ -97,6 +97,7 @@ mod direct;
 mod toolbox_mesh;
 
 mod fleetfiles_sync;
+mod inventory_cache;
 
 pub struct Mesh {
     client: Arc<ControlClient>,
@@ -484,6 +485,7 @@ pub struct Mesh {
     /// ProfileRequest`]), so a held-down refresh can't hammer a peer. See
     /// [`Mesh::allow_profile_request`].
     profile_req: Mutex<HashMap<String, ProfileReqState>>,
+    recent_scan: tokio::sync::Mutex<Option<(Instant, Arc<allmystuff_inventory::Inventory>)>>,
     /// Bounded repair attempts for Local peers stuck at `sighted`. A plain
     /// `network_connect_peer` is a no-op when an Open-network Sighted row
     /// already owns a WebRTC session, so those rows need an in-place reconnect;
@@ -1962,6 +1964,7 @@ struct LocalClaimRepair {
 
 struct State {
     session: Option<Session>,
+    inventory_cache: inventory_cache::InventoryCache,
     /// Primary network — the fallback for route control/media when we don't
     /// yet know which network a peer is on.
     network: Option<String>,
@@ -2482,6 +2485,7 @@ impl Mesh {
                 peer_features: HashMap::new(),
                 peer_links: HashMap::new(),
                 peer_boots: HashMap::new(),
+                inventory_cache: Default::default(),
                 kvm_power_requests: HashMap::new(),
                 client_id: None,
                 profile: None,
@@ -2523,6 +2527,7 @@ impl Mesh {
             video_refresh: Mutex::new(VideoRefreshGate::default()),
             video_refresh_retries: Mutex::new(HashSet::new()),
             profile_req: Mutex::new(HashMap::new()),
+            recent_scan: Default::default(),
             audio_decoders: Mutex::new(HashMap::new()),
             daemon_audio: std::sync::atomic::AtomicBool::new(false),
             daemon_lanes: std::sync::atomic::AtomicU8::new(1),
@@ -3789,6 +3794,7 @@ impl Mesh {
             let mut st = self.state.lock();
             st.client_id = Some(client_id);
             st.session = Some(Session::new(me.clone()));
+            st.inventory_cache = Default::default();
             st.kvm_power_requests.clear();
             st.profile = Some(profile.clone());
             st.set_networks(&joined)
@@ -4222,49 +4228,8 @@ impl Mesh {
                 let Some(mesh) = mesh.upgrade() else {
                     return;
                 };
-                let Some(node) = mesh.state.lock().profile.as_ref().map(|p| p.node.clone()) else {
-                    continue; // live session not up yet
-                };
-                let scanned = tokio::task::spawn_blocking(move || {
-                    let inv = allmystuff_inventory::scan();
-                    (
-                        allmystuff_bridge::node_summary(&inv),
-                        Self::advertised_capabilities(&inv, &node),
-                        inv,
-                    )
-                })
-                .await;
-                let Ok((summary, capabilities, inv)) = scanned else {
-                    continue;
-                };
-                let changed = {
-                    let mut st = mesh.state.lock();
-                    let Some(p) = st.profile.as_mut() else {
-                        continue;
-                    };
-                    let fresh = profile_fingerprint(&summary, &capabilities);
-                    let sites = allmystuff_bridge::sites::sites_from_inventory(
-                        &inv,
-                        &mesh.sites.exposed_map(),
-                    );
-                    if profile_fingerprint(&p.summary, &p.capabilities) == fresh && p.sites == sites
-                    {
-                        false
-                    } else {
-                        p.summary = summary;
-                        p.capabilities = capabilities;
-                        p.sites = sites;
-                        true
-                    }
-                };
-                if changed {
-                    tracing::info!("device picture changed on rescan — re-broadcasting presence");
-                    mesh.broadcast_presence().await;
-                    // Keep the peer-list copy of the summary fresh too, so peers
-                    // that read it from the capability matrix (not the presence
-                    // advert) see the new stats.
-                    mesh.advertise_capabilities().await;
-                    mesh.emit_snapshot();
+                if let Err(error) = mesh.refresh_inventory(false).await {
+                    tracing::warn!("inventory refresh failed: {error}");
                 }
                 mesh.ensure_default_storage_allocation().await;
             }
@@ -4307,30 +4272,78 @@ impl Mesh {
         self.broadcast_presence().await;
     }
 
-    /// Recompute this node's advertised `sites` from a fresh scan + the
-    /// current exposed set, then re-broadcast presence — so a change to what
-    /// the owner exposes reaches peers' Sites tabs promptly. User-triggered
-    /// and rare, so the scan here is well off any hot path.
-    async fn restamp_profile(self: &Arc<Self>) {
-        // Scan off the async runtime (lsof on macOS, /proc walks on Linux).
-        let mesh = self.clone();
-        let sites = tokio::task::spawn_blocking(move || {
-            let inv = allmystuff_inventory::scan();
-            allmystuff_bridge::sites::sites_from_inventory(&inv, &mesh.sites.exposed_map())
-        })
-        .await
-        .unwrap_or_default();
-        let count = sites.len();
-        {
-            let mut st = self.state.lock();
-            if let Some(p) = st.profile.as_mut() {
-                p.sites = sites;
+    // Read-only callers can share a scan for five seconds. An explicit
+    // refresh always starts a new scan unless a concurrent one just finished.
+    pub(crate) async fn local_inventory(
+        &self,
+        force: bool,
+    ) -> Result<Arc<allmystuff_inventory::Inventory>, String> {
+        let requested = Instant::now();
+        let mut recent = self.recent_scan.lock().await;
+        if let Some((at, snapshot)) = &*recent {
+            if *at >= requested || (!force && at.elapsed() < Duration::from_secs(5)) {
+                return Ok(snapshot.clone());
             }
         }
-        tracing::info!("re-advertising {count} exposed site(s) to peers");
-        self.reassert_presence().await;
-        // Our own UI (and any console window) reflects the change at once.
-        self.emit_snapshot();
+        let inv = tokio::task::spawn_blocking(allmystuff_inventory::scan)
+            .await
+            .map_err(|e| format!("inventory scan failed: {e}"))?;
+        let inv = Arc::new(inv);
+        *recent = Some((Instant::now(), inv.clone()));
+        Ok(inv)
+    }
+
+    // Manual refresh used to spend a full scan on Sites alone and then
+    // advertise stale hardware until the next scheduled scan.
+    async fn refresh_inventory(self: &Arc<Self>, explicit: bool) -> Result<(), String> {
+        let Some(node) = self.state.lock().profile.as_ref().map(|p| p.node.clone()) else {
+            return Ok(()); // live session not up yet
+        };
+        let inv = self.local_inventory(explicit).await?;
+        let scan_node = node.clone();
+        let (summary, capabilities, inv) = tokio::task::spawn_blocking(move || {
+            (
+                allmystuff_bridge::node_summary(&inv),
+                Self::advertised_capabilities(&inv, &scan_node),
+                inv,
+            )
+        })
+        .await
+        .map_err(|e| format!("display scan failed: {e}"))?;
+        let (inventory_changed, sites_changed) = {
+            let mut st = self.state.lock();
+            let Some(p) = st.profile.as_mut().filter(|p| p.node == node) else {
+                return Ok(());
+            };
+            let fresh = profile_fingerprint(&summary, &capabilities);
+            let sites =
+                allmystuff_bridge::sites::sites_from_inventory(&inv, &self.sites.exposed_map());
+            let inventory_changed = profile_fingerprint(&p.summary, &p.capabilities) != fresh;
+            let sites_changed = p.sites != sites;
+            if inventory_changed {
+                p.summary = summary;
+                p.capabilities = capabilities;
+            }
+            if sites_changed {
+                p.sites = sites;
+            }
+            (inventory_changed, sites_changed)
+        };
+        if explicit || inventory_changed || sites_changed {
+            if explicit {
+                self.reassert_presence().await;
+            } else {
+                self.broadcast_presence().await;
+            }
+            // Keep the peer-list copy of the summary fresh too, so peers
+            // that read it from the capability matrix (not the presence
+            // advert) see the new stats.
+            if inventory_changed {
+                self.advertise_capabilities().await;
+            }
+            self.emit_snapshot();
+        }
+        Ok(())
     }
 
     /// Push this node's presence out so a change reaches every connected
@@ -4574,9 +4587,10 @@ impl Mesh {
             // enabled here.
             let mut scoped = profile.clone();
             scoped.claimable = profile.claimable && self.claimable_advertised_on(&network);
-            let Ok(payload) = self.chat_presence(&scoped, &network) else {
+            let Ok(mut payload) = self.chat_presence(&scoped, &network) else {
                 continue;
             };
+            inventory_cache::InventoryCache::offer(&network, &mut payload);
             let _ = self
                 .client
                 .request(&Request::ChannelSendAll {
@@ -4913,11 +4927,56 @@ impl Mesh {
                 let chat_proof = payload
                     .get("chat_fleet")
                     .and_then(|p| serde_json::from_value(p.clone()).ok());
+                let Ok(header) = inventory_cache::InventoryCache::header(&payload) else {
+                    return;
+                };
                 let parsed = serde_json::from_value::<NodeProfile>(payload);
                 if let Err(e) = &parsed {
                     tracing::warn!("dropping presence advert from {}: {e}", short_id(&from));
                 }
                 if let Ok(mut profile) = parsed {
+                    if let Some(header) = header {
+                        if channel != CHANNEL_PRESENCE
+                            || !inventory_cache::eligible(&network)
+                            || !same_node(profile.node.as_str(), &from)
+                        {
+                            return;
+                        }
+                        let hit = {
+                            let mut st = self.state.lock();
+                            let State {
+                                inventory_cache,
+                                session,
+                                ..
+                            } = &mut *st;
+                            inventory_cache.receive(
+                                &from,
+                                &network,
+                                &mut profile,
+                                header,
+                                session.as_ref(),
+                                Instant::now(),
+                            )
+                        };
+                        if !hit {
+                            if self.allow_profile_request(&from) {
+                                let _ = self
+                                    .send_control_on_network(
+                                        &from,
+                                        &network,
+                                        &ControlMessage::ProfileRequest,
+                                    )
+                                    .await;
+                            }
+                            return;
+                        }
+                    } else if channel == CHANNEL_PRESENCE
+                        && inventory_cache::eligible(&network)
+                        && same_node(profile.node.as_str(), &from)
+                    {
+                        // An older client may have replaced a newer build.
+                        self.state.lock().inventory_cache.forget(&from);
+                    }
                     if direct::managed(&network) {
                         if !same_node(profile.node.as_str(), &from) {
                             return;
@@ -5653,7 +5712,10 @@ impl Mesh {
                                 "presence re-announce requested by {}",
                                 short_id(&from)
                             );
-                            self.send_presence_to(&from).await;
+                            // Explicit refresh and cache misses must always
+                            // recover with a complete, correctly scoped advert.
+                            self.state.lock().inventory_cache.forget(&from);
+                            self.send_presence_to_on_network(&from, &network).await;
                         }
                         msg => {
                             let handled_route_id = control_route_id(&msg).map(str::to_string);
@@ -7166,6 +7228,7 @@ impl Mesh {
             st.peer_features.remove(kvm);
             st.peer_links.remove(kvm);
             st.peer_boots.remove(kvm);
+            st.inventory_cache.forget(kvm);
             st.kvm_power_requests.remove(kvm);
             let mut effects = Vec::new();
             let mut dropped = false;
@@ -9517,6 +9580,21 @@ impl Mesh {
         self.teardown_and_drop_peer(&canonical).await;
         // CEC add-on: a no-op for an ordinary node.
         self.cec_forget_cleanup(&node, &canonical).await;
+        // The daemon roster and the AMS session are separate. Otherwise
+        // the snapshot below immediately puts the forgotten profile back.
+        let effects = {
+            let mut st = self.state.lock();
+            st.inventory_cache.forget(&canonical);
+            st.peer_features.remove(&canonical);
+            st.peer_claimable_networks.remove(&canonical);
+            st.peer_boots.remove(&canonical);
+            st.kvm_power_requests.remove(&canonical);
+            st.session
+                .as_mut()
+                .map(|s| s.drop_peer(&NodeId::from(canonical)))
+                .unwrap_or_default()
+        };
+        self.process_effects(effects).await;
         self.emit_snapshot();
         Ok(json!({ "forgotten": node }))
     }
@@ -12466,8 +12544,7 @@ impl Mesh {
         };
         if is_self {
             tracing::info!("refresh: re-scanning this device + re-advertising");
-            self.restamp_profile().await;
-            return Ok(());
+            return self.refresh_inventory(true).await;
         }
         let peer = node.unwrap_or_default();
         if peer.is_empty() {
@@ -13743,7 +13820,14 @@ impl Mesh {
         }
         // Same per-network claimable scoping as `broadcast_presence`.
         profile.claimable = profile.claimable && self.claimable_advertised_on(network);
-        if let Ok(payload) = self.chat_presence(&profile, network) {
+        if let Ok(mut payload) = self.chat_presence(&profile, network) {
+            self.state.lock().inventory_cache.encode(
+                peer,
+                network,
+                &profile,
+                &mut payload,
+                Instant::now(),
+            );
             let _ = self
                 .client
                 .request(&Request::ChannelSendTo {
@@ -14246,6 +14330,7 @@ impl Mesh {
                 st.peer_claimable_networks.remove(peer);
                 st.peer_features.remove(peer);
                 st.peer_boots.remove(peer);
+                st.inventory_cache.forget(peer);
                 st.kvm_power_requests.remove(peer);
             }
             // Drop the same peers (matched by canonical pubkey) from the live
@@ -18049,7 +18134,7 @@ impl Mesh {
         }
         // Rebuild + re-advertise this node's profile (its `sites` follow the
         // exposed set). Re-broadcast so peers' Sites tabs update promptly.
-        self.restamp_profile().await;
+        self.refresh_inventory(true).await?;
         Ok(map)
     }
 

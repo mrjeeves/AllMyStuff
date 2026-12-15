@@ -231,6 +231,11 @@ impl Session {
                 }
             }
         }
+        // The clock sample has already been consumed by the transport.
+        // Keep it current without invalidating every UI's session snapshot.
+        if let Some(existing) = self.peers.get_mut(&profile.node) {
+            existing.sent_at = profile.sent_at;
+        }
         match self.peers.get(&profile.node) {
             Some(existing) if existing == &profile => false,
             _ => {
@@ -824,6 +829,12 @@ mod tests {
         let mut s = Session::new("this");
         assert!(s.apply_presence(profile("desk")));
         assert!(!s.apply_presence(profile("desk"))); // unchanged
+        let mut repeated = profile("desk");
+        repeated.sent_at = 123;
+        assert!(!s.apply_presence(repeated.clone()));
+        assert_eq!(s.peer(&"desk".into()).unwrap().sent_at, 123);
+        repeated.claimable = true;
+        assert!(s.apply_presence(repeated));
         assert!(!s.apply_presence(profile("this"))); // our own echo
         assert_eq!(s.peers().count(), 1);
         assert!(s.peer(&"desk".into()).is_some());

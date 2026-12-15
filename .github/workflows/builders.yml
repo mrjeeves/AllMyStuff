@@ -1,0 +1,61 @@
+name: Check builders
+
+on:
+  workflow_dispatch:
+    inputs:
+      builder:
+        description: Machine to test without publishing
+        type: choice
+        options: [all, ams-mac-arm64, ams-win-x64, ams-linux-x64]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.repository == 'mrjeeves/AllMyStuff' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        label: ${{ fromJSON(inputs.builder == 'all' && '["ams-mac-arm64","ams-win-x64","ams-linux-x64"]' || format('["{0}"]', inputs.builder)) }}
+    runs-on: [self-hosted, "${{ matrix.label }}"]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          python --version
+          cmake --version
+          bash scripts/sync-pinned-locks.sh --check
+          case "$RUNNER_OS" in
+            macOS) xcodebuild -version && test "$(uname -m)" = arm64 ;;
+            Windows) 7z i >/dev/null && pwsh -NoProfile -Command 'Get-Host' ;;
+            Linux)
+              . /etc/os-release
+              test "$VERSION_ID" = 22.04
+              pkg-config --atleast-version=1.0 libpipewire-0.3
+              pkg-config --modversion webkit2gtk-4.1
+              ;;
+          esac
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: gui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check frontend toolchain
+        working-directory: gui
+        run: pnpm --version
+      - name: Test the protocol and build AMSTerm
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p allmystuff-cec-protocol
+          cargo run --locked --release --bin amst -- --version

@@ -19,7 +19,23 @@ export type HistoryChange =
   | { action: "add"; item: HistoryItem }
   | { action: "remove" | "read"; id: number }
   | { action: "thread"; thread: string }
+  | { action: "receipts"; ids: number[] }
   | { action: "trim" | "clear" | "clearRead" | "readAll" | "redact" };
+
+// Use the unread conversation index, independently of the visible history page.
+export function chatAlerts(db: IDBDatabase, threads: Iterable<string>): Promise<HistoryItem[]> {
+  return new Promise((resolve,reject)=>{
+    const tx = db.transaction("history","readonly");
+    const index = tx.objectStore("history").index("conversation");
+    const rows: HistoryItem[]=[];
+    for(const thread of threads) {
+      const batch=index.getAll([thread,0]);
+      batch.onsuccess=()=>{ for(const row of batch.result)rows.push(row); };
+    }
+    tx.oncomplete=()=>resolve(rows);
+    tx.onabort=()=>reject(tx.error);
+  });
+}
 
 function trim(store: IDBObjectStore, limit: number) {
   const size = store.count();
@@ -49,6 +65,15 @@ export function changeHistory(db: IDBDatabase, change: HistoryChange, limit: num
       case "trim": trim(store, limit); return;
       case "clear": store.clear(); return;
       case "remove": store.delete(change.id); return;
+      case "receipts":
+        for(const id of change.ids) {
+          const request=store.get(id);
+          request.onsuccess=()=>{
+            const item:HistoryItem|undefined=request.result;
+            if(item?.kind==="chat" && !item.read)store.put({...item,read:1});
+          };
+        }
+        return;
     }
     const rows = change.action === "read" ? store.openCursor(change.id)
       : change.action === "thread" ? store.index("conversation").openCursor([change.thread, 0])

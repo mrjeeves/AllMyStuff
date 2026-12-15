@@ -869,6 +869,10 @@ mod tests {
             db: Mutex::new(Some(x)),
             ..Default::default()
         };
+        let status = chat
+            .read_status(&a, &json!({"ids":[m.id,line(111,"b").id,"unknown"]}))
+            .unwrap();
+        assert_eq!(status, json!([m.id]));
         let history = chat
             .history(&a, &json!({"thread":PAIR,"around":m.id}))
             .unwrap();

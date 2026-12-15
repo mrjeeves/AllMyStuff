@@ -103,15 +103,22 @@ export const historyLimit = 1000;
 export const pageSize = 50;
 export type HistoryItem = {
   id: number; at: number; read: 0 | 1; kind: Notice["kind"] | "test";
-  title: string; body: string; thread?: string; peer?: string;
+  title: string; body: string; thread?: string; peer?: string; messageId?: string; bannerId?: number;
 };
 
 export function historyItem(event: Notice, id: number, at: number, preview: boolean): HistoryItem {
   return {
     id, at, read: 0, kind: event.kind, ...content(event, preview),
-    ...(event.kind === "chat" ? { thread: event.thread } : {}),
+    ...(event.kind === "chat" ? { thread: event.thread, messageId: event.id } : {}),
     ...(event.kind === "supportChat" ? { peer: event.peer } : {}),
   };
+}
+
+// Older history rows have no message ID. Only retire those if the archive
+// confirms there are no unread messages left in that conversation.
+export function readAlerts(rows: HistoryItem[], counts: Map<string,number>, seen: Set<string>) {
+  return rows.filter(row => row.kind==="chat" && !row.read && row.thread && counts.has(row.thread) &&
+    (row.messageId ? seen.has(row.messageId) : counts.get(row.thread)===0)).map(row=>row.id);
 }
 
 export function redact(item: HistoryItem): HistoryItem {

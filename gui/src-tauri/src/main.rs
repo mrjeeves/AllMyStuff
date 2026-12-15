@@ -6156,6 +6156,7 @@ fn main() {
             sharing_connection,
             chat_action,
             os_notifications::show_os_notification,
+            os_notifications::dismiss_chat_notifications,
             share_grant,
             fleet_storage_status,
             set_performance_foreground,

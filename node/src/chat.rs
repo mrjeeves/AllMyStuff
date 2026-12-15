@@ -321,6 +321,18 @@ fn group_of(db: &Connection, space: &str, thread: &str) -> anyhow::Result<Option
         .and_then(|l| l.group))
 }
 
+fn excluded_senders(b: &Book, own: bool) -> serde_json::Result<String> {
+    serde_json::to_string(
+        &std::iter::once(&b.me)
+            .chain(
+                b.peers
+                    .iter()
+                    .filter_map(|(key, route)| (!own && route.thread == OWN).then_some(key)),
+            )
+            .collect::<Vec<_>>(),
+    )
+}
+
 fn visible_line(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option<Line>> {
     let body: Option<String> = db
         .query_row(
@@ -712,6 +724,55 @@ impl Chat {
         })
     }
 
+    // Local arrival numbers never cross the wire. Resolve a bounded slice
+    // of the displayed snapshot into the same exact IDs used by signed reads.
+    fn read_window(&self, b: &Book, args: &Value) -> Result<Value, String> {
+        let thread = args["thread"].as_str().ok_or("Choose a chat")?;
+        let after = args["after"].as_i64().unwrap_or(0);
+        let through = args["through"].as_i64().ok_or("Missing read boundary")?;
+        self.with(|db| {
+            anyhow::ensure!(b.archive_allowed(thread) || group_of(db, &b.space, thread)?.is_some(), "Conversation unavailable");
+            let mut q = db.prepare_cached(
+                "SELECT rowid,id FROM lines WHERE space=?1 AND thread=?2 AND rowid>?3 AND rowid<=?4
+                 AND json_extract(body,'$.withdrawn') IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind IN ('read','delete'))
+                 AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?5))
+                 ORDER BY rowid LIMIT 120",
+            )?;
+            let excluded = excluded_senders(b, thread == OWN)?;
+            let mut rows = q.query(params![b.space, thread, after, through, excluded])?;
+            let mut ids = vec![];
+            let mut last = after;
+            while let Some(row) = rows.next()? {
+                last = row.get(0)?;
+                ids.push(row.get::<_, String>(1)?);
+            }
+            Ok(json!({"through":if ids.len()<120 {through} else {last},"ids":ids}))
+        })
+    }
+
+    // Resolve pending local notifications, including older pages and receipts
+    // received while the GUI was closed. No message text leaves the database.
+    fn read_status(&self, b: &Book, args: &Value) -> Result<Value, String> {
+        let ids = args["ids"]
+            .as_array()
+            .filter(|ids| ids.len() <= 256)
+            .ok_or("Invalid notification batch")?;
+        self.with(|db| {
+            let mut q = db.prepare_cached(
+                "SELECT l.id FROM lines l WHERE l.space=?1 AND l.id IN (SELECT value FROM json_each(?2))
+                 AND EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=l.space
+                  AND c.thread=l.thread AND c.target=l.id AND c.kind IN ('read','delete'))",
+            )?;
+            let found = q
+                .query_map(params![b.space, serde_json::to_string(ids)?], |r| {
+                    r.get::<_, String>(0)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!(found))
+        })
+    }
+
     fn history(&self, book: &Book, args: &Value) -> Result<Value, String> {
         let thread = args["thread"].as_str();
         let before = args["before"].as_i64().unwrap_or(i64::MAX);
@@ -748,12 +809,8 @@ impl Chat {
                  AND NOT EXISTS (SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind IN ('read','delete'))
                  AND json_extract(body,'$.author') NOT IN (SELECT value FROM json_each(?4))",
             )?;
-            let me = serde_json::to_string(&[&book.me])?;
-            let mine = serde_json::to_string(
-                &std::iter::once(&book.me)
-                    .chain(book.peers.iter().filter_map(|(key, route)| (route.thread == OWN).then_some(key)))
-                    .collect::<Vec<_>>(),
-            )?;
+            let me = excluded_senders(book, true)?;
+            let mine = excluded_senders(book, false)?;
             let mut lines = Vec::new();
             let rows = q.query_map(params![book.space, thread, before], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -884,9 +941,12 @@ impl Mesh {
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
+            "read_window" => return self.chat.read_window(&book, args),
+            "read_status" => return self.chat.read_status(&book, args),
             "list" | "history" => {
                 let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
                 if action == "list" {
+                    snapshot["readWindow"] = json!(true);
                     if let Some(ids) = args["arrivals"].as_array() {
                         snapshot["arrivals"] = json!(self.chat.arrivals(&book, ids)?);
                     }
@@ -1702,6 +1762,30 @@ mod tests {
         assert!(chat.history(&a, &json!({})).unwrap()[0]
             .get("unread")
             .is_none());
+    }
+
+    #[test]
+    fn reads_cover_multiple_pages_without_clearing_a_racing_arrival() {
+        let mut db = database();
+        let a = book("a", &[("laptop", OWN), ("b", PAIR)]);
+        for i in 1..=124 {
+            let msg = line(i, if i == 2 { "laptop" } else { "b" });
+            store(&mut db, &a, &msg, &msg.author).unwrap();
+        }
+        let chat = Chat {
+            db: Mutex::new(Some(db)),
+            ..Default::default()
+        };
+        let window = |after: i64| {
+            chat.read_window(&a, &json!({"thread":PAIR,"after":after,"through":123}))
+                .unwrap()
+        };
+        let page = window(0);
+        assert_eq!(page["ids"].as_array().unwrap().len(), 120);
+        assert_eq!(page["through"], 121);
+        let last = window(121);
+        assert_eq!(last["ids"], json!([line(122, "b").id, line(123, "b").id]));
+        assert_eq!(last["through"], 123);
     }
 
     #[test]

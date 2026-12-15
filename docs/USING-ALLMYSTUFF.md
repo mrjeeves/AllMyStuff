@@ -578,8 +578,18 @@ to keep the sender visible and remove the text from saved message previews.
 Chat groups messages that arrive together. In an open app, the first
 eligible message starts a short wait for read receipts. Additional messages
 do not extend the wait. Each conversation can show one banner every 15
-seconds. The bell keeps the individual alerts. Reading the conversation or
-muting it quiets alerts. Support approvals have their own notification path.
+seconds. The bell keeps the individual alerts. You can mute a conversation.
+Support approvals have their own notification path.
+
+Chat marks messages read when the conversation is visible at the latest
+message in a focused window and you have used that window within 30 seconds.
+Switching away or leaving the window idle lets alerts resume. Move the
+pointer, scroll, tap or type in the window to resume reading.
+
+Reading on one device marks matching Chat alerts read on your other fleet
+devices as they sync. Newer messages stay unread. AMS keeps the history
+and asks the operating system to dismiss matching banners where supported.
+Only your own fleet gets these read updates.
 
 The bell shows the newest five notifications. Its dot means you have unread
 alerts. Select **View all notifications** for the full history in **This Device**,

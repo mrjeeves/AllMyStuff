@@ -132,3 +132,53 @@ test("a busy thread has a fixed deadline, separate history and a quiet interval"
   add("6");batches.clear();tick(1000);
   assert.equal(history.length,5);
 });
+
+
+import { readAlerts } from "./notifications.ts";
+import { ChatActivity, chatIdleMs } from "./chat-activity.ts";
+
+test("a focused chat expires on idle, resumes only on real input and never arms in the background", t=>{
+  t.mock.timers.enable({apis:["Date","setTimeout"],now});
+  const events=new Map();
+  const target={
+    addEventListener:(type,fn)=>events.set(type,fn),
+    removeEventListener:(type,fn)=>{if(events.get(type)===fn)events.delete(type);},
+    hidden:false,hasFocus:()=>true
+  };
+  globalThis.window=globalThis.document=target;
+  t.after(()=>{delete globalThis.window; delete globalThis.document;});
+  const activity=new ChatActivity(), states=[];
+  const stop=activity.watch(value=>states.push(value));
+  const emit=(type,override={})=>events.get(type)?.({type,isTrusted:true,...override});
+  assert.equal(activity.current(),false);
+  emit("focus");emit("pointermove");emit("keydown",{isTrusted:false});
+  assert.equal(activity.current(),false);
+  emit("pointerdown");
+  t.mock.timers.tick(chatIdleMs-1);emit("wheel");t.mock.timers.tick(1);
+  assert.equal(activity.current(),true);
+  t.mock.timers.tick(chatIdleMs-1);
+  assert.deepEqual(states,[true,false]);
+  const gate=new NoticeGate();
+  assert.ok(gate.accept(message,defaults,activity.current()?message.thread:""));
+  emit("keydown");assert.equal(activity.current(),true);
+  emit("blur");emit("focus");assert.equal(activity.current(),false);
+  target.hidden=true;emit("touchstart");assert.equal(activity.current(),false);
+  target.hidden=false;emit("touchstart");assert.equal(activity.current(),true);
+  // Simulate waking before the timer queue is serviced.
+  t.mock.timers.setTime(Date.now()+chatIdleMs);
+  assert.equal(activity.current(),false);
+  emit("pagehide");assert.equal(activity.current(),false);
+  stop();assert.equal(events.size,0);
+});
+
+test("fleet reads match exact local alerts, even with a new unread or a redacted preview",()=>{
+  const first=redact(historyItem(message,1,now,true));
+  const second=historyItem({...message,id:"two"},2,now,false);
+  const legacy={...first,id:3,messageId:undefined};
+  const rows=[first,second,legacy,historyItem(request,4,now,true),
+    {...first,id:5,thread:"unrelated"},{...first,id:6,read:1}];
+  const counts=new Map([[message.thread,1]]);
+  assert.deepEqual(readAlerts(rows,counts,new Set(["one"])),[1]);
+  counts.set(message.thread,0);
+  assert.deepEqual(readAlerts(rows,counts,new Set(["one","two"])),[1,2,3]);
+});

@@ -22,7 +22,7 @@
   } = $props();
 
   const sections = [
-    ["Local","This computer"], ["Mounted","Mapped here"], ["Available","Available to map"], ["Shared","Shared by you"],
+    ["Local","This Device"], ["Mounted","Mapped here"], ["Available","Available to map"], ["Shared","Shared by you"],
   ];
   const order = new Intl.Collator(undefined, { numeric:true, sensitivity:"base" });
   const rows = $derived.by(() => {

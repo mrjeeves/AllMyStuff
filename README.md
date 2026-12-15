@@ -84,18 +84,24 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. On the computer you want to reach, open **Settings → Fleet** and
-   start a fleet if you don’t already have one.
-   Open the [web app](https://allmystuff.works/app/) on your phone and
-   give the browser a name you’ll recognize.
-2. Join the same mesh on both devices at **Public (MyOwnMesh)**.
-   Pick a unique mesh name. **Anyone on that mesh can claim your browser
-   while the offer is active.**
-3. When you’re ready at the computer, choose **Publish for 5 minutes**
-   in the browser. On the computer, open **Settings → Fleet → Ready to claim**.
-   Verify the browser name, select **Claim**, then **Allow once and claim**
-   if prompted.
-4. On your phone, open **Remote control** and select the computer and display.
+1. **On your PC**, open AllMyStuff and choose **Overview → Add phone**.
+   If you already have a fleet, use the computer that owns it.
+2. **On your phone**, use the Camera app to scan the first square or go to
+   [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to Home
+   Screen**. Open the new AllMyStuff icon.
+3. **On your PC**, click **I opened the app**. A new square appears.
+4. **In AllMyStuff on your phone**, tap **Scan PC code**. Allow camera access
+   and point the phone at the new square. Only scan your own PC.
+5. **On your PC**, type the six digits from the phone and click **Add this phone**.
+   This gives the phone access to your devices. Keep both apps open.
+6. **On your phone**, tap **Turn on notifications**, then **Allow** if asked.
+   Look for the name of an online PC. [Keep it running](docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser)
+   to get Chat alerts when the phone app is closed.
+
+No camera? Choose **Use an ID instead** on both devices and enter the full
+private ID on your PC. If **Add phone** is missing, enter the ID under
+**Settings → Fleet → Claim a remote device**, choose **Claim device**, and
+approve once if asked. Never share the codes with anyone.
 
 ## Your first fleet
 

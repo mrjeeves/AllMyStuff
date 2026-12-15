@@ -22,6 +22,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
+  import AddPhone from "./AddPhone.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
   let { storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
@@ -174,6 +175,8 @@
     toggle?.scrollIntoView({ block: "center" });
   }
 
+  let showPhone = $state(false);
+
   function addDevice() {
     if (app.claimables.length) app.openClaim();
     else app.openSettings("fleet");
@@ -261,6 +264,9 @@
           </label>
         {/if}
         {#if page === "home" || page === "remote"}
+          {#if page === "home" && isTauri() && !isMobile()}
+            <button class="btn" aria-haspopup="dialog" onclick={() => showPhone = true}>Add phone</button>
+          {/if}
           <button class="action" data-tour-target="add-device" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sites"}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
@@ -414,6 +420,10 @@
     <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
   </button>
 {/snippet}
+
+{#if showPhone}
+  <AddPhone close={() => showPhone = false} />
+{/if}
 
 <style>
   aside,.tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }

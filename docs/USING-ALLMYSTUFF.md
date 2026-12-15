@@ -607,7 +607,17 @@ grants access. Review the request and verify the code inside AllMyStuff.
 
 ### Chat alerts for a closed browser
 
-Pair the browser with an online computer in your signed fleet. **Always On**
+For a new phone, follow [Connect your browser](../README.md#connect-your-browser).
+The first square opens the web app. Scan the second square inside AllMyStuff
+to link it to your PC. If the five minutes run out, choose **New code** on
+the computer and scan again. To resume on your phone, go to **Settings → Fleet**.
+
+After linking, allow notifications and wait for **Ready for Chat alerts**.
+The PC named there has accepted the phone’s subscription and is online.
+If it goes offline, wake it and open AllMyStuff. If you blocked alerts,
+allow them in your phone’s notification settings and reopen the app.
+
+**Always On**
 lets that computer receive Chat when you close its desktop window. In the
 web app, open **Settings → Notifications**, grant permission and enable
 **Chat** and **Chat when the app is closed**. Leave **Send from** on

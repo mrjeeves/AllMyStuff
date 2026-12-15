@@ -2015,6 +2015,12 @@ struct State {
 }
 
 impl State {
+    fn peer_supports_feature(&self, peer: &str, feature: &str) -> bool {
+        self.peer_features
+            .get(pubkey_part(peer))
+            .is_some_and(|features| features.iter().any(|value| value == feature))
+    }
+
     /// Replace both views together on startup and after a join, edit or leave.
     fn set_networks(&mut self, list: &Value) -> Vec<String> {
         self.networks.clear();
@@ -8253,18 +8259,6 @@ impl Mesh {
         };
         let from_node = node_of(&from);
         let to_node = node_of(&to);
-        // Audio accepts mirror video's: when we're the *sink* of an audio
-        // route and our daemon speaks the audio lane, ask for Opus — the
-        // source side picks the lane when its own stack can carry it,
-        // and PCM frames over the media channel stay the floor.
-        let audio = if media == MediaKind::Audio
-            && to_node == me
-            && self.daemon_audio.load(Ordering::SeqCst)
-        {
-            vec!["opus".to_string()]
-        } else {
-            Vec::new()
-        };
         // Self / loopback is decided by *canonical* node id: the route's
         // endpoints carry the suffixed display id the UI built them from,
         // while `me` is the bare node id, so a raw `==` would miss a genuine
@@ -8344,6 +8338,11 @@ impl Mesh {
         let link_live = self.ensure_peer_link(&peer).await;
         let msg = {
             let mut st = self.state.lock();
+            let audio = if self.can_offer_opus(&st, &route, room.as_deref()) {
+                vec!["opus".to_string()]
+            } else {
+                Vec::new()
+            };
             let s = st.session.as_mut().ok_or("mesh not ready")?;
             self.delivered_route_offers.lock().remove(&route.id);
             if room.is_some() {
@@ -15189,6 +15188,40 @@ impl Mesh {
         }
     }
 
+    // A sink initiating a route knows its own decoder. When publishing
+    // our mic into a call the sink is remote, so require its explicit
+    // receive capability. Legacy peers and other pushes stay on PCM.
+    fn can_offer_opus(&self, state: &State, route: &Route, room: Option<&str>) -> bool {
+        if route.media != MediaKind::Audio || !self.daemon_audio.load(Ordering::SeqCst) {
+            return false;
+        }
+        let Some(session) = state.session.as_ref() else {
+            return false;
+        };
+        let me = session.me().as_str();
+        let sink = node_of(route.to.as_str());
+        if same_node(&sink, me) {
+            return true;
+        }
+        if room.is_none()
+            || !same_node(&node_of(route.from.as_str()), me)
+            || !state.peer_supports_feature(&sink, allmystuff_protocol::FEATURE_ROOM_OPUS)
+        {
+            return false;
+        }
+        // Browser audio has one lane. Reserve it under the offer lock so a
+        // second source (e.g. system sound) cannot renumber a live mic.
+        !session.routes().any(|r| {
+            r.route.id != route.id
+                && matches!(
+                    r.state,
+                    RouteState::Active | RouteState::Offered | RouteState::Incoming
+                )
+                && r.audio.iter().any(|codec| codec == "opus")
+                && same_node(&node_of(r.route.to.as_str()), &sink)
+        })
+    }
+
     /// The audio twin of [`Self::effective_video_lanes`], gated on the audio lane.
     fn effective_audio_lanes(&self, peer: &str) -> u8 {
         if !self.daemon_audio.load(Ordering::SeqCst) {
@@ -15210,12 +15243,7 @@ impl Mesh {
     /// intentionally ignored by old peers, making this safe for rolling
     /// upgrades across a fleet.
     fn peer_supports_feature(&self, peer: &str, feature: &str) -> bool {
-        let canon = pubkey_part(peer);
-        self.state
-            .lock()
-            .peer_features
-            .get(canon)
-            .is_some_and(|features| features.iter().any(|value| value == feature))
+        self.state.lock().peer_supports_feature(peer, feature)
     }
 
     /// Pin (or look up) the RTP video track lane an outbound H.264 route to
@@ -27391,6 +27419,40 @@ mod tests {
             "the cache count must be brought back under its hard budget"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn room_opus_requires_a_capable_sink_and_local_audio_lane() {
+        let mesh = Mesh::new(Arc::new(ControlClient::new().unwrap()), Arc::new(NoopSink));
+        let mut st = mesh.state.lock();
+        st.session = Some(Session::new("me"));
+        let mic = term_route("me:mic", "peer:audio-out", MediaKind::Audio);
+        let sound = term_route("me:system-audio", "peer:audio-out", MediaKind::Audio);
+        let listen = term_route("peer:mic", "me:audio-out", MediaKind::Audio);
+        let room = Some("call");
+        mesh.daemon_audio.store(true, Ordering::SeqCst);
+        assert!(mesh.can_offer_opus(&st, &listen, None));
+        assert!(!mesh.can_offer_opus(&st, &mic, room));
+        st.peer_features.insert(
+            "peer".into(),
+            vec![allmystuff_protocol::FEATURE_ROOM_OPUS.to_string()],
+        );
+        assert!(mesh.can_offer_opus(&st, &mic, room));
+        assert!(!mesh.can_offer_opus(&st, &mic, None));
+        st.session.as_mut().unwrap().offer_room(
+            mic.clone(),
+            "peer",
+            vec![],
+            vec!["opus".into()],
+            Some("call".into()),
+        );
+        assert!(!mesh.can_offer_opus(&st, &sound, room));
+        assert!(mesh.can_offer_opus(&st, &listen, None));
+        st.session.as_mut().unwrap().teardown(&mic.id);
+        assert!(mesh.can_offer_opus(&st, &sound, room));
+        mesh.daemon_audio.store(false, Ordering::SeqCst);
+        assert!(!mesh.can_offer_opus(&st, &mic, room));
+        assert!(!mesh.can_offer_opus(&st, &listen, None));
     }
 
     #[test]

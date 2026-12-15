@@ -9,7 +9,7 @@
 </script>
 
 <button class="get-help" class:big class:support-number={copy} {onclick}
-  aria-label={copy ? "Copy your support number " + number : undefined}>
+  aria-label={copy ? "Copy your Connect Number " + number : undefined}>
   <span class="heading">
     <Icon name="support" size={21} />Get help
     {#if copy}
@@ -19,7 +19,7 @@
     {/if}
   </span>
   <span class="number-block">
-    <small>Your support number</small>
+    <small>Your Connect Number</small>
     {#if number}<strong>{number}</strong>{:else}<span>{pending}</span>{/if}
   </span>
   {#if copy}

@@ -50,9 +50,9 @@
     if (!supportNumber) return;
     try {
       await clipboardWrite(supportNumber);
-      app.toast("ok", "Support number copied");
+      app.toast("ok", "Connect Number copied");
     } catch {
-      app.toast("warn", "Couldn't copy the support number");
+      app.toast("warn", "Couldn't copy the Connect Number");
     }
   }
 </script>
@@ -63,14 +63,14 @@
       <SupportNumberTile big copy {number} ready onclick={() => void copyNumber()} />
     {:else}
       <div class="support-card">
-        <h2>Your support number</h2>
+        <h2>Your Connect Number</h2>
         {#if error}
           <p class="error" role="alert">{error}</p>
           <button class="btn small" onclick={support.retry}>Try again</button>
         {:else if desktop}
-          <p role="status">{app.backendConnected ? "Getting your support number…" : "Waiting for AllMyStuff to connect…"}</p>
+          <p role="status">{app.backendConnected ? "Getting your Connect Number…" : "Waiting for AllMyStuff to connect…"}</p>
         {:else}
-          <p>Open Support in the AllMyStuff app to get your number.</p>
+          <p>Open Support in the AllMyStuff app to get your Connect Number.</p>
         {/if}
       </div>
     {/if}

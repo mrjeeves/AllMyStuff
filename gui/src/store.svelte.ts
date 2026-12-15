@@ -9787,7 +9787,7 @@ class AppStore {
   async dialCec() {
     const number = this.cecNumberDraft.trim();
     if (!number) {
-      this.toast("warn", "Enter the device's support number");
+      this.toast("warn", "Enter the device’s nine-digit Connect Number.");
       return;
     }
     if (await this.dialCecTarget({ number }, number)) this.cecNumberDraft = "";

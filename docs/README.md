@@ -16,7 +16,7 @@ AllMyStuff implements it.
 | Expose a service or reconnect to a saved local port | [Sites](USING-ALLMYSTUFF.md#sites) |
 | Work in Fleetfiles or mount a shared folder | [Files and drives](USING-ALLMYSTUFF.md#files-and-drives) · [Map a drive or folder](USING-ALLMYSTUFF.md#map-a-drive-or-folder) |
 | Understand native drive mapping or KVM install media | [Native drive mapping](DRIVE-MAPPING.md) |
-| Give or get help using a support number | [Support](USING-ALLMYSTUFF.md#support) |
+| Give or get help using a Connect Number | [Support](USING-ALLMYSTUFF.md#support) |
 | Check computer load or investigate mesh traffic | [Performance](USING-ALLMYSTUFF.md#performance) |
 | Diagnose missing devices, mappings, or services | [Refresh and troubleshooting](USING-ALLMYSTUFF.md#when-something-looks-stale) |
 | Install the skill or start from an agent | [Agents](USING-ALLMYSTUFF.md#agents) |

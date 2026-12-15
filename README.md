@@ -48,7 +48,7 @@ in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
 | Reach a computer from your phone | [Connect your browser](#connect-your-browser), then open **Remote control**, **Files & drives**, or **Terminal**. |
 | Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
 | Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
-| Get help with this computer | Give a trusted helper your nine-digit [Support](docs/USING-ALLMYSTUFF.md#support) number and review their request. |
+| Get help with this computer | Give a trusted helper your nine-digit [Connect Number](docs/USING-ALLMYSTUFF.md#support) and review their request. |
 
 Open **Chat** and pick a fleet on a shared mesh to start a conversation.
 If you can’t see each other, connect by number in Chat or Sharing.
@@ -127,7 +127,7 @@ See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
 | [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop out monitors, and manage [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) video, power, and install media. |
 | [Networking](docs/USING-ALLMYSTUFF.md#meshes) | Manage venues, meshes, and your fleet. |
 | [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
-| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a support number and the recipient's approval. |
+| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a Connect Number and the recipient's approval. |
 | [Sites](docs/USING-ALLMYSTUFF.md#sites) | Reach an authorized web service or other TCP service through a saved local address. |
 | [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |

@@ -34,7 +34,7 @@ export function useSupportNumber(visible: () => boolean = () => true) {
     void deviceSupport("this").then((status) => {
       if (!current) return;
       if (status.enabled && status.supportId) supportNumber = status.supportId;
-      else error = "Support couldn’t get a number for this device.";
+      else error = "Couldn’t get this device’s Connect Number.";
     }).catch((reason) => {
       if (current) error = reason instanceof Error ? reason.message : String(reason);
     });

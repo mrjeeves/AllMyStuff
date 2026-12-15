@@ -18,7 +18,7 @@
 
   import ConnectFleet from "./ConnectFleet.svelte";
 
-  let connecting = $state(false);
+  let connecting = $state<"find" | "number" | null>(null);
   let query = $state("");
   let openDevices = $state("");
   let group = $state(false);
@@ -190,7 +190,7 @@
     const row=inbox.threads.find(t=>t.key===key);
     untrack(()=>{
       inbox.jumpTo="";
-      if (row) {query="";connecting=false;void choose(row);}
+      if (row) {query="";connecting=null;void choose(row);}
     });
   });
   $effect(()=>{
@@ -203,6 +203,12 @@
     if(id!==lastKey){follow=true;lastKey=id;}
     if(box && follow) void tick().then(()=>{box.scrollTop=box.scrollHeight;});
   });
+  function openFleetChat(thread: Conversation) {
+    query = within = "";
+    filter = "All";
+    connecting = null;
+    void choose(thread);
+  }
   async function choose(t:Conversation){
     firstUnread=t.room?"":(inbox.unread[t.key]?String(inbox.unread[t.key]):"");
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
@@ -357,15 +363,15 @@
 {/snippet}
 
 <svelte:window onpagehide={()=>inbox.flushDrafts()}
-  onkeydown={e=>{ if(e.key==="Escape"&&!popup){menu=false;resetComposer();} }}/>
+  onkeydown={e=>{ if(e.key==="Escape"&&!popup&&!connecting){menu=false;resetComposer();} }}/>
 {#if popup && current && popup.thread===key}
   <ChatMenu conversation={current} message={popup.message} anchor={popup.anchor} close={()=>popup=undefined} {compose} find={findHere}/>
 {/if}
 {#if connecting}
-  <ConnectFleet caption="Open chat" close={()=>connecting=false} proceed={id=>{
+  <ConnectFleet caption="Open chat" close={()=>connecting=null} proceed={id=>{
     const thread = fleets.find(t=>t.key==="fleet:"+id);
-    if (thread) {query="";void choose(thread);}
-  }}/>
+    if (thread) openFleetChat(thread);
+  }} finder={connecting==="find" ? {fleets, open:openFleetChat} : undefined}/>
 {/if}
 <div class="chat" class:expanded bind:clientWidth={layoutWidth}>
   <aside>
@@ -379,13 +385,13 @@
           <button onclick={()=>{menu=false;app.roomsDialog="create";}}>Create room</button>
           <button onclick={()=>{menu=false;app.roomsDialog="join";}}>Join with an ID</button>
           <button onclick={()=>{menu=false;app.roomsDialog="directory";}}>Manage rooms</button>
-          <button onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
+          <button onclick={()=>{menu=false;connecting="number";}}>Connect a fleet</button>
           <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
         </div>
       {/if}
     </div>
     {#if app.direct.requests.length}
-      <button class="btn small" onclick={()=>connecting=true}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
+      <button class="btn small" onclick={()=>connecting="number"}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
     {/if}
     <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search messages, fleets or devices"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
     {#if inbox.supportsChanges}
@@ -442,7 +448,7 @@
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
       {/if}
     </nav>
-    <div class="fallback">Can’t see a fleet? <button onclick={()=>{menu=false;connecting=true;}}>Connect by number</button></div>
+    <div class="fallback"><button aria-haspopup="dialog" onclick={()=>{menu=false;connecting="find";}}>Can’t see a fleet?</button></div>
     {#if inbox.error && !current}<p class="error hint" role="alert">{inbox.error}</p>{/if}
   </aside>
 
@@ -476,7 +482,7 @@
           {#each fleets.filter(f=>f.key!=="own" && !f.unavailable) as f}
             <label class="pick"><input type="checkbox" value={f.key} bind:group={chosen}/>{@render avatar(f)} {f.title} {f.hint??""} <small>{f.peers.length} devices</small></label>
           {:else}
-            <button class="btn" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
+            <button class="btn" onclick={()=>{menu=false;connecting="number";}}>Connect a fleet</button>
           {/each}
         </div>
       {:else if current}
@@ -561,7 +567,7 @@
           <small>You’re no longer in this group. Your history is still available.</small>
         {:else if !group && current?.unavailable}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
-          {#if canConnectByNumber}<button class="btn" onclick={()=>connecting=true}>Connect by number</button>{/if}
+          {#if canConnectByNumber}<button class="btn" onclick={()=>connecting="number"}>Connect by number</button>{/if}
         {:else}
         {#if isTauri() && !inbox.encryptedChat && !current?.room}
           <small class="update">Update the Always On node to enable encrypted Chat.</small>
@@ -610,8 +616,8 @@
       {/if}
     {:else}
       <div class="empty"><Icon name="rooms" size={42}/><h2>Start a conversation</h2>
-        <p>Choose a fleet on your mesh to start chatting. If you don’t share a mesh, connect with a nine-digit number.</p>
-        <button class="btn primary" onclick={()=>{menu=false;connecting=true;}}>Connect a fleet</button>
+        <p>Choose a fleet on your mesh to start chatting. If you don’t share a mesh, ask for their Connect Number.</p>
+        <button class="btn primary" onclick={()=>{menu=false;connecting="number";}}>Connect a fleet</button>
         <button class="btn" onclick={()=>app.roomsDialog="join"}>Join with an ID</button>
       </div>
     {/if}

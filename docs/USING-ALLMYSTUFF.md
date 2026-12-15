@@ -20,7 +20,7 @@ you used. Press **/** on Overview to search. The Tasks sidebar stays with
 you on **Devices** too. At the bottom, open **Meshes** for quick switches
 or **This Device** to rename this computer and check its connections.
 
-- **Quick access** starts with your support number, a Performance preview,
+- **Quick access** starts with your Connect Number, a Performance preview,
   and a shortcut to **Settings → Agents**. An [Always On](#always-on)
   reminder can take the third spot until startup and the service are both on.
   A shortcut you pin there takes priority.
@@ -122,7 +122,7 @@ include their C/C++ runtime, including in portable downloads and self-updates.
 
 A remote claim ID adds a computer to your fleet. To work with someone
 else's computer while they keep ownership, use [Sharing](#share-with-another-person)
-or [Support](#support) with their nine-digit number.
+or [Support](#support) with their nine-digit Connect Number.
 
 ## Remote control
 
@@ -369,13 +369,14 @@ details.
 Use **Sharing** to give another fleet ongoing access. Every row is one
 of your computers. Each checked item is available to all current and future
 devices in the selected fleet. A shared mesh is enough to get started.
-You can also connect directly using a nine-digit number.
+You can also connect directly using a nine-digit Connect Number.
 
 ### Connect two fleets
 
-1. Select **Connect a fleet** in **Chat** or **Sharing**. One person copies
-   **Your number** and sends it to the other.
-2. Enter the other person’s nine-digit number and select **Send request**.
+1. In **Chat**, choose **Can’t see a fleet? → Connect by number**. In
+   **Sharing**, choose **Connect a fleet**. One person copies
+   **Your Connect Number** and sends it to the other.
+2. Enter the other person’s Connect Number and select **Send request**.
 3. Compare the codes on both computers. If they match and you recognize
    the other person, the recipient chooses **Connect fleets**. An owner or
    manager approves for the fleet. A standalone computer acts as a fleet of one.
@@ -441,7 +442,10 @@ entry. Open **Settings → Fleet** to manage your own fleet.
 
 Open **Tasks → Chat** and choose **My devices** or a fleet on a shared
 mesh. Both sides need a build with encrypted Chat. If you can’t see
-the fleet, choose **Connect by number** to request a direct connection.
+the fleet, choose **Can’t see a fleet?**. Use **Connect by number** to
+request a direct connection, or **Turn on or join a mesh** to find fleets on
+a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
+people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
 
 Expand a fleet to see its devices and who is online. Everyone in both
@@ -709,10 +713,10 @@ overhead. Use **Manage meshes** to review this computer's joined networks.
 
 ## Support
 
-Open **Tasks → Support**. Your support number comes first. Select it to copy
+Open **Tasks → Support**. Your Connect Number comes first. Select it to copy
 the number. **Offer support** is on the right, or at the bottom on narrow
-screens. To help someone, enter your name and their nine-digit support
-number. They review your request before a connection opens. Reconnect from
+screens. To help someone, enter your name and their nine-digit
+Connect Number. They review your request before a connection opens. Reconnect from
 **Saved devices** or remove a saved device when you no longer need it.
 
 To receive help, share the number on the **Get help** tile with someone
@@ -745,11 +749,13 @@ opens its tools directly. Supported remote applications run on that
 computer and appear in their own windows on yours. Both people share the
 same desktop input, so coordinate before using the mouse or keyboard.
 
-### Support-number approval
+<a id="support-number-approval"></a>
+
+### Approve a support request
 
 In **Devices**, open the gear menu on this computer or an eligible PC or
 KVM in your fleet and select **Support**. The dialog
-shows **that device's number**. Share it with the person helping you, approve
+shows **that device’s Connect Number**. Share it with the person helping you, approve
 or decline a pending request, or choose **Approve current or next request**.
 With no request pending this opens a five-minute wait for one request.
 Pressing again refreshes that wait. One request consumes it and receives

@@ -26,7 +26,7 @@ and routing information may still be visible.
 A resource card identifies something on the sending device. It cannot grant
 access. **Review sharing** opens the usual permission flow. A recipient
 uses the current catalog and existing authorization checks to open a resource.
-A Support card includes a support number and still needs normal session approval.
+A Support card includes a Connect Number and still needs normal session approval.
 
 ## Checking a device
 

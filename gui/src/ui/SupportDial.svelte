@@ -41,7 +41,7 @@
   }
 </script>
 
-<form aria-label="Connect to a device by support number" onsubmit={(event) => {
+<form aria-label="Offer support using a Connect Number" onsubmit={(event) => {
   event.preventDefault();
   if (editing) void finishEditing(true);
   else void app.dialCec();
@@ -63,7 +63,7 @@
     </button>
   {/if}
   <input class="support-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"
-    placeholder="Support number" aria-label="Support number" bind:value={app.cecNumberDraft} />
+    placeholder="Connect Number" aria-label="Connect Number" bind:value={app.cecNumberDraft} />
   {#if !editing}
     <button type="submit" class="btn primary dial-action"
       disabled={app.cecDialing || !app.cecNumberDraft.trim() || !supportName}>

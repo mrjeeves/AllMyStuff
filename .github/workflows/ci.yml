@@ -3,6 +3,14 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      hosted:
+        description: Use GitHub-hosted runners for every job
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -18,9 +26,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - { os: macos-latest, builder: ams-mac-arm64 }
+          - { os: windows-latest, builder: ams-win-x64 }
+    # A PR or a manual run from a feature branch always stays on GitHub.
+    runs-on: &trusted_runner >-
+      ${{ github.repository == 'mrjeeves/AllMyStuff' &&
+          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+          !inputs.hosted && vars.AMS_HOSTED_ONLY != 'true' && matrix.builder || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/local-build-cache
+        if: runner.environment == 'self-hosted'
       - name: Windows runtime installer regression tests
         if: runner.os == 'Windows'
         shell: pwsh
@@ -42,6 +61,7 @@ jobs:
         if: runner.os != 'Windows'
         run: python3 scripts/bump-version.tests.py
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: rustfmt
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
@@ -88,7 +108,10 @@ jobs:
         # before changing this reference platform.
         # Exercise the release floor and both shipped Mac/Linux CPUs too.
         os: [ubuntu-24.04, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
+        # Native SMB tests on macOS and Linux require privileged OS operations.
+        include:
+          - { os: windows-latest, builder: ams-win-x64 }
+    runs-on: *trusted_runner
     # The Opus bundled by `audiopus_sys` (via the `opus` crate) declares an
     # ancient `cmake_minimum_required`, which CMake 4.x on the runners refuses
     # outright. This shim re-enables the old policy floor for every CMake build
@@ -98,10 +121,15 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/local-build-cache
+        if: runner.environment == 'self-hosted'
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: node
       # libgtk-3-dev + libwayland-dev aren't a webview dependency — they pull
@@ -230,7 +258,11 @@ jobs:
         # Match every native release target; keep latest Linux as a forward
         # compatibility check alongside the glibc 2.35 release floor.
         os: [ubuntu-latest, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - { os: ubuntu-22.04, builder: ams-linux-x64 }
+          - { os: macos-15, builder: ams-mac-arm64 }
+          - { os: windows-latest, builder: ams-win-x64 }
+    runs-on: *trusted_runner
     # Skip bundling the myownmesh daemon sidecar here — CI only needs to
     # verify the app compiles. build.rs stamps a stub so tauri-build's
     # externalBin check passes; the real bundle happens on dev / release
@@ -244,27 +276,32 @@ jobs:
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/local-build-cache
+        if: runner.environment == 'self-hosted'
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: gui/src-tauri
       - name: Linux webview + audio deps
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         timeout-minutes: 20
         uses: ./.github/actions/linux-desktop-deps
       # Tauri's build script wants the frontend dist to exist.
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          package_json_file: gui/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: gui/pnpm-lock.yaml
       - name: build frontend (for tauri build script)
         working-directory: gui
         run: |
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
           pnpm build
       - name: cargo check backend
         working-directory: gui/src-tauri

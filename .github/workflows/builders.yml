@@ -52,6 +52,16 @@ jobs:
               ;;
           esac
       - uses: dtolnay/rust-toolchain@stable
+      - name: Prefetch locked dependencies for the native release
+        shell: bash
+        run: |
+          set -euo pipefail
+          host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+          for manifest in Cargo.toml node/Cargo.toml gui/src-tauri/Cargo.toml; do
+            echo "Caching $manifest for $host"
+            cargo fetch --locked --quiet --target "$host" --manifest-path "$manifest"
+            cargo fetch --locked --offline --target "$host" --manifest-path "$manifest"
+          done
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: gui/package.json

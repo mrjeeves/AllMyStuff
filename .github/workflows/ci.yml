@@ -17,23 +17,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  builders:
+    uses: ./.github/workflows/choose-builders.yml
+    permissions:
+      actions: write
+    with:
+      hosted: ${{ inputs.hosted || false }}
+
   # The library workspace — scanner, graph, protocol, bridge, session,
   # updater, CLI. Run on all three platforms so the macOS / Windows device
   # probes and the updater are compiled and unit-tested where they run.
   rust:
     name: Rust · ${{ matrix.os }}
+    needs: builders
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         include:
+          - { os: ubuntu-latest, builder: ams-linux-x64 }
           - { os: macos-latest, builder: ams-mac-arm64 }
           - { os: windows-latest, builder: ams-win-x64 }
-    # A PR or a manual run from a feature branch always stays on GitHub.
+    # Keep the matrix OS as the hosted fallback and stable check name.
     runs-on: &trusted_runner >-
-      ${{ github.repository == 'mrjeeves/AllMyStuff' &&
-          github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
-          !inputs.hosted && vars.AMS_HOSTED_ONLY != 'true' && matrix.builder || matrix.os }}
+      ${{ matrix.builder && contains(fromJSON(needs.builders.outputs.available || '[]'), matrix.builder)
+          && matrix.builder || matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,21 +83,28 @@ jobs:
   # The Svelte front-end: typecheck + production build.
   gui:
     name: GUI front-end
-    runs-on: ubuntu-latest
+    needs: builders
+    runs-on: &linux_runner >-
+      ${{ contains(fromJSON(needs.builders.outputs.available || '[]'), 'ams-linux-x64')
+          && 'ams-linux-x64' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: gui
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/local-build-cache
+        if: runner.environment == 'self-hosted'
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          package_json_file: gui/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: gui/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm test
       - run: pnpm check
       - run: pnpm build
@@ -100,6 +115,7 @@ jobs:
   # so the headless node compiles everywhere it ships.
   node:
     name: Node · ${{ matrix.os }}
+    needs: builders
     strategy:
       fail-fast: false
       matrix:
@@ -254,6 +270,7 @@ jobs:
   # verifies the streaming code the headless dev container can't link.
   gui-backend:
     name: GUI backend · ${{ matrix.os }}
+    needs: builders
     strategy:
       fail-fast: false
       matrix:
@@ -329,29 +346,35 @@ jobs:
   # target without requiring the NDK for the mesh engine's native libraries.
   gui-mobile:
     name: GUI mobile · android
-    runs-on: ubuntu-latest
+    needs: builders
+    runs-on: *linux_runner
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/local-build-cache
+        if: runner.environment == 'self-hosted'
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: gui/mobile
       # tauri's build script / generate_context! want the frontend dist to
       # exist — it's the same build the desktop shell consumes.
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          package_json_file: gui/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: gui/pnpm-lock.yaml
       - name: build frontend (for tauri build script)
         working-directory: gui
         run: |
-          pnpm install --frozen-lockfile
+          pnpm install --frozen-lockfile --prefer-offline
           pnpm build
       - name: cargo check mobile shell (android target, no engine)
         working-directory: gui/mobile

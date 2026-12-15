@@ -6,6 +6,8 @@ const path = require('node:path');
 const { GITHUB_WORKSPACE: repo, GITHUB_JOB: job, GITHUB_ENV, GITHUB_STATE, STATE_save } = process.env;
 const workspaces = {
   rust: ['.'],
+  gui: [],
+  'gui-mobile': ['gui/mobile'],
   node: ['node'],
   'gui-backend': ['gui/src-tauri', 'gui/mobile'],
   bundles: ['.', 'node', 'gui/src-tauri'],

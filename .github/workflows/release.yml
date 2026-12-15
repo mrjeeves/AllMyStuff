@@ -23,8 +23,16 @@ permissions:
   contents: read
 
 jobs:
+  builders:
+    uses: ./.github/workflows/choose-builders.yml
+    permissions:
+      actions: write
+    with:
+      hosted: ${{ inputs.hosted || false }}
+
   bundles:
     name: Build (${{ matrix.platform.name }})
+    needs: builders
     strategy:
       fail-fast: false
       matrix:
@@ -46,10 +54,9 @@ jobs:
           # an MSI that silently omits that required setup.
           - { name: windows-x86_64, builder: ams-win-x64,   os: windows-latest,   target: x86_64-pc-windows-msvc, bundle_args: "--bundles nsis" }
     runs-on: >-
-      ${{ github.repository == 'mrjeeves/AllMyStuff' &&
-          (github.event_name == 'push' || github.ref == 'refs/heads/main') &&
-          !inputs.hosted && vars.AMS_HOSTED_ONLY != 'true' &&
-          matrix.platform.builder || matrix.platform.os }}
+      ${{ matrix.platform.builder &&
+          contains(fromJSON(needs.builders.outputs.available || '[]'), matrix.platform.builder)
+          && matrix.platform.builder || matrix.platform.os }}
     # The Opus bundled by `audiopus_sys` (via the node engine + GUI `opus` dep)
     # declares a pre-3.5 `cmake_minimum_required` that CMake 4.x rejects; this
     # shim re-enables the old policy floor for every CMake build in the job.

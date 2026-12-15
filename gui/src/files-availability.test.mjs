@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { availabilityHint, availabilityLabel, syncLabel } from "./files-availability.ts";
+import { availabilityHint, availabilityLabel, fileActivity, syncLabel } from "./files-availability.ts";
 
 test("desktop badges explain availability here separately from fleet sync", () => {
   assert.match(availabilityHint(), /Checking/);
@@ -11,7 +11,22 @@ test("desktop badges explain availability here separately from fleet sync", () =
   assert.match(availabilityHint({state:"waiting"}), /hasn’t finished/);
   assert.match(availabilityHint({state:"unknown"}), /confirmed/);
   assert.match(availabilityHint({state:"changed"}), /version history/);
-  assert.match(availabilityHint({state:"unavailable"}), /Sync activity/);
+  assert.match(availabilityHint({state:"unavailable"}), /Activity/);
+});
+
+test("Activity mixes file operations and sync by state and sorts their different clocks", () => {
+  const copy = {phase:"transferring", startedAt:4000};
+  const operations = [copy, {phase:"failed", startedAt:3000}, {phase:"complete", startedAt:2000}];
+  const log = fileActivity(operations, {
+    active: [{direction:"Download"}], issues:[{time:2}], waiting:[{time:0}],
+    recent: [{time:3}, {time:1}],
+  });
+  assert.deepEqual(log.active.map(row => row.kind), ["operation", "transfer"]);
+  assert.equal(log.active[0].operation, copy);
+  assert.equal(log.issues.length, 2);
+  assert.equal(log.waiting.length, 1);
+  assert.deepEqual(log.recent.map(row => row.time), [3000, 2000, 1000]);
+  assert.equal(fileActivity(operations, null).active.length, 1);
 });
 
 test("badges describe this folder or transfer including its offline preference", () => {

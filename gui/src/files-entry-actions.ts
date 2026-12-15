@@ -16,6 +16,30 @@ export function nativeEntryPath(entry: Entry): string | null {
     ? entry.path : null;
 }
 
+// The shell adapter operates on one local item. Never hand it a guessed
+// Fleetfiles path or let a shortcut silently start a download.
+export function nativeAction(entry: Entry & { dir?: boolean }, selectionSize: number) {
+  if (selectionSize !== 1 || entry.computerNode || entry.binding.kind !== "local") return null;
+  if (nativeEntryPath(entry)) return "direct";
+  if (!entry.logicalPath) return null;
+  return entry.dir ? "folder" : "download";
+}
+
+export async function prepareFleetfile(
+  entry: Entry,
+  materialize: (path: string) => Promise<{ path: string | null }>,
+): Promise<string> {
+  if (!entry.logicalPath || entry.binding.kind !== "local" || entry.computerNode) {
+    throw new Error("Choose a Fleetfiles item on this device.");
+  }
+  const local = await materialize(entry.logicalPath);
+  if (!local?.path) throw new Error("The requested version isn't available on this device.");
+  entry.path = local.path;
+  entry.logicalMaterialized = true;
+  entry.virtualItem = false;
+  return local.path;
+}
+
 export function createFileOpener<T extends Entry>(
   busy: (id: string, value: boolean) => void,
   failed: (entry: T, error: unknown) => void,

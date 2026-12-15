@@ -269,13 +269,22 @@ choose **…**. The menu names the device where the change applies.
   available offline and still need another storage copy. Remote confirmations
   age out after a day. An unconfirmed copy can still exist.
 
-Open **Sync activity** for transfers, pending copies, problems and recent
-changes. Sleeping devices can have file list updates waiting even when no
+Open **Activity** to see transfers you start and automatic Fleetfiles sync
+in one list. You can cancel an active transfer when available, retry sync,
+and review queued copies, problems and recent changes. Sleeping devices
+can have file list updates waiting even when no
 file transfers remain. **Retry sync** requests another scan and delivery
 attempt. If you see a file marked **(local edit …)**, compare it with the
 current version before deciding which one to keep.
 
 ### Work with files
+
+On Windows, right-click one Fleetfiles item and choose **Windows context
+menu…** for Explorer commands such as Properties. **Shift + right-click**
+goes straight to that menu for a local item. For an online-only file, choose
+**Download for Windows menu…** to get a local copy without launching the file.
+On macOS and Linux, use **Show in Finder** or **Show in Files** and right-click
+there. Downloading a file for these commands doesn't pin it.
 
 - Use **Ctrl+C**, **Ctrl+X**, and **Ctrl+V** to copy, cut, and paste. On macOS,
   use **Command** in place of **Ctrl**. Use **Delete** (or **Command+Delete**

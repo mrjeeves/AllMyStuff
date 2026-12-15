@@ -2,12 +2,12 @@
   import { onMount, untrack } from "svelte";
   import { app, type SharePartner } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
-  import { createFileOpener, nativeEntryPath } from "../files-entry-actions";
+  import { createFileOpener, nativeAction, nativeEntryPath, prepareFleetfile } from "../files-entry-actions";
   import type { FilesMappedDrive } from "../files-mapped-drives";
   import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
   import Icon from "./tasks/Icon.svelte";
   import FileAvailability from "./FileAvailability.svelte";
-  import { syncLabel, type FleetfilesActivity, type StorageAction } from "../files-availability";
+  import { fileActivity, syncLabel, type FleetfilesActivity, type StorageAction } from "../files-availability";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import {
     clientLog,
@@ -358,25 +358,24 @@
     local?: boolean;
   };
   let transferOperations = $state<TransferOperation[]>([]);
-  let operationsOpen = $state(false);
-  const activeOperationCount = $derived(
-    transferOperations.filter((operation) =>
-      !["complete", "failed", "cancelled"].includes(operation.phase)
-    ).length,
-  );
+  let activityOpen = $state(false);
 
   function operationPhaseLabel(operation: TransferOperation): string {
     const phase = operation.phase;
-    if (phase === "committing" && operation.local) return "Copying transactionally…";
+    if (phase === "committing" && operation.local) return "Copying";
     if (phase === "complete" && operation.local) return "Copied";
     if (phase === "complete") return "Sent";
     if (phase === "failed") return "Needs attention";
     if (phase === "cancelled") return "Cancelled";
-    if (phase === "cancelling") return "Cancelling safely…";
-    if (phase === "committing") return "Committing…";
-    if (phase === "verifying") return "Verifying…";
-    if (phase === "staging") return "Preparing…";
-    return "Sending transactionally…";
+    if (phase === "cancelling") return "Cancelling";
+    if (phase === "committing") return "Finishing";
+    if (phase === "verifying") return "Verifying";
+    if (phase === "scanning") return "Scanning";
+    if (phase === "awaiting-approval") return "Waiting for approval";
+    if (phase === "compensating") return "Rolling back";
+    if (phase === "materializing") return "Saving";
+    if (phase === "staging") return "Preparing";
+    return "Sending";
   }
 
   function operationCanCancel(phase: TransferOperation["phase"]): boolean {
@@ -384,7 +383,7 @@
   }
 
   function absorbTransferOperations(operations: LocalFileTransferOperation[]) {
-    transferOperations = coalesceLatestBy(operations.map((operation) => ({
+    const received = operations.map((operation) => ({
       id: operation.id,
       phase: operation.phase,
       targetLabel: operation.targetLabel,
@@ -402,7 +401,8 @@
       error: operation.error ?? "",
       retryCondition: operation.retryCondition ?? undefined,
       startedAt: operation.startedAt,
-    })), (operation) => operation.id);
+    }));
+    transferOperations = coalesceLatestBy([...received, ...transferOperations.filter(op => op.local)], op => op.id);
   }
 
   type FrameGeometry = Pick<CanvasFrame, "x" | "y" | "width" | "height">;
@@ -2869,12 +2869,8 @@
         await navigateLogicalDirectory(item.logicalPath);
         return;
       }
-      const local = await fleetfilesMaterialize(item.logicalPath);
-      if (!local?.path) throw new Error("The requested version isn't available on this device.");
-      item.path = local.path;
-      item.logicalMaterialized = true;
-      item.virtualItem = false;
-      await localFileOpen(local.path, false, application);
+      const path = await prepareFleetfile(item, fleetfilesMaterialize);
+      await localFileOpen(path, false, application);
       return;
     }
     if (item.binding.kind === "remote") {
@@ -3248,7 +3244,7 @@
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
-    if (event.key === "Escape") { context=null; syncOpen=false; return; }
+    if (event.key === "Escape") { context=null; activityOpen=false; return; }
     const command = event.ctrlKey || event.metaKey;
     if (task && !command && event.key === "/") {
       event.preventDefault();
@@ -3332,7 +3328,7 @@
   const onFleetfiles = $derived(map === "files" && !!(logicalDirectory || searchingFleet));
   const deviceName = $derived(app.localNode?.label || "this device");
   let sync = $state.raw<FleetfilesActivity | null>(null);
-  let syncOpen = $state(false);
+  const activity = $derived(fileActivity(transferOperations, sync));
   let syncError = $state("");
   let storageBusy = $state(false);
   let syncEpoch = $state(0);
@@ -3346,11 +3342,12 @@
   }
 
   $effect(() => {
-    if (!active || !onFleetfiles) {syncOpen = false; return;}
-    const paths = [...new Set([selected?.logicalPath, context?.item.logicalPath,
+    if (!active) { activityOpen = false; return; }
+    if (!onFleetfiles && !(activityOpen && isTauri())) return;
+    const paths = onFleetfiles ? [...new Set([selected?.logicalPath, context?.item.logicalPath,
       ...(view === "details" ? detailEntries : visible).map(e => e.logicalPath)]
-      .filter((p): p is string => !!p))];
-    const live = syncOpen || storageBusy || openingEntryIds.size > 0;
+      .filter((p): p is string => !!p))] : [];
+    const live = activityOpen || storageBusy || openingEntryIds.size > 0;
     void syncEpoch;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -3383,9 +3380,9 @@
       const result = await fleetfilesStorageAction(paths, action);
       if (result.failed?.length) {
         app.toast("warn", (result.completed ? result.completed + " completed. " : "") + result.failed[0]);
-        syncOpen = true;
+        activityOpen = true;
       }
-      if (action === "retry") syncOpen = true;
+      if (action === "retry") activityOpen = true;
     } catch (e) {
       app.toast("warn", String(e));
     } finally {
@@ -3410,6 +3407,18 @@
     return true;
   }
 
+  async function nativeFileAction(item: WorkspaceEntry, action: "menu" | "reveal") {
+    context = null;
+    const run = (path: string) => action === "menu" ? localFileContextMenu(path) : localFileOpen(path, true);
+    const path = nativeEntryPath(item);
+    if (path) {
+      try { await run(path); }
+      catch (error) { app.toast("warn", `Couldn't show ${displayName(item)} in ${nativeBrowserName()}. ${String(error)}`); }
+    } else {
+      await openWithFeedback(item, async () => run(await prepareFleetfile(item, fleetfilesMaterialize)));
+    }
+  }
+
   function showContextMenu(event: MouseEvent, item: WorkspaceEntry) {
     if (consumeRightDragContextMenu(event)) return;
     event.preventDefault();
@@ -3424,7 +3433,8 @@
     // selection honest instead of implying that an action targets a group.
     if (!selectedIds.has(item.id) || selectedIds.size > 1) void select(item);
     context = null;
-    if (!item.logicalPath && nativeEntryPath(item) && platform === "windows") {
+    const shortcut = event.type === "contextmenu" && event.shiftKey;
+    if ((!item.logicalPath || shortcut) && nativeEntryPath(item) && platform === "windows") {
       void localFileContextMenu(item.path).catch((error) => {
         context = { ...menuPosition, item };
         app.toast("warn", `Windows couldn't build its menu; showing the safe fallback. ${String(error)}`);
@@ -3698,7 +3708,7 @@ function newTransferId(): string {
       [operation, ...transferOperations],
       (candidate) => candidate.id,
     ).slice(0, 50);
-    operationsOpen = true;
+    activityOpen = true;
     transferDialog = null;
 
     if (dialog.localCopy) {
@@ -4726,12 +4736,21 @@ function newTransferId(): string {
   {@const kept = many ? paths.every(path => sync?.items[path]?.pinned) : status?.pinned}
   {@const reason = many || item.dir ? undefined : status?.blocked}
   <div class="storage-tools">
-    <b>Fleetfiles <span>· {deviceName}</span></b>
+    <div class="storage-heading">
+      <b title={deviceName}>Fleetfiles <span>· {deviceName}</span></b>
+      <button onclick={() => {context=null; activityOpen=true;}}>Activity</button>
+    </div>
     {#if many}
       <strong>{paths.length} selected</strong>
     {:else}
-      <FileAvailability item={status}/>
-      <small>{syncLabel(status, sync?.goal ?? 1)}{#if status?.copies && status.copies >= (sync?.goal || 1)}{" · "}{status.copies} storage {status.copies===1?"copy":"copies"} confirmed{/if}</small>
+      <div class="storage-state">
+        <FileAvailability item={status}/>
+        {#if !item.dir}
+          <small title={status?.copies ? status.copies + " confirmed storage copies" : undefined}>
+            {syncLabel(status, sync?.goal ?? 1)}
+          </small>
+        {/if}
+      </div>
       {#if status?.issue}<small class="ff-warning">{status.issue}</small>{/if}
     {/if}
     <button class="pin-command" disabled={storageBusy || !status} onclick={()=>void storageAction(kept?"unpin":"pin",paths)}>
@@ -4741,10 +4760,11 @@ function newTransferId(): string {
     {#if many && !kept && paths.some(path => sync?.items[path]?.pinned)}
       <button onclick={()=>void storageAction("unpin",paths)}>Stop keeping offline</button>
     {/if}
-    <button disabled={storageBusy || (!many && (status?.state==="local" || status?.state==="pinned" || status?.state==="downloading"))} onclick={()=>void storageAction("download",paths)}>Download now</button>
-    <button disabled={storageBusy || !status || !!reason} title={reason} onclick={()=>void storageAction("free",paths)}>Free up space{!reason && !many && status?.bytes ? " · " + humanBytes(status.bytes) : ""}</button>
+    <div class="menu-row">
+      <button disabled={storageBusy || (!many && (status?.state==="local" || status?.state==="pinned" || status?.state==="downloading"))} onclick={()=>void storageAction("download",paths)}>Download now</button>
+      <button disabled={storageBusy || !status || !!reason} title={reason || (!many && status?.bytes ? humanBytes(status.bytes) : undefined)} onclick={()=>void storageAction("free",paths)}>Free up space</button>
+    </div>
     {#if reason}<small>{reason}</small>{:else if many || item.dir}<small>Kept files and pending changes stay here.</small>{/if}
-    <button onclick={()=>{context=null;syncOpen=true;}}>Sync activity</button>
   </div>
 {/snippet}
 
@@ -4818,7 +4838,12 @@ function newTransferId(): string {
       {/if}
     </div>
     <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}><Icon name="popout" size={17}/></button>
-    <button class:active={operationsOpen} onclick={() => { operationsOpen = !operationsOpen; }} aria-label="Show file operations" title="Show file operations"><Icon name="transfer" size={17}/>{activeOperationCount ? " " + activeOperationCount : ""}</button>
+    <button class="ff-sync" class:active={activityOpen} aria-expanded={activityOpen}
+      title="File transfers and Fleetfiles sync" onclick={() => activityOpen = !activityOpen}>
+      <Icon name="transfer" size={16}/> Activity
+      {#if syncError || sync?.mountError || activity.issues.length}<b class="ff-warning">!</b>
+      {:else if activity.active.length || sync?.queued}<b>{activity.active.length || sync?.queued}</b>{/if}
+    </button>
     <button class:active={map === "sharing"} aria-pressed={map === "sharing"} aria-label="Sharing lens" title="Sharing lens"
       onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}><Icon name="sharing" size={17}/></button>
     {#if map === "files"}
@@ -4838,13 +4863,6 @@ function newTransferId(): string {
       <button class="workspace-menu-button" class:active={workspaceContext !== null} aria-haspopup="menu" aria-expanded={workspaceContext !== null} onclick={showWorkspaceMenuFromToolbar} aria-label="More file commands" title="More file commands">···</button>
     {/if}
     {#if task}
-      {#if onFleetfiles}
-        <button class="ff-sync" title="Fleetfiles sync activity" aria-expanded={syncOpen} onclick={()=>syncOpen=!syncOpen}>
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"><path d="M3 9A7 7 0 0 1 16 6l1 1m0-5v5h-5M17 11A7 7 0 0 1 4 14l-1-1m0 5v-5h5"/></svg>
-          Sync activity
-          {#if syncError || sync?.mountError || sync?.issues.length}<b class="ff-warning">!</b>{:else if sync?.active.length || sync?.queued}<b>{sync.active.length || sync.queued}</b>{/if}
-        </button>
-      {/if}
       <button title="Preview" aria-label="Show or hide Preview" aria-pressed={showPreview} onclick={togglePreview}><Icon name="rightPanel"/></button>
     {/if}
   </nav>
@@ -5150,44 +5168,6 @@ function newTransferId(): string {
     {/if}
   </aside>
 
-  {#if operationsOpen}
-    <section class="operations-panel" aria-label="File operations">
-      <header>
-        <div><b>Operations</b><span>{activeOperationCount ? activeOperationCount + " active" : "All caught up"}</span></div>
-        <button aria-label="Hide operations" title="Hide operations" onclick={() => { operationsOpen = false; }}>⌄</button>
-      </header>
-      {#if transferOperations.length}
-        <div class="operations-list">
-          {#each transferOperations as operation (operation.id)}
-            <article class:failed={operation.phase === "failed"}>
-              <div class="operation-copy">
-                <b>{operationPhaseLabel(operation)}</b>
-                <span>{operation.targetLabel}</span>
-                <small>{operation.impact.files.toLocaleString()} files · {operation.impact.folders.toLocaleString()} folders · {humanBytes(operation.impact.bytes)}</small>
-                {#if !operation.local && operation.impact.bytes > 0 && !["complete", "failed", "cancelled"].includes(operation.phase)}
-                  <small>{humanBytes(operation.progressBytes)} of {humanBytes(operation.impact.bytes)}</small>
-                {/if}
-                {#if operation.error}<small class="operation-error">{operation.error}</small>{/if}
-                {#if operation.retryCondition}<small>{operation.retryCondition}</small>{/if}
-              </div>
-              {#if operationCanCancel(operation.phase)}
-                <button onclick={() => cancelTransferOperation(operation.id)}>Cancel</button>
-              {:else if !["complete", "failed", "cancelled"].includes(operation.phase)}
-                <button disabled>{operation.phase === "cancelling" ? "Stopping…" : "Finishing…"}</button>
-              {:else}
-                <button aria-label="Dismiss operation" title="Dismiss" onclick={() => void dismissTransferOperation(operation.id)}>×</button>
-              {/if}
-            </article>
-          {/each}
-        </div>
-        {#if transferOperations.some((operation) => ["complete", "failed", "cancelled"].includes(operation.phase))}
-          <button class="clear-operations" onclick={() => void clearFinishedTransferOperations()}>Clear finished</button>
-        {/if}
-      {:else}
-        <p>No file operations yet.</p>
-      {/if}
-    </section>
-  {/if}
   {#if transferDialog}
     <div class="transfer-shade" role="presentation">
       <div class="transfer-dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
@@ -5267,47 +5247,95 @@ function newTransferId(): string {
     </div>
   {/if}
 
-  {#if onFleetfiles && syncOpen}
-    <aside class="ff-activity" aria-label="Fleetfiles sync activity">
-      <div class="ff-heading"><strong>Sync activity</strong>
-        <button disabled={storageBusy} onclick={()=>void storageAction("retry",[])}>Retry sync</button>
-        <button aria-label="Close sync activity" onclick={()=>syncOpen=false}>×</button>
+  {#if activityOpen}
+    <aside class="ff-activity" aria-label="File activity">
+      <div class="ff-heading">
+        <div><strong>Activity</strong><small>{deviceName}</small></div>
+        {#if sync || syncError}
+          <button disabled={storageBusy} onclick={() => void storageAction("retry", [])}>Retry sync</button>
+        {/if}
+        <button aria-label="Close activity" onclick={() => activityOpen = false}>×</button>
       </div>
-      <small>Fleetfiles · {deviceName}</small>
-      <p class="ff-note">Kept offline stays on this device. Fleet sync counts storage copies separately. Remote confirmations expire after 24 hours.</p>
-      {#if syncError}<p class="ff-warning">{syncError}</p>{/if}
-      {#if sync}
-        {#if sync.mountError}<p class="ff-warning">Waiting for native access · {sync.mountError}</p>{/if}
-        {#each sync.active as progress}
-          <div class="ff-task">
-            <b>{progress.path.split("/").pop()}</b>
-            <span>{progress.direction} · {app.catalog.nodes.find(n=>canonicalDeviceId(n.id)===canonicalDeviceId(progress.peer))?.label || progress.peer.slice(0,10)} · {humanBytes(progress.sent)} of {humanBytes(progress.total)}</span>
-            <progress value={progress.sent} max={progress.total || 1}></progress>
-          </div>
-        {:else}
-          <p>{sync.queued ? sync.queued+" pending" : "No active transfers"}</p>
-        {/each}
-        {#if sync.metadata}<small>{sync.metadata} file list updates waiting for other devices</small>{/if}
-        {#each [sync.issues,sync.waiting,sync.recent] as rows,i}
-          {#if rows.length}
-            <h4>{["Needs attention","Queued","Recent changes"][i]}</h4>
+      <div class="activity-list">
+        {#if syncError}<p class="ff-warning">{syncError}</p>{/if}
+        {#if sync?.mountError}<p class="ff-warning">Waiting for native access · {sync.mountError}</p>{/if}
+        {#if !sync && !syncError && isTauri()}<small>Checking Fleetfiles…</small>{/if}
+        {#if !activity.active.length && !activity.issues.length && !sync?.queued && !syncError && !sync?.mountError}
+          <p class="ff-note">No active transfers</p>
+        {/if}
+        {#each [activity.active, activity.issues, activity.waiting, activity.recent] as rows, i}
+          {#if rows.length || (i === 2 && (sync?.queued || sync?.metadata))}
+            <h4 class:ff-warning={i === 1}>{["In progress", "Needs attention", "Queued", "Recent"][i]}</h4>
+            {#if i === 2 && sync}
+              {#if sync.queued > rows.length}<small>{sync.queued} copies pending</small>{/if}
+              {#if sync.metadata}<small>{sync.metadata} file list {sync.metadata === 1 ? "update" : "updates"} waiting for other devices</small>{/if}
+            {/if}
             {#each rows as row}
-              <div class="ff-task">
-                <b title={row.path}>{row.path.split("/").pop()}</b>
-                <span class:ff-warning={i===0}>{row.detail}{row.time ? " · "+new Date(row.time*1000).toLocaleString() : ""}</span>
-              </div>
+              {#if row.kind === "operation"}
+                {@const operation = row.operation}
+                <article class="ff-task">
+                  <div>
+                    <b>{operationPhaseLabel(operation)} · {operation.targetLabel}</b>
+                    <span>{operation.impact.files} {operation.impact.files === 1 ? "file" : "files"}{#if operation.impact.folders} · {operation.impact.folders} {operation.impact.folders === 1 ? "folder" : "folders"}{/if}
+                    {#if !operation.local && operation.impact.bytes > 0 && i === 0}
+                      · {humanBytes(operation.progressBytes)} of {humanBytes(operation.impact.bytes)}
+                    {:else}
+                      · {humanBytes(operation.impact.bytes)}
+                    {/if}
+                    </span>
+                    {#if !operation.local && operation.impact.bytes > 0 && i === 0}
+                      <progress value={operation.progressBytes} max={operation.impact.bytes}></progress>
+                    {/if}
+                    {#if operation.error}<span class="ff-warning">{operation.error}</span>{/if}
+                    {#if operation.retryCondition}<span>{operation.retryCondition}</span>{/if}
+                  </div>
+                  {#if operationCanCancel(operation.phase)}
+                    <button onclick={() => cancelTransferOperation(operation.id)}>Cancel</button>
+                  {:else if i !== 0}
+                    <button aria-label="Dismiss operation" title="Dismiss" onclick={() => void dismissTransferOperation(operation.id)}>×</button>
+                  {/if}
+                </article>
+              {:else if row.kind === "transfer"}
+                {@const progress = row.progress}
+                <article class="ff-task">
+                  <div>
+                    <b title={progress.path}>{progress.path.split("/").pop()}</b>
+                    <span>{progress.direction} · {app.catalog.nodes.find(n=>canonicalDeviceId(n.id)===canonicalDeviceId(progress.peer))?.label || progress.peer.slice(0,10)} · {humanBytes(progress.sent)} of {humanBytes(progress.total)}</span>
+                    <progress value={progress.sent} max={progress.total || 1}></progress>
+                  </div>
+                </article>
+              {:else}
+                <article class="ff-task">
+                  <div>
+                    <b title={row.record.path}>{row.record.path.split("/").pop()}</b>
+                    <span class:ff-warning={i === 1}>{row.record.detail}{row.time ? " · " + new Date(row.time).toLocaleString() : ""}</span>
+                  </div>
+                </article>
+              {/if}
             {/each}
           {/if}
         {/each}
-      {:else if !syncError}<p>Checking…</p>{/if}
+        {#if transferOperations.some(op => ["complete", "failed", "cancelled"].includes(op.phase))}
+          <button onclick={() => void clearFinishedTransferOperations()}>Clear finished transfers</button>
+        {/if}
+      </div>
     </aside>
   {/if}
 
   {#if context}
-    <div class="context-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
+    {@const target = context.item}
+    {@const native = nativeAction(target, selectedIds.size)}
+    <div class="context-menu item-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
       {#if context.item.logicalPath}
         {@render storageTools(context.item, storageSelection)}
         <hr/>
+        {#if platform === "windows" && native}
+          <button class="shell-menu" disabled={openingEntryIds.has(target.id)} title={native === "direct" ? "Shift + right-click for the Windows context menu" : undefined}
+            onclick={() => void nativeFileAction(target, "menu")}>
+            <Icon name="list" size={16}/>
+            {native === "download" ? "Download for Windows menu…" : "Windows context menu…"}
+          </button>
+        {/if}
       {/if}
       <button onclick={() => { void open(context!.item); context = null; }}>Open</button>
       {#if platform === "macos" && !context.item.dir && context.item.binding.kind === "local" && (context.item.logicalPath || nativeEntryPath(context.item))}
@@ -5315,26 +5343,30 @@ function newTransferId(): string {
       {/if}
       {#if context.item.logicalPath}
         <button onclick={() => { void showVersionHistory(context!.item); }}>Version history</button>
-        {#if platform==="windows" && nativeEntryPath(context.item) && storageSelection.length===1}
-          <button onclick={()=>{const path=context!.item.path;context=null;void localFileContextMenu(path).catch(e=>app.toast("warn",String(e)))}}>Windows options…</button>
-        {/if}
       {/if}
       {#if context.item.binding.kind === "local" && !context.item.computerNode}
-        <button disabled={!nativeEntryPath(context.item)} title={!nativeEntryPath(context.item) ? "Open this file first to make it available on this computer" : ""} onclick={() => { const item = context!.item; context = null; void localFileOpen(item.path, true).catch((error) => app.toast("warn", `Couldn't show ${displayName(item)}: ${String(error)}`)); }}>Show in {nativeBrowserName()}</button>
+        <button disabled={!native || openingEntryIds.has(target.id)} onclick={() => void nativeFileAction(target, "reveal")}>
+          {native === "download" ? "Download and show in" : "Show in"} {nativeBrowserName()}
+        </button>
       {:else}
         <button disabled>Available through {context.item.binding.deviceLabel}</button>
       {/if}
-      <hr />
       {#if !context.item.virtualItem}
-        <button disabled={attachmentFolder(context.item)} onclick={() => { beginItemRename(context!.item); context = null; }}>Rename</button>
-        <button disabled={attachmentFolder(context.item)} onclick={() => { void copyOrCutSelection("move", context!.item); }}>Cut</button>
-        <button onclick={() => { void copyOrCutSelection("copy", context!.item); }}>Copy</button>
+        <hr />
+        <div class="menu-row">
+          <button disabled={attachmentFolder(target)} onclick={() => { beginItemRename(target); context = null; }}>Rename</button>
+          <button disabled={attachmentFolder(target)} onclick={() => { void copyOrCutSelection("move", target); }}>Cut</button>
+          <button onclick={() => { void copyOrCutSelection("copy", target); }}>Copy</button>
+        </div>
         {#if context.item.dir && context.item.binding.kind === "local"}
           <button onclick={() => { void pasteFiles(context!.item); }}>Paste into folder</button>
         {/if}
-        <button disabled={!canUndoFileOperation || fileOperationBusy} onclick={() => { void undoFileOperation(); }}>Undo</button>
-        <button disabled={!canRedoFileOperation || fileOperationBusy} onclick={() => { void redoFileOperation(); }}>Redo</button>
-        <hr />
+        {#if canUndoFileOperation || canRedoFileOperation}
+          <div class="menu-row">
+            <button disabled={!canUndoFileOperation || fileOperationBusy} onclick={() => { void undoFileOperation(); }}>Undo</button>
+            <button disabled={!canRedoFileOperation || fileOperationBusy} onclick={() => { void redoFileOperation(); }}>Redo</button>
+          </div>
+        {/if}
         <button onclick={() => { void navigator.clipboard.writeText(context!.item.path); context = null; }}>Copy path</button>
         <hr />
         <button class="danger" disabled={attachmentFolder(context.item)} onclick={() => { void moveToTrash([context!.item]); context = null; }}>{context.item.binding.kind === "remote" ? "Delete from device" : `Move to ${platform === "windows" ? "Recycle Bin" : "Trash"}`}</button>
@@ -5380,6 +5412,7 @@ function newTransferId(): string {
 
 <style>
   .files-workspace {
+    position: relative;
     --ui-font-unit: var(--tasks-font-unit, 1rem);
     font-size: var(--ui-font-unit);
     --sidebar-cap: max(2.5rem, calc((100% - 9rem) / 2));
@@ -5597,7 +5630,7 @@ function newTransferId(): string {
   .task-browser.compact :is(.places,.preview) { width:min(17rem,88%); z-index:3; box-shadow:var(--shadow-lg); }
   .task-browser.compact .preview { justify-self:end; }
   .task-browser.compact .resize-edge { display:none; }
-  .task-browser .context-menu,.task-browser .operations-panel { font-size:.84em; }
+  .task-browser .context-menu { font-size:.84em; }
   .task-browser .mapped-drive-copy small,.task-browser .navigator-content p { color:var(--ink-soft); }
   @container (max-width:39rem) {
     .task-browser .filebar { padding:.36rem; gap:.18rem; }
@@ -5607,21 +5640,6 @@ function newTransferId(): string {
   }
   .share-frame.partner { border-color: var(--c-share); }.share-frame h3 { margin: 1rem 0 .45rem; color: var(--ink-faint); font-size: calc(.68 * var(--ui-font-unit, 1rem)); text-transform: uppercase; letter-spacing: .08em; }.share-items { min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: .5rem; }.share-file { min-width: 0; min-height: 5.75rem; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .45rem; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ink); text-align: center; }.share-file:hover { border-color: var(--line-strong); background: var(--surface-2); }.share-file i { font-style: normal; font-size: calc(2 * var(--ui-font-unit, 1rem)); }.share-file span { max-width: 100%; min-height: 2.4em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(.68 * var(--ui-font-unit, 1rem)); line-height: 1.2; }
   .file-tile.transfer-target { border-color: var(--accent); background: color-mix(in oklab, var(--accent-soft) 82%, transparent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 28%, transparent); }
-  .operations-panel { position: fixed; right: 1rem; bottom: 1rem; z-index: 120; width: min(25rem, calc(100vw - 2rem)); max-height: min(32rem, calc(100vh - 7rem)); overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: .65rem; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--surface); box-shadow: var(--shadow-lg); color: var(--ink); }
-  .operations-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .2rem .25rem .55rem; }
-  .operations-panel > header div { display: flex; align-items: baseline; gap: .55rem; }
-  .operations-panel > header span { color: var(--ink-faint); font-size: calc(.68 * var(--ui-font-unit, 1rem)); }
-  .operations-panel > header button, .clear-operations { border: 0; background: transparent; color: var(--ink-faint); }
-  .operations-list { min-height: 0; overflow: auto; display: grid; gap: .45rem; }
-  .operations-list article { display: flex; align-items: center; justify-content: space-between; gap: .65rem; padding: .65rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
-  .operations-list article.failed { border-color: color-mix(in oklab, var(--danger) 45%, var(--line)); }
-  .operation-copy { min-width: 0; display: grid; gap: .12rem; }
-  .operation-copy span, .operation-copy small { overflow-wrap: anywhere; }
-  .operation-copy span { font-size: calc(.74 * var(--ui-font-unit, 1rem)); }
-  .operation-copy small { color: var(--ink-faint); font-size: calc(.65 * var(--ui-font-unit, 1rem)); }
-  .operation-copy .operation-error { color: var(--danger); }
-  .operations-list article > button { flex: 0 0 auto; }
-  .clear-operations { justify-self: end; margin-top: .45rem; font-size: calc(.68 * var(--ui-font-unit, 1rem)); }
   .transfer-shade { position: fixed; inset: 0; z-index: 160; display: grid; place-items: center; padding: 1rem; background: oklch(0 0 0 / .48); backdrop-filter: blur(2px); }
   .transfer-dialog { box-sizing: border-box; width: min(34rem, 100%); padding: 1.1rem; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
   .transfer-dialog h2 { margin: 0 0 .8rem; font-size: calc(1.05 * var(--ui-font-unit, 1rem)); }
@@ -5648,26 +5666,46 @@ function newTransferId(): string {
   .file-tile:is(:hover,:focus-within,.selected) .ff-more {opacity:1}
   .ff-more:hover,.ff-more:focus-visible { color:var(--accent-ink);background:var(--accent-soft) }
   .files-workspace .context-menu { max-height:calc(100vh - 16px);max-width:min(18rem,92vw);overflow:auto;overscroll-behavior:contain }
-  .storage-tools {display:grid;gap:.18rem;text-align:left;overflow-wrap:anywhere;padding:.25em}
-  .storage-tools > b,.storage-tools > small,.storage-tools > :global(.availability) {margin:.18rem .5rem}
-  .storage-tools > b, .filebar .ff-sync svg {color:var(--m-storage)}
+  .context-menu button.shell-menu { display:flex;align-items:center;gap:.55rem;font-weight:600;cursor:pointer }
+  .files-workspace .item-menu {width:min(18rem,92vw);min-width:0;box-sizing:border-box}
+  .item-menu hr {margin:.22rem .3rem}
+  .item-menu button {padding:.3rem .5rem;min-height:1.65rem}
+  .item-menu .menu-row {display:flex;align-items:stretch}
+  .item-menu .menu-row button {flex:1;text-align:center;padding-inline:.25rem}
+  .item-menu .menu-row button + button {box-shadow:inset 1px 0 var(--line)}
+  .storage-tools {display:grid;gap:.12rem;text-align:left;overflow-wrap:anywhere;padding:.16em}
+  .storage-heading,.storage-state {display:flex;align-items:center;justify-content:space-between;gap:.35rem;padding-left:.5rem;min-width:0}
+  .storage-state {flex-wrap:wrap;padding-right:.5rem}
+  .storage-heading b {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--m-storage)}
+  .storage-tools > small,.storage-tools > strong {margin:.08rem .5rem}
   .storage-tools b span,.storage-tools small,.ff-activity small,.ff-task span {color:var(--ink-soft);font-weight:450}
   .storage-tools small.ff-warning,.ff-task span.ff-warning {color:#ffc265}
   .files-workspace .storage-tools button {text-align:left;border:0;border-radius:.45rem;background:none;color:var(--ink);padding:.42rem .5rem;cursor:pointer}
+  .files-workspace .item-menu .storage-tools button {padding-block:.28rem}
+  .files-workspace .item-menu .storage-tools .menu-row button {padding-inline:.12rem;text-align:center}
+  .files-workspace .storage-tools .storage-heading button {flex:none;width:auto;font-size:.92em;color:var(--accent-ink)}
   .files-workspace .storage-tools button:disabled {opacity:.55;cursor:default}
   .files-workspace .storage-tools button:enabled:hover {background:var(--line)}
   .files-workspace .storage-tools .pin-command {display:flex;gap:.5em;align-items:center;color:var(--accent-ink);background:var(--accent-soft);font-weight:650;margin:.25rem 0}
   .preview .storage-tools {font-size:.85rem;border-block:1px solid var(--line);padding:.6rem 0}
   .files-workspace .filebar .ff-sync {display:inline-flex;align-items:center;gap:.38rem;font-size:.78em;white-space:nowrap;padding-inline:.55rem;border:1px solid var(--line-strong);border-radius:.62rem}
-  .ff-activity {position:absolute;right:.6rem;top:3.5rem;max-height:calc(100% - 4rem);width:min(23rem,95%);z-index:98;overflow:auto;box-sizing:border-box;padding:1rem;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);border-radius:.9rem;box-shadow:var(--shadow-lg);font-size:.9rem;overflow-wrap:anywhere}
-  .ff-note {color:var(--ink-soft);font-size:.86em;line-height:1.45}
-  .ff-heading {display:flex;align-items:center;gap:.5rem;margin-bottom:.25rem}
-  .ff-heading strong {flex:1;font-size:1.12em}
-  .ff-heading button {color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:.55rem;padding:.35rem .6rem;cursor:pointer}
-  .ff-heading button:hover {border-color:var(--m-storage)}
-  .ff-task {display:grid;gap:.24rem;border-top:1px solid var(--line);padding:.6em 0;font-size:.9em}
+  .ff-activity {position:absolute;grid-column:1 / -1;grid-row:-2 / -1;right:.6rem;top:.45rem;max-height:calc(100% - .9rem);width:min(23rem,95%);z-index:98;display:flex;flex-direction:column;box-sizing:border-box;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);border-radius:.9rem;box-shadow:var(--shadow-lg);font-size:calc(.9 * var(--ui-font-unit, 1rem));overflow-wrap:anywhere}
+  .activity-list {overflow:auto;padding:.65rem .9rem;overscroll-behavior:contain}
+  .activity-list > small {display:block;margin:.25rem 0}
+  .ff-note {color:var(--ink-soft);font-size:.9em;margin:.25em 0}
+  .ff-heading {display:flex;align-items:center;gap:.4rem;padding:.7rem .9rem;border-bottom:1px solid var(--line)}
+  .ff-heading > div {flex:1;min-width:0;display:grid}
+  .ff-heading small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .ff-heading strong {font-size:1.12em}
+  .ff-activity button {color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:.55rem;padding:.32rem .55rem;cursor:pointer;font-size:.9em}
+  .ff-activity button:hover {border-color:var(--m-storage)}
+  .ff-task {display:flex;align-items:center;gap:.5rem;padding:.5em 0;font-size:.92em}
+  .ff-task + .ff-task {border-top:1px solid var(--line)}
+  .ff-task > div {flex:1;min-width:0;display:grid;gap:.2rem}
   .ff-task progress {width:100%;accent-color:var(--m-storage)}
-  .ff-activity h4 {color:var(--m-storage);margin:1.15rem 0 .35rem}
+  .ff-activity h4 {color:var(--m-storage);margin:.75rem 0 .1rem}
+  .ff-activity h4.ff-warning {color:#ffc265}
+  .ff-activity h4:first-child {margin-top:0}
   @container files-area (max-width: 49rem){
     .files-workspace .details .ff-list {grid-template-columns:minmax(0,1fr) minmax(6em,10.5rem) 7rem 2rem}
     .ff-list :is(.ff-date,.ff-size){display:none}

@@ -1,8 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createFileOpener, nativeEntryPath } from "./files-entry-actions.ts";
+import { createFileOpener, nativeAction, nativeEntryPath, prepareFleetfile } from "./files-entry-actions.ts";
 
 const entry = { id: "fleet-file", path: "C:\\Fleetfiles\\Desktop\\file.txt", binding: { kind: "local" }, logicalPath: "Desktop/file.txt", logicalMaterialized: false, virtualItem: true };
+
+test("native menus need one local target and use the resolved path for online items", async () => {
+  const file = { ...entry };
+  assert.equal(nativeAction(file, 1), "download");
+  assert.equal(nativeAction({ ...file, dir: true }, 1), "folder");
+  assert.equal(nativeAction({ ...file, binding: { kind: "remote" } }, 1), null);
+  assert.equal(nativeAction({ ...file, computerNode: true }, 1), null);
+  const resolved = await prepareFleetfile(file, async path => {
+    assert.equal(path, entry.logicalPath);
+    return {path:"/verified/file.txt"};
+  });
+  assert.equal(resolved, "/verified/file.txt");
+  assert.equal(nativeEntryPath(file), resolved);
+  assert.equal(nativeAction(file, 1), "direct");
+  assert.equal(nativeAction(file, 2), null);
+});
+
+test("failed download never passes a guessed native path to the shell", async () => {
+  const file = { ...entry };
+  await assert.rejects(prepareFleetfile(file, async () => ({path:null})), /available/);
+  assert.equal(nativeEntryPath(file), null);
+});
 
 test("metadata-only Fleetfiles entries do not supply paths to native actions", () => {
   const invoked = [];

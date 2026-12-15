@@ -25,6 +25,32 @@ export interface FleetfilesActivity {
   mountError?: string;
 }
 
+type ActivityRow<T> =
+  | { kind: "operation"; operation: T; time: number }
+  | { kind: "transfer"; progress: FileProgress; time: number }
+  | { kind: "record"; record: SyncRecord; time: number };
+
+// File operations use milliseconds. Fleetfiles stores Unix seconds.
+export function fileActivity<T extends { phase: string; startedAt: number }>(
+  operations: T[], sync: FleetfilesActivity | null,
+) {
+  const active: ActivityRow<T>[] = [];
+  const issues: ActivityRow<T>[] = [];
+  const waiting: ActivityRow<T>[] = [];
+  const recent: ActivityRow<T>[] = [];
+  for (const operation of operations) {
+    const group = operation.phase === "failed" ? issues
+      : ["complete", "cancelled"].includes(operation.phase) ? recent : active;
+    group.push({ kind: "operation", operation, time: operation.startedAt });
+  }
+  for (const progress of sync?.active ?? []) active.push({ kind: "transfer", progress, time: 0 });
+  for (const [group, records] of [[issues, sync?.issues], [waiting, sync?.waiting], [recent, sync?.recent]] as const) {
+    for (const record of records ?? []) group.push({ kind: "record", record, time: record.time * 1000 });
+  }
+  recent.sort((a, b) => b.time - a.time);
+  return { active, issues, waiting, recent };
+}
+
 export function availabilityLabel(item?: Availability): string {
   if (!item) return "Checking";
   if (item.state === "folder") {
@@ -61,7 +87,7 @@ export function availabilityHint(item?: Availability): string {
       const progress = t?.total ? ` (${Math.min(100, Math.floor(100 * t.sent / t.total))}%)` : "";
       return `Downloading to this device${progress}.` + (item.pinned ? " It will be kept offline." : "");
     }
-    case "unavailable": return "This device can’t get the file right now. Check Sync activity for details.";
+    case "unavailable": return "This device can’t get the file right now. Check Activity for details.";
     case "changed": return "The local file may differ from the fleet version. Check version history before replacing it.";
     case "unknown": return "No device has confirmed a copy recently. Try Download now to look for one.";
   }

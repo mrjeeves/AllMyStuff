@@ -34,8 +34,15 @@ jobs:
           cmake --version
           bash scripts/sync-pinned-locks.sh --check
           case "$RUNNER_OS" in
-            macOS) xcodebuild -version && test "$(uname -m)" = arm64 ;;
-            Windows) 7z i >/dev/null && pwsh -NoProfile -Command 'Get-Host' ;;
+            macOS)
+              test "$(uname -m)" = arm64
+              xcrun --sdk macosx --show-sdk-version
+              cc --version
+              ;;
+            Windows)
+              7z i >/dev/null
+              pwsh -NoProfile -Command 'Get-Host'
+              ;;
             Linux)
               . /etc/os-release
               test "$VERSION_ID" = 22.04

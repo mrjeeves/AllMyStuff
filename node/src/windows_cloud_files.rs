@@ -115,7 +115,7 @@ fn metadata_file(path: &Path, access: u32) -> std::io::Result<File> {
         .open(path)
 }
 
-fn on_disk_attributes(path: &Path) -> Option<u32> {
+pub(crate) fn on_disk_attributes(path: &Path) -> Option<u32> {
     let mut data = WIN32_FIND_DATAW::default();
     let handle = unsafe {
         FindFirstFileExW(
@@ -165,6 +165,45 @@ pub(crate) fn is_in_sync(path: &Path) -> bool {
             (*(buffer.as_ptr().cast::<CF_PLACEHOLDER_BASIC_INFO>())).InSyncState
                 == CF_IN_SYNC_STATE_IN_SYNC
         }
+}
+
+pub(crate) fn set_offline(
+    path: &Path,
+    identity: &str,
+    pin: bool,
+    release: bool,
+) -> Result<(), String> {
+    if !is_placeholder(path) {
+        mark_synced(path, identity)?;
+    }
+    let file = attr_file(path).map_err(|e| e.to_string())?;
+    let handle = file.as_raw_handle() as _;
+    check(
+        unsafe {
+            CfSetPinState(
+                handle,
+                if pin {
+                    CF_PIN_STATE_PINNED
+                } else if release {
+                    CF_PIN_STATE_UNPINNED
+                } else {
+                    CF_PIN_STATE_UNSPECIFIED
+                },
+                CF_SET_PIN_FLAG_NONE,
+                std::ptr::null_mut(),
+            )
+        },
+        "change offline preference",
+    )?;
+    if release {
+        check(
+            unsafe {
+                CfDehydratePlaceholder(handle, 0, -1, CF_DEHYDRATE_FLAG_NONE, std::ptr::null_mut())
+            },
+            "free up space",
+        )?;
+    }
+    Ok(())
 }
 
 fn mark_synced(path: &Path, identity: &str) -> Result<(), String> {
@@ -699,7 +738,13 @@ impl Provider {
             ))
         }
     }
-    async fn read(&self, path: &str, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+    async fn read(
+        &self,
+        path: &str,
+        offset: u64,
+        length: u64,
+        version: Option<&(crate::fleetfiles::VersionStamp, u64, String)>,
+    ) -> Result<Vec<u8>, String> {
         let mesh = self.mesh()?;
         if let Some(route) = &self.route {
             let events = mesh
@@ -723,7 +768,13 @@ impl Provider {
             }
             Ok(bytes)
         } else {
-            mesh.cloud_fleetfiles_read(path, offset, length).await
+            mesh.cloud_fleetfiles_read(
+                path,
+                offset,
+                length,
+                version.ok_or("Missing Fleetfiles version")?,
+            )
+            .await
         }
     }
     async fn mutate(&self, make: impl FnOnce(u64) -> FileEvent) -> Result<(), String> {
@@ -842,6 +893,15 @@ impl Provider {
             .checked_add(length)
             .ok_or("Cloud Files range overflow")?
             .min(size);
+        let version = if self.route.is_none() {
+            let v = self.mesh()?.cloud_version(path)?;
+            if v.1 != size {
+                return Err("Fleetfiles size changed. Please reopen this file.".into());
+            }
+            Some(v)
+        } else {
+            None
+        };
         let mut offset = offset / CF_ALIGNMENT * CF_ALIGNMENT;
         while offset < end {
             if self.stopped.load(Ordering::Acquire)
@@ -855,7 +915,7 @@ impl Provider {
             // Bounded read-ahead avoids a mesh round trip for every small
             // application read, while random seeks still fetch at most 1 MiB.
             let wanted = RANGE_BYTES.min(size - offset);
-            let bytes = self.read(path, offset, wanted).await?;
+            let bytes = self.read(path, offset, wanted, version.as_ref()).await?;
             if bytes.len() as u64 != wanted {
                 return Err("the source file changed or ended during hydration".into());
             }
@@ -1914,6 +1974,56 @@ mod tests {
             std::str::from_utf8(text).unwrap(),
         )
         .await;
+        let report = desktop.join("report.txt");
+        replica.set_mount_error(None);
+        replica
+            .set_intent(&["Desktop/report.txt".into()], true)
+            .unwrap();
+        replica.materialize("Desktop/report.txt").unwrap().unwrap();
+        assert!(super::on_disk_attributes(&report).unwrap() & FILE_ATTRIBUTE_PINNED != 0);
+        replica
+            .set_intent(&["Desktop/report.txt".into()], false)
+            .unwrap();
+        assert_eq!(
+            super::on_disk_attributes(&report).unwrap() & FILE_ATTRIBUTE_PINNED,
+            0
+        );
+        let storage = tempfile::tempdir().unwrap();
+        replica.set_storage_allocations(
+            vec![crate::fleetfiles::StorageAllocationRoot {
+                id: "local".into(),
+                root: storage.path().to_owned(),
+                quota_bytes: 1024 * 1024,
+            }],
+            "pc".into(),
+            30,
+        );
+        let (version, size, hash) = replica
+            .current_file_version("Desktop/report.txt")
+            .unwrap()
+            .unwrap();
+        let body = replica
+            .body_mutation("store".into(), "Desktop/report.txt", &version, size, &hash)
+            .unwrap();
+        assert!(replica.persist_mutation_content(&body).unwrap());
+        replica
+            .free("Desktop/report.txt", "pc", &["pc".into()])
+            .unwrap();
+        assert!(
+            !replica
+                .list_directory("Desktop", None, 10)
+                .unwrap()
+                .entries
+                .iter()
+                .find(|e| e.name == "report.txt")
+                .unwrap()
+                .materialized
+        );
+        assert!(replica
+            .current_file_version("Desktop/report.txt")
+            .unwrap()
+            .is_some());
+        assert_external_text(&report, std::str::from_utf8(text).unwrap()).await;
         // A registered root must recognize the same physical layout even
         // during the interval when there is no connected provider.
         cleanup.connection.take();

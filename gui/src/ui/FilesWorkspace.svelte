@@ -6,6 +6,8 @@
   import type { FilesMappedDrive } from "../files-mapped-drives";
   import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
   import Icon from "./tasks/Icon.svelte";
+  import FileAvailability from "./FileAvailability.svelte";
+  import { syncLabel, type FleetfilesActivity, type StorageAction } from "../files-availability";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import {
     clientLog,
@@ -16,7 +18,8 @@
     fleetfilesMaterialize,
     fleetfilesRestoreVersion,
     fleetfilesVersionHistory,
-    fleetStorageStatus,
+    fleetfilesActivity,
+    fleetfilesStorageAction,
     filesNamespaceAdopt,
     fileOpenCache,
     fileDownloadCancel,
@@ -228,7 +231,7 @@
   const fleetDesktopRoots = new Map<string, string>();
   let logicalRemoteRootPath = $state("");
   let logicalDirectory = $state<string | null>(null);
-  let logicalStorageDevices = $state<Array<{ deviceId: string; deviceLabel: string }>>([]);
+
   let versionHistoryTarget = $state<WorkspaceEntry | null>(null);
   let versionHistoryEntries = $state<FleetfilesVersionEntry[]>([]);
   let versionHistoryLoading = $state(false);
@@ -727,7 +730,7 @@
       path: logicalPhysicalPath(item.path),
       dir: item.kind === "directory",
       size: item.size,
-      modified: item.modified > 0 ? item.modified * 1000 : null,
+      modified: item.modified > 0 ? item.modified : null,
       hidden: item.name.startsWith("."),
       symlink: false,
       virtualItem: !item.materialized,
@@ -1622,33 +1625,13 @@
     navigatorRootSources = [];
     clearWorkspaceSelection();
     try {
-      const [desktop, storage] = await Promise.all([
-        fleetfilesLocalDesktop(),
-        fleetStorageStatus().catch(() => null),
-      ]);
+      const desktop = await fleetfilesLocalDesktop();
       const physicalDesktop = await localFileList(desktop.path);
       if (generation !== navigationGeneration) return;
       localRootPath = physicalDesktop.path;
       fleetfilesRootPath = physicalDesktop.path;
       fleetfilesNamespace = desktop.namespace
         || "fleetfiles:" + (app.fleetNetworkId || "local:" + canonicalDeviceId(app.localId));
-      const deviceIds = new Set(
-        (storage?.plan.allocations ?? [])
-          .filter((allocation) => allocation.enabled)
-          .map((allocation) => canonicalDeviceId(allocation.device)),
-      );
-      logicalStorageDevices = Array.from(deviceIds).map((deviceId) => {
-        const node = app.catalog.nodes.find(
-          (candidate) => canonicalDeviceId(candidate.id) === deviceId,
-        );
-        return {
-          deviceId: node?.id ?? deviceId,
-          deviceLabel: node?.label
-            ?? (deviceId === canonicalDeviceId(app.localId)
-              ? app.localNode?.label || "This device"
-              : deviceId),
-        };
-      });
       const listing = await fleetfilesLogicalList("Desktop");
       if (generation !== navigationGeneration) return;
       directoryId = "fleet:home";
@@ -2702,7 +2685,7 @@
   }
 
   function requestPreview(item: WorkspaceEntry): Promise<LocalFilePreview> {
-    if (!nativeEntryPath(item)) return Promise.resolve({ kind: "unsupported" });
+    if ((item.logicalPath && !item.logicalMaterialized) || !nativeEntryPath(item)) return Promise.resolve({ kind: "unsupported" });
     const existing = previewRequests.get(item.path);
     if (existing) return existing;
     const request = localFilePreview(item.path).finally(() => {
@@ -2791,7 +2774,7 @@
   }
 
   function loadNativeIcon(node: HTMLElement, item: WorkspaceEntry) {
-    if (item.computerNode || item.binding.kind !== "local" || platform !== "windows" || nativeIconFor(item)) return {};
+    if ((item.logicalPath && !item.logicalMaterialized) || item.computerNode || item.binding.kind !== "local" || platform !== "windows" || nativeIconFor(item)) return {};
     let cancelled = false;
     const observer = new IntersectionObserver((events) => {
       if (!events.some((event) => event.isIntersecting)) return;
@@ -2886,50 +2869,13 @@
         await navigateLogicalDirectory(item.logicalPath);
         return;
       }
-      if (!item.logicalMaterialized) {
-        let materializeError: unknown;
-        const local = await fleetfilesMaterialize(item.logicalPath).catch((error) => {
-          materializeError = error;
-          return null;
-        });
-        if (local?.path) {
-          item.path = local.path;
-          item.logicalMaterialized = true;
-          item.virtualItem = false;
-          await localFileOpen(local.path, false, application);
-          return;
-        }
-        if (application) {
-          throw materializeError ?? new Error("Couldn't make this FleetFiles file available to the chosen app");
-        }
-        const relative = item.logicalPath.replace(/^Desktop\/?/, "");
-        for (const storage of logicalStorageDevices) {
-          if (canonicalDeviceId(storage.deviceId) === canonicalDeviceId(app.localId)) continue;
-          const node = app.catalog.nodes.find(
-            (candidate) => canonicalDeviceId(candidate.id) === canonicalDeviceId(storage.deviceId),
-          );
-          if (!node?.online || !app.filesAllowed(node)) continue;
-          try {
-            const session = await ensureRemoteSession(node.id, node.label);
-            const remotePath = "Fleetfiles/Desktop" + (relative ? "/" + relative : "");
-            const event = await remoteRequest(session, {
-              kind: "stat",
-              path: remotePath,
-            } as Omit<FileEvent, "req">);
-            if (event.kind !== "metadata" || event.entry.dir) continue;
-            const remote = remoteWorkspaceEntry(
-              session,
-              parentPath(remotePath),
-              event.entry,
-            );
-            await openRemoteFile(session, remote);
-            return;
-          } catch (error) {
-            console.info(`Fleetfiles body was not available on ${node.label}:`, error);
-          }
-        }
-        throw materializeError ?? new Error("No online Fleetfiles replica has this file");
-      }
+      const local = await fleetfilesMaterialize(item.logicalPath);
+      if (!local?.path) throw new Error("The requested version isn't available on this device.");
+      item.path = local.path;
+      item.logicalMaterialized = true;
+      item.virtualItem = false;
+      await localFileOpen(local.path, false, application);
+      return;
     }
     if (item.binding.kind === "remote") {
       if (!localCopiesView && fleetHome) {
@@ -3302,6 +3248,7 @@
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+    if (event.key === "Escape") { context=null; syncOpen=false; return; }
     const command = event.ctrlKey || event.metaKey;
     if (task && !command && event.key === "/") {
       event.preventDefault();
@@ -3382,6 +3329,87 @@
     };
   }
 
+  const onFleetfiles = $derived(map === "files" && !!(logicalDirectory || searchingFleet));
+  const deviceName = $derived(app.localNode?.label || "this device");
+  let sync = $state.raw<FleetfilesActivity | null>(null);
+  let syncOpen = $state(false);
+  let syncError = $state("");
+  let storageBusy = $state(false);
+  let syncEpoch = $state(0);
+  const storageSelection = $derived(context ? storagePaths(context.item) : []);
+  const itemStatus = (item: WorkspaceEntry) => sync?.items[item.logicalPath || ""];
+
+  function storagePaths(item: WorkspaceEntry) {
+    if (!item.logicalPath) return [];
+    if (!selectedIds.has(item.id) || selectedIds.size < 2) return [item.logicalPath];
+    return visible.filter(e => e.logicalPath && selectedIds.has(e.id)).map(e => e.logicalPath!);
+  }
+
+  $effect(() => {
+    if (!active || !onFleetfiles) {syncOpen = false; return;}
+    const paths = [...new Set([selected?.logicalPath, context?.item.logicalPath,
+      ...(view === "details" ? detailEntries : visible).map(e => e.logicalPath)]
+      .filter((p): p is string => !!p))];
+    const live = syncOpen || storageBusy || openingEntryIds.size > 0;
+    void syncEpoch;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      let running = false;
+      try {
+        const data = await fleetfilesActivity(paths.slice(0, 512));
+        if (cancelled || !data) return;
+        for (let i=512;i<paths.length && !cancelled;i+=512) {
+          Object.assign(data.items, (await fleetfilesActivity(paths.slice(i,i+512))).items);
+        }
+        if (cancelled) return;
+        sync = data;
+        syncError = "";
+        running = data.active.length > 0;
+      } catch (e) {
+        if (!cancelled) syncError = String(e);
+      }
+      if (!cancelled && (live || running)) timer = setTimeout(refresh, 1100);
+    }
+    timer = setTimeout(refresh, 70);
+    return () => {cancelled = true; clearTimeout(timer);};
+  });
+
+  async function storageAction(action: StorageAction, paths: string[]) {
+    if (storageBusy) return;
+    context = null;
+    storageBusy = true;
+    try {
+      const result = await fleetfilesStorageAction(paths, action);
+      if (result.failed?.length) {
+        app.toast("warn", (result.completed ? result.completed + " completed. " : "") + result.failed[0]);
+        syncOpen = true;
+      }
+      if (action === "retry") syncOpen = true;
+    } catch (e) {
+      app.toast("warn", String(e));
+    } finally {
+      storageBusy = false;
+      syncEpoch++;
+    }
+  }
+
+  function fitMenu(node: HTMLElement) {
+    const rect = node.getBoundingClientRect();
+    node.style.left = Math.max(6, rect.left - Math.max(0,rect.right - window.innerWidth + 8))+"px";
+    node.style.top = Math.max(6, rect.top - Math.max(0,rect.bottom - window.innerHeight + 8))+"px";
+    node.querySelector("button")?.focus({preventScroll:true});
+  }
+
+  function keyboardMenu(event: KeyboardEvent) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return false;
+    event.preventDefault();
+    const node = event.currentTarget as HTMLElement;
+    const box = node.getBoundingClientRect();
+    node.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true,cancelable:true,clientX:box.left+20,clientY:box.top+20}));
+    return true;
+  }
+
   function showContextMenu(event: MouseEvent, item: WorkspaceEntry) {
     if (consumeRightDragContextMenu(event)) return;
     event.preventDefault();
@@ -3396,7 +3424,7 @@
     // selection honest instead of implying that an action targets a group.
     if (!selectedIds.has(item.id) || selectedIds.size > 1) void select(item);
     context = null;
-    if (nativeEntryPath(item) && platform === "windows") {
+    if (!item.logicalPath && nativeEntryPath(item) && platform === "windows") {
       void localFileContextMenu(item.path).catch((error) => {
         context = { ...menuPosition, item };
         app.toast("warn", `Windows couldn't build its menu; showing the safe fallback. ${String(error)}`);
@@ -4692,6 +4720,40 @@ function newTransferId(): string {
   </div>
 {/snippet}
 
+{#snippet storageTools(item:WorkspaceEntry, paths:string[])}
+  {@const status = itemStatus(item)}
+  {@const many = paths.length > 1}
+  {@const kept = many ? paths.every(path => sync?.items[path]?.pinned) : status?.pinned}
+  {@const reason = many || item.dir ? undefined : status?.blocked}
+  <div class="storage-tools">
+    <b>Fleetfiles <span>· {deviceName}</span></b>
+    {#if many}
+      <strong>{paths.length} selected</strong>
+    {:else}
+      <FileAvailability item={status}/>
+      <small>{syncLabel(status, sync?.goal ?? 1)}{#if status?.copies && status.copies >= (sync?.goal || 1)}{" · "}{status.copies} storage {status.copies===1?"copy":"copies"} confirmed{/if}</small>
+      {#if status?.issue}<small class="ff-warning">{status.issue}</small>{/if}
+    {/if}
+    <button class="pin-command" disabled={storageBusy || !status} onclick={()=>void storageAction(kept?"unpin":"pin",paths)}>
+      <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 2 8 8m-2-2-4 4v3L3 8h3l4-4M7 11l-5 5"/></svg>
+      {kept ? "Stop keeping offline" : "Keep available offline"}
+    </button>
+    {#if many && !kept && paths.some(path => sync?.items[path]?.pinned)}
+      <button onclick={()=>void storageAction("unpin",paths)}>Stop keeping offline</button>
+    {/if}
+    <button disabled={storageBusy || (!many && (status?.state==="local" || status?.state==="pinned" || status?.state==="downloading"))} onclick={()=>void storageAction("download",paths)}>Download now</button>
+    <button disabled={storageBusy || !status || !!reason} title={reason} onclick={()=>void storageAction("free",paths)}>Free up space{!reason && !many && status?.bytes ? " · " + humanBytes(status.bytes) : ""}</button>
+    {#if reason}<small>{reason}</small>{:else if many || item.dir}<small>Kept files and pending changes stay here.</small>{/if}
+    <button onclick={()=>{context=null;syncOpen=true;}}>Sync activity</button>
+  </div>
+{/snippet}
+
+{#snippet more(item:WorkspaceEntry)}
+  <button class="ff-more" aria-label={"Fleetfiles options for "+displayName(item)} title="Fleetfiles options" aria-haspopup="menu"
+    onpointerdown={event=>event.stopPropagation()} ondblclick={event=>event.stopPropagation()}
+    onkeydown={event=>event.stopPropagation()} onclick={event=>showContextMenu(event,item)}>•••</button>
+{/snippet}
+
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
 <section class="files-workspace" class:task-browser={!!task} class:compact={task?.compact}
@@ -4776,6 +4838,13 @@ function newTransferId(): string {
       <button class="workspace-menu-button" class:active={workspaceContext !== null} aria-haspopup="menu" aria-expanded={workspaceContext !== null} onclick={showWorkspaceMenuFromToolbar} aria-label="More file commands" title="More file commands">···</button>
     {/if}
     {#if task}
+      {#if onFleetfiles}
+        <button class="ff-sync" title="Fleetfiles sync activity" aria-expanded={syncOpen} onclick={()=>syncOpen=!syncOpen}>
+          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"><path d="M3 9A7 7 0 0 1 16 6l1 1m0-5v5h-5M17 11A7 7 0 0 1 4 14l-1-1m0 5v-5h5"/></svg>
+          Sync activity
+          {#if syncError || sync?.mountError || sync?.issues.length}<b class="ff-warning">!</b>{:else if sync?.active.length || sync?.queued}<b>{sync.active.length || sync.queued}</b>{/if}
+        </button>
+      {/if}
       <button title="Preview" aria-label="Show or hide Preview" aria-pressed={showPreview} onclick={togglePreview}><Icon name="rightPanel"/></button>
     {/if}
   </nav>
@@ -4870,11 +4939,14 @@ function newTransferId(): string {
       </div>
     {:else if view === "details"}
       <div class="details" use:measureDetails onscroll={(event) => { detailsScrollTop = event.currentTarget.scrollTop; }}>
-        <div class="detail-head"><span>Name</span><span>Date modified</span><span>Type</span><span>Size</span></div>
+        <div class="detail-head" class:ff-list={onFleetfiles}><span>Name</span>
+          {#if onFleetfiles}<b title={deviceName}>On {deviceName}</b><b>Fleet sync</b><b class="ff-date">Modified</b><b class="ff-size">Size</b>
+          {:else}<span>Date modified</span><span>Type</span><span>Size</span>{/if}
+        </div>
         {#if detailWindowStart > 0}<div class="detail-spacer" style={`height:${detailWindowStart * DETAIL_ROW_HEIGHT}px`}></div>{/if}
         {#each detailEntries as item}
           <div
-            class="detail-row"
+            class="detail-row" class:ff-list={onFleetfiles}
             class:selected={selectedIds.has(item.id)}
             class:offline={item.computerNode && item.computerOnline === false}
             role="button"
@@ -4886,6 +4958,7 @@ function newTransferId(): string {
             tabindex="0"
             ondblclick={() => { cancelPendingItemRename(); if (editingItemId !== item.id) void open(item); }}
             onkeydown={(event) => {
+              if (keyboardMenu(event)) return;
               if (event.key === "F2") { event.preventDefault(); beginItemRename(item); }
               else if (event.key === "Enter") { event.preventDefault(); void open(item); }
             }}
@@ -4914,9 +4987,19 @@ function newTransferId(): string {
                 <span class="detail-label">{displayName(item)}</span>
               {/if}
             </span>
-            <span>{item.modified ? new Date(item.modified * 1000).toLocaleString() : "—"}</span>
-            <span>{fileType(item)}</span>
-            <span>{item.dir ? "—" : humanBytes(item.size)}</span>
+            {#if onFleetfiles}
+              {@const status=itemStatus(item)}
+              {@const label=syncLabel(status,sync?.goal??1)}
+              <FileAvailability item={status}/>
+              <b class="ff-copies" class:ff-good={label==="Synced"} class:ff-warning={!!status?.issue || (!item.dir && label!=="Synced")} title={status?.issue||label}>{label==="Synced"?"✓ ":""}{label}</b>
+              <b class="ff-date" title={item.modified ? new Date(item.modified * 1000).toLocaleString() : ""}>{item.modified ? new Date(item.modified*1000).toLocaleDateString() : "—"}</b>
+              <b class="ff-size">{item.dir ? "—" : humanBytes(item.size)}</b>
+              {@render more(item)}
+            {:else}
+              <span>{item.modified ? new Date(item.modified * 1000).toLocaleString() : "—"}</span>
+              <span>{fileType(item)}</span>
+              <span>{item.dir ? "—" : humanBytes(item.size)}</span>
+            {/if}
           </div>
         {/each}
         {#if detailWindowEnd < visible.length}<div class="detail-spacer" style={`height:${(visible.length - detailWindowEnd) * DETAIL_ROW_HEIGHT}px`}></div>{/if}
@@ -4957,6 +5040,7 @@ function newTransferId(): string {
               ondragstart={(event) => event.preventDefault()}
               ondblclick={() => { cancelPendingItemRename(); if (editingItemId !== item.id) void open(item); }}
               onkeydown={(event) => {
+                if (keyboardMenu(event)) return;
                 if (event.key === "F2") { event.preventDefault(); beginItemRename(item); }
                 else if (event.key === "Enter") { event.preventDefault(); void open(item); }
                 else if (event.key === " ") { event.preventDefault(); void select(item); }
@@ -4965,7 +5049,9 @@ function newTransferId(): string {
             >
               <span class="file-icon" use:loadThumbnail={item} use:loadNativeIcon={item} style={`width:${grid.iconSize}px;height:${grid.iconSize}px;font-size:${grid.iconSize}px`}>
                 {#if thumbnails[item.id]}<img draggable={false} src={thumbnails[item.id]} alt="" />{:else if nativeIconFor(item)}<img draggable={false} src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}
+                {#if item.logicalPath}<FileAvailability item={itemStatus(item)} compact/>{/if}
               </span>
+              {#if item.logicalPath}{@render more(item)}{/if}
               {#if editingItemId === item.id}
                 <input
                   class="file-rename-input"
@@ -5044,6 +5130,7 @@ function newTransferId(): string {
           </div>
           <h2>{displayName(selected)}</h2>
           <p>{selected.dir ? fileType(selected) : humanBytes(selected.size)}</p>
+          {#if selected.logicalPath}{@render storageTools(selected,[selected.logicalPath])}{/if}
           {#if preview?.kind === "text"}<pre>{preview.text}</pre>{/if}
           <dl>
             <dt>Location</dt><dd>{address}</dd>
@@ -5052,7 +5139,7 @@ function newTransferId(): string {
             {#if isWindowsShellLink(selected)}<dt>Kind</dt><dd>Shortcut</dd>{:else if selected.symlink}<dt>Kind</dt><dd>Symbolic link</dd>{/if}
           </dl>
           {#if selected.binding.kind === "local" && !selected.computerNode}
-            <button class="native-open" onclick={() => localFileOpen(selected.path, true)}>Show in {nativeBrowserName()}</button>
+            <button class="native-open" disabled={!nativeEntryPath(selected)} onclick={() => localFileOpen(selected.path, true)}>Show in {nativeBrowserName()}</button>
           {:else if selected.dir}
             <button class="native-open" onclick={() => { void open(selected); }}>Open in AllMyStuff</button>
           {/if}
@@ -5180,14 +5267,57 @@ function newTransferId(): string {
     </div>
   {/if}
 
+  {#if onFleetfiles && syncOpen}
+    <aside class="ff-activity" aria-label="Fleetfiles sync activity">
+      <div class="ff-heading"><strong>Sync activity</strong>
+        <button disabled={storageBusy} onclick={()=>void storageAction("retry",[])}>Retry sync</button>
+        <button aria-label="Close sync activity" onclick={()=>syncOpen=false}>×</button>
+      </div>
+      <small>Fleetfiles · {deviceName}</small>
+      <p class="ff-note">Kept offline stays on this device. Fleet sync counts storage copies separately. Remote confirmations expire after 24 hours.</p>
+      {#if syncError}<p class="ff-warning">{syncError}</p>{/if}
+      {#if sync}
+        {#if sync.mountError}<p class="ff-warning">Waiting for native access · {sync.mountError}</p>{/if}
+        {#each sync.active as progress}
+          <div class="ff-task">
+            <b>{progress.path.split("/").pop()}</b>
+            <span>{progress.direction} · {app.catalog.nodes.find(n=>canonicalDeviceId(n.id)===canonicalDeviceId(progress.peer))?.label || progress.peer.slice(0,10)} · {humanBytes(progress.sent)} of {humanBytes(progress.total)}</span>
+            <progress value={progress.sent} max={progress.total || 1}></progress>
+          </div>
+        {:else}
+          <p>{sync.queued ? sync.queued+" pending" : "No active transfers"}</p>
+        {/each}
+        {#if sync.metadata}<small>{sync.metadata} file list updates waiting for other devices</small>{/if}
+        {#each [sync.issues,sync.waiting,sync.recent] as rows,i}
+          {#if rows.length}
+            <h4>{["Needs attention","Queued","Recent changes"][i]}</h4>
+            {#each rows as row}
+              <div class="ff-task">
+                <b title={row.path}>{row.path.split("/").pop()}</b>
+                <span class:ff-warning={i===0}>{row.detail}{row.time ? " · "+new Date(row.time*1000).toLocaleString() : ""}</span>
+              </div>
+            {/each}
+          {/if}
+        {/each}
+      {:else if !syncError}<p>Checking…</p>{/if}
+    </aside>
+  {/if}
+
   {#if context}
-    <div class="context-menu" style={`left:${context.x}px;top:${context.y}px`} role="menu">
+    <div class="context-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
+      {#if context.item.logicalPath}
+        {@render storageTools(context.item, storageSelection)}
+        <hr/>
+      {/if}
       <button onclick={() => { void open(context!.item); context = null; }}>Open</button>
       {#if platform === "macos" && !context.item.dir && context.item.binding.kind === "local" && (context.item.logicalPath || nativeEntryPath(context.item))}
         <button onclick={() => { void openWithApplication(context!.item); }}>Open With…</button>
       {/if}
       {#if context.item.logicalPath}
         <button onclick={() => { void showVersionHistory(context!.item); }}>Version history</button>
+        {#if platform==="windows" && nativeEntryPath(context.item) && storageSelection.length===1}
+          <button onclick={()=>{const path=context!.item.path;context=null;void localFileContextMenu(path).catch(e=>app.toast("warn",String(e)))}}>Windows options…</button>
+        {/if}
       {/if}
       {#if context.item.binding.kind === "local" && !context.item.computerNode}
         <button disabled={!nativeEntryPath(context.item)} title={!nativeEntryPath(context.item) ? "Open this file first to make it available on this computer" : ""} onclick={() => { const item = context!.item; context = null; void localFileOpen(item.path, true).catch((error) => app.toast("warn", `Couldn't show ${displayName(item)}: ${String(error)}`)); }}>Show in {nativeBrowserName()}</button>
@@ -5504,4 +5634,46 @@ function newTransferId(): string {
   .transfer-dialog .transfer-warning { padding: .6rem .7rem; border: 1px solid color-mix(in oklab, var(--danger) 45%, var(--line)); border-radius: 8px; background: color-mix(in oklab, var(--danger) 9%, transparent); color: var(--danger); }
   .transfer-note { color: var(--ink-faint) !important; }
   .transfer-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }.transfer-actions button { min-height: 2.1rem; padding: .4rem .8rem; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface-2); color: var(--ink); }.transfer-actions button.primary { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }.transfer-actions button:disabled { opacity: .4; }
+  .files-workspace .details .ff-list {
+    grid-template-columns:minmax(8rem,1fr) 10.5rem 8rem 7rem 5.2rem 2rem;
+    gap:.45rem;
+  }
+  .ff-list b { font-weight:550;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+  .ff-list .ff-date, .ff-list .ff-size {font-weight:450}
+  .ff-good {color:#60e6a6}
+  .ff-warning {color:#ffc265}
+  .files-workspace .file-icon { position:relative;overflow:visible }
+  .ff-more { background:transparent;color:var(--ink-soft);font-size:.72rem;letter-spacing:.1em;line-height:1;border:0;padding:.42rem .25rem;border-radius:6px;cursor:pointer }
+  .file-tile .ff-more {position:absolute;top:0;right:0;opacity:0;background:var(--surface-2)}
+  .file-tile:is(:hover,:focus-within,.selected) .ff-more {opacity:1}
+  .ff-more:hover,.ff-more:focus-visible { color:var(--accent-ink);background:var(--accent-soft) }
+  .files-workspace .context-menu { max-height:calc(100vh - 16px);max-width:min(18rem,92vw);overflow:auto;overscroll-behavior:contain }
+  .storage-tools {display:grid;gap:.18rem;text-align:left;overflow-wrap:anywhere;padding:.25em}
+  .storage-tools > b,.storage-tools > small,.storage-tools > :global(.availability) {margin:.18rem .5rem}
+  .storage-tools > b, .filebar .ff-sync svg {color:var(--m-storage)}
+  .storage-tools b span,.storage-tools small,.ff-activity small,.ff-task span {color:var(--ink-soft);font-weight:450}
+  .storage-tools small.ff-warning,.ff-task span.ff-warning {color:#ffc265}
+  .files-workspace .storage-tools button {text-align:left;border:0;border-radius:.45rem;background:none;color:var(--ink);padding:.42rem .5rem;cursor:pointer}
+  .files-workspace .storage-tools button:disabled {opacity:.55;cursor:default}
+  .files-workspace .storage-tools button:enabled:hover {background:var(--line)}
+  .files-workspace .storage-tools .pin-command {display:flex;gap:.5em;align-items:center;color:var(--accent-ink);background:var(--accent-soft);font-weight:650;margin:.25rem 0}
+  .preview .storage-tools {font-size:.85rem;border-block:1px solid var(--line);padding:.6rem 0}
+  .files-workspace .filebar .ff-sync {display:inline-flex;align-items:center;gap:.38rem;font-size:.78em;white-space:nowrap;padding-inline:.55rem;border:1px solid var(--line-strong);border-radius:.62rem}
+  .ff-activity {position:absolute;right:.6rem;top:3.5rem;max-height:calc(100% - 4rem);width:min(23rem,95%);z-index:98;overflow:auto;box-sizing:border-box;padding:1rem;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);border-radius:.9rem;box-shadow:var(--shadow-lg);font-size:.9rem;overflow-wrap:anywhere}
+  .ff-note {color:var(--ink-soft);font-size:.86em;line-height:1.45}
+  .ff-heading {display:flex;align-items:center;gap:.5rem;margin-bottom:.25rem}
+  .ff-heading strong {flex:1;font-size:1.12em}
+  .ff-heading button {color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:.55rem;padding:.35rem .6rem;cursor:pointer}
+  .ff-heading button:hover {border-color:var(--m-storage)}
+  .ff-task {display:grid;gap:.24rem;border-top:1px solid var(--line);padding:.6em 0;font-size:.9em}
+  .ff-task progress {width:100%;accent-color:var(--m-storage)}
+  .ff-activity h4 {color:var(--m-storage);margin:1.15rem 0 .35rem}
+  @container files-area (max-width: 49rem){
+    .files-workspace .details .ff-list {grid-template-columns:minmax(0,1fr) minmax(6em,10.5rem) 7rem 2rem}
+    .ff-list :is(.ff-date,.ff-size){display:none}
+  }
+  @container files-area (max-width: 33rem){
+    .files-workspace .details .ff-list {grid-template-columns:minmax(0,1fr) minmax(5em,9rem) 1.8rem}
+    .ff-list > b:nth-child(3){display:none}
+  }
 </style>

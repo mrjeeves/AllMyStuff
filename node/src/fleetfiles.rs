@@ -2917,7 +2917,6 @@ fn queue_metadata_on(
     ).map(|_|()).map_err(|error|format!("queue Fleetfiles metadata: {error}"))
 }
 
-#[cfg(windows)]
 fn put_metadata_version(
     connection: &Connection,
     metadata: &FleetfilesMetadata,

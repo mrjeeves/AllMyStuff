@@ -302,8 +302,7 @@ mod tests {
         mesh
     }
 
-    #[tokio::test]
-    async fn chat_uses_shared_network_across_different_local_config_ids() {
+    fn paired_meshes() -> (Arc<Mesh>, Arc<Mesh>, String, String) {
         let a = "a".repeat(52);
         let b = "b".repeat(52);
         let left = device(&a);
@@ -341,6 +340,87 @@ mod tests {
                 .with(|db| secure::accept(db, &dst, peer, public, &proof))
                 .unwrap();
         }
+        (left, right, a, b)
+    }
+
+    #[tokio::test]
+    async fn upgrade_reseals_queued_messages_without_repinning() {
+        let (left, right, a, b) = paired_meshes();
+        let src = left.chat_book().unwrap();
+        let dst = right.chat_book().unwrap();
+        let mut m = line(1, &a);
+        m.thread = src.peers[&b].thread.clone();
+        left.chat.with(|db| store(db, &src, &m, &a)).unwrap();
+        let page = || left.chat.with(|db| pending(db, &src, &b)).unwrap();
+        let original = left
+            .chat
+            .with(|db| secure::comparison(db, &src, &b))
+            .unwrap();
+
+        // A 0.5.3 sender signs its local config ID. The upgraded receiver
+        // must refuse it and the sender must still have a pending line.
+        let lines = page();
+        assert_eq!(lines.len(), 1);
+        let legacy = left
+            .chat
+            .with(|db| secure::seal(db, &src, &b, "net_left", &Wire::Lines { lines }))
+            .unwrap();
+        assert_eq!(
+            right
+                .chat_receive("net_right", &a, json!(legacy))
+                .await
+                .unwrap_err(),
+            "Invalid packet signature"
+        );
+
+        // Upgrade in place. Exercise the durable queue and signed receipt
+        // without sending test data to a running daemon.
+        let secure::Packet::SealedV2 {
+            enc,
+            body,
+            signature,
+        } = left
+            .chat_seal(&b, "net_left", &Wire::Lines { lines: page() })
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let (route, wire) = right.chat_route(&a, "net_right", &dst).unwrap();
+        let saved = right
+            .chat
+            .with(|db| {
+                let Wire::Lines { lines } =
+                    secure::open(db, &dst, &a, &wire, &enc, &body, &signature)?
+                else {
+                    unreachable!()
+                };
+                assert!(secure::valid_author(db, &dst, &a, &lines[0], "")?);
+                Ok(receive_lines(db, &dst, &a, route, lines)?.saved)
+            })
+            .unwrap();
+        assert_eq!(saved, vec![m.id]);
+        let reply = right
+            .chat_seal(&a, "net_right", &Wire::Saved { ids: saved })
+            .unwrap();
+        let (tx, mut wake) = tokio::sync::mpsc::channel(1);
+        left.chat.active.lock().insert(b.clone(), tx);
+        left.chat_receive("net_left", &b, json!(reply))
+            .await
+            .unwrap();
+        wake.try_recv().unwrap();
+        assert!(page().is_empty());
+        assert_eq!(
+            original,
+            right
+                .chat
+                .with(|db| secure::comparison(db, &dst, &a))
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_uses_shared_network_across_different_local_config_ids() {
+        let (left, right, a, b) = paired_meshes();
         // Both peers prefer "other". Always bind to the actual arrival
         // network, even when it is a secondary route for the same fleet.
         let msg = Wire::Applied { ids: vec![] };

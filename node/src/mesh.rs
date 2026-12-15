@@ -4775,7 +4775,7 @@ impl Mesh {
         }
         if channel == chat::CHANNEL {
             if let Err(e) = self.chat_receive(&network, &from, payload).await {
-                tracing::debug!("chat reception: {e}");
+                tracing::debug!(peer = %short_id(&from), "chat reception: {e}");
             }
             return;
         }
@@ -5004,6 +5004,9 @@ impl Mesh {
                     };
                     if !is_self && channel == CHANNEL_PRESENCE && same_node(node_id.as_str(), &from)
                     {
+                        if known && !new_boot {
+                            self.chat_peer_returned(&network, &from);
+                        }
                         self.request_initial_kvm_power(node_id.as_str(), &network)
                             .await;
                     }

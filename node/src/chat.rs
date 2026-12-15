@@ -277,7 +277,10 @@ pub(super) struct Chat {
     importing: tokio::sync::Mutex<()>,
     visible: Mutex<visible::Visible>,
     closed: AtomicBool,
-    wakes: Mutex<HashMap<(String, String), String>>,
+    wakes: Mutex<HashMap<(String, String), push::Batch>>,
+    // A verified frame from a returning device can arrive before (or instead of)
+    // a discovery event. Resume only the outboxes that ran out of fast retries.
+    parked: Mutex<HashSet<String>>,
     // At most one outstanding batch per peer. No idle polling.
     active: Mutex<HashMap<String, tokio::sync::mpsc::Sender<()>>>,
 }
@@ -624,6 +627,8 @@ impl Chat {
         self.closed.store(true, Ordering::SeqCst);
         self.db.lock().take();
         self.active.lock().clear();
+        self.parked.lock().clear();
+        self.wakes.lock().clear();
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Connection) -> anyhow::Result<T>) -> Result<T, String> {
@@ -678,6 +683,32 @@ impl Chat {
                       (excluded.updated = identity.updated AND excluded.reveal < identity.reveal)",
                 params![space, reveal, updated, writer],
             )? > 0)
+        })
+    }
+
+    // A receipt can race an inbox refresh. The latest preview can also be a
+    // newer, outgoing line. Resolve only the IDs from the committed arrival
+    // event, applying the same visibility and read rules as the conversation.
+    fn arrivals(&self, b: &Book, ids: &[Value]) -> Result<Vec<Value>, String> {
+        self.with(|db| {
+            let mut result = vec![];
+            for id in ids.iter().take(128).filter_map(Value::as_str) {
+                let Some(l) = visible_line(db, &b.space, id)? else {continue};
+                if !push::incoming(b, &l)
+                    || (l.group.is_none() && !b.archive_allowed(&l.thread))
+                    || sync::quiet(db, &b.space, &l.thread)?
+                    || sync::has(db, &b.space, &l.thread, "read", id)?
+                    || sync::has(db, &b.space, &l.thread, "delete", id)?
+                {
+                    continue;
+                }
+                let name = b.peers.get(&l.author).filter(|r|r.thread!=OWN)
+                    .map_or(&l.name, |r| &r.name);
+                result.push(json!({"id":id,"thread":l.thread,"author":l.author,
+                    "name":name,"device":l.device,"at":l.at,"text":l.text.chars().take(200).collect::<String>(),
+                    "group":l.group.map(|g|json!({"title":g.title}))}));
+            }
+            Ok(result)
         })
     }
 
@@ -856,6 +887,9 @@ impl Mesh {
             "list" | "history" => {
                 let mut snapshot = json!({"lines":self.chat.history(&book,args)?,"reveal":self.chat.reveal(&book.space)?});
                 if action == "list" {
+                    if let Some(ids) = args["arrivals"].as_array() {
+                        snapshot["arrivals"] = json!(self.chat.arrivals(&book, ids)?);
+                    }
                     snapshot["visible"] = json!(book.mesh_contacts());
                     snapshot["securePeers"] =
                         json!(self.chat.with(|db| secure::peers(db, &book))?);
@@ -1077,6 +1111,12 @@ impl Mesh {
         }
     }
 
+    pub(super) fn chat_peer_returned(self: &Arc<Self>, network: &str, peer: &str) {
+        if self.chat.parked.lock().contains(pubkey_part(peer)) {
+            self.chat_peer_ready(network, peer);
+        }
+    }
+
     pub(super) fn chat_peer_ready(self: &Arc<Self>, network: &str, peer: &str) {
         let peer = pubkey_part(peer);
         let Ok(book) = self.chat_book() else { return };
@@ -1101,17 +1141,21 @@ impl Mesh {
                 }
             });
         }
+        self.chat_resume(&book, peer, route);
+    }
+
+    fn chat_resume(self: &Arc<Self>, book: &Book, peer: &str, route: &Route) {
         if route.thread == OWN {
             // A new fleet device needs the same archive as a returning
             // sibling. Never backfill old messages to a newly connected fleet.
-            if let Err(e) = self.chat.with(|db| catch_up(db, &book, peer)) {
+            if let Err(e) = self.chat.with(|db| catch_up(db, book, peer)) {
                 tracing::warn!("chat catch-up failed: {e}");
             }
             if let Ok((reveal, updated, writer)) = self.chat.identity(&book.space) {
                 if updated > 0 && (writer == book.me || self.ownership.is_fleet_founder()) {
                     self.chat_background(
                         peer.into(),
-                        network.into(),
+                        route.network.clone(),
                         Wire::Identity { reveal, updated },
                     );
                 }
@@ -1122,6 +1166,7 @@ impl Mesh {
 
     pub(super) fn chat_flush(self: &Arc<Self>, peer: String) {
         let mut active = self.chat.active.lock();
+        self.chat.parked.lock().remove(&peer);
         if let Some(wake) = active.get(&peer) {
             // Coalesce acknowledgements, reconnects and newly queued messages.
             let _ = wake.try_send(());
@@ -1150,6 +1195,9 @@ impl Mesh {
                     let mut active = current.chat.active.lock();
                     if wake.try_recv().is_err() {
                         active.remove(&peer);
+                        if more {
+                            current.chat.parked.lock().insert(peer.clone());
+                        }
                         return;
                     }
                     failures = 0;
@@ -1214,14 +1262,21 @@ impl Mesh {
                 let changed = self
                     .chat
                     .with(|db| secure::accept(db, &book, peer, public, &proof))?;
-                if !reply {
+                // A returning phone already has a pinned key. Its verified
+                // introduction is a readiness signal even when nothing changed.
+                let sent = if !reply {
                     let hello = self.chat.with(|db| secure::hello(db, &book, true))?;
-                    self.chat_packet(peer, network, hello).await?;
-                }
+                    self.chat_packet(peer, network, hello).await
+                } else {
+                    Ok(())
+                };
                 if changed {
                     self.chat_changed("");
-                    self.chat_flush(peer.to_owned());
                 }
+                if changed || !reply {
+                    self.chat_resume(&book, peer, route);
+                }
+                sent?;
                 return Ok(());
             }
             secure::Packet::SealedV2 {
@@ -1232,6 +1287,12 @@ impl Mesh {
                 .chat
                 .with(|db| secure::open(db, &book, peer, network, &enc, &body, &signature))?,
         };
+        // Only an authenticated peer can restart its parked delivery. Never
+        // wake the other direction on every receipt (which would echo forever).
+        let parked = self.chat.parked.lock().remove(peer);
+        if parked {
+            self.chat_flush(peer.into());
+        }
         match wire {
             Wire::Fetch { .. } => return Ok(()),
             Wire::Push(msg) => self.pair_browser(&book, peer, network, msg),
@@ -1319,8 +1380,14 @@ impl Mesh {
                 if !saved.is_empty() {
                     self.chat_background(peer.into(), network.into(), Wire::Saved { ids: saved });
                 }
+                // Preserve the per-thread event for older desktop clients.
+                // Only one copy of the committed batch is needed per refresh.
+                let mut arrivals = wakes;
                 for thread in threads {
-                    self.chat_changed(&thread);
+                    self.sink.emit(
+                        "allmystuff://chat-update",
+                        json!({"thread":thread,"arrivals":std::mem::take(&mut arrivals)}),
+                    );
                 }
                 for other in forward {
                     if other != peer {
@@ -1407,6 +1474,68 @@ mod tests {
         msg.author = "a".into();
         msg.thread = OWN.into();
         assert!(!b.validate("a", &b.peers["a"], &mut msg, None));
+    }
+
+    #[test]
+    fn returning_phone_resumes_parked_delivery_without_sending_a_message() {
+        let mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        let initial = book("desktop", &[("sender", PAIR)]);
+        let mut db = database();
+        let msg = line(1, "sender");
+        store(&mut db, &initial, &msg, "sender").unwrap();
+        let b = book("desktop", &[("sender", PAIR), ("phone", OWN)]);
+        *mesh.chat.db.lock() = Some(db);
+        // Substitute the existing delivery worker to inspect its wakeup.
+        let (tx, mut wake) = tokio::sync::mpsc::channel(1);
+        mesh.chat.active.lock().insert("phone".into(), tx);
+        mesh.chat.parked.lock().insert("phone".into());
+        mesh.chat_resume(&b, "phone", &b.peers["phone"]);
+        wake.try_recv().unwrap();
+        assert!(!mesh.chat.parked.lock().contains("phone"));
+        mesh.chat
+            .with(|db| {
+                assert_eq!(pending(db, &b, "phone")?[0].id, msg.id);
+                acknowledge(db, &b.space, "phone", &[msg.id])?;
+                Ok(())
+            })
+            .unwrap();
+        mesh.chat_resume(&b, "phone", &b.peers["phone"]);
+        assert!(mesh
+            .chat
+            .with(|db| pending(db, &b, "phone"))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn notifications_follow_committed_arrivals_even_after_a_newer_preview() {
+        let chat = Chat::default();
+        let b = book("desktop", &[("sender", PAIR), ("phone", OWN)]);
+        let mut db = database();
+        let mut msg = line(1, "sender");
+        msg.at = now_ms();
+        let mut newer = line(2, "desktop");
+        newer.at = msg.at + 1;
+        store(&mut db, &b, &newer, "desktop").unwrap();
+        let receipt =
+            receive_lines(&mut db, &b, "sender", &b.peers["sender"], vec![msg.clone()]).unwrap();
+        let duplicate =
+            receive_lines(&mut db, &b, "sender", &b.peers["sender"], vec![msg.clone()]).unwrap();
+        assert!(duplicate.wakes.is_empty());
+        let ids: Vec<_> = receipt.wakes.into_iter().map(Value::String).collect();
+        *chat.db.lock() = Some(db);
+        let arrivals = chat.arrivals(&b, &ids).unwrap();
+        assert_eq!(arrivals[0]["id"], msg.id);
+        assert!(arrivals[0].get("signature").is_none());
+        assert_eq!(chat.history(&b, &json!({})).unwrap()[0]["id"], newer.id);
+        assert!(chat.arrivals(&b, &[json!(newer.id)]).unwrap().is_empty());
+        assert!(chat
+            .arrivals(&book("other", &[("sender", PAIR)]), &ids)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

@@ -575,6 +575,12 @@ Previews show the sender and message text wherever your system displays
 notifications, including the lock screen. Turn off **Show message previews**
 to keep the sender visible and remove the text from saved message previews.
 
+Chat groups messages that arrive together. In an open app, the first
+eligible message starts a short wait for read receipts. Additional messages
+do not extend the wait. Each conversation can show one banner every 15
+seconds. The bell keeps the individual alerts. Reading the conversation or
+muting it quiets alerts. Support approvals have their own notification path.
+
 The bell shows the newest five notifications. Its dot means you have unread
 alerts. Select **View all notifications** for the full history in **This Device**,
 50 at a time. Open an alert to read it, or choose **Mark all read**. Dismiss a
@@ -591,23 +597,27 @@ grants access. Review the request and verify the code inside AllMyStuff.
 
 ### Chat alerts for a closed browser
 
-A browser can pair with one trusted computer on its signed fleet. Use a
-computer running Always On so it can receive Chat while the browser is
-closed. In the web app, open **Settings → Notifications**, allow system
-notifications and turn on **Chat**. Choose the computer under **Chat when
-the app is closed**, select **Check device**, then **Enable Web Push**.
-Both devices need a build with Web Push support.
+Pair the browser with an online computer in your signed fleet. **Always On**
+lets that computer receive Chat when you close its desktop window. In the
+web app, open **Settings → Notifications**, grant permission and enable
+**Chat** and **Chat when the app is closed**. Leave **Send from** on
+**Automatic** for available computers or choose a specific computer.
 
-The computer waits five seconds for normal delivery before asking your
-browser’s push provider to wake the app. It sends an empty request. The
-provider can see delivery timing and the computer’s IP address. The alert
-contains no message, sender name or link supplied by a peer. Open it to
-sync Chat through your fleet. Only new messages queued for that browser
-on that computer qualify. Old history, live Support sessions and room
-activity outside this queue do not trigger a wake.
+Your computer gives ordinary delivery a five-second head start. For a
+recent message still waiting for your browser, it can send an empty request
+through the browser’s push provider. The provider can see delivery timing
+and the computer’s IP address. The generic alert contains no message,
+sender name or link supplied by a peer. Multiple paired computers can send
+the same wake-up. The browser groups these alerts where supported.
 
-Use **Turn off Web Push** in the browser to revoke the subscription.
-Pairing stores a signing key and the subscription endpoint in the
+An open web app requests pending deliveries when it receives a wake-up,
+regains connectivity or comes back into view. You can open the app to catch
+up without sending a message. A closed app syncs through your fleet when
+you reopen it. Old history, live Support sessions and room activity outside
+this queue do not trigger a wake.
+
+Turn off **Chat when the app is closed** to revoke subscriptions.
+Pairing stores a signing key and the subscription endpoint in each
 computer’s local Chat database. Protect that file like your Chat history.
 If you remove the browser from the signed roster, the computer stops
 sending to it. No AMS notification server or incoming port is required.

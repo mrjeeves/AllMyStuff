@@ -5,7 +5,8 @@ import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatP
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
-type Snapshot = { securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
+type ChatUpdate = { thread?: string; arrivals?: string[] };
+type Snapshot = { arrivals?:ChatLine[]; securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
@@ -36,6 +37,7 @@ class Inbox {
   reading = $state("");
   jumpTo = $state("");
   private changed = new Map<string, number>();
+  private arrivals = new Set<string>();
   private changeSeq = 0;
   private version = 0;
   private view = 0;
@@ -75,14 +77,19 @@ class Inbox {
 
   connect() {
     let stop=false, unlisten:(()=>void) | undefined;
+    const changed = (update?:ChatUpdate) => {
+      if(update?.thread && !update.arrivals) this.changed.set(update.thread, ++this.changeSeq);
+      for(const id of update?.arrivals ?? []) {
+        this.arrivals.add(id);
+        if(this.arrivals.size>128)this.arrivals.delete(this.arrivals.values().next().value!);
+      }
+      if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
+        this.refreshTimer=undefined;
+        void this.refresh();
+      },100);
+    };
     if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
-      unlisten=await listen<{thread:string}>("allmystuff://chat-update",({payload})=>{
-        if(payload?.thread) this.changed.set(payload.thread, ++this.changeSeq);
-        if(!this.refreshTimer) this.refreshTimer=setTimeout(()=>{
-          this.refreshTimer=undefined;
-          void this.refresh();
-        },100);
-      });
+      unlisten=await listen<ChatUpdate>("allmystuff://chat-update",({payload})=>changed(payload));
       if(stop) unlisten();
     });
     return ()=>{stop=true; unlisten?.();clearTimeout(this.refreshTimer);};
@@ -92,7 +99,7 @@ class Inbox {
     if(isTauri() && (!app.backendConnected || this.me==="this")) return;
     const account="ams.chat.read.v1."+this.me+"."+(app.fleetNetworkId??"solo");
     if (this.account!==account) {
-      if (this.account) this.changed.clear();
+      if (this.account) {this.changed.clear();this.arrivals.clear();}
       this.jumpTo="";
       this.account=account;
       this.reveal=false;
@@ -106,16 +113,18 @@ class Inbox {
     }
     // Leave events received during this request for the next refresh.
     const changed = new Map(this.changed);
+    const arrivals = [...this.arrivals];
     const n=++this.version;
     try {
-      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads}}):{
+      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads},arrivals:arrivals.length ? arrivals : undefined}):{
         reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
       };
       if(n!==this.version)return;
       for (const [thread, seq] of changed) {
         if (this.changed.get(thread) === seq) this.changed.delete(thread);
       }
-      const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now());
+      for(const id of arrivals)this.arrivals.delete(id);
+      const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now(),result.arrivals);
       this.loading=!!this.selected && !this.selected.startsWith("room:") && !this.selected.startsWith("upgrade:");
       this.supportsChanges=!!result.preferences;
       this.prefs=result.preferences??{};
@@ -137,7 +146,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text,
+        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected && !this.selected.startsWith("room:")) await this.load();

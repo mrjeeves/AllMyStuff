@@ -1,7 +1,7 @@
 import type { ChatLine } from "./chat";
 
 export type Notice =
-  | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string }
+  | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
   | { kind: "request"; id: string; sender: string; control: boolean }
   | { kind: "approved" | "declined"; id: string; sender: string };
@@ -28,14 +28,44 @@ export function onNotice(receive: (event: Notice) => void) {
 }
 export function notify(event: Notice) { sink?.(event); }
 
-// A chat update is an invalidation, including on history sync. A plain list
-// refresh (boot, discovery, receipt, identity change) must never page the user.
+// Prefer exact committed arrivals. A list refresh can already contain the
+// message before its event, and a late arrival need not be the preview.
+// Thread-only events remain available for nodes predating arrival IDs.
 export function incomingLines(lines: ChatLine[], previous: ChatLine[], changed: Set<string>,
-  me: string, mine: Set<string>, now: number) {
-  if (!changed.size) return [];
+  me: string, mine: Set<string>, now: number, arrivals:ChatLine[] = []) {
   const last = new Map(previous.map(m => [m.thread, m.id]));
-  return lines.filter(m => changed.has(m.thread) && last.get(m.thread) !== m.id &&
-    m.at >= now - 120_000 && m.author !== me && (m.thread === "own" || !mine.has(m.author)));
+  const candidates = new Map(arrivals.map(m => [m.id,m]));
+  for (const m of lines) {
+    if (changed.has(m.thread) && last.get(m.thread)!==m.id) candidates.set(m.id,m);
+  }
+  return [...candidates.values()].filter(m => m.at >= now - 120_000 && m.author !== me &&
+    !m.deleted && !m.seen && !m.removed && !m.withdrawn && (m.thread === "own" || !mine.has(m.author)));
+}
+
+type ChatNotice = Extract<Notice,{kind:"chat"}>;
+
+// From the first arrival, allow a short window for sibling reads. Never
+// restart the clock on a busy thread. A single banner represents the batch.
+export class ChatBursts {
+  private pending = new Map<string,{events:Map<string,ChatNotice>;timer:ReturnType<typeof setTimeout>}>();
+  add(event:ChatNotice, flush:(events:ChatNotice[])=>void) {
+    const {thread}=event;
+    let batch=this.pending.get(thread);
+    if(!batch){
+      const events=new Map<string,ChatNotice>();
+      const timer=setTimeout(()=>{
+        this.pending.delete(thread);
+        flush([...events.values()]);
+      },900);
+      batch={events,timer};
+      this.pending.set(thread,batch);
+    }
+    batch.events.set(event.id,event);
+  }
+  clear(){
+    for(const batch of this.pending.values())clearTimeout(batch.timer);
+    this.pending.clear();
+  }
 }
 
 export function incomingSupport(from: "client" | "technician", dialed: boolean, grantedOrActive: boolean) {
@@ -99,6 +129,7 @@ export function parseLimit(raw: string | null) {
 export class NoticeGate {
   private seen = new Set<string>();
   private recent: number[] = [];
+  private alerted = new Map<string,number>();
 
   accept(event: Notice, prefs: Preferences, reading: string) {
     const category = event.kind === "chat" || event.kind === "supportChat" ? event.kind : "approvals";
@@ -117,6 +148,11 @@ export class NoticeGate {
     if (event.kind === "chat" || event.kind === "supportChat") {
       this.recent = this.recent.filter(t => now - t < 10_000);
       if (this.recent.length >= 5) return false;
+      if(event.kind==="chat") {
+        for(const [thread,at] of this.alerted) if(now-at>=15_000 || now<at)this.alerted.delete(thread);
+        if(this.alerted.has(event.thread))return false;
+        this.alerted.set(event.thread,now);
+      }
       this.recent.push(now);
     }
     return true;

@@ -3,7 +3,7 @@ import { openHistory, readHistory, changeHistory, type HistoryChange, type Histo
 import { inbox } from "./chat.svelte";
 import { app } from "./store.svelte";
 import { isMobile, isTauri, openChatWindow } from "./tauri";
-import { historyItem, historyLimit, pageSize, parseLimit, redact, type HistoryItem, NoticeGate, onNotice, preferences, type Notice, type Preferences } from "./notifications";
+import { historyItem, historyLimit, pageSize, parseLimit, redact, type HistoryItem, ChatBursts, NoticeGate, onNotice, preferences, type Notice, type Preferences } from "./notifications";
 
 const key = "ams.notifications.v1";
 const desktop = isTauri() && !isMobile();
@@ -201,11 +201,11 @@ class Notifications {
     finally { this.busy = false; }
   }
 
-  receive(event: Notice, gate: NoticeGate, reading: string) {
+  receive(event: Notice, gate: NoticeGate, reading: string, alert = true) {
     if (!gate.accept(event, this.prefs, reading)) return;
     const item = historyItem(event, this.newId(), Date.now(), this.prefs.previews);
     void this.change({ action: "add", item });
-    if (gate.banner(event, this.prefs, item.at)) void this.deliver(item);
+    if (alert && gate.banner(event, this.prefs, item.at)) void this.deliver(item);
   }
 
   private async deliver(item: HistoryItem) {
@@ -224,7 +224,7 @@ export function startNotifications() {
   const gate = new NoticeGate();
   // Let a foreground sibling's read event cancel a redundant desktop banner.
   // Coalesce bursts per conversation without polling the fleet.
-  const pending=new Map<string,ReturnType<typeof setTimeout>>();
+  const pending=new ChatBursts();
   const stopSync=$effect.root(()=>{
     let cleared=new Set<string>();
     $effect(()=>{
@@ -242,14 +242,18 @@ export function startNotifications() {
     const focused = document.hasFocus() && !document.hidden && !app.settingsOpen;
     if (focused && event.kind === "supportChat" && app.supportChatNode === event.peer) return;
     if(event.kind==="chat" && inbox.supportsChanges){
-      const {thread}=event;
-      clearTimeout(pending.get(thread));
-      pending.set(thread,setTimeout(()=>{
-        pending.delete(thread);
-        if(!inbox.unread[thread] || inbox.quiet(thread) || inbox.reading===thread ||
-           !inbox.latest.some(m=>m.id===event.id && !m.seen && !m.deleted))return;
-        notifications.receive(event,gate,inbox.reading);
-      },900));
+      const account=inbox.me, fleet=app.fleetNetworkId;
+      pending.add(event,events=>{
+        const {thread}=event;
+        if(account!==inbox.me || fleet!==app.fleetNetworkId || !inbox.unread[thread] || inbox.quiet(thread))return;
+        const reading=document.hasFocus() && !document.hidden && !app.settingsOpen ? inbox.reading : "";
+        const latest=inbox.latest.find(m=>m.thread===thread);
+        const live=events.filter(e=>{
+          const line=latest?.id===e.id ? latest : inbox.messages.find(m=>m.id===e.id);
+          return !(line?.seen || line?.deleted || line?.removed) && (!e.at || e.at>=Date.now()-120_000);
+        });
+        live.forEach((e,i)=>notifications.receive(e,gate,reading,i===live.length-1));
+      });
       return;
     }
     notifications.receive(event, gate, focused ? inbox.reading : "");
@@ -272,5 +276,5 @@ export function startNotifications() {
     return undefined;
   }
   const unlisten = listenForClick().catch(() => undefined);
-  return () => { stop();stopSync();for(const timer of pending.values())clearTimeout(timer);routes.clear(); void unlisten.then(off => off?.()); };
+  return () => { stop();stopSync();pending.clear();routes.clear(); void unlisten.then(off => off?.()); };
 }

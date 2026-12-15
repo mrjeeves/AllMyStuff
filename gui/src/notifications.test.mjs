@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { historyItem, historyLimit, parseLimit, redact, content, defaults, incomingLines, NoticeGate, notify, onNotice, preferences, incomingSupport } from "./notifications.ts";
+import { historyItem, historyLimit, parseLimit, redact, content, defaults, incomingLines, ChatBursts, NoticeGate, notify, onNotice, preferences, incomingSupport } from "./notifications.ts";
 
 const now = 1_800_000_000_000;
 const message = { kind: "chat", thread: "fleet:studio", id: "one", sender: "Sam", text: "Still there?" };
@@ -51,7 +51,7 @@ test("no repeats after focus changes, and independent threads with the same ID s
 
 test("a chat burst cannot crowd out Support decisions", () => {
   const gate = new NoticeGate();
-  const send = (id, at) => gate.banner({...message,id},defaults,at);
+  const send = (id, at) => gate.banner({...message,id,thread:id},defaults,at);
   for (let i = 0; i < 5; i++) assert.equal(send(String(i),now), true);
   assert.equal(send("six",now), false);
   assert.equal(gate.banner(request, defaults, now), true);
@@ -100,4 +100,35 @@ test("local history is independent of banner delivery and excludes request crede
   assert.equal(redact(line).body, "New message");
   assert.equal(redact(line).thread, message.thread);
   assert.equal(line.read, 0);
+});
+
+test("exact arrivals survive a racing refresh and an unrelated newer preview", () => {
+  const other={...line,id:"late",at:now-50};
+  const mine={...line,id:"outgoing",author:"me"};
+  const arrivals=[other,line,mine,{...line,id:"seen",seen:true},{...line,id:"gone",removed:true}];
+  assert.deepEqual(incomingLines([mine],[line],new Set(),"me",new Set(),now,arrivals),[other,line]);
+  assert.deepEqual(incomingLines([line],[],new Set([line.thread]),"me",new Set(),now,[line]),[line]);
+});
+
+test("a busy thread has a fixed deadline, separate history and a quiet interval", t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const batches=new ChatBursts(), gate=new NoticeGate(), shown=[], history=[];
+  let time=now;
+  const add=id=>batches.add({...message,id},events=>events.forEach((e,i)=>{
+    if(!gate.accept(e,defaults,""))return;
+    history.push(e.id);
+    if(i===events.length-1 && gate.banner(e,defaults,time))shown.push(e.id);
+  }));
+  const tick=ms=>{time+=ms;t.mock.timers.tick(ms)};
+  add("1");tick(800);add("2");add("2");tick(100);
+  assert.deepEqual(shown,["2"]);
+  add("3");tick(1100);add("4");tick(1100);
+  assert.deepEqual(history,["1","2","3","4"]);
+  assert.deepEqual(shown,["2"]);
+  assert.ok(gate.banner({...message,thread:"other"},defaults,time));
+  assert.ok(gate.banner(request,defaults,time));
+  tick(15000);add("5");tick(900);
+  assert.deepEqual(shown,["2","5"]);
+  add("6");batches.clear();tick(1000);
+  assert.equal(history.length,5);
 });

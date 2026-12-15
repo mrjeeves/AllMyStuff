@@ -23,6 +23,7 @@
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
   import AddPhone from "./AddPhone.svelte";
+  import FleetSetup from "./FleetSetup.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
   let { storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
@@ -176,9 +177,11 @@
   }
 
   let showPhone = $state(false);
+  let showSetup = $state(false);
 
   function addDevice() {
     if (app.claimables.length) app.openClaim();
+    else if (isTauri() && !isMobile() && app.ownedFleet && !app.inFleet) showSetup = true;
     else app.openSettings("fleet");
   }
 
@@ -421,7 +424,9 @@
   </button>
 {/snippet}
 
-{#if showPhone}
+{#if showSetup}
+  <FleetSetup close={() => showSetup = false} />
+{:else if showPhone}
   <AddPhone close={() => showPhone = false} />
 {/if}
 

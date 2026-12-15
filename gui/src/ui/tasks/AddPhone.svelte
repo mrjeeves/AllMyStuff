@@ -6,8 +6,13 @@
   import { claimFor, phoneId, phoneInvite, readInvite } from "../../phone-setup";
   import Icon from "./Icon.svelte";
 
-  let { close, firstRun = false }: { close: () => void; firstRun?: boolean } = $props();
-  let naming = $state<"phone" | "computer" | null>(null);
+  let { close, back, otherComputer }: {
+    close: () => void;
+    back?: () => void;
+    otherComputer?: () => void;
+  } = $props();
+  const firstRun = $derived(!!otherComputer);
+  let naming = $state(false);
   let deviceName = $derived(app.identity?.label || app.localNode?.label || "");
 
   async function setUpComputer(event: SubmitEvent) {
@@ -17,12 +22,8 @@
     error = "";
     try {
       if (!await app.setIdentityLabel(deviceName.trim())) throw new Error();
-      if (naming === "computer") {
-        close();
-      } else {
-        naming = null;
-        link();
-      }
+      naming = false;
+      link();
     } catch {
       error = "Couldn’t save this name. Check your connection and try again.";
     } finally {
@@ -100,16 +101,14 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="phone-title" aria-modal="true"
-  oncancel={e => { if (busy) e.preventDefault(); }} onclose={close}>
+  oncancel={e => { e.preventDefault(); if (!busy) close(); }}>
   <div class="bar">
-    <strong>{firstRun ? "Welcome" : "Add phone"}</strong>
-    {#if naming !== "computer"}
+    <strong>{firstRun ? "Start a fleet" : "Add phone"}</strong>
     {#each steps as label, i}
       <span class:active={i === stage} class:complete={i < stage} aria-current={i === stage ? "step" : undefined}>
         <b>{i < stage ? "✓" : i + 1}</b>{label}
       </span>
     {/each}
-    {/if}
     <button class="dismiss" aria-label="Close" disabled={busy} onclick={close}>×</button>
   </div>
   <div class="body">
@@ -121,8 +120,8 @@
         <input id="pc-name" required maxlength="120" bind:value={deviceName} placeholder="Studio PC" />
         {#if error}<p role="alert">{error}</p>{/if}
         <div class="buttons">
-          <button class="link" type="button" disabled={busy} onclick={() => { naming = null; error = ""; }}>Back</button>
-          <button class="btn primary" disabled={busy || !deviceName.trim()}>{naming === "computer" ? "Save name" : "Show PC code"}</button>
+          <button class="link" type="button" disabled={busy} onclick={() => { naming = false; error = ""; }}>Back</button>
+          <button class="btn primary" disabled={busy || !deviceName.trim()}>Show PC code</button>
         </div>
       </form>
     {:else if step === "done"}
@@ -164,12 +163,14 @@
       <p class="tip"><Icon name="bell" size={21}/><span><strong>Link from the Home Screen icon.</strong> A closed browser tab may miss messages and call invites.</span></p>
       <div class="buttons">
         <span class="url">Or visit <strong>allmystuff.works/app</strong></span>
-        <button class="btn primary" onclick={() => firstRun ? naming = "phone" : link()}>I opened the app <Icon name="next" size={16} /></button>
+        <button class="btn primary" onclick={() => firstRun ? naming = true : link()}>I opened the app <Icon name="next" size={16} /></button>
       </div>
-      {#if firstRun}
+      {#if otherComputer}
         <div class="alternatives">
-          <button class="link" onclick={() => naming = "computer"}>Just name this computer</button>
-          <button class="dismiss skip" onclick={close}>Skip</button>
+          <button class="link" onclick={back}>Back</button>
+          <button class="btn" onclick={otherComputer}>
+            <span>or</span> Link another computer <Icon name="next" size={15}/>
+          </button>
         </div>
       {/if}
     {:else}
@@ -210,6 +211,9 @@
         {/if}
         {#if error}<p role="alert">{error}</p>{/if}
         <div class="buttons">
+          {#if !busy}
+            <button type="button" class="link" onclick={() => { step = "install"; expires = 0; invite = text = error = ""; }}>Back</button>
+          {/if}
           <button type="button" class="link" disabled={busy} onclick={() => link(!manual)}>{manual ? "Use camera" : "Use an ID instead"}</button>
           {#if !manual && !remaining && !busy}
             <button type="button" class="btn primary" onclick={() => link()}>New code</button>
@@ -266,7 +270,7 @@
   .tip { padding:.8em 1em; background:var(--surface-2); border-radius:.8em; }
   .tip :global(svg) { flex:none; color:var(--accent-ink); }
   .alternatives { border-top:1px solid var(--line); padding-top:.9em; }
-  .dismiss.skip { font-size:1em; }
+  .alternatives span { color:var(--ink-soft); font-weight:500; }
   .dismiss:focus-visible { outline:2px solid var(--accent-ink); }
   .link { margin-right:auto; color:var(--accent-ink); }
   .link:hover { text-decoration:underline; }

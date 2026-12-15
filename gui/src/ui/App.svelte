@@ -59,7 +59,7 @@
   import RefreshProgress from "./RefreshProgress.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
-  import AddPhone from "./tasks/AddPhone.svelte";
+  import FleetSetup from "./tasks/FleetSetup.svelte";
   import Terminal from "./Terminal.svelte";
   import TerminalHost from "./TerminalHost.svelte";
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
@@ -147,7 +147,7 @@
     if (setupConsidered || !mainWindow) return;
     if (!previewSetup && (!isTauri() || !app.backendConnected || !app.localNode || !app.ownedFleet)) return;
     setupConsidered = true;
-    if (!previewSetup && app.inFleet) return;
+    if (!previewSetup && (app.inFleet || isMobile())) return;
     try {
       if (!previewSetup && localStorage.getItem(FIRST_RUN_KEY)) return;
     } catch { /* setup can still be dismissed for this session */ }
@@ -398,7 +398,7 @@
   {/if}
 
   {#if setupOpen}
-    <AddPhone firstRun close={closeSetup} />
+    <FleetSetup close={closeSetup} />
   {/if}
 
   {#if app.settingsOpen}

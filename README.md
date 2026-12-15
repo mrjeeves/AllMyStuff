@@ -84,8 +84,8 @@ another folder in the native installer for a separate installation.
 
 ## Connect your browser
 
-1. **On your PC**, open AllMyStuff. If setup isn't open, choose **Overview → Add phone**.
-   If you have a fleet, use the computer that owns it.
+1. **On your PC**, choose **Start a fleet**. If you're past setup, choose
+   **Overview → Add phone** on the computer that owns your fleet.
 2. **On your phone**, scan the first square with Camera or open
    [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
    Open the new icon and name your phone. A browser tab can have a separate
@@ -107,15 +107,15 @@ approve once if asked. Never share the codes with anyone.
 
 ## Your first fleet
 
-1. Open AllMyStuff on two computers on the same local network. Give each
-   one a name you’ll recognize.
-2. On the first, open **Settings → Fleet**, enter your own name as the
-   **Fleet owner name**, and choose **Start fleet**.
-3. On the second, open **Devices** and choose **Make claimable** on its own card.
-4. On the first, open **Overview → Needs attention**. Select the second
-   computer, verify its name, and choose **Claim**.
-5. Open **Remote control**, select the computer and a display, then
-   choose **Connect**.
+1. Open AllMyStuff on two computers on the same network.
+2. On the first, choose **Start a fleet → Link another computer**.
+3. On the second, choose **Join my fleet**. Name it and click **Make claimable**.
+4. On the first, check the name of each computer, then choose **Review → Claim**.
+5. Open **Remote control**, select the computer and a display, then choose **Connect**.
+
+Using one computer? On the **Link another computer** screen, choose
+**Start with just this computer**. Enter your computer’s name and your own
+name, then click **Start my fleet**. Add devices later from **Overview**.
 
 Skipped setup? Use **Settings → Fleet** to start a fleet and **Devices →
 Make claimable** on the second computer’s own card to offer it. For machines

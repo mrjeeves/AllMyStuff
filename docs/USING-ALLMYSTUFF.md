@@ -56,22 +56,28 @@ need to release or reclaim devices to refresh the grouping.
 
 ## First time setup
 
-To [add your phone](../README.md#connect-your-browser), scan the first square
-with your phone’s camera. Tap **Add to Home Screen**. Open the new icon,
-name the phone and tap **Next · Link to PC**. On your computer, choose
-**I opened the app**, name your computer and click **Show PC code**.
-Use **Scan PC code** inside the phone app for this second square.
+Choose **Join my fleet** if another computer will claim this one.
+Choose **Start a fleet** if this computer will be the first one.
 
-For a computer by itself, choose **Just name this computer** or **Skip**.
-You can rename it under **This Device** and add a phone from **Overview**.
-To start a fleet, open **Settings → Fleet**. Enter your own name as the
-fleet owner and choose **Start fleet**.
+- **Phone** – [Add your phone](../README.md#connect-your-browser).
+  Install the Home Screen app first, then name the devices and link them.
+- **Second computer** – Choose **Link another computer**. On that second
+  computer, choose **Join my fleet**, name it and click **Make claimable**.
+  On the first computer, verify the second computer’s name, then click
+  **Review → Claim**. The first successful claim creates your fleet.
+- **Just this computer** – Choose **Link another computer → Start with just
+  this computer**. Enter a computer name and your own name as the owner.
+  Click **Start my fleet**.
+
+You can **Skip for now**. Use **Overview → Add phone** to link a phone
+later, or start a solo fleet under **Settings → Fleet**.
 
 ## Add a computer to your fleet
 
-Install and open AllMyStuff on both computers on the same local network.
+Install and open AllMyStuff on both computers on the same trusted network.
 
-1. On the new computer, open **Devices** and choose **Make claimable** on its own card.
+1. On the new computer, choose **Join my fleet → Make claimable**.
+   If you skipped setup, open **Devices** and choose **Make claimable** on its own card.
 2. On the computer already in your fleet, choose the new computer under
    **Overview → Needs attention**. You can also choose **Add device** from
    Overview or Remote control. If nothing is offering, this opens Fleet settings.

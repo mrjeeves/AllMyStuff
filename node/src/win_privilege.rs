@@ -1354,6 +1354,78 @@ mod imp {
             }
         }
     }
+
+    #[cfg(test)]
+    mod namespace_tests {
+        use super::*;
+        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+
+        enum ExplorerAccess {
+            NoShell,
+            Readable,
+            Restricted,
+        }
+
+        // Establish the expectation independently of the namespace read. A
+        // scheduled task in session 0 can see another user's Explorer in WTS
+        // without being allowed to open it, even for a read-only query.
+        fn explorer_access() -> ExplorerAccess {
+            let Some(pid) = interactive_explorer_process_id().unwrap() else {
+                return ExplorerAccess::NoShell;
+            };
+            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+            if !process.is_null() {
+                unsafe { CloseHandle(process) };
+                return ExplorerAccess::Readable;
+            }
+
+            let error = unsafe { GetLastError() };
+            assert_eq!(
+                error, ERROR_ACCESS_DENIED,
+                "unexpected Explorer query failure"
+            );
+            // SAFETY: TokenSessionId returns a DWORD, TokenElevation a TOKEN_ELEVATION.
+            let session = unsafe { token_field::<u32>(TokenSessionId) }.unwrap();
+            let elevation = unsafe { token_field::<TOKEN_ELEVATION>(TokenElevation) }.unwrap();
+            assert_eq!(
+                session, 0,
+                "an interactive process must be able to inspect Explorer"
+            );
+            assert_eq!(
+                elevation.TokenIsElevated, 0,
+                "unexpected denial for an elevated process"
+            );
+            ExplorerAccess::Restricted
+        }
+
+        const DENIED: &str = "couldn't inspect the signed-in user's Explorer process";
+
+        #[test]
+        fn the_interactive_drive_namespace_can_be_inspected_without_mutation() {
+            let access = explorer_access();
+            let result = interactive_user_logical_drive_mask();
+            match access {
+                ExplorerAccess::NoShell => assert_eq!(result.unwrap(), 0),
+                ExplorerAccess::Readable => assert_ne!(result.unwrap(), 0),
+                ExplorerAccess::Restricted => assert_eq!(result.unwrap_err(), DENIED),
+            }
+        }
+
+        #[test]
+        fn the_interactive_network_namespace_can_be_queried_without_mutation() {
+            let access = explorer_access();
+            let result = interactive_user_network_mapping("X:");
+            match access {
+                ExplorerAccess::NoShell => assert_eq!(result.unwrap(), None),
+                ExplorerAccess::Readable => {
+                    if let Some(remote) = result.unwrap() {
+                        assert!(!remote.is_empty());
+                    }
+                }
+                ExplorerAccess::Restricted => assert_eq!(result.unwrap_err(), DENIED),
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1595,18 +1667,6 @@ mod tests {
     fn no_arguments_is_just_the_quoted_exe() {
         let cmd = quote_command(std::path::Path::new("agent.exe"), &[]);
         assert_eq!(cmd, r#""agent.exe""#);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_interactive_drive_namespace_can_be_inspected_without_mutation() {
-        interactive_user_logical_drive_mask().unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_interactive_network_namespace_can_be_queried_without_mutation() {
-        interactive_user_network_mapping("X:").unwrap();
     }
 
     #[test]

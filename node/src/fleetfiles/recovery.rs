@@ -26,10 +26,7 @@ pub(super) fn resident(path: &Path) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
-    true
+    meta.is_file()
 }
 
 pub(super) fn init(db: &Connection) -> rusqlite::Result<()> {

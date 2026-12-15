@@ -19,14 +19,20 @@ const interval = 5 * 60_000;
 const field = (s: unknown) => typeof s === "string" ? s.trim().slice(0, 160) : "";
 const meshes = (nets?: string[]) => Array.isArray(nets) ? nets.slice(0, 16).map(field).filter(Boolean) : [];
 
-function note(id: string, n: MeshNode, previous: DeviceNote | undefined, now: number): DeviceNote {
+function deviceNames(id: string, n: Pick<MeshNode, "id" | "label" | "hostname">, previous?: DeviceNote) {
   const label = field(n.label);
-  const networks = meshes(n.networks);
   return {
-    id,
     label: label && label !== n.id && label !== id && label !== id.slice(0, 10) + "…"
       ? label : previous?.label || "",
     hostname: field(n.hostname) || previous?.hostname || "",
+  };
+}
+
+function note(id: string, n: MeshNode, previous: DeviceNote | undefined, now: number): DeviceNote {
+  const networks = meshes(n.networks);
+  return {
+    id,
+    ...deviceNames(id, n, previous),
     os: field(n.summary?.os) || previous?.os || "",
     model: field(n.summary?.product) || previous?.model || "",
     version: field(n.version) || previous?.version || "",
@@ -89,6 +95,17 @@ export class DeviceHistory {
     return this.records;
   }
 
+  // A profile can supply a name, never a new last-contact time.
+  updateName(id: string, label: string, hostname?: string) {
+    const old = this.rows.get(id);
+    if (!old) return this.records;
+    const names = deviceNames(id, { id, label, hostname }, old);
+    if (names.label !== old.label || names.hostname !== old.hostname) {
+      this.save(new Map(this.rows).set(id, { ...old, ...names }));
+    }
+    return this.records;
+  }
+
   forget(id: string) {
     if (this.rows.has(id)) {
       const next = new Map(this.rows);
@@ -105,10 +122,11 @@ export class DeviceHistory {
   }
 }
 
-// Complete the Settings list without inserting stale placeholder nodes into
-// the live graph. A signed roster entry is useful before the first contact.
+// Complete Settings even before the first graph poll. Pending IDs are only
+// listed here. They never enter the catalog or the saved device list.
 export function directoryNodes(nodes: MeshNode[], members: OwnedMember[], kept: string[],
-  history: ReadonlyMap<string, DeviceNote>, canon: (id: string) => string) {
+  history: ReadonlyMap<string, DeviceNote>, canon: (id: string) => string,
+  pending?: ReadonlyMap<string, string>) {
   const byId = new Map<string, MeshNode>();
   for (const node of nodes) {
     const id = canon(node.id);
@@ -119,10 +137,11 @@ export function directoryNodes(nodes: MeshNode[], members: OwnedMember[], kept: 
     const id = canon(device);
     if (!id || byId.has(id)) return;
     const saved = history.get(id);
-    byId.set(id, {id, kind:"machine", label: name || saved?.label || saved?.hostname || id.slice(0, 10) + "…",
+    byId.set(id, {id, kind:"machine", label: saved?.label || name || saved?.hostname || id.slice(0, 10) + "…",
       relationship:{kind:"unclaimed"}, online:false, app:false});
   }
   for (const member of members) add(member.device, member.label);
   for (const id of kept) add(id);
+  pending?.forEach((name, id) => add(id, name));
   return [...byId.values()];
 }

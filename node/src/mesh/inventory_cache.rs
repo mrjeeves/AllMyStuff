@@ -78,6 +78,17 @@ impl InventoryCache {
         self.0.retain(|(p, _), _| p != pubkey_part(peer));
     }
 
+    // A reconnect can bring an older binary back under the same public key.
+    // Its first advert may arrive after our greeting. Require a fresh receipt
+    // before omitting anything, while keeping our copy for incoming references.
+    pub(super) fn reset_link(&mut self, peer: &str, network: &str) {
+        if network.is_empty() {
+            self.forget(peer);
+        } else if let Some(entry) = self.0.get_mut(&(pubkey_part(peer).into(), network.into())) {
+            entry.acknowledged = None;
+        }
+    }
+
     // An empty header is a backwards-compatible offer. Omit a section only
     // after this exact peer acknowledged the same bytes on this same mesh.
     pub(super) fn encode(
@@ -273,6 +284,41 @@ mod tests {
         alice.capabilities.clear();
         assert_eq!(send(&a, &alice, "b", now)["capabilities"], json!([]));
         assert!(!receive(&mut b, &mut sb, compact, now)); // stale reference
+    }
+
+    #[test]
+    fn legacy_peers_get_complete_profiles_even_on_a_warm_downgrade() {
+        let now = Instant::now();
+        let alice = profile("a");
+        let bob = profile("b");
+        let (mut a, mut b) = (InventoryCache::default(), InventoryCache::default());
+        let (mut sa, mut sb) = (Session::new("a"), Session::new("b"));
+
+        // An older client uses the unchanged NodeProfile codec. It ignores
+        // the offer and never echoes an inventory receipt.
+        let mut broadcast = json!(alice);
+        InventoryCache::offer("mesh", &mut broadcast);
+        assert_eq!(
+            serde_json::from_value::<NodeProfile>(broadcast).unwrap(),
+            alice
+        );
+        assert!(InventoryCache::header(&json!(bob)).unwrap().is_none());
+        let legacy_read = |cache: &InventoryCache| {
+            serde_json::from_value::<NodeProfile>(send(cache, &alice, "b", now)).unwrap()
+        };
+        assert_eq!(legacy_read(&a), alice);
+        assert_eq!(legacy_read(&a), alice);
+
+        assert!(receive(&mut b, &mut sb, send(&a, &alice, "b", now), now));
+        assert!(receive(&mut a, &mut sa, send(&b, &bob, "a", now), now));
+        a.reset_link("b", "other");
+        assert!(send(&a, &alice, "b", now).get("capabilities").is_none());
+
+        // Same identity, different connection, no greeting from Bob yet.
+        a.reset_link("b", "mesh");
+        assert_eq!(legacy_read(&a), alice);
+        a.forget("b");
+        assert_eq!(legacy_read(&a), alice);
     }
 
     #[test]

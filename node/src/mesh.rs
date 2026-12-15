@@ -4683,6 +4683,12 @@ impl Mesh {
                     // out (leave, crash timeout) has withdrawn. Only a
                     // watching technician keeps the cache; the polled
                     if let Some(device) = event.get("device_id").and_then(Value::as_str) {
+                        if matches!(peer_kind, Some("approved" | "dropped")) {
+                            self.state
+                                .lock()
+                                .inventory_cache
+                                .reset_link(device, event_network);
+                        }
                         if peer_kind == Some("dropped") {
                             self.state
                                 .lock()

@@ -27,6 +27,7 @@ import { reconcileCecOnlyCanons } from "./cec-provenance";
 import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } from "./mesh-catalog";
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
+import { DeviceHistory } from "./device-directory";
 import { advanceDevicePresence, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
@@ -703,6 +704,8 @@ class AppStore {
     this.sharePartners, this.durableShares, key => this.machineByAnyId(key),
   ));
   private fleetProfiles = new FleetProfiles();
+  private deviceHistory = new DeviceHistory();
+  deviceNotes = $state.raw(this.deviceHistory.records);
   private profileDetails = $state.raw(this.fleetProfiles.records);
   /** Display only. Access checks and share operations use the original keys. */
   deviceFleets = $derived.by(() => deviceFleetIndex({
@@ -2258,6 +2261,9 @@ class AppStore {
     // A connected link on any mesh wins. A confirmed disconnect can clear
     // reachability immediately while the card keeps its slot for the grace.
     const now = Date.now();
+    const kept = new Set(this.rememberedDevices);
+    const local = canonicalNodeId(this.localId);
+    if (local && local !== "this") this.deviceNotes = this.deviceHistory.open(local, kept, now);
     for (const canon of new Set([...this.devicePresence.keys(), ...activeCanons])) {
       const presence = advanceDevicePresence(
         this.devicePresence.get(canon), activeCanons.has(canon), offlineCanons.has(canon), now,
@@ -2325,6 +2331,8 @@ class AppStore {
         node?.hostname ? node.label : info.connectedLabel,
         node?.label,
         rosterLabels.get(canon),
+        this.deviceNotes.get(canon)?.label,
+        this.profileDetails.get(canon)?.label,
         info.label,
       ) ?? shortId(id);
       const { online, recentlyConnected } = devicePresenceState(this.devicePresence.get(canon), now);
@@ -2436,7 +2444,7 @@ class AppStore {
       const { online, recentlyConnected } = devicePresenceState(this.devicePresence.get(canon), now);
       n.online = online;
       n.recentlyConnected = recentlyConnected;
-      return n.relationship.kind === "shared" || this.isFleetMember(n.id) || recentlyConnected;
+      return n.relationship.kind === "shared" || this.isFleetMember(n.id) || !!this.directConnection(n.id) || recentlyConnected;
     });
     if (retained !== this.catalog.nodes) this.catalog.nodes = retained;
 
@@ -2471,6 +2479,17 @@ class AppStore {
     // A freshly-discovered device may belong to someone we already share
     // with — fold it into that share.
     this.reconcileShares();
+    if (local && local !== "this") {
+      const seen = new Map<string, MeshNode>();
+      for (const id of activeCanons) {
+        const n = nodesByCanon.get(id);
+        if (!n || this.isLocalMachine(id) || this.isCecOnlyNode(n)) continue;
+        if (kept.has(id) || this.isFleetMember(id) || this.directConnection(id) || n.relationship.kind === "shared") {
+          seen.set(id, n);
+        }
+      }
+      this.deviceNotes = this.deviceHistory.observe(seen, kept, now);
+    }
     // Now the graph reflects this poll, stop the spinner on any peer whose
     // refreshed details just landed.
     this.settleRefreshing();
@@ -2611,12 +2630,21 @@ class AppStore {
     if (snap.me) this.setLocalId(snap.me);
     if (snap.network !== undefined) this.sessionNetwork = snap.network ?? null;
 
+    const advertised = new Map<string, readonly Capability[]>();
+    // Reconcile once before console recovery. A route-only snapshot usually
+    // repeats every endpoint from every peer. Empty legacy lists are sparse.
+    for (const p of snap.peers ?? []) {
+      if (p.capabilities?.length) advertised.set(p.node, p.capabilities);
+    }
+    const capabilities = reconcileMeshCapabilities(this.catalog.capabilities, advertised);
+    if (capabilities !== this.catalog.capabilities) this.catalog.capabilities = capabilities;
     for (const p of snap.peers ?? []) {
       // Resolve by canonical pubkey so presence lands on the same node the
       // daemon's roster/peer view created (the bare-pubkey "not on AllMyStuff"
       // twin), rather than a second node keyed by the display id.
       let node = this.nodeByCanonical(p.node);
-      const label = friendlyDeviceLabel(p.node, p.label, node?.label) ?? shortId(p.node);
+      const label = friendlyDeviceLabel(p.node, p.label, node?.label,
+        this.deviceNotes.get(canonicalNodeId(p.node))?.label) ?? shortId(p.node);
       const presence = devicePresenceState(this.devicePresence.get(canonicalNodeId(p.node)), Date.now());
       if (!node) {
         // A freshly-discovered peer starts unclaimed — claim it (only if it
@@ -2645,7 +2673,7 @@ class AppStore {
         // A profile updates details, without restarting the connection grace.
         Object.assign(node, presence);
       }
-      node.summary = p.summary;
+      if (!sameMeshSnapshot(node.summary, p.summary)) node.summary = p.summary;
       // Presence means it's running AllMyStuff — it has wireable stuff.
       node.app = true;
       // Ownership the device advertises about itself (Task 4).
@@ -2655,7 +2683,7 @@ class AppStore {
       // frame carried them: features ALSO arrive on the reliable peer-list/tags
       // path, so a sparse/missed presence frame must not blank that (an empty
       // list is omitted on the wire, so "absent" reads as keep-what-we-have).
-      if (p.features) node.features = p.features;
+      if (p.features && !sameMeshSnapshot(node.features, p.features)) node.features = p.features;
       // Sites it exposes. Presence is the SOLE source for a peer's sites (no
       // peer-list fallback), and empty is omitted on the wire — so this must be
       // presence-authoritative, not guarded: a node that withdraws its last
@@ -2663,7 +2691,7 @@ class AppStore {
       // peer's list, not pin the stale one. (Guarding it broke withdrawal of a
       // node's final site.) A briefly-missed frame self-heals on the next
       // advert, which presence re-sends on every change.
-      node.sites = p.sites ?? [];
+      if (!sameMeshSnapshot(node.sites, p.sites ?? [])) node.sites = p.sites ?? [];
       // KVM-appliance binding (present only on a node advertising FEATURE_KVM)
       // — what the KVM controls, which site is its web UI, its joining mesh,
       // and its current mesh memberships. The wire is snake_case; map it onto
@@ -2709,20 +2737,8 @@ class AppStore {
       // settled on (id `p.node`) — heals an already-split graph. Match by id,
       // not reference: a freshly-pushed node is proxied by `$state`, so
       // `n === node` would be false and would delete the peer we just added.
-      this.catalog.nodes = this.catalog.nodes.filter(
-        (n) => n.id === p.node || !sameMachine(n.id, p.node),
-      );
-      // Refresh this peer's capabilities — but only when presence actually
-      // carried some. An empty/missed presence frame must not blank the
-      // endpoints we already have from the reliable peer list (the
-      // control/audio/video sinks rooms + remote-control wire to); otherwise a
-      // session event with no caps wipes them and reads as "no path".
-      if (p.capabilities?.length) {
-        this.catalog.capabilities = [
-          ...this.catalog.capabilities.filter((c) => c.node !== p.node),
-          ...p.capabilities,
-        ];
-      }
+      const unique = retainCatalogEntries(this.catalog.nodes, (n) => n.id === p.node || !sameMachine(n.id, p.node));
+      if (unique !== this.catalog.nodes) this.catalog.nodes = unique;
 
       // A console that opened before THIS peer's capabilities converged wired
       // to nothing — the CEC case, where the console pops the instant a
@@ -9991,24 +10007,24 @@ class AppStore {
     void this.loadCec();
   }
 
-  /** Whether a device has deliberate state worth preserving during a cleanup.
-   *  Passive mesh sightings remain "signals" until they gain a relationship,
-   *  fleet/CEC/room/attachment/route history, a deliberate name, or the user
-   *  explicitly keeps them. */
-  isKnownDevice(node: MeshNode): boolean {
-    if (node.kind === "this" || this.isMe(node.id)) return true;
-    if (node.relationship.kind !== "unclaimed") return true;
-    if (this.isFleetMember(node.id) || (!!node.owner && this.isMe(node.owner))) return true;
-    if (this.isCecCustomer(node.id)) return true;
-    if (this.rememberedDevices.some((id) => sameMachine(id, node.id))) return true;
-    if (node.hostname?.trim() && node.label.trim() !== node.hostname.trim()) return true;
+  /** The same reason displayed in Settings protects the row during cleanup.
+   * A peer can choose its own display name. That alone isn't a relationship. */
+  deviceRetention(node: MeshNode): string | null {
+    if (node.kind === "this" || this.isLocalMachine(node.id)) return "This device";
+    if (this.isFleetMember(node.id)) return "Fleet member";
+    if (this.directConnection(node.id)) return "Connected fleet";
+    if (node.relationship.kind === "shared") return "Shared access";
+    if (node.relationship.kind !== "unclaimed" || (!!node.owner && this.isMe(node.owner))) return "Owned device";
+    if (this.isCecCustomer(node.id) || this.cecGrantList.some(g => sameMachine(g.technician, node.id))) return "Support connection";
+    if (node.claimable) return "Ready to claim";
+    if (this.rememberedDevices.some((id) => sameMachine(id, node.id))) return "Saved by you";
     if (
       this.rooms.some(
         (room) =>
           (!!room.owner && sameMachine(room.owner, node.id)) ||
           room.members.some((member) => sameMachine(member, node.id)),
       )
-    ) return true;
+    ) return "Chat member";
     if (
       this.catalog.nodes.some(
         (candidate) =>
@@ -10016,12 +10032,13 @@ class AppStore {
           !!candidate.kvm?.attachedTo &&
           (sameMachine(candidate.id, node.id) || sameMachine(candidate.kvm.attachedTo, node.id)),
       )
-    ) return true;
-    return this.catalog.routes.some(
+    ) return "KVM attachment";
+    if (this.catalog.routes.some(
       (route) =>
         sameMachine(this.capNodeOf(route.from), node.id) ||
         sameMachine(this.capNodeOf(route.to), node.id),
-    );
+    )) return "Session";
+    return null;
   }
 
   /** Promote a passive discovery to the durable Known devices list. */
@@ -10030,6 +10047,18 @@ class AppStore {
     if (this.rememberedDevices.some((id) => sameMachine(id, canon))) return;
     this.rememberedDevices = [...this.rememberedDevices, canon];
     this.persistRememberedDevices();
+    const node = this.nodeByCanonical(canon);
+    if (!node || this.isCecOnlyNode(node)) return;
+    const local = canonicalNodeId(this.localId);
+    if (local && local !== "this") this.deviceHistory.open(local, new Set(this.rememberedDevices), Date.now());
+    const when = this.devicePresence.get(canon)?.connectedAt ?? this.deviceNotes.get(canon)?.seen ?? 0;
+    this.deviceNotes = this.deviceHistory.observe([[canon, node]], new Set(this.rememberedDevices), when);
+  }
+
+  unrememberDevice(nodeId: string) {
+    this.rememberedDevices = this.rememberedDevices.filter(id => !sameMachine(id, nodeId));
+    this.persistRememberedDevices();
+    this.deviceNotes = this.deviceHistory.forget(canonicalNodeId(nodeId));
   }
 
   private persistRememberedDevices() {
@@ -10079,6 +10108,7 @@ class AppStore {
     }
     // Drop it (and any other view of the same machine) from the local graph.
     this.devicePresence.delete(canonicalNodeId(nodeId));
+    this.deviceNotes = this.deviceHistory.forget(canonicalNodeId(nodeId));
     this.fleetProfiles.forget(canonicalNodeId(nodeId));
     this.profileDetails = this.fleetProfiles.records;
     this.catalog.nodes = this.catalog.nodes.filter((n) => !sameMachine(n.id, nodeId));
@@ -10101,17 +10131,15 @@ class AppStore {
   /** Forget only passive discoveries. The caller presents the exact count and
    *  confirmation; this re-checks the predicate at execution time so a node
    *  that became known while the button was armed is never swept. */
-  async forgetDiscoveredDevices() {
-    const signals = this.catalog.nodes.filter(
-      (node) => node.kind !== "this" && !this.isMe(node.id) && !this.isKnownDevice(node),
-    );
+  async forgetDiscoveredDevices(ids: string[]) {
     let removed = 0;
-    for (const node of signals) {
-      if (this.isKnownDevice(node)) continue;
+    for (const id of new Set(ids.map(canonicalNodeId))) {
+      const node = this.nodeByCanonical(id);
+      if (!node || node.online || node.recentlyConnected || this.isCecOnlyNode(node) || this.deviceRetention(node)) continue;
       if (await this.forgetNodeLocal(node.id, true)) removed += 1;
     }
     if (removed > 0) {
-      this.toast("ok", `Forgot ${removed} discovered ${removed === 1 ? "signal" : "signals"}`);
+      this.toast("ok", `Forgot ${removed} offline ${removed === 1 ? "device" : "devices"}`);
       void this.loadCec();
     }
   }
@@ -10822,9 +10850,7 @@ class AppStore {
       await requestNodeRefresh(nodeId);
       await this.syncMeshGraph();
       await this.refreshSession();
-      // Re-request its exposed sites (the backend gates this to managed peers;
-      // a refusal is harmless).
-      void siteRemoteList(nodeId);
+      // refresh_node already requests the peer's Sites under its rate limit.
       this.toast("info", `Refreshing ${n.label}…`);
     } catch {
       this.endRefresh(canon);

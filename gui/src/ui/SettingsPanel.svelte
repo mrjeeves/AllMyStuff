@@ -203,14 +203,12 @@
       flex-direction: column;
     }
     .rail {
-      width: 100%;
+      width: calc(100% - 3.1rem);
       flex-direction: row;
       align-items: center;
       gap: 0.3rem;
       padding: 0.55rem 0.6rem;
-      /* The ✕ floats in the panel's top-right corner - keep the strip's
-         tail from scrolling underneath it. */
-      padding-right: 3rem;
+      /* Reserve the close button's column even midway through a scroll. */
       border-right: none;
       border-bottom: 1px solid var(--line);
       overflow-x: auto;

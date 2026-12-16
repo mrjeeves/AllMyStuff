@@ -152,7 +152,7 @@ The detailed native-drive and KVM media behavior is documented in
 |---|---|
 | **Venue** | Virtual places for devices to gather and signal to each other. |
 | **Mesh** | Signal names that devices gather under at venues. |
-| **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. |
+| **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. Owners can also [delegate management to another fleet](docs/external-managers.md). |
 | **Share** | Access to selected resources from one device, granted to another fleet. Each direction is managed separately. |
 | **Room** | A shared session where invited members can use only the capabilities offered to that room. |
 

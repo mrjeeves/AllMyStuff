@@ -1,12 +1,10 @@
 <script lang="ts">
-  // Fleet pane: the "Owned" roster: the devices you've claimed, linked by a
-  // single shared key gossiped between them. For now this only groups your
-  // machines internally; a later edition lets you hand that key to other
-  // things.
+  // Fleet roles and external management links have separate trust boundaries.
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { displayName } from "../../types";
   import NetworkServers from "./NetworkServers.svelte";
+  import FleetManagers from "./FleetManagers.svelte";
   import {
     fleetMfaStatus,
     fleetMfaEnroll,
@@ -213,12 +211,7 @@
     app.focusNode(device);
   }
 
-  // Roles are layered: promote stages a member up to Manager, then a Manager to
-  // co-owner, with a matching step-down. The mesh layer (MyOwnMesh's closed-
-  // network governance) is the authority, so the buttons are gated to exactly
-  // what it enforces: only an owner can grant or withdraw a manager or owner,
-  // and an owner or manager can evict a member: and we just float the signed
-  // proposal for the daemon to ratify.
+  // The daemon checks every role proposal against signed governance.
   function promoteToManager(device: string) {
     void app.grantFleetRole(device, "manager");
   }
@@ -461,6 +454,12 @@
       </section>
     {/if}
 
+    {#if hasKey && !app.browserWorkspace && (app.myFleetRole === "owner" || app.myFleetRole === "manager")}
+      {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
+        <FleetManagers />
+      {/key}
+    {/if}
+
     <section class="block">
       <h4>{members.length} device{members.length === 1 ? "" : "s"} in your fleet</h4>
       <ul class="members">
@@ -504,17 +503,12 @@
                   {isHubDraft(m.device) ? "⬢ Hub ✓" : "⬢ Hub"}
                 </button>
               {/if}
-              <!-- Controls reflect what the mesh layer actually enforces (these
-                   are MyOwnMesh's closed-network roles): only an owner can make
-                   or withdraw managers and owners; a manager (controller) can
-                   only evict a member; a member changes nothing. Evicting an
-                   owner outright needs every owner's consent, so it isn't
-                   offered: step an owner down to manager first, then evict. -->
+              <!-- Direct owners control ownership. Managers can manage their own tier. -->
               {#if !isSelf}
                 {@const iOwn = app.myFleetRole === "owner"}
                 {@const iManage = iOwn || app.myFleetRole === "manager"}
                 {#if isKvm}
-                  {#if (isManager && iOwn) || (!isOwner && !isManager && iManage)}
+                  {#if !isOwner && iManage}
                     <button
                       class="kick"
                       class:armed={armed === m.device}
@@ -528,7 +522,7 @@
                   {#if iOwn}
                     <button
                       class="role-btn down"
-                      title="Step this co-owner back down to manager: they keep authority to admit members, but lose owner authority. (Evicting an owner outright needs every owner's consent, so step them down first.)"
+                      title="Step this owner down to manager. They keep member management rights."
                       onclick={() => demoteToManager(m.device)}
                     >
                       ⤓ Make manager
@@ -539,10 +533,13 @@
                     <button
                       class="role-btn up"
                       title="Promote this manager to a co-owner: full fleet authority alongside you. Only an owner can make an owner."
-                      onclick={() => promoteToOwner(m.device)}
+                      class:armed={armed === m.device + ":owner"}
+                      onclick={() => confirmThen(m.device + ":owner", () => promoteToOwner(m.device))}
                     >
-                      ★ Make owner
+                      {armed === m.device + ":owner" ? "Confirm owner?" : "★ Make owner"}
                     </button>
+                  {/if}
+                  {#if iManage}
                     <button
                       class="role-btn down"
                       title="Withdraw this manager back to a plain member: they keep fleet membership but lose authority to admit members."
@@ -561,9 +558,15 @@
                   {/if}
                 {:else}
                   {#if iOwn}
+                    <button class="role-btn up" class:armed={armed === m.device + ":owner"}
+                      onclick={() => confirmThen(m.device + ":owner", () => promoteToOwner(m.device))}>
+                      {armed === m.device + ":owner" ? "Confirm owner?" : "★ Make owner"}
+                    </button>
+                  {/if}
+                  {#if iManage}
                     <button
                       class="role-btn up"
-                      title="Promote this member to a manager: they can admit members. Promote again afterwards to make them a co-owner. (Only an owner can promote.)"
+                      title="Managers can add or remove devices and manage other managers."
                       onclick={() => promoteToManager(m.device)}
                     >
                       ★ Make manager
@@ -587,13 +590,12 @@
       </ul>
       {#if app.myFleetRole === "manager"}
         <p class="hint">
-          As a manager you can evict a member; promoting and withdrawing roles
-          is the owner's call. This device can leave on its own below.
+          You can admit devices, change managers and remove members or managers.
+          Only direct owners can change ownership or grant external access.
         </p>
       {:else if app.myFleetRole !== "owner"}
         <p class="hint">
-          Only an owner can change roles; an owner or a manager can evict a
-          member. This device can leave on its own below.
+          Owners and managers can manage members. This device can leave on its own below.
         </p>
       {/if}
     </section>

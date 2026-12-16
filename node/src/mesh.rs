@@ -98,6 +98,7 @@ mod toolbox_mesh;
 
 mod fleetfiles_sync;
 mod inventory_cache;
+mod management;
 
 pub struct Mesh {
     client: Arc<ControlClient>,
@@ -338,6 +339,7 @@ pub struct Mesh {
     /// other ownership arms already apply. In-memory only: a claim interrupted
     /// by a restart simply needs re-issuing.
     pending_claims: Mutex<HashMap<String, Instant>>,
+    management: management::Management,
     /// Latest passive clock-skew sample per peer (ms; positive = the peer's
     /// wall clock reads ahead of ours) with when it landed, from the
     /// `sent_at` stamp presence adverts carry. Fed to the network verdict in
@@ -2500,6 +2502,7 @@ impl Mesh {
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
             pending_claims: Mutex::new(HashMap::new()),
+            management: management::Management::default(),
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
             self_update_inflight: AtomicBool::new(false),
@@ -4827,6 +4830,7 @@ impl Mesh {
             && !matches!(
                 channel,
                 direct::CHANNEL
+                    | management::CHANNEL
                     | chat::CHANNEL
                     | CHANNEL_ROOMS
                     | CHANNEL_PRESENCE
@@ -4834,6 +4838,10 @@ impl Mesh {
                     | CHANNEL_MEDIA
             )
         {
+            return;
+        }
+        if channel == management::CHANNEL {
+            self.receive_management(network, from, payload);
             return;
         }
         if channel == chat::CHANNEL {
@@ -13966,6 +13974,15 @@ impl Mesh {
         device: String,
         code: Option<String>,
     ) -> Result<(), String> {
+        self.kick_as(device, code, None).await
+    }
+
+    async fn kick_as(
+        self: &Arc<Self>,
+        device: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
+    ) -> Result<(), String> {
         let network = self
             .ownership
             .fleet_network_id()
@@ -13984,6 +14001,8 @@ impl Mesh {
         {
             return Err("only a fleet owner or a manager can remove a device".into());
         }
+        self.check_owner_edit(&network, &device, false, delegated_on)
+            .await?;
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
         // network must still match the role check above.
@@ -14107,8 +14126,8 @@ impl Mesh {
 
     /// Front-end command: grant `device` a fleet role. `role` is the UI term
     /// — "manager" (a controller: can admit members) or "owner" (full
-    /// authority, co-signs governance). Authoring a role grant is an owner
-    /// authority act on the closed network; the daemon enforces the quorum and
+    /// authority, co-signs governance). Managers may grant manager rights.
+    /// The daemon enforces the quorum and
     /// rejects the proposal if this device lacks the authority, so we just
     /// float it and surface any refusal. The roster's role projection updates
     /// once it ratifies, and the GUI refreshes from `allmystuff://owned`.
@@ -14117,6 +14136,16 @@ impl Mesh {
         device: String,
         role: String,
         code: Option<String>,
+    ) -> Result<(), String> {
+        self.grant_as(device, role, code, None).await
+    }
+
+    async fn grant_as(
+        self: &Arc<Self>,
+        device: String,
+        role: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
     ) -> Result<(), String> {
         let network = self
             .ownership
@@ -14128,6 +14157,8 @@ impl Mesh {
             "owner" => "owner",
             other => return Err(format!("unknown fleet role: {other}")),
         };
+        self.check_owner_edit(&network, &device, role == "owner", delegated_on)
+            .await?;
         let target = pubkey_part(&device).to_string();
         tracing::info!("granting {role} to {} on {network}", short_id(&device));
         let resp = self
@@ -14226,11 +14257,22 @@ impl Mesh {
         device: String,
         code: Option<String>,
     ) -> Result<(), String> {
+        self.revoke_as(device, code, None).await
+    }
+
+    async fn revoke_as(
+        self: &Arc<Self>,
+        device: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
+    ) -> Result<(), String> {
         let network = self
             .ownership
             .fleet_network_id()
             .ok_or("this device isn't in a fleet")?;
         let target = pubkey_part(&device).to_string();
+        self.check_owner_edit(&network, &device, false, delegated_on)
+            .await?;
         tracing::info!("revoking role from {} on {network}", short_id(&device));
         let resp = self
             .client
@@ -14385,6 +14427,7 @@ impl Mesh {
     async fn subscribe_channels(&self, client_id: ClientId, networks: &[String]) {
         let channels = [
             direct::CHANNEL,
+            management::CHANNEL,
             chat::CHANNEL,
             CHANNEL_PRESENCE,
             CHANNEL_LOCAL_CLAIM_PRESENCE,

@@ -1707,6 +1707,10 @@ pub async fn dispatch(
             let name: String = try_arg!(arg(a, "name"));
             json_result(mesh.fleet_set_name(name).await)
         }
+        "fleet_management" => {
+            let input: Value = try_arg!(arg(a, "input"));
+            json_result(mesh.fleet_management(input).await)
+        }
         "fleet_grant_role" => {
             let device: String = try_arg!(arg(a, "device"));
             let role: String = try_arg!(arg(a, "role"));

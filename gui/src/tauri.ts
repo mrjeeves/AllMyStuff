@@ -2446,8 +2446,12 @@ export async function fleetSetName(name: string): Promise<void> {
   await invoke("fleet_set_name", { name });
 }
 
+export function fleetManagement<T>(input: Record<string, unknown>): Promise<T> {
+  return requiredInvoke<T>("fleet_management", { input });
+}
+
 /** Grant a fleet member a role: "manager" (a controller — can admit members)
- *  or "owner" (full authority). Owner-only; the daemon enforces the quorum and
+ *  or "owner" (full authority). The daemon enforces the quorum and
  *  throws with the reason when refused. `code` is the custody second factor
  *  when fleet MFA is enrolled. */
 export async function fleetGrantRole(
@@ -2460,7 +2464,7 @@ export async function fleetGrantRole(
   await invoke("fleet_grant_role", { device, role, code: code ?? null });
 }
 
-/** Withdraw a fleet member's role — back to a plain member. Owner-only; throws
+/** Withdraw a fleet member's role — back to a plain member. Throws
  *  with the reason when refused. `code` is the custody second factor when
  *  fleet MFA is enrolled. */
 export async function fleetRevokeRole(

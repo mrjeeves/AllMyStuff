@@ -4072,8 +4072,17 @@ async fn fleet_set_name(state: State<'_, AppState>, name: String) -> Result<(), 
     Ok(())
 }
 
-/// Grant a fleet member a role: "manager" (controller) or "owner". Owner-only;
-/// the daemon enforces the closed network's quorum.
+#[tauri::command]
+async fn fleet_management(state: State<'_, AppState>, input: Value) -> Result<Value, String> {
+    state
+        .node
+        .request("fleet_management", json!({ "input": input }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Grant a fleet member a role: "manager" (controller) or "owner".
+/// The daemon enforces the closed network's quorum.
 #[tauri::command]
 async fn fleet_grant_role(
     state: State<'_, AppState>,
@@ -4092,7 +4101,7 @@ async fn fleet_grant_role(
     Ok(())
 }
 
-/// Withdraw a fleet member's role, back to a plain member. Owner-only. `code`
+/// Withdraw a fleet member's role, back to a plain member. `code`
 /// is the custody second factor when fleet MFA is enrolled.
 #[tauri::command]
 async fn fleet_revoke_role(
@@ -6295,6 +6304,7 @@ fn main() {
             fleet_set_name,
             fleet_start,
             fleet_grant_role,
+            fleet_management,
             fleet_revoke_role,
             fleet_set_hubs,
             fleet_mfa_status,

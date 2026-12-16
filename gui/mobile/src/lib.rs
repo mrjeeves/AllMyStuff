@@ -237,6 +237,7 @@ pub fn run() {
             commands::fleet_set_name,
             commands::fleet_start,
             commands::fleet_grant_role,
+            commands::fleet_management,
             commands::fleet_revoke_role,
             commands::fleet_set_hubs,
             commands::fleet_mfa_status,

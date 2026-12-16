@@ -1,0 +1,1029 @@
+//! External fleet managers. A link designates ONE signing device, so unlink
+//! does not depend on an offline replica learning that a grant was withdrawn.
+//! The source owner vouches for its own signed roles. Each further hop is
+//! always manager-level. No delegated action can edit trust or assign owners.
+use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+pub(super) const CHANNEL: &str = "allmystuff/management/v1";
+const MAX_LINKS: usize = 100;
+const MAX_HOPS: usize = 5;
+const DENIED: &str = "No active manager access for this device and fleet";
+const STALE: &str = "Fleet or access changed. Refresh and try again.";
+type Answer = Result<Value, String>;
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+struct Contact {
+    peer: String,
+    fleet: String,
+    name: String,
+}
+impl Contact {
+    fn valid(&self) -> bool {
+        self.peer.len() == 52
+            && self
+                .peer
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
+            && self.fleet.len() == 64
+            && self.fleet.bytes().all(|c| c.is_ascii_hexdigit())
+            && self.name.len() <= 256
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Invite {
+    contact: Contact,
+    secret: String,
+}
+impl Invite {
+    fn decode(code: &str) -> Result<Self, String> {
+        let bad = "Paste a current manager code from the other fleet's owner.";
+        let body = code
+            .trim()
+            .strip_prefix("ams-m1-")
+            .filter(|s| s.len() <= 1024)
+            .ok_or(bad)?;
+        let bytes = URL_SAFE_NO_PAD.decode(body).map_err(|_| bad)?;
+        let ticket: Invite = serde_json::from_slice(&bytes).map_err(|_| bad)?;
+        if !ticket.contact.valid() || !valid_id(&ticket.secret) {
+            return Err(bad.into());
+        }
+        Ok(ticket)
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Link {
+    id: String,
+    contact: Contact,
+    // Set only for a grant. A return address confers no authority.
+    issuer: String,
+    include: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Book {
+    fleet: String,
+    peer: String,
+    grants: Vec<Link>,
+    destinations: Vec<Link>,
+}
+impl Book {
+    fn scope(&self, home: &Contact) -> bool {
+        self.fleet == home.fleet && self.peer == home.peer
+    }
+    fn insert(&mut self, link: Link, grant: bool) -> Result<(), String> {
+        let entries = if grant {
+            &mut self.grants
+        } else {
+            &mut self.destinations
+        };
+        if entries.iter().any(|e| {
+            e.contact.fleet == link.contact.fleet && (grant || e.contact.peer != link.contact.peer)
+        }) {
+            return Err("Already linked. Remove the current link before changing devices.".into());
+        }
+        entries.retain(|e| e.contact.fleet != link.contact.fleet);
+        if entries.len() >= MAX_LINKS {
+            return Err("This signing device already has 100 fleets.".into());
+        }
+        entries.push(link);
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Admin {
+    Settings,
+    Add { code: String, include: bool },
+    Include { id: String, include: bool },
+    Remove { id: String },
+    Forget { id: String },
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Task {
+    Browse,
+    Promote { device: String },
+    Demote { device: String },
+    Evict { device: String },
+    Claim { device: String },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum RequestBody {
+    Admin {
+        fleet: String,
+        edit: Admin,
+    },
+    Pair {
+        ticket: Invite,
+        destination: Contact,
+        id: String,
+    },
+    Start {
+        fleet: String,
+        route: Vec<String>,
+        task: Task,
+    },
+    Forward {
+        fleet: String,
+        via: Vec<String>,
+        id: String,
+        manager: bool,
+        route: Vec<String>,
+        task: Task,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Packet {
+    Ask { nonce: String, body: RequestBody },
+    Reply { nonce: String, result: Answer },
+}
+
+fn random_id() -> Result<String, String> {
+    let mut bytes = [0; 24];
+    getrandom::getrandom(&mut bytes).map_err(|_| "Couldn't generate a secure manager code")?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+type Pending = HashMap<(String, String), oneshot::Sender<Answer>>;
+pub(super) struct Management {
+    pending: Mutex<Pending>,
+    invite: Mutex<Option<(Instant, Invite)>>,
+    seen: Mutex<HashMap<(String, String), Instant>>,
+    incoming: Arc<Semaphore>,
+    edit: tokio::sync::Mutex<()>,
+}
+impl Default for Management {
+    fn default() -> Self {
+        Self {
+            pending: Default::default(),
+            invite: Default::default(),
+            seen: Default::default(),
+            incoming: Arc::new(Semaphore::new(12)),
+            edit: Default::default(),
+        }
+    }
+}
+
+fn path() -> Result<PathBuf, String> {
+    allmystuff_protocol::myownmesh_state_dir()
+        .map(|dir| dir.join("allmystuff-managers.json"))
+        .ok_or_else(|| "No fleet settings directory".into())
+}
+fn load(home: &Contact) -> Result<Book, String> {
+    let empty = || Book {
+        fleet: home.fleet.clone(),
+        peer: home.peer.clone(),
+        ..Default::default()
+    };
+    let raw = match std::fs::read(path()?) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(empty()),
+        Err(e) => return Err(format!("Couldn't read manager settings: {e}")),
+    };
+    let book: Book = serde_json::from_slice(&raw).map_err(|_| "Couldn't read manager settings")?;
+    Ok(if book.scope(home) { book } else { empty() })
+}
+fn save(book: &Book) -> Result<(), String> {
+    let bytes = serde_json::to_vec(book).map_err(|e| e.to_string())?;
+    crate::persist::write_atomic(&path()?, &bytes)
+        .map_err(|e| format!("Couldn't save manager settings: {e}"))
+}
+
+type Roles = BTreeMap<String, String>;
+fn role<'a>(roles: &'a Roles, device: &str) -> Option<&'a str> {
+    roles.get(pubkey_part(device)).map(String::as_str)
+}
+fn manager(roles: &Roles, device: &str) -> Result<bool, String> {
+    match role(roles, device) {
+        Some("owner") => Ok(false),
+        Some("controller") => Ok(true),
+        _ => Err(DENIED.into()),
+    }
+}
+
+// A path is chosen by the operator. No recursive fan-out or transferring
+// rosters to walk a trust graph. Cost is independent of the number of owners.
+fn check_path(home: &str, via: &[String], route: &[String]) -> Result<(), String> {
+    let mut seen = HashSet::from([home]);
+    if via.len() + route.len() > MAX_HOPS
+        || via.iter().any(|v| !seen.insert(v))
+        || route.iter().any(|id| !valid_id(id))
+    {
+        return Err("Choose a path of at most five different fleets".into());
+    }
+    Ok(())
+}
+
+fn authorize(
+    book: &Book,
+    roles: &Roles,
+    from: &str,
+    id: &str,
+    via: &[String],
+    is_manager: bool,
+) -> Result<(), String> {
+    let link = book
+        .grants
+        .iter()
+        .find(|e| e.id == id && e.contact.peer == from && Some(&e.contact.fleet) == via.last())
+        .ok_or(DENIED)?;
+    if role(roles, &link.issuer) != Some("owner") || (is_manager || via.len() > 1) && !link.include
+    {
+        return Err(DENIED.into());
+    }
+    Ok(())
+}
+
+impl Mesh {
+    // Check both the current and proposed tier. Granting manager to an
+    // existing owner would otherwise be an ownership change too.
+    pub(super) async fn check_owner_edit(
+        &self,
+        network: &str,
+        target: &str,
+        promote_owner: bool,
+        delegated_on: Option<&str>,
+    ) -> Result<(), String> {
+        let home = self.manager_home()?;
+        let roles = self.manager_roles(&home).await?;
+        if self.fleet_network_id().as_deref() != Some(network)
+            || delegated_on.is_some_and(|expected| expected != network)
+        {
+            return Err(STALE.into());
+        }
+        if (promote_owner || role(&roles, target) == Some("owner"))
+            && (delegated_on.is_some() || manager(&roles, &home.peer)?)
+        {
+            return Err("Only direct owners can change ownership".into());
+        }
+        Ok(())
+    }
+
+    fn manager_home(&self) -> Result<Contact, String> {
+        let local = self.local_node_id().ok_or("Mesh is starting")?;
+        let home = Contact {
+            peer: pubkey_part(&local).into(),
+            fleet: self.ownership.fleet_display_id(),
+            name: self.ownership.fleet_name().chars().take(64).collect(),
+        };
+        if !home.valid() {
+            return Err("Join a fleet first".into());
+        }
+        Ok(home)
+    }
+    async fn manager_roles(&self, home: &Contact) -> Result<Roles, String> {
+        let network = self.fleet_network_id().ok_or(STALE)?;
+        let data = self
+            .client
+            .request(&Request::GovernanceState {
+                network: network.clone(),
+            })
+            .await
+            .ok()
+            .filter(|r| r.ok)
+            .and_then(|r| r.data)
+            .ok_or(STALE)?;
+        let state = &data["state"];
+        if state["network_id"] != network
+            || state["kind"] != "closed"
+            || self.manager_home()? != *home
+        {
+            return Err(STALE.into());
+        }
+        let mut roles = Roles::new();
+        for (device, level) in state["roles"].as_object().ok_or(STALE)? {
+            if roles
+                .insert(
+                    pubkey_part(device).to_string(),
+                    level.as_str().ok_or(STALE)?.into(),
+                )
+                .is_some()
+            {
+                return Err(STALE.into());
+            }
+        }
+        manager(&roles, &home.peer)?;
+        Ok(roles)
+    }
+
+    async fn send_management(&self, network: &str, peer: &str, packet: &Packet) -> bool {
+        let Ok(payload) = serde_json::to_value(packet) else {
+            return false;
+        };
+        let request = Request::ChannelSendTo {
+            network: network.into(),
+            channel: CHANNEL.into(),
+            peer: peer.into(),
+            payload,
+        };
+        matches!(self.client.request(&request).await, Ok(r) if r.ok)
+    }
+
+    async fn call_manager(&self, peer: &str, body: RequestBody) -> Answer {
+        let nonce = random_id()?;
+        let key = (peer.to_string(), nonce.clone());
+        let packet = Packet::Ask { nonce, body };
+        let (tx, rx) = oneshot::channel();
+        self.management.pending.lock().insert(key.clone(), tx);
+        // Cancellation must not leak the waiter, even if the IPC client disconnects.
+        struct Guard<'a>(&'a Mutex<Pending>, (String, String));
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.lock().remove(&self.1);
+            }
+        }
+        let _guard = Guard(&self.management.pending, key);
+        let send = async {
+            self.ensure_peer_link(peer).await;
+            for network in self.peer_network_candidates(peer) {
+                if self.send_management(&network, peer, &packet).await {
+                    return rx.await.map_err(|_| "Manager disconnected")?;
+                }
+            }
+            Err("Can't reach the signing device. Check that it's online and connected.".into())
+        };
+        tokio::time::timeout(Duration::from_secs(15), send)
+            .await
+            .map_err(|_| "No reply. Check both devices and refresh before trying again.")?
+    }
+
+    pub(super) fn receive_management(
+        self: &Arc<Self>,
+        network: String,
+        from: String,
+        value: Value,
+    ) {
+        let peer = pubkey_part(&from).to_string();
+        if peer.is_empty()
+            || peer.len() > 128
+            || peer
+                == self
+                    .local_node_id()
+                    .as_deref()
+                    .map(pubkey_part)
+                    .unwrap_or("")
+        {
+            return;
+        }
+        let Ok(packet) = serde_json::from_value::<Packet>(value) else {
+            return;
+        };
+        let (nonce, body) = match packet {
+            Packet::Reply { nonce, result } => {
+                if let Some(tx) = self.management.pending.lock().remove(&(peer, nonce)) {
+                    let _ = tx.send(result);
+                }
+                return;
+            }
+            Packet::Ask { nonce, body } => (nonce, body),
+        };
+        if !valid_id(&nonce) {
+            return;
+        }
+        let Ok(permit) = self.management.incoming.clone().try_acquire_owned() else {
+            return;
+        };
+        {
+            let mut seen = self.management.seen.lock();
+            seen.retain(|_, t| t.elapsed() < Duration::from_secs(90));
+            if seen.len() >= 1024
+                || seen
+                    .insert((peer.clone(), nonce.clone()), Instant::now())
+                    .is_some()
+            {
+                return;
+            }
+        }
+        let mesh = self.clone();
+        crate::spawn(async move {
+            let _permit = permit;
+            let result = mesh.answer_management(&peer, body).await;
+            mesh.send_management(&network, &peer, &Packet::Reply { nonce, result })
+                .await;
+        });
+    }
+
+    pub(crate) async fn fleet_management(self: &Arc<Self>, input: Value) -> Answer {
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        enum Local {
+            Invite,
+            Cancel,
+            Preview {
+                code: String,
+            },
+            Settings {
+                gateway: String,
+                edit: Admin,
+            },
+            Manage {
+                gateway: String,
+                route: Vec<String>,
+                task: Task,
+            },
+        }
+        let home = self.manager_home()?;
+        let (gateway, body) =
+            match serde_json::from_value(input).map_err(|_| "Invalid management command")? {
+                Local::Invite => {
+                    if manager(&self.manager_roles(&home).await?, &home.peer)? {
+                        return Err(DENIED.into());
+                    }
+                    let ticket = Invite {
+                        contact: home,
+                        secret: random_id()?,
+                    };
+                    let code = URL_SAFE_NO_PAD
+                        .encode(serde_json::to_vec(&ticket).map_err(|e| e.to_string())?);
+                    *self.management.invite.lock() = Some((Instant::now(), ticket));
+                    return Ok(json!({"code":format!("ams-m1-{code}")}));
+                }
+                Local::Cancel => {
+                    self.management.invite.lock().take();
+                    return Ok(Value::Null);
+                }
+                Local::Preview { code } => {
+                    let ticket = Invite::decode(&code)?;
+                    if ticket.contact.fleet == home.fleet {
+                        return Err("Choose another fleet".into());
+                    }
+                    return Ok(json!(ticket.contact));
+                }
+                Local::Settings { gateway, edit } => (
+                    gateway,
+                    RequestBody::Admin {
+                        fleet: home.fleet.clone(),
+                        edit,
+                    },
+                ),
+                Local::Manage {
+                    gateway,
+                    route,
+                    task,
+                } => (
+                    gateway,
+                    RequestBody::Start {
+                        fleet: home.fleet.clone(),
+                        route,
+                        task,
+                    },
+                ),
+            };
+        let gateway = pubkey_part(&gateway);
+        if gateway == home.peer {
+            self.answer_management(&home.peer, body).await
+        } else {
+            // Never send a pairing code to an unverified, UI-supplied intermediary.
+            manager(&self.manager_roles(&home).await?, gateway)?;
+            self.call_manager(gateway, body).await
+        }
+    }
+
+    async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
+        let home = self.manager_home()?;
+        let (via, mut route, task, as_manager) = match body {
+            RequestBody::Pair {
+                ticket,
+                destination,
+                id,
+            } => {
+                if !destination.valid()
+                    || destination.peer != from
+                    || destination.fleet == home.fleet
+                    || ticket.contact != home
+                    || !valid_id(&id)
+                {
+                    return Err(DENIED.into());
+                }
+                let _lock = self.management.edit.lock().await;
+                if manager(&self.manager_roles(&home).await?, &home.peer)? {
+                    return Err(DENIED.into());
+                }
+                let mut slot = self.management.invite.lock();
+                if !slot.as_ref().is_some_and(|(since, active)| {
+                    since.elapsed() < Duration::from_secs(600) && active == &ticket
+                }) {
+                    return Err("Manager code expired or already used. Ask for a new one.".into());
+                }
+                let mut book = load(&home)?;
+                book.insert(
+                    Link {
+                        id,
+                        contact: destination,
+                        issuer: String::new(),
+                        include: false,
+                    },
+                    false,
+                )?;
+                save(&book)?;
+                slot.take();
+                return Ok(json!(home));
+            }
+            RequestBody::Admin { fleet, edit } => {
+                if fleet != home.fleet {
+                    return Err(DENIED.into());
+                }
+                return self.manage_links(&home, from, edit).await;
+            }
+            RequestBody::Start { fleet, route, task } => {
+                if fleet != home.fleet {
+                    return Err(DENIED.into());
+                }
+                let roles = self.manager_roles(&home).await?;
+                let level = manager(&roles, from)?;
+                if manager(&roles, &home.peer)? {
+                    return Err("Select the owner device that made the manager code".into());
+                }
+                if route.is_empty() {
+                    if !matches!(task, Task::Browse) {
+                        return Err(DENIED.into());
+                    }
+                    return Ok(
+                        json!({"home":home,"destinations":load(&home)?.destinations,"devices":[]}),
+                    );
+                }
+                (Vec::new(), route, task, level)
+            }
+            RequestBody::Forward {
+                fleet,
+                via,
+                id,
+                manager: is_manager,
+                route,
+                task,
+            } => {
+                if home.fleet != fleet {
+                    return Err(DENIED.into());
+                }
+                check_path(&home.fleet, &via, &route)?;
+                // Serialize local changes with edits so a pending request has to
+                // re-read policy after a revoke. Do not hold across remote hops.
+                let _lock = self.management.edit.lock().await;
+                let book = load(&home)?;
+                let roles = self.manager_roles(&home).await?;
+                authorize(&book, &roles, from, &id, &via, is_manager)?;
+                if route.is_empty() {
+                    tracing::info!(source=%short_id(from),via=via.len(),?task,"delegated fleet management");
+                    return self.manage_roster(&home, &roles, &book, task).await;
+                }
+                if manager(&roles, &home.peer)? {
+                    return Err(DENIED.into());
+                }
+                (via, route, task, true)
+            }
+        };
+        check_path(&home.fleet, &via, &route)?;
+        let id = route.remove(0);
+        let link = load(&home)?
+            .destinations
+            .into_iter()
+            .find(|l| l.id == id)
+            .ok_or(STALE)?;
+        if via.contains(&link.contact.fleet) {
+            return Err("This route returns to a fleet already visited".into());
+        }
+        let mut via = via;
+        via.push(home.fleet);
+        self.call_manager(
+            &link.contact.peer,
+            RequestBody::Forward {
+                fleet: link.contact.fleet,
+                via,
+                id,
+                manager: as_manager,
+                route,
+                task,
+            },
+        )
+        .await
+    }
+
+    async fn manage_links(self: &Arc<Self>, home: &Contact, from: &str, edit: Admin) -> Answer {
+        let _guard = self.management.edit.lock().await;
+        let roles = self.manager_roles(home).await?;
+        if manager(&roles, from)? {
+            return Err("Only a direct owner can change external access".into());
+        }
+        let mut book = load(home)?;
+        match edit {
+            Admin::Settings => {
+                return Ok(
+                    json!({"home":home,"grants":book.grants,"destinations":book.destinations,
+                "inactive":book.grants.iter().filter(|l|role(&roles,&l.issuer)!=Some("owner")).map(|l|&l.id).collect::<Vec<_>>()}),
+                )
+            }
+            Admin::Add { code, include } => {
+                let ticket = Invite::decode(&code)?;
+                if ticket.contact.fleet == home.fleet || ticket.contact.peer == home.peer {
+                    return Err("Choose a different fleet".into());
+                }
+                let id = random_id()?;
+                let contact = ticket.contact.clone();
+                book.insert(
+                    Link {
+                        id: id.clone(),
+                        contact: contact.clone(),
+                        issuer: from.into(),
+                        include,
+                    },
+                    true,
+                )?;
+                let response = self
+                    .call_manager(
+                        &contact.peer,
+                        RequestBody::Pair {
+                            ticket,
+                            destination: home.clone(),
+                            id,
+                        },
+                    )
+                    .await?;
+                if response != json!(contact) {
+                    return Err(STALE.into());
+                }
+            }
+            Admin::Include { id, include } => {
+                let link = book.grants.iter_mut().find(|l| l.id == id).ok_or(STALE)?;
+                link.include = include;
+                link.issuer = from.into();
+            }
+            Admin::Remove { id } => book.grants.retain(|l| l.id != id),
+            Admin::Forget { id } => book.destinations.retain(|l| l.id != id),
+        }
+        if manager(&self.manager_roles(home).await?, from)? {
+            return Err(STALE.into());
+        }
+        save(&book)?;
+        Ok(Value::Null)
+    }
+
+    async fn manage_roster(
+        self: &Arc<Self>,
+        home: &Contact,
+        roles: &Roles,
+        book: &Book,
+        task: Task,
+    ) -> Answer {
+        let network = self.fleet_network_id().ok_or(STALE)?;
+        let data = self
+            .client
+            .request(&Request::RosterList {
+                network: network.clone(),
+            })
+            .await
+            .ok()
+            .filter(|r| r.ok)
+            .and_then(|r| r.data)
+            .ok_or(STALE)?;
+        let mut devices = BTreeMap::new();
+        for row in data["roster"].as_array().ok_or(STALE)? {
+            let device = pubkey_part(row["device_id"].as_str().ok_or(STALE)?);
+            let level = role(roles, device)
+                .or_else(|| row["role"].as_str())
+                .unwrap_or("member");
+            let label = row["label"].as_str().unwrap_or("");
+            if !matches!(level, "member" | "controller" | "owner") {
+                return Err(STALE.into());
+            }
+            devices.insert(device.to_string(), (label.to_string(), level.to_string()));
+        }
+        for (peer, level) in roles {
+            devices
+                .entry(peer.clone())
+                .or_insert_with(|| (String::new(), level.clone()));
+        }
+        // Only devices the signer can normally claim, with the same local
+        // discovery and public-claim rules. No code or override crosses fleets.
+        let claimables = {
+            let state = self.state.lock();
+            state
+                .peer_claimable_networks
+                .keys()
+                .filter(|key| {
+                    claim_route(
+                        &state.peer_claimable_networks,
+                        key,
+                        self.ownership.public_claims_allowed(),
+                        None,
+                    )
+                    .is_ok()
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for peer in claimables {
+            devices
+                .entry(peer)
+                .or_insert_with(|| (String::new(), "available".into()));
+        }
+        let kvms: HashSet<String> = self
+            .state
+            .lock()
+            .session
+            .as_ref()
+            .map(|session| {
+                session
+                    .peers()
+                    .filter(|p| p.kvm.is_some())
+                    .map(|p| pubkey_part(p.node.as_str()).to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let target = match &task {
+            Task::Browse => {
+                let mut list = Vec::with_capacity(devices.len());
+                for (id, (name, level)) in &devices {
+                    let label = if !name.trim().is_empty() {
+                        name.clone()
+                    } else if *id == home.peer {
+                        self.profile_label().unwrap_or_default()
+                    } else {
+                        self.peer_label(&NodeId::from(id.as_str()))
+                    };
+                    list.push(json!({
+                        "id": id, "label": label, "role": level,
+                        "fixed": kvms.contains(id), "signer": *id == home.peer
+                    }));
+                }
+                let destinations = if manager(roles, &home.peer)? {
+                    &[][..]
+                } else {
+                    book.destinations.as_slice()
+                };
+                return Ok(json!({"home":home,"devices":list,"destinations":destinations}));
+            }
+            Task::Claim { device }
+            | Task::Promote { device }
+            | Task::Demote { device }
+            | Task::Evict { device } => device.clone(),
+        };
+        let (_, level) = devices.get(&target).ok_or(STALE)?;
+        if target == home.peer || !allowed(&task, level, kvms.contains(&target)) {
+            return Err(DENIED.into());
+        }
+        // Never accept an MFA code across fleets, nor send a Release before
+        // discovering the signer cannot authorize a change without one.
+        let status = self
+            .client
+            .request(&Request::GovernanceMfaStatus {
+                network: network.clone(),
+            })
+            .await
+            .ok()
+            .filter(|r| r.ok)
+            .and_then(|r| r.data)
+            .ok_or(STALE)?;
+        if status["enrolled"] != false {
+            return Err(
+                "This signer requires a local security code. Complete the change there.".into(),
+            );
+        }
+        if self.manager_roles(home).await? != *roles
+            || self.fleet_network_id().as_ref() != Some(&network)
+        {
+            return Err(STALE.into());
+        }
+        match task {
+            Task::Promote { .. } => {
+                self.grant_as(target, "manager".into(), None, Some(&network))
+                    .await?
+            }
+            Task::Demote { .. } => self.revoke_as(target, None, Some(&network)).await?,
+            Task::Evict { .. } => self.kick_as(target, None, Some(&network)).await?,
+            Task::Claim { .. } => self.claim(target).await?,
+            Task::Browse => unreachable!(),
+        }
+        Ok(Value::Null)
+    }
+}
+fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
+    match task {
+        Task::Promote { .. } => role == "member" && !fixed,
+        Task::Demote { .. } => role == "controller" && !fixed,
+        Task::Evict { .. } => matches!(role, "member" | "controller"),
+        Task::Claim { .. } => role == "available",
+        Task::Browse => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fleet(i: usize) -> Contact {
+        Contact {
+            peer: "a".repeat(52),
+            fleet: format!("{i:064x}"),
+            name: "Office".into(),
+        }
+    }
+    fn link(i: usize) -> Link {
+        Link {
+            id: random_id().unwrap(),
+            contact: fleet(i),
+            issuer: "direct".into(),
+            include: false,
+        }
+    }
+    fn roles() -> Roles {
+        Roles::from([
+            ("direct".into(), "owner".into()),
+            ("tech".into(), "controller".into()),
+            ("screen".into(), "member".into()),
+        ])
+    }
+    #[test]
+    fn invitations_pin_contact_and_carry_no_grant() {
+        let invite = Invite {
+            contact: fleet(1),
+            secret: random_id().unwrap(),
+        };
+        let code = format!(
+            "ams-m1-{}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&invite).unwrap())
+        );
+        assert!(Invite::decode(&code).unwrap() == invite);
+        assert!(Invite::decode("ordinary support number").is_err());
+        assert!(Invite::decode(&"0".repeat(4000)).is_err());
+        let book = Book {
+            destinations: vec![link(1)],
+            ..Default::default()
+        };
+        assert!(authorize(
+            &book,
+            &roles(),
+            &invite.contact.peer,
+            &invite.secret,
+            &[invite.contact.fleet],
+            false
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn source_roles_must_be_explicit_and_current() {
+        assert_eq!(manager(&roles(), "direct-abcde"), Ok(false));
+        assert_eq!(manager(&roles(), "tech"), Ok(true));
+        assert!(manager(&roles(), "screen").is_err());
+        assert!(manager(&roles(), "stranger").is_err());
+        assert!(manager(&Roles::default(), "direct").is_err());
+    }
+    #[test]
+    fn manager_opt_in_applies_at_every_hop() {
+        let l = link(2);
+        let via = [l.contact.fleet.clone()];
+        let indirect = [fleet(3).fleet, l.contact.fleet.clone()];
+        let mut book = Book {
+            grants: vec![l.clone()],
+            ..Default::default()
+        };
+        let test = |b: &Book, path: &[String], managed| {
+            authorize(b, &roles(), &l.contact.peer, &l.id, path, managed).is_ok()
+        };
+        assert!(test(&book, &via, false));
+        assert!(!test(&book, &via, true));
+        assert!(!test(&book, &indirect, false));
+        book.grants[0].include = true;
+        assert!(test(&book, &via, true));
+        assert!(test(&book, &indirect, true));
+        book.grants.clear();
+        assert!(!test(&book, &via, false));
+    }
+
+    #[test]
+    fn a_name_or_a_route_alone_never_authorizes() {
+        let l = link(2);
+        let mut book = Book {
+            grants: vec![l.clone()],
+            ..Default::default()
+        };
+        let via = [l.contact.fleet.clone()];
+        let check = |b: &Book, from: &str, id: &str, path: &[String]| {
+            authorize(b, &roles(), from, id, path, false).is_ok()
+        };
+        assert!(!check(&book, "impostor", &l.id, &via));
+        assert!(!check(&book, &l.contact.peer, &random_id().unwrap(), &via));
+        assert!(!check(&book, &l.contact.peer, &l.id, &[fleet(9).fleet]));
+        book.grants[0].issuer = "tech".into();
+        assert!(!check(&book, &l.contact.peer, &l.id, &via));
+    }
+    #[test]
+    fn only_the_closed_set_of_manager_tasks_crosses_fleets() {
+        let tasks = [
+            Task::Claim { device: "d".into() },
+            Task::Promote { device: "d".into() },
+            Task::Demote { device: "d".into() },
+            Task::Evict { device: "d".into() },
+        ];
+        for task in &tasks {
+            assert!(!allowed(task, "owner", false));
+            assert!(!allowed(task, "unknown", false));
+        }
+        assert!(allowed(&tasks[0], "available", false));
+        assert!(!allowed(&tasks[0], "member", false));
+        assert!(allowed(&tasks[1], "member", false));
+        assert!(!allowed(&tasks[1], "member", true));
+        assert!(allowed(&tasks[2], "controller", false));
+        assert!(!allowed(&tasks[2], "controller", true));
+        assert!(allowed(&tasks[3], "member", true));
+        assert!(allowed(&tasks[3], "controller", false));
+        for task in [
+            json!({"op":"owner","device":"d"}),
+            json!({"op":"add","code":"x","include":true}),
+            json!({"op":"promote","device":"d","role":"owner"}),
+            json!({"op":"claim","device":"d","public_once":true}),
+        ] {
+            assert!(serde_json::from_value::<Task>(task).is_err());
+        }
+    }
+    #[test]
+    fn bounded_routes_count_links_and_reject_cycles() {
+        let id = random_id().unwrap();
+        let chain = (1..=5).map(|i| fleet(i).fleet).collect::<Vec<_>>();
+        assert!(check_path("target", &chain, &[]).is_ok());
+        assert!(check_path("target", &chain[..3], &[id.clone(), id.clone()]).is_ok());
+        assert!(check_path("target", &chain, &[id]).is_err());
+        assert!(check_path(&chain[3], &chain, &[]).is_err());
+        assert!(check_path("target", &["a".into(), "a".into()], &[]).is_err());
+    }
+    #[test]
+    fn persistence_is_bound_to_signer_and_fleet_and_counts_links() {
+        let home = fleet(1);
+        let mut book = Book {
+            fleet: home.fleet.clone(),
+            peer: home.peer.clone(),
+            ..Default::default()
+        };
+        for i in 2..=101 {
+            book.insert(link(i), true).unwrap();
+        }
+        assert!(book.insert(link(2), true).is_err());
+        assert!(book.insert(link(102), true).is_err());
+        let saved: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        assert!(saved.scope(&home));
+        assert!(!saved.scope(&fleet(3)));
+        assert!(!saved.scope(&Contact {
+            peer: "b".repeat(52),
+            ..home
+        }));
+        assert_eq!(saved.grants.len(), 100);
+    }
+    #[test]
+    fn wire_round_trip_matches_the_authenticated_hop() {
+        let l = link(4);
+        let packet = Packet::Ask {
+            nonce: random_id().unwrap(),
+            body: RequestBody::Forward {
+                fleet: fleet(1).fleet,
+                via: vec![l.contact.fleet.clone()],
+                id: l.id.clone(),
+                manager: false,
+                route: vec![],
+                task: Task::Promote {
+                    device: "screen".into(),
+                },
+            },
+        };
+        let wire = serde_json::to_vec(&packet).unwrap();
+        let Packet::Ask {
+            body:
+                RequestBody::Forward {
+                    fleet,
+                    via,
+                    id,
+                    manager,
+                    route,
+                    task,
+                },
+            ..
+        } = serde_json::from_slice(&wire).unwrap()
+        else {
+            panic!()
+        };
+        let book = Book {
+            grants: vec![l.clone()],
+            ..Default::default()
+        };
+        check_path(&fleet, &via, &route).unwrap();
+        authorize(&book, &roles(), &l.contact.peer, &id, &via, manager).unwrap();
+        assert!(allowed(&task, "member", false));
+    }
+}

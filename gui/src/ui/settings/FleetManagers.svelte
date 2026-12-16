@@ -1,15 +1,13 @@
 <script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { browseFleet, rememberRoute, takeManagedTarget, type ManagedPage as Page } from "../../managed-controls.svelte";
   import { app } from "../../store.svelte";
   import { fleetManagement } from "../../tauri";
 
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
   interface Policy { home: Contact; grants: Link[]; inactive: string[]; destinations: Link[] }
-  interface Device {
-    id: string; label: string; role: "owner" | "controller" | "member" | "available";
-    fixed: boolean; signer: boolean;
-  }
-  interface Page { home: Contact; destinations: Link[]; devices: Device[] }
+  type Device = Page["devices"][number];
   type Action = "claim" | "evict" | "promote" | "demote";
   const verbs = {claim: "Claim", evict: "Remove", promote: "Make manager", demote: "Make member"};
   const owner = $derived(app.myFleetRole === "owner");
@@ -32,6 +30,20 @@
   let adding = $state(false);
   let removing = $state("");
   let open = $state(false);
+  let panel: HTMLDetailsElement;
+  onMount(() => {
+    const target = takeManagedTarget();
+    if (!target) return;
+    mode = "manage";
+    gateway = target.gateway;
+    route = target.route;
+    open = true;
+    void run(refresh);
+    void tick().then(() => {
+      panel?.querySelector("summary")?.focus({preventScroll:true});
+      panel?.scrollIntoView({block:"start"});
+    });
+  });
   const choices = $derived(signers.filter(m => mode === "access" || app.fleetRoleOf(m.device) === "owner"));
   function fingerprint(c: Contact) { return c.fleet.slice(0,8) + " · " + c.peer.slice(0,8); }
 
@@ -49,7 +61,8 @@
     candidate = action = null;
   }
   async function browse(next: Link[]) {
-    const result = await fleetManagement<Page>({kind:"manage",gateway,route:next.map(l => l.id),task:{op:"browse"}});
+    const result = await browseFleet({gateway, route:next});
+    rememberRoute({gateway, route:next});
     page = result;
     route = next;
     resetForm();
@@ -93,8 +106,8 @@
   }
 </script>
 
-<details class="managers" bind:open ontoggle={(e) => {
-  if (e.currentTarget.open && !policy && !page) select(owner ? "access" : "manage");
+<details class="managers" bind:this={panel} bind:open ontoggle={(e) => {
+  if (e.currentTarget.open && !busy && !route.length && !policy && !page) select(owner ? "access" : "manage");
 }}>
   <summary><span>External managers</span><small>Fleet-to-fleet access</small></summary>
   {#if open}
@@ -169,6 +182,20 @@
           <small>Their owners get manager rights. “Include their managers” also admits managers from linked fleets.</small>
         {/if}
       {:else if mode==="manage"}
+        {#if route.length && !page}
+          {@const target = route[route.length - 1].contact}
+          <div class="entry">
+            <strong>{fleetLabel(target.name)}</strong><small>{fingerprint(target)}</small>
+            {#if busy}
+              <p>Checking manager access…</p>
+            {:else}
+              <p>Check that both linked devices are online and share a mesh or direct connection, then refresh.</p>
+              <button onclick={()=>select("manage",gateway)}>← All managed fleets</button>
+            {/if}
+          </div>
+        {:else if !route.length}
+          <p>Keep both linked devices online on a shared mesh or direct connection. A manager code grants access but doesn’t connect the devices.</p>
+        {/if}
         {#if owner && !route.length && app.isMe(gateway)}
           <div class="entry">
             <strong>Offer to manage another fleet</strong>

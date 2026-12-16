@@ -11,6 +11,8 @@ Use this when you trust another fleet to add or remove devices and manage other 
 
 Use native AMS on each participating device. Both sides need a working route, for example a common mesh or an approved direct connection. Sharing a code alone does not establish that route.
 
+When the Devices graph supports fleet shortcuts, open the gear next to a managed fleet to jump to its roster. AMS checks visible destinations through online owner devices when you open or refresh Devices. It also checks deeper routes you have already visited in this session. It does not search the entire chain or poll in the background. If a gear is missing, open **Settings → Fleet → External managers → Fleets we manage**, choose the linked owner device and check the route.
+
 ## Manage devices
 
 On the helping side, open **Fleets we manage**. Select the owner device that generated the code, refresh and select a fleet. You can claim an offered device under the signer’s existing claim rules, promote a member to manager, step a manager down or remove a member or manager. Owner and signing device rows are read-only. An MFA-protected signer requires a local change. No security code is sent to another fleet.

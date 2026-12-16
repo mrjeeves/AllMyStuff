@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confirmedDestination, endpoint, managedRequest, nextDestinations, routeKey } from "./claim-destinations.ts";
+import { confirmedDestination, endpoint, managedRequest, nextDestinations, routeKey, visibleDestination, verifySigner } from "./claim-destinations.ts";
 
 const link = id => ({ id, contact: { peer: "peer-"+id, fleet: "id-"+id, name: "Studio" } });
 const via = (...ids) => ({ gateway: "owner", route: ids.map(link) });
@@ -43,4 +43,15 @@ test("nested destinations retain their chosen path, reject loops and stop at fiv
   assert.deepEqual(managedRequest(d, {op:"claim",device:"pc"}).route,["a","b","c"]);
   assert.deepEqual(nextDestinations(via("a","b","c","d","e"),page("e","f")),[]);
   assert.notEqual(routeKey(d), routeKey({ ...d, gateway:"other" }));
+});
+
+test("graph checks a visible fleet or the actual direct peer and verifies the responding signer", () => {
+  const d = via("a","b");
+  assert.equal(visibleDestination(d,[{key:"fleet:id:id-b", ids:["peer-x"]}]), true);
+  assert.equal(visibleDestination(d,[{key:"fleet:id:id-a", ids:["peer-b"]}]), false);
+  assert.equal(visibleDestination(d,[{key:"unknown", ids:["peer-b"]}]), false);
+  assert.equal(visibleDestination(d,[{key:"direct:7", ids:["peer-b"]}]), true);
+  assert.throws(() => verifySigner(d, page("a").home));
+  assert.throws(() => verifySigner(d, {...page("b").home, peer:"peer-a"}));
+  assert.doesNotThrow(() => verifySigner(d, page("b").home));
 });

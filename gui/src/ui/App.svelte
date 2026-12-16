@@ -69,6 +69,9 @@
   import VideoPopoutHost from "./VideoPopoutHost.svelte";
   import LayersSheet from "./LayersSheet.svelte";
   import Toasts from "./Toasts.svelte";
+  import { provideFleetControls } from "../managed-controls.svelte";
+
+  provideFleetControls();
 
   // When this webview is a dedicated console window (`?console=<node>`),
   // terminal window (`?terminal=<node>`), files window (`?files=<node>`),

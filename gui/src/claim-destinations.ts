@@ -50,7 +50,7 @@ export function nextDestinations(parent: Destination, page: Pick<ClaimOptions, "
     .map(link => ({ gateway: parent.gateway, route: [...parent.route, link] }));
 }
 
-function verifySigner(d: Destination, contact: Contact) {
+export function verifySigner(d: Destination, contact: Contact) {
   if (endpoint(d).fleet !== contact.fleet || endpoint(d).peer !== contact.peer)
     throw new Error("The signing device changed. Refresh and select the fleet again.");
 }
@@ -59,4 +59,12 @@ export function confirmedDestination(d: Destination, page: ClaimOptions): Choice
   verifySigner(d, page.home);
   const route = [...d.route.slice(0, -1), { ...d.route[d.route.length - 1], contact: page.home }];
   return { gateway: d.gateway, route, ready: !page.unavailable, available: page.available, error: page.unavailable ?? undefined };
+}
+
+// Look up control rights only for fleets in the graph. Never use display names
+// or send a request to a peer supplied by an untrusted device advertisement.
+export function visibleDestination(d: Destination, groups: { key: string; ids: string[] }[]) {
+  const { fleet, peer } = endpoint(d);
+  return groups.some(g => g.key.startsWith("fleet:id:") ? g.key === "fleet:id:" + fleet
+    : g.key !== "mine" && g.key !== "unknown" && g.ids.includes(peer));
 }

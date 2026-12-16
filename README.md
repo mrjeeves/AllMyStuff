@@ -184,10 +184,13 @@ or copy its setup prompt. If AllMyStuff is new to you, you can start with the
 skill. Ask Codex to use `$skill-installer` with the
 [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
 
-> Use $allmystuff to set up this computer so I can access files on my studio PC.
+> Use $allmystuff to check which computers I can reach from here. Tell me
+> which one I’m on and what you verified. Leave access settings alone.
 
-The skill also covers remote control, terminals, drive mapping, Sites, and
-Rooms. See the [Agents guide](docs/USING-ALLMYSTUFF.md#agents) for both setup paths.
+Then ask for the result you need, such as keeping a project folder available
+offline or connecting a laptop to a service on your studio PC. The skill
+uses your existing permissions. See the [Agents guide](docs/USING-ALLMYSTUFF.md#agents)
+for setup, updates and examples.
 
 ## Headless machines
 

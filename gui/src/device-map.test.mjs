@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actionBar, actionLabels, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
+import { verifiedControls } from "./fleet-controls.ts";
 import { fleetGrid } from "./fleet-grid.ts";
 
 test("the action strip is a prefix of permitted actions, regardless of width", () => {
@@ -45,7 +46,7 @@ test("appearance presets, trim, and safe fallback for stale or invalid preferenc
   assert.equal(defaultArt("MacBook Air", false).icon, "laptop");
 });
 
-test("the local device leads the fleet and its hosts keep their KVMs across resizes", () => {
+test("owners lead the fleet and its hosts keep their KVMs across resizes", () => {
   const groups = [
     { key:"mine", label:"Home", rows:["kvm","pc","self","second","third","second-kvm","tablet"].map(id=>({id})) },
     { key:"studio", label:"Studio", rows:[{id:"orphan"}] },
@@ -53,7 +54,7 @@ test("the local device leads the fleet and its hosts keep their KVMs across resi
   ];
   const links = { kvm:"pc", "second-kvm":"pc", orphan:"pc", A:"B", B:"A" };
   const options = {
-    selfId:"self", attachedTo:n=>links[n.id], online:n=>n.id==="pc", cardWidth:166,
+    isOwner:n=>n.id==="self", attachedTo:n=>links[n.id], online:n=>n.id==="pc", cardWidth:166,
     minHeight:114, heights:new Map([["pc",276],["A",331]]), headerHeight:46, top:16,
   };
   for (const width of [260,383,595,654,947,1532]) {
@@ -78,4 +79,34 @@ test("the local device leads the fleet and its hosts keep their KVMs across resi
     assert.equal(folded.placed.length,3);
     assert.equal(folded.sections[0].h,46);
   }
+});
+
+test("co-owners share a row, managers and this machine stay among members", () => {
+  const rows = ["member","manager","owner1","self","owner2"].map(id => ({ id }));
+  const group = { key:"mine", label:"My fleet", rows };
+  const options = {width:730, cardWidth:162, minHeight:115, headerHeight:44, top:16, heights:new Map(),
+    isOwner:n => n.id.startsWith("owner")};
+  const grid = fleetGrid([group], options);
+  const card = id => grid.placed.find(p => p.node.id === id);
+  assert.equal(card("owner1").top,card("owner2").top);
+  assert.equal(card("owner1").x+card("owner2").x,options.width);
+  assert.ok(card("member").top > card("owner1").top);
+  assert.equal(card("member").top,card("manager").top);
+  assert.equal(card("member").top,card("self").top);
+  const flat = fleetGrid([group], {...options,width:1000,isOwner:()=>false});
+  assert.equal(new Set(flat.placed.map(p=>p.top)).size,1);
+});
+
+test("fleet gears follow verified membership, never a name, untrusted advert or ambiguous group", () => {
+  const a = { fleet: "a", roles: new Map([["one","owner"],["two","manager"]]) };
+  const b = { fleet: "b", roles: new Map([["three","owner"]]) };
+  const groups = [
+    { key: "mine", ids: ["two"] }, { key: "unknown", ids: ["two"] },
+    { key: "fleet:id:a", ids: ["spoof"] }, { key: "fleet:id:b", ids: ["two"] },
+    { key: "direct:shared", ids: ["one","three"] },
+    { key: "direct:linked", ids: ["two"] }, { key: "fleet:id:c", ids: ["three"] },
+  ];
+  assert.deepEqual([...verifiedControls(groups,[a,b])], [["direct:linked",a]]);
+  assert.deepEqual([...verifiedControls([{key:"fleet:id:b",ids:["three"]}], [a,b])], [["fleet:id:b",b]]);
+  assert.equal(verifiedControls(groups, []).size, 0);
 });

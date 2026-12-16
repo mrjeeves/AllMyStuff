@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { getContext, tick } from "svelte";
+  import { fleetControlsKey, type FleetControls, type FleetRole } from "../fleet-controls";
+  import { canonicalNodeId } from "../device-presence";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionBar, actionLabels, type DeviceAction } from "../device-map";
   import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
@@ -83,35 +85,34 @@
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
   const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
 
-  // ---- views ------------------------------------------------------------
-  //
-  // Three layouts over the same nodes: the grouped grid (one labelled section
-  // per fleet — the desktop default), the radial ("this" centred, fleets
-  // seated together around the ring), and the list (fleet-grouped rows with a
-  // search bar — the only view on phones, a third option on desktop). The
-  // graph views are switched from the zoom controls; the list from the same
-  // toggle bar (hidden on mobile, where it's the only view there is).
+  // The optional native provider only exists where delegated fleet settings
+  // are supported. Never fold a remote role into the local permission state.
+  const controlsFor = getContext<FleetControls | undefined>(fleetControlsKey);
+  const controls = controlsFor?.(() => fleetGroups.map(g => ({
+    key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
+  })));
+  const managed = $derived(controls?.());
+  function roleFor(node: MeshNode): FleetRole | undefined {
+    const standing = app.standingOf(node);
+    if (standing.inFleet) return standing.role ?? "member";
+    return managed?.get(fleetGroupForDevice(node, graphNodes).key)?.roles.get(canonicalNodeId(node.id));
+  }
 
-  type ViewMode = "radial" | "grid" | "list";
+  // ---- views ------------------------------------------------------------
+  // Phones use the searchable list. Old ring preferences fall back to grid.
+  type ViewMode = "grid" | "list";
   const VIEW_STORE_KEY = "allmystuff.graphView.v1";
   let view = $state<ViewMode>(loadView());
-  const nodeW = $derived(view === "grid"
-    ? Math.max(136, Math.min(width - 56, Math.round(151 * cardScale)))
-    : Math.round(202 * cardScale));
-  // The list is the single, un-switchable view on the phone/tablet shell — a
-  // scrolling, fleet-grouped roster reads far better on a narrow touch screen
-  // than a pannable graph. Desktop keeps all three.
+  const nodeW = $derived(Math.max(136, Math.min(width - 56, Math.round(151 * cardScale))));
   const isList = $derived(view === "list");
   const nodeH = $derived(Math.ceil(104 * cardScale));
 
   function loadView(): ViewMode {
     // Phones only ever get the list — it's the whole point of this view.
     if (mobile) return "list";
-    // On desktop grid is the default; an explicit stored "radial"/"list" opts
-    // out, so a fresh install lands on the grouped grid.
     try {
       const stored = localStorage.getItem(VIEW_STORE_KEY);
-      return stored === "radial" || stored === "list" ? stored : "grid";
+      return stored === "list" ? stored : "grid";
     } catch {
       return "grid";
     }
@@ -122,8 +123,6 @@
     // anyway so mobile can never be knocked off the list.
     if (mobile) return;
     view = v;
-    panX = 0;
-    panY = 0;
     zoom = 1;
     scrollLeft = 0;
     scrollTop = 0;
@@ -132,9 +131,7 @@
     } catch {
       /* private mode — the toggle just doesn't persist */
     }
-    // Wait for the new view to render, then re-measure (the scrollbar gutter is
-    // reserved in grid but not radial, so the usable width changes) and park the
-    // scroller at the top so the new view starts from a clean position.
+    // Re-measure after the scroll gutter changes.
     await tick();
     measureViewport();
     if (scroller) {
@@ -158,7 +155,7 @@
 
   function measureCard(card: HTMLElement, id: string) {
     $effect(() => {
-      if (isList || (view !== "grid" && !card.dataset.roomKey)) return;
+      if (isList) return;
       cardObserver.observe(card, { box: "border-box" });
       return () => {
         cardObserver.unobserve(card);
@@ -192,42 +189,13 @@
   const gridLayout = $derived(fleetGrid(fleetGroups, {
     width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
     top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
-    selfId: graphNodes.find(n => n.kind === "this")?.id ?? app.localId,
+    isOwner: n => roleFor(n) === "owner",
     attachedTo: n => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined,
     collapsed: folded, online: n => n.online,
   }));
 
-  // Radial layout: "this" in the middle, everything else on a ring seated
-  // by fleet — your devices first, then each named fleet, unknowns last —
-  // so the eye reads "my fleet, then everyone else's."
-  const radialLayout = $derived.by((): Placed[] => {
-    const cx = width / 2;
-    const cy = (height + Math.min(roomBandHeight, height / 2)) / 2;
-    // Centre the local machine by its definitive marker (`kind === "this"`),
-    // not by id: a presence snapshot can move `localId` to the real session id
-    // before a scan re-homes the node off its first-scan placeholder, and we
-    // must never leave the centre empty with "me" stranded out on the ring.
-    const me =
-      graphNodes.find((n) => n.kind === "this") ??
-      graphNodes.find((n) => n.id === app.localId);
-    const others = fleetGroups.flatMap((g) => g.rows).filter((n) => n.id !== me?.id);
-    const placed: Placed[] = [];
-    if (me) placed.push({ node: me, x: cx, y: cy });
-    const radius = Math.max(105, Math.min(width, height - Math.min(roomBandHeight, height / 2)) / 2 - 95);
-    others.forEach((n, i) => {
-      const a = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, others.length);
-      placed.push({ node: n, x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
-    });
-    return placed;
-  });
-
-  // The list has no on-canvas geometry (it flows as real DOM rows), so both
-  // the placed-node layout and the fleet bands are empty there — no wires, no
-  // marquee, nothing to pan.
-  const layout = $derived(
-    view === "grid" ? gridLayout.placed : view === "radial" ? radialLayout : [],
-  );
-  const sections = $derived(view === "grid" ? gridLayout.sections : []);
+  const layout = $derived(isList ? [] : gridLayout.placed);
+  const sections = $derived(isList ? [] : gridLayout.sections);
 
   // ---- list view --------------------------------------------------------
   //
@@ -404,8 +372,6 @@
   // Matching every graph and design tool: right-drag pans, left-drag on empty
   // space marquee-selects, and a left-drag from one device onto another opens
   // the share builder. A plain left-click still selects a single device.
-  let panX = $state(0);
-  let panY = $state(0);
   let zoom = $state(1);
 
   const MIN_ZOOM = 0.4;
@@ -414,10 +380,7 @@
 
   // Grid view is navigated like a document — the wheel scrolls, and zoom is the
   // deliberate Ctrl/⌘ gesture. Native scrolling on a real scroll container does
-  // the panning, so we track its offset here (mirrored into $state on `scroll`)
-  // and keep the pan/zoom transform only for the radial view. `isGrid` gates
-  // every place the two navigation models diverge.
-  const isGrid = $derived(view === "grid");
+  // the panning. Track the offset to keep selection in canvas coordinates.
   let scroller = $state<HTMLDivElement | null>(null);
   let scrollLeft = $state(0);
   let scrollTop = $state(0);
@@ -428,70 +391,41 @@
     scrollTop = scroller.scrollTop;
   }
 
-  // The scroll "stage": the grid is laid out at its natural width (the viewport
-  // width — sections centre themselves within it) and full height, then scaled
-  // by `zoom`. The stage element is sized to the *scaled* content so the browser
-  // gives it a real scrollbar; a short list still sits at the top. `centreX`
-  // re-centres a zoomed-out grid so it doesn't hug the left edge, matching the
-  // centred look at 100%. Radial keeps its viewport-sized, transform-panned stage.
-  const contentH = $derived(isGrid ? gridLayout.height : height);
-  const centreX = $derived(isGrid ? Math.max(0, (width - width * zoom) / 2) : 0);
-  const stageW = $derived(isGrid ? Math.max(width, width * zoom) : width);
-  const stageH = $derived(isGrid ? contentH * zoom : height);
-  // The on-screen offset of a laid-out point: `screenX = p.x * zoom + offX`.
-  // In grid that's the centring offset minus the scroll; in radial it's the pan.
-  const offX = $derived(isGrid ? centreX - scrollLeft : panX);
-  const offY = $derived(isGrid ? -scrollTop : panY);
-  // The transform on the node + wire layers. Grid never translates by pan (the
-  // scroller does that); it only centres and scales.
-  const layerTransformCss = $derived(
-    isGrid
-      ? `translate(${centreX}px, 0px) scale(${zoom})`
-      : `translate(${panX}px, ${panY}px) scale(${zoom})`,
-  );
-  const layerTransformSvg = $derived(
-    isGrid
-      ? `translate(${centreX} 0) scale(${zoom})`
-      : `translate(${panX} ${panY}) scale(${zoom})`,
-  );
+  // Scroll the scaled grid and keep it centred at low zoom.
+  const centreX = $derived(Math.max(0, (width - width * zoom) / 2));
+  const stageW = $derived(Math.max(width, width * zoom));
+  const stageH = $derived(isList ? 0 : gridLayout.height * zoom);
+  const offX = $derived(centreX - scrollLeft);
+  const offY = $derived(-scrollTop);
+  const layerTransformCss = $derived('translate(' + centreX + 'px, 0px) scale(' + zoom + ')');
+  const layerTransformSvg = $derived('translate(' + centreX + ' 0) scale(' + zoom + ')');
 
   const clampScroll = (v: number, max: number) => Math.max(0, Math.min(v, Math.max(0, max)));
 
-  /** Zoom toward a viewport point (px, py in canvas coordinates), keeping the
-   *  content under that point fixed. Radial nudges the pan; grid re-derives the
-   *  scroll offset after the stage has resized (hence the `tick`). */
+  /** Anchor zoom to the point under the pointer. */
   async function applyZoom(px: number, py: number, target: number) {
     const next = clampZoom(target);
     if (next === zoom) return;
-    if (isGrid) {
-      const sc = scroller;
-      const prevLeft = sc?.scrollLeft ?? 0;
-      const prevTop = sc?.scrollTop ?? 0;
-      const prevCentre = Math.max(0, (width - width * zoom) / 2);
-      // The content-space point under the cursor, before the zoom change.
-      const cx = (px - prevCentre + prevLeft) / zoom;
-      const cy = (py + prevTop) / zoom;
-      zoom = next;
-      await tick();
-      if (sc) {
-        const nextCentre = Math.max(0, (width - width * next) / 2);
-        sc.scrollLeft = clampScroll(cx * next + nextCentre - px, sc.scrollWidth - sc.clientWidth);
-        sc.scrollTop = clampScroll(cy * next - py, sc.scrollHeight - sc.clientHeight);
-        onScroll();
-      }
-    } else {
-      const ratio = next / zoom;
-      panX = px - (px - panX) * ratio;
-      panY = py - (py - panY) * ratio;
-      zoom = next;
+    const sc = scroller;
+    const prevLeft = sc?.scrollLeft ?? 0;
+    const prevTop = sc?.scrollTop ?? 0;
+    const prevCentre = Math.max(0, (width - width * zoom) / 2);
+    // The content-space point under the cursor, before the zoom change.
+    const cx = (px - prevCentre + prevLeft) / zoom;
+    const cy = (py + prevTop) / zoom;
+    zoom = next;
+    await tick();
+    if (sc) {
+      const nextCentre = Math.max(0, (width - width * next) / 2);
+      sc.scrollLeft = clampScroll(cx * next + nextCentre - px, sc.scrollWidth - sc.clientWidth);
+      sc.scrollTop = clampScroll(cy * next - py, sc.scrollHeight - sc.clientHeight);
+      onScroll();
     }
   }
 
   /** The zoombar's "reset" and Ctrl/⌘+0: back to 100% at the top-left/centre. */
   async function resetView() {
     zoom = 1;
-    panX = 0;
-    panY = 0;
     await tick();
     if (scroller) {
       scroller.scrollLeft = 0;
@@ -525,13 +459,11 @@
       });
       return;
     }
-    if (isGrid) {
-      const group = fleetGroups.find(g => g.rows.some(n => n.id === req.id));
-      if (group) folded.delete(group.key);
-    }
+    const group = fleetGroups.find(g => g.rows.some(n => n.id === req.id));
+    if (group) folded.delete(group.key);
     const p = layout.find((pl) => pl.node.id === req.id);
     if (!p) return;
-    if (isGrid && scroller) {
+    if (scroller) {
       // Scroll so the node lands in the middle of the viewport.
       scroller.scrollLeft = clampScroll(
         p.x * zoom + centreX - width / 2,
@@ -542,9 +474,6 @@
         scroller.scrollHeight - scroller.clientHeight,
       );
       onScroll();
-    } else {
-      panX = width / 2 - p.x * zoom;
-      panY = height / 2 - p.y * zoom;
     }
   });
 
@@ -571,45 +500,11 @@
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // The active canvas gesture: panning (right-drag / one finger), marqueeing
-  // (left-drag on empty), or the two-finger pinch (mobile radial). Node drags
-  // are tracked separately, below.
   type Gesture =
-    // `ox`/`oy` is the origin the drag moves from: the scroll offset in grid,
-    // the pan in radial. A right/middle-drag "pan" nudges whichever applies.
-    // `id` (mobile only) is the finger the pan belongs to — after a pinch
-    // hands off to one remaining finger, that finger may not be the primary
-    // pointer, so ownership can't ride `isPrimary`.
-    | { kind: "pan"; x: number; y: number; ox: number; oy: number; id?: number }
-    | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number }
-    // `a`/`b` are the two pointer ids; everything else is the gesture's
-    // starting state — distance, zoom, midpoint (canvas coords), pan — so
-    // each move re-derives absolutely from the anchor instead of
-    // accumulating drift.
-    | {
-        kind: "pinch";
-        a: number;
-        b: number;
-        d0: number;
-        z0: number;
-        mx0: number;
-        my0: number;
-        px0: number;
-        py0: number;
-      };
+    | { kind: "pan"; x: number; y: number; ox: number; oy: number }
+    | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number };
   let gesture = $state<Gesture | null>(null);
   const panning = $derived(gesture?.kind === "pan");
-
-  // Live client-coordinate positions of the fingers on the canvas — the
-  // second one's arrival turns the radial pan into a pinch.
-  const touchPts = new Map<number, { x: number; y: number }>();
-  const fingerGap = (
-    pa: { x: number; y: number },
-    pb: { x: number; y: number },
-  ) =>
-    // Floored: fingertips can land nearly on top of each other, and a
-    // near-zero base distance would make the zoom ratio explode.
-    Math.max(24, Math.hypot(pb.x - pa.x, pb.y - pa.y));
 
   // Multi-selection (the marquee's result). The single-click selection still
   // flows through app.selectedNodeId so the drawer always has one focused node;
@@ -664,10 +559,7 @@
   function onWheel(e: WheelEvent) {
     // The list owns its own native scroll — the canvas never zooms there.
     if (isList) return;
-    // Grid reads like a list: a bare wheel scrolls it (let the scroller do its
-    // thing — don't preventDefault), and zoom is the deliberate Ctrl/⌘ gesture.
-    // Radial has nothing to scroll, so the wheel keeps zooming there.
-    if (isGrid && !e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const rect = canvas?.getBoundingClientRect();
     if (!rect) return;
@@ -682,71 +574,20 @@
     // rows select on click; empty space does nothing.
     if (isList) return;
     const target = e.target as Element | null;
-    // Let node clicks/drags and the floating controls handle themselves —
-    // capturing here would swallow their clicks. Exception: on a phone in
-    // radial view a drag that starts on a card must still pan (the node
-    // handlers are tap-only on mobile and don't stop propagation), so those
-    // fall through — unless connect mode is armed, where the node's own tap
-    // completes the wire.
-    if (target?.closest?.(".section-head, .arm-banner")) return;
-    if (
-      target?.closest?.(".node") &&
-      !(mobile && !isGrid && !app.dragFrom)
-    ) {
-      return;
-    }
+    if (target?.closest(".section-header, .arm-banner, .node")) return;
     if (app.dragFrom) {
       app.cancelConnect();
-      return;
-    }
-    if (mobile) {
-      // A finger drag only pans/scrolls — never marquee, never share. Grid
-      // scrolls natively (the real scroller + touch-action: pan-y on the
-      // canvas); radial pans via this gesture, and a second finger turns the
-      // pan into a pinch (the canvas is touch-action: none there, so the
-      // browser won't page-zoom underneath it). No preventDefault and no
-      // pointer capture here: either could retarget or suppress the tap's
-      // click, which is what selects a node.
-      if (!isGrid) {
-        touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (touchPts.size === 2) {
-          const [[ida, pa], [idb, pb]] = [...touchPts.entries()];
-          const rect = canvas?.getBoundingClientRect();
-          gesture = {
-            kind: "pinch",
-            a: ida,
-            b: idb,
-            d0: fingerGap(pa, pb),
-            z0: zoom,
-            mx0: (pa.x + pb.x) / 2 - (rect?.left ?? 0),
-            my0: (pa.y + pb.y) / 2 - (rect?.top ?? 0),
-            px0: panX,
-            py0: panY,
-          };
-        } else if (e.isPrimary) {
-          gesture = {
-            kind: "pan",
-            x: e.clientX,
-            y: e.clientY,
-            ox: panX,
-            oy: panY,
-            id: e.pointerId,
-          };
-        }
-      }
       return;
     }
     // Stop a drag from turning into a native text selection.
     e.preventDefault();
     if (e.button === 2 || e.button === 1) {
-      // Right (or middle) drag pans — the platform convention. In grid it drags
-      // the scroll; in radial it drags the pan.
       gesture = {
         kind: "pan",
         x: e.clientX,
         y: e.clientY,
-        ox: isGrid ? (scroller?.scrollLeft ?? 0) : panX,
-        oy: isGrid ? (scroller?.scrollTop ?? 0) : panY,
+        ox: scroller?.scrollLeft ?? 0,
+        oy: scroller?.scrollTop ?? 0,
       };
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     } else if (e.button === 0) {
@@ -762,41 +603,12 @@
     }
   }
   function onPointerMove(e: PointerEvent) {
-    // Keep every tracked finger's position fresh — the pinch reads both.
-    if (mobile && touchPts.has(e.pointerId)) {
-      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
     if (!gesture) return;
-    if (gesture.kind === "pinch") {
-      if (e.pointerId !== gesture.a && e.pointerId !== gesture.b) return;
-      const pa = touchPts.get(gesture.a);
-      const pb = touchPts.get(gesture.b);
-      if (!pa || !pb) return;
-      const rect = canvas?.getBoundingClientRect();
-      const next = clampZoom(gesture.z0 * (fingerGap(pa, pb) / gesture.d0));
-      const ratio = next / gesture.z0;
-      // Keep the content that started under the fingers' midpoint under it
-      // as they move — spreading zooms, sliding both pans, in one gesture.
-      const mx = (pa.x + pb.x) / 2 - (rect?.left ?? 0);
-      const my = (pa.y + pb.y) / 2 - (rect?.top ?? 0);
-      panX = mx - (gesture.mx0 - gesture.px0) * ratio;
-      panY = my - (gesture.my0 - gesture.py0) * ratio;
-      zoom = next;
-      return;
-    }
-    // Phone: the pan gesture belongs to one finger — another's moves would
-    // yank the origin around.
-    if (mobile && gesture.kind === "pan" && gesture.id !== undefined && e.pointerId !== gesture.id)
-      return;
-    if (mobile && gesture.kind === "marquee" && !e.isPrimary) return;
     if (gesture.kind === "pan") {
-      if (isGrid && scroller) {
+      if (scroller) {
         // Dragging right/down moves the content right/down — i.e. scroll left/up.
         scroller.scrollLeft = gesture.ox - (e.clientX - gesture.x);
         scroller.scrollTop = gesture.oy - (e.clientY - gesture.y);
-      } else {
-        panX = gesture.ox + (e.clientX - gesture.x);
-        panY = gesture.oy + (e.clientY - gesture.y);
       }
     } else {
       const p = canvasPoint(e);
@@ -804,18 +616,6 @@
     }
   }
   function onPointerUp(e: PointerEvent) {
-    touchPts.delete(e.pointerId);
-    if (gesture?.kind === "pinch") {
-      if (e.pointerId !== gesture.a && e.pointerId !== gesture.b) return;
-      // One finger up: keep panning with the one still down, from where it
-      // is now (the zoom stays where the pinch left it).
-      const remId = e.pointerId === gesture.a ? gesture.b : gesture.a;
-      const rem = touchPts.get(remId);
-      gesture = rem
-        ? { kind: "pan", x: rem.x, y: rem.y, ox: panX, oy: panY, id: remId }
-        : null;
-      return;
-    }
     if (gesture?.kind === "marquee") {
       // Commit whatever the live preview is highlighting (read it before the
       // gesture clears, since it's derived from the box).
@@ -840,12 +640,7 @@
 
   // ---- drag one device onto another → open the share builder ----------
   function onNodePointerDown(e: PointerEvent, n: MeshNode) {
-    // Phone: dragging is for scrolling/panning only — never a share. Selection
-    // rides the tap's `click` (see the node's onclick), so this handler must
-    // not capture the pointer or preventDefault, and it must let the event
-    // bubble so the canvas (radial) or the native scroller (grid) can pan.
-    // The list is the same story on desktop — rows select on click, and a
-    // press must be free to become a scroll.
+    // A list row selects on click. Leave scrolling to the browser.
     if (mobile || isList) return;
     if (e.button !== 0 || app.dragFrom) return; // left only; connect mode uses clicks
     // A press on an inline control (Claim, Make claimable…) is that button's —
@@ -1358,6 +1153,31 @@
      renders the same card as a full-width list row instead. Declared at the
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
+{#snippet fleetGear(key: string, name: string)}
+  {@const external = managed?.get(key)}
+  {#if key === "mine" || external}
+    {@const label = external ? "Manage " + name + " · " + external.fleet.slice(0, 8) : "Fleet settings"}
+    <button class="fleet-gear" title={label} aria-label={label}
+      onclick={() => external ? external.open() : app.openSettings("fleet")}>
+      {@render cicon("gear")}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet roleBadge(role: FleetRole)}
+  <span class="role-badge" class:owner={role === "owner"} class:manager={role === "manager"}>
+    {#if role === "owner"}
+      <svg viewBox="0 0 20 18" aria-hidden="true"><path d="m2 4 4 4 4-6 4 6 4-4-2 10H4zM5 17h10"/></svg>
+    {:else if role === "manager"}
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <rect x="6.5" y="1.5" width="7" height="4" rx="1.4"/>
+        <path d="M6 3H4.5A1.5 1.5 0 0 0 3 4.5V17a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 17 17V4.5A1.5 1.5 0 0 0 15.5 3H14M6.5 10h7m-7 4h4"/>
+      </svg>
+    {/if}
+    {role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Member"}
+  </span>
+{/snippet}
+
 {#snippet deviceCard(n: MeshNode, placed: Placed | null)}
   <!-- One derived standing drives every visual + affordance, so the node
        never shows contradictory state (e.g. "unclaimed" while wearing a
@@ -1365,12 +1185,14 @@
        advert, so claiming or fleet changes reflect immediately. -->
   {@const st = app.standingOf(n)}
   {@const bar = actionsFor(n)}
+  {@const role = roleFor(n)}
+  {@const status = n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
   {@const host = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="node"
     class:list={!placed}
-    class:grid={isGrid}
+    class:grid={!!placed}
     use:measureCard={n.id}
     class:self={st.self}
     class:shared={st.kind === "shared"}
@@ -1411,14 +1233,6 @@
     aria-label={displayName(n)}
   >
     <div class="node-top">
-      {#if canStyle(n)}
-        <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
-          onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
-          <DeviceArt art={deviceArt(n)}/>
-        </button>
-      {:else}
-        <span class="avatar"><DeviceArt art={deviceArt(n)}/></span>
-      {/if}
       <div class="node-id">
         {#if st.self && renamingSelf}
           <input
@@ -1443,7 +1257,7 @@
         {:else if st.self}
           <button
             class="node-label node-label-edit"
-            title="Rename this device"
+            title={"Rename " + displayName(n)}
             onclick={(e) => {
               e.stopPropagation();
               beginSelfRename(n);
@@ -1452,28 +1266,38 @@
         {:else}
           <div class="node-label" title={displayName(n)}>{displayName(n)}</div>
         {/if}
+      </div>
+      <span class="presence" class:live={n.online} class:relay={!n.online && n.needsTurn}
+        role="img" aria-label={status}
+        title={n.needsTurn && !n.online ? "Direct connection failed. Add a TURN server to the mesh venue." : status}></span>
+    </div>
+    <div class="node-meta">
+      {#if canStyle(n)}
+        <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
+          onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
+          <DeviceArt art={deviceArt(n)}/>
+        </button>
+      {:else}
+        <span class="avatar"><DeviceArt art={deviceArt(n)}/></span>
+      {/if}
+      <div class="node-info">
         <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
           {#if host}KVM · {displayName(host)}
           {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : n.summary?.os || "Device"}{/if}
         </div>
+        {#if st.inFleet}
+          <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
+            aria-haspopup="menu" aria-expanded={fleetMenu?.id === n.id} onclick={e => openFleetMenu(e, n.id)}>
+            {@render roleBadge(role ?? "member")}
+          </button>
+        {:else if role}
+          {@render roleBadge(role)}
+        {:else if !n.online && n.needsTurn}
+          <span>Needs relay</span>
+        {:else}
+          <span>{st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}</span>
+        {/if}
       </div>
-    </div>
-    <div class="node-meta">
-      <span class="presence" class:live={n.online}
-        title={n.needsTurn && !n.online ? "Direct connection failed. Add a TURN server to the mesh venue." : undefined}>
-        {n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
-      </span>
-      {#if st.inFleet}
-        <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
-          aria-haspopup="menu" aria-expanded={fleetMenu?.id === n.id} onclick={e => openFleetMenu(e, n.id)}>
-          {#if st.role === "owner"}
-            <svg viewBox="0 0 20 18" width="14" height="14" aria-hidden="true"><path d="m2 4 4 4 4-6 4 6 4-4-2 10H4zM5 17h10" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
-          {/if}
-          {st.role === "owner" ? "Owner" : st.role === "manager" ? "Manager" : "Member"}
-        </button>
-      {:else}
-        <span>{st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}</span>
-      {/if}
     </div>
     <div class="node-consoles" data-bar={n.id} use:measureBar class:touch={mobile}>
       {#each bar.visible as key (key)}
@@ -1563,13 +1387,6 @@
       <div class="zoombar">
         <button
           class="zbtn"
-          class:active={view === "radial"}
-          title="Radial view: this device in the centre"
-          aria-label="Radial view"
-          onclick={() => setView("radial")}>◎</button
-        >
-        <button
-          class="zbtn"
           class:active={view === "grid"}
           title="Grid view: grouped by fleet"
           aria-label="Grid view, grouped by fleet"
@@ -1591,41 +1408,20 @@
       </div>
     </div>
   {/if}
-<!-- Phone grid reads like a list: let the browser own the vertical touch
-     scroll (pan-y; both axes once zoomed in, so nothing is unreachable).
-     Radial (and all of desktop) keeps the stylesheet's touch-action: none so
-     the JS pan gesture receives every move — `null` sets no inline style at
-     all, leaving desktop untouched. -->
 <div
   class="canvas"
   class:panning
   class:marqueeing={gesture?.kind === "marquee"}
   class:armed
   bind:this={canvas}
-  style:touch-action={isList
-    ? "pan-y"
-    : mobile && isGrid
-      ? zoom > 1
-        ? "pan-x pan-y"
-        : "pan-y"
-      : null}
+  style:touch-action={isList ? "pan-y" : null}
   onwheel={onWheel}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
   onpointercancel={onPointerUp}
   onpointerenter={() => (hovering = true)}
-  onpointerleave={(e) => {
-    hovering = false;
-    // The mobile radial pan/pinch runs uncaptured (capture would steal the
-    // tap's click from the node) — if a finger slides off the canvas, end
-    // the gesture and forget that finger, or a stale entry would make the
-    // next touch read as a second finger.
-    if (mobile) {
-      touchPts.delete(e.pointerId);
-      gesture = null;
-    }
-  }}
+  onpointerleave={() => hovering = false}
   oncontextmenu={onContextMenu}
   role="application"
   aria-label="Your stuff, as a graph"
@@ -1641,15 +1437,8 @@
     <rect x="0" y="0" {width} {height} fill="url(#dots)" />
   </svg>
 
-  <!-- The scroll viewport. Grid view scrolls it natively (mousewheel, drag,
-       scrollbar); radial keeps it pinned and pans via the transform. The
-       `.stage` is sized to the scaled content so the browser scrolls it. The
-       list replaces this whole apparatus with plain flowing rows, below — so
-       it's hidden (not unmounted: the shared `deviceCard` snippet lives inside
-       it, and `layout` is empty in list mode, so nothing renders here anyway). -->
   <div
     class="scroller"
-    class:scroll={isGrid}
     class:hidden={isList}
     bind:this={scroller}
     onscroll={onScroll}
@@ -1667,7 +1456,7 @@
         <!-- The physical KVM↔machine wiring: a quiet dashed tether under the
              live media wires, with a plug dot at the KVM end. -->
         <path
-          class="wire-kvm" class:stacked={isGrid && tth.x1 === tth.x2}
+          class="wire-kvm" class:stacked={tth.x1 === tth.x2}
           d="M {tth.x1} {tth.y1} L {tth.x2} {tth.y2}"
           fill="none"
         />
@@ -1730,20 +1519,18 @@
         style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
         style="left: {s.x}px; top: {s.y}px; width: {s.w}px; height: {s.h}px;"
       >
-        {#if s.branch}
-          <svg class="branches" width="100%" height="100%" aria-hidden="true">
-            <path d={s.branch} fill="none" stroke="currentColor" />
-          </svg>
-        {/if}
-        <button class="section-head" style:height="{Math.ceil(42 * cardScale)-2}px"
+        <div class="section-header" style:height="{Math.ceil(42 * cardScale)-2}px">
+          <button class="section-head"
           aria-expanded={!folded.has(s.key)}
           onclick={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
             <path d="m2 4 4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none"/>
           </svg>
           <span class="section-name" title={s.label}>{s.label}</span>
+          </button>
+          {@render fleetGear(s.key, s.label)}
           <span class="section-count">{s.online} / {s.count} online</span>
-        </button>
+        </div>
       </div>
     {/each}
     {#each layout as p (p.node.id)}
@@ -1756,7 +1543,7 @@
   {#if isList}
     <!-- The list view: a search bar tucked against the top edge of the centre
          area, then fleet-grouped rows scrolling beneath it. The only view on
-         phones, the third on desktop. -->
+         phones, optional on desktop. -->
     <div class="list-view">
       <div class="list-search">
         <div class="list-search-inner">
@@ -1809,6 +1596,7 @@
               <header class="list-group-head">
                 <span class="lg-icon" aria-hidden="true">{listGroupIcon(g.key)}</span>
                 <span class="lg-label">{g.label}</span>
+                {@render fleetGear(g.key, g.label)}
                 <span class="lg-count">{g.rows.length}</span>
               </header>
               <div class="list-rows">
@@ -2172,15 +1960,9 @@
     inset: 0;
     pointer-events: none;
   }
-  /* The scroll viewport. Grid view scrolls it; radial keeps it clipped and
-     pans the layers inside via their transform. It fills the canvas, sitting
-     above the dot backdrop and below the connect-mode banner. */
   .scroller {
     position: absolute;
     inset: 0;
-    overflow: hidden;
-  }
-  .scroller.scroll {
     overflow: auto;
     overscroll-behavior: contain;
     /* Reserve the scrollbar's space so `width` is stable whether or not the
@@ -2189,30 +1971,28 @@
     scrollbar-gutter: stable;
   }
   /* A quiet scrollbar that reads as part of the dark surface. */
-  .scroller.scroll {
+  .scroller {
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
   }
-  .scroller.scroll::-webkit-scrollbar {
+  .scroller::-webkit-scrollbar {
     width: 12px;
     height: 12px;
   }
-  .scroller.scroll::-webkit-scrollbar-thumb {
+  .scroller::-webkit-scrollbar-thumb {
     background: var(--line-strong);
     border: 3px solid transparent;
     background-clip: content-box;
     border-radius: 8px;
   }
-  .scroller.scroll::-webkit-scrollbar-thumb:hover {
+  .scroller::-webkit-scrollbar-thumb:hover {
     background: var(--ink-faint);
     border: 3px solid transparent;
     background-clip: content-box;
   }
-  .scroller.scroll::-webkit-scrollbar-corner {
+  .scroller::-webkit-scrollbar-corner {
     background: transparent;
   }
-  /* The scroll content: sized to the scaled layout so it gives a real scrollbar
-     (grid) or exactly fills the viewport (radial). */
   .stage {
     position: relative;
   }
@@ -2313,12 +2093,24 @@
   }
   .section.unknown { border-style:dashed; }
   .section.dragover { border-color:var(--c-share); background:var(--c-share-soft); }
-  .branches { position:absolute; inset:-1px; color:var(--group); opacity:.62; overflow:visible; pointer-events:none; }
-  .section-head {
-    position:relative; display:flex; width:100%; align-items:center; gap:7px; padding:0 13px;
-    border:none; background:transparent; color:var(--group); font:inherit; cursor:pointer; pointer-events:auto;
-    font-size:calc(.88 * var(--ui-font-unit)); text-align:left;
+  .section-header {
+    position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
+    font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
   }
+  .section-head {
+    display:flex; min-width:0; align-items:center; gap:7px; padding:0;
+    border:none; background:transparent; color:inherit; font:inherit; cursor:pointer; text-align:left;
+  }
+  .section-head::after { content:""; position:absolute; inset:0; border-radius:14px; }
+  .fleet-gear {
+    position:relative; flex:none; display:grid; place-items:center; width:1.85em; height:1.85em;
+    border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:7px;
+    background:color-mix(in srgb,currentColor 7%,transparent); color:inherit; padding:0; cursor:pointer;
+    font:inherit;
+  }
+  .fleet-gear svg { width:1.1em; height:1.1em; }
+  .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
+  .list-group-head .fleet-gear { width:30px; height:30px; }
   .section-head svg { flex:none; }
   .section-head[aria-expanded=false] svg { transform:rotate(-90deg); }
   .section-head:hover .section-name { text-decoration:underline; }
@@ -2513,11 +2305,7 @@
     border-color: var(--ok);
     box-shadow: 0 0 0 3px oklch(0.8 0.17 150 / 0.18), var(--shadow-lg);
   }
-  .node-top {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
+  .node-top { display:flex; align-items:flex-start; gap:7px; }
   .avatar {
     flex:none; width:clamp(32px,calc(2.65 * var(--ui-font-unit)),54px); aspect-ratio:1.12;
     border:0; background:transparent; border-radius:6px; padding:0; cursor:pointer;
@@ -2531,12 +2319,10 @@
   .node-label {
     font:inherit; font-size:calc(.9 * var(--ui-font-unit)); font-weight:700;
     line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2;
+    overflow-wrap:anywhere; overflow:hidden; text-overflow:ellipsis;
   }
   .node-label-edit {
-    display: block;
     align-items: center;
     gap: 0.35rem;
     max-width: 100%;
@@ -2573,7 +2359,7 @@
   }
   .node-sub {
     font-size: calc(0.72 * var(--ui-font-unit, 1rem));
-    color:var(--ink-soft); margin-top:3px;
+    color:var(--ink-soft);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2665,14 +2451,23 @@
   }
   .confirm-device { overflow-wrap:anywhere; padding:6px; }
   .nm-icon svg { display:block; width:17px; height:17px; }
-  .node-meta { display:flex; gap:4px; flex-wrap:wrap; align-items:center; justify-content:space-between;
-    color:var(--ink-soft); font-size:calc(.73 * var(--ui-font-unit)); line-height:1.4; }
-  .presence,.fleet-trigger { display:inline-flex; align-items:center; gap:4px; }
-  .presence::before { content:""; width:6px; height:6px; border-radius:50%; border:1px solid; box-sizing:border-box; }
-  .presence.live { color:#5ae7b6; }
-  .presence.live::before { background:currentColor; }
-  .fleet-trigger { color:inherit; font:inherit; cursor:pointer; padding:0; background:transparent; border:none; }
-  .fleet-trigger:hover,.fleet-trigger[aria-expanded=true] { color:var(--accent); }
+  .node-meta {
+    display:flex; gap:8px; align-items:center; color:var(--ink-soft);
+    font-size:calc(.73 * var(--ui-font-unit)); line-height:1.4;
+  }
+  .node-info { min-width:0; }
+  .presence {
+    box-sizing:border-box; flex:none; width:8px; height:8px; margin:calc(.54 * var(--ui-font-unit) - 4px) 1px 0 0;
+    border-radius:50%; border:1.5px solid #9291ab;
+  }
+  .presence.live { background:#5ae7b6; border-color:#5ae7b6; box-shadow:0 0 0 3px #5ae7b616; }
+  .presence.relay { background:#f6b34e; border-color:#f6b34e; }
+  .fleet-trigger { display:flex; color:inherit; font:inherit; cursor:pointer; padding:0; background:transparent; border:none; }
+  .role-badge { display:flex; align-items:center; gap:4px; }
+  .role-badge svg { width:1.08em; height:1.08em; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .role-badge.owner { color:#f4cb81; }
+  .role-badge.manager { color:#9ccaff; }
+  .fleet-trigger:hover .role-badge,.fleet-trigger[aria-expanded=true] .role-badge { color:var(--accent); }
   .node-consoles {
     display:flex; align-items:center; gap:2px; margin-top:auto; padding-top:5px;
     border-top:1px solid #323145; min-width:0;

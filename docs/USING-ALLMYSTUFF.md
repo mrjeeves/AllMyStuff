@@ -908,7 +908,7 @@ prompt** gives you a message you can paste into your agent.
 To start from an agent before installing the app, paste this prompt:
 
 ```text
-Install the AllMyStuff skill from https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md for this agent. If already installed, compare it with the source and preserve local edits. Once loaded, check which devices I can reach from here. Ask before installing software or changing access.
+Install the AllMyStuff skill from https://allmystuff.works/SKILL.md for this agent. If already installed, compare it with the source and preserve local edits. Once loaded, check which devices I can reach from here. Ask before installing software or changing access.
 ```
 
 Reload skills or start a new agent session if needed. Run the agent on the
@@ -917,7 +917,7 @@ have no way to reach the app on your computer.
 
 **Already installed?** The desktop installer leaves existing copies alone.
 Use **Copy setup prompt** to compare the path shown under **Agents** with
-the [published skill](https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md).
+the [published skill](https://allmystuff.works/SKILL.md).
 Review any personal changes before updating.
 
 ### Install from an agent
@@ -934,7 +934,7 @@ With Node.js available, run the following command and select
 your agent. Omit `-g` to limit installation to the current project.
 
 ```sh
-npx skills add mrjeeves/AllMyStuff --skill allmystuff -g
+npx skills add https://allmystuff.works -g
 ```
 
 **Codex plugin**
@@ -962,8 +962,8 @@ the shorter name below.
 
 **Manual install**
 
-Copy the [allmystuff folder](../skills/allmystuff)
-into the directory for your agent, keeping `allmystuff/SKILL.md` together.
+Download [SKILL.md](https://allmystuff.works/SKILL.md) and save it as
+`allmystuff/SKILL.md` in your agent’s skills directory.
 These are the default personal paths used by **Settings → Agents**. If you
 customized the agent's home, use the path shown in the app.
 

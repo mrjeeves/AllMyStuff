@@ -189,13 +189,12 @@ Computers on the same LAN can connect directly. For internet access,
 use the shared connection servers or [run your own](#how-it-works).
 
 ```sh
-npx skills add mrjeeves/AllMyStuff --skill allmystuff -g
+npx skills add https://allmystuff.works -g
 ```
 
-You can also use the [Codex or Claude Code plugin](docs/USING-ALLMYSTUFF.md#install-from-an-agent),
-use **Settings → Agents** in the desktop app, or ask Codex to use
-`$skill-installer` with the
-[AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
+You can also give your agent [allmystuff.works/SKILL.md](https://allmystuff.works/SKILL.md),
+use **Settings → Agents** in the desktop app, or install the
+[Codex or Claude Code plugin](docs/USING-ALLMYSTUFF.md#install-from-an-agent).
 
 > My home dashboard won't open on this laptop. Use $allmystuff to check
 > the server logs and test the connection from here. Ask before changing anything.

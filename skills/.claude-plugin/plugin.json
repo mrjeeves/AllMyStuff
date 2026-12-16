@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.5.7",
-  "description": "Set up AllMyStuff from scratch. Connect computers, run remote commands, move files and reach private services over a mesh you can host yourself.",
+  "description": "Run commands on a remote computer, map its folders as local drives, share files in encrypted chat and provide remote support with screen control. No VPN or AllMyStuff account required.",
   "author": {
     "name": "Chris Paul",
     "url": "https://allmystuff.works"
@@ -10,10 +10,13 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
-    "remote-access",
+    "remote-terminal",
+    "mapped-drives",
     "file-sharing",
+    "encrypted-chat",
+    "remote-desktop",
     "remote-support",
-    "terminal",
+    "self-hosted",
     "allmystuff"
   ],
   "skills": [

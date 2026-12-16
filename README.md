@@ -178,8 +178,15 @@ starts the desktop app or the installed headless node as appropriate.
 <a id="use-allmystuff-from-codex"></a>
 ### Use AllMyStuff from your agent
 
-**Start with the skill, even before installing AllMyStuff.** Ask your agent
-to check this computer, help install the app and connect a second device.
+**Ask your agent to work on the computer that has the files, runs the
+service or needs help.** It can read logs in a remote terminal, map a
+project folder as a local drive, send a file in encrypted chat or help
+someone through an approved remote desktop session.
+
+Start with the skill, even before installing AllMyStuff. You don't need
+to set up Tailscale, configure a VPN or create an AllMyStuff account.
+Computers on the same LAN can connect directly. For internet access,
+use the shared connection servers or [run your own](#how-it-works).
 
 ```sh
 npx skills add mrjeeves/AllMyStuff --skill allmystuff -g
@@ -190,13 +197,11 @@ use **Settings → Agents** in the desktop app, or ask Codex to use
 `$skill-installer` with the
 [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
 
-> Use $allmystuff to check which computers I can reach from here. Tell me
-> which one I’m on and what you verified. Leave access settings alone.
+> My home dashboard won't open on this laptop. Use $allmystuff to check
+> the server logs and test the connection from here. Ask before changing anything.
 
-Then ask for the result you need, such as keeping a project folder available
-offline or connecting a laptop to a service on your studio PC. The skill
-uses your existing permissions. See the [Agents guide](docs/USING-ALLMYSTUFF.md#agents)
-for setup, updates and examples.
+The skill uses your existing permissions. See the
+[Agents guide](docs/USING-ALLMYSTUFF.md#agents) for setup, updates and examples.
 
 ## Headless machines
 

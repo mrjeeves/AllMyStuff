@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.5.7",
-  "description": "Set up AllMyStuff from scratch. Connect computers, run remote commands, move files and reach private services over a mesh you can host yourself.",
+  "description": "Run commands on a remote computer, map its folders as local drives, share files in encrypted chat and provide remote support with screen control. No VPN or AllMyStuff account required.",
   "author": {
     "name": "Chris Paul",
     "url": "https://allmystuff.works"
@@ -10,26 +10,29 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
-    "remote-access",
+    "remote-terminal",
+    "mapped-drives",
     "file-sharing",
+    "encrypted-chat",
+    "remote-desktop",
     "remote-support",
-    "terminal",
+    "self-hosted",
     "allmystuff"
   ],
   "skills": "./allmystuff",
   "requires_local_executor": true,
   "interface": {
     "displayName": "AllMyStuff",
-    "shortDescription": "Connect computers and reach private services",
-    "longDescription": "Start with the skill, even before you install AllMyStuff. Ask your agent to help with setup, run commands on your server, keep files offline or open a private dashboard from your laptop. MyOwnMesh supports server-free LAN discovery, self-hosted connection services and hybrid post-quantum key exchange on compatible data links. Uses your existing device permissions.",
+    "shortDescription": "Run commands, map drives and fix remote computers",
+    "longDescription": "Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, or help someone over encrypted chat and an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
     "developerName": "Chris Paul",
     "category": "Productivity",
     "websiteURL": "https://allmystuff.works",
     "supportURL": "https://github.com/mrjeeves/AllMyStuff/issues",
     "defaultPrompt": [
-      "Help me set up AllMyStuff. Ask before installing software.",
-      "Which computers can I reach from here using AllMyStuff?",
-      "Check whether my mesh data links use hybrid post-quantum protection."
+      "Help me connect my laptop to my home PC. Check what's installed first.",
+      "Check my server logs to find out why the site is down. Don't change anything.",
+      "Map the Projects folder from my studio PC as a drive on this computer."
     ],
     "brandColor": "#F31A99"
   }

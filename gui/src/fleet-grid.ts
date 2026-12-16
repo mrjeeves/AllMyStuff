@@ -1,48 +1,101 @@
 import type { FleetGroup } from "./fleet-order";
 
-type GridOptions = {
+type GridOptions<T> = {
   width: number;
   cardWidth: number;
   minHeight: number;
   headerHeight: number;
   top: number;
   heights: ReadonlyMap<string, number>;
+  isOwner?: (node: T) => boolean;
+  attachedTo?: (node: T) => string | undefined;
+  online?: (node: T) => boolean;
+  collapsed?: ReadonlySet<string>;
 };
 
-export const gridMargin = 28;
-const padding = 16;
-const gap = 16;
+export const gridMargin = 16;
+const padding = 12;
+const gap = 12;
 
-// Use unscaled CSS pixels throughout. Cards align at the top of each row,
-// while wires and marquee selection use the actual centre of each card.
-export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], options: GridOptions) {
+function columns(width: number, minimum: number) {
+  return Math.max(1, Math.floor((width - padding * 2 + gap) / (minimum + gap)));
+}
+
+// Keep all placement in unscaled CSS pixels, including after graph zoom.
+export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], options: GridOptions<T>) {
   const { width, cardWidth, minHeight, headerHeight, top, heights } = options;
-  const placed: { node: T; x: number; y: number; top: number }[] = [];
-  const sections: { key: string; label: string; x: number; y: number; w: number; h: number; count: number }[] = [];
-  const available = width - 2 * (gridMargin + padding);
-  const columns = Math.max(1, Math.floor((available + gap) / (cardWidth + gap)));
-  let y = top;
-  for (const { key, label, rows } of groups) {
-    if (!rows.length) continue;
-    const cols = Math.min(columns, rows.length);
-    const w = 2 * padding + cols * cardWidth + (cols - 1) * gap;
-    const x = (width - w) / 2;
-    const start = y;
-    y += headerHeight;
-    for (let i = 0; i < rows.length; i += cols) {
-      if (i > 0) y += gap;
-      let rowHeight = minHeight;
-      for (let col = 0; col < cols && i + col < rows.length; col++) {
-        const node = rows[i + col];
-        const height = Math.max(minHeight, heights.get(node.id) ?? 0);
-        rowHeight = Math.max(rowHeight, height);
-        placed.push({ node, x: x + padding + col * (cardWidth + gap) + cardWidth / 2, top: y, y: y + height / 2 });
+  const placed: { node: T; x: number; y: number; top: number; width: number }[] = [];
+  const sections: { key: string; label: string; x: number; y: number; w: number; h: number;
+    count: number; online: number }[] = [];
+  const full = Math.max(width - 2 * gridMargin, cardWidth + 2 * padding);
+  const half = (full - gap) / 2;
+  const heightOf = (n: T) => Math.max(minHeight, heights.get(n.id) ?? 0);
+
+  function place({ key, label, rows }: FleetGroup<T>, x: number, start: number, w: number) {
+    let y = start + headerHeight;
+    const section = { key, label, x, y: start, w, h: headerHeight, count: rows.length,
+      online: options.online ? rows.filter(options.online).length : 0 };
+    sections.push(section);
+    if (options.collapsed?.has(key)) return y;
+
+    // Only stack a KVM with an actual host in this group. Dangling,
+    // cyclic or cross-fleet links must never hide a machine.
+    const hosts = new Map<string, T[]>();
+    const parents = new Map(rows.map(n => [n.id, options.attachedTo?.(n)]));
+    const peers = rows.filter(n => {
+      const parent = parents.get(n.id);
+      if (!parent || !parents.has(parent) || parents.get(parent)) return true;
+      if (!hosts.has(parent)) hosts.set(parent, []);
+      hosts.get(parent)!.push(n);
+      return false;
+    });
+    function stack(n: T, cx: number, size: number) {
+      let edge = y;
+      for (const node of [n, ...(hosts.get(n.id) ?? [])]) {
+        const h = heightOf(node);
+        placed.push({ node, x: cx, y: edge + h/2, top: edge, width: size });
+        edge += h + gap;
       }
-      y += rowHeight;
+      return edge - gap;
     }
-    y += padding;
-    sections.push({ key, label, x, y: start, w, h: y - start, count: rows.length });
-    y += 26;
+    // Ownership can be shared. A manager has the same place on the map
+    // as a member, even when this computer happens to be the manager.
+    const owners = peers.filter(n => options.isOwner?.(n));
+    const others = peers.filter(n => !options.isOwner?.(n));
+    const maxCols = columns(w, cardWidth);
+    for (const tier of [owners, others]) {
+      if (!tier.length) continue;
+      const cols = Math.min(maxCols, tier.length);
+      const cell = Math.min(cardWidth * 1.42, (w - 2 * padding - gap * (cols - 1)) / cols);
+      for (let i = 0; i < tier.length; i += cols) {
+        if (i || (tier === others && owners.length)) y += gap;
+        const count = Math.min(cols, tier.length - i);
+        let bottom = y;
+        for (let c = 0; c < count; c++) {
+          const cx = x + w/2 + (c - (count - 1)/2) * (cell + gap);
+          bottom = Math.max(bottom, stack(tier[i+c], cx, cell));
+        }
+        y = bottom;
+      }
+    }
+    section.h = y + padding - start;
+    return start + section.h;
+  }
+
+  const visible = groups.filter(g => g.rows.length);
+  const pairable = (g: FleetGroup<T> | undefined) => g && g.key !== "mine" &&
+    g.rows.length <= 4;
+  let y = top;
+  for (let i = 0; i < visible.length; i++) {
+    const group = visible[i];
+    if (half >= cardWidth + 2 * padding && pairable(group) && pairable(visible[i+1])) {
+      const left = place(group, gridMargin, y, half);
+      const right = place(visible[++i], gridMargin + half + gap, y, half);
+      y = Math.max(left, right);
+    } else {
+      y = place(group, gridMargin, y, full);
+    }
+    y += gap;
   }
   return { placed, sections, height: y + gridMargin };
 }

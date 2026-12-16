@@ -21,7 +21,7 @@
     try {
       const active = (await meshNetworks()).filter(n =>
         n.network_id && !app.isManagedCecMesh(n) && !app.isLocalClaimMesh(n) &&
-        !app.isFleetMesh(n) && !n.network_id.startsWith("ams-direct-") && !n.network_id.startsWith("amsclaim-"));
+        !app.isFleetMesh(n) && !app.isManagerMesh(n) && !n.network_id.startsWith("ams-direct-") && !n.network_id.startsWith("amsclaim-"));
       const lists = await Promise.all(active.map(n => meshPeers(n.config_id || n.network_id)));
       const snapshot = await sessionSnapshot();
       if (!snapshot?.ready) throw new Error("No current session");

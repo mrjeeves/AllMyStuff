@@ -275,6 +275,46 @@ pub struct InventorySummary {
     pub product: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceArt {
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<String>,
+}
+
+impl DeviceArt {
+    pub fn valid(&self) -> bool {
+        // Treat icons as opaque names for forwards compatibility. The client
+        // only renders names in its built-in catalogue, never SVG from a peer.
+        let color = |s: &String| {
+            s.len() == 7
+                && s.starts_with('#')
+                && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        };
+        (1..=32).contains(&self.icon.len())
+            && self
+                .icon
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && self.color.as_ref().is_none_or(color)
+            && self.trim.as_ref().is_none_or(color)
+            && (self.trim.is_none() || self.color.is_some())
+    }
+}
+
+/// Invalid optional artwork must never drop an otherwise usable profile.
+pub fn read_device_art<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<DeviceArt>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<DeviceArt>(value)
+        .ok()
+        .filter(DeviceArt::valid))
+}
+
 /// What a node tells its peers about itself. Broadcast on the presence
 /// channel when joining and whenever its inventory or offered capabilities
 /// change.
@@ -298,6 +338,13 @@ pub struct NodeProfile {
     /// still decodes — the UI just falls back to `label`.
     #[serde(default)]
     pub hostname: String,
+    /// Optional, presentation-only device artwork. Never used for authorization.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_device_art"
+    )]
+    pub art: Option<DeviceArt>,
     /// Hardware thumbnail for the node card. `#[serde(default)]` so an advert
     /// with no summary yet (a peer mid-scan, an older/minimal build, or a
     /// partial summary) still decodes — only this field falls back to empty,
@@ -1633,6 +1680,7 @@ mod tests {
             node: "desk".into(),
             label: "Desk PC".into(),
             hostname: "desk-pc.local".into(),
+            art: None,
             summary: InventorySummary {
                 os: "linux".into(),
                 cpu: "Test CPU".into(),
@@ -2744,6 +2792,27 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn optional_device_art_is_public_and_never_breaks_presence() {
+        let mut wire = serde_json::json!({"node": "desk", "label": "Studio"});
+        let legacy: NodeProfile = serde_json::from_value(wire.clone()).unwrap();
+        assert!(serde_json::to_value(legacy).unwrap().get("art").is_none());
+        wire["art"] = serde_json::json!({"icon":"tower","color":"#aaB012","trim":"#00abcd"});
+        let profile: NodeProfile = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(profile).unwrap()["art"], wire["art"]);
+        for bad in [
+            serde_json::json!({"icon":"<svg>"}),
+            serde_json::json!({"icon":"tower","color":"url(example)"}),
+            serde_json::json!({"icon":"tower","trim":"#00abcd"}),
+            serde_json::json!(42),
+        ] {
+            wire["art"] = bad;
+            let profile: NodeProfile = serde_json::from_value(wire.clone()).unwrap();
+            assert!(profile.art.is_none());
+            assert_eq!(profile.label, "Studio");
+        }
     }
 
     #[test]

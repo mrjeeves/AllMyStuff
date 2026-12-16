@@ -45,6 +45,7 @@ import type {
 import { makeVideoPollScheduler } from "./video-poll-scheduler";
 import type { CanvasRecord } from "./files-canvas";
 import { browserCommand } from "./browser/browser-backend";
+import type { Appearance, DeviceStyles, StyleEdit } from "./device-map";
 import { managedUnlisten } from "./event-lifecycle";
 
 interface ScanResult {
@@ -61,7 +62,7 @@ export interface ConnectionSide {
   anchor: string;
   name: string;
   fleet: boolean;
-  devices: { key: string; label: string }[];
+  devices: { key: string; label: string; art?: Appearance }[];
 }
 export interface DirectConnection {
   id: string;
@@ -98,14 +99,21 @@ export async function sharingConnection(payload:
   return invoke<ConnectionState>("sharing_connection", { payload });
 }
 
+export function setDeviceStyle(edit: StyleEdit) {
+  return requiredInvoke<DeviceStyles>("sharing_connection", {payload: {action: "device_style", ...edit}});
+}
+
 /** Live peer presence, sharing state and routes from the node. */
 export interface SessionSnapshot {
+  device_styles?: DeviceStyles | null;
   direct?: ConnectionState;
+  managed_devices?: string[];
   ready: boolean;
   me?: string;
   network?: string | null;
   site_state?: { exposed: Record<string, string>; mappings: SiteMappingInfo[] };
   peers?: Array<{
+    art?: Appearance;
     node: string;
     label: string;
     boot?: number;
@@ -2446,8 +2454,12 @@ export async function fleetSetName(name: string): Promise<void> {
   await invoke("fleet_set_name", { name });
 }
 
+export function fleetManagement<T>(input: Record<string, unknown>): Promise<T> {
+  return requiredInvoke<T>("fleet_management", { input });
+}
+
 /** Grant a fleet member a role: "manager" (a controller — can admit members)
- *  or "owner" (full authority). Owner-only; the daemon enforces the quorum and
+ *  or "owner" (full authority). The daemon enforces the quorum and
  *  throws with the reason when refused. `code` is the custody second factor
  *  when fleet MFA is enrolled. */
 export async function fleetGrantRole(
@@ -2460,7 +2472,7 @@ export async function fleetGrantRole(
   await invoke("fleet_grant_role", { device, role, code: code ?? null });
 }
 
-/** Withdraw a fleet member's role — back to a plain member. Owner-only; throws
+/** Withdraw a fleet member's role — back to a plain member. Throws
  *  with the reason when refused. `code` is the custody second factor when
  *  fleet MFA is enrolled. */
 export async function fleetRevokeRole(

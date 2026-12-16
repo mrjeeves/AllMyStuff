@@ -420,9 +420,12 @@ impl Ownership {
     /// Stable across renames, claimant changes and restarts. Keep this
     /// namespace separate from network IDs and approved Sharing connections.
     pub fn fleet_display_id(&self) -> String {
+        Self::display_id(self.inner.lock().fleet_key.as_deref())
+    }
+
+    fn display_id(key: Option<&str>) -> String {
         use sha2::{Digest, Sha256};
-        let inner = self.inner.lock();
-        let Some(key) = inner.fleet_key.as_deref().filter(|key| !key.is_empty()) else {
+        let Some(key) = key.filter(|key| !key.is_empty()) else {
             return String::new();
         };
         let mut digest = Sha256::new();
@@ -534,8 +537,13 @@ impl Ownership {
         my_label: &str,
         device: &str,
         label: &str,
+        expected_fleet: Option<&str>,
     ) -> Result<String, &'static str> {
         let mut current = self.inner.lock();
+        // Check the selected destination under the same lock as the roster edit.
+        if expected_fleet.is_some_and(|id| Self::display_id(current.fleet_key.as_deref()) != id) {
+            return Err("The selected fleet changed while waiting for this device");
+        }
         let mut next = current.clone();
         if next.fleet_key.is_none() {
             if next.owner.is_some() {
@@ -1010,6 +1018,19 @@ mod tests {
     }
 
     #[test]
+    fn delayed_claim_cannot_create_or_join_a_different_fleet() {
+        let node = memory();
+        let claim = |id: &str| node.record_claim("me", "Me", "spare", "Spare", Some(id));
+        assert!(claim("missing").is_err());
+        assert!(!node.in_fleet());
+        node.record_claim("me", "Me", "desk", "Desk", None).unwrap();
+        let id = node.fleet_display_id();
+        assert!(claim("other").is_err());
+        assert!(!node.any_fleet_member(|d| d == "spare"));
+        assert!(claim(&id).is_ok());
+    }
+
+    #[test]
     fn display_id_matches_kvm_and_tracks_membership_not_names() {
         let node = memory();
         assert!(node.fleet_display_id().is_empty());
@@ -1128,7 +1149,7 @@ mod tests {
         // local re-admit list. The key derives the fleet's closed network.
         let owner = memory();
         let key = owner
-            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC")
+            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC", None)
             .unwrap();
         assert!(!key.is_empty());
         assert_eq!(owner.fleet_member_ids().len(), 2);
@@ -1262,7 +1283,7 @@ mod tests {
     fn kicking_forgets_the_member_from_the_re_admit_list() {
         let owner = memory();
         let key = owner
-            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC")
+            .record_claim("owner-AAAAA", "Owner", "nuc-BBBBB", "Spare NUC", None)
             .unwrap();
         assert_eq!(owner.fleet_member_ids().len(), 2);
 
@@ -1309,7 +1330,8 @@ mod tests {
 
         // Founding a fleet (minting a key on first claim) disables it: an
         // owner can't be conscripted into someone else's fleet.
-        dev.record_claim("me", "My device", "nuc", "NUC").unwrap();
+        dev.record_claim("me", "My device", "nuc", "NUC", None)
+            .unwrap();
         assert!(!dev.claimable(), "a fleet owner isn't claimable");
         dev.set_claim_mode(true);
         assert!(!dev.claimable(), "and can't be toggled back on");
@@ -1368,12 +1390,12 @@ mod tests {
         let saved = || crate::persist::load_json::<Persisted>(&path);
         let mut owner = memory();
         owner.path = Some(blocked_path());
-        assert!(owner.record_claim("me", "Me", "pc", "PC").is_err());
+        assert!(owner.record_claim("me", "Me", "pc", "PC", None).is_err());
         assert!(!owner.in_fleet());
         assert!(owner.fleet_members().is_empty());
         assert_eq!(owner.fleet_version(), 0);
         owner.path = Some(path.clone());
-        let key = owner.record_claim("me", "Me", "pc", "PC").unwrap();
+        let key = owner.record_claim("me", "Me", "pc", "PC", None).unwrap();
         let net = owner.fleet_network_id().unwrap();
         assert_eq!(saved().fleet_key, Some(key.clone()));
         assert_eq!(saved().fleet_members.len(), 2);
@@ -1381,7 +1403,7 @@ mod tests {
 
         owner.path = Some(blocked_path());
         assert!(owner
-            .record_claim("me", "Updated", "other", "Laptop")
+            .record_claim("me", "Updated", "other", "Laptop", None)
             .is_err());
         assert!(owner.kick_member(&net, "pc-AAAAA").is_err());
         assert!(owner.kick_member(&net, "signed-only").is_ok());
@@ -1418,8 +1440,8 @@ mod tests {
         let blocker = dir.path().join("state");
         let path = blocker.join("ownership.json");
         let mut owner = memory();
-        owner.record_claim("me", "Me", "old", "Old").unwrap();
-        owner.record_claim("me", "Me", "new", "New").unwrap();
+        owner.record_claim("me", "Me", "old", "Old", None).unwrap();
+        owner.record_claim("me", "Me", "new", "New", None).unwrap();
         let network = owner.fleet_network_id().unwrap();
         let evicted = [("old".to_string(), u64::MAX), ("new".to_string(), 0)].into();
         std::fs::write(&blocker, []).unwrap();

@@ -98,6 +98,10 @@ mod toolbox_mesh;
 
 mod fleetfiles_sync;
 mod inventory_cache;
+mod management;
+pub(crate) fn managed_network(id: &str) -> bool {
+    management::reserved(id)
+}
 
 pub struct Mesh {
     client: Arc<ControlClient>,
@@ -337,7 +341,9 @@ pub struct Mesh {
     /// this machine. The outbound-claim mirror of the per-sender guards the
     /// other ownership arms already apply. In-memory only: a claim interrupted
     /// by a restart simply needs re-issuing.
-    pending_claims: Mutex<HashMap<String, Instant>>,
+    pending_claims: Mutex<HashMap<String, PendingClaim>>,
+    code_claim: tokio::sync::Mutex<()>,
+    management: management::Management,
     /// Latest passive clock-skew sample per peer (ms; positive = the peer's
     /// wall clock reads ahead of ours) with when it landed, from the
     /// `sent_at` stamp presence adverts carry. Fed to the network verdict in
@@ -1319,6 +1325,12 @@ const ROUTE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Limit a single adoption attempt to the same reply window as claim-by-code.
 const CLAIM_REPLY_TIMEOUT: Duration = Duration::from_secs(45);
+const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
+
+struct PendingClaim {
+    until: Instant,
+    fleet: Option<String>,
+}
 
 /// Room windows refresh their membership lease every 10 seconds. Missing
 /// three beats expires the scope and tears down every route that used it.
@@ -2041,7 +2053,11 @@ impl State {
                 }
             }
         }
-        self.network = self.networks.first().cloned();
+        self.network = self
+            .networks
+            .iter()
+            .find(|n| !management::reserved(n))
+            .cloned();
         self.networks.clone()
     }
 
@@ -2500,6 +2516,8 @@ impl Mesh {
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
             pending_claims: Mutex::new(HashMap::new()),
+            code_claim: Default::default(),
+            management: management::Management::default(),
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
             self_update_inflight: AtomicBool::new(false),
@@ -3397,6 +3415,9 @@ impl Mesh {
         let networks = { self.state.lock().networks.clone() };
         let mut local_claim_peers = None;
         for network in networks {
+            if management::control_only(&network) {
+                continue;
+            }
             let Ok(resp) = self
                 .client
                 .request(&Request::PeersList {
@@ -3506,6 +3527,7 @@ impl Mesh {
                     let network = st.peer_networks.get(peer)?;
                     (network != LOCAL_CLAIM_NETWORK_ID
                         && !crate::cec::is_cec_network(network)
+                        && !management::reserved(network)
                         && !direct::managed(network)
                         && st.networks.contains(network))
                     .then(|| (peer.clone(), network.clone()))
@@ -3979,6 +4001,9 @@ impl Mesh {
         }
 
         self.direct_restore().await;
+        if let Err(e) = self.restore_manager_bridges().await {
+            tracing::warn!("Manager mesh: {e}");
+        }
 
         // CEC hygiene: the daemon persists CEC rooms and auto-rejoins them,
         // so a crash mid-ask (or an exit with the queue view armed) leaves
@@ -4053,6 +4078,7 @@ impl Mesh {
             loop {
                 tokio::time::sleep(SWEEP).await;
                 let Some(mesh) = mesh.upgrade() else { break };
+                mesh.expire_managed();
                 // NOTE: no `is_technician` skip here. That early-out assumed a
                 // technician node hosts nothing consent-gated — but the role
                 // flips permanently on the first dial, and a DUAL-ROLE node
@@ -4396,6 +4422,7 @@ impl Mesh {
             // device's label for an unnamed fleet it owns.
             label: label.clone(),
             hostname,
+            art: self.public_art(me),
             summary: allmystuff_bridge::node_summary(&inv),
             capabilities: Self::advertised_capabilities(&inv, &node),
             // Tell peers who owns this device and whether it's up for
@@ -4545,7 +4572,7 @@ impl Mesh {
             },
         });
         for network in networks {
-            if direct::managed(&network) {
+            if direct::managed(&network) || management::reserved(&network) {
                 continue;
             }
             let _ = self
@@ -4568,6 +4595,9 @@ impl Mesh {
         // a passive clock-skew sample (see NodeProfile::sent_at).
         profile.sent_at = unix_now_ms();
         for network in networks {
+            if management::reserved(&network) {
+                continue;
+            }
             if direct::managed(&network) {
                 for peer in self.direct.targets(&network) {
                     self.send_presence_to_on_network(&peer, &network).await;
@@ -4731,7 +4761,14 @@ impl Mesh {
                             // below — only the outreach is withheld.)
                             let gated = crate::cec::is_cec_network(event_network)
                                 && !self.cec.relationship_with(device);
-                            if !gated
+                            if management::reserved(event_network) {
+                                if !management::control_only(event_network)
+                                    && self.manager_mesh_peer(event_network, device)
+                                {
+                                    self.send_presence_to_on_network(device, event_network)
+                                        .await;
+                                }
+                            } else if !gated
                                 && (!direct::managed(event_network)
                                     || self.direct.permits(event_network, device))
                             {
@@ -4820,6 +4857,18 @@ impl Mesh {
         network: String,
         payload: Value,
     ) {
+        if management::reserved(&network) {
+            if !self.manager_mesh_peer(&network, &from) {
+                return;
+            }
+            if management::control_only(&network) {
+                if channel != management::CHANNEL {
+                    return;
+                }
+            } else if !matches!(channel, CHANNEL_CONTROL | CHANNEL_PRESENCE | CHANNEL_MEDIA) {
+                return;
+            }
+        }
         if direct::managed(&network) && !self.direct.permits(&network, &from) {
             return;
         }
@@ -4827,6 +4876,7 @@ impl Mesh {
             && !matches!(
                 channel,
                 direct::CHANNEL
+                    | management::CHANNEL
                     | chat::CHANNEL
                     | CHANNEL_ROOMS
                     | CHANNEL_PRESENCE
@@ -4834,6 +4884,10 @@ impl Mesh {
                     | CHANNEL_MEDIA
             )
         {
+            return;
+        }
+        if channel == management::CHANNEL {
+            self.receive_management(network, from, payload);
             return;
         }
         if channel == chat::CHANNEL {
@@ -4988,6 +5042,14 @@ impl Mesh {
                     {
                         // An older client may have replaced a newer build.
                         self.state.lock().inventory_cache.forget(&from);
+                    }
+                    if management::reserved(&network) {
+                        if !same_node(profile.node.as_str(), &from) {
+                            return;
+                        }
+                        profile.owner = None;
+                        profile.kvm = None;
+                        profile.claimable = false;
                     }
                     if direct::managed(&network) {
                         if !same_node(profile.node.as_str(), &from) {
@@ -5245,7 +5307,7 @@ impl Mesh {
             }
             CHANNEL_CONTROL => {
                 if let Ok(msg) = serde_json::from_value::<ControlMessage>(payload) {
-                    if direct::managed(&network)
+                    if (direct::managed(&network) || management::reserved(&network))
                         && matches!(
                             &msg,
                             ControlMessage::Ownership(_) | ControlMessage::Share(_)
@@ -8716,6 +8778,8 @@ impl Mesh {
             "routes": routes,
             "shares": shares,
             "direct": self.direct.snapshot(),
+            "managed_devices":self.management.access.snapshot(),
+            "device_styles": self.device_styles(&me),
             "site_state": {
                 "exposed": self.sites.exposed_map(),
                 "mappings": self.site_mapping_values(Some(session)),
@@ -11071,6 +11135,10 @@ impl Mesh {
             drive_relationship_peer
         } else {
             self.sender_may_control(from.as_str())
+                || (matches!(
+                    &message,
+                    AppControl::Restart | AppControl::RestartDevice | AppControl::Upgrade
+                ) && self.management.access.authorized(from.as_str()))
         };
         if !authorized {
             tracing::warn!(
@@ -11502,17 +11570,17 @@ impl Mesh {
                 // sibling arms already apply (`Release`/`FleetKey` check the
                 // recorded owner). Consumed on use, so a replayed or duplicate
                 // confirmation is ignored.
-                if !take_claim_confirmation(
+                let Some(claim) = take_claim_confirmation(
                     &mut self.pending_claims.lock(),
                     from.as_str(),
                     Instant::now(),
-                ) {
+                ) else {
                     tracing::warn!(
                         "ignoring unsolicited or expired claim confirmation from {}",
                         short_id(from.as_str())
                     );
                     return;
-                }
+                };
                 // The device we claimed (`from`) accepted us as its owner.
                 // Make the claim *do* something durable: mint our fleet key on
                 // the first adoption, record ourselves and the new device in
@@ -11531,6 +11599,7 @@ impl Mesh {
                             &label,
                             from.as_str(),
                             &self.peer_label(&from),
+                            claim.fleet.as_deref(),
                         )
                     });
                 let key = match result {
@@ -11691,6 +11760,7 @@ impl Mesh {
     }
 
     fn stamp_profile_ownership(&self, profile: &mut NodeProfile) {
+        profile.art = self.public_art(profile.node.as_str());
         profile.owner = self.ownership.owner().map(NodeId::from);
         profile.claimable = self.ownership.claimable();
         profile.fleet_id = self.ownership.fleet_display_id();
@@ -12181,6 +12251,15 @@ impl Mesh {
         node: String,
         public_once: Option<bool>,
     ) -> Result<Option<&'static str>, String> {
+        self.request_claim_in(node, public_once, None).await
+    }
+
+    async fn request_claim_in(
+        self: &Arc<Self>,
+        node: String,
+        public_once: Option<bool>,
+        destination: Option<&str>,
+    ) -> Result<Option<&'static str>, String> {
         // Address the claim on the network where the peer actually advertised
         // `claimable: true`, preferring the LAN rendezvous. A multi-homed peer
         // also sends ordinary `claimable: false` presence on its other meshes;
@@ -12198,7 +12277,7 @@ impl Mesh {
         let ClaimRoute::Send(claim_network) = route else {
             return Ok(Some("confirm_public"));
         };
-        self.send_claim(node, claim_network).await?;
+        self.send_claim(node, claim_network, destination).await?;
         Ok(None)
     }
 
@@ -12206,7 +12285,12 @@ impl Mesh {
         self: &Arc<Self>,
         node: String,
         claim_network: String,
+        destination: Option<&str>,
     ) -> Result<Instant, String> {
+        let current = self.ownership.fleet_display_id();
+        if destination.is_some_and(|expected| expected != current) {
+            return Err("The selected fleet changed. Refresh and try again.".into());
+        }
         let me = self.local_node_id().ok_or("mesh not ready")?;
         // Record that we're now awaiting this device's `Claimed` confirmation,
         // so the inbound handler honours only a confirmation we actually
@@ -12215,8 +12299,14 @@ impl Mesh {
         let deadline = now + CLAIM_REPLY_TIMEOUT;
         {
             let mut pending = self.pending_claims.lock();
-            pending.retain(|_, until| *until > now);
-            pending.insert(pubkey_part(&node).to_string(), deadline);
+            pending.retain(|_, claim| claim.until > now);
+            pending.insert(
+                pubkey_part(&node).to_string(),
+                PendingClaim {
+                    until: deadline,
+                    fleet: (!current.is_empty()).then_some(current),
+                },
+            );
         }
         tracing::info!("claiming {} (sending ownership claim)", short_id(&node));
         let msg = ControlMessage::Ownership(OwnershipControl::Claim { owner: me.into() });
@@ -12235,7 +12325,10 @@ impl Mesh {
             .await;
         if result.is_err() {
             let mut pending = self.pending_claims.lock();
-            if pending.get(pubkey_part(&node)) == Some(&deadline) {
+            if pending
+                .get(pubkey_part(&node))
+                .is_some_and(|p| p.until == deadline)
+            {
                 pending.remove(pubkey_part(&node));
             }
         }
@@ -12268,6 +12361,20 @@ impl Mesh {
         if network == claim_code_network_id("") {
             return Err("enter the claim code shown on the device".into());
         }
+        self.claim_on_rendezvous(network, None).await
+    }
+
+    async fn claim_on_rendezvous(
+        self: &Arc<Self>,
+        network: String,
+        delegated: Option<management::IdClaim<'_>>,
+    ) -> Result<(), String> {
+        // Concurrent requests for the same ID could tear down each other's network.
+        let _guard = self
+            .code_claim
+            .try_lock()
+            .map_err(|_| "A remote claim is already in progress on this device")?;
+        let fleet = self.ownership.fleet_display_id();
         tracing::info!("remote claim: joining private rendezvous");
         let _ = self
             .client
@@ -12284,7 +12391,7 @@ impl Mesh {
             .await;
         self.sync_networks().await;
 
-        let result = self.claim_via_code_inner(&network).await;
+        let result = self.claim_via_code_inner(&network, &fleet, delegated).await;
 
         // Rendezvous down again, success or not — it existed for this one
         // claim. `purge` drops its signed-state residue too.
@@ -12299,12 +12406,15 @@ impl Mesh {
         result
     }
 
-    async fn claim_via_code_inner(self: &Arc<Self>, network: &str) -> Result<(), String> {
-        // Wait for the device's claimable presence on the rendezvous.
-        const DISCOVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(75);
+    async fn claim_via_code_inner(
+        self: &Arc<Self>,
+        network: &str,
+        fleet: &str,
+        delegated: Option<management::IdClaim<'_>>,
+    ) -> Result<(), String> {
         const POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
-        let discover_by = std::time::Instant::now() + DISCOVER_DEADLINE;
+        let discover_by = std::time::Instant::now() + CLAIM_DISCOVERY_TIMEOUT;
         let target = loop {
             if let Some(node) = self.claimable_on_network(network) {
                 break node;
@@ -12325,11 +12435,20 @@ impl Mesh {
         );
         // The code authorizes exactly this rendezvous, even if another
         // claimable advert for the same peer arrives while joining it.
-        let claimed_by = self.send_claim(target.clone(), network.to_owned()).await?;
+        let claimed_by = if let Some(request) = delegated {
+            self.send_managed_id_claim(request, &target, network)
+                .await?
+        } else {
+            self.send_claim(target.clone(), network.to_owned(), Some(fleet))
+                .await?
+        };
 
         // The `Claimed` reply mints the fleet key and records the member —
         // that's the durable signal the claim landed.
         loop {
+            if !fleet.is_empty() && self.ownership.fleet_display_id() != fleet {
+                return Err("The selected fleet changed during the claim.".into());
+            }
             let claimed = self
                 .ownership
                 .fleet_member_ids()
@@ -12837,6 +12956,7 @@ impl Mesh {
                 id != LOCAL_CLAIM_NETWORK_ID
                     && !id.starts_with("amsclaim-")
                     && !crate::cec::is_cec_network(id)
+                    && !management::reserved(id)
                     && !direct::managed(id)
                     && st.networks.contains(id)
             });
@@ -13338,7 +13458,10 @@ impl Mesh {
                 // CEC owns its admission policy. The public area and queue are
                 // signaling-only; selected customer rooms opt into admission
                 // explicitly. Never auto-open any of them here.
-                if crate::cec::is_cec_network(nid) || direct::managed(nid) {
+                if management::reserved(nid)
+                    || crate::cec::is_cec_network(nid)
+                    || direct::managed(nid)
+                {
                     return false;
                 }
                 // Never auto-open the fleet's closed mesh — its members are the
@@ -13797,6 +13920,14 @@ impl Mesh {
         if crate::cec::is_cec_network(network) && !self.cec.relationship_with(peer) {
             return;
         }
+        if management::reserved(network) {
+            if management::control_only(network) || !self.manager_mesh_peer(network, peer) {
+                return;
+            }
+            profile.owner = None;
+            profile.claimable = false;
+            profile.kvm = None;
+        }
         if direct::managed(network) {
             if !self.direct.permits(network, peer) {
                 return;
@@ -13966,6 +14097,15 @@ impl Mesh {
         device: String,
         code: Option<String>,
     ) -> Result<(), String> {
+        self.kick_as(device, code, None).await
+    }
+
+    async fn kick_as(
+        self: &Arc<Self>,
+        device: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
+    ) -> Result<(), String> {
         let network = self
             .ownership
             .fleet_network_id()
@@ -13984,6 +14124,8 @@ impl Mesh {
         {
             return Err("only a fleet owner or a manager can remove a device".into());
         }
+        self.check_owner_edit(&network, &device, false, delegated_on)
+            .await?;
         // Keep the owner's local re-admit list honest so a kicked device isn't
         // re-admitted next `ensure` — a no-op for a manager (empty list). The
         // network must still match the role check above.
@@ -14107,8 +14249,8 @@ impl Mesh {
 
     /// Front-end command: grant `device` a fleet role. `role` is the UI term
     /// — "manager" (a controller: can admit members) or "owner" (full
-    /// authority, co-signs governance). Authoring a role grant is an owner
-    /// authority act on the closed network; the daemon enforces the quorum and
+    /// authority, co-signs governance). Managers may grant manager rights.
+    /// The daemon enforces the quorum and
     /// rejects the proposal if this device lacks the authority, so we just
     /// float it and surface any refusal. The roster's role projection updates
     /// once it ratifies, and the GUI refreshes from `allmystuff://owned`.
@@ -14117,6 +14259,16 @@ impl Mesh {
         device: String,
         role: String,
         code: Option<String>,
+    ) -> Result<(), String> {
+        self.grant_as(device, role, code, None).await
+    }
+
+    async fn grant_as(
+        self: &Arc<Self>,
+        device: String,
+        role: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
     ) -> Result<(), String> {
         let network = self
             .ownership
@@ -14128,6 +14280,8 @@ impl Mesh {
             "owner" => "owner",
             other => return Err(format!("unknown fleet role: {other}")),
         };
+        self.check_owner_edit(&network, &device, role == "owner", delegated_on)
+            .await?;
         let target = pubkey_part(&device).to_string();
         tracing::info!("granting {role} to {} on {network}", short_id(&device));
         let resp = self
@@ -14226,11 +14380,22 @@ impl Mesh {
         device: String,
         code: Option<String>,
     ) -> Result<(), String> {
+        self.revoke_as(device, code, None).await
+    }
+
+    async fn revoke_as(
+        self: &Arc<Self>,
+        device: String,
+        code: Option<String>,
+        delegated_on: Option<&str>,
+    ) -> Result<(), String> {
         let network = self
             .ownership
             .fleet_network_id()
             .ok_or("this device isn't in a fleet")?;
         let target = pubkey_part(&device).to_string();
+        self.check_owner_edit(&network, &device, false, delegated_on)
+            .await?;
         tracing::info!("revoking role from {} on {network}", short_id(&device));
         let resp = self
             .client
@@ -14385,6 +14550,7 @@ impl Mesh {
     async fn subscribe_channels(&self, client_id: ClientId, networks: &[String]) {
         let channels = [
             direct::CHANNEL,
+            management::CHANNEL,
             chat::CHANNEL,
             CHANNEL_PRESENCE,
             CHANNEL_LOCAL_CLAIM_PRESENCE,
@@ -14403,6 +14569,9 @@ impl Mesh {
         ];
         for network in networks {
             for channel in channels {
+                if management::control_only(network) && channel != management::CHANNEL {
+                    continue;
+                }
                 // A failed subscribe used to be discarded (`let _ =`) —
                 // and one transient refusal meant presence/control/media on
                 // that network were dead for the whole session, silently:
@@ -18237,7 +18406,7 @@ impl Mesh {
                 // The full service inventory is management data for a
                 // co-owned machine. A curated cross-fleet site grant must not
                 // widen into permission to enumerate every local listener.
-                if !self.sender_may_control(from) {
+                if !self.sender_may_control(from) && !self.management.access.authorized(from) {
                     tracing::warn!("site list from {} refused: not owner/fleet", short_id(from));
                     return;
                 }
@@ -18283,7 +18452,7 @@ impl Mesh {
                 );
             }
             SiteControl::SetExposed { exposed } => {
-                if !self.sender_may_control(from) {
+                if !self.sender_may_control(from) && !self.management.access.authorized(from) {
                     tracing::warn!(
                         "site set-exposed from {} refused: not owner/fleet",
                         short_id(from)
@@ -19764,9 +19933,9 @@ impl Mesh {
     /// through"). A grant authorizes only its own plane — a control grant never
     /// opens a shell, a files grant never injects — and the owner/fleet check
     /// runs first, so this only ever *widens* access to exactly who the owner
-    /// chose, never narrows the existing owner/fleet path. Config writes
-    /// (`SetExposed`) and the `Upgrade` command deliberately stay
-    /// owner/fleet-only and keep calling [`Self::sender_may_control`] directly.
+    /// chose, never narrows the existing owner/fleet path. A current manager
+    /// lease authorizes device tools without changing fleet membership.
+    /// Site changes and upgrades check that lease at their own entry points.
     ///
     /// `eval_cec_grant` selects the CEC arm: `true` evaluates the customer's
     /// live consent grant (admission / sweep); `false` trusts an already-admitted
@@ -19775,7 +19944,7 @@ impl Mesh {
     /// to the `Control` capability; screen *viewing* is gated separately at the
     /// Display offer and by the sweep.
     fn may_drive(&self, sender: &str, plane: DrivePlane, eval_cec_grant: bool) -> bool {
-        if self.sender_may_control(sender) {
+        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
             return true;
         }
         // CEC Support: a dialed technician holds no fleet membership, so the
@@ -19888,7 +20057,7 @@ impl Mesh {
             display.from = format!("{node}:screen").into();
             return self.sender_may_source_media(sender, &display);
         }
-        if self.sender_may_control(sender) {
+        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
             return true;
         }
         // A dialed CEC technician holds no fleet membership; their authority to
@@ -22730,6 +22899,10 @@ impl Mesh {
             &st.networks,
         )
         .into_iter()
+        .filter(|network| {
+            !management::control_only(network)
+                && (!management::reserved(network) || self.manager_mesh_peer(network, peer))
+        })
         .filter(|network| !direct::managed(network) || self.direct.permits(network, peer))
         .collect()
     }
@@ -24212,13 +24385,13 @@ fn fold_scoped_claimable(
 }
 
 fn take_claim_confirmation(
-    pending: &mut HashMap<String, Instant>,
+    pending: &mut HashMap<String, PendingClaim>,
     peer: &str,
     now: Instant,
-) -> bool {
+) -> Option<PendingClaim> {
     pending
         .remove(pubkey_part(peer))
-        .is_some_and(|until| now < until)
+        .filter(|claim| now < claim.until)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25313,12 +25486,17 @@ mod tests {
     fn claim_confirmation_expires_and_is_consumed_only_by_the_selected_peer() {
         let now = Instant::now();
         let deadline = now + CLAIM_REPLY_TIMEOUT;
-        let mut pending = HashMap::from([("desktop".into(), deadline)]);
-        assert!(!take_claim_confirmation(&mut pending, "other", now));
-        assert!(take_claim_confirmation(&mut pending, "desktop", now));
-        assert!(!take_claim_confirmation(&mut pending, "desktop", now));
-        pending.insert("desktop".into(), deadline);
-        assert!(!take_claim_confirmation(&mut pending, "desktop", deadline));
+        let request = || PendingClaim {
+            until: deadline,
+            fleet: Some("studio".into()),
+        };
+        let mut pending = HashMap::from([("desktop".into(), request())]);
+        assert!(take_claim_confirmation(&mut pending, "other", now).is_none());
+        let accepted = take_claim_confirmation(&mut pending, "desktop", now).unwrap();
+        assert_eq!(accepted.fleet.as_deref(), Some("studio"));
+        assert!(take_claim_confirmation(&mut pending, "desktop", now).is_none());
+        pending.insert("desktop".into(), request());
+        assert!(take_claim_confirmation(&mut pending, "desktop", deadline).is_none());
         assert!(pending.is_empty());
     }
 

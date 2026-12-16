@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 pub(super) const CHANNEL: &str = "allmystuff/direct/v1";
+#[path = "device_styles.rs"]
+mod device_styles;
 #[path = "incoming.rs"]
 mod incoming;
 const TTL: u64 = 180;
@@ -102,6 +104,12 @@ fn person_id(key: &str) -> PersonId {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Device {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "allmystuff_protocol::app::read_device_art"
+    )]
+    art: Option<allmystuff_protocol::app::DeviceArt>,
     key: String,
     label: String,
 }
@@ -119,6 +127,20 @@ struct Side {
 }
 
 impl Side {
+    // Old clients may omit the optional artwork when they echo a roster
+    // back. Equal revisions still cannot change any participant or name.
+    fn same_roster(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.anchor == other.anchor
+            && self.fleet == other.fleet
+            && self.name == other.name
+            && self
+                .devices
+                .iter()
+                .map(|d| (&d.key, &d.label))
+                .eq(other.devices.iter().map(|d| (&d.key, &d.label)))
+    }
+
     fn recipient(&self) -> Person {
         Person {
             id: person_id(&self.anchor),
@@ -138,7 +160,7 @@ impl Side {
         if update.anchor != self.anchor
             || self.fleet != update.fleet
             || self.key != update.key
-            || (update.revision == self.revision && self != update)
+            || (update.revision == self.revision && !self.same_roster(update))
         {
             return Err("Connection identity changed".into());
         }
@@ -254,6 +276,9 @@ enum Wire {
         error: Option<String>,
         grants: Vec<Grant>,
     },
+    DeviceStyles {
+        changes: device_styles::Styles,
+    },
     Incoming {
         changes: incoming::Preferences,
         request: bool,
@@ -289,6 +314,8 @@ struct Saved {
     retired: Vec<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     incoming: HashMap<String, incoming::Preferences>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    styles: HashMap<String, device_styles::Styles>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -314,6 +341,11 @@ pub(super) struct Connections {
     // One ordered stream of complete grant sets. A console share writes
     // several capabilities, and an older set must never overtake a revoke.
     pub(super) publish: tokio::sync::Mutex<()>,
+}
+
+enum Installed {
+    Routes(Link),
+    Appearance(Link),
 }
 
 impl Connections {
@@ -346,7 +378,12 @@ impl Connections {
         .map_err(|e| e.to_string())
     }
 
-    fn add(&self, link: &Link, me: &str, shares: Option<&Shares>) -> Result<Option<Link>, String> {
+    fn add(
+        &self,
+        link: &Link,
+        me: &str,
+        shares: Option<&Shares>,
+    ) -> Result<Option<Installed>, String> {
         if !link.valid(me) {
             return Err("Invalid connection participants".into());
         }
@@ -357,6 +394,7 @@ impl Connections {
         let mut next = st.saved.clone();
         let mut updated = link.clone();
         let mut departed = vec![];
+        let mut appearance_only = false;
         if let Some(current) = next.links.iter_mut().find(|l| l.id == link.id) {
             updated = current.clone();
             updated.local.merge(&link.local)?;
@@ -367,6 +405,8 @@ impl Connections {
             if !updated.valid(me) {
                 return Err("Invalid membership change".into());
             }
+            appearance_only = current.local.same_roster(&updated.local)
+                && current.remote.same_roster(&updated.remote);
             departed = current
                 .remote
                 .devices
@@ -388,6 +428,11 @@ impl Connections {
         }) {
             return Err("Already connected to this fleet".into());
         }
+        if appearance_only {
+            self.save(&next)?;
+            st.saved = next;
+            return Ok(Some(Installed::Appearance(updated)));
+        }
         if let Some(shares) = shares {
             shares.bind_fleet(
                 &updated.remote.recipient(),
@@ -401,7 +446,7 @@ impl Connections {
             inventory.retain(|key, _| updated.local.contains(key));
         }
         st.notice.clear();
-        Ok(Some(updated))
+        Ok(Some(Installed::Routes(updated)))
     }
 
     fn remove(&self, id: &str) -> Result<Option<Link>, String> {
@@ -571,6 +616,7 @@ impl Mesh {
     async fn direct_side(self: &Arc<Self>) -> Result<Side, String> {
         let me = self.direct_me()?;
         let mut devices = vec![Device {
+            art: self.public_art(&me),
             key: me.clone(),
             label: label(&self.profile_label().unwrap_or_default()),
         }];
@@ -592,6 +638,7 @@ impl Mesh {
             for key in members {
                 if key != me {
                     devices.push(Device {
+                        art: self.public_art(&key),
                         label: label(&self.peer_label(&NodeId::from(key.as_str()))),
                         key,
                     });
@@ -682,7 +729,7 @@ impl Mesh {
 
     // The numbered room is just the introduction. Never remove a room
     // belonging to an independent Support dial, or our own listener.
-    async fn release_intro(self: &Arc<Self>, peer: &str) {
+    pub(super) async fn release_intro(self: &Arc<Self>, peer: &str) {
         let network = room(peer);
         if self.direct_me().is_ok_and(|k| room(&k) == network)
             || self
@@ -867,6 +914,7 @@ impl Mesh {
                     .map_err(|_| "Missing previous selection")?;
                 self.direct_edit(id, source, expected, grants).await?;
             }
+            "device_style" => return self.change_style(args).await,
             "dismiss" | "restore" => {
                 let items = serde_json::from_value(args["items"].clone())
                     .map_err(|_| "Choose received items")?;
@@ -964,7 +1012,14 @@ impl Mesh {
                 }
             }
         }
-        if link.local.fleet && link.local.anchor == self.direct_me()? {
+        if link.local.anchor == self.direct_me()? {
+            self.publish_local_link(link);
+        }
+        Ok(())
+    }
+
+    fn publish_local_link(&self, link: &Link) {
+        if link.local.fleet {
             if let Some(fleet) = self.fleet_network_id() {
                 for d in link.local.devices.iter().skip(1) {
                     self.direct_background(
@@ -975,7 +1030,6 @@ impl Mesh {
                 }
             }
         }
-        Ok(())
     }
 
     async fn direct_install(self: &Arc<Self>, link: Link) -> Result<(), String> {
@@ -983,9 +1037,27 @@ impl Mesh {
         if link.local.key != fleet_key(self.fleet_network_id().as_deref(), &me) {
             return Err("The local fleet changed. Connect again.".into());
         }
-        if let Some(link) = self.direct.add(&link, &me, Some(&self.shares))? {
+        if let Some(change) = self.direct.add(&link, &me, Some(&self.shares))? {
             self.emit_snapshot();
-            self.direct_start(&link).await?;
+            match change {
+                Installed::Routes(link) => self.direct_start(&link).await?,
+                Installed::Appearance(link) if link.local.anchor == me => {
+                    // A color change must not reconnect a live session or
+                    // replay inventories. Send the normal roster update only.
+                    let network = link.network();
+                    for d in &link.remote.devices {
+                        self.direct_background(
+                            network.clone(),
+                            d.key.clone(),
+                            Wire::Roster {
+                                side: link.local.clone(),
+                            },
+                        );
+                    }
+                    self.publish_local_link(&link);
+                }
+                Installed::Appearance(_) => {}
+            }
         }
         Ok(())
     }
@@ -1063,11 +1135,11 @@ impl Mesh {
                 continue;
             };
             if side.key != link.local.key
-                || (side.devices.iter().map(|d| &d.key).eq(link
+                || (side.devices.iter().map(|d| (&d.key, &d.art)).eq(link
                     .local
                     .devices
                     .iter()
-                    .map(|d| &d.key))
+                    .map(|d| (&d.key, &d.art)))
                     && side.name == link.local.name)
             {
                 continue;
@@ -1565,6 +1637,7 @@ impl Mesh {
             {
                 self.direct_background(network.into(), peer.into(), Wire::Remove { id });
             }
+            Wire::DeviceStyles { changes } => self.receive_styles(network, peer, changes).await?,
             Wire::Incoming { changes, request } => {
                 self.receive_incoming(network, peer, changes, request)?;
             }
@@ -1771,11 +1844,13 @@ mod tests {
     fn side(key: &str, fleet: bool) -> Side {
         let anchor = key.repeat(52);
         let mut devices = vec![Device {
+            art: None,
             key: anchor.clone(),
             label: "Desktop".into(),
         }];
         if fleet {
             devices.push(Device {
+                art: None,
                 key: "c".repeat(52),
                 label: "Laptop".into(),
             });
@@ -1937,6 +2012,38 @@ mod tests {
         assert!(!grant_from(&grant, &other));
         grant.capability = None;
         assert!(!grant_from(&grant, &pc));
+    }
+
+    #[test]
+    fn changed_art_does_not_reinstall_routes_or_change_grants() {
+        let s = store();
+        let mut link = Link {
+            id: token().unwrap(),
+            local: side("a", false),
+            remote: side("b", true),
+            dial: true,
+        };
+        let me = link.local.anchor.clone();
+        assert!(matches!(
+            s.add(&link, &me, None).unwrap(),
+            Some(Installed::Routes(_))
+        ));
+        link.remote.revision += 1;
+        let legacy = link.clone();
+        link.remote.devices[1].art = Some(serde_json::from_value(json!({"icon":"go"})).unwrap());
+        assert!(matches!(
+            s.add(&link, &me, None).unwrap(),
+            Some(Installed::Appearance(_))
+        ));
+        assert!(s.add(&legacy, &me, None).unwrap().is_none());
+        assert_eq!(s.links()[0], link);
+        link.remote.devices.pop();
+        assert!(s.add(&link, &me, None).is_err());
+        link.remote.revision += 1;
+        assert!(matches!(
+            s.add(&link, &me, None).unwrap(),
+            Some(Installed::Routes(_))
+        ));
     }
 
     #[test]

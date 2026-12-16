@@ -11,8 +11,9 @@
   import KvmMediaPanel from "./KvmMediaPanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
-  let { node, expanded = $bindable(null), children }: {
+  let { node, inDrawer = false, expanded = $bindable(null), children }: {
     node: MeshNode;
+    inDrawer?: boolean;
     expanded?: KvmExpansion;
     children: Snippet;
   } = $props();
@@ -49,7 +50,9 @@
       onclick={() => toggle(node.id, "attachment", attached?.id)}>Attach</button>
   {/if}
   <button class="btn small" disabled={app.isRefreshing(node.id)} onclick={() => app.refreshNode(node.id)}>Refresh</button>
-  <button class="btn small" onclick={() => app.focusNode(node.id)}>Device details</button>
+  {#if !inDrawer}
+    <button class="btn small" onclick={() => app.focusNode(node.id)}>Device details</button>
+  {/if}
 </div>
 
 {#if node.online && section === "power"}

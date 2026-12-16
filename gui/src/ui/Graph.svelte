@@ -1,13 +1,20 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import type { FleetRole } from "../fleet-controls";
+  import { createControls } from "../managed-controls.svelte";
+  import { canonicalNodeId } from "../device-presence";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { actionBar, actionLabels, type DeviceAction } from "../device-map";
+  import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
+  import DeviceArt from "./DeviceArt.svelte";
+  import DevicePicker from "./DevicePicker.svelte";
   import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
   import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
   import { performancePreferences } from "../performance-settings.svelte";
   import { isMobile } from "../tauri";
-  import { displayName, mediaColor, humanBytes, isAppNode, MEDIA, type MediaKind } from "../types";
+  import { displayName, mediaColor, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode, VirtualRoom } from "../types";
   import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
@@ -42,7 +49,7 @@
     const box = isList ? canvas : (scroller ?? canvas);
     // Covered workspaces hide the graph without resetting its viewport.
     if (!box?.clientWidth || !box.clientHeight) return;
-    width = Math.max(360, Math.floor(box.clientWidth));
+    width = Math.max(224, Math.floor(box.clientWidth));
     height = Math.max(320, Math.floor(box.clientHeight));
   }
 
@@ -58,9 +65,8 @@
   // The action buttons scale with the app font even at a smaller graph font.
   const cardScale = $derived(Math.max(1, settings.overallFontScale / 100,
     settings.overallFontScale * settings.graphFontScale / 10_000));
-  const baseNodeW = 214;
-  const nodeW = $derived(Math.max(baseNodeW, Math.min(width - 110, baseNodeW * cardScale)));
-  type Placed = { node: MeshNode; x: number; y: number; top?: number };
+  type Placed = { node: MeshNode; x: number; y: number; top?: number; width?: number };
+  const folded = new SvelteSet<string>();
 
   // ---- what the graph draws ---------------------------------------------
   //
@@ -72,39 +78,40 @@
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());
+  $effect(() => {
+    if (app.deviceStyles) for (const node of graphNodes) importAppearance(node);
+  });
 
   type DeviceFleet = FleetGroup<MeshNode>;
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
   const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
 
-  // ---- views ------------------------------------------------------------
-  //
-  // Three layouts over the same nodes: the grouped grid (one labelled section
-  // per fleet — the desktop default), the radial ("this" centred, fleets
-  // seated together around the ring), and the list (fleet-grouped rows with a
-  // search bar — the only view on phones, a third option on desktop). The
-  // graph views are switched from the zoom controls; the list from the same
-  // toggle bar (hidden on mobile, where it's the only view there is).
+  // Remote roles label the roster. They never grant local fleet membership.
+  const controls = createControls(() => fleetGroups.map(g => ({
+    key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
+  })));
+  const managed = $derived(controls());
+  function roleFor(node: MeshNode): FleetRole | undefined {
+    const standing = app.standingOf(node);
+    if (standing.inFleet) return standing.role ?? "member";
+    return managed.get(fleetGroupForDevice(node, graphNodes).key)?.roles.get(canonicalNodeId(node.id));
+  }
 
-  type ViewMode = "radial" | "grid" | "list";
+  // ---- views ------------------------------------------------------------
+  // Phones use the searchable list. Old ring preferences fall back to grid.
+  type ViewMode = "grid" | "list";
   const VIEW_STORE_KEY = "allmystuff.graphView.v1";
   let view = $state<ViewMode>(loadView());
-  // The list is the single, un-switchable view on the phone/tablet shell — a
-  // scrolling, fleet-grouped roster reads far better on a narrow touch screen
-  // than a pannable graph. Desktop keeps all three.
+  const nodeW = $derived(Math.max(136, Math.min(width - 56, Math.round(151 * cardScale))));
   const isList = $derived(view === "list");
-  // Reserve the common two-line badge layout so a presence update does
-  // not shuffle the fleet. Taller content expands only its own grid row.
-  const nodeH = $derived(Math.ceil(view === "grid" ? 142 * settings.overallFontScale / 100 : 86 * cardScale));
+  const nodeH = $derived(Math.ceil(104 * cardScale));
 
   function loadView(): ViewMode {
     // Phones only ever get the list — it's the whole point of this view.
     if (mobile) return "list";
-    // On desktop grid is the default; an explicit stored "radial"/"list" opts
-    // out, so a fresh install lands on the grouped grid.
     try {
       const stored = localStorage.getItem(VIEW_STORE_KEY);
-      return stored === "radial" || stored === "list" ? stored : "grid";
+      return stored === "list" ? stored : "grid";
     } catch {
       return "grid";
     }
@@ -115,8 +122,6 @@
     // anyway so mobile can never be knocked off the list.
     if (mobile) return;
     view = v;
-    panX = 0;
-    panY = 0;
     zoom = 1;
     scrollLeft = 0;
     scrollTop = 0;
@@ -125,9 +130,7 @@
     } catch {
       /* private mode — the toggle just doesn't persist */
     }
-    // Wait for the new view to render, then re-measure (the scrollbar gutter is
-    // reserved in grid but not radial, so the usable width changes) and park the
-    // scroller at the top so the new view starts from a clean position.
+    // Re-measure after the scroll gutter changes.
     await tick();
     measureViewport();
     if (scroller) {
@@ -151,7 +154,7 @@
 
   function measureCard(card: HTMLElement, id: string) {
     $effect(() => {
-      if (isList || (view !== "grid" && !card.dataset.roomKey)) return;
+      if (isList) return;
       cardObserver.observe(card, { box: "border-box" });
       return () => {
         cardObserver.unobserve(card);
@@ -185,39 +188,13 @@
   const gridLayout = $derived(fleetGrid(fleetGroups, {
     width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
     top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
+    isOwner: n => roleFor(n) === "owner",
+    attachedTo: n => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined,
+    collapsed: folded, online: n => n.online,
   }));
 
-  // Radial layout: "this" in the middle, everything else on a ring seated
-  // by fleet — your devices first, then each named fleet, unknowns last —
-  // so the eye reads "my fleet, then everyone else's."
-  const radialLayout = $derived.by((): Placed[] => {
-    const cx = width / 2;
-    const cy = (height + Math.min(roomBandHeight, height / 2)) / 2;
-    // Centre the local machine by its definitive marker (`kind === "this"`),
-    // not by id: a presence snapshot can move `localId` to the real session id
-    // before a scan re-homes the node off its first-scan placeholder, and we
-    // must never leave the centre empty with "me" stranded out on the ring.
-    const me =
-      graphNodes.find((n) => n.kind === "this") ??
-      graphNodes.find((n) => n.id === app.localId);
-    const others = fleetGroups.flatMap((g) => g.rows).filter((n) => n.id !== me?.id);
-    const placed: Placed[] = [];
-    if (me) placed.push({ node: me, x: cx, y: cy });
-    const radius = Math.max(105, Math.min(width, height - Math.min(roomBandHeight, height / 2)) / 2 - 95);
-    others.forEach((n, i) => {
-      const a = -Math.PI / 2 + (i * 2 * Math.PI) / Math.max(1, others.length);
-      placed.push({ node: n, x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
-    });
-    return placed;
-  });
-
-  // The list has no on-canvas geometry (it flows as real DOM rows), so both
-  // the placed-node layout and the fleet bands are empty there — no wires, no
-  // marquee, nothing to pan.
-  const layout = $derived(
-    view === "grid" ? gridLayout.placed : view === "radial" ? radialLayout : [],
-  );
-  const sections = $derived(view === "grid" ? gridLayout.sections : []);
+  const layout = $derived(isList ? [] : gridLayout.placed);
+  const sections = $derived(isList ? [] : gridLayout.sections);
 
   // ---- list view --------------------------------------------------------
   //
@@ -394,8 +371,6 @@
   // Matching every graph and design tool: right-drag pans, left-drag on empty
   // space marquee-selects, and a left-drag from one device onto another opens
   // the share builder. A plain left-click still selects a single device.
-  let panX = $state(0);
-  let panY = $state(0);
   let zoom = $state(1);
 
   const MIN_ZOOM = 0.4;
@@ -404,10 +379,7 @@
 
   // Grid view is navigated like a document — the wheel scrolls, and zoom is the
   // deliberate Ctrl/⌘ gesture. Native scrolling on a real scroll container does
-  // the panning, so we track its offset here (mirrored into $state on `scroll`)
-  // and keep the pan/zoom transform only for the radial view. `isGrid` gates
-  // every place the two navigation models diverge.
-  const isGrid = $derived(view === "grid");
+  // the panning. Track the offset to keep selection in canvas coordinates.
   let scroller = $state<HTMLDivElement | null>(null);
   let scrollLeft = $state(0);
   let scrollTop = $state(0);
@@ -418,70 +390,41 @@
     scrollTop = scroller.scrollTop;
   }
 
-  // The scroll "stage": the grid is laid out at its natural width (the viewport
-  // width — sections centre themselves within it) and full height, then scaled
-  // by `zoom`. The stage element is sized to the *scaled* content so the browser
-  // gives it a real scrollbar; a short list still sits at the top. `centreX`
-  // re-centres a zoomed-out grid so it doesn't hug the left edge, matching the
-  // centred look at 100%. Radial keeps its viewport-sized, transform-panned stage.
-  const contentH = $derived(isGrid ? gridLayout.height : height);
-  const centreX = $derived(isGrid ? Math.max(0, (width - width * zoom) / 2) : 0);
-  const stageW = $derived(isGrid ? Math.max(width, width * zoom) : width);
-  const stageH = $derived(isGrid ? contentH * zoom : height);
-  // The on-screen offset of a laid-out point: `screenX = p.x * zoom + offX`.
-  // In grid that's the centring offset minus the scroll; in radial it's the pan.
-  const offX = $derived(isGrid ? centreX - scrollLeft : panX);
-  const offY = $derived(isGrid ? -scrollTop : panY);
-  // The transform on the node + wire layers. Grid never translates by pan (the
-  // scroller does that); it only centres and scales.
-  const layerTransformCss = $derived(
-    isGrid
-      ? `translate(${centreX}px, 0px) scale(${zoom})`
-      : `translate(${panX}px, ${panY}px) scale(${zoom})`,
-  );
-  const layerTransformSvg = $derived(
-    isGrid
-      ? `translate(${centreX} 0) scale(${zoom})`
-      : `translate(${panX} ${panY}) scale(${zoom})`,
-  );
+  // Scroll the scaled grid and keep it centred at low zoom.
+  const centreX = $derived(Math.max(0, (width - width * zoom) / 2));
+  const stageW = $derived(Math.max(width, width * zoom));
+  const stageH = $derived(isList ? 0 : gridLayout.height * zoom);
+  const offX = $derived(centreX - scrollLeft);
+  const offY = $derived(-scrollTop);
+  const layerTransformCss = $derived('translate(' + centreX + 'px, 0px) scale(' + zoom + ')');
+  const layerTransformSvg = $derived('translate(' + centreX + ' 0) scale(' + zoom + ')');
 
   const clampScroll = (v: number, max: number) => Math.max(0, Math.min(v, Math.max(0, max)));
 
-  /** Zoom toward a viewport point (px, py in canvas coordinates), keeping the
-   *  content under that point fixed. Radial nudges the pan; grid re-derives the
-   *  scroll offset after the stage has resized (hence the `tick`). */
+  /** Anchor zoom to the point under the pointer. */
   async function applyZoom(px: number, py: number, target: number) {
     const next = clampZoom(target);
     if (next === zoom) return;
-    if (isGrid) {
-      const sc = scroller;
-      const prevLeft = sc?.scrollLeft ?? 0;
-      const prevTop = sc?.scrollTop ?? 0;
-      const prevCentre = Math.max(0, (width - width * zoom) / 2);
-      // The content-space point under the cursor, before the zoom change.
-      const cx = (px - prevCentre + prevLeft) / zoom;
-      const cy = (py + prevTop) / zoom;
-      zoom = next;
-      await tick();
-      if (sc) {
-        const nextCentre = Math.max(0, (width - width * next) / 2);
-        sc.scrollLeft = clampScroll(cx * next + nextCentre - px, sc.scrollWidth - sc.clientWidth);
-        sc.scrollTop = clampScroll(cy * next - py, sc.scrollHeight - sc.clientHeight);
-        onScroll();
-      }
-    } else {
-      const ratio = next / zoom;
-      panX = px - (px - panX) * ratio;
-      panY = py - (py - panY) * ratio;
-      zoom = next;
+    const sc = scroller;
+    const prevLeft = sc?.scrollLeft ?? 0;
+    const prevTop = sc?.scrollTop ?? 0;
+    const prevCentre = Math.max(0, (width - width * zoom) / 2);
+    // The content-space point under the cursor, before the zoom change.
+    const cx = (px - prevCentre + prevLeft) / zoom;
+    const cy = (py + prevTop) / zoom;
+    zoom = next;
+    await tick();
+    if (sc) {
+      const nextCentre = Math.max(0, (width - width * next) / 2);
+      sc.scrollLeft = clampScroll(cx * next + nextCentre - px, sc.scrollWidth - sc.clientWidth);
+      sc.scrollTop = clampScroll(cy * next - py, sc.scrollHeight - sc.clientHeight);
+      onScroll();
     }
   }
 
   /** The zoombar's "reset" and Ctrl/⌘+0: back to 100% at the top-left/centre. */
   async function resetView() {
     zoom = 1;
-    panX = 0;
-    panY = 0;
     await tick();
     if (scroller) {
       scroller.scrollLeft = 0;
@@ -515,9 +458,11 @@
       });
       return;
     }
+    const group = fleetGroups.find(g => g.rows.some(n => n.id === req.id));
+    if (group) folded.delete(group.key);
     const p = layout.find((pl) => pl.node.id === req.id);
     if (!p) return;
-    if (isGrid && scroller) {
+    if (scroller) {
       // Scroll so the node lands in the middle of the viewport.
       scroller.scrollLeft = clampScroll(
         p.x * zoom + centreX - width / 2,
@@ -528,9 +473,6 @@
         scroller.scrollHeight - scroller.clientHeight,
       );
       onScroll();
-    } else {
-      panX = width / 2 - p.x * zoom;
-      panY = height / 2 - p.y * zoom;
     }
   });
 
@@ -557,45 +499,11 @@
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // The active canvas gesture: panning (right-drag / one finger), marqueeing
-  // (left-drag on empty), or the two-finger pinch (mobile radial). Node drags
-  // are tracked separately, below.
   type Gesture =
-    // `ox`/`oy` is the origin the drag moves from: the scroll offset in grid,
-    // the pan in radial. A right/middle-drag "pan" nudges whichever applies.
-    // `id` (mobile only) is the finger the pan belongs to — after a pinch
-    // hands off to one remaining finger, that finger may not be the primary
-    // pointer, so ownership can't ride `isPrimary`.
-    | { kind: "pan"; x: number; y: number; ox: number; oy: number; id?: number }
-    | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number }
-    // `a`/`b` are the two pointer ids; everything else is the gesture's
-    // starting state — distance, zoom, midpoint (canvas coords), pan — so
-    // each move re-derives absolutely from the anchor instead of
-    // accumulating drift.
-    | {
-        kind: "pinch";
-        a: number;
-        b: number;
-        d0: number;
-        z0: number;
-        mx0: number;
-        my0: number;
-        px0: number;
-        py0: number;
-      };
+    | { kind: "pan"; x: number; y: number; ox: number; oy: number }
+    | { kind: "marquee"; x0: number; y0: number; x1: number; y1: number };
   let gesture = $state<Gesture | null>(null);
   const panning = $derived(gesture?.kind === "pan");
-
-  // Live client-coordinate positions of the fingers on the canvas — the
-  // second one's arrival turns the radial pan into a pinch.
-  const touchPts = new Map<number, { x: number; y: number }>();
-  const fingerGap = (
-    pa: { x: number; y: number },
-    pb: { x: number; y: number },
-  ) =>
-    // Floored: fingertips can land nearly on top of each other, and a
-    // near-zero base distance would make the zoom ratio explode.
-    Math.max(24, Math.hypot(pb.x - pa.x, pb.y - pa.y));
 
   // Multi-selection (the marquee's result). The single-click selection still
   // flows through app.selectedNodeId so the drawer always has one focused node;
@@ -650,10 +558,7 @@
   function onWheel(e: WheelEvent) {
     // The list owns its own native scroll — the canvas never zooms there.
     if (isList) return;
-    // Grid reads like a list: a bare wheel scrolls it (let the scroller do its
-    // thing — don't preventDefault), and zoom is the deliberate Ctrl/⌘ gesture.
-    // Radial has nothing to scroll, so the wheel keeps zooming there.
-    if (isGrid && !e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const rect = canvas?.getBoundingClientRect();
     if (!rect) return;
@@ -668,71 +573,20 @@
     // rows select on click; empty space does nothing.
     if (isList) return;
     const target = e.target as Element | null;
-    // Let node clicks/drags and the floating controls handle themselves —
-    // capturing here would swallow their clicks. Exception: on a phone in
-    // radial view a drag that starts on a card must still pan (the node
-    // handlers are tap-only on mobile and don't stop propagation), so those
-    // fall through — unless connect mode is armed, where the node's own tap
-    // completes the wire.
-    if (target?.closest?.(".zoombar, .arm-banner")) return;
-    if (
-      target?.closest?.(".node") &&
-      !(mobile && !isGrid && !app.dragFrom)
-    ) {
-      return;
-    }
+    if (target?.closest(".section-header, .arm-banner, .node")) return;
     if (app.dragFrom) {
       app.cancelConnect();
-      return;
-    }
-    if (mobile) {
-      // A finger drag only pans/scrolls — never marquee, never share. Grid
-      // scrolls natively (the real scroller + touch-action: pan-y on the
-      // canvas); radial pans via this gesture, and a second finger turns the
-      // pan into a pinch (the canvas is touch-action: none there, so the
-      // browser won't page-zoom underneath it). No preventDefault and no
-      // pointer capture here: either could retarget or suppress the tap's
-      // click, which is what selects a node.
-      if (!isGrid) {
-        touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (touchPts.size === 2) {
-          const [[ida, pa], [idb, pb]] = [...touchPts.entries()];
-          const rect = canvas?.getBoundingClientRect();
-          gesture = {
-            kind: "pinch",
-            a: ida,
-            b: idb,
-            d0: fingerGap(pa, pb),
-            z0: zoom,
-            mx0: (pa.x + pb.x) / 2 - (rect?.left ?? 0),
-            my0: (pa.y + pb.y) / 2 - (rect?.top ?? 0),
-            px0: panX,
-            py0: panY,
-          };
-        } else if (e.isPrimary) {
-          gesture = {
-            kind: "pan",
-            x: e.clientX,
-            y: e.clientY,
-            ox: panX,
-            oy: panY,
-            id: e.pointerId,
-          };
-        }
-      }
       return;
     }
     // Stop a drag from turning into a native text selection.
     e.preventDefault();
     if (e.button === 2 || e.button === 1) {
-      // Right (or middle) drag pans — the platform convention. In grid it drags
-      // the scroll; in radial it drags the pan.
       gesture = {
         kind: "pan",
         x: e.clientX,
         y: e.clientY,
-        ox: isGrid ? (scroller?.scrollLeft ?? 0) : panX,
-        oy: isGrid ? (scroller?.scrollTop ?? 0) : panY,
+        ox: scroller?.scrollLeft ?? 0,
+        oy: scroller?.scrollTop ?? 0,
       };
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     } else if (e.button === 0) {
@@ -748,41 +602,12 @@
     }
   }
   function onPointerMove(e: PointerEvent) {
-    // Keep every tracked finger's position fresh — the pinch reads both.
-    if (mobile && touchPts.has(e.pointerId)) {
-      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
     if (!gesture) return;
-    if (gesture.kind === "pinch") {
-      if (e.pointerId !== gesture.a && e.pointerId !== gesture.b) return;
-      const pa = touchPts.get(gesture.a);
-      const pb = touchPts.get(gesture.b);
-      if (!pa || !pb) return;
-      const rect = canvas?.getBoundingClientRect();
-      const next = clampZoom(gesture.z0 * (fingerGap(pa, pb) / gesture.d0));
-      const ratio = next / gesture.z0;
-      // Keep the content that started under the fingers' midpoint under it
-      // as they move — spreading zooms, sliding both pans, in one gesture.
-      const mx = (pa.x + pb.x) / 2 - (rect?.left ?? 0);
-      const my = (pa.y + pb.y) / 2 - (rect?.top ?? 0);
-      panX = mx - (gesture.mx0 - gesture.px0) * ratio;
-      panY = my - (gesture.my0 - gesture.py0) * ratio;
-      zoom = next;
-      return;
-    }
-    // Phone: the pan gesture belongs to one finger — another's moves would
-    // yank the origin around.
-    if (mobile && gesture.kind === "pan" && gesture.id !== undefined && e.pointerId !== gesture.id)
-      return;
-    if (mobile && gesture.kind === "marquee" && !e.isPrimary) return;
     if (gesture.kind === "pan") {
-      if (isGrid && scroller) {
+      if (scroller) {
         // Dragging right/down moves the content right/down — i.e. scroll left/up.
         scroller.scrollLeft = gesture.ox - (e.clientX - gesture.x);
         scroller.scrollTop = gesture.oy - (e.clientY - gesture.y);
-      } else {
-        panX = gesture.ox + (e.clientX - gesture.x);
-        panY = gesture.oy + (e.clientY - gesture.y);
       }
     } else {
       const p = canvasPoint(e);
@@ -790,18 +615,6 @@
     }
   }
   function onPointerUp(e: PointerEvent) {
-    touchPts.delete(e.pointerId);
-    if (gesture?.kind === "pinch") {
-      if (e.pointerId !== gesture.a && e.pointerId !== gesture.b) return;
-      // One finger up: keep panning with the one still down, from where it
-      // is now (the zoom stays where the pinch left it).
-      const remId = e.pointerId === gesture.a ? gesture.b : gesture.a;
-      const rem = touchPts.get(remId);
-      gesture = rem
-        ? { kind: "pan", x: rem.x, y: rem.y, ox: panX, oy: panY, id: remId }
-        : null;
-      return;
-    }
     if (gesture?.kind === "marquee") {
       // Commit whatever the live preview is highlighting (read it before the
       // gesture clears, since it's derived from the box).
@@ -826,12 +639,7 @@
 
   // ---- drag one device onto another → open the share builder ----------
   function onNodePointerDown(e: PointerEvent, n: MeshNode) {
-    // Phone: dragging is for scrolling/panning only — never a share. Selection
-    // rides the tap's `click` (see the node's onclick), so this handler must
-    // not capture the pointer or preventDefault, and it must let the event
-    // bubble so the canvas (radial) or the native scroller (grid) can pan.
-    // The list is the same story on desktop — rows select on click, and a
-    // press must be free to become a scroll.
+    // A list row selects on click. Leave scrolling to the browser.
     if (mobile || isList) return;
     if (e.button !== 0 || app.dragFrom) return; // left only; connect mode uses clicks
     // A press on an inline control (Claim, Make claimable…) is that button's —
@@ -895,18 +703,63 @@
     }
   }
 
-  function nodeAvatar(n: MeshNode): string {
-    // A device on the mesh that isn't running AllMyStuff reads as a bare
-    // endpoint, not a fleshed-out machine.
-    if (!isAppNode(n)) return "📡";
-    if (n.relationship.kind === "shared") return "🧑";
-    const os = (n.summary?.os ?? "").toLowerCase();
-    if (n.kind === "this") return "💻";
-    if (os.includes("mac")) return "🍎";
-    if (os.includes("win")) return "🪟";
-    if (os.includes("android") || os.includes("phone")) return "📱";
-    if (n.label.toLowerCase().includes("tv")) return "📺";
-    return "🖥";
+  const barWidths = new SvelteMap<string, number>();
+  const barObserver = new ResizeObserver(entries => {
+    for (const { target, contentRect } of entries) {
+      const id = (target as HTMLElement).dataset.bar;
+      if (id) barWidths.set(id, contentRect.width);
+    }
+  });
+  function measureBar(bar: HTMLElement) {
+    barObserver.observe(bar);
+    return { destroy() {
+      barObserver.unobserve(bar);
+      barWidths.delete(bar.dataset.bar!);
+    } };
+  }
+
+  function actionsFor(n: MeshNode) {
+    const cons = app.consoleAccess(n);
+    const kvm = app.isKvm(n);
+    const allowed = app.kvmAllowed(n);
+    const attached = !kvm ? app.kvmAttachedTo(n.id) : null;
+    const powerId = kvm && app.kvmDoors(n) ? n.id :
+      attached && app.kvmPassthroughDoors(attached, n) ? attached.id : null;
+    const available = {
+      remote: !!cons.remote, media: kvm && allowed, power: !!powerId, wifi: allowed,
+      sites: !!cons.sites, link: allowed,
+      drives: !kvm && isAppNode(n) && (app.isMe(n.id) || app.isFleetMember(n.id) ||
+        app.filesAllowed(n) || app.sharedFoldersFrom(n).length > 0),
+      support: app.supportAllowed(n), terminal: !!cons.terminal, files: !!cons.files, refresh: true,
+      restartApp: !kvm && app.canRestartApp(n), restartDevice: !kvm && app.canRestartDevice(n),
+      forget: n.kind !== "this" && !app.isMe(n.id),
+    };
+    return { ...actionBar(available, barWidths.get(n.id) ?? 0, mobile), powerId, available };
+  }
+
+  function runAction(e: MouseEvent, n: MeshNode, key: DeviceAction) {
+    e.stopPropagation();
+    const { powerId, available } = actionsFor(n);
+    if (!available[key]) return;
+    if ((key === "restartDevice" || key === "restartApp" || key === "forget") &&
+        !(nodeMenu?.id === n.id && nodeMenu.confirm === key)) {
+      nodeMenu = null;
+      openNodeMenu(e, n.id, key);
+      return;
+    }
+    nodeMenu = null;
+    switch (key) {
+      case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(n.id, key); break;
+      case "drives": case "media": openNodeDriveMenu(e, n); break;
+      case "power": if (powerId) openKvmPowerMenu(e, powerId); break;
+      case "wifi": void app.openKvmWifi(n.id); break;
+      case "link": toggleKvmAttach(n.id); break;
+      case "support": app.openSupport(n.id); break;
+      case "refresh": void app.refreshNode(n.id); break;
+      case "restartApp": void app.restartNodeApp(n.id); break;
+      case "restartDevice": void app.restartNodeDevice(n.id); break;
+      case "forget": void app.forgetNode(n.id); break;
+    }
   }
 
   // Whether a node is a valid connect-drop target right now — drives the
@@ -1036,7 +889,7 @@
   // can flip up / left to stay on screen — the cards live in a panned + zoomed
   // layer, so the menu is rendered OUTSIDE that layer (a top-level sibling) and
   // anchored with `position: fixed` from the gear's on-screen rect.
-  let nodeMenu = $state<{ id: string; left: number; edge: number; above: boolean } | null>(null);
+  let nodeMenu = $state<{ id: string; left: number; edge: number; above: boolean; confirm?: DeviceAction } | null>(null);
   let kvmPowerMenu = $state<{ kvmId: string; left: number; top: number } | null>(null);
   let fleetMenu = $state<{ id: string; left: number; top: number } | null>(null);
   let driveMenu = $state<{ anchorId: string; target: string; left: number; top: number } | null>(null);
@@ -1046,13 +899,6 @@
   const MENU_ITEM_H = 56;
   const MENU_PAD = 12;
 
-  // "Restart this device" is destructive enough for the two-step arm the
-  // fleet's kick button uses: first click arms ("click again to confirm"),
-  // the second acts. Disarms itself, on any other menu, and with the menu.
-  let restartDeviceArmed = $state<string | null>(null);
-  /** Two-step arm for the gear menu's "Forget this node" — same pattern as
-   *  the reboot: a stray click must not drop a device off the graph. */
-  let forgetNodeArmed = $state<string | null>(null);
   /** Fleet eviction is deliberately two-step: the chip is an everyday status
    *  surface, so an exploratory click must never remove a device. */
   let fleetEvictArmed = $state<string | null>(null);
@@ -1081,13 +927,12 @@
     return MENU_PAD + items * MENU_ITEM_H;
   }
 
-  function openNodeMenu(e: MouseEvent, nodeId: string) {
+  function openNodeMenu(e: MouseEvent, nodeId: string, confirm?: DeviceAction) {
     e.stopPropagation();
     fleetMenu = null;
     driveMenu = null;
     fleetEvictArmed = null;
-    restartDeviceArmed = null;
-    forgetNodeArmed = null;
+    kvmPowerMenu = null;
     if (nodeMenu?.id === nodeId) {
       nodeMenu = null; // toggle closed
       return;
@@ -1100,7 +945,7 @@
     const above = r.top > vh - r.bottom;
     const edge = Math.max(8, (above ? vh - r.top : r.bottom) + 6);
     const left = Math.max(8, Math.min(r.left, vw - MENU_W - 8));
-    nodeMenu = { id: nodeId, left, edge, above };
+    nodeMenu = { id: nodeId, left, edge, above, confirm };
   }
 
   function openKvmPowerMenu(e: MouseEvent, kvmId: string) {
@@ -1126,8 +971,6 @@
     nodeMenu = null;
     driveMenu = null;
     kvmPowerMenu = null;
-    restartDeviceArmed = null;
-    forgetNodeArmed = null;
     fleetEvictArmed = null;
     if (fleetMenu?.id === nodeId) {
       fleetMenu = null;
@@ -1221,12 +1064,28 @@
   </button>
 {/snippet}
 
-<!-- The small console glyphs for the card buttons: remote desktop, files,
-     terminal, sites, updates, plus the KVM set (Wi-Fi, firmware update, the
-     attach link, and the attached machine's power/reset). Stroke uses
-     currentColor. -->
-{#snippet cicon(kind: "remote" | "files" | "drives" | "terminal" | "sites" | "kvm" | "update" | "link" | "power" | "reset" | "wifi" | "share" | "room")}
-  {#if kind === "remote"}
+{#snippet cicon(kind: DeviceAction | "kvm" | "update" | "reset" | "share" | "room" | "gear" | "palette")}
+  {#if kind === "media" || kind === "support" || kind === "refresh" || kind === "restartApp" || kind === "restartDevice" || kind === "forget" || kind === "gear" || kind === "palette"}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      {#if kind === "media"}
+        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M6 11a6 6 0 0 1 5-5m2 12a6 6 0 0 0 5-5"/>
+      {:else if kind === "support"}
+        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m6 6 3 3m6 6 3 3M6 18l3-3m6-6 3-3"/>
+      {:else if kind === "gear"}
+        <path d="m9.5 3 .6-1h3.8l.7 2.6 2.2 1.3 2.6-.7 2 3.5-1.9 2v2.6l1.9 2-2 3.5-2.6-.7-2.2 1.3-.7 2.6h-3.8l-.7-2.6-2.2-1.3-2.6.7-2-3.5 1.9-2v-2.6l-1.9-2 2-3.5 2.6.7 2.2-1.3Z"/><circle cx="12" cy="12" r="3.4"/>
+      {:else if kind === "palette"}
+        <path d="M12 3a9 9 0 1 0 0 18c5 0-2-7 5-7 7 0 4-11-5-11Z"/><path d="M7 13h.2M9 8h.2M14 7h.2M17 10h.2" stroke-width="3"/>
+      {:else if kind === "forget"}
+        <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 5v6m4-6v6"/>
+      {:else if kind === "restartDevice"}
+        <path d="M12 2v9m-5-6a9 9 0 1 0 10 0M3 4l4 1-1 4"/>
+      {:else if kind === "restartApp"}
+        <path d="M3 9a9 9 0 1 1 1 8M3 4v5h5M11 9l4 3-4 3Z"/>
+      {:else}
+        <path d="M4 10a8 8 0 0 1 14-4l2 3m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-3m0 5v-5h5"/>
+      {/if}
+    </svg>
+  {:else if kind === "remote"}
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 20h8M12 17v3" />
     </svg>
@@ -1293,32 +1152,46 @@
      renders the same card as a full-width list row instead. Declared at the
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
+{#snippet fleetGear(key: string, name: string)}
+  {@const external = managed.get(key)}
+  {#if key === "mine" || external}
+    {@const label = external ? "Manage " + name + " · " + external.fleet.slice(0, 8) : "Fleet settings"}
+    <button class="fleet-gear" title={label} aria-label={label}
+      onclick={() => external ? external.open() : app.openSettings("fleet")}>
+      {@render cicon("gear")}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet roleBadge(role: FleetRole)}
+  <span class="role-badge" class:owner={role === "owner"} class:manager={role === "manager"}>
+    {#if role === "owner"}
+      <svg viewBox="0 0 20 18" aria-hidden="true"><path d="m2 4 4 4 4-6 4 6 4-4-2 10H4zM5 17h10"/></svg>
+    {:else if role === "manager"}
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <rect x="6.5" y="1.5" width="7" height="4" rx="1.4"/>
+        <path d="M6 3H4.5A1.5 1.5 0 0 0 3 4.5V17a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 17 17V4.5A1.5 1.5 0 0 0 15.5 3H14M6.5 10h7m-7 4h4"/>
+      </svg>
+    {/if}
+    {role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Member"}
+  </span>
+{/snippet}
+
 {#snippet deviceCard(n: MeshNode, placed: Placed | null)}
   <!-- One derived standing drives every visual + affordance, so the node
        never shows contradictory state (e.g. "unclaimed" while wearing a
        fleet badge). It recomputes live from the fleet roster + the device's
        advert, so claiming or fleet changes reflect immediately. -->
   {@const st = app.standingOf(n)}
-  {@const cons = app.consoleAccess(n)}
-  {@const kvmDestination = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
-  {@const driveAllowed = app.isKvm(n)
-    ? app.kvmAllowed(n)
-    : app.isMe(n.id) ||
-      app.isFleetMember(n.id) ||
-      app.filesAllowed(n) ||
-      app.sharedFoldersFrom(n).length > 0}
-  {@const externalInteraction =
-    st.app &&
-    !st.self &&
-    !st.mine &&
-    !st.inFleet &&
-    !app.isKvm(n) &&
-    !app.isCecCustomer(n.id)}
+  {@const bar = actionsFor(n)}
+  {@const role = roleFor(n)}
+  {@const status = n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
+  {@const host = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="node"
     class:list={!placed}
-    class:grid={isGrid}
+    class:grid={!!placed}
     use:measureCard={n.id}
     class:self={st.self}
     class:shared={st.kind === "shared"}
@@ -1334,7 +1207,7 @@
     class:offline={!n.online}
     data-node-id={n.id}
     style={placed
-      ? `left: ${placed.x - nodeW / 2}px; top: ${placed.top ?? placed.y - nodeH / 2}px; width: ${nodeW}px; min-height: ${nodeH}px;`
+      ? `left: ${placed.x - (placed.width ?? nodeW) / 2}px; top: ${placed.top ?? placed.y - nodeH / 2}px; width: ${placed.width ?? nodeW}px; min-height: ${nodeH}px;`
       : null}
     onpointerdown={(e) => onNodePointerDown(e, n)}
     onpointermove={(e) => onNodePointerMove(e, n)}
@@ -1358,9 +1231,7 @@
     tabindex="0"
     aria-label={displayName(n)}
   >
-    {#if st.self}<span class="self-corner" aria-hidden="true">This device</span>{/if}
     <div class="node-top">
-      <span class="avatar">{nodeAvatar(n)}</span>
       <div class="node-id">
         {#if st.self && renamingSelf}
           <input
@@ -1385,7 +1256,7 @@
         {:else if st.self}
           <button
             class="node-label node-label-edit"
-            title="Rename this device"
+            title={"Rename " + displayName(n)}
             onclick={(e) => {
               e.stopPropagation();
               beginSelfRename(n);
@@ -1394,172 +1265,61 @@
         {:else}
           <div class="node-label" title={displayName(n)}>{displayName(n)}</div>
         {/if}
-        <div class="node-sub">
-          {#if st.shared}
-            Shares Active
-          {:else if !st.app}
-            on the mesh · not running AllMyStuff
-          {:else if n.summary}
-            {n.summary.cpu}
-          {:else}
-            device
-          {/if}
+      </div>
+      <span class="presence" class:live={n.online} class:relay={!n.online && n.needsTurn}
+        role="img" aria-label={status}
+        title={n.needsTurn && !n.online ? "Direct connection failed. Add a TURN server to the mesh venue." : status}></span>
+    </div>
+    <div class="node-meta">
+      {#if canStyle(n)}
+        <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
+          onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
+          <DeviceArt art={deviceArt(n)}/>
+        </button>
+      {:else}
+        <span class="avatar"><DeviceArt art={deviceArt(n)}/></span>
+      {/if}
+      <div class="node-info">
+        <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
+          {#if host}KVM · {displayName(host)}
+          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : n.summary?.os || "Device"}{/if}
         </div>
-      </div>
-    </div>
-    <!-- Chips fill the row; the refresh control is pinned to its right. The
-         online dot ringed by refresh arrows; clicking re-learns this node.
-         It spins while a refresh is in flight and is disabled until the
-         details land (or the request times out). -->
-    <div class="node-meta-row">
-      <div class="node-meta">
-        {#if !st.app}<span class="tag meshonly">not on AllMyStuff</span>
-        {:else if st.shared}<span class="tag guest">guest</span>
-        {:else if st.kind === "claimable"}<span class="tag claimable">{app.canClaimDevice ? "＋ claim" : "Claimable"}</span>
-        {:else if st.kind === "theirs"}<span class="tag theirs">someone else's</span>
-        {:else if st.kind === "free"}<span class="tag unclaimed">unclaimed</span>
-        {:else if st.mine && !st.inFleet && !st.self}<span class="tag mine">yours</span>{/if}
         {#if st.inFleet}
-          <button
-            class="fleet-button fleet-trigger"
-            class:owner={st.role === "owner"}
-            class:manager={st.role === "manager"}
-            title="In your fleet · {st.role} · manage fleet"
-            aria-label={`${displayName(n)} fleet options`}
-            aria-haspopup="menu"
-            aria-expanded={fleetMenu?.id === n.id}
-            onclick={(e) => openFleetMenu(e, n.id)}
-          ><span>{st.role === "owner" ? "★ Owner" : st.role === "manager" ? "⚑ Manager" : "🔗 Fleet"}</span><span class="fleet-caret" aria-hidden="true">▾</span></button>
-        {/if}
-        {#if n.summary}<span class="tag soft">{n.summary.device_count} {n.summary.device_count === 1 ? "thing" : "things"}</span>{/if}
-        {#if n.summary}<span class="tag soft">{humanBytes(n.summary.ram_bytes)}</span>{/if}
-        {#if n.needsTurn && !n.online}
-          <!-- The daemon's ICE watchdog verdict, surfaced: this link keeps
-               failing with no relay in play. Without the chip the device
-               is just… quiet, and nobody guesses "add a TURN server". -->
-          <span
-            class="tag blocked"
-            title="Direct connection keeps failing and no relay is configured: add a TURN server to this mesh's venue (mesh settings → Servers)"
-            >⛔ needs relay</span
-          >
+          <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
+            aria-haspopup="menu" aria-expanded={fleetMenu?.id === n.id} onclick={e => openFleetMenu(e, n.id)}>
+            {@render roleBadge(role ?? "member")}
+          </button>
+        {:else if role}
+          {@render roleBadge(role)}
+        {:else if !n.online && n.needsTurn}
+          <span>Needs relay</span>
+        {:else}
+          <span>{st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}</span>
         {/if}
       </div>
-      <button
-        class="cbtn status-refresh"
-        class:online={n.online}
-        class:spinning={app.isRefreshing(n.id)}
-        data-tip="Refresh"
-        aria-label={`Refresh ${displayName(n)}`}
-        disabled={app.isRefreshing(n.id)}
-        onclick={(e) => {
-          e.stopPropagation();
-          void app.refreshNode(n.id);
-        }}
-      >
-        <span class="refresh-face" aria-hidden="true">
-          <svg class="refresh-ring" viewBox="0 0 24 24">
-            <path d="M3.5 12A8.5 8.5 0 0 1 20.5 12" />
-            <polyline points="17.5 9 20.5 12 17.5 15" />
-            <path d="M20.5 12A8.5 8.5 0 0 1 3.5 12" />
-            <polyline points="6.5 9 3.5 12 6.5 15" />
-          </svg>
-          <span class="dot" class:on={n.online}></span>
-        </span>
-      </button>
     </div>
-    <!-- Bottom button row: the consoles you can open on this device (your
-         own fleet's, or exactly what a fleet that shared it granted), with
-         the settings gear pinned to the right. -->
-    <div class="node-consoles">
-      <div class="node-actions">
-        {#if cons.remote}
-          <button class="cbtn" data-tip="Remote control" aria-label="Remote control {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "remote"); }}>{@render cicon("remote")}</button>
-        {/if}
-        {#if cons.files && app.isKvm(n)}
-          <button class="cbtn" data-tip="Files" aria-label="Open files on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "files"); }}>{@render cicon("files")}</button>
-        {/if}
-        {#if isAppNode(n) && driveAllowed}
-          <button class="cbtn drive-trigger" data-tip={app.isKvm(n) ? "Install media via KVM" : "Mapped drives"} aria-label={app.isKvm(n) ? `Present install media to ${kvmDestination ? displayName(kvmDestination) : "the attached computer"} through ${displayName(n)}` : `Map drives with ${displayName(n)}`}
-            aria-haspopup="menu" aria-expanded={driveMenu?.anchorId === n.id}
-            onclick={(e) => openNodeDriveMenu(e, n)}>{@render cicon("drives")}</button>
-        {/if}
-        {#if cons.terminal}
-          <button class="cbtn" data-tip="Terminal" aria-label="Open terminal on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "terminal"); }}>{@render cicon("terminal")}</button>
-        {/if}
-        {#if cons.sites && !app.isKvm(n)}
-          <button class="cbtn" data-tip="Sites" aria-label="Open sites on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.openConsoleKind(n.id, "sites"); }}>{@render cicon("sites")}</button>
-        {/if}
-        {#if app.isKvm(n) && app.kvmDoors(n)}
-          <KvmPowerTooltip nodeId={n.id} suppressed={kvmPowerMenu?.kvmId === n.id}>
+    <div class="node-consoles" data-bar={n.id} use:measureBar class:touch={mobile}>
+      {#each bar.visible as key (key)}
+        {#if key === "power" && bar.powerId}
+          <KvmPowerTooltip nodeId={bar.powerId} suppressed={kvmPowerMenu?.kvmId === bar.powerId}>
             {#snippet children(description)}
-              <button class="cbtn kvm-power-trigger"
-                class:power-on={app.kvmPowerIndicatorOn(n.id)}
-                aria-label="Power menu through {displayName(n)}"
-                aria-describedby={description}
-                aria-haspopup="menu"
-                aria-expanded={kvmPowerMenu?.kvmId === n.id}
-                onclick={(e) => openKvmPowerMenu(e, n.id)}>{@render cicon("power")}</button>
+              <button class="cbtn kvm-power-trigger" class:power-on={bar.powerId && app.kvmPowerIndicatorOn(bar.powerId)}
+                aria-label="Power for {displayName(n)}" aria-describedby={description}
+                aria-haspopup="menu" aria-expanded={kvmPowerMenu?.kvmId === bar.powerId}
+                onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
             {/snippet}
           </KvmPowerTooltip>
+        {:else}
+          <button class="cbtn" class:drive-trigger={key === "media" || key === "drives"}
+            class:active={key === "link" && app.kvmRevealed === n.id}
+            disabled={key === "refresh" && app.isRefreshing(n.id)}
+            title={actionLabels[key]} aria-label="{actionLabels[key]} · {displayName(n)}"
+            onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
-        {#if app.canUpdateAllMyStuff(n)}
-          <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}</button>
-        {/if}
-        {#if externalInteraction && !app.browserWorkspace}
-          <button class="cbtn share-action" data-tip="Manage sharing" aria-label="Manage sharing with {displayName(n)}"
-            onclick={(e) => {
-              e.stopPropagation();
-              app.openShareFlow(app.localId, n.id, app.existingShareCaps(app.localId, n.id));
-            }}>{@render cicon("share")}</button>
-          <button class="cbtn room-action" data-tip="Private room" aria-label="Open a private room with {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); app.openDirectRoom(n.id); }}>{@render cicon("room")}</button>
-        {/if}
-        {#if app.kvmAllowed(n)}
-          <button class="cbtn" data-tip="Wi-Fi" aria-label="Configure Wi-Fi on {displayName(n)}"
-            onclick={(e) => { e.stopPropagation(); void app.openKvmWifi(n.id); }}>{@render cicon("wifi")}</button>
-          <button class="cbtn"
-            disabled={app.isKvmUpdating(n.id)}
-            data-tip="Update this KVM"
-            aria-label="Update {displayName(n)} (the KVM itself)"
-            onclick={(e) => { e.stopPropagation(); void app.updateKvm(n.id); }}>{@render cicon("update")}</button>
-          <button class="cbtn" class:active={app.kvmRevealed === n.id}
-            data-tip="Attach to a machine" aria-label="Point {displayName(n)} at a machine"
-            aria-expanded={app.kvmRevealed === n.id}
-            onclick={(e) => { e.stopPropagation(); toggleKvmAttach(n.id); }}>{@render cicon("link")}</button>
-        {/if}
-        {#if !app.isKvm(n)}
-          {@const kvmHere = app.kvmAttachedTo(n.id)}
-          {#if kvmHere && app.kvmPassthroughDoors(kvmHere, n)}
-            <!-- This machine is wired into a KVM you control: its physical
-                 power and reset lines ride the KVM's GPIO, so they belong
-                 on THIS card — they act on this machine. -->
-            <KvmPowerTooltip nodeId={kvmHere.id} suppressed={kvmPowerMenu?.kvmId === kvmHere.id}>
-              {#snippet children(description)}
-                <button class="cbtn kvm-power-trigger"
-                  class:power-on={app.kvmPowerIndicatorOn(kvmHere.id)}
-                  aria-label="Power menu for {displayName(n)} via KVM"
-                  aria-describedby={description}
-                  aria-haspopup="menu"
-                  aria-expanded={kvmPowerMenu?.kvmId === kvmHere.id}
-                  onclick={(e) => openKvmPowerMenu(e, kvmHere.id)}>{@render cicon("power")}</button>
-              {/snippet}
-            </KvmPowerTooltip>
-          {/if}
-        {/if}
-      </div>
-      <button
-        class="cbtn node-gear"
-        data-tip="Settings"
-        aria-label={`Settings for ${displayName(n)}`}
-        aria-haspopup="menu"
-        aria-expanded={nodeMenu?.id === n.id}
-        onclick={(e) => openNodeMenu(e, n.id)}
-      >⚙</button>
+      {/each}
+      <button class="cbtn node-gear" style:width="{bar.gear}px" title="Settings and more actions"
+        aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
+        onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
     </div>
     <!-- Grid and list rows reserve space for an open drawer. -->
     {#if st.self && st.app && !st.inFleet && !st.offering}
@@ -1573,7 +1333,7 @@
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
         class="node-drawer claim-go"
-        onclick={(e) => { e.stopPropagation(); void app.claim(n.id); claimRevealed = null; }}
+        onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
       >＋ Claim this device</button>
     {:else if app.kvmAllowed(n) && app.kvmRevealed === n.id}
       {@const targets = app.kvmAttachTargets(n.id)}
@@ -1615,41 +1375,52 @@
   </div>
 {/snippet}
 
-<!-- Phone grid reads like a list: let the browser own the vertical touch
-     scroll (pan-y; both axes once zoomed in, so nothing is unreachable).
-     Radial (and all of desktop) keeps the stylesheet's touch-action: none so
-     the JS pan gesture receives every move — `null` sets no inline style at
-     all, leaving desktop untouched. -->
+{#if appearance.editing}
+  <DevicePicker node={appearance.editing}/>
+{/if}
+<div class="device-map">
+  {#if !mobile}
+    <div class="map-head">
+      <strong>Devices</strong>
+      <span>{graphNodes.filter(n => n.online).length} online · {graphNodes.length} total</span>
+      <div class="zoombar">
+        <button
+          class="zbtn"
+          class:active={view === "grid"}
+          title="Grid view: grouped by fleet"
+          aria-label="Grid view, grouped by fleet"
+          onclick={() => setView("grid")}>⊞</button
+        >
+        <button
+          class="zbtn"
+          class:active={view === "list"}
+          title="List view: a searchable, fleet-grouped roster"
+          aria-label="List view, grouped by fleet"
+          onclick={() => setView("list")}>☰</button
+        >
+        {#if !isList}
+          <span class="zsep"></span>
+          <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
+          <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
+          <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
+        {/if}
+      </div>
+    </div>
+  {/if}
 <div
   class="canvas"
   class:panning
   class:marqueeing={gesture?.kind === "marquee"}
   class:armed
   bind:this={canvas}
-  style:touch-action={isList
-    ? "pan-y"
-    : mobile && isGrid
-      ? zoom > 1
-        ? "pan-x pan-y"
-        : "pan-y"
-      : null}
+  style:touch-action={isList ? "pan-y" : null}
   onwheel={onWheel}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={onPointerUp}
   onpointercancel={onPointerUp}
   onpointerenter={() => (hovering = true)}
-  onpointerleave={(e) => {
-    hovering = false;
-    // The mobile radial pan/pinch runs uncaptured (capture would steal the
-    // tap's click from the node) — if a finger slides off the canvas, end
-    // the gesture and forget that finger, or a stale entry would make the
-    // next touch read as a second finger.
-    if (mobile) {
-      touchPts.delete(e.pointerId);
-      gesture = null;
-    }
-  }}
+  onpointerleave={() => hovering = false}
   oncontextmenu={onContextMenu}
   role="application"
   aria-label="Your stuff, as a graph"
@@ -1665,15 +1436,8 @@
     <rect x="0" y="0" {width} {height} fill="url(#dots)" />
   </svg>
 
-  <!-- The scroll viewport. Grid view scrolls it natively (mousewheel, drag,
-       scrollbar); radial keeps it pinned and pans via the transform. The
-       `.stage` is sized to the scaled content so the browser scrolls it. The
-       list replaces this whole apparatus with plain flowing rows, below — so
-       it's hidden (not unmounted: the shared `deviceCard` snippet lives inside
-       it, and `layout` is empty in list mode, so nothing renders here anyway). -->
   <div
     class="scroller"
-    class:scroll={isGrid}
     class:hidden={isList}
     bind:this={scroller}
     onscroll={onScroll}
@@ -1691,7 +1455,7 @@
         <!-- The physical KVM↔machine wiring: a quiet dashed tether under the
              live media wires, with a plug dot at the KVM end. -->
         <path
-          class="wire-kvm"
+          class="wire-kvm" class:stacked={tth.x1 === tth.x2}
           d="M {tth.x1} {tth.y1} L {tth.x2} {tth.y2}"
           fill="none"
         />
@@ -1742,7 +1506,7 @@
         {@render roomCard(placed.room)}
       </div>
     {/each}
-    {#each sections as s (s.key)}
+    {#each sections as s, i (s.key)}
       <!-- grid view only: one labelled band per fleet -->
       <div
         class="section"
@@ -1751,12 +1515,20 @@
         class:dragover={dragOverSection === s.key}
         data-section-key={s.key}
         data-section-label={s.label}
+        style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
         style="left: {s.x}px; top: {s.y}px; width: {s.w}px; height: {s.h}px;"
       >
-        <div class="section-head">
-          {s.key === "mine" ? "🔗" : s.key === "unknown" ? "❓" : "🧑"}
+        <div class="section-header" style:height="{Math.ceil(42 * cardScale)-2}px">
+          <button class="section-head"
+          aria-expanded={!folded.has(s.key)}
+          onclick={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="m2 4 4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none"/>
+          </svg>
           <span class="section-name" title={s.label}>{s.label}</span>
-          <span class="section-count">{s.count}</span>
+          </button>
+          {@render fleetGear(s.key, s.label)}
+          <span class="section-count">{s.online} / {s.count} online</span>
         </div>
       </div>
     {/each}
@@ -1770,7 +1542,7 @@
   {#if isList}
     <!-- The list view: a search bar tucked against the top edge of the centre
          area, then fleet-grouped rows scrolling beneath it. The only view on
-         phones, the third on desktop. -->
+         phones, optional on desktop. -->
     <div class="list-view">
       <div class="list-search">
         <div class="list-search-inner">
@@ -1823,6 +1595,7 @@
               <header class="list-group-head">
                 <span class="lg-icon" aria-hidden="true">{listGroupIcon(g.key)}</span>
                 <span class="lg-label">{g.label}</span>
+                {@render fleetGear(g.key, g.label)}
                 <span class="lg-count">{g.rows.length}</span>
               </header>
               <div class="list-rows">
@@ -1874,40 +1647,7 @@
     </div>
   {/if}
 
-  <!-- The view switcher + zoom. Hidden on the phone, where the list is the
-       only view (nothing to switch to, nothing to zoom). The zoom controls
-       drop away in the list too — it scrolls, it doesn't scale. -->
-  {#if !mobile}
-    <div class="zoombar">
-      <button
-        class="zbtn"
-        class:active={view === "radial"}
-        title="Radial view: this device in the centre"
-        aria-label="Radial view"
-        onclick={() => setView("radial")}>◎</button
-      >
-      <button
-        class="zbtn"
-        class:active={view === "grid"}
-        title="Grid view: grouped by fleet"
-        aria-label="Grid view, grouped by fleet"
-        onclick={() => setView("grid")}>⊞</button
-      >
-      <button
-        class="zbtn"
-        class:active={view === "list"}
-        title="List view: a searchable, fleet-grouped roster"
-        aria-label="List view, grouped by fleet"
-        onclick={() => setView("list")}>☰</button
-      >
-      {#if !isList}
-        <span class="zsep"></span>
-        <button class="zbtn" title="Zoom out (Ctrl/⌘ −)" onclick={() => applyZoom(width / 2, height / 2, zoom / 1.2)}>−</button>
-        <button class="zbtn wide" title="Reset view (Ctrl/⌘ 0)" onclick={resetView}>{Math.round(zoom * 100)}%</button>
-        <button class="zbtn" title="Zoom in (Ctrl/⌘ +)" onclick={() => applyZoom(width / 2, height / 2, zoom * 1.2)}>+</button>
-      {/if}
-    </div>
-  {/if}
+  </div>
 </div>
 
 {#if driveMenu}
@@ -2075,155 +1815,58 @@
 {#if nodeMenu}
   {@const menuId = nodeMenu.id}
   {@const mn = app.node(menuId)}
-  {@const menuCons = mn ? app.consoleAccess(mn) : null}
   <div class="node-menu" role="menu"
     style:left="{nodeMenu.left}px"
     style:top={nodeMenu.above ? undefined : nodeMenu.edge + "px"}
     style:bottom={nodeMenu.above ? nodeMenu.edge + "px" : undefined}
     style:max-height="calc(100vh - {nodeMenu.edge + 8}px)">
-    {#if mn && !app.isKvm(mn) && menuCons?.files}
-      <button class="nm-item" role="menuitem" onclick={() => {
-        app.openConsoleKind(menuId, "files");
-        nodeMenu = null;
-      }}>
-        <span class="nm-icon" aria-hidden="true">{@render cicon("files")}</span>
-        <span class="nm-text">
-          <span class="nm-label">Files</span>
-          <span class="nm-sub">browse files on this device</span>
-        </span>
-      </button>
-    {/if}
-    {#if app.supportAllowed(mn)}
-      <button class="nm-item" role="menuitem" onclick={() => {
-        app.openSupport(menuId);
-        nodeMenu = null;
-      }}>
-        <span class="nm-icon" aria-hidden="true">🛟</span>
-        <span class="nm-text">
-          <span class="nm-label">Support</span>
-          <span class="nm-sub">Connect Number and approvals</span>
-        </span>
-      </button>
-    {/if}
-    <button
-      class="nm-item"
-      role="menuitem"
-      onclick={() => {
-        void app.refreshNode(menuId);
-        nodeMenu = null;
-      }}
-    >
-      <span class="nm-icon" aria-hidden="true">↻</span>
-      <span class="nm-text">
-        <span class="nm-label">{app.isMe(menuId) ? "Rescan this device" : "Refresh details"}</span>
-        <span class="nm-sub"
-          >{app.isMe(menuId)
-            ? "re-scan hardware, sites & options"
-            : "re-learn its details, options & shares"}</span
-        >
-      </span>
-    </button>
-    {#if mn && app.isKvm(mn) && menuCons?.sites}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          app.openConsoleKind(menuId, "sites");
-          nodeMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">{@render cicon("sites")}</span>
-        <span class="nm-text">
-          <span class="nm-label">Sites</span>
-          <span class="nm-sub">open this KVM's web interface</span>
-        </span>
-      </button>
-    {/if}
-    {#if !app.isKvm(mn) && app.canRestartApp(mn)}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          app.restartNodeApp(menuId);
-          nodeMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">⟲</span>
-        <span class="nm-text">
-          <span class="nm-label">{app.isMe(menuId) ? "Restart this app" : "Restart app"}</span>
-          <span class="nm-sub"
-            >{app.isMe(menuId) ? "relaunch AllMyStuff here" : "relaunch it on that machine"}</span
-          >
-        </span>
-      </button>
-    {/if}
-    {#if !app.isKvm(mn) && app.canRestartDevice(mn)}
-      <!-- The step past an app relaunch: reboot the whole machine. Two-step
-           arm (the fleet-kick pattern) — a reboot is disruptive enough that a
-           stray click must not fire it. -->
-      <button
-        class="nm-item"
-        class:armed={restartDeviceArmed === menuId}
-        role="menuitem"
-        onclick={() => {
-          if (restartDeviceArmed === menuId) {
-            restartDeviceArmed = null;
-            app.restartNodeDevice(menuId);
+    {#if mn}
+      {@const bar = actionsFor(mn)}
+      {@const st = app.standingOf(mn)}
+      {#if nodeMenu.confirm}
+        {@const key = nodeMenu.confirm}
+        <strong class="confirm-device">{displayName(mn)}</strong>
+        <button class="nm-item armed" role="menuitem" disabled={!bar.available[key]}
+          onclick={e => runAction(e, mn, key)}>
+          <span class="nm-icon">{@render cicon(key)}</span>
+          <span class="nm-text"><span class="nm-label">{actionLabels[key]}?</span>
+            <span class="nm-sub">{key === "forget" ? "End session and remove this device" : "Disconnect active sessions"}</span>
+          </span>
+        </button>
+        <button class="nm-item" role="menuitem" onclick={() => nodeMenu = null}>Cancel</button>
+      {:else}
+        {#each bar.overflow as key (key)}
+          <button class="nm-item" role="menuitem" disabled={key === "refresh" && app.isRefreshing(mn.id)}
+            onclick={e => runAction(e, mn, key)}>
+            <span class="nm-icon">{@render cicon(key)}</span>
+            <span class="nm-label">{actionLabels[key]}</span>
+          </button>
+        {/each}
+        {#if canStyle(mn)}
+          <button class="nm-item" role="menuitem" onclick={() => { appearance.editing = mn; nodeMenu = null; }}>
+            <span class="nm-icon">{@render cicon("palette")}</span><span class="nm-label">Icon and colors</span>
+          </button>
+        {/if}
+        {#if st.app && !st.self && !st.mine && !st.inFleet && !app.isKvm(mn) && !app.isCecCustomer(mn.id) && !app.browserWorkspace}
+          <button class="nm-item" role="menuitem" onclick={() => {
             nodeMenu = null;
-          } else {
-            restartDeviceArmed = menuId;
-            setTimeout(() => {
-              if (restartDeviceArmed === menuId) restartDeviceArmed = null;
-            }, 3500);
-          }
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">⏻</span>
-        <span class="nm-text">
-          <span class="nm-label"
-            >{app.isMe(menuId) ? "Restart this device" : "Restart device"}</span
-          >
-          <span class="nm-sub"
-            >{restartDeviceArmed === menuId
-              ? "click again to confirm"
-              : app.isMe(menuId)
-                ? "reboot this whole machine"
-                : "reboot that whole machine"}</span
-          >
-        </span>
-      </button>
-    {/if}
-    {#if mn && mn.kind !== "this" && !app.isMe(menuId)}
-      <!-- Forget this node — the drawer's action, surfaced in the gear too.
-           Drops it from the graph + roster and tears its session down. Same
-           two-step arm as the reboot; never offered on this device. -->
-      <button
-        class="nm-item"
-        class:armed={forgetNodeArmed === menuId}
-        role="menuitem"
-        onclick={() => {
-          if (forgetNodeArmed === menuId) {
-            forgetNodeArmed = null;
-            void app.forgetNode(menuId);
-            nodeMenu = null;
-          } else {
-            forgetNodeArmed = menuId;
-            setTimeout(() => {
-              if (forgetNodeArmed === menuId) forgetNodeArmed = null;
-            }, 3500);
-          }
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">✕</span>
-        <span class="nm-text">
-          <span class="nm-label">Forget this node</span>
-          <span class="nm-sub"
-            >{forgetNodeArmed === menuId
-              ? "click again to confirm"
-              : "remove it from the graph and end its session"}</span
-          >
-        </span>
-      </button>
+            app.openShareFlow(app.localId, menuId, app.existingShareCaps(app.localId, menuId));
+          }}><span class="nm-icon">{@render cicon("share")}</span><span class="nm-label">Manage sharing</span></button>
+          <button class="nm-item" role="menuitem" onclick={() => { nodeMenu = null; app.openDirectRoom(menuId); }}>
+            <span class="nm-icon">{@render cicon("room")}</span><span class="nm-label">Private chat</span>
+          </button>
+        {/if}
+        {#if app.kvmAllowed(mn)}
+          <button class="nm-item" role="menuitem" disabled={app.isKvmUpdating(menuId)}
+            onclick={() => { nodeMenu = null; void app.updateKvm(menuId); }}>
+            <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update KVM</span>
+          </button>
+        {:else if app.canUpdateAllMyStuff(mn)}
+          <button class="nm-item" role="menuitem" onclick={() => { nodeMenu = null; app.updateAllMyStuff(menuId); }}>
+            <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update AllMyStuff</span>
+          </button>
+        {/if}
+      {/if}
     {/if}
   </div>
 {/if}
@@ -2316,15 +1959,9 @@
     inset: 0;
     pointer-events: none;
   }
-  /* The scroll viewport. Grid view scrolls it; radial keeps it clipped and
-     pans the layers inside via their transform. It fills the canvas, sitting
-     above the dot backdrop and below the floating overlays (zoombar, banners). */
   .scroller {
     position: absolute;
     inset: 0;
-    overflow: hidden;
-  }
-  .scroller.scroll {
     overflow: auto;
     overscroll-behavior: contain;
     /* Reserve the scrollbar's space so `width` is stable whether or not the
@@ -2333,30 +1970,28 @@
     scrollbar-gutter: stable;
   }
   /* A quiet scrollbar that reads as part of the dark surface. */
-  .scroller.scroll {
+  .scroller {
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
   }
-  .scroller.scroll::-webkit-scrollbar {
+  .scroller::-webkit-scrollbar {
     width: 12px;
     height: 12px;
   }
-  .scroller.scroll::-webkit-scrollbar-thumb {
+  .scroller::-webkit-scrollbar-thumb {
     background: var(--line-strong);
     border: 3px solid transparent;
     background-clip: content-box;
     border-radius: 8px;
   }
-  .scroller.scroll::-webkit-scrollbar-thumb:hover {
+  .scroller::-webkit-scrollbar-thumb:hover {
     background: var(--ink-faint);
     border: 3px solid transparent;
     background-clip: content-box;
   }
-  .scroller.scroll::-webkit-scrollbar-corner {
+  .scroller::-webkit-scrollbar-corner {
     background: transparent;
   }
-  /* The scroll content: sized to the scaled layout so it gives a real scrollbar
-     (grid) or exactly fills the viewport (radial). */
   .stage {
     position: relative;
   }
@@ -2395,6 +2030,7 @@
     stroke-linecap: round;
     opacity: 0.7;
   }
+  .wire-kvm.stacked { stroke:#f1bb69; stroke-dasharray:none; opacity:1; }
   .wire-kvm-plug {
     fill: var(--surface);
     stroke: var(--ink-faint);
@@ -2450,87 +2086,42 @@
   }
   /* Grid view's fleet bands — quiet containers behind the nodes. */
   .section {
-    position: absolute;
-    border: 1.5px dashed var(--line-strong);
-    border-radius: var(--r-lg);
-    background: oklch(0.21 0.028 285 / 0.35);
+    position: absolute; border: 1px solid color-mix(in srgb,var(--group) 36%,var(--line));
+    background: linear-gradient(150deg,color-mix(in srgb,var(--group) 6%,transparent),transparent 78%),#11101d99;
+    border-radius: 16px;
   }
-  /* Your fleet band — the green of the "fleet" concept (your own pack). */
-  .section.mine {
-    border-color: oklch(0.8 0.17 150 / 0.45);
-    background: oklch(0.8 0.17 150 / 0.05);
-  }
-  .section.unknown {
-    border-style: dotted;
-    background: transparent;
-  }
-  /* A fleet band lit as a share-drop target. */
-  .section.dragover {
-    border-color: var(--c-share);
-    border-style: solid;
-    background: var(--c-share-soft);
+  .section.unknown { border-style:dashed; }
+  .section.dragover { border-color:var(--c-share); background:var(--c-share-soft); }
+  .section-header {
+    position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
+    font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
   }
   .section-head {
-    position: absolute;
-    top: 0.45rem;
-    left: 0.8rem;
-    right: 0.8rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: calc(0.78 * var(--ui-font-unit, 1rem));
-    font-weight: 750;
-    color: var(--ink-soft);
-    letter-spacing: 0.01em;
+    display:flex; min-width:0; align-items:center; gap:7px; padding:0;
+    border:none; background:transparent; color:inherit; font:inherit; cursor:pointer; text-align:left;
   }
-  .section.mine .section-head {
-    color: var(--c-fleet-ink);
+  .section-head::after { content:""; position:absolute; inset:0; border-radius:14px; }
+  .fleet-gear {
+    position:relative; flex:none; display:grid; place-items:center; width:1.85em; height:1.85em;
+    border:1px solid color-mix(in srgb,currentColor 25%,transparent); border-radius:7px;
+    background:color-mix(in srgb,currentColor 7%,transparent); color:inherit; padding:0; cursor:pointer;
+    font:inherit;
   }
-  .section-count {
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    padding: 0.02rem 0.4rem;
-    color: var(--ink-faint);
-  }
-  .section-name {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+  .fleet-gear svg { width:1.1em; height:1.1em; }
+  .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
+  .list-group-head .fleet-gear { width:30px; height:30px; }
+  .section-head svg { flex:none; }
+  .section-head[aria-expanded=false] svg { transform:rotate(-90deg); }
+  .section-head:hover .section-name { text-decoration:underline; }
+  .section-name { font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .section-count { margin-left:auto; color:var(--ink-soft); font-size:.86em; white-space:nowrap; }
   .node {
-    position: absolute;
-    pointer-events: auto;
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
-    box-shadow: var(--shadow-md);
-    padding: 0.55rem 0.6rem 0.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    transition: transform 0.1s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+    position:absolute; pointer-events:auto; background:#191828; border:1px solid #343248;
+    border-radius:12px; padding:9px; display:flex; flex-direction:column; gap:6px;
+    transition:box-shadow .12s ease, border-color .12s ease;
   }
-  .node:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-lg), 0 0 0 1px var(--accent-soft),
-      0 8px 30px -10px oklch(0.64 0.255 350 / 0.45);
-  }
-  .node.self {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-md);
-  }
-  /* A device shared with you wears the sharing concept's violet edge. */
-  .node.shared {
-    border-color: var(--c-share);
-    background: linear-gradient(180deg, var(--surface-2), var(--surface));
-  }
-  .node.unclaimed {
-    border-style: dashed;
-    border-color: var(--line-strong);
-  }
+  .node:hover { border-color:#686681; }
+  .node.unclaimed { border-style:dashed; }
   /* Offering itself for adoption: a solid accent edge and a gentle pulsing
      halo, so a device you can claim invites the click the way a fresh, joinable
      thing should — the graph-level echo of the top-bar claim nudge. */
@@ -2680,30 +2271,10 @@
   /* A device that isn't running AllMyStuff: quiet, washed-out, and not a
      connection target — present so you can see it's there, but it shouldn't
      invite a click the way your real machines do. */
-  .node.meshonly {
-    background: repeating-linear-gradient(
-      135deg,
-      var(--surface-2),
-      var(--surface-2) 7px,
-      var(--surface) 7px,
-      var(--surface) 14px
-    );
-    border-style: dotted;
-    border-color: var(--line-strong);
-    box-shadow: var(--shadow-sm);
-    opacity: 0.72;
-  }
-  .node.meshonly .avatar {
-    filter: grayscale(1);
-    opacity: 0.8;
-  }
-  .node.meshonly:hover {
-    transform: none;
-    box-shadow: var(--shadow-sm);
-  }
+  .node.meshonly { border-style:dotted; }
   .node.selected {
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-lg);
+    box-shadow: 0 0 0 2px var(--accent-soft);
   }
   /* The device being dragged (the original stays in place; a ghost rides the
      cursor), and the one it's hovering over — the share-drop target in the
@@ -2721,9 +2292,8 @@
     border-color: var(--c-share);
     box-shadow: 0 0 0 3px var(--c-share-soft), var(--shadow-lg);
   }
-  .node.offline {
-    opacity: 0.6;
-  }
+  .node.offline { background:#141321; }
+  .offline .avatar { filter:grayscale(.86);opacity:.65; }
   .node.armed {
     cursor: pointer;
   }
@@ -2734,29 +2304,24 @@
     border-color: var(--ok);
     box-shadow: 0 0 0 3px oklch(0.8 0.17 150 / 0.18), var(--shadow-lg);
   }
-  .node-top {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
+  .node-top { display:flex; align-items:flex-start; gap:7px; }
   .avatar {
-    font-size: calc(1.25 * var(--ui-font-unit, 1rem));
-    line-height: 1;
-    filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.45));
+    flex:none; width:clamp(32px,calc(2.65 * var(--ui-font-unit)),54px); aspect-ratio:1.12;
+    border:0; background:transparent; border-radius:6px; padding:0; cursor:pointer;
   }
+  span.avatar { display:block; cursor:inherit; }
+  button.avatar:hover { background:var(--accent-soft); outline:1px solid var(--accent); }
   .node-id {
     min-width: 0;
     flex: 1;
   }
   .node-label {
-    font: inherit;
+    font:inherit; font-size:calc(.9 * var(--ui-font-unit)); font-weight:700;
     line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2;
+    overflow-wrap:anywhere; overflow:hidden; text-overflow:ellipsis;
   }
   .node-label-edit {
-    display: flex;
     align-items: center;
     gap: 0.35rem;
     max-width: 100%;
@@ -2764,11 +2329,11 @@
     padding: 0;
     background: transparent;
     color: inherit;
-    font: inherit;
     cursor: text;
     text-align: left;
   }
   .node-label-edit span {
+    margin-left:4px;
     flex: none;
     font-size: calc(0.7 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
@@ -2793,92 +2358,10 @@
   }
   .node-sub {
     font-size: calc(0.72 * var(--ui-font-unit, 1rem));
-    color: var(--ink-faint);
+    color:var(--ink-soft);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /* The refresh control is a cbtn whose face is the online dot ringed by
-     refresh arrows (clicking re-learns the node) rather than an icon. The ring
-     fills the button, so it overrides cbtn's centred-svg sizing. */
-  .status-refresh {
-    flex-shrink: 0;
-  }
-  .refresh-face {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 100%;
-    height: 100%;
-  }
-  .refresh-face .refresh-ring {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    transform: none;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    transform-box: fill-box;
-    transform-origin: center;
-    opacity: 0.6;
-    transition:
-      opacity 0.12s ease,
-      transform 0.5s ease;
-  }
-  .status-refresh:hover .refresh-ring {
-    opacity: 1;
-  }
-  /* While a refresh is in flight the ring spins continuously and the button
-     stops taking clicks/hover; the dot keeps showing live status underneath.
-     The spin is the only transform on the ring — there's no competing :active
-     press-rotate to jank against it. */
-  .status-refresh.spinning {
-    pointer-events: none;
-    color: var(--ink-faint);
-    background: var(--surface-2);
-    border-color: var(--line);
-    box-shadow: none;
-    opacity: 0.58;
-  }
-  .status-refresh.spinning .refresh-ring {
-    opacity: 1;
-    animation: refresh-spin 0.9s linear infinite;
-  }
-  @keyframes refresh-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .cbtn:disabled {
-    cursor: default;
-  }
-  /* Centred inside the ring rather than free-standing. */
-  .dot {
-    position: relative;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--line-strong);
-    flex-shrink: 0;
-  }
-  .dot.on {
-    background: var(--ok);
-    box-shadow: 0 0 0 2px oklch(0.8 0.17 150 / 0.18);
-  }
-  .refresh-face .dot {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 1;
-  }
-  .node-gear {
-    font-size: 1.05rem;
-    line-height: 1;
   }
   /* The gear's actions menu — fixed-positioned, flipped on screen by JS. */
   .node-menu {
@@ -2965,251 +2448,43 @@
     font-size: calc(0.72 * var(--ui-font-unit, 1rem));
     color: var(--ink-faint);
   }
-  /* Chips row: the chips fill the line, the refresh control sits at its right
-     edge (not just trailing the last chip). */
-  .node-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
+  .confirm-device { overflow-wrap:anywhere; padding:6px; }
+  .nm-icon svg { display:block; width:17px; height:17px; }
   .node-meta {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
+    display:flex; gap:8px; align-items:center; color:var(--ink-soft);
+    font-size:calc(.73 * var(--ui-font-unit)); line-height:1.4;
   }
-  /* The action group can wrap in narrow cards. The gear always has
-     its own space and stays aligned to the right, including on bare nodes. */
+  .node-info { min-width:0; }
+  .presence {
+    box-sizing:border-box; flex:none; width:8px; height:8px; margin:calc(.54 * var(--ui-font-unit) - 4px) 1px 0 0;
+    border-radius:50%; border:1.5px solid #9291ab;
+  }
+  .presence.live { background:#5ae7b6; border-color:#5ae7b6; box-shadow:0 0 0 3px #5ae7b616; }
+  .presence.relay { background:#f6b34e; border-color:#f6b34e; }
+  .fleet-trigger { display:flex; color:inherit; font:inherit; cursor:pointer; padding:0; background:transparent; border:none; }
+  .role-badge { display:flex; align-items:center; gap:4px; }
+  .role-badge svg { width:1.08em; height:1.08em; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+  .role-badge.owner { color:#f4cb81; }
+  .role-badge.manager { color:#9ccaff; }
+  .fleet-trigger:hover .role-badge,.fleet-trigger[aria-expanded=true] .role-badge { color:var(--accent); }
   .node-consoles {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.26rem;
-    margin-top: auto;
-    padding-top: 0.15rem;
+    display:flex; align-items:center; gap:2px; margin-top:auto; padding-top:5px;
+    border-top:1px solid #323145; min-width:0;
   }
-  .node-actions {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.25rem;
-    padding-right: 0.26rem;
-    border-right: 1px solid var(--line-strong);
-  }
-  .node-actions:empty {
-    display: none;
-  }
+  .cbtn,.node-consoles :global(.trigger) { flex:1 1 0; min-width:0; max-width:31px; }
   .cbtn {
-    position: relative;
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 1.42rem;
-    height: 1.42rem;
-    padding: 0;
-    border-radius: var(--r-sm);
-    border: 1px solid var(--line-strong);
-    background: var(--surface-2);
-    color: var(--ink-soft);
-    box-shadow: var(--shadow-sm);
-    transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease,
-      transform 0.08s ease;
+    height:25px; padding:0; border:1px solid transparent; border-radius:6px;
+    display:grid; place-items:center; color:#c4c2d9; background:transparent; cursor:pointer;
   }
-  .cbtn:hover {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    background: var(--surface);
-  }
-  .cbtn:active {
-    transform: translateY(1px);
-  }
-  /* The attach link button while its drop-out is open. */
-  .cbtn.active {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    background: var(--accent-soft);
-  }
-  /* Physical host-power status from the KVM's LED input. This is deliberately
-     green only for a positive `pwr: true`; unreachable/unknown stays neutral. */
-  .cbtn.power-on {
-    border-color: oklch(0.72 0.16 150 / 0.72);
-    color: oklch(0.9 0.12 150);
-    background: oklch(0.72 0.16 150 / 0.18);
-    box-shadow: inset 0 0 0 1px oklch(0.72 0.16 150 / 0.12), var(--shadow-sm);
-  }
-  .cbtn.update-action {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    background: var(--accent-soft);
-  }
-  .cbtn.share-action {
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    background: var(--accent-soft);
-  }
-  .cbtn.room-action {
-    border-color: color-mix(in oklch, var(--accent) 55%, var(--line-strong));
-    color: var(--accent-ink);
-  }
-  .cbtn :global(svg) {
-    width: 0.9rem;
-    height: 0.9rem;
-  }
-  /* A quick black/grey tooltip (vs the slow native title) — shared by the
-     console buttons below and the refresh/gear controls on the chips row. */
-  .cbtn[data-tip]::after,
-  .status-refresh[data-tip]::after,
-  .node-gear[data-tip]::after {
-    content: attr(data-tip);
-    position: absolute;
-    bottom: calc(100% + 5px);
-    left: 50%;
-    transform: translateX(-50%) translateY(3px);
-    background: oklch(0.16 0.02 285 / 0.97);
-    color: var(--ink);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-sm);
-    padding: 0.1rem 0.4rem;
-    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
-    font-weight: 650;
-    white-space: nowrap;
-    opacity: 0;
-    pointer-events: none;
-    box-shadow: var(--shadow-sm);
-    transition: opacity 0.1s ease 0.1s, transform 0.1s ease 0.1s;
-    z-index: 6;
-  }
-  .cbtn[data-tip]:hover::after,
-  .status-refresh[data-tip]:hover::after,
-  .node-gear[data-tip]:hover::after {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0);
-  }
-  .tag {
-    font-size: calc(0.64 * var(--ui-font-unit, 1rem));
-    font-weight: 650;
-    padding: 0.08rem 0.4rem;
-    border-radius: var(--r-pill);
-    letter-spacing: 0.01em;
-  }
-  .tag.soft {
-    background: var(--surface-2);
-    color: var(--ink-soft);
-  }
-  /* "This device" — a pink chip that bumps over the top-left corner of your
-     own card, so it reads as a label on the card rather than another tag. */
-  .self-corner {
-    position: absolute;
-    top: -0.6rem;
-    left: 0.7rem;
-    z-index: 2;
-    font-size: calc(0.58 * var(--ui-font-unit, 1rem));
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #fff;
-    background: linear-gradient(180deg, var(--accent-ink), var(--accent));
-    border: 1px solid oklch(0.58 0.235 350);
-    border-radius: var(--r-pill);
-    padding: 0.1rem 0.5rem;
-    box-shadow: 0 2px 6px -2px oklch(0.64 0.255 350 / 0.6),
-      inset 0 1px 0 oklch(1 0 0 / 0.3);
-    pointer-events: none;
-  }
-  .tag.mine {
-    background: var(--ok-soft);
-    color: var(--ok);
-  }
-  .tag.guest {
-    background: var(--c-share-soft);
-    color: var(--c-share-ink);
-  }
-  .tag.unclaimed {
-    background: var(--surface-2);
-    color: var(--ink-soft);
-    border: 1px dashed var(--line-strong);
-  }
-  .tag.claimable {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    border: 1px solid var(--accent);
-    font-weight: 700;
-  }
-  /* The ICE watchdog's "this link needs a TURN relay" verdict — a warning,
-     not a decoration: it names the only fix. */
-  .tag.blocked {
-    background: var(--warn-soft);
-    color: var(--warn);
-    border: 1px solid var(--warn);
-    font-weight: 700;
-  }
-  /* "Someone else's, not shared with me" — bronze keeps it distinct from a
-     device actually shared with you (violet, above). */
-  .tag.theirs {
-    background: var(--bronze-soft);
-    color: var(--bronze);
-  }
-  /* Fleet membership is actionable, so this deliberately reads as a compact
-     green button rather than another passive pill in the metadata row. */
-  .fleet-button {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
-    min-height: 1.8rem;
-    font-family: inherit;
-    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
-    font-weight: 700;
-    line-height: 1.2;
-    padding: 0.28rem 0.62rem;
-    border: 1px solid color-mix(in oklch, var(--c-fleet) 78%, var(--surface));
-    border-radius: var(--r-sm);
-    color: oklch(0.96 0.035 150);
-    background: linear-gradient(
-      180deg,
-      color-mix(in oklch, var(--c-fleet) 42%, var(--surface)),
-      color-mix(in oklch, var(--c-fleet) 27%, var(--surface))
-    );
-    cursor: pointer;
-    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.2), 0 2px 5px -3px var(--c-fleet);
-    transition: border-color 0.12s ease, filter 0.12s ease, transform 0.08s ease,
-      box-shadow 0.12s ease;
-  }
-  .fleet-trigger:hover,
-  .fleet-trigger[aria-expanded="true"] {
-    border-color: var(--c-fleet);
-    filter: brightness(1.12);
-    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.25), 0 3px 8px -3px var(--c-fleet);
-  }
-  .fleet-trigger:active {
-    transform: translateY(1px);
-    box-shadow: inset 0 1px 3px oklch(0 0 0 / 0.25);
-  }
-  .fleet-trigger:focus-visible {
-    outline: 2px solid var(--c-fleet);
-    outline-offset: 2px;
-  }
-  .fleet-button.owner {
-    font-weight: 750;
-  }
-  .fleet-caret {
-    font-size: calc(0.62 * var(--ui-font-unit, 1rem));
-    opacity: 0.78;
-    transition: transform 0.12s ease;
-  }
-  .fleet-trigger[aria-expanded="true"] .fleet-caret {
-    transform: rotate(180deg);
-  }
-  .tag.meshonly {
-    background: var(--surface-2);
-    color: var(--ink-faint);
-    border: 1px dotted var(--line-strong);
-  }
+  .touch .cbtn,.touch :global(.trigger) { height:34px;max-width:40px; }
+  .cbtn svg { width:16px; height:16px; }
+  .cbtn.power-on { color:#55e9b4; }
+  .node-gear { margin-left:auto; flex:none; color:#afaec6; background:#252436; }
+  .node-gear svg { width:15px;height:15px; }
+  .cbtn:hover,.cbtn.active,.cbtn[aria-expanded=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
+  .cbtn:disabled { opacity:.5; cursor:wait; }
+  .cbtn:disabled svg { animation:scanning 1s linear infinite; }
+  @keyframes scanning { to { transform:rotate(360deg) } }
   .empty {
     position: absolute;
     inset: 0;
@@ -3278,18 +2553,14 @@
       opacity: 0;
     }
   }
+  .device-map { display:flex; flex-direction:column; min-width:0; min-height:0; flex:1; container-type:inline-size; }
+  .map-head { display:flex; align-items:center; gap:10px; padding:14px 16px 0; flex-wrap:wrap; }
+  .map-head strong { font-size:calc(1.35 * var(--graph-font-unit, 1rem)); }
+  .map-head span { color:var(--ink-soft); font-size:.8rem; }
+  @container (max-width:460px) { .map-head > span {display:none} }
   .zoombar {
-    position: absolute;
-    right: 1rem;
-    bottom: 1rem;
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-pill);
-    padding: 0.2rem;
-    box-shadow: var(--shadow-sm);
+    margin-left:auto; display:flex; align-items:center; gap:2px;
+    background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:2px;
   }
   .zbtn {
     border: none;
@@ -3321,9 +2592,6 @@
   /* Touch: the zoombar is fingers-only there (no wheel), so its buttons get
      the ~40px minimum and clear the home-indicator inset. */
   @media (hover: none) {
-    .zoombar {
-      bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
-    }
     .zbtn {
       width: 2.6rem;
       height: 2.4rem;
@@ -3345,13 +2613,7 @@
 
   /* The list fills the canvas as a flex column: a fixed search bar tucked
      against the top edge, then the scrolling roster beneath it.
-     `isolation: isolate` gives it its own stacking context — so the sticky
-     fleet headers (z-index) and the cards' drop-out drawers stay contained
-     inside the list — without pinning the whole overlay above the floating
-     controls: at z-index:auto it stacks by DOM order, so the later-in-markup
-     zoombar (and the connect-mode banner) still paint and receive clicks above
-     it. A positive z-index here instead would trap a desktop user in the list,
-     with the view toggles painted but un-clickable beneath the overlay. */
+     Keep sticky fleet headers and drawers below the connect-mode banner. */
   .list-view {
     position: absolute;
     inset: 0;

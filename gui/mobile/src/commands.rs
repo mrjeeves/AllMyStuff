@@ -750,6 +750,17 @@ pub async fn fleet_set_name(
 }
 
 #[tauri::command]
+pub async fn fleet_management(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    input: Value,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request("fleet_management", json!({ "input": input }))
+        .await
+}
+
+#[tauri::command]
 pub async fn fleet_grant_role(
     state: tauri::State<'_, crate::engine::EngineState>,
     device: String,

@@ -67,6 +67,16 @@ test("an open console follows its device, not the lifetime of a route", async t 
   assert.equal(app.consoleInput, second.id);
   accept();
   assert.deepEqual(offers(), ["display", "audio", "input", "clipboard"]);
+  app.setConsoleInput(second.id);
+  assert.deepEqual(offers(), [], "an automatic re-selection must not restart the stream");
+  app.activateConsoleInput(second.id);
+  app.activateConsoleInput(second.id);
+  assert.deepEqual(sent, [], "rapid retry clicks wait for the same pending teardown");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.consoleInput, second.id);
+  accept();
+  assert.deepEqual(offers(), ["display"], "clicking the active monitor retries only video");
+  assert.equal(app.consoleControl, true);
   app.toggleConsoleAudio();
   app.toggleConsoleClipboard();
   app.setConsoleTune({ fps: 24 });
@@ -140,6 +150,9 @@ test("an open console follows its device, not the lifetime of a route", async t 
   await online(false);
   await online(true);
   assert.deepEqual(offers(), ["display"], "a refusal is not a transient network outage");
+  app.activateConsoleInput(primary.id);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(offers(), ["display"], "the user can explicitly try a refused stream again");
   await app.closeConsole();
 
   app.openConsoleHere(host, primary.id);

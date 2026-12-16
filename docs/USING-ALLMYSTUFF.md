@@ -162,9 +162,15 @@ again to retry.
 
 - Use the screen list to move between monitors. The default fit scales the
   whole monitor to the available space and preserves its aspect ratio.
-- Pop a monitor into its own native window. You can pop out several monitors
-  and arrange those windows across your local displays to match the remote
-  desk, while the main console remains open.
+- Click the active monitor again to reconnect its video. Your audio, control,
+  and clipboard choices stay in place.
+- Hover over a monitor for one second and click the **Popout** icon below it.
+  You can also focus the monitor button and press **Down Arrow**. The main
+  console can stay on one screen while you move another to a second display.
+- The desktop app remembers each monitor’s window position, size, and
+  maximized or fullscreen state, even if you close that popout. In a browser,
+  allow popups and screen placement if prompted. Choose **Restore fullscreen**
+  if the browser needs another click.
 - Clipboard synchronization carries text, images, and files.
 - Drop a local file onto the remote desktop to transfer it.
 - Use **Relative Mouse** for games and other programs that capture relative

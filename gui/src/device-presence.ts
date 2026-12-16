@@ -14,6 +14,12 @@ export function canonicalNodeId(id: string): string {
   return id;
 }
 
+/** Keep the display or camera suffix stable across mesh display id changes. */
+export function consoleVideoLayoutKey(id: string): string {
+  const colon = id.indexOf(":");
+  return colon < 0 ? id : canonicalNodeId(id.slice(0, colon)) + id.slice(colon);
+}
+
 // Keep names and graph visibility independent of short-lived transport state.
 export const PRESENCE_GRACE_MS = 45_000;
 

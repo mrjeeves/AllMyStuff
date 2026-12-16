@@ -29,7 +29,7 @@ import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } fro
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { advanceDevicePresence, canonicalNodeId, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -417,15 +417,9 @@ function sameServerSet(a: string[], b: string[]): boolean {
   return sa.every((x, i) => x === sb[i]);
 }
 
-export { canonicalNodeId };
+export { canonicalNodeId, consoleVideoLayoutKey };
 
 const displayPreferencePrefix = "allmystuff.console.display.v1.";
-
-/** Capability suffixes identify a device's particular display or camera. */
-export function consoleVideoLayoutKey(id: string): string {
-  const colon = id.indexOf(":");
-  return colon < 0 ? id : canonicalNodeId(id.slice(0, colon)) + id.slice(colon);
-}
 
 /** Whether two mesh ids name the same machine (same pubkey, any suffix). */
 function sameMachine(a: string, b: string): boolean {
@@ -4023,6 +4017,7 @@ class AppStore {
     ++this.consoleVideoEpoch;
     this.cancelConsoleAutoLegs();
     const pending: Promise<unknown>[] = [];
+    if (this.retiringViewer) pending.push(this.retiringViewer);
     if (this.consoleVideoRouteId) pending.push(this.disconnect(this.consoleVideoRouteId));
     if (this.consoleAudioRouteId) pending.push(this.disconnect(this.consoleAudioRouteId));
     if (this.consoleControlRouteId) pending.push(this.disconnect(this.consoleControlRouteId));
@@ -4159,6 +4154,27 @@ class AppStore {
     this.consoleUserOff.add("clipboard");
   }
 
+  /** Retry only on an explicit button press. Catalog updates and saved
+   * window restoration can still select the same input idempotently. */
+  activateConsoleInput(capId: string) {
+    if (capId !== this.consoleInput) {
+      this.setConsoleInput(capId);
+      return;
+    }
+    if (!this.consoleNodeId || this.isVideoPopped("cap:" + capId)) return;
+    const node = this.consoleNode;
+    if (!node?.online || this.consoleWaiting) {
+      this.reconcileOpenViewers();
+      return;
+    }
+    if (!this.consoleAccess(node).remote) {
+      this.toast("warn", "Remote control access is no longer available.");
+      return;
+    }
+    this.cancelConsoleAutoLegs();
+    void this.wireConsoleFirstVideo();
+  }
+
   setConsoleInput(capId: string) {
     if (this.consoleInput === capId) return;
     const cap = this.capability(capId);
@@ -4189,10 +4205,16 @@ class AppStore {
       // the sender frees its one H.264 lane per peer when the teardown
       // arrives, and channel order then guarantees the next screen takes
       // the lane over instead of racing it and landing on MJPEG.
-      await this.disconnect(old);
+      const teardown = this.disconnect(old);
+      this.retireViewer(teardown);
+      await teardown;
+    } else if (this.retiringViewer) {
+      // A second click can arrive while the first is still crossing IPC.
+      // Only the latest selection should make a new offer after it settles.
+      await this.retiringViewer;
     }
-    this.consoleVideoLive = null;
     if (epoch !== this.consoleVideoEpoch) return; // a newer switch took over
+    this.consoleVideoLive = null;
     const inp = this.consoleInput ? this.capability(this.consoleInput) : null;
     if (!inp || isApplicationCapability(inp)) {
       // No input to wire — the CEC support-console failure the field saw:

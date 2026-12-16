@@ -19,6 +19,7 @@
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
   import { onMount } from "svelte";
+  import { rememberViewerFrame, viewerWantsFullscreen } from "../browser/browser-windows";
   import { fitApplicationFrame, scheduleApplicationResize } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
@@ -220,22 +221,55 @@
   let fullscreen = $state(false);
   let windowFocused = $state(false);
 
+  let resumeFullscreen = $state(false);
+
   async function flipFullscreen() {
-    await toggleWindowFullscreen();
+    if (viewer) {
+      // A browser popout is mounted by the opener. Only fullscreen the
+      // viewer's own document (or the overlay if popups were blocked).
+      const doc = viewerWindow.document;
+      try {
+        if (doc.fullscreenElement) await doc.exitFullscreen();
+        else {
+          if (viewer.popup) rememberViewerFrame(viewer.popup);
+          await (viewer.popup ? doc.documentElement : stageEl)?.requestFullscreen();
+        }
+      } catch {
+        resumeFullscreen = !!viewer.popup && doc.fullscreenEnabled && !doc.fullscreenElement;
+        return;
+      }
+    } else {
+      await toggleWindowFullscreen();
+    }
     // The OS fullscreen transition blurs the stage (firing keys.releaseAll via
     // onblur); re-pin focus so keyboard forwarding resumes without a click back
     // into the picture.
     if (controlActive) {
-      await focusThisWindow();
+      if (viewer) viewerWindow.focus();
+      else await focusThisWindow();
       stageEl?.focus({ preventScroll: true });
     }
   }
 
   // Automatic capture follows actual fullscreen, including OS/browser changes.
   // Maximizing does not count; the relative-mouse button remains independent.
-  $effect(() => application ? undefined : observeWindowFullscreen((value) => {
-    fullscreen = value;
-  }));
+  $effect(() => {
+    if (application) return;
+    if (!viewer) return observeWindowFullscreen(value => { fullscreen = value; });
+    const doc = viewerWindow.document;
+    const sync = () => {
+      fullscreen = !!doc.fullscreenElement;
+      resumeFullscreen = false;
+    };
+    doc.addEventListener("fullscreenchange", sync);
+    if (viewer.popup && doc.fullscreenEnabled && viewerWantsFullscreen(viewer.popup)) {
+      // window.open normally consumes activation. Offer a single click
+      // inside the new window when the browser requires another gesture.
+      if (viewerWindow.navigator.userActivation?.isActive) void flipFullscreen();
+      else resumeFullscreen = true;
+    }
+    return () => doc.removeEventListener("fullscreenchange", sync);
+  });
 
   // ---- quality pills (streams this window owns) ----------------------
   type PillChoice = { label: string; value: number | null };
@@ -915,7 +949,7 @@
        corner everyone looks for it. Pointer events stop here so control
        forwarding never sees them. -->
   {#if !application}
-  <footer class="hover-bar">
+  <footer class="hover-bar" class:resume={resumeFullscreen}>
     {#if hasFrame}
       <span class="chip"
         ><span class="chip-dot"></span>{frameW}×{frameH} · {fps} fps{transport
@@ -1041,13 +1075,14 @@
     <button
       class="corner-btn"
       title={fullscreen ? `Exit fullscreen${controlActive ? "" : " (Esc)"}` : "Fullscreen"}
-      aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+      class:resume={resumeFullscreen}
+      aria-label={fullscreen ? "Exit fullscreen" : resumeFullscreen ? "Restore fullscreen" : "Fullscreen"}
       onpointerdown={(e) => e.stopPropagation()}
       onpointerup={(e) => e.stopPropagation()}
       onclick={(e) => {
         e.stopPropagation();
         void flipFullscreen();
-      }}>{fullscreen ? "⤡" : "⛶"}</button
+      }}>{fullscreen ? "⤡" : resumeFullscreen ? "⛶ Restore fullscreen" : "⛶"}</button
     >
   </footer>
   {/if}
@@ -1169,6 +1204,7 @@
     opacity: 0;
     transition: opacity 140ms ease;
   }
+  .hover-bar.resume,
   .popout:hover .hover-bar,
   .hover-bar:focus-within {
     opacity: 1;
@@ -1267,6 +1303,12 @@
     font-size: calc(1.05 * var(--ui-font-unit, 1rem));
     line-height: 1;
     cursor: pointer;
+  }
+  .corner-btn.resume {
+    width: auto;
+    padding: 0 0.65rem;
+    white-space: nowrap;
+    font-size: calc(0.84 * var(--ui-font-unit, 1rem));
   }
   .corner-btn:hover {
     background: rgba(0, 0, 0, 0.85);

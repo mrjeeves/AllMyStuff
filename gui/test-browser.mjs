@@ -18,6 +18,16 @@ initChat({module:await readFile(new URL("./dist-browser/app/runtime/ams-chat-v2_
 const module = await readFile(new URL("./dist-browser/app/runtime/ams-browser-core_bg.wasm", import.meta.url));
 initSync({ module });
 
+test("desktop download cards have their screenshots in the standalone build", async () => {
+  const offers = await readFile(new URL("./src/ui/DesktopDownload.svelte", import.meta.url), "utf8");
+  const names = Array.from(offers.matchAll(/image:\s*"([a-z-]+)"/g), match => match[1]);
+  assert.ok(names.length);
+  for (const name of names) {
+    const image = await readFile(new URL(`./dist-browser/assets/features/workspaces/${name}.webp`, import.meta.url));
+    assert.equal(image.toString("ascii", 8, 12), "WEBP", name);
+  }
+});
+
 function deviceId(bytes) {
   const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
   let bits = 0, word = 0, id = "";

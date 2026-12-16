@@ -25,7 +25,7 @@ For a released build, check out its tag first. This source first appears after v
 
 CI builds and tests the browser app on pull requests and uploads **allmystuff-browser**. No deployment happens in this repository. Serve the contents of `gui/dist-browser/` at the origin root under HTTPS with the WASM MIME type `application/wasm`. The entry point is `/app/`. The host provides the marketing homepage and download page.
 
-For allmystuff.works, replace the generated `app/runtime/` directory as a unit and copy the other emitted files to the matching site paths. Keep the site's unrelated pages and assets. The source in `gui/browser/` supplies the installable shell, icons, styles, pull-to-refresh behavior and notification worker. It has no compiled runtime inputs. Avoid editing bundled code or applying a separate version override. The published 0.5.6 site's old adapter and adapter-specific checks must retire together on its next runtime update.
+For allmystuff.works, replace the generated `app/runtime/` directory as a unit and copy the other emitted files to the matching site paths. Keep the site's unrelated pages and assets. The source in `gui/browser/` supplies the installable shell, icons, styles, pull-to-refresh behavior and notification worker. Its desktop preview images mirror the website’s screenshots so standalone builds can display them offline. Keep newer site screenshots when promoting an older build. It has no compiled runtime inputs. Avoid editing bundled code or applying a separate version override. The published 0.5.6 site's old adapter and adapter-specific checks must retire together on its next runtime update.
 
 ## Code shared with the desktop
 

@@ -1,0 +1,15 @@
+{
+  "name": "allmystuff-tools",
+  "owner": {
+    "name": "Chris Paul",
+    "url": "https://allmystuff.works"
+  },
+  "plugins": [
+    {
+      "name": "allmystuff",
+      "source": "./skills",
+      "description": "Set up AllMyStuff from scratch. Connect computers, run remote commands, move files and reach private services over a mesh you can host yourself."
+    }
+  ],
+  "description": "Agent tools for connecting your computers with AllMyStuff."
+}

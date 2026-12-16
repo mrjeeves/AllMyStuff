@@ -23,11 +23,9 @@ Control your computer, grab a file, or open a terminal from your phone’s brows
 
 </div>
 
-> **New in AllMyStuff v0.5.0 · [Hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)**
->
-> AllMyStuff uses MyOwnMesh v0.4.0 to combine classical and post-quantum
-> cryptography on the data channel between compatible desktop apps.
-> It’s included free for home and work.
+> **[Connect on your own infrastructure](#how-it-works)** with
+> [hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)
+> on compatible data links. Free for home and work.
 
 ## Get started
 
@@ -177,11 +175,19 @@ On Windows, the installer also adds an AMSTerm launcher, shortcuts, and an
 **AMSTerm here** folder menu. If this machine's node is not running, `amst`
 starts the desktop app or the installed headless node as appropriate.
 
-### Use AllMyStuff from Codex
+<a id="use-allmystuff-from-codex"></a>
+### Use AllMyStuff from your agent
 
-Open **Settings → Agents** to install the skill for an agent on this device
-or copy its setup prompt. If AllMyStuff is new to you, you can start with the
-skill. Ask Codex to use `$skill-installer` with the
+**Start with the skill, even before installing AllMyStuff.** Ask your agent
+to check this computer, help install the app and connect a second device.
+
+```sh
+npx skills add mrjeeves/AllMyStuff --skill allmystuff -g
+```
+
+You can also use the [Codex or Claude Code plugin](docs/USING-ALLMYSTUFF.md#install-from-an-agent),
+use **Settings → Agents** in the desktop app, or ask Codex to use
+`$skill-installer` with the
 [AllMyStuff skill](https://github.com/mrjeeves/AllMyStuff/tree/main/skills/allmystuff).
 
 > Use $allmystuff to check which computers I can reach from here. Tell me
@@ -213,9 +219,14 @@ behavior on each operating system.
 
 ## How it works
 
-Your devices connect directly when possible. If a firewall blocks that path,
-[MyOwnMesh](https://github.com/mrjeeves/MyOwnMesh) can relay the encrypted
-traffic. The keys stay on your devices.
+Two installed computers on the same LAN can find one another over mDNS
+and connect directly without a server. Across networks, signaling helps
+devices meet and STUN helps them find a direct path. If that fails, TURN
+can relay encrypted traffic. Use the shared venue or
+[run your own signaling, STUN and TURN services](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).
+Add your endpoints in **Networking → Add venue** and use that venue on
+both devices. For a private deployment, also check other active meshes
+and any public fallback settings.
 
 AllMyStuff is written in Rust with a [Tauri](https://tauri.app) and
 [Svelte](https://svelte.dev) desktop interface. Its node engine owns device
@@ -232,18 +243,16 @@ persistent-state layout.
 
 ### Hybrid post-quantum key exchange
 
-Someone could record encrypted traffic today and try to read it years later
-with a quantum computer. **AllMyStuff v0.5.0** addresses that risk with
-[MyOwnMesh v0.4.0](https://github.com/mrjeeves/MyOwnMesh/tree/v0.4.0),
-which combines **X25519** and **ML-KEM-768** in a single
-[TLS 1.3 handshake](https://datatracker.ietf.org/doc/html/rfc10024).
-Both contribute to the keys that protect the connection.
+Compatible [desktop](.myownmesh-rev) and [browser](gui/BROWSER.md)
+peers combine **X25519** and **ML-KEM-768** in TLS 1.3 on the ordered
+WebRTC data channel. Both contribute to the keys, helping protect recorded
+data from future decryption. With the [MyOwnMesh CLI](https://github.com/mrjeeves/MyOwnMesh#hybrid-post-quantum-key-exchange)
+connected to the relevant daemon, run `myownmesh ctl peers <network>`
+and look for `hybrid_tls` under `data_protection` on each link.
 
-Both desktop apps need a compatible [MyOwnMesh runtime](.myownmesh-rev).
-The [new handshake](https://github.com/mrjeeves/MyOwnMesh/blob/v0.4.0/crates/myownmesh-core/src/transport/hybrid.rs)
-covers the ordered WebRTC data channel. Older peers can still use the
-classical handshake. Browser sessions and the separate screen video and
-audio streams keep their existing encryption.
+An older peer may show `classical_dtls`. Device identity signatures and
+native audio and video streams still use classical cryptography.
+[Chat](docs/CHAT.md) adds separate message encryption and signatures.
 
 ## Project status
 

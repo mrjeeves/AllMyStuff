@@ -9,6 +9,7 @@
 #   - gui/src-tauri/Cargo.toml      [package].version  (separate workspace)
 #   - gui/src-tauri/Cargo.lock      every affected local package version
 #   - gui/package.json              "version"
+#   - skills/.{claude,codex}-plugin/plugin.json  "version"
 #   - node/Cargo.toml               [package].version  (separate workspace)
 #   - node/Cargo.lock               every affected local package version
 #   - gui/mobile/*                  mobile manifests + local package lock entries
@@ -215,7 +216,9 @@ print(f"bumped {path} -> {version}")
 PY
 fi
 
-if [ -f "$MOBILE_PACKAGE_JSON" ]; then
+for package in "$MOBILE_PACKAGE_JSON" "$GUI_PACKAGE_JSON" \
+    "$ROOT/skills/.claude-plugin/plugin.json" "$ROOT/skills/.codex-plugin/plugin.json"; do
+    [ -f "$package" ] || continue
     node -e '
         const fs = require("fs");
         const f = process.argv[1];
@@ -223,21 +226,8 @@ if [ -f "$MOBILE_PACKAGE_JSON" ]; then
         j.version = process.argv[2];
         fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
         console.log(`bumped ${f} -> ${process.argv[2]}`);
-    ' "$MOBILE_PACKAGE_JSON" "$VERSION"
-fi
-
-if [ -f "$GUI_PACKAGE_JSON" ]; then
-    # gui/package.json — node is the most portable JSON editor we can rely
-    # on across maintainer machines.
-    node -e '
-        const fs = require("fs");
-        const f = process.argv[1];
-        const j = JSON.parse(fs.readFileSync(f, "utf8"));
-        j.version = process.argv[2];
-        fs.writeFileSync(f, JSON.stringify(j, null, 2) + "\n");
-        console.log(`bumped ${f} -> ${process.argv[2]}`);
-    ' "$GUI_PACKAGE_JSON" "$VERSION"
-fi
+    ' "$package" "$VERSION"
+done
 
 # Resolve only workspace/path packages after *all* manifests have been bumped.
 # Each independent lock also records shared local dependencies (and GUI/mobile

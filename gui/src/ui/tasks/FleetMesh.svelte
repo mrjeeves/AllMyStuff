@@ -18,7 +18,7 @@
   let busy = $state(false);
   let error = $state("");
   let status = $state<HTMLElement>();
-  const ready = $derived(!isTauri() || (app.backendConnected && !!app.ownedFleet));
+  const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
   const saved = $derived(app.meshRows.filter(m => !m.fleet));
   const mesh = $derived(saved.find(m => m.key === selected && m.on));
   const results = $derived(mesh ? fleetsOnMesh(fleets, mesh, id => app.machineByAnyId(id)?.networks) : []);

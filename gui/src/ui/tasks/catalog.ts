@@ -5,6 +5,7 @@ import { mappedDrivePath } from "../../files-mapped-drives";
 import { isMobile, isTauri, type LocalFileLocation } from "../../tauri";
 import { displayName, humanBytes, isAppNode, MEDIA, siteIsWeb, type MeshNode, type SiteAdvert, type SiteMapping } from "../../types";
 import { pages, shortcuts, type Page, type ShortcutTarget } from "../../task-navigation";
+import type { Shortcut } from "../../quick-access";
 
 export { pages, type Page };
 export const actions = {
@@ -36,6 +37,7 @@ export type Item = {
   directory?: string;
   capacity?: { total: number; used: number; summary: string };
   folderId?: string;
+  pin?: typeof app.browserDrivePins[number];
   site?: SiteAdvert;
   mapping?: SiteMapping;
   portId?: string;
@@ -46,8 +48,8 @@ export type Item = {
   icon?: string;
 };
 
-// Recent, the chooser and Connect must resolve the same live monitor.
-// An explicit Quick access pin always takes precedence over the last session.
+// Always pass the displayed selection, even if the user never touched the
+// primary picker. A console can already be open on a different monitor.
 export function displayChoice(node: MeshNode, source = app.lastDisplay(node.id)) {
   const inputs = app.consoleVideoInputs(node.id).filter(c => c.media === "display");
   const current = inputs.find(c => consoleVideoLayoutKey(c.id) === source) ?? inputs[0];
@@ -137,8 +139,8 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   items.push(...inFleetOrder(hosts));
 
-  items.push({ key: "files", title: "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
-    detail: "Fleetfiles desktop" });
+  items.push({ key: "files", title: app.browserWorkspace && !app.inFleet ? "Browser files" : "Fleetfiles", kind: "Folders", page: "files", filter: "Folders",
+    detail: app.browserWorkspace && !app.inFleet ? "Saved in this browser" : "Fleetfiles desktop" });
   for (const drive of app.driveMappings) {
     const incoming = drive.direction === "in";
     const mount = incoming && drive.status === "mounted" && mappedDrivePath(drive.mount);
@@ -171,7 +173,15 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
     for (const folder of app.sharedFoldersFrom(node)) items.push({
       key: "folder:" + host + ":" + folder.id, title: folder.label, kind: "Folders", page: "files",
       filter: "Available", detail: displayName(node), node, folderId: folder.id,
+      open: app.browserWorkspace ? () => app.openBrowserDrive(node.id, folder.id) : undefined,
     });
+  }
+  if (app.browserWorkspace) {
+    for (const node of devices.filter(n => app.canManageBrowserSites(n))) {
+      items.push({ key: "host-services:" + canonicalNodeId(node.id), node, title: displayName(node),
+        page: "sites", kind: "Services", filter: "Fleet devices", detail: "Manage services on this device",
+        live: node.online, status: node.online ? "Online" : "Offline" });
+    }
   }
   const serviceKey = (id: string, site: string) => "service:" + canonicalNodeId(id) + ":" + site;
   const represented = new Set<string>();
@@ -233,17 +243,48 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   }
   items.push(...inFleetOrder(shares));
   for (const action of Object.keys(actions) as Action[]) {
+    if (app.browserWorkspace && (action === "host" || action === "share" || action === "map" || action === "use")) continue;
     const help = actionPage[action] === "support";
     items.push({ key: action, title: actions[action], action, kind: help ? "Support" : "Tasks",
       page: help ? "support" : "home", filter: "", detail: pages[actionPage[action]] });
   }
   if (isTauri() && !isMobile()) items.push({ key: "toolbox", title: "Local Toolbox", kind: "Support",
     page: "support", filter: "", detail: "Check this computer", open: () => app.openToolbox() });
+  if (app.browserWorkspace) items.push({ key: "feature:notifications", title: "Notifications",
+    kind: "Tasks", page: "home", filter: "", icon: "bell", detail: "Chat alerts and notification senders",
+    open: () => app.openSettings("notifications") });
+  const browserDetails: Partial<Record<ShortcutTarget["id"], string>> = {
+    "this-device": "Browser name, device ID and connections",
+    sites: "Manage services on fleet devices",
+    "mapped-drives": "Browse shared drives and folders",
+    sharing: "Share files or review access",
+    rooms: "Create a room or join a chat",
+  };
   for (const shortcut of shortcuts) {
-    if (shortcut.id === "always-on" && isMobile()) continue;
+    if (shortcut.id === "always-on" && (isMobile() || app.browserWorkspace)) continue;
     items.push({ key: "feature:" + shortcut.id, title: shortcut.title, shortcut,
-      kind: "Tasks", page: "home", filter: "", detail: shortcut.detail,
-      icon: shortcut.id === "agents" ? "agents" : "settings" in shortcut ? "settings" : shortcut.task === "drives" ? "Drives" : shortcut.task });
+      kind: "Tasks", page: "home", filter: "",
+      detail: app.browserWorkspace ? browserDetails[shortcut.id] ?? shortcut.detail : shortcut.detail,
+      icon: "settings" in shortcut ? "settings" : shortcut.task === "drives" ? "Drives" : shortcut.task });
   }
   return items;
+}
+
+// Fill starter slots from actual resources. Suggestions are never written over
+// a saved configuration, even when a pinned device disappears or loses access.
+export function suggestions(items: Item[]): Shortcut[] {
+  const order = ["Computers", "Folders", "Services", "Computers", "Drives", "KVMs"];
+  const defaults = app.browserWorkspace
+    ? ["feature:remote-control", "files", "feature:sites", "offer", "feature:terminal", "help"]
+    : ["map", "share", "use", "offer", "host", "help"];
+  const result: Shortcut[] = [];
+  for (const [i, kind] of order.entries()) {
+    const available = items.filter(item => !result.some(pin => pin.key === item.key));
+    const pick = available.find(item => item.kind === kind && item.live && item.node?.relationship.kind === "mine")
+      ?? available.find(item => item.kind === kind && item.live)
+      ?? available.find(item => item.kind === kind && item.filter !== "Local ports")
+      ?? available.find(item => item.key === defaults[i]);
+    if (pick) result.push({ key: pick.key, title: pick.title });
+  }
+  return result;
 }

@@ -47,6 +47,7 @@
     max-height:calc(100dvh - 8rem); overflow:auto; border-radius:var(--r-lg); box-shadow:0 1em 3em #0008; }
   @media (hover:none) { .bell { padding:.7rem .8rem; } }
   @container toolbar (width < 39rem) {
+    :global(.browser-topbar) .bell { width:var(--tap,38px); height:var(--tap,38px); min-height:0; padding:0; }
     :global(.framed) .bell { width:32px; height:32px; min-height:0; padding:0; }
   }
 </style>

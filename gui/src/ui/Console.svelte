@@ -49,6 +49,7 @@
     refreshRoute,
     setMacRelativePointerCapture,
     sendVideoFeedback,
+    channelVideoOnly,
     toggleWindowFullscreen,
     watchVideo,
     watchVideoStatus,
@@ -193,7 +194,7 @@
     return !!r && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  async function dropFiles(paths: string[], x: number, y: number) {
+  async function dropFiles(paths: string[] | File[], x: number, y: number) {
     dropHover = false;
     if (!pointIsOnStage(x, y)) return;
     const point = normPoint({ clientX: x, clientY: y });
@@ -338,7 +339,11 @@
   // viewer chooses between: hardware-accelerated H.264 decode here,
   // software H.264 decode for webviews that can't, and the MJPEG
   // compatibility fallback.
-  const CODEC_CHOICES: Array<{ label: string; value: CodecChoice; hint: string }> = [
+  const CODEC_CHOICES: Array<{ label: string; value: CodecChoice; hint: string }> = app.browserWorkspace ? [
+    { label: "Auto", value: "auto", hint: "Use WebRTC video when available, with MJPEG fallback" },
+    { label: "H.264 · WebRTC", value: "h264", hint: "Prefer H.264 with browser-managed decoding" },
+    { label: "MJPEG · compatibility", value: "mjpeg", hint: "Send standalone JPEG frames over the data channel" },
+  ] : [
     { label: "Auto", value: "auto", hint: "Best available: H.264, hardware decode where the viewer supports it" },
     { label: "H.264 · hardware decode", value: "h264", hint: "GPU-accelerated decode in the viewer (lowest CPU)" },
     { label: "H.264 · software decode", value: "native", hint: "Decoded on the CPU: for viewers without hardware H.264" },
@@ -378,7 +383,7 @@
       ? "mjpeg"
       : app.consoleCodec === "auto"
         ? "auto"
-        : nativeDecode
+        : nativeDecode && !app.browserWorkspace
           ? "native"
           : "h264",
   );
@@ -494,8 +499,8 @@
   // dismisses it.
   function onWindowPointerDown(e: PointerEvent) {
     if (!openMenu) return;
-    const t = e.target as Node | null;
-    if (t && barWrapEl?.contains(t)) return;
+    const t = e.composedPath()[0];
+    if (t instanceof Node && barWrapEl?.contains(t)) return;
     openMenu = null;
   }
 
@@ -1107,6 +1112,18 @@
       (f) => {
       if (cancelled) return;
       stageStats.record("input", performance.now());
+      if (f.kind === "rtc") {
+        transport = "H.264";
+        decodePath = "WebRTC";
+        decodeModeNote = "";
+        inBytes += f.bytes;
+        inCount++;
+        decCount++;
+        stageStats.record("decoded", performance.now());
+        paint(f.width, f.height, ctx => ctx.drawImage(f.image, 0, 0));
+        maybeDetect(f.image);
+        return;
+      }
       inBytes += f.data.byteLength;
       transport = f.kind === "jpeg" ? "MJPEG" : "H.264";
       if (f.kind === "jpeg") {
@@ -1241,7 +1258,7 @@
   function hostStatusText(s: VideoHostStatus): string {
     switch (s.state) {
       case "waiting_consent":
-        return "Waiting for someone at the remote machine to approve screen sharing (a one-time consent dialog is open there).";
+        return s.detail || "Waiting for someone at the remote machine to approve screen sharing (a one-time consent dialog is open there).";
       case "display_asleep":
         return "The remote display is asleep or blank: forcing it awake (clicking here helps too)…";
       case "no_monitor":
@@ -2200,6 +2217,13 @@
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         bind:this={stageEl}
+        ondragover={(e) => { if (app.browserWorkspace) e.preventDefault(); }}
+        ondrop={(e) => {
+          if (!app.browserWorkspace) return;
+          e.preventDefault();
+          const files = Array.from(e.dataTransfer?.files ?? []);
+          if (files.length && !dropBusy) void dropFiles(files, e.clientX, e.clientY);
+        }}
         class="stage"
         class:grabbing={stagePointerActive}
         role="application"
@@ -2410,7 +2434,7 @@
                 {#if inp.default}<span class="kdef" title="Default input">★</span>{/if}
               </button>
             {/each}
-            {#if isTauri() && selected && !selectedPopped}
+            {#if (isTauri() || app.browserWorkspace) && selected && !selectedPopped}
               <button
                 class="kbtn"
                 title="Pop {selected.label} out into its own window"
@@ -2729,7 +2753,7 @@
                         app.askReturnVideo(`cap:${inp.id}`);
                       }}>⤓</button
                     >
-                  {:else if isTauri() && !mobileShell}
+                  {:else if (isTauri() || app.browserWorkspace) && !mobileShell}
                     <button
                       class="mside"
                       title="Pop this video out into its own window"
@@ -2749,16 +2773,18 @@
               <!-- Video: the Mode control (shared with the popout bar),
                    the advanced rows, the zoom. -->
               {#if app.consoleVideoLive}
-                <div class="mode-row" role="group" aria-label="Stream mode">
-                  <span class="mode-label">Mode</span>
-                  <ModePill
-                    mode={app.consoleTune.mode}
-                    game={app.consoleTune.game}
-                    onapply={applyModeWire}
-                    experimental={app.devMode && app.labsTier}
-                    placement="down"
-                  />
-                </div>
+                {#if !channelVideoOnly(app.consoleVideoLive)}
+                  <div class="mode-row" role="group" aria-label="Stream mode">
+                    <span class="mode-label">Mode</span>
+                    <ModePill
+                      mode={app.consoleTune.mode}
+                      game={app.consoleTune.game}
+                      onapply={applyModeWire}
+                      experimental={app.devMode && app.labsTier}
+                      placement="down"
+                    />
+                  </div>
+                {/if}
                 <!-- Requested picks vs the live effective reality (polls the
                      streamer's dials ~1 Hz while this menu is open; falls back
                      to what's arriving here for a remote stream). -->
@@ -2808,29 +2834,31 @@
                   {/snippet}
                   {@render valueRow("res", "Resolution", RES_CHOICES, app.consoleTune.maxEdge, pickRes)}
                   {@render valueRow("fps", "Frame rate", FPS_CHOICES, app.consoleTune.fps, pickFps)}
-                  {@render valueRow("rate", "Bitrate", RATE_CHOICES, app.consoleTune.bitrate, pickRate)}
-                  <button
-                    class="vrow"
-                    class:tuned={codecChoice !== "auto"}
-                    onclick={() => (openSub = openSub === "codec" ? null : "codec")}
-                  >
-                    <span>Codec</span>
-                    <span class="vval"
-                      >{CODEC_CHOICES.find((c) => c.value === codecChoice)?.label ?? "Auto"}</span
+                  {#if !channelVideoOnly(app.consoleVideoLive)}
+                    {@render valueRow("rate", "Bitrate", RATE_CHOICES, app.consoleTune.bitrate, pickRate)}
+                    <button
+                      class="vrow"
+                      class:tuned={codecChoice !== "auto"}
+                      onclick={() => (openSub = openSub === "codec" ? null : "codec")}
                     >
-                    <span class="vchev">{openSub === "codec" ? "▾" : "▸"}</span>
-                  </button>
-                  {#if openSub === "codec"}
-                    <div class="vopts">
-                      {#each CODEC_CHOICES as c (c.value)}
-                        <button
-                          class="vopt"
-                          class:sel={codecChoice === c.value}
-                          title={c.hint}
-                          onclick={() => pickCodec(c.value)}>{c.label}</button
-                        >
-                      {/each}
-                    </div>
+                      <span>Codec</span>
+                      <span class="vval"
+                        >{CODEC_CHOICES.find((c) => c.value === codecChoice)?.label ?? "Auto"}</span
+                      >
+                      <span class="vchev">{openSub === "codec" ? "▾" : "▸"}</span>
+                    </button>
+                    {#if openSub === "codec"}
+                      <div class="vopts">
+                        {#each CODEC_CHOICES as c (c.value)}
+                          <button
+                            class="vopt"
+                            class:sel={codecChoice === c.value}
+                            title={c.hint}
+                            onclick={() => pickCodec(c.value)}>{c.label}</button
+                          >
+                        {/each}
+                      </div>
+                    {/if}
                   {/if}
                   {#if stagePointerActive && kvmSource}
                     <button

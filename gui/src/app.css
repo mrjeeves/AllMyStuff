@@ -9,6 +9,7 @@
 
 :root {
   color-scheme: dark;
+  --safe-top: env(safe-area-inset-top, 0px);
 
   /* The local pointer marks the click point while the remote pointer catches up. */
   --remote-control-cursor: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAdElEQVR4AQFpAJb/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAUFBTS+vr6/xQUFNIAAAAAAAAAAAAAAAAAFBQU0gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAp5MIJmFHuLsAAAAASUVORK5CYII=") 2 2, default;
@@ -131,6 +132,12 @@ body {
   height: 100dvh;
   display: flex;
   flex-direction: column;
+}
+
+/* The edge-to-edge native webview can report zero under the camera.
+   Browsers already position the viewport below their own chrome. */
+html.is-native-mobile {
+  --safe-top: max(3.4rem, env(safe-area-inset-top, 0px));
 }
 
 /* iOS zooms the page onto any focused control whose font is under 16px —

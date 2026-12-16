@@ -17,7 +17,7 @@
   let joinVenue = $state(PUBLIC_VENUE_ID);
   let importInput = $state<HTMLInputElement>();
   // Until the roster arrives, a fleet mesh could look like an ordinary mesh.
-  const ready = $derived(!isTauri() || (app.backendConnected && !!app.ownedFleet));
+  const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
 
   // A restored task can mount before the desktop node connects.
   $effect(() => {

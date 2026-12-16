@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrowserHealth from "./BrowserHealth.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { onMount } from "svelte";
@@ -202,8 +203,8 @@
   <tr><th scope="row">{label}</th><td>{rate(traffic.received)}</td><td>{rate(traffic.sent)}</td></tr>
 {/snippet}
 
-{#if desktop}
-  <div class="dashboard">
+{#if desktop || app.browserWorkspace}
+  <div class="dashboard" class:browser={!!app.browserWorkspace}>
     <header class="toolbar" class:framed={!!onCompact && frame.visible} data-tauri-drag-region={onCompact ? frame.drag : undefined}>
       <div class="device-heading" data-tauri-drag-region={onCompact ? frame.deepDrag : undefined}>
         <h2>This device</h2>
@@ -211,12 +212,13 @@
           <span aria-hidden="true"></span>{paused ? "Paused" : `${monitor.interval / 1000} s refresh`}
         </span>
       </div>
-      <PerformanceScopeToggle {scope} onChange={monitor.setScope} />
+      {#if desktop}<PerformanceScopeToggle {scope} onChange={monitor.setScope} />{/if}
       <div class="toolbar-actions" data-tauri-drag-region={onCompact ? frame.drag : undefined}>
         {#if sampleTime}
           <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
+        {#if desktop}
         {#if !onCompact}
           <button class="btn small" onclick={() => app.openSettings("performance")}>Settings</button>
         {/if}
@@ -226,14 +228,16 @@
         {:else}
           <button class="btn small" onclick={popOut}>Pop out</button>
         {/if}
+        {/if}
       </div>
     </header>
 
-    {#if processUnavailable}
+    {#if desktop && processUnavailable}
       <p class="notice" role="status">Process readings are unavailable. Check the AllMyStuff node on this device.</p>
     {/if}
 
     <div class="overview">
+      {#if desktop}
       <div class="metric-list" role="group" aria-label="Performance metrics">
         {#each sparklines as spark (spark.id)}
           {@const id = spark.id}
@@ -258,6 +262,7 @@
         {/each}
       </div>
 
+      {/if}
       <section class="panel trend" aria-label={metricName + (activeMetric === "fleetfiles" ? " capacity" : " history")}>
         <header class="trend-head">
           <div><h2>{metricName}</h2><p>{metricDetail}</p></div>
@@ -270,7 +275,7 @@
             {:else if system}
             <div style:--series={metrics[activeMetric].ink}><dt>System</dt><dd>{metricValue(activeMetric, performanceTrendValue(latest, activeMetric, scope))}</dd></div>
             {:else}
-            <div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>
+            {#if desktop}<div style:--series={amsColor}><dt>AllMyStuff</dt><dd>{metricValue(activeMetric, latest?.ams[activeMetric] ?? null)}</dd></div>{/if}
             <div style:--series={meshColor}><dt>MyOwnMesh</dt><dd>{metricValue(activeMetric, latest?.mesh[activeMetric] ?? null)}</dd></div>
             {/if}
           </dl>
@@ -306,6 +311,7 @@
       </section>
     </div>
 
+    {#if desktop}
     <details class="panel thermal-panel" ontoggle={(event) => {
       if (event.currentTarget.open) void checkPawnio();
     }}>
@@ -352,7 +358,9 @@
       {/if}
     </details>
 
+    {/if}
     <div class="breakdown">
+      {#if desktop}
       <section class="panel breakdown-panel">
         <header><h2>Processes</h2></header>
         <div class="table-wrap">
@@ -386,6 +394,7 @@
         </details>
       </section>
 
+      {/if}
       <section class="panel breakdown-panel">
         <header><h2>{system ? "App network traffic" : "Network traffic"}</h2><button class="btn small" onclick={onNetworking}>Manage meshes</button></header>
         {#if meshUnavailable}<p role="status">MyOwnMesh traffic readings are unavailable.</p>{/if}
@@ -393,7 +402,7 @@
           <table aria-label="Network traffic rates">
             <thead><tr><th scope="col">Source</th><th scope="col">Received</th><th scope="col">Sent</th></tr></thead>
             <tbody>
-              {@render trafficRow("AMS live screen and audio", liveMedia)}
+              {#if desktop}{@render trafficRow("AMS live screen and audio", liveMedia)}{/if}
               {@render trafficRow("Mesh application channels", applications)}
               {@render trafficRow("Background mesh frames", background)}
             </tbody>
@@ -422,12 +431,17 @@
           <summary>Traffic over time</summary>
           <TrafficCapturePanel />
         </details>
+        {#if app.browserWorkspace}<BrowserHealth />{/if}
         <details class="reading-notes">
           <summary>What these readings measure</summary>
+          {#if app.browserWorkspace}
+            <p>Browser readings count sent and received WebRTC data channel frames, including screen frames. Signaling events are counted separately.</p>
+          {:else}
           <p>CPU is a share of device capacity. {privateResident
             ? "Private resident RAM counts physical memory private to these processes. A dash indicates an unavailable total."
             : "Process RAM sums resident memory, including shared pages."}</p>
           <p>AllMyStuff counts encoded screen and audio payloads. MyOwnMesh reports application and background traffic for the daemon AllMyStuff uses. Network rates measure frames and payloads before transport overhead.</p>
+          {/if}
         </details>
       </section>
     </div>
@@ -437,6 +451,8 @@
 {/if}
 
 <style>
+  .dashboard.browser .overview, .dashboard.browser .breakdown { grid-template-columns: minmax(0, 1fr); }
+
   .dashboard {
     display: grid;
     gap: 0.78rem;

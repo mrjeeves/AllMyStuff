@@ -36,3 +36,6 @@ pub use app::{
 pub use control::{
     myownmesh_state_dir, myownmesh_state_dir_from, ClientId, Request, Response, ServerOut,
 };
+
+mod fleet;
+pub use fleet::derive_fleet_network_id;

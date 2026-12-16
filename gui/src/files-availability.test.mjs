@@ -50,3 +50,15 @@ test("a pin is independent of storage confirmations and pending edits", () => {
   assert.equal(syncLabel({state:"changed",copies:2},2), "Review needed");
   assert.equal(syncLabel({state:"local",copies:2,issue:"Conflict"},2), "Needs attention");
 });
+
+test("browser listings distinguish metadata, offline access and confirmed copies", () => {
+  const current = { state: "online", listing: "current", pinned: false };
+  assert.equal(availabilityLabel(current), "Online only");
+  assert.equal(syncLabel(current, 1), "Listed");
+  assert.match(availabilityHint(current), /listed this version/);
+  const cached = { ...current, listing: "saved", state: "unavailable" };
+  assert.equal(availabilityLabel(cached), "Offline");
+  assert.equal(syncLabel(cached, 1), "Saved list");
+  assert.equal(availabilityLabel({ ...cached, state: "folder", files: 3, known: 0 }), "3 files");
+  assert.equal(syncLabel({ ...cached, listing: "checking" }, 1), "Checking");
+});

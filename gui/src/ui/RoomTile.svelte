@@ -228,7 +228,9 @@
       routeId,
       (f) => {
         if (cancelled) return;
-        if (f.kind === "raw") {
+        if (f.kind === "rtc") {
+          paint(f.width, f.height, ctx => ctx.drawImage(f.image, 0, 0));
+        } else if (f.kind === "raw") {
           if (f.data.byteLength !== f.width * f.height * 4) return;
           const pixels = new Uint8ClampedArray(f.data.buffer, f.data.byteOffset, f.data.byteLength);
           const img = new ImageData(pixels, f.width, f.height);

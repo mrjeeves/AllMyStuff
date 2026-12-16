@@ -21,9 +21,9 @@
       case "terminal": return access.terminal ? "Open terminal" : "";
       case "control": return access.remote && access.control ? "Connect" : "";
       case "screen": return access.remote ? "View screen" : "";
-      case "site": return site && app.siteAllowed(node,site) ? mapped ? "Open Site" : "Map Site" : "";
+      case "site": return site && app.siteAllowed(node,site) ? app.browserWorkspace ? "View services" : mapped ? "Open Site" : "Map Site" : "";
       case "drive":
-      case "folder": return folder ? "Mount…" : access.files && !card.item ? "Browse files" : "";
+      case "folder": return folder ? app.browserWorkspace ? "Browse folder" : "Mount…" : access.files && !card.item ? "Browse files" : "";
       default: return "";
     }
   });
@@ -47,13 +47,15 @@
         case "control": app.openConsole(node.id,undefined,card.kind==="screen");break;
         case "site":
           if(site && app.siteAllowed(node,site)){
-            if(mapped)app.openSite(mapped);
+            if(app.browserWorkspace)app.openTask("sites");
+            else if(mapped)app.openSite(mapped);
             else await app.mapSite(node.id,site);
           }
           break;
         case "drive":
         case "folder":
-          if(folder)await app.mountSharedFolderFrom(node.id,folder);
+          if(folder && app.browserWorkspace)app.openBrowserFolder(node.id,folder);
+          else if(folder)await app.mountSharedFolderFrom(node.id,folder);
           else if(access.files && !card.item)app.openFiles(node.id);
           break;
       }

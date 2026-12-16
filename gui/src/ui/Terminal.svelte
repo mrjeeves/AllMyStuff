@@ -631,7 +631,7 @@
     // snapshots. Snapshot *events* are the latency win but can be lost
     // (this codebase's video plane moved to pull for exactly that
     // reason) — so pull the snapshot on a short interval as the truth.
-    const sessionPoll = setInterval(() => void app.refreshSession(), 1000);
+    const sessionPoll = app.browserWorkspace ? undefined : setInterval(() => void app.refreshSession(), 1000);
     void onTermExit((ev) => {
       const t = tabs.find((x) => x.routeId === ev.route);
       if (!t) return;
@@ -1280,7 +1280,7 @@
       border-radius: 0;
     }
     .head {
-      padding-top: calc(0.45rem + max(3.4rem, env(safe-area-inset-top, 0px)));
+      padding-top: calc(0.45rem + var(--safe-top));
     }
   }
 </style>

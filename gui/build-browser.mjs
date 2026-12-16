@@ -1,0 +1,41 @@
+// Produce a self-contained set of website assets. Keep the generated JS
+// glue and WASM binary from the same invocation and use Cargo's target dir.
+import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cpSync, rmSync } from "node:fs";
+import { build } from "vite";
+
+const gui = dirname(fileURLToPath(import.meta.url));
+const root = dirname(gui);
+const target = "wasm32-unknown-unknown";
+const dist = join(gui, "dist-browser");
+const output = join(dist, "app", "runtime");
+const bindgen = process.env.WASM_BINDGEN || "wasm-bindgen";
+const cargo = process.env.CARGO || "cargo";
+const metadata = JSON.parse(execFileSync(cargo,
+  ["metadata", "--locked", "--no-deps", "--format-version", "1"],
+  { cwd: root, encoding: "utf8" }));
+const crate = metadata.packages.find(p => p.name === "allmystuff-browser-core");
+const expected = crate.dependencies.find(d => d.name === "wasm-bindgen").req.replace(/^=/, "");
+const installed = execFileSync(bindgen, ["--version"], { encoding: "utf8" }).trim();
+if (installed !== "wasm-bindgen " + expected) {
+  throw new Error("Browser WASM requires wasm-bindgen-cli " + expected + ". Found " + installed);
+}
+execFileSync(cargo, ["build", "--locked", "--release", "-p", crate.name, "--target", target],
+  { cwd: root, stdio: "inherit" });
+rmSync(dist, { recursive: true, force: true });
+cpSync(join(gui, "browser"), dist, { recursive: true });
+await build({ root: gui, configFile: join(gui, "vite.browser.config.ts") });
+const wasm = join(metadata.target_directory, target, "release", "allmystuff_browser_core.wasm");
+execFileSync(bindgen, [wasm, "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-browser-core"],
+  { cwd: gui, stdio: "inherit" });
+
+// Separate Cargo resolution. The TLS adapter and Chat currently need
+// incompatible kem versions. Both outputs use the same bindgen ABI.
+const chat = join(root, "crates", "browser-chat-v2");
+execFileSync(cargo, ["build", "--locked", "--release", "--target", target, "--target-dir", join(chat, "target")],
+  { cwd: chat, stdio: "inherit" });
+execFileSync(bindgen, [join(chat, "target", target, "release", "browser_chat_v2.wasm"),
+  "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-chat-v2"],
+  { cwd: gui, stdio: "inherit" });

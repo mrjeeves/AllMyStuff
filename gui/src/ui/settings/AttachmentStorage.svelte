@@ -1,26 +1,37 @@
 <script lang="ts">
+  import { browserCommand } from "../../browser/browser-backend";
   import { onMount } from "svelte";
   import { app } from "../../store.svelte";
   import { humanBytes } from "../../types";
-  import { fleetStorageSetPolicy, fleetStorageStatus, onFleetStorage, type FleetStorageStatus } from "../../tauri";
+  import { fleetStorageSetPolicy, fleetStorageStatus, onFleetStorage } from "../../tauri";
 
   const MiB = 1024 ** 2;
-  let status = $state<FleetStorageStatus>();
+  type Storage={attachmentUsedBytes?:number;protectedCapacityBytes?:number;logicalUsedBytes?:number;plan:{policy:{value:{attachmentLimitBytes?:number|null}}}};
+  let status = $state<Storage>();
+  async function browserStorage(limit?:number|null) {
+    const action=browserCommand("chat_action");
+    if(!action)throw Error("Chat is starting.");
+    const info=await action({payload:{action:"attachment_space",limit}}) as {used:number;limit?:number};
+    const estimate=await navigator.storage?.estimate?.();
+    status={attachmentUsedBytes:info.used,logicalUsedBytes:estimate?.usage??0,protectedCapacityBytes:estimate?.quota??0,
+      plan:{policy:{value:{attachmentLimitBytes:info.limit}}}};
+  }
   let busy = $state(false);
   let editing = $state(false);
   let amount = $state<number>();
   let error = $state("");
-  const editable = $derived(!app.inFleet || app.isFleetOwner || ["owner","manager","controller"].includes(app.myFleetRole ?? ""));
+  const editable = $derived(app.browserWorkspace || !app.inFleet || app.isFleetOwner || ["owner","manager","controller"].includes(app.myFleetRole ?? ""));
   const limit = $derived(status?.plan.policy.value.attachmentLimitBytes);
   const used = $derived(status?.attachmentUsedBytes ?? 0);
   const available = $derived(Math.max(0,Math.min((status?.protectedCapacityBytes ?? 0) -
     (status?.logicalUsedBytes ?? 0), (limit ?? Infinity) - used)));
 
   async function refresh() {
-    try { status = await fleetStorageStatus(); } catch(e) { error=String(e); }
+    try { if(app.browserWorkspace)return await browserStorage(); status = await fleetStorageStatus(); } catch(e) { error=String(e); }
   }
   onMount(() => {
     void refresh();
+    if(app.browserWorkspace)return undefined;
     const off=onFleetStorage(() => void refresh());
     return () => { void off.then(stop => stop()); };
   });
@@ -30,6 +41,7 @@
     busy=true;
     error="";
     try {
+      if(app.browserWorkspace){await browserStorage(bytes);editing=false;return;}
       const current = await fleetStorageStatus();
       await fleetStorageSetPolicy({...current.plan.policy.value, attachmentLimitBytes:bytes});
       editing=false;
@@ -43,7 +55,7 @@
     <strong>Attachment storage</strong>
     {#if status}<span>{humanBytes(used)} used · {humanBytes(available)} available</span>{/if}
   </div>
-  <p>Files you send in Chat use your fleet’s existing Fleetfiles space. Lowering the limit keeps files you’ve already sent.</p>
+  <p>{app.browserWorkspace?"Sent files use this browser’s storage. Clearing site data removes those copies.":"Files you send in Chat use your fleet’s existing Fleetfiles space."} Lowering the limit keeps files you’ve already sent.</p>
   {#if status}
     <div class="line">
       <select aria-label="Attachment storage" disabled={!editable || busy} value={editing || limit != null ? "limit":"all"}

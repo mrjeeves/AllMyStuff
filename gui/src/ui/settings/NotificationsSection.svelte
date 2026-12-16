@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { app } from "../../store.svelte";
+  import { browserPush } from "../../browser/browser-push.svelte";
+  import BrowserPush from "./BrowserPush.svelte";
+  import { webHint } from "../../browser/browser-notifications";
   import { notifications as alerts } from "../../notifications.svelte";
   import { parseLimit, historyLimit, type Preferences } from "../../notifications";
 
@@ -15,6 +19,13 @@
     void alerts.setLimit(count);
   }
 
+  const webOptions = [
+    ["tab", "Tab title", "Show the unread count beside AllMyStuff."],
+    ["badge", "App icon badge", "Show the unread count on your installed app icon where supported."],
+    ["away", "Only alert in the background", "Skip system banners while you’re using this tab."],
+    ["closed", "Chat when the app is closed", "Let a paired fleet PC send Chat alerts after you close this app."],
+    ["silent", "Silent notifications", "Ask the system to skip sound and vibration."],
+  ] as const;
   const options = [
     ["chat", "Chat", "New messages from fleets, groups and rooms."],
     ["supportChat", "Support messages", "Messages from a technician or someone you’re helping."],
@@ -40,11 +51,33 @@
   <h3>Notifications</h3>
   <small>Choose what appears under the bell and in This Device. History stays on this device.</small>
   <div class="block">
-    {@render option("enabled", "Show system notifications", "Show alerts outside the app while AllMyStuff is running.")}
+    {@render option("enabled", "Show system notifications", app.browserWorkspace
+      ? "Allow alerts on this device, including Chat from paired fleet PCs when enabled."
+      : "Show alerts outside the app while AllMyStuff is running.")}
     {#each options as item}
       {@render option(item[0], item[1], item[2])}
     {/each}
   </div>
+  {#if app.browserWorkspace}
+    <div class="block">
+      <strong>In this browser</strong>
+      <small role="status">{webHint(alerts.permission)}</small>
+      {#if alerts.permission === "install" && app.browserWorkspace.addToHomeScreen}
+        <button class="btn small" onclick={app.browserWorkspace.addToHomeScreen}>Add to Home Screen</button>
+      {/if}
+      {#each webOptions as [key,title,detail]}
+        {#if key !== "badge" || typeof navigator.setAppBadge === "function"}
+          <label>
+            <span><strong>{title}</strong><small>{detail}</small></span>
+            <input type="checkbox" role="switch" checked={alerts.web[key]}
+              disabled={key==="closed" ? alerts.busy : key==="silent" && !alerts.prefs.enabled}
+              onchange={e => alerts.updateWeb(key,e.currentTarget.checked)}/>
+          </label>
+        {/if}
+      {/each}
+    </div>
+    {#if alerts.web.closed || browserPush.state.plan?.removing}<BrowserPush />{/if}
+  {/if}
   <div class="block">
     {@render option("previews", "Show message previews", "Include the sender and message text, even on the lock screen if your system allows it. Turning this off also removes text from saved previews.")}
     <div class="example">

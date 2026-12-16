@@ -4,6 +4,8 @@ export interface Availability {
   state: "online" | "local" | "pinned" | "stored" | "waiting" | "downloading" | "unavailable" | "changed" | "folder" | "unknown";
   pinned: boolean;
   copies?: number;
+  // A web client can verify a listing but has no storage allocation or replica count.
+  listing?: "checking" | "current" | "saved";
   pending?: boolean;
   issue?: string;
   blocked?: string;
@@ -53,8 +55,10 @@ export function fileActivity<T extends { phase: string; startedAt: number }>(
 
 export function availabilityLabel(item?: Availability): string {
   if (!item) return "Checking";
+  if (item.listing && item.state === "unavailable") return "Offline";
+  if (item.listing && item.state === "unknown") return item.listing === "checking" ? "Checking" : "Unknown";
   if (item.state === "folder") {
-    if (!item.files) return item.pinned ? "Keep offline" : "Empty folder";
+    if (!item.files) return item.pinned ? "Keep offline" : item.listing ? "Empty" : "Empty folder";
     if (item.known && item.known !== item.files) return "Mixed · "+item.known+"/"+item.files;
     if (item.files === item.known) return item.pinned ? "Keep offline" : "On this device";
     return item.pinned ? "Keep offline" : item.files + (item.files === 1 ? " file" : " files");
@@ -69,6 +73,13 @@ export function availabilityLabel(item?: Availability): string {
 /** Explain the badge from this device's perspective, independently of fleet copies. */
 export function availabilityHint(item?: Availability): string {
   if (!item) return "Checking whether this item is available on this device.";
+  if (item.listing && item.state !== "folder") {
+    if (item.state === "downloading") return "Downloading this file to your browser.";
+    if (item.state === "unavailable") return "Connect a fleet computer to download this file.";
+    if (item.listing === "checking") return "Checking the saved file list with your fleet.";
+    if (item.listing === "saved") return "This version is in your saved list. Refresh to check which devices are online.";
+    return "A fleet computer listed this version. Open it to request a download.";
+  }
   switch (item.state) {
     case "folder": {
       const count = item.files ?? 0;
@@ -96,6 +107,7 @@ export function availabilityHint(item?: Availability): string {
 export function syncLabel(item: Availability | undefined, goal: number): string {
   if (!item) return "Checking";
   if (item.issue) return "Needs attention";
+  if (item.listing) return { checking: "Checking", current: "Listed", saved: "Saved list" }[item.listing];
   if (item.state === "folder") return item.files ? item.files + (item.files === 1 ? " file" : " files") : "";
   if (item.state === "changed") return "Review needed";
   if (item.pending) return "Sync pending";

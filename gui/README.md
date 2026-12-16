@@ -91,7 +91,9 @@ system webview, so building the desktop app on Linux needs `libgtk-3-dev` and
 `libwebkit2gtk-4.1-dev`; macOS and Windows use their built-in webviews. The
 mobile shell's builds are documented in [docs/MOBILE.md](../docs/MOBILE.md).
 
-## Web mode vs desktop vs mobile
+## Browser app, demo and native shells
+
+To build the live standalone web app from this checkout, see the [browser build and backend guide](BROWSER.md). Run `pnpm --dir gui run build:browser` from the repository root. The output includes the installable shell and both WebAssembly modules.
 
 `tauri.ts` detects whether a Tauri backend is present. With one, `scan_self`
 replaces the demo "this device" with a real scan and the mesh commands light

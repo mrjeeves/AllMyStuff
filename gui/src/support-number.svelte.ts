@@ -8,7 +8,19 @@ export function useSupportNumber(visible: () => boolean = () => true) {
   let error = $state("");
   let discoveryAttempt = $state(0);
   const desktop = isTauri();
-  const number = $derived(supportNumber.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const raw = $derived(app.browserWorkspace ? app.browserReceivingSupport.number ?? "" : supportNumber);
+  const hint = $derived.by(() => {
+    if (app.browserWorkspace) {
+      const state = app.browserReceivingSupport;
+      if (state.pending) return "A support request is waiting for your approval.";
+      if (state.technician) return "Open your active support session.";
+      if (state.starting) return "Connecting to Support…";
+      if (state.error && !state.online) return "Open Support to reconnect.";
+      if (state.number && !state.online) return "Requests paused. Open Support to resume.";
+    }
+    return raw ? "Share this number with someone you trust." : "Open Support to get your number.";
+  });
+  const number = $derived(raw.replace(/(\d{3})(?=\d)/g, "$1 "));
 
   onMount(() => {
     if (!desktop) return;
@@ -28,7 +40,12 @@ export function useSupportNumber(visible: () => boolean = () => true) {
     void discoveryAttempt;
     supportNumber = "";
     error = "";
-    if (!desktop || !visible() || !app.backendConnected) return;
+    if (!visible()) return;
+    if (app.browserWorkspace) {
+      app.browserSupportReceiver?.ensureListening();
+      return;
+    }
+    if (!desktop || !app.backendConnected) return;
     let current = true;
     // The node makes the number reachable as part of reading device support.
     void deviceSupport("this").then((status) => {
@@ -41,7 +58,8 @@ export function useSupportNumber(visible: () => boolean = () => true) {
     return () => { current = false; };
   });
   return {
-    get raw() { return supportNumber; },
+    get raw() { return raw; },
+    get hint() { return hint; },
     get formatted() { return number; },
     get error() { return error; },
     retry() { discoveryAttempt += 1; },

@@ -1,12 +1,15 @@
 import { callPreview } from "./chat-call";
+import { pushPlanKey } from "./browser/fleet-push";
+import { browserPush } from "./browser/browser-push.svelte";
+import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
 import { app } from "./store.svelte";
 import { isMobile, isTauri, openChatWindow } from "./tauri";
-import { readAlerts, historyItem, historyLimit, pageSize, parseLimit, redact, type HistoryItem, ChatBursts, NoticeGate, onNotice, preferences, type Notice, type Preferences } from "./notifications";
+import { recentChatPush } from "./browser/chat-readiness";
+import { notificationPrefsKey as key, readAlerts, historyItem, historyLimit, pageSize, parseLimit, redact, type HistoryItem, ChatBursts, NoticeGate, onNotice, preferences, type Notice, type Preferences } from "./notifications";
 
-const key = "ams.notifications.v1";
 const desktop = isTauri() && !isMobile();
 function load() {
   try { return preferences(localStorage.getItem(key), desktop); }
@@ -37,11 +40,10 @@ async function permission(request: boolean) {
     if (await plugin.isPermissionGranted()) return;
     if (request && await plugin.requestPermission() === "granted") return;
   } else {
-    if (!window.isSecureContext || !("Notification" in window)) {
-      throw Error("This browser can’t show notifications here. Try the desktop app.");
-    }
-    if (Notification.permission === "granted") return;
-    if (request && await Notification.requestPermission() === "granted") return;
+    const current = webPermission();
+    if (current === "granted") return;
+    if (request && current === "default" && await Notification.requestPermission() === "granted") return;
+    throw Error(webHint(webPermission()));
   }
   throw Error("Allow notifications for AllMyStuff in your device or browser settings.");
 }
@@ -59,13 +61,47 @@ async function show(item: HistoryItem) {
     const plugin = await import("@tauri-apps/plugin-notification");
     plugin.sendNotification({ id, ...data });
   } else {
-    const banner = new Notification(data.title, { body: data.body });
-    banner.onclick = () => { window.focus(); activate(id); banner.close(); };
+    await showWeb(item, notifications.web.silent, () => activate(id));
   }
 }
 
 class Notifications {
   prefs = $state(load());
+  web = $state(loadWebOptions());
+  permission:ReturnType<typeof webPermission> = $state(webPermission());
+  private waiting?:number;
+
+  refreshBrowser() {
+    this.permission = webPermission();
+    if (this.prefs.enabled && this.permission === "granted") void notificationWorker();
+    if (this.db) void this.page(this.log.page);
+    if (!browserPush.state.busy) void browserPush.checkSubscription();
+  }
+
+  updateWeb(key:keyof typeof this.web,value:boolean) {
+    this.web[key] = value;
+    if (key==="closed" && !value) void browserPush.remove();
+    try { saveWebOptions(this.web); }
+    catch { this.storageError=true; }
+  }
+
+  async openById(id:number) {
+    const db = this.db;
+    if (!db && !this.storageError) { this.waiting=id; return; }
+    if (db && id>0) {
+      try {
+        const item = await new Promise<HistoryItem|undefined>((resolve,reject)=>{
+          const req=db.transaction("history").objectStore("history").get(id);
+          req.onsuccess=()=>resolve(req.result);
+          req.onerror=()=>reject(req.error);
+        });
+        if (this.db!==db) return;
+        if (item) { this.open(item); return; }
+      } catch { this.storageError=true; }
+    }
+    app.settingsOpen=false;
+    app.openTask("device",undefined,"notifications");
+  }
   error = $state("");
   busy = $state(false);
   tested = $state(false);
@@ -109,7 +145,14 @@ class Notifications {
     } catch {
       if (generation === this.generation) this.storageError = true;
     } finally {
-      if (generation === this.generation) this.loading = false;
+      if (generation === this.generation) {
+        this.loading = false;
+        if (this.waiting != null) {
+          const id=this.waiting;
+          this.waiting=undefined;
+          void this.openById(id);
+        }
+      }
     }
   }
 
@@ -131,6 +174,10 @@ class Notifications {
     }
     try {
       await changeHistory(db, change, this.limit);
+      if (app.browserWorkspace) {
+        if (change.action === "read" || change.action === "remove") void closeWebAlerts(change.id);
+        if (["clear","redact","readAll"].includes(change.action)) void closeWebAlerts();
+      }
       // Coalesce writes landing in the same burst, including bulk fleet sync.
       if (this.db === db && !this.refreshQueued) {
         this.refreshQueued = true;
@@ -174,7 +221,7 @@ class Notifications {
       } else if(isTauri()) {
         const plugin=await import("@tauri-apps/plugin-notification");
         await plugin.removeActive(items.map(r=>({id:r.bannerId!})));
-      }
+      } else await closeWebAlerts(items.map(r=>r.id));
     } catch { /* History remains authoritative when the OS cannot withdraw alerts. */ }
   }
 
@@ -205,23 +252,35 @@ class Notifications {
     } else {
       app.openTask("support");
       if (item.kind === "supportChat" && item.peer && app.isCecCustomer(item.peer)) {
-        if (isMobile()) app.supportChatNode = item.peer;
+        if (app.browserWorkspace || isMobile()) app.supportChatNode = item.peer;
         else void openChatWindow(item.peer);
       }
     }
   }
 
-  async set(option: keyof Preferences, value: boolean) {
+  async set(option: keyof Preferences, value: boolean, sender?:string) {
     this.busy = true;
     this.tested = false;
     this.error = "";
     try {
       if (option === "enabled" && value) await permission(true);
+      if (option === "enabled" && app.browserWorkspace) {
+        if (value) void notificationWorker();
+        else void closeWebAlerts();
+      }
+      if (app.browserWorkspace && !value && (option==="enabled" || option==="chat")) await browserPush.remove();
       this.prefs[option] = value;
       localStorage.setItem(key, JSON.stringify(this.prefs));
+      if (app.browserWorkspace && sender!==undefined && this.web.closed && this.prefs.chat)
+        await browserPush.enable(sender);
       if (option === "previews" && !value) await this.change({ action: "redact" });
     } catch (e) { this.error = String(e); }
-    finally { this.busy = false; }
+    finally { this.busy = false; if (app.browserWorkspace) this.permission=webPermission(); }
+  }
+
+  async enablePush(only="") {
+    // Ask for system permission directly inside the tap, before any network I/O.
+    await this.set("enabled",true,only);
   }
 
   async test() {
@@ -232,11 +291,12 @@ class Notifications {
       await permission(true);
       const item: HistoryItem = { id: this.newId(), kind: "test", at: Date.now(), read: 0,
         title: "AllMyStuff", body: "Test notification · Chat and Support alerts appear here." };
-      await show(item);
-      void this.change({ action: "add", item });
+      await this.change({ action: "add", item });
+      try { await show(item); }
+      catch (e) { await this.change({action:"remove",id:item.id}); throw e; }
       this.tested = true;
     } catch (e) { this.error = String(e); }
-    finally { this.busy = false; }
+    finally { this.busy = false; if (app.browserWorkspace) this.permission=webPermission(); }
   }
 
   receive(event: Notice, gate: NoticeGate, reading: string, alert = true) {
@@ -244,7 +304,9 @@ class Notifications {
     // A room identifier belongs in the signed conversation, never the OS preview.
     const message = event.kind === "chat" ? { ...event, text: callPreview(event.text) } : event;
     const item = historyItem(message, this.newId(), Date.now(), this.prefs.previews);
-    const banner = alert && gate.banner(event, this.prefs, item.at);
+    const banner = alert && !(app.browserWorkspace && this.web.away && (event.kind==="chat" ? inbox.attentive() : document.hasFocus() && !document.hidden))
+      && !(app.browserWorkspace && event.kind==="chat" && recentChatPush(item.at))
+      && gate.banner(event, this.prefs, item.at);
     if(item.kind==="chat"){
       if(!inbox.readWindow)delete item.messageId;
       if(banner)item.bannerId=++next;
@@ -277,6 +339,43 @@ export function startNotifications() {
   // Coalesce bursts per conversation without polling the fleet.
   const pending=new ChatBursts();
   const stopSync=$effect.root(()=>{
+    $effect(() => {
+      if (!app.browserWorkspace) return;
+      // Settings and subscriptions are shared across tabs for this browser.
+      const sync = (event: StorageEvent) => {
+        if (event.key === key) notifications.prefs = load();
+        if (event.key === webOptionsKey) notifications.web = loadWebOptions();
+        if (event.key === pushPlanKey) void browserPush.checkSubscription();
+      };
+      window.addEventListener("storage",sync);
+      return () => window.removeEventListener("storage",sync);
+    });
+    // Permission is requested only on a tap. Once allowed, enrollment,
+    // a settings change or a restored session can complete setup in any order.
+    $effect(()=>{
+      if (app.browserWorkspace && app.fleetNetworkId && notifications.prefs.enabled &&
+          notifications.prefs.chat && notifications.web.closed &&
+          notifications.permission==="granted" && supportsPush())
+        untrack(()=>void browserPush.ensure());
+    });
+    // A generic Web Push notification represents all conversations. Never
+    // remove it on an empty startup snapshot or while another chat is unread.
+    let previous=new Map<string,{seq:number;unread?:number;seen?:boolean;deleted?:boolean}>();
+    $effect(()=>{
+      if(!app.browserWorkspace || !inbox.supportsChanges || !inbox.latest.length){
+        previous.clear();return;
+      }
+      const lines=inbox.latest;
+      const caughtUp=lines.every(m=>m.unread===0);
+      const revised=lines.some(m=>{
+        const old=previous.get(m.thread);
+        return (old?.unread??0)>0 || (m.seen && (!old?.seen || old.seq!==m.seq)) ||
+          (m.deleted && (!old?.deleted || old.seq!==m.seq));
+      });
+      // A restored archive alone cannot confirm that a wake-up push was read.
+      if(previous.size && caughtUp && revised)untrack(()=>void closeChatPush(Date.now()));
+      previous=new Map(lines.map(m=>[m.thread,m]));
+    });
     let prior=new Map<string,string>();
     let lastUnread=0;
     $effect(()=>{
@@ -297,7 +396,8 @@ export function startNotifications() {
   });
   const stop = onNotice(event => {
     const focused = document.hasFocus() && !document.hidden && !app.settingsOpen;
-    if (focused && event.kind === "supportChat" && app.supportChatNode === event.peer) return;
+    if (focused && event.kind === "supportChat" && (app.supportChatNode === event.peer ||
+        (app.taskLocation.page === "support" && app.browserReceivingSupport.technician?.tech === event.peer))) return;
     if(event.kind==="chat" && inbox.supportsChanges){
       const account=inbox.me, fleet=app.fleetNetworkId;
       pending.add(event,async events=>{
@@ -331,6 +431,13 @@ export function startNotifications() {
         if (action.actionId !== "dismiss" && id != null) activate(id);
       });
       return () => listener.unregister();
+    }
+    if (app.browserWorkspace) {
+      notifications.refreshBrowser();
+      return listenWeb(id => void notifications.openById(id), () => notifications.refreshBrowser(), () => {
+        app.settingsOpen=false;
+        app.openTask("rooms");
+      });
     }
     return undefined;
   }

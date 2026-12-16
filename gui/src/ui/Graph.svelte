@@ -921,7 +921,7 @@
    *  same `standing().claimable` the node's visual reads, so the tap target
    *  and the look never disagree. */
   function isAdoptable(n: MeshNode): boolean {
-    return app.standingOf(n).claimable;
+    return app.canClaimDevice && app.standingOf(n).claimable;
   }
 
   /** The claimable node whose inline "Claim" button is currently dropped out
@@ -1149,6 +1149,10 @@
     nodeMenu = null;
     fleetMenu = null;
     kvmPowerMenu = null;
+    if (app.browserWorkspace) {
+      app.openTask("drives");
+      return;
+    }
     if (driveMenu?.anchorId === nodeId) {
       driveMenu = null;
       return;
@@ -1362,6 +1366,7 @@
           <input
             class="node-label-input"
             aria-label="This device name"
+            maxlength={app.browserWorkspace ? 64 : undefined}
             bind:value={selfNameDraft}
             bind:this={selfNameInput}
             disabled={selfNameSaving}
@@ -1410,7 +1415,7 @@
       <div class="node-meta">
         {#if !st.app}<span class="tag meshonly">not on AllMyStuff</span>
         {:else if st.shared}<span class="tag guest">guest</span>
-        {:else if st.kind === "claimable"}<span class="tag claimable">＋ claim</span>
+        {:else if st.kind === "claimable"}<span class="tag claimable">{app.canClaimDevice ? "＋ claim" : "Claimable"}</span>
         {:else if st.kind === "theirs"}<span class="tag theirs">someone else's</span>
         {:else if st.kind === "free"}<span class="tag unclaimed">unclaimed</span>
         {:else if st.mine && !st.inFleet && !st.self}<span class="tag mine">yours</span>{/if}
@@ -1505,7 +1510,7 @@
           <button class="cbtn update-action" data-tip="Update AllMyStuff" aria-label="Update AllMyStuff on {displayName(n)}"
             onclick={(e) => { e.stopPropagation(); app.updateAllMyStuff(n.id); }}>{@render cicon("update")}</button>
         {/if}
-        {#if externalInteraction}
+        {#if externalInteraction && !app.browserWorkspace}
           <button class="cbtn share-action" data-tip="Manage sharing" aria-label="Manage sharing with {displayName(n)}"
             onclick={(e) => {
               e.stopPropagation();
@@ -1564,7 +1569,7 @@
         title="Offer this device so another of your machines can adopt it into a fleet"
         onclick={(e) => { e.stopPropagation(); void app.setLocalClaimable(true); }}
       >🔒 Make claimable</button>
-    {:else if st.claimable && claimRevealed === n.id}
+    {:else if st.claimable && app.canClaimDevice && claimRevealed === n.id}
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
         class="node-drawer claim-go"

@@ -1,0 +1,29 @@
+[package]
+name = "allmystuff-browser-core"
+description = "WebAssembly bindings for the AllMyStuff browser client's shared session and media code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+data-encoding = "2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "pkcs8"] }
+sha2 = "0.10"
+allmystuff-cec-protocol.workspace = true
+allmystuff-graph.workspace = true
+allmystuff-mobile-core.workspace = true
+allmystuff-protocol.workspace = true
+allmystuff-session.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "=0.2.122"
+
+bytes = "1"
+ring = { version = "0.17.14", features = ["wasm32_unknown_unknown_js"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+rustls-pq-addon = { version = "=0.0.2", default-features = false, features = ["x25519"] }
+rustls-pki-types = { version = "1", features = ["web"] }

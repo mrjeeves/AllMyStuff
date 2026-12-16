@@ -2,6 +2,9 @@
   import { onMount, tick } from "svelte";
   import { app } from "../../store.svelte";
   import { board, layouts, overviewKey, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
+  import { notifications as alerts } from "../../notifications.svelte";
+  import { browserPush } from "../../browser/browser-push.svelte";
+  import { notificationStatus, supportsPush } from "../../browser/browser-notifications";
   import { alwaysOnStatus } from "../../always-on";
   import AlwaysOnIllustration from "../settings/AlwaysOnIllustration.svelte";
   import { folderShortcut, kinds, matches, type Item } from "./catalog";
@@ -39,9 +42,23 @@
   const desktop = isTauri() && !isMobile();
   const canPickFolder = desktop;
   const availability = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
+  const delivery = $derived(notificationStatus({
+    permission: alerts.permission, enabled: alerts.prefs.enabled, chat: alerts.prefs.chat,
+    closed: alerts.web.closed, supported: supportsPush(), fleet: app.fleetNetworkId,
+    online: app.webFleetPeers, push: browserPush.state,
+  }));
+  function openNotifications(item: Item) {
+    if (alerts.permission === "install" && app.browserWorkspace?.addToHomeScreen)
+      return app.browserWorkspace.addToHomeScreen();
+    if (alerts.permission === "default" || (alerts.permission === "granted" && !alerts.prefs.enabled)) {
+      void alerts.set("enabled",true);
+      return;
+    }
+    go(item, true);
+  }
   const visible = $derived(current.slots.slice(0, layouts[current.layout]).map((pin, index) => {
     if (!pin) return null;
-    const key = overviewKey(pin, index, desktop && !!availability.warning);
+    const key = overviewKey(pin, index, desktop && !!availability.warning, !!app.browserWorkspace);
     return key === pin.key ? pin : { key, title: resolve(key)?.title ?? "Always On" };
   }));
   const hasHelp = $derived(visible.some(pin => pin?.key === "help"));
@@ -213,10 +230,11 @@
     {#each visible as pin, i}
       {@const item = pin && resolve(pin.key)}
       {@const alwaysOn = desktop && item?.shortcut?.id === "always-on"}
+      {@const notifications = item?.key === "feature:notifications"}
       {@const big = current.layout === "Spotlight" && i === 0}
       <article data-kind={item?.kind} class:swap={swapping === i}
         class:help={item?.action === "help"} class:performance={item?.shortcut?.id === "performance"}
-        class:agents={item?.shortcut?.id === "agents"} data-always-on={alwaysOn ? availability.severity : undefined}>
+        class:agents={item?.shortcut?.id === "agents"} data-always-on={alwaysOn ? availability.severity : notifications ? delivery.severity : undefined}>
         {#if draft}
           <div class="tools">
             Slot {i+1}
@@ -236,6 +254,31 @@
             <span>{pin ? pin.title : "Add shortcut"}</span>
             {#if pin}<small>Unavailable · Change</small>{/if}
           </button>
+        {:else if notifications}
+          <button class="setup notification-card" class:big disabled={alerts.busy} onclick={() => openNotifications(item)}>
+            <span class="signal" aria-hidden="true">
+              <svg viewBox="0 0 100 66" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="50" cy="33" r="30" fill="currentColor" fill-opacity=".08" stroke-opacity=".22" stroke-width="1.4"/>
+                <path d="M34 45h32c-1-6-5-7-5-18a11 11 0 0 0-22 0c0 11-4 12-5 18ZM46 50q4 6 8 0M50 13v3" fill="var(--surface)"/>
+                {#if delivery.severity==="ready"}
+                  <path d="M30 30q0-8 6-14m34 14q0-8-6-14"/>
+                {/if}
+                <circle cx="67" cy="46" r="11" fill="var(--surface)"/>
+                {#if delivery.severity==="ready"}
+                  <path d="m62 46 3 3 7-7"/>
+                {:else if delivery.severity==="off"}
+                  <path d="m63 42 8 8m0-8-8 8"/>
+                {:else}
+                  <path d="M67 40v6m0 5v.1"/>
+                {/if}
+              </svg>
+            </span>
+            <span class="setup-copy">
+              <strong>Notifications</strong>
+              <small role="status">{delivery.detail}</small>
+              <span>{delivery.action} <Icon name="next" size={14}/></span>
+            </span>
+          </button>
         {:else if alwaysOn}
           <button class="setup" class:big onclick={() => go(item,true)}>
             <span class="signal"><AlwaysOnIllustration severity={availability.severity}/></span>
@@ -249,7 +292,8 @@
           </button>
         {:else if item.action === "help"}
           <SupportNumberTile number={support.formatted} {big} onclick={() => go(item,true)}
-            pending={support.error || !isTauri() ? "Open Support" : "Connecting…"} />
+            pending={support.error || !isTauri() ? "Open Support" : "Connecting…"}
+            hint={support.hint} />
         {:else if item.shortcut?.id === "performance"}
           <button class="performance-link" aria-label="Open Performance" onclick={() => go(item,true)}>
             <span class="tile-head"><Icon name="performance" size={18}/>Performance<Icon name="next" size={15}/></span>
@@ -334,6 +378,7 @@
   }
   .setup:focus-visible { outline:2px solid var(--tone); outline-offset:2px; }
   .signal { width:min(29%,8em); flex:none; }
+  .notification-card svg { display:block; width:100%; }
   .setup-copy { display:grid; gap:.28em; }
   .setup-copy strong { font-size:1.18em; }
   .setup-copy s { text-decoration-thickness:.12em; }

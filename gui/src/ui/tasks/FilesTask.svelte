@@ -27,7 +27,8 @@
   // user who is already browsing back to the original shortcut.
   const start = untrack(() => initial);
   const startFilter = untrack(() => initialFilter);
-  const startOnDrives = startFilter !== "All" || (!!(start?.drive || start?.node) && !start?.directory);
+  const startOnFleet = !!app.browserWorkspace && startFilter === "Fleetfiles";
+  const startOnDrives = (!startOnFleet && startFilter !== "All") || (!!(start?.drive || start?.node) && !start?.directory);
   let managing = $state(startOnDrives);
   let visited = $state(!startOnDrives);
   let initialDirectory = $state(start?.directory);
@@ -37,6 +38,17 @@
   let expanded = $state(start?.key ?? "");
   let query = $state("");
   let width = $state(0);
+
+  // Browser bookmarks can switch tabs without remounting Files. Follow only
+  // explicit tab changes, keeping the open folder and any transfers intact.
+  let lastTab = startFilter;
+  $effect(() => {
+    if (!app.browserWorkspace || initialFilter === lastTab) return;
+    lastTab = initialFilter;
+    if (initialFilter === "Fleetfiles") void browser?.openFleetHome();
+    managing = initialFilter === "Drives" || initialFilter === "Available";
+    if (!managing) visited = true;
+  });
 
   function browse(path?: string) {
     if (managing) app.openTask("files");
@@ -67,15 +79,19 @@
     <button aria-pressed={managing} onclick={() => showDrives()}><Icon name="Drives" size={16}/>Drives</button>
   </div>
   <button class="settings" title="Files settings" aria-label="Files settings" onclick={() => app.openSettings("files")}><Icon name="settings" /></button>
+  {#if !app.browserWorkspace}
   <button class="map" onclick={() => showDrives(true)}><Icon name="add" size={16}/>Map a drive</button>
+  {/if}
 </header>
 
 {#if visited}
   <!-- Keep the same canvas, subscriptions, zoom, search and selection when
        inspecting mappings. Hidden Files must never handle global file commands. -->
   <div class="workspace" hidden={managing} inert={managing} bind:clientWidth={width}>
+    {#key app.browserWorkspace ? app.fleetNetworkId : null}
     <FilesWorkspace bind:this={browser} {initialDirectory} {storageAttention} {onDismissStorageAttention}
       active={!managing} task={{drives, places:locations, refreshPlaces, remember, showDrives, compact:width < 640}} />
+    {/key}
   </div>
 {/if}
 {#if managing}
@@ -110,5 +126,9 @@
     h1 { font-size:1.18em; }
     .map { padding:.56em; }
     .map :global(svg) { display:none; }
+  }
+  @container tasks (max-width:21em) {
+    header div button :global(svg) { display:none; }
+    header div button { padding-inline:.25em; }
   }
 </style>

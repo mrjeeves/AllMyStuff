@@ -44,6 +44,7 @@ import type {
 } from "./types";
 import { makeVideoPollScheduler } from "./video-poll-scheduler";
 import type { CanvasRecord } from "./files-canvas";
+import { browserCommand } from "./browser/browser-backend";
 import { managedUnlisten } from "./event-lifecycle";
 
 interface ScanResult {
@@ -92,6 +93,8 @@ export async function sharingConnection(payload:
   | { action: "remove"; id: string }
 ) {
   const { invoke } = await import("@tauri-apps/api/core");
+  const handler = browserCommand("sharing_connection");
+  if (handler) return await handler({payload}) as ConnectionState;
   return invoke<ConnectionState>("sharing_connection", { payload });
 }
 
@@ -255,13 +258,15 @@ export type LocalFilePreview =
   | { kind: "unsupported" };
 
 async function requiredInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  const handler = browserCommand(cmd);
+  if (handler) return await handler(args) as T;
   if (!isTauri()) throw new Error("this action needs the desktop app");
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
 
 export function localFileLocations(): Promise<LocalFileLocation[]> {
-  return isTauri()
+  return isTauri() || browserCommand("local_file_locations")
     ? requiredInvoke<LocalFileLocation[]>("local_file_locations")
     : Promise.resolve([
         { id: "home", label: "Home", path: "/Users/you", kind: "favorite" },
@@ -276,7 +281,7 @@ export function fleetfilesLocalDesktop(): Promise<{ path: string; namespace?: st
 
 
 export function localFileList(path: string, cursor?: string): Promise<LocalFileListing> {
-  if (!isTauri()) {
+  if (!isTauri() && !browserCommand("local_file_list")) {
     const now = Math.floor(Date.now() / 1000);
     return Promise.resolve({
       id: `demo-directory:${path}`,
@@ -387,7 +392,7 @@ export async function watchLocalDirectory(
 }
 
 export function localFilePreview(path: string): Promise<LocalFilePreview> {
-  return isTauri()
+  return isTauri() || browserCommand("local_file_preview")
     ? requiredInvoke<LocalFilePreview>("local_file_preview", { path })
     : Promise.resolve(path.endsWith(".md")
         ? { kind: "text", text: "# Fleet storage plan\n\nKeep file placement separate from the shared canvas metadata." }
@@ -927,7 +932,7 @@ export interface CanvasMutation {
 }
 
 export function filesCanvasSnapshot(): Promise<CanvasRecord[]> {
-  return isTauri() ? requiredInvoke<CanvasRecord[]>("files_canvas_snapshot") : Promise.resolve([]);
+  return isTauri() || browserCommand("files_canvas_snapshot") ? requiredInvoke<CanvasRecord[]>("files_canvas_snapshot") : Promise.resolve([]);
 }
 
 export interface FilesCanvasStatus {
@@ -951,7 +956,7 @@ export function filesCanvasPurgeTombstones(): Promise<FilesCanvasStatus> {
 }
 
 export function filesCanvasApply(mutations: CanvasMutation[]): Promise<CanvasRecord[]> {
-  return isTauri()
+  return isTauri() || browserCommand("files_canvas_apply")
     ? requiredInvoke<CanvasRecord[]>("files_canvas_apply", { mutations })
     : Promise.resolve(mutations.map((mutation, index) => ({
         ...mutation,
@@ -974,12 +979,13 @@ export async function onFilesCanvas(
 // The running build's version, for showing in the UI like MyOwnMesh /
 // MyOwnLLM do. Tauri's source of truth is `gui/src-tauri/Cargo.toml`
 // (kept in sync with `gui/package.json` by `scripts/bump-version.sh`), so
-// this stays correct after every `just release`. Both helpers degrade to a
-// no-op in web mode — the in-browser preview has no Tauri runtime.
+// this stays correct after every `just release`. The browser uses the same
+// package version without calling native APIs.
+import { version as webVersion } from "../package.json";
 
-/** The running app's version (e.g. "0.1.0"), or null in web mode. */
+/** The running build version, or null when native metadata is unavailable. */
 export async function appVersion(): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isTauri()) return webVersion;
   try {
     const { getVersion } = await import("@tauri-apps/api/app");
     return await getVersion();
@@ -1006,6 +1012,8 @@ async function tryInvoke<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T | null> {
+  const handler = browserCommand(cmd);
+  if (handler) return await handler(args ?? {}) as T;
   if (!isTauri()) return null;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -1033,6 +1041,36 @@ export function scanSelf(): Promise<ScanResult | null> {
   return tryInvoke<ScanResult>("scan_self");
 }
 
+/** The browser calls the same route and viewer APIs as the desktop UI. */
+export interface BrowserRouteTransport {
+  hasVideoTrack(route: string): boolean;
+  connect(from: string, to: string, media: MediaKind, attach?: string, codec?: "auto" | "h264" | "mjpeg", room?: string): string | null;
+  feedback(route: string, fps: number, fails: number, queued: number): void;
+  disconnect(route: string, closeApplication?: boolean): void;
+  input(route: string, action: InputAction): void;
+  tune(route: string, tune: StreamTune): void;
+  refresh(route: string): void;
+  watchVideo(route: string, receive: (frame: VideoFrameMsg) => void): () => void;
+  watchStatus(route: string, receive: (status: VideoHostStatus) => void): () => void;
+  sendTerminal(route: string, event: TermEvent): void;
+  watchTerminal(route: string, receive: (bytes: Uint8Array) => void): () => void;
+  onTermExit(receive: (event: { route: string; code: number | null }) => void): () => void;
+  onTermResize(receive: (event: { route: string; cols: number; rows: number }) => void): () => void;
+  requestTerminalSessions(node: string): void;
+  onTerminalSessions(receive: (event: { from: string; sessions: TerminalSessionInfo[] }) => void): () => void;
+}
+
+let browserRouteTransport: BrowserRouteTransport | undefined;
+
+// Legacy channel-only sources have no encoder mode or bitrate controls.
+export function channelVideoOnly(route: string): boolean {
+  return !!browserRouteTransport && !browserRouteTransport.hasVideoTrack(route);
+}
+
+export function setBrowserRouteTransport(transport: BrowserRouteTransport | undefined) {
+  browserRouteTransport = transport;
+}
+
 /** Offer a real connection over the mesh. Returns the route id, or null in
  *  web mode (the store falls back to a local route for the demo). A
  *  display or camera route advertises H.264 by default (the streaming
@@ -1050,6 +1088,7 @@ export function connectRoute(
   session?: string | null,
   room?: string | null,
 ): Promise<string | null> {
+  if (browserRouteTransport) return Promise.resolve(browserRouteTransport.connect(from, to, media, session ?? undefined, codec, room ?? undefined));
   const video =
     (media === "display" || media === "video") && codec !== "mjpeg"
       ? ["h264"]
@@ -1091,6 +1130,10 @@ export interface StreamTune {
 /** Ask the sender of `routeId` to stream with these picks. Best-effort:
  *  an old peer drops the ask and stays on automatic. */
 export function tuneRoute(routeId: string, tune: StreamTune): Promise<null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.tune(routeId, tune);
+    return Promise.resolve(null);
+  }
   return tryInvoke("tune_route", {
     routeId,
     maxEdge: tune.maxEdge ?? null,
@@ -1138,6 +1181,10 @@ export function labsSet(on: boolean, feature?: string): Promise<null> {
 /** Ask the sender of `routeId` for a clean decode entry (IDR) now — call
  *  from a decode-error handler. Rate-limited backend-side. */
 export function refreshRoute(routeId: string): Promise<null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.refresh(routeId);
+    return Promise.resolve(null);
+  }
   return tryInvoke("video_refresh", { routeId });
 }
 
@@ -1150,6 +1197,10 @@ export function sendVideoFeedback(
   decodeFails: number,
   queueDepth: number,
 ): Promise<null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.feedback(routeId, recvFps, decodeFails, queueDepth);
+    return Promise.resolve(null);
+  }
   return tryInvoke("video_feedback", {
     routeId,
     recvFps,
@@ -1159,6 +1210,10 @@ export function sendVideoFeedback(
 }
 
 export function disconnectRoute(routeId: string, closeApplication = false): Promise<null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.disconnect(routeId, closeApplication);
+    return Promise.resolve(null);
+  }
   return tryInvoke("disconnect_route", { routeId, closeApplication });
 }
 
@@ -1311,6 +1366,7 @@ export async function pickKvmMediaImage(): Promise<string | null> {
  *  network) so the UI can say so instead of waiting forever. No-op in web
  *  mode (the store simulates the claim on the demo graph). */
 export async function claimNode(node: string, publicOnce = false): Promise<"confirm_public" | null | void> {
+  if (browserCommand("claim_node")) return requiredInvoke<"confirm_public" | void>("claim_node", { node, publicOnce });
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<"confirm_public" | null>("claim_node", { node, publicOnce });
@@ -1342,6 +1398,7 @@ export async function shareRevoke(
 
 /** Stop sharing with a person entirely — drop the whole durable record. */
 export async function shareStop(person: string): Promise<void> {
+  if (browserCommand("share_stop")) return requiredInvoke<void>("share_stop", { person });
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("share_stop", { person });
@@ -1353,9 +1410,8 @@ export async function shareStop(person: string): Promise<void> {
  *  the backend couldn't deliver the ask (the machine dropped offline, no
  *  shared network). No-op in web mode. */
 export async function upgradeNode(node: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("upgrade_node", { node });
+  if (!isTauri() && !browserCommand("upgrade_node")) return;
+  await requiredInvoke("upgrade_node", { node });
 }
 
 /** Ask one of your fleet machines to restart its AllMyStuff app (relaunch onto
@@ -1363,9 +1419,8 @@ export async function upgradeNode(node: string): Promise<void> {
  *  presence advert confirms it came back. Throws when the ask couldn't be
  *  delivered (machine offline / no shared network). No-op in web mode. */
 export async function restartNode(node: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("restart_node", { node });
+  if (!isTauri() && !browserCommand("restart_node")) return;
+  await requiredInvoke("restart_node", { node });
 }
 
 /** Restart *this* machine's AllMyStuff app now (the local twin of
@@ -1383,31 +1438,29 @@ export async function restartApp(): Promise<void> {
  *  the OS's own privilege rules after that). Its presence dropping and
  *  returning is the confirmation. No-op in web mode. */
 export async function restartDevice(node: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("restart_device", { node });
+  if (!isTauri() && !browserCommand("restart_device")) return;
+  await requiredInvoke("restart_device", { node });
 }
 
 /** Re-learn a node's details. `node` omitted = *this* device (re-scan its
  *  hardware + re-advertise); a peer id = nudge it to re-sync ownership/sites.
  *  The GUI follows up by re-pulling the daemon's view. No-op in web mode. */
 export async function requestNodeRefresh(node?: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("refresh_node", node ? { node } : {});
+  if (!isTauri() && !browserCommand("refresh_node")) return;
+  await requiredInvoke("refresh_node", node ? { node } : {});
 }
 
 /** Put this device into / out of claim mode so another of your machines can
  *  adopt it. Returns whether it's now claimable (null in web mode). */
 export function setClaimable(claimable: boolean, publicMeshes?: string[]): Promise<boolean | null> {
-  return isTauri() ? invokeReq<boolean>("set_claimable", { claimable, publicMeshes }) : Promise.resolve(null);
+  return isTauri() || browserCommand("set_claimable") ? requiredInvoke<boolean>("set_claimable", { claimable, publicMeshes }) : Promise.resolve(null);
 }
 
 /** Flip this device's claims-over-the-public-mesh setting. Strictly
  *  device-local (never fleet-synced; no remote peer can flip it). Returns
  *  the new value (null in web mode). */
 export function setPublicClaims(on: boolean): Promise<boolean | null> {
-  return isTauri() ? invokeReq<boolean>("set_public_claims", { on }) : Promise.resolve(null);
+  return isTauri() || browserCommand("set_public_claims") ? requiredInvoke<boolean>("set_public_claims", { on }) : Promise.resolve(null);
 }
 
 /** Claim a remote device by the claim code shown on it. Joins the code's
@@ -1415,6 +1468,7 @@ export function setPublicClaims(on: boolean): Promise<boolean | null> {
  *  throws with an actionable message when nothing answered or the device
  *  declined. No-op in web mode. */
 export async function claimViaCode(code: string, publicOnce = false): Promise<void> {
+  if (browserCommand("claim_via_code")) return requiredInvoke<void>("claim_via_code", { code, publicOnce });
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("claim_via_code", { code, publicOnce });
@@ -1427,17 +1481,15 @@ export async function claimViaCode(code: string, publicOnce = false): Promise<vo
  *  backend couldn't deliver the ask so the UI can say so. No-op in web mode
  *  (the store simulates the binding on the demo graph). */
 export async function kvmAttach(node: string, target: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("kvm_attach", { node, target });
+  if (!isTauri() && !browserCommand("kvm_attach")) return;
+  await requiredInvoke("kvm_attach", { node, target });
 }
 
 /** Clear a KVM appliance's binding — it no longer represents any machine.
  *  Same delivery/confirmation model as {@link kvmAttach}. No-op in web mode. */
 export async function kvmDetach(node: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("kvm_detach", { node });
+  if (!isTauri() && !browserCommand("kvm_detach")) return;
+  await requiredInvoke("kvm_detach", { node });
 }
 
 /** Walk a KVM appliance onto another mesh — the fleet owner's membership
@@ -1448,9 +1500,8 @@ export async function kvmMeshAdd(
   node: string,
   networkId: string,
 ): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("kvm_mesh_add", { node, networkId });
+  if (!isTauri() && !browserCommand("kvm_mesh_add")) return;
+  await requiredInvoke("kvm_mesh_add", { node, networkId });
 }
 
 /** Take a KVM appliance off a mesh (never its fleet mesh). Same
@@ -1459,9 +1510,8 @@ export async function kvmMeshRemove(
   node: string,
   networkId: string,
 ): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("kvm_mesh_remove", { node, networkId });
+  if (!isTauri() && !browserCommand("kvm_mesh_remove")) return;
+  await requiredInvoke("kvm_mesh_remove", { node, networkId });
 }
 
 /** Ownership feedback from the mesh — a `claimed` / `declined` reply to a
@@ -1517,6 +1567,10 @@ export function consoleWindowTarget(): string | null {
 
 /** Forward one keyboard/mouse event down an active outbound input route. */
 export function sendInput(routeId: string, action: InputAction): Promise<null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.input(routeId, action);
+    return Promise.resolve(null);
+  }
   return tryInvoke("send_input", { routeId, action });
 }
 
@@ -1527,6 +1581,7 @@ export function sendInput(routeId: string, action: InputAction): Promise<null> {
  *  channel) lands. The read happens in the backend: it's the only side that
  *  can see file references on the OS clipboard. */
 export async function clipboardPaste(routeId: string): Promise<void> {
+  if (browserRouteTransport) return requiredInvoke("clipboard_paste", { routeId });
   if (!isTauri()) throw new Error("Clipboard passthrough needs the desktop app");
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("clipboard_paste", { routeId });
@@ -1536,7 +1591,8 @@ export async function clipboardPaste(routeId: string): Promise<void> {
  * browser `<input>`, Tauri's OS drag event supplies real paths, so the backend
  * can open and chunk the files without loading them into the webview. Errors
  * deliberately propagate: a drop needs a visible success/failure result. */
-export async function clipboardDrop(routeId: string, paths: string[]): Promise<void> {
+export async function clipboardDrop(routeId: string, paths: string[] | File[]): Promise<void> {
+  if (browserRouteTransport) return requiredInvoke("clipboard_drop", { routeId, files: paths });
   if (!isTauri()) throw new Error("File drops need the desktop app");
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("clipboard_drop", { routeId, paths });
@@ -1579,6 +1635,7 @@ export async function onNativeFileDrag(
  *  read happens on the remote; the backend gates the reply onto our clipboard
  *  to the window this pull opens. */
 export function clipboardPull(routeId: string): Promise<null> {
+  if (browserRouteTransport) return requiredInvoke("clipboard_pull", { routeId });
   return tryInvoke("clipboard_pull", { routeId });
 }
 
@@ -1622,6 +1679,7 @@ export async function watchVideo(
   cb: (f: VideoFrameMsg) => void,
   opts?: { decode?: boolean; decoder?: NativeDecoderPreference },
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.watchVideo(routeId, cb);
   if (!isTauri()) return () => {};
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
@@ -1687,6 +1745,7 @@ export async function watchVideoStatus(
   routeId: string,
   cb: (s: VideoHostStatus) => void,
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.watchStatus(routeId, cb);
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   const unlisten = await listen<VideoHostStatus>(
@@ -1753,6 +1812,7 @@ export async function termSend(
   routeId: string,
   event: TermEvent,
 ): Promise<void> {
+  if (browserRouteTransport) return browserRouteTransport.sendTerminal(routeId, event);
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("term_send", { routeId, event });
@@ -1767,6 +1827,7 @@ export async function watchTerminal(
   routeId: string,
   cb: (bytes: Uint8Array) => void,
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.watchTerminal(routeId, cb);
   if (!isTauri()) return () => {};
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
@@ -1812,6 +1873,7 @@ export async function watchTerminal(
 export async function onTermExit(
   cb: (e: { route: string; code: number | null }) => void,
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.onTermExit(cb);
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<{ route: string; code: number | null }>(
@@ -1826,6 +1888,7 @@ export async function onTermExit(
 export async function onTermResize(
   cb: (e: { route: string; cols: number; rows: number }) => void,
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.onTermResize(cb);
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<{ route: string; cols: number; rows: number }>(
@@ -1843,6 +1906,10 @@ export async function onTermResize(
 export async function terminalSessions(
   node: string,
 ): Promise<TerminalSessionInfo[] | null> {
+  if (browserRouteTransport) {
+    browserRouteTransport.requestTerminalSessions(node);
+    return null;
+  }
   return tryInvoke<TerminalSessionInfo[] | null>("terminal_sessions", { node });
 }
 
@@ -1852,6 +1919,7 @@ export async function terminalSessions(
 export async function onTerminalSessions(
   cb: (e: { from: string; sessions: TerminalSessionInfo[] }) => void,
 ): Promise<() => void> {
+  if (browserRouteTransport) return browserRouteTransport.onTerminalSessions(cb);
   if (!isTauri()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   return listen<{ from: string; sessions: TerminalSessionInfo[] }>(
@@ -1902,7 +1970,17 @@ export function filesWorkspaceWindowTarget(): string | null {
 }
 
 export function connectFilesRoute(from: string, to: string): Promise<string> {
+  if (browserRouteTransport) {
+    const route = browserRouteTransport.connect(from, to, "generic");
+    return route ? Promise.resolve(route) : Promise.reject(new Error("File access requires an authorized fleet device."));
+  }
   return requiredInvoke<string>("connect_route", { from, to, media: "generic" });
+}
+
+let browserFiles: import("./browser/browser-files").BrowserFiles | undefined;
+
+export function setBrowserFilesTransport(transport: import("./browser/browser-files").BrowserFiles) {
+  browserFiles = transport;
 }
 
 /** Send one file request down an active files route (this window is the
@@ -1911,6 +1989,7 @@ export async function fileSend(
   routeId: string,
   event: FileEvent,
 ): Promise<void> {
+  if (browserFiles) return browserFiles.sendEvent(routeId, event);
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("file_send", { routeId, event });
@@ -1926,6 +2005,7 @@ export async function watchFiles(
   routeId: string,
   cb: (event: FileEvent) => void,
 ): Promise<() => void> {
+  if (browserFiles) return browserFiles.watch(routeId, cb);
   if (!isTauri()) return () => {};
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
@@ -2319,6 +2399,7 @@ export async function onOwned(
  *  Throws with the backend's reason when refused. No-op in web mode —
  *  the store simulates it on the demo roster. */
 export async function fleetLeave(): Promise<void> {
+  if (browserCommand("fleet_leave")) return requiredInvoke<void>("fleet_leave");
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("fleet_leave");
@@ -2346,6 +2427,7 @@ export async function factoryReset(): Promise<void> {
  *  `code` is the owner's custody second factor when fleet MFA is enrolled.
  *  Throws with the reason when refused. */
 export async function fleetKick(device: string, code?: string): Promise<void> {
+  if (browserCommand("fleet_kick")) return requiredInvoke<void>("fleet_kick", { device });
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("fleet_kick", { device, code: code ?? null });
@@ -2358,6 +2440,7 @@ export function fleetStart(name: string): Promise<void> {
 /** Name (or rename) the fleet (members only). Throws with the reason when
  *  refused; the renamed roster arrives back via `allmystuff://owned`. */
 export async function fleetSetName(name: string): Promise<void> {
+  if (browserCommand("fleet_set_name")) return requiredInvoke<void>("fleet_set_name", { name });
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("fleet_set_name", { name });
@@ -2538,7 +2621,7 @@ export function deviceSupport(
   return requiredInvoke<DeviceSupportStatus>("device_support", { node, action, technician, sessionId });
 }
 
-interface CecDialResult {
+export interface CecDialResult {
   node: string;
   session_id?: string;
 }
@@ -2633,9 +2716,8 @@ export async function cecCancelDial(): Promise<void> {
  *  the graph + roster and tear its session down (also ends a CEC session when
  *  the node happens to be a CEC peer). No-op in web mode. */
 export async function forgetNode(node: string): Promise<void> {
-  if (!isTauri()) return;
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("forget_node", { node });
+  if (!isTauri() && !browserCommand("forget_node")) return;
+  await requiredInvoke("forget_node", { node });
 }
 
 /** Customer: a technician is trying to connect (`cec://request`) — the nudge
@@ -3490,12 +3572,7 @@ async function invokeReq<T>(
   cmd: string,
   args?: Record<string, unknown>,
 ): Promise<T> {
-  if (!isTauri())
-    throw new Error(
-      "Networks need the desktop app (no backend in the browser).",
-    );
-  const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke(cmd, args)) as T;
+  return requiredInvoke<T>(cmd, args);
 }
 
 export const meshIdentity = () => invokeReq<IdentityInfo>("mesh_identity");
@@ -3554,6 +3631,7 @@ export const trafficCapture = (action?: "start" | "stop") =>
   requiredInvoke<TrafficCaptureStatus>("traffic_capture", { action });
 
 export async function onTrafficCapture(callback: (status: TrafficCaptureStatus) => void) {
+  if (browserCommand("on_traffic_capture")) return requiredInvoke<() => void>("on_traffic_capture", { callback });
   const { listen } = await import("@tauri-apps/api/event");
   return listen<TrafficCaptureStatus>("allmystuff://traffic-capture", ({ payload }) => callback(payload));
 }
@@ -3731,7 +3809,7 @@ export function buildNetworkConfig(args: {
   signaling?: string[];
   stun?: string[];
   turn?: { url: string; username?: string; credential?: string }[];
-}): Record<string, unknown> {
+}): NetworkConfigFull {
   const signaling = args.signaling ?? [MYOWNMESH_SIGNALING];
   const stun = args.stun ?? [MYOWNMESH_STUN];
   const turn = args.turn ?? [
@@ -3768,6 +3846,9 @@ export async function exportNetworkFile(
   defaultName: string,
   envelope: unknown,
 ): Promise<string | null> {
+  if (browserCommand("mesh_network_export_file")) {
+    return invokeReq("mesh_network_export_file", { path: defaultName, config: envelope });
+  }
   if (!isTauri()) return null;
   const { save } = await import("@tauri-apps/plugin-dialog");
   const path = await save({

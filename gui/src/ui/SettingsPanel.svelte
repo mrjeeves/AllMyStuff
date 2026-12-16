@@ -4,6 +4,7 @@
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
+  import BrowserFleetSection from "./settings/BrowserFleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
   import NotificationsSection from "./settings/NotificationsSection.svelte";
   import ChatSection from "./settings/ChatSection.svelte";
@@ -17,7 +18,7 @@
   const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
     { id: "fleet", label: "Fleet", icon: "🔗" },
     { id: "font_size", label: "Font Size", icon: "Aa" },
-    ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
+    ...(!isMobile() || app.browserWorkspace ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "devices", label: "Devices", icon: "🖥" },
     { id: "chat", label: "Chat", icon: "💬" },
     { id: "notifications", label: "Notifications", icon: "🔔" },
@@ -38,7 +39,8 @@
     { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
     ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "⚠️" }] : []),
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "🛠️" }] : []),
-  ]);
+  ].filter((tab) => !app.browserWorkspace ||
+    ["font_size", "fleet", "files", "devices", "chat", "notifications", "agents"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
 
   function close() {
     app.settingsOpen = false;
@@ -73,8 +75,12 @@
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}
-        <FleetSection />
-      {:else if app.settingsTab === "files" && !isMobile()}
+        {#if app.browserWorkspace}
+          <BrowserFleetSection settings />
+        {:else}
+          <FleetSection />
+        {/if}
+      {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
         <FilesSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />

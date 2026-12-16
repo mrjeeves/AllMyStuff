@@ -177,7 +177,12 @@ impl ConsoleWindows {
         if let Some(saved) = saved {
             placement.maximized = saved.maximized;
             placement.fullscreen = saved.fullscreen;
-            if let Some(frame) = saved.frame {
+            let frame = saved.frame.or_else(|| {
+                saved
+                    .mode_display
+                    .map(|origin| Frame::on_display(origin, size))
+            });
+            if let Some(frame) = frame {
                 frame.apply_on_display(app, &mut placement, saved.mode_display);
             }
         }
@@ -393,6 +398,31 @@ mod tests {
         assert_eq!(saved.frame, Some(frame));
         assert!(saved.maximized);
         assert!(saved.fullscreen);
+    }
+
+    #[test]
+    fn manually_reopening_a_closed_monitor_keeps_its_own_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("console.json");
+        let windows = ConsoleWindows::load_from(Some(path.clone()));
+        let source = source_key("desktop-A1B2C:display:1");
+        let label = format!("video-cap-{}", window_slug(&source));
+        let wing = test_frame(-1400, 80);
+        windows.attach(&label, video("desktop", &source, false));
+        windows.opened(&label);
+        windows.record(&label, Some(wing), false, false, None);
+        windows.record(&label, None, true, false, None);
+        windows.record(&label, None, false, true, None);
+        windows.closed(&label);
+
+        let reopened = ConsoleWindows::load_from(Some(path));
+        let source = source_key("desktop-Y2Z3A:display:1");
+        assert!(reopened.open_popouts("desktop").is_empty());
+        assert!(reopened.should_launch(&label, &video("desktop", &source, false)));
+        let state = reopened.state.lock();
+        let saved = &state.saved[&format!("video-cap-{}", window_slug(&source))];
+        assert_eq!(saved.frame, Some(wing));
+        assert!(saved.maximized && saved.fullscreen);
     }
 
     #[test]

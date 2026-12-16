@@ -1,4 +1,4 @@
-import { reserveViewer } from "./browser/browser-windows";
+import { reserveViewer, type WebVideo } from "./browser/browser-windows";
 import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // The single source of UI truth. Holds the graph catalog plus the
 // transient interaction state (what's selected, what's being dragged,
@@ -29,7 +29,7 @@ import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } fro
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { advanceDevicePresence, canonicalNodeId, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -417,15 +417,9 @@ function sameServerSet(a: string[], b: string[]): boolean {
   return sa.every((x, i) => x === sb[i]);
 }
 
-export { canonicalNodeId };
+export { canonicalNodeId, consoleVideoLayoutKey };
 
 const displayPreferencePrefix = "allmystuff.console.display.v1.";
-
-/** Capability suffixes identify a device's particular display or camera. */
-export function consoleVideoLayoutKey(id: string): string {
-  const colon = id.indexOf(":");
-  return colon < 0 ? id : canonicalNodeId(id.slice(0, colon)) + id.slice(colon);
-}
 
 /** Whether two mesh ids name the same machine (same pubkey, any suffix). */
 function sameMachine(a: string, b: string): boolean {
@@ -2544,6 +2538,7 @@ class AppStore {
     // Now the graph reflects this poll, stop the spinner on any peer whose
     // refreshed details just landed.
     this.settleRefreshing();
+    this.reconcileOpenViewers();
     return peersLoaded;
   }
 
@@ -2681,6 +2676,7 @@ class AppStore {
     if (snap.me) this.setLocalId(snap.me);
     if (snap.network !== undefined) this.sessionNetwork = snap.network ?? null;
 
+    let restarted: Set<string> | undefined;
     const advertised = new Map<string, readonly Capability[]>();
     // Reconcile once before console recovery. A route-only snapshot usually
     // repeats every endpoint from every peer. Empty legacy lists are sparse.
@@ -2730,6 +2726,12 @@ class AppStore {
         // A profile updates details, without restarting the connection grace.
         Object.assign(node, presence);
       }
+      // A fast restart can fit inside the mesh presence grace period.
+      // The node has already retired routes for the old boot.
+      if (p.boot) {
+        if (node.boot && node.boot !== p.boot) (restarted ??= new Set()).add(key);
+        node.boot = p.boot;
+      }
       this.applyPeerDetails(node, p);
       // A device that says *we* own it is ours; one owned by someone else
       // stays a guest/unclaimed (you can't flat-claim it). Never auto-flip a
@@ -2744,33 +2746,13 @@ class AppStore {
       const unique = retainCatalogEntries(this.catalog.nodes, (n) => n.id === p.node || !sameMachine(n.id, p.node));
       if (unique !== this.catalog.nodes) this.catalog.nodes = unique;
 
-      // A console that opened before THIS peer's capabilities converged wired
-      // to nothing — the CEC case, where the console pops the instant a
-      // customer approves, ahead of their screen/input endpoints landing in
-      // the catalog. So `applyConsoleVideo` found no input to watch (blank
-      // stage until you reclick) and the auto-legs found no control sink to
-      // reach (dead until you toggle control off→on). Now that this snapshot
-      // (re)carried the peer's caps, re-assert the wire the way that manual
-      // reclick / toggle does — pick the screen if we never got one, and bring
-      // up any granted leg that isn't live yet. Idempotent: each guard is
-      // "only if not already on", so a steady-state snapshot no-ops and a
-      // fleet machine (caps present at open) never enters here. Runs after the
-      // caps update above, so the endpoints these calls resolve are the fresh
-      // ones — the whole point.
-      if (this.consoleNodeId && sameMachine(this.consoleNodeId, p.node)) {
-        if (!this.consoleInput) {
-          this.ensureConsoleInput();
-        }
-        const access = this.consoleAccess(this.consoleNode ?? undefined);
-        // Skip a leg the user deliberately switched off — otherwise this
-        // re-assert (which runs on every snapshot, including the one the
-        // teardown itself pushes) would flip it right back on.
-        if (!this.consoleAudio && access.audio && !this.consoleUserOff.has("audio"))
-          this.toggleConsoleAudio();
-        if (!this.consoleControl && access.control && !this.consoleUserOff.has("control"))
-          this.toggleConsoleControl();
-        if (!this.consoleClipboard && access.clipboard && !this.consoleUserOff.has("clipboard"))
-          this.toggleConsoleClipboard();
+      // A support window can open before its endpoints arrive. Reuse the
+      // normal user/grant checks, but leave recovery and pending video offers
+      // to the session lifecycle below.
+      if (this.consoleNodeId && !this.consoleWaiting && !this.consoleAutoLegs &&
+          !restarted?.has(key) && sameMachine(this.consoleNodeId, p.node) && (node.online || this.isCecCustomer(p.node))) {
+        this.ensureConsoleInput();
+        this.startConsoleAutoLegs();
       }
     }
 
@@ -2866,6 +2848,7 @@ class AppStore {
     this.applyDurableShares(snap.shares ?? []);
     this.reconcileFleetRelationships();
     this.reconcileShares();
+    this.reconcileOpenViewers(restarted);
   }
 
   /** Project each node's **standing** onto the stored `relationship.kind`, the
@@ -3783,6 +3766,7 @@ class AppStore {
     if (node) nodeId = node.id;
     if (!this.consoleAllowed(node, nodeId)) return;
     this.consoleNodeId = nodeId;
+    this.consoleWaiting = false;
     this.consoleAudio = false;
     this.consoleControl = false;
     this.consoleClipboard = false;
@@ -3806,8 +3790,9 @@ class AppStore {
       // video here" instead of briefly stealing the stream's watch slot.
       // (The `opened` handler still self-heals the race either way.)
       this.helloVideoLane();
+      const epoch = this.consoleVideoEpoch;
       setTimeout(() => {
-        if (this.consoleNodeId !== nodeId) return; // closed meanwhile
+        if (this.consoleNodeId !== nodeId || epoch !== this.consoleVideoEpoch) return;
         void this.wireConsoleFirstVideo();
       }, 180);
     } else {
@@ -3822,7 +3807,11 @@ class AppStore {
    *  from [`openConsoleHere`] so the desktop can hold it through the
    *  popout census above. */
   private async wireConsoleFirstVideo() {
-    await this.applyConsoleVideo();
+    if (!this.consoleNodeId || this.consoleWaiting) return;
+    const wire = this.applyConsoleVideo();
+    const epoch = this.consoleVideoEpoch;
+    await wire;
+    if (!this.consoleNodeId || this.consoleWaiting || epoch !== this.consoleVideoEpoch) return;
     if (
       this.consoleVideoLive &&
       this.backendConnected &&
@@ -3849,15 +3838,18 @@ class AppStore {
   private consoleAutoLegs = false;
   private consoleAutoLegsFallback: ReturnType<typeof setTimeout> | null = null;
 
+  private cancelConsoleAutoLegs() {
+    this.consoleAutoLegs = false;
+    if (this.consoleAutoLegsFallback) clearTimeout(this.consoleAutoLegsFallback);
+    this.consoleAutoLegsFallback = null;
+  }
+
   /** The console's default session legs. Only ever turns things *on* — a
    *  toggle the user already flipped stays exactly as they left it. */
   private startConsoleAutoLegs() {
-    this.consoleAutoLegs = false;
-    if (this.consoleAutoLegsFallback) {
-      clearTimeout(this.consoleAutoLegsFallback);
-      this.consoleAutoLegsFallback = null;
-    }
-    if (!this.consoleNodeId) return;
+    this.cancelConsoleAutoLegs();
+    if (!this.consoleNodeId || this.consoleWaiting) return;
+    if (this.consoleVideoLive && this.routeStates[this.consoleVideoLive]?.state === "rejected") return;
     // Only bring up the legs the remote actually shared — auto-enabling an
     // ungranted one used to call connect() -> proposeRoute() and pop a
     // "share more access" approval sheet just for opening the console. With
@@ -3908,12 +3900,124 @@ class AppStore {
     return this.nodeByCanonical(id);
   }
 
-  /** Close the console, tearing down exactly the routes it created. The UI
-   *  state resets synchronously; the returned promise settles once the
-   *  backend disconnects are on the wire, so a console *window* can hold
-   *  its close until then. */
+  // The window owns the selection and preferences. The connection owns only
+  // the current routes. Losing one must never close or reset the other.
+  consoleWaiting = $state(false);
+  waitingPopouts = $state<Record<string, boolean>>({});
+
+  // Native teardown crosses IPC. A quick restart can reuse the exact same
+  // route ID, so finish retiring the previous stream before offering it.
+  // Each native viewer owns its own store. Browser teardown is synchronous.
+  private retiringViewer?: Promise<unknown>;
+  private retireViewer(done: Promise<unknown>) {
+    if (this.browserWorkspace) return;
+    this.retiringViewer = done;
+    const settled = () => {
+      if (this.retiringViewer !== done) return;
+      this.retiringViewer = undefined;
+      this.reconcileOpenViewers();
+    };
+    void done.then(settled, settled);
+  }
+
+  /** Called after the graph, grants and capabilities have been reconciled.
+   * A missed heartbeat or a rejected offer alone never starts a new session. */
+  reconcileOpenViewers(restarted?: Set<string>) {
+    if (this.consoleNodeId) this.reconcileConsole(restarted);
+    const key = this.videoPopoutKey;
+    if (key?.startsWith("cap:") && !this.videoPopoutAppControl) {
+      this.reconcilePopout(key.slice(4), restarted);
+    }
+    for (const view of this.webVideos) {
+      if (!view.control && !view.support) this.reconcilePopout(view.cap, restarted, view);
+    }
+  }
+
+  private reconcileConsole(restarted?: Set<string>) {
+    const id = this.consoleNodeId!;
+    const node = this.consoleNode;
+    // Support approval is scoped to the live connection. Its own lifecycle
+    // closes the console, including any delegated KVM, when consent ends.
+    if (this.isCecCustomer(id)) return;
+    if (!this.consoleWaiting && (!node?.online || restarted?.has(canonicalNodeId(id)))) {
+      if (this.consoleVideoLive && this.routeStates[this.consoleVideoLive]?.state === "rejected") return;
+      this.consoleWaiting = true;
+      this.retireViewer(this.releaseConsoleRoutes());
+    }
+    if (!this.consoleWaiting || this.retiringViewer || !node?.online || !isAppNode(node)) return;
+    const input = this.consoleInput;
+    const inputs = this.consoleVideoInputs(id);
+    const source = input
+      ? inputs.find(c => consoleVideoLayoutKey(c.id) === consoleVideoLayoutKey(input))
+      : inputs[0];
+    // A peer can appear before its real endpoints. Never silently switch to
+    // a different screen (particularly a camera) while waiting for them.
+    if (input && !source) return;
+    if (!this.consoleAccess(node).remote) {
+      this.toast("warn", "Remote control access is no longer available.");
+      void this.closeConsole();
+      return;
+    }
+    if (source && !matchEndpoint(this.catalog, this.localId, source.media, "consume")) return;
+    if (source && input && source.id !== input) {
+      this.consoleTuneBySource[source.id] = this.consoleTuneBySource[input];
+      this.consoleCodecBySource[source.id] = this.consoleCodecBySource[input];
+    }
+    this.consoleInput = source?.id ?? null;
+    this.consoleWaiting = false;
+    void this.wireConsoleFirstVideo();
+  }
+
+  private reconcilePopout(cap: string, restarted?: Set<string>, view?: WebVideo) {
+    if (cap.includes(":application:")) return;
+    const id = cap.split(":")[0];
+    if (this.isCecCustomer(id)) return;
+    const node = this.machineByAnyId(id);
+    if (!this.waitingPopouts[cap] && (!node?.online || restarted?.has(canonicalNodeId(id)))) {
+      const route = view?.route ?? this.videoPopoutLive;
+      if (route && this.routeStates[route]?.state === "rejected") return;
+      this.waitingPopouts[cap] = true;
+      if (view) void this.disconnect(view.route);
+      else {
+        if (this.videoPopoutRouteId) this.retireViewer(this.disconnect(this.videoPopoutRouteId));
+        this.videoPopoutRouteId = null;
+        this.videoPopoutLive = null;
+      }
+    }
+    if (!this.waitingPopouts[cap] || this.retiringViewer || !node?.online || !isAppNode(node)) return;
+    const source = this.consoleVideoInputs(id).find(c => consoleVideoLayoutKey(c.id) === consoleVideoLayoutKey(cap));
+    if (!source) return;
+    if (!this.consoleAccess(node).remote) {
+      if (view) view.close();
+      else void this.closeVideoPopout();
+      return;
+    }
+    const sink = matchEndpoint(this.catalog, this.localId, source.media, "consume");
+    if (!sink) return;
+    const leg = this.wirePopoutLeg(source.id, sink.id);
+    if (!leg) return;
+    delete this.waitingPopouts[cap];
+    if (view) view.route = leg.id;
+    else {
+      this.videoPopoutLive = leg.id;
+      this.videoPopoutRouteId = leg.created ? leg.id : null;
+    }
+  }
+
+  /** Tear down only the routes this console created. The native window
+   * holds its close until the disconnects are on the wire. */
   closeConsole(): Promise<unknown> {
+    this.consoleWaiting = false;
+    this.consoleNodeId = null;
+    this.consoleInput = null;
+    return this.releaseConsoleRoutes();
+  }
+
+  private releaseConsoleRoutes(): Promise<unknown> {
+    ++this.consoleVideoEpoch;
+    this.cancelConsoleAutoLegs();
     const pending: Promise<unknown>[] = [];
+    if (this.retiringViewer) pending.push(this.retiringViewer);
     if (this.consoleVideoRouteId) pending.push(this.disconnect(this.consoleVideoRouteId));
     if (this.consoleAudioRouteId) pending.push(this.disconnect(this.consoleAudioRouteId));
     if (this.consoleControlRouteId) pending.push(this.disconnect(this.consoleControlRouteId));
@@ -3925,16 +4029,9 @@ class AppStore {
     this.consoleVideoLive = null;
     this.consoleControlLive = null;
     this.consoleClipboardLive = null;
-    this.consoleNodeId = null;
-    this.consoleInput = null;
     this.consoleAudio = false;
     this.consoleControl = false;
     this.consoleClipboard = false;
-    this.consoleAutoLegs = false;
-    if (this.consoleAutoLegsFallback) {
-      clearTimeout(this.consoleAutoLegsFallback);
-      this.consoleAutoLegsFallback = null;
-    }
     return Promise.allSettled(pending);
   }
 
@@ -4024,6 +4121,7 @@ class AppStore {
     };
     const controlRefused = refusal(this.consoleControlLive);
     if (controlRefused) {
+      this.consoleUserOff.add("control");
       this.toast("warn", `Keyboard & mouse ended: ${controlRefused}`);
       if (this.consoleControlRouteId) void this.disconnect(this.consoleControlRouteId);
       this.consoleControlRouteId = null;
@@ -4032,6 +4130,7 @@ class AppStore {
     }
     const clipboardRefused = refusal(this.consoleClipboardLive);
     if (clipboardRefused) {
+      this.consoleUserOff.add("clipboard");
       this.toast("warn", `Clipboard passthrough ended: ${clipboardRefused}`);
       if (this.consoleClipboardRouteId) void this.disconnect(this.consoleClipboardRouteId);
       this.consoleClipboardRouteId = null;
@@ -4055,12 +4154,37 @@ class AppStore {
     this.consoleUserOff.add("clipboard");
   }
 
+  /** Retry only on an explicit button press. Catalog updates and saved
+   * window restoration can still select the same input idempotently. */
+  activateConsoleInput(capId: string) {
+    if (capId !== this.consoleInput) {
+      this.setConsoleInput(capId);
+      return;
+    }
+    if (!this.consoleNodeId || this.isVideoPopped("cap:" + capId)) return;
+    const node = this.consoleNode;
+    if (!node?.online || this.consoleWaiting) {
+      this.reconcileOpenViewers();
+      return;
+    }
+    if (!this.consoleAccess(node).remote) {
+      this.toast("warn", "Remote control access is no longer available.");
+      return;
+    }
+    this.cancelConsoleAutoLegs();
+    void this.wireConsoleFirstVideo();
+  }
+
   setConsoleInput(capId: string) {
     if (this.consoleInput === capId) return;
     const cap = this.capability(capId);
     if (!cap || isApplicationCapability(cap)) return;
     this.consoleInput = capId;
     if (this.consoleNodeId) this.rememberDisplay(this.consoleNodeId, cap);
+    if (this.consoleWaiting) {
+      this.reconcileOpenViewers();
+      return;
+    }
     void this.applyConsoleVideo();
     if (this.consoleControl) this.rewireConsoleControl();
   }
@@ -4070,6 +4194,7 @@ class AppStore {
   private consoleVideoEpoch = 0;
 
   private async applyConsoleVideo() {
+    if (this.consoleWaiting || !this.consoleNodeId) return;
     const epoch = ++this.consoleVideoEpoch;
     this.consoleTuneActivation.reset();
     if (this.consoleVideoRouteId) {
@@ -4080,10 +4205,16 @@ class AppStore {
       // the sender frees its one H.264 lane per peer when the teardown
       // arrives, and channel order then guarantees the next screen takes
       // the lane over instead of racing it and landing on MJPEG.
-      await this.disconnect(old);
+      const teardown = this.disconnect(old);
+      this.retireViewer(teardown);
+      await teardown;
+    } else if (this.retiringViewer) {
+      // A second click can arrive while the first is still crossing IPC.
+      // Only the latest selection should make a new offer after it settles.
+      await this.retiringViewer;
     }
-    this.consoleVideoLive = null;
     if (epoch !== this.consoleVideoEpoch) return; // a newer switch took over
+    this.consoleVideoLive = null;
     const inp = this.consoleInput ? this.capability(this.consoleInput) : null;
     if (!inp || isApplicationCapability(inp)) {
       // No input to wire — the CEC support-console failure the field saw:
@@ -4171,7 +4302,7 @@ class AppStore {
    *  console (caps present at open) never enters here. Driven reactively
    *  by [`ConsoleHost`]'s effect over `consoleVideoInputs`. */
   ensureConsoleInput() {
-    if (!this.consoleNodeId || this.consoleInput) return;
+    if (!this.consoleNodeId || this.consoleWaiting || this.consoleInput) return;
     const first = this.launchInput(this.consoleNodeId);
     if (first) {
       this.consoleInput = first;
@@ -4258,7 +4389,7 @@ class AppStore {
    *  the clean design is that nothing ever flows that way. */
   toggleConsoleAudio() {
     const remote = this.consoleNodeId;
-    if (!remote) return;
+    if (!remote || this.consoleWaiting) return;
     if (this.consoleAudio) {
       if (this.consoleAudioRouteId) this.disconnect(this.consoleAudioRouteId);
       this.consoleAudioRouteId = null;
@@ -4287,7 +4418,7 @@ class AppStore {
    *  (the backend honours the share grant, so a shared "Control" actually
    *  drives the machine rather than lighting an inert route). */
   toggleConsoleControl() {
-    if (!this.consoleNodeId) return;
+    if (!this.consoleNodeId || this.consoleWaiting) return;
     if (this.consoleControl) {
       if (this.consoleControlRouteId) this.disconnect(this.consoleControlRouteId);
       this.consoleControlRouteId = null;
@@ -4343,7 +4474,7 @@ class AppStore {
    *  until you actually paste, so each machine keeps its own clipboard. */
   toggleConsoleClipboard() {
     const remote = this.consoleNodeId;
-    if (!remote) return;
+    if (!remote || this.consoleWaiting) return;
     if (this.consoleClipboard) {
       if (this.consoleClipboardRouteId) this.disconnect(this.consoleClipboardRouteId);
       this.consoleClipboardRouteId = null;
@@ -4557,7 +4688,7 @@ class AppStore {
    *  the route never lands and never heals. Here the leg is wired directly;
    *  if the far side really wouldn't allow it, the host rejects and the popout
    *  shows that. Returns the route id and whether this call created it. */
-  webVideos = $state<import("./browser/browser-windows").WebVideo[]>([]);
+  webVideos = $state<WebVideo[]>([]);
 
   openWebVideo(cap: Capability, parent?: string) {
     const machine = this.machineByAnyId(cap.node);
@@ -4613,6 +4744,7 @@ class AppStore {
     if (view.control) void this.disconnect(view.control);
     void this.disconnect(view.route, closeApp && !!view.control);
     this.appletCaps = this.appletCaps.filter(c => c.id !== cap && c.id !== cap.replace(":application:", ":app-control:"));
+    delete this.waitingPopouts[cap];
     if (!view.control) this.videoPopoutGone("cap:" + cap);
   }
 
@@ -4801,6 +4933,7 @@ class AppStore {
   async closeVideoPopout(closeApplication = false) {
     const key = this.videoPopoutKey;
     if (!key) return;
+    if (key.startsWith("cap:")) delete this.waitingPopouts[key.slice(4)];
     this.videoPopoutKey = null;
     this.videoPopoutLive = null;
     const owned = this.videoPopoutRouteId;
@@ -10122,7 +10255,7 @@ class AppStore {
   webPeers = $state.raw<string[]>([]);
   webProbe?: (peer:string) => Promise<number>;
   webDiskChange = $state.raw<{dir:string} | null>(null);
-  webLatency = $state.raw<Record<string,number>>({});
+  webLatency = $state<Record<string, number>>({});
   webLedger: ReturnType<typeof import("./browser/browser-ledger").createLedger> | undefined;
   webFleetPeers = $state<string[]>([]);
   webToolbox = $state<{peer: string; support: boolean} | null>(null);

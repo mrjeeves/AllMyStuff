@@ -38,7 +38,7 @@ export function browserMeshConfig(name, venue) {
   return { mesh, relay: relay.href, iceServers };
 }
 
-export function joinBrowserMesh(config, identity, { onStatus, onDevices, onChannel, onMeshFrame }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
+export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLatency, onChannel, onMeshFrame }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
   const controller = new AbortController();
   const peers = new Map();
   const devices = new Map();
@@ -73,10 +73,10 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onChann
         mesh: config.mesh, identity: profile, boot, peerId: id, iceServers: config.iceServers,
         initiate: Boolean(targetPeer || directPeers?.includes(id)), governance: !!onMeshFrame, denial,
         direct: (kind, fields) => venue.direct(id, kind, fields),
+        onLatency,
         onDevice: device => {
           if (controller.signal.aborted) return;
-          const previous = devices.get(id);
-          devices.set(id, { ...device, roundTripMs: device.roundTripMs ?? previous?.roundTripMs });
+          devices.set(id, device);
           onDevices(Array.from(devices.values()));
         },
         onChannel,

@@ -179,6 +179,8 @@ export interface InventorySummary {
 
 export interface MeshNode {
   id: string;
+  /** Peer process incarnation advertised by the installed node. */
+  boot?: number;
   label: string;
   /** The node's real machine hostname (from its scan / presence advert).
    *  When `label` is a user override that differs from this, the UI shows

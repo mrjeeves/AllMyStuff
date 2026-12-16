@@ -122,6 +122,19 @@ impl From<&tauri::window::Monitor> for WorkArea {
 }
 
 impl Frame {
+    /// The first geometry event can already be maximized or fullscreen.
+    /// Seed a normal-size frame on that display for the next launch.
+    pub(crate) fn on_display(origin: Position, size: (f64, f64)) -> Self {
+        Self {
+            position: Some(origin),
+            width: size.0.round() as u32,
+            height: size.1.round() as u32,
+            frame_width: 0,
+            frame_height: 0,
+            scale: 1.0,
+        }
+    }
+
     pub(crate) fn apply(self, app: &AppHandle, placement: &mut InitialPlacement) {
         self.apply_on_display(app, placement, None);
     }
@@ -189,7 +202,7 @@ impl Frame {
         primary: Option<WorkArea>,
         display: Option<Position>,
     ) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
-        let position = self.position?;
+        let position = self.position.or(display)?;
         let outer_width = self.width.saturating_add(self.frame_width);
         let outer_height = self.height.saturating_add(self.frame_height);
         let overlap = |area: &WorkArea| {
@@ -537,6 +550,35 @@ mod tests {
             .unwrap();
         assert_eq!(position, PhysicalPosition::new(-1520, 100));
         assert_eq!(size, PhysicalSize::new(517, 291));
+    }
+
+    #[test]
+    fn first_popout_already_fullscreen_targets_the_remembered_monitor() {
+        let primary = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1600,
+            height: 960,
+            scale: 1.0,
+        };
+        let wing = WorkArea {
+            x: -1600,
+            ..primary
+        };
+        let origin = Position {
+            x: wing.x,
+            y: wing.y,
+        };
+        let saved = Frame::on_display(origin, (880.0, 560.0));
+        let (position, size) = saved
+            .restore_position(&[primary, wing], Some(primary), Some(origin))
+            .unwrap();
+        assert_eq!(position, PhysicalPosition::new(-1600, 0));
+        assert_eq!(size, PhysicalSize::new(880, 560));
+        let (fallback, _) = saved
+            .restore_position(&[primary], Some(primary), Some(origin))
+            .unwrap();
+        assert!(fallback.x >= 0);
     }
 
     #[tokio::test]

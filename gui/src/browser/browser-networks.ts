@@ -43,6 +43,7 @@ export function createBrowserNetworks(options: {
   identity(): BrowserIdentity & BrowserIdentityInfo & { capabilities: Capability[] };
   active(address: BrowserMeshAddress): boolean;
   changed(): void;
+  latency(peer: string, ms: number): void;
   localStatus(value: LocalDiscovery): void;
   receive(peer: string, channel: string, payload: unknown, reply: (message: unknown) => boolean, source: ClaimSource, link: BrowserMeshSession): void;
   error(reason: unknown): void;
@@ -84,6 +85,7 @@ export function createBrowserNetworks(options: {
           options.localStatus({ phase, count: 0 });
           options.changed();
         },
+        onLatency: options.latency,
         onDevices(peers) {
           if (link !== local) return;
           link.peers = peers;
@@ -136,11 +138,11 @@ export function createBrowserNetworks(options: {
           }
           options.changed();
         },
+        onLatency: options.latency,
         onDevices(peers) {
           if (!current()) return;
           link.peers = peers;
-          const changes = mergeBrowserRoster(rosters.get(browserMeshKey(config))!,
-            peers.map(({ roundTripMs, ...peer }) => peer));
+          const changes = mergeBrowserRoster(rosters.get(browserMeshKey(config))!, peers);
           if (changes.length) void rememberBrowserPeers(config, changes).catch(options.error);
           options.changed();
         },

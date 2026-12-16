@@ -110,7 +110,7 @@
   // open-time pick can come up empty; pick reactively when they show up. Guarded
   // on nothing being selected, so it never overrides a manual pick.
   $effect(() => {
-    if ((!selectedId || !inputs.some((input) => input.id === selectedId)) && inputs.length > 0) {
+    if (!app.consoleWaiting && (!selectedId || !inputs.some((input) => input.id === selectedId)) && inputs.length > 0) {
       app.setConsoleInput(inputs[0].id);
     }
   });
@@ -431,8 +431,8 @@
   //
   // - DESKTOP: a horizontal bar across the top, with every monitor and
   //   camera as its own icon button (hover for the name; the active one
-  //   filled, a popped-out one hollow) plus a pop-out button for the
-  //   current screen — the mouse-and-hover world the old tab bar served.
+  //   filled, a popped-out one hollow). Hover to detach any input without
+  //   switching the main screen. Click the active one to retry video.
   // - PHONE: a vertical rail on the right edge — thumbable, clear of the
   //   top edge's system gestures — with the inputs folded into a Screens
   //   menu instead of a button row.
@@ -462,7 +462,46 @@
   // everywhere else.
   const vertical = mobileShell;
 
+  // The tray scrolls horizontally. Anchor the action outside its clipping
+  // area so it can drop below the hovered icon without shifting the bar.
+  let popoutAction = $state.raw<{ id: string; button: HTMLButtonElement; left: number } | null>(null);
+  let popoutButton = $state<HTMLButtonElement>();
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  const popoutInput = $derived(popoutAction && inputs.find(c => c.id === popoutAction?.id));
+
+  function dismissPopout() {
+    clearTimeout(hoverTimer);
+    popoutAction = null;
+  }
+  function leaveInput() {
+    clearTimeout(hoverTimer);
+    if (popoutAction) hoverTimer = setTimeout(dismissPopout, 150);
+  }
+  function showPopout(button: HTMLButtonElement, id: string, focus = false) {
+    dismissPopout();
+    if (!button.isConnected || !barWrapEl || barHidden || app.consoleWaiting ||
+        app.isVideoPopped("cap:" + id) || !(isTauri() || app.browserWorkspace)) return;
+    const rect = button.getBoundingClientRect();
+    const bar = barWrapEl.getBoundingClientRect();
+    const left = rect.left + rect.width / 2 - bar.left;
+    openMenu = null;
+    popoutAction = { id, button, left };
+    if (focus) void tick().then(() => popoutButton?.focus({ preventScroll: true }));
+  }
+  function hoverInput(e: PointerEvent, id: string) {
+    if (e.pointerType === "touch" || openMenu) return;
+    clearTimeout(hoverTimer);
+    if (popoutAction?.id === id) return;
+    const button = e.currentTarget as HTMLButtonElement;
+    popoutAction = null;
+    hoverTimer = setTimeout(() => showPopout(button, id), 1000);
+  }
+  $effect(() => {
+    if (!node || barHidden || app.consoleWaiting || (popoutAction && !popoutInput)) dismissPopout();
+  });
+
   function toggleMenu(m: MenuKind) {
+    dismissPopout();
     openMenu = openMenu === m ? null : m;
     openSub = null;
   }
@@ -498,6 +537,7 @@
   // menu — pointerdown, not click, so a touch that becomes a drag still
   // dismisses it.
   function onWindowPointerDown(e: PointerEvent) {
+    if (!(e.target instanceof Node && popoutButton?.contains(e.target))) dismissPopout();
     if (!openMenu) return;
     const t = e.composedPath()[0];
     if (t instanceof Node && barWrapEl?.contains(t)) return;
@@ -767,39 +807,6 @@
         nativeDecode = true;
       }
     }
-    let fbTick = 0;
-    let fbFailsSent = 0;
-    const fpsTimer = setInterval(() => {
-      fps = frameCount;
-      const inRate = inCount;
-      inFps = inRate;
-      decFps = decCount;
-      frameCount = 0;
-      inCount = 0;
-      decCount = 0;
-      recvMbps = (inBytes * 8) / 1e6;
-      inBytes = 0;
-      // Healthy: most of what arrives gets painted. Anything else is an
-      // anomaly worth wearing on the chip.
-      pipeDiag =
-        inRate > 2 && fps < inRate / 2
-          ? `in ${inRate}/s · out ${fps}/s · q ${queuePeek()}${decodeModeNote ? ` · ${decodeModeNote}` : ""}`
-          : "";
-      // The active decoder checks elapsed time without output, not paint
-      // cadence or a burst of calls awaiting their first event-loop turn.
-      stallKick();
-      // (Letterbox auto-detect no longer runs here — it samples the decoded
-      // frame from the paint path via maybeDetect(), so it never reads the
-      // live canvas and can't trigger Chromium's CPU-raster demotion.)
-      // Every other tick, report our decode health back to the streamer so
-      // it can adapt (receiver → sender). decode_fails is the delta since the
-      // last report; recv_fps is what we actually painted.
-      const fbRoute = app.consoleVideoLive;
-      if (fbRoute && ++fbTick % 2 === 0) {
-        void sendVideoFeedback(fbRoute, fps, decodeFails - fbFailsSent, queuePeek());
-        fbFailsSent = decodeFails;
-      }
-    }, 1000);
     if (windowed) {
       // The OS chrome's ✕ must tear the session's routes down too — the
       // close is held until they're on the wire (see onThisWindowClose).
@@ -820,9 +827,9 @@
     }
     return () => {
       mounted = false;
+      dismissPopout();
       unlistenClose?.();
       unlistenFileDrag?.();
-      clearInterval(fpsTimer);
       if (vv) {
         vv.removeEventListener("resize", onViewport);
         vv.removeEventListener("scroll", onViewport);
@@ -918,6 +925,39 @@
     let unwatchStatus: (() => void) | undefined;
     void app.loadDebugLogging();
     const stageStats = new VideoStageStats(performance.now());
+    let fbTick = 0;
+    let fbFailsSent = 0;
+    const fpsTimer = setInterval(() => {
+      fps = frameCount;
+      const inRate = inCount;
+      inFps = inRate;
+      decFps = decCount;
+      frameCount = 0;
+      inCount = 0;
+      decCount = 0;
+      recvMbps = (inBytes * 8) / 1e6;
+      inBytes = 0;
+      // Healthy: most of what arrives gets painted. Anything else is an
+      // anomaly worth wearing on the chip.
+      pipeDiag =
+        inRate > 2 && fps < inRate / 2
+          ? `in ${inRate}/s · out ${fps}/s · q ${queuePeek()}${decodeModeNote ? ` · ${decodeModeNote}` : ""}`
+          : "";
+      // The active decoder checks elapsed time without output, not paint
+      // cadence or a burst of calls awaiting their first event-loop turn.
+      stallKick();
+      // (Letterbox auto-detect no longer runs here — it samples the decoded
+      // frame from the paint path via maybeDetect(), so it never reads the
+      // live canvas and can't trigger Chromium's CPU-raster demotion.)
+      // Every other tick, report our decode health back to the streamer so
+      // it can adapt (receiver → sender). decode_fails is the delta since the
+      // last report; recv_fps is what we actually painted.
+      const fbRoute = route;
+      if (fbRoute && ++fbTick % 2 === 0) {
+        void sendVideoFeedback(fbRoute, fps, decodeFails - fbFailsSent, queuePeek());
+        fbFailsSent = decodeFails;
+      }
+    }, 1000);
     const stageTimer = setInterval(() => {
       const report = stageStats.snapshot(performance.now());
       if (app.debugLoggingEnabled) {
@@ -1235,6 +1275,7 @@
     });
     return () => {
       cancelled = true;
+      clearInterval(fpsTimer);
       clearInterval(stageTimer);
       document.removeEventListener("visibilitychange", resumeDecodeProgress);
       unwatch?.();
@@ -2075,6 +2116,12 @@
   // fullscreen next, then (the popover habit) closes the session; in a
   // window it closes the window too.
   function onWindowKey(e: KeyboardEvent) {
+    if (popoutAction && e.key === "Escape" && e.target === popoutButton) {
+      e.preventDefault();
+      popoutAction.button.focus({ preventScroll: true });
+      dismissPopout();
+      return;
+    }
     if (nativePointerLocked && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -2198,7 +2245,14 @@
   onblur={() => void releaseNativePointerLock()}
 />
 
-{#if node}
+{#if app.consoleWaiting && !node}
+  <div class="scrim" class:windowed>
+    <div class="screen">
+      <div class="screen-title">Waiting for device…</div>
+      <button onclick={() => void endSession()}>Close console</button>
+    </div>
+  </div>
+{:else if node}
   <div class="scrim" class:windowed>
     <div
       bind:this={consoleEl}
@@ -2301,7 +2355,12 @@
               </svg>
             </div>
           {/if}
-          {#if hasFrame}
+          {#if app.consoleWaiting}
+            <div class="screen">
+              <div class="screen-title">Waiting for device…</div>
+              <div class="screen-note">{selected?.label ?? displayName(node)} will reconnect automatically.</div>
+            </div>
+          {:else if hasFrame}
             <!-- the canvas above is the stage; a host-reported stall (the
                  remote display sleeping mid-session) banners over it. -->
             {#if videoRefused}
@@ -2387,7 +2446,7 @@
           aria-label={barHidden ? "Show console controls" : "Hide console controls"}
           onclick={toggleBar}>{vertical ? (barHidden ? "‹" : "›") : barHidden ? "▾" : "▴"}</button
         >
-        <div class="kvmbar" class:asleep={barHidden} role="toolbar" aria-label="Console controls">
+        <div class="kvmbar" class:asleep={barHidden} onscroll={dismissPopout} role="toolbar" aria-label="Console controls">
           <!-- svelte-ignore a11y_consider_explicit_label -->
           <button class="grip" title="Move the bar" onpointerdown={onGripDown}>⠿</button>
           <span class="vsep"></span>
@@ -2413,9 +2472,7 @@
             </button>
           {:else}
             <!-- …the desktop wears them on the bar: one icon per monitor
-                 and camera (hover for its name), the active one filled, a
-                 popped-out one hollow (click brings its video home), and
-                 a pop-out button for the screen being viewed. -->
+                 and camera. Hover any source to pop it out independently. -->
             <span class="vsep"></span>
             {#each inputs as inp (inp.id)}
               {@const inpPopped = app.isVideoPopped(`cap:${inp.id}`)}
@@ -2426,24 +2483,31 @@
                 class="kbtn input"
                 class:active={inp.id === selectedId && !inpPopped}
                 class:hollow={inpPopped}
-                title={inpPopped ? `${inp.label}: in its own window` : inp.label}
+                title={popoutAction?.id === inp.id ? undefined : inpPopped ? `${inp.label} · In its own window` :
+                  inp.id === selectedId ? `${inp.label} · Click to reconnect` : inp.label}
                 aria-label={inp.label}
-                onclick={() => app.setConsoleInput(inp.id)}
+                aria-pressed={inp.id === selectedId && !inpPopped}
+                aria-keyshortcuts={inpPopped ? undefined : "ArrowDown"}
+                onpointerenter={(e) => hoverInput(e, inp.id)}
+                onpointerleave={leaveInput}
+                onkeydown={(e) => {
+                  if (e.key === "ArrowDown" && !inpPopped) {
+                    e.preventDefault();
+                    showPopout(e.currentTarget, inp.id, true);
+                  }
+                }}
+                oncontextmenu={(e) => {
+                  if (!inpPopped) {
+                    e.preventDefault();
+                    showPopout(e.currentTarget, inp.id, true);
+                  }
+                }}
+                onclick={() => { dismissPopout(); app.activateConsoleInput(inp.id); }}
               >
                 {inputIcon(inp)}
                 {#if inp.default}<span class="kdef" title="Default input">★</span>{/if}
               </button>
             {/each}
-            {#if (isTauri() || app.browserWorkspace) && selected && !selectedPopped}
-              <button
-                class="kbtn"
-                title="Pop {selected.label} out into its own window"
-                aria-label="Pop {selected.label} out into its own window"
-                onclick={() =>
-                  selectedId &&
-                  void app.popOutConsoleInput(selectedId, nativeDecoderPreference)}>⧉</button
-              >
-            {/if}
           {/if}
           <span class="vsep"></span>
           {#if access.control}
@@ -2592,6 +2656,30 @@
           >
         </div>
 
+        {#if popoutAction && popoutInput && !app.isVideoPopped("cap:" + popoutInput.id)}
+          {@const source = popoutInput}
+          <button
+            bind:this={popoutButton}
+            class="popout-flick"
+            style:left={`clamp(1.1rem, ${popoutAction.left}px, 100% - 1.1rem)`}
+            title="Popout"
+            aria-label="Pop {source.label} out into its own window"
+            onpointerenter={() => clearTimeout(hoverTimer)}
+            onpointerleave={leaveInput}
+            onblur={dismissPopout}
+            onclick={() => {
+              const capId = source.id;
+              dismissPopout();
+              void app.popOutConsoleInput(capId, nativeDecoderPreference);
+            }}
+          >
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 2h5v5M14 2 7.5 8.5M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3" />
+            </svg>
+          </button>
+        {/if}
+
         <!-- The bar's menu — one at a time, opening to the LEFT of the
              bar (and nudged back on-screen when the bar sits near the
              top or bottom, see menuShift). -->
@@ -2733,7 +2821,7 @@
                     class:sel={inp.id === selectedId}
                     title={inpPopped ? `${inp.label}: in its own window` : inp.label}
                     onclick={() => {
-                      app.setConsoleInput(inp.id);
+                      app.activateConsoleInput(inp.id);
                       openMenu = null;
                     }}
                   >
@@ -2752,16 +2840,6 @@
                         e.stopPropagation();
                         app.askReturnVideo(`cap:${inp.id}`);
                       }}>⤓</button
-                    >
-                  {:else if (isTauri() || app.browserWorkspace) && !mobileShell}
-                    <button
-                      class="mside"
-                      title="Pop this video out into its own window"
-                      aria-label="Pop {inp.label} out into its own window"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        void app.popOutConsoleInput(inp.id, nativeDecoderPreference);
-                      }}>⧉</button
                     >
                   {/if}
                 </div>
@@ -3339,6 +3417,44 @@
   }
   /* Desktop input buttons: the active source filled like the old tabs;
      a popped-out one hollow — an outline where its picture used to be. */
+  .popout-flick {
+    position: absolute;
+    z-index: 2;
+    top: calc(100% + 4px);
+    transform: translateX(-50%);
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.15rem;
+    width: 2.15rem;
+    padding: 0;
+    background: #23172f;
+    color: #ff80c1;
+    border: 1px solid #ab4c89;
+    border-radius: 0.65rem;
+    box-shadow: 0 4px 12px #05030b66;
+    cursor: pointer;
+    animation: popout-flick 210ms cubic-bezier(.23, 1.54, .52, 1) both;
+  }
+  .popout-flick::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    width: 100%;
+    height: 10px;
+  }
+  .popout-flick:hover, .popout-flick:focus-visible {
+    background: #41213e;
+    border-color: #ff80c1;
+  }
+  @keyframes popout-flick {
+    from { opacity: 0; transform: translate(-50%, -10px) scale(0.94); }
+    to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .popout-flick { animation: none; }
+  }
   .kbtn.input {
     flex-shrink: 0;
   }

@@ -78,8 +78,8 @@
     <button aria-pressed={!managing} onclick={() => browse()}><Icon name="files" size={16}/>Browse</button>
     <button aria-pressed={managing} onclick={() => showDrives()}><Icon name="Drives" size={16}/>Drives</button>
   </div>
-  {#if !app.browserWorkspace}
   <button class="settings" title="Files settings" aria-label="Files settings" onclick={() => app.openSettings("files")}><Icon name="settings" /></button>
+  {#if !app.browserWorkspace}
   <button class="map" onclick={() => showDrives(true)}><Icon name="add" size={16}/>Map a drive</button>
   {/if}
 </header>

@@ -9,6 +9,7 @@
   let statusError = $state(false);
 
   onMount(() => {
+    if (app.browserWorkspace) return;
     void filesCanvasStatus()
       .then((value) => (status = value))
       .catch(() => (statusError = true));
@@ -19,7 +20,7 @@
   <h3>Files</h3>
   <p class="lead">Choose how Files looks on this device.</p>
 
-  <StorageSection />
+  {#if !app.browserWorkspace}<StorageSection />{/if}
 
   <section class="block">
     <div class="title">Default view</div>
@@ -37,14 +38,15 @@
 
     <label class="toggle">
       <input type="checkbox" checked={app.filesSettings.showPreview} onchange={(event) => app.updateFilesSettings({ showPreview: event.currentTarget.checked })} />
-      <span><b>Preview sidebar</b><small>Show previews and metadata beside the current folder.</small></span>
+      <span><b>Preview sidebar</b><small>{app.browserWorkspace ? "Allow a preview sidebar when there is room beside the folder." : "Show previews and metadata beside the current folder."}</small></span>
     </label>
     <label class="toggle">
       <input type="checkbox" checked={app.filesSettings.showHidden} onchange={(event) => app.updateFilesSettings({ showHidden: event.currentTarget.checked })} />
-      <span><b>Show hidden files</b><small>Follow this device's native hidden-file attributes.</small></span>
+      <span><b>Show hidden files</b><small>{app.browserWorkspace ? "Include names that start with a dot." : "Follow this device's native hidden-file attributes."}</small></span>
     </label>
   </section>
 
+  {#if !app.browserWorkspace}
   <section class="block">
     <div class="title">Fleet canvas</div>
     <p>Frames, nesting, item positions, and the sharing map sync across the fleet. View preferences above stay private to this device.</p>
@@ -57,6 +59,7 @@
     {/if}
     <button class="danger-link" onclick={() => (app.settingsTab = "danger")}>Manage tombstones in Danger Zone</button>
   </section>
+  {/if}
 </div>
 
 <style>

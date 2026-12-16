@@ -214,7 +214,7 @@ test("malformed, cancelled, disconnected and declined claims cannot admit a memb
   assert.equal(claims.busy(), false);
 });
 
-import { createLedger, currentFiles, fleetChannel, validPath } from "./browser-ledger.ts";
+import { createLedger, currentFiles, fleetChannel, fleetIndex, validPath } from "./browser-ledger.ts";
 import { createSitesClient } from "./browser-sites.ts";
 import { createToolboxClient } from "./browser-toolbox.ts";
 import { browserClipboard } from "./browser-clipboard.ts";
@@ -248,6 +248,20 @@ test("clipboard copy has to be solicited on a live route", async () => {
   await assert.rejects(pull,/disconnected/);
   clip.receive("route",{kind:"files",items:[],transfer:1});
   assert.equal(saved,false);
+});
+
+test("Fleetfiles badges count visible descendant files once across ledger versions", () => {
+  const entry = (path, counter, kind = "file") => ({ path, operation: "op" + counter, version: {actor:"host",counter},
+    kind, tombstone: kind === "delete", size: 1 });
+  const index = fleetIndex([
+    entry("Desktop/Notes",1,"directory"), entry("Desktop/Notes/old.txt",2), entry("Desktop/Notes/old.txt",3,"delete"),
+    entry("Desktop/Notes/today.txt",4), entry("Desktop/Notes/today.txt",5), entry("Notes/today.txt",6),
+    entry("Desktop/Notes/Plans/next.txt",7), entry("Desktop/Notes/Empty",8,"directory"),
+    entry("Desktop/Notes-archive/doc.txt",9),
+  ]);
+  assert.equal(index.fileCount("Desktop/Notes"),2);
+  assert.equal(index.fileCount("Desktop/Notes/Plans"),1);
+  assert.equal(index.fileCount("Desktop/Notes/Empty"),0);
 });
 
 test("Fleetfiles merges pages, hides the old path after a move and verifies fetched content",async () => {

@@ -188,8 +188,16 @@ export function fleetIndex(ledger: Entry[]) {
     }
   }
 
+  // Compute the same recursive file count shown by desktop once per snapshot.
+  const counts = new Map<string, number>();
   const children = new Map<string, string[]>();
-  for (const path of entries.keys()) {
+  for (const [path, entry] of entries) {
+    if (entry.kind === "file") {
+      for (let end = path.indexOf("/"); end > 0; end = path.indexOf("/", end + 1)) {
+        const folder = path.slice(0, end);
+        counts.set(folder, (counts.get(folder) ?? 0) + 1);
+      }
+    }
     const parent = path.slice(0,path.lastIndexOf("/"));
     const group = children.get(parent);
     if (group) group.push(path);
@@ -218,6 +226,7 @@ export function fleetIndex(ledger: Entry[]) {
   return {
     counter,
     get: (path: string) => entries.get(path),
+    fileCount: (folder: string) => counts.get(folder) ?? 0,
     list: (parent: string, cursor?: string) => ({ parent, ...page(children.get(parent) ?? [],cursor) }),
     search(query: string, cursor?: string) {
       const term = query.trim().toLocaleLowerCase();

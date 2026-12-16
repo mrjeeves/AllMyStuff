@@ -13,6 +13,8 @@ export function webFleetFiles(
   const {signal} = life;
   let all = new Map<string,Entry>();
   let index = fleetIndex([]);
+  // A page confirms which versions were listed, never which bodies are stored.
+  let reported = new Set<string>();
   let preferred = "";
   let writing = false;
   let pending: Promise<void> | undefined;
@@ -34,10 +36,14 @@ export function webFleetFiles(
     const live = hosts();
     const before = all.size;
     const available: string[] = [];
+    reported = new Set();
     replies.forEach((reply,i) => {
       if (reply.status !== "fulfilled" || !live.includes(peers[i])) return;
       available.push(peers[i]);
-      for (const entry of reply.value) all.set(entry.operation,entry);
+      for (const entry of reply.value) {
+        reported.add(entry.operation);
+        all.set(entry.operation,entry);
+      }
     });
     checked(available.length);
     if (!available.includes(preferred)) preferred = available[0] ?? "";
@@ -94,6 +100,10 @@ export function webFleetFiles(
   return {
     ready, refresh, publish, read,
     get index() { return index; },
+    listed(path: string) {
+      const entry = index.get(path);
+      return !!entry && reported.has(entry.operation);
+    },
     close() { life.abort(); },
     async list(parent: string, cursor?: string) { await ready; return index.list(parent,cursor); },
     async search(term: string, cursor?: string) { await ready; return index.search(term,cursor); },

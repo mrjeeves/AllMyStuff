@@ -18,7 +18,7 @@
   const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
     { id: "fleet", label: "Fleet", icon: "🔗" },
     { id: "font_size", label: "Font Size", icon: "Aa" },
-    ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
+    ...(!isMobile() || app.browserWorkspace ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "devices", label: "Devices", icon: "🖥" },
     { id: "chat", label: "Chat", icon: "💬" },
     { id: "notifications", label: "Notifications", icon: "🔔" },
@@ -40,7 +40,7 @@
     ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "⚠️" }] : []),
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "🛠️" }] : []),
   ].filter((tab) => !app.browserWorkspace ||
-    ["font_size", "fleet", "devices", "chat", "notifications", "agents"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
+    ["font_size", "fleet", "files", "devices", "chat", "notifications", "agents"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
 
   function close() {
     app.settingsOpen = false;
@@ -80,7 +80,7 @@
         {:else}
           <FleetSection />
         {/if}
-      {:else if app.settingsTab === "files" && !isMobile()}
+      {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
         <FilesSection />
       {:else if app.settingsTab === "devices"}
         <DevicesSection />

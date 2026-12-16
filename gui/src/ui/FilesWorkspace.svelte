@@ -8,7 +8,7 @@
   import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
   import Icon from "./tasks/Icon.svelte";
   import FileAvailability from "./FileAvailability.svelte";
-  import { fileActivity, syncLabel, type FleetfilesActivity, type StorageAction } from "../files-availability";
+  import { fileActivity, syncLabel, type Availability, type FleetfilesActivity, type StorageAction } from "../files-availability";
   import DriveUsageMeter from "./DriveUsageMeter.svelte";
   import {
     clientLog,
@@ -3480,14 +3480,23 @@
   }
 
   const onFleetfiles = $derived(map === "files" && !!(logicalDirectory || searchingFleet));
-  const deviceName = $derived(app.localNode?.label || "this device");
+  const deviceName = $derived(app.browserWorkspace ? "this browser" : app.localNode?.label || "this device");
   let sync = $state.raw<FleetfilesActivity | null>(null);
   const activity = $derived(fileActivity(transferOperations, sync));
   let syncError = $state("");
   let storageBusy = $state(false);
   let syncEpoch = $state(0);
   const storageSelection = $derived(context ? storagePaths(context.item) : []);
-  const itemStatus = (item: WorkspaceEntry) => sync?.items[item.logicalPath || ""];
+  function itemStatus(item: WorkspaceEntry): Availability | undefined {
+    const path = item.logicalPath;
+    if (!web || !path) return sync?.items[path || ""];
+    const checking = !!onlineHosts && !fleetCheck;
+    const listing = checking ? "checking" : onlineHosts && web.listed(path) ? "current" : "saved";
+    if (item.dir) return { state: "folder", files: web.index.fileCount(path), known: 0, pinned: false, listing };
+    const state = openingEntryIds.has(item.id) ? "downloading" : !onlineHosts ? "unavailable"
+      : listing === "current" ? "online" : "unknown";
+    return { state, listing, pinned: false };
+  }
 
   function storagePaths(item: WorkspaceEntry) {
     if (!item.logicalPath) return [];
@@ -4974,6 +4983,7 @@ function newTransferId(): string {
       </div>
       {#if status?.issue}<small class="ff-warning">{status.issue}</small>{/if}
     {/if}
+    {#if !app.browserWorkspace}
     <button class="pin-command" disabled={storageBusy || !status} onclick={()=>void storageAction(kept?"unpin":"pin",paths)}>
       <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 2 8 8m-2-2-4 4v3L3 8h3l4-4M7 11l-5 5"/></svg>
       {kept ? "Stop keeping offline" : "Keep available offline"}
@@ -4986,6 +4996,7 @@ function newTransferId(): string {
       <button disabled={storageBusy || !status || !!reason} title={reason || (!many && status?.bytes ? humanBytes(status.bytes) : undefined)} onclick={()=>void storageAction("free",paths)}>Free up space</button>
     </div>
     {#if reason}<small>{reason}</small>{:else if many || item.dir}<small>Kept files and pending changes stay here.</small>{/if}
+    {/if}
   </div>
 {/snippet}
 
@@ -4997,7 +5008,7 @@ function newTransferId(): string {
 
 <svelte:window onpointerdowncapture={dismissTransientMenus} onblur={() => dismissTransientMenus()} />
 
-<section class="files-workspace" class:task-browser={!!task} class:compact={task?.compact}
+<section class="files-workspace" class:web-files={!!app.browserWorkspace} class:task-browser={!!task} class:compact={task?.compact}
   class:storage-attention={storageAttention !== null}
   class:places-hidden={!showPlaces} class:preview-hidden={!showPreview}
   style={`--places-width:${placesWidth}px;--preview-width:${previewWidth}px`} role="application"
@@ -5018,10 +5029,9 @@ function newTransferId(): string {
     <button title="Forward" aria-label="Forward" disabled={currentRemoteDirectory !== null || historyIndex < 0 || historyIndex >= history.length - 1} onclick={() => browseHistory(1)}><Icon name="next"/></button>
     <button title="Up one folder" aria-label="Up one folder" disabled={fleetHome || (!!app.browserWorkspace && path === "/")} onclick={goUp}><Icon name="up" size={17}/></button>
     <button onclick={refreshWorkspace} title="Refresh" aria-label="Refresh"><Icon name="refresh" size={17}/></button>
-    {#if inWebFleet && (!onlineHosts || fleetBusy) && !openingEntryIds.size}
-      <span class="opening-status" role="status" title="Fleetfiles needs an online fleet computer for transfers">{fleetBusy ? "Saving…" : "Offline"}</span>
+    {#if openingEntryIds.size > 0 || fleetBusy}
+      <span class="opening-status" class:sr-only={!!app.browserWorkspace} role="status">{fleetBusy ? "Saving…" : "Opening…"}</span>
     {/if}
-    {#if openingEntryIds.size > 0}<span class="opening-status" role="status">Opening…</span>{/if}
     <input class="crumb" bind:value={address} onkeydown={navigateAddress} aria-label="Filesystem location" placeholder={computerHome ? "Device roots (not a filesystem directory)" : "Filesystem path"} spellcheck="false" />
     <div class="search-control">
       {#if task}<Icon name="search" size={15}/>{/if}
@@ -5073,12 +5083,16 @@ function newTransferId(): string {
         disabled={loading || fleetBusy || (inWebFleet && !onlineHosts)}><Icon name="upload" size={17}/></button>
     {:else}
     <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}><Icon name="popout" size={17}/></button>
-    <button class="ff-sync" class:active={activityOpen} aria-expanded={activityOpen}
+    {/if}
+    <button class="ff-sync" class:active={activityOpen} aria-expanded={activityOpen} aria-label="Activity"
       title="File transfers and Fleetfiles sync" onclick={() => activityOpen = !activityOpen}>
-      <Icon name="transfer" size={16}/> Activity
+      <Icon name="transfer" size={16}/><span>Activity</span>
       {#if syncError || sync?.mountError || activity.issues.length}<b class="ff-warning">!</b>
+      {:else if downloads || fleetBusy}<b>{downloads + Number(fleetBusy)}</b>
+      {:else if inWebFleet && (!onlineHosts || fleetCheck?.responded === 0)}<b class="ff-warning" title="Showing the saved list">!</b>
       {:else if activity.active.length || sync?.queued}<b>{activity.active.length || sync?.queued}</b>{/if}
     </button>
+    {#if !app.browserWorkspace}
     <button class:active={map === "sharing"} aria-pressed={map === "sharing"} aria-label="Sharing lens" title="Sharing lens"
       onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}><Icon name="sharing" size={17}/></button>
     {/if}
@@ -5194,8 +5208,7 @@ function newTransferId(): string {
     {:else if view === "details"}
       <div class="details" use:measureDetails onscroll={(event) => { detailsScrollTop = event.currentTarget.scrollTop; }}>
         <div class="detail-head" class:ff-list={onFleetfiles}><span>Name</span>
-          {#if inWebFleet}<b>Access</b><b>Version</b><b class="ff-date">Type</b><b class="ff-size">Size</b>
-          {:else if onFleetfiles}<b title={deviceName}>On {deviceName}</b><b>Fleet sync</b><b class="ff-date">Modified</b><b class="ff-size">Size</b>
+          {#if onFleetfiles}<b title={deviceName}>{web && task?.compact ? "Status" : "On " + deviceName}</b><b>Fleet sync</b><b class="ff-date">{web ? "Type" : "Modified"}</b><b class="ff-size">Size</b>
           {:else}<span>Date modified</span><span>Type</span><span>Size</span>{/if}
         </div>
         {#if detailWindowStart > 0}<div class="detail-spacer" style={`height:${detailWindowStart * DETAIL_ROW_HEIGHT}px`}></div>{/if}
@@ -5242,20 +5255,19 @@ function newTransferId(): string {
                 <span class="detail-label" title={displayName(item)}>{displayName(item)}</span>
               {/if}
             </span>
-            {#if inWebFleet}
-              <b class:ff-warning={!item.dir && !onlineHosts} title={item.dir ? "Browse the saved folder list" : onlineHosts ? "Download from the fleet when opened" : "Bring a fleet computer online to download"}>
-                {item.dir ? "Browse" : onlineHosts ? "On demand" : "Offline"}
-              </b>
-              <b>{item.namespaceVersion ?? "—"}</b>
-              <b class="ff-date">{fileType(item)}</b>
-              <b class="ff-size">{item.dir ? "—" : humanBytes(item.size)}</b>
-              {@render more(item)}
-            {:else if onFleetfiles}
+            {#if onFleetfiles}
               {@const status=itemStatus(item)}
               {@const label=syncLabel(status,sync?.goal??1)}
               <FileAvailability item={status}/>
-              <b class="ff-copies" class:ff-good={label==="Synced"} class:ff-warning={!!status?.issue || (!item.dir && label!=="Synced")} title={status?.issue||label}>{label==="Synced"?"✓ ":""}{label}</b>
-              <b class="ff-date" title={item.modified ? new Date(item.modified * 1000).toLocaleString() : ""}>{item.modified ? new Date(item.modified*1000).toLocaleDateString() : "—"}</b>
+              <b class="ff-copies" class:ff-good={label==="Synced"} class:ff-warning={!!status?.issue || (!web && !item.dir && label!=="Synced")}
+                title={status?.listing === "current" ? "A fleet computer listed this version during the last refresh." : status?.issue || label}>
+                {label==="Synced"?"✓ ":""}{label}
+              </b>
+              {#if web}
+                <b class="ff-date">{fileType(item)}</b>
+              {:else}
+                <b class="ff-date" title={item.modified ? new Date(item.modified * 1000).toLocaleString() : ""}>{item.modified ? new Date(item.modified*1000).toLocaleDateString() : "—"}</b>
+              {/if}
               <b class="ff-size">{item.dir ? "—" : humanBytes(item.size)}</b>
               {@render more(item)}
             {:else}
@@ -5312,7 +5324,7 @@ function newTransferId(): string {
             >
               <span class="file-icon" use:loadThumbnail={item} use:loadNativeIcon={item} style={`width:${grid.iconSize}px;height:${grid.iconSize}px;font-size:${grid.iconSize}px`}>
                 {#if thumbnails[item.id]}<img draggable={false} src={thumbnails[item.id]} alt="" />{:else if nativeIconFor(item)}<img draggable={false} src={`data:image/png;base64,${nativeIconFor(item)}`} alt="" />{:else}{icon(item)}{/if}
-                {#if !app.browserWorkspace && item.logicalPath}<FileAvailability item={itemStatus(item)} goal={sync?.goal ?? 1} compact/>{/if}
+                {#if item.logicalPath}<FileAvailability item={itemStatus(item)} goal={sync?.goal ?? 1} compact/>{/if}
               </span>
               {#if item.logicalPath}{@render more(item)}{/if}
               {#if editingItemId === item.id}
@@ -5333,7 +5345,9 @@ function newTransferId(): string {
                   oncontextmenu={(event) => event.stopPropagation()}
                 />
               {:else}
-                <span class="file-label">{displayName(item)}</span>
+                {@const name = displayName(item)}
+                {@const dot = app.browserWorkspace && !item.dir ? name.lastIndexOf(".") : -1}
+                <span class="file-label" title={name}>{#if dot > 0}{name.slice(0,dot)}<wbr/>{name.slice(dot)}{:else}{name}{/if}</span>
               {/if}
             </div>
           {/each}
@@ -5401,7 +5415,7 @@ function newTransferId(): string {
           </div>
           <h2>{displayName(selected)}</h2>
           <p>{selected.dir ? fileType(selected) : humanBytes(selected.size)}</p>
-          {#if !app.browserWorkspace && selected.logicalPath}{@render storageTools(selected,[selected.logicalPath])}{/if}
+          {#if selected.logicalPath}{@render storageTools(selected,[selected.logicalPath])}{/if}
           {#if preview?.kind === "text"}<pre>{preview.text}</pre>{/if}
           <dl>
             <dt>Location</dt><dd>{address}</dd>
@@ -5513,9 +5527,6 @@ function newTransferId(): string {
       <hr />
       {:else if web}
         <button onclick={() => { workspaceContext = null; removedFilter = ""; removedPaths = web!.index.removed(); }}>Restore removed files…</button>
-      {/if}
-      {#if app.browserWorkspace}
-        <button onclick={() => { workspaceContext = null; activityOpen = true; }}>Activity</button>
       {/if}
       <button onclick={() => { workspaceContext = null; toggleHidden(); }}>{showHidden ? "Hide hidden files" : "Show hidden files"}</button>
     </div>
@@ -5639,10 +5650,10 @@ function newTransferId(): string {
     {@const target = context.item}
     {@const native = nativeAction(target, selectedIds.size)}
     <div class="context-menu item-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
-      {#if !app.browserWorkspace && context.item.logicalPath}
+      {#if context.item.logicalPath}
         {@render storageTools(context.item, storageSelection)}
         <hr/>
-        {#if platform === "windows" && native}
+        {#if !app.browserWorkspace && platform === "windows" && native}
           <button class="shell-menu" disabled={openingEntryIds.has(target.id)} title={native === "direct" ? "Shift + right-click for the Windows context menu" : undefined}
             onclick={() => void nativeFileAction(target, "menu")}>
             <Icon name="list" size={16}/>
@@ -5984,6 +5995,19 @@ function newTransferId(): string {
   .task-browser.compact :is(.places,.preview) { width:min(17rem,88%); z-index:3; box-shadow:var(--shadow-lg); }
   .task-browser.compact .preview { justify-self:end; }
   .task-browser.compact .resize-edge { display:none; }
+  /* Give space back to the address and search fields before tools wrap. */
+  .task-browser:not(.compact) .webbar .search-control { flex:1 1 10.5rem; max-width:15rem; }
+  .task-browser:not(.compact) .webbar .crumb { flex:2 1 10rem; }
+  @container (max-width:57rem) {
+    .task-browser:not(.compact) .webbar .crumb { flex-basis:calc(100% - 12.5rem); }
+    .task-browser:not(.compact) .webbar .search-control { max-width:none; min-width:8rem; flex-basis:8rem; }
+  }
+  @container (max-width:41rem) {
+    .task-browser .webbar .ff-sync span { display:none; }
+  }
+  .web-files .file-tile { padding-inline:.1rem; }
+  .web-files .file-label { text-wrap:balance; }
+  .webbar .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .task-browser.compact .webbar {
     display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); grid-auto-flow:row;
     align-items:center; gap:.22rem; padding:.38rem .55rem;
@@ -5999,7 +6023,8 @@ function newTransferId(): string {
   .task-browser.compact .webbar .file-upload { grid-column:4; grid-row:3; }
   .task-browser.compact .webbar [title="New folder"] { grid-column:5; grid-row:3; }
   .task-browser.compact .webbar .workspace-menu-button { grid-column:6; grid-row:3; }
-  .task-browser.compact .webbar .opening-status { grid-column:3; grid-row:3; font-size:.72rem; white-space:nowrap; text-align:center; }
+  .task-browser.compact .webbar .ff-sync { grid-column:3; grid-row:3; padding:0; gap:2px; }
+  .task-browser.compact .webbar .ff-sync span { display:none; }
   .task-browser .context-menu { font-size:.84em; }
   .task-browser .mapped-drive-copy small,.task-browser .navigator-content p { color:var(--ink-soft); }
   @container (max-width:39rem) {
@@ -6028,6 +6053,11 @@ function newTransferId(): string {
   }
   @media (pointer: coarse) {
     .files-workspace .file-tile .ff-more {opacity:1}
+  }
+  @container files-area (width > 49rem) {
+    .web-files .details .ff-list {
+      grid-template-columns:minmax(8rem,1fr) 9.5rem 6.5rem 5rem 5.2rem 2rem;
+    }
   }
   .ff-list b { font-weight:550;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
   .ff-list .ff-date, .ff-list .ff-size {font-weight:450}
@@ -6099,5 +6129,7 @@ function newTransferId(): string {
       gap:.28rem;
     }
     .task-browser .ff-list > b:nth-child(2) {text-align:right}
+    .files-workspace.web-files .details .ff-list { grid-template-columns:minmax(0,1fr) 7.5em 1.75rem; }
+    .web-files .ff-list > b:nth-child(2) { text-align:left; }
   }
 </style>

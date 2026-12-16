@@ -1,17 +1,25 @@
 # Using AllMyStuff
 
-Start with the relationship that fits what you want to do.
+[Open AllMyStuff in your browser](https://allmystuff.works/app/) or
+[install the desktop app](https://allmystuff.works/download/) on Windows,
+macOS or Linux. You can get started without an account. This guide covers
+desktop v0.5.7 and the web app.
 
-- **Fleet** for devices you own together.
-- **Share** for giving another person specific access.
-- **Mesh** for private reachability without granting access.
-- **Room** for a shared session with several participants.
-- **Support** for a temporary remote help session.
+| I want to… | Start here |
+| --- | --- |
+| Use my phone to reach my PC | [Connect a phone](#connect-a-phone) |
+| Connect computers I own | [Start a fleet](#first-time-setup) or [add a computer](#add-a-computer-to-your-fleet) |
+| Use another computer from here | [Control the screen](#remote-control) or [open a terminal](#terminal) |
+| Get a file or work in a remote folder | [Browse files](#files-and-drives) or [map a drive](#map-a-drive-or-folder) |
+| Reach a private dashboard or database | [Map a service](#sites) |
+| Give someone ongoing access to specific resources | [Share with another person](#share-with-another-person) |
+| Give or receive temporary help | [Start a support session](#support) |
+| Send a message, share a file or start a call | [Open Chat](#chat) |
+| Have an agent work across my devices | [Set up the AllMyStuff skill](#agents) |
 
-The relationship determines which actions you can take on a device you see.
-This guide follows the current app on the main branch. Older releases may
-show different controls. See the [download page](https://allmystuff.works/download/)
-for installers.
+A **fleet** groups devices you own. A **mesh** helps devices find each
+other. Seeing a device on a mesh gives you no access to its files, screen
+or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 ## The main view
 
@@ -20,9 +28,10 @@ you used. Press **/** on Overview to search. The Tasks sidebar stays with
 you on **Devices** too. At the bottom, open **Meshes** for quick switches
 or **This Device** to rename this computer and check its connections.
 
-- **Quick access** starts with your Connect Number, a Performance preview,
-  and a shortcut to **Settings → Agents**. An [Always On](#always-on)
-  reminder can take the third spot until startup and the service are both on.
+- **Quick access** shows your Connect Number and a Performance preview.
+  On desktop, the third shortcut opens **Settings → Agents** or reminds you
+  to finish [Always On](#always-on) setup. In the web app, **Notifications**
+  shows [closed-app alert status](#chat-alerts-for-a-closed-browser).
   A shortcut you pin there takes priority.
 - **Recent** reopens a remote computer in its display chooser. Check the
   monitor and session mode before connecting. If the remembered monitor is
@@ -36,6 +45,9 @@ Compact (six). Choose a slot and search for a device, folder, drive,
 service, share, or action. You can pin the same computer twice with
 different displays. Choose **Done** to save on this computer or **Cancel**
 to discard edits. Switching to a smaller layout keeps the hidden slots.
+
+On a phone, drag the left sidebar to the right to see the task names.
+Tap a task to open it and close the sidebar.
 
 ### Devices and fleet grouping
 
@@ -63,6 +75,9 @@ to this computer and can be a few minutes behind.
 
 - **Known** explains why a device is listed, such as fleet membership,
   shared access or a saved device. Use **Manage fleet** for fleet members.
+- **Pending** means the private mesh has seen a device whose ID still
+  needs approval. Check its identity before approving it. **Offline** can
+  show a previously known computer by its last saved name.
 - **Discovered** shows devices seen on a mesh that have no other known
   relationship with you. **Save** remembers a device without granting access.
 - **Forget offline** applies only to the filtered discoveries in the
@@ -71,21 +86,64 @@ to this computer and can be a few minutes behind.
 
 ## First time setup
 
-Choose **Join my fleet** if another computer will claim this one.
-Choose **Start a fleet** if this computer will be the first one.
+Install AllMyStuff on a computer you want to reach while you're away.
+On macOS and Linux you can [install from a terminal](../README.md#install).
+Enable [Always On](#always-on) if you want the computer to stay available
+after you quit the app.
 
-- **Phone** – [Add your phone](../README.md#connect-your-browser).
-  Install the Home Screen app first, then name the devices and link them.
-- **Second computer** – Choose **Link another computer**. On that second
+On the first computer, choose **Start a fleet**. Then choose what to link.
+
+- **Phone** – Follow [Connect a phone](#connect-a-phone) below.
+- **Second computer** – Choose **Link another computer**. On the second
   computer, choose **Join my fleet**, name it and click **Make claimable**.
-  On the first computer, verify the second computer’s name, then click
-  **Review → Claim**. The first successful claim creates your fleet.
+  On the first computer, verify its name and click **Review → Claim**.
+  The first successful claim creates your fleet.
 - **Just this computer** – Choose **Link another computer → Start with just
   this computer**. Enter a computer name and your own name as the owner.
   Click **Start my fleet**.
 
-You can **Skip for now**. Use **Overview → Add phone** to link a phone
-later, or start a solo fleet under **Settings → Fleet**.
+If you choose **Skip for now**, you can start a solo fleet later under
+**Settings → Fleet**.
+
+### Connect a phone
+
+Keep the PC and phone open together. The first QR code opens the web app.
+The second links your phone to your fleet and should stay private.
+
+1. **On the PC**, choose **Start a fleet** during setup. If you already have
+   a fleet, open **Overview → Add phone** on the computer that owns it.
+2. **On the phone**, scan the first code with your camera or open
+   [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to
+   Home Screen**, then **open the new icon** and name the phone. A browser
+   tab can have a separate identity.
+3. **On the PC**, choose **I opened the app**. If prompted, name the PC
+   and choose **Show PC code**.
+4. **In AllMyStuff on the phone**, tap **Scan PC code**, allow camera access
+   and scan the private code on your PC.
+5. **On the PC**, enter the six digits shown on the phone and choose
+   **Add this phone**. Check **Devices** on the phone for your PC.
+6. To receive Chat and call invitations when the app is closed, tap
+   **Turn on notifications**, then **Allow**. Check which
+   [Always On computer will send alerts](#chat-alerts-for-a-closed-browser).
+
+**No camera?** Choose **Use an ID instead** on both devices. Enter the
+phone's full private ID on the PC. If **Add phone** is missing, use
+**Settings → Fleet → Claim a remote device** on the PC and choose
+**Claim device**. A nine-digit Connect Number is for [Support](#support)
+or [Sharing](#connect-two-fleets) and cannot pair your phone.
+
+### Use a browser as a device
+
+The [web app](https://allmystuff.works/app/) can start, join and manage a
+fleet without a local installation. Use a [remote claim ID or a shared
+mesh](#claim-a-remote-computer) to find another computer. The web app
+can’t scan your Wi-Fi network for nearby computers.
+
+Return using the same browser profile or Home Screen icon. The site stores
+this device’s identity, saved meshes and roster locally. **Clearing site
+data can erase them**, along with browser files and history. If this
+browser owns your fleet, arrange another way to manage it before clearing
+its data. Closing the app ends live sessions.
 
 ## Add a computer to your fleet
 
@@ -102,11 +160,6 @@ Install and open AllMyStuff on both computers on the same trusted network.
 The computer stops offering after a successful claim. Claim mode also
 ends on restart. Once claimed, the computer can leave the local network
 and stay in your fleet.
-
-The Windows installer includes Microsoft's signed Visual C++ runtime package
-for the mesh daemon and installs it automatically. The PowerShell installer
-downloads and verifies the same prerequisite. The app and node binaries also
-include their C/C++ runtime, including in portable downloads and self-updates.
 
 ### Claim a remote computer
 
@@ -155,10 +208,10 @@ Choosing **View only** for one session leaves the saved grant in place.
 Use a room in **Chat** when sharing an individual monitor or app for a session. A room's
 selected source does not create a durable grant.
 
-On desktop, Remote Control opens a window once its interface is ready. Selecting
-the same machine again restores its existing window or replaces an unresponsive
-one. If startup fails, the main window shows the error; choose Remote Control
-again to retry.
+On desktop, selecting the same computer again brings its console forward.
+If the computer goes offline, leave the console open. It will try to
+reconnect when the computer comes back. If startup fails before the window
+opens, check the error in the main window and select **Remote control** again.
 
 - Use the screen list to move between monitors. The default fit scales the
   whole monitor to the available space and preserves its aspect ratio.
@@ -171,14 +224,21 @@ again to retry.
   maximized or fullscreen state, even if you close that popout. In a browser,
   allow popups and screen placement if prompted. Choose **Restore fullscreen**
   if the browser needs another click.
-- Clipboard synchronization carries text, images, and files.
-- Drop a local file onto the remote desktop to transfer it.
+- On desktop, sync clipboard text, images and files or drop a local file
+  onto the remote desktop. In the web app, use
+  [Files & drives](#files-in-the-web-app) for file transfers.
 - Use **Relative Mouse** for games and other programs that capture relative
   movement. Hover over the mouse option beside the target icon and turn on
   **Auto-Hide Mouse** if you want a click in fullscreen to capture the pointer.
   The setting is off by default and applies across remote consoles. Press
   **Esc** to release the pointer.
 - Hide the toolbar when you need the full remote surface.
+
+**Viewing a browser device?** Keep the web app open on that device. In a
+browser that supports screen sharing, the person there must select **Choose
+what to share** and approve a screen, window or tab in the browser picker.
+They keep keyboard and mouse control. To allow remote input, install and
+connect the desktop app on the computer being controlled.
 
 Camera access is separate from screen sharing. Sharing remote control does not
 silently share a camera.
@@ -191,9 +251,51 @@ for session requirements and unattended-access limits.
 If the computer has an attached KVM, the console can also expose its screen,
 power menu, and install-media controls when your relationship permits them.
 
+## Terminal
+
+To run a command on another computer, open **Tasks → Terminal** on desktop
+or in the web app. Search for the computer and open its terminal. The
+computer must be online and you need fleet access or a **Terminal** grant.
+A **Remote Control** grant alone doesn't give you a shell.
+
+1. Before making changes, run `hostname` and `whoami`. Check the computer
+   and account that answered, especially when Always On is running.
+2. Choose **+** to start another shell. On desktop you can also press
+   **Ctrl+Shift+T**.
+3. To continue work already in progress, choose **Other Terminals** and
+   select an open shell on that computer. Everyone attached to that shell
+   sees the output and can type into it. Open a separate shell for
+   independent work.
+
+The browser can connect to a computer running AllMyStuff. To make a
+computer available as a terminal host, install the desktop app or the
+[headless node](#headless-machines) there.
+
+### Run a command with amst
+
+The desktop and headless installs include `amst`. List devices first.
+Replace `Studio-PC` with the device name from the list. Use quotes around
+a name containing spaces.
+
+```sh
+amst --list
+amst Studio-PC --run "hostname"
+amst Studio-PC --run "whoami"
+```
+
+For an interactive shell, run `amst Studio-PC`. Running `amst` without a
+target opens a shell on **this computer**. To rejoin a running shell, list
+the sessions and replace `term-3` below with the ID you want.
+
+```sh
+amst Studio-PC --sessions
+amst Studio-PC --attach term-3
+```
+
 ## Always On
 
-Open **Settings → Always On** or select the **Always On** reminder on
+On the computer you want to reach, open the desktop app and choose
+**Settings → Always On** or select the **Always On** reminder on
 **Tasks → Overview**. If both the service and app startup are off, the
 default Agents tile turns into a red Always On reminder. Yellow means part
 of the setup needs attention. Agents returns when both options are on.
@@ -227,8 +329,9 @@ firmware or a machine's sign-in screen.
 
 ## Sites
 
-Use **Tasks → Services** to reach a service on another computer. Sites maps
-TCP services such as web dashboards and PostgreSQL.
+Open **Tasks → Services** to reach a private dashboard, database or other
+TCP service. On desktop, Sites gives an app on your computer a local
+address for the service on the host.
 
 1. On the host, start the service and find it under **Local ports**.
 2. Give it a name and choose **Expose to fleet**. Check **Hosted** to
@@ -250,26 +353,49 @@ service are available. **Waiting** can also mean another local
 program is using the saved port. Choose **Unmap** to remove the local mapping
 or **Stop hosting** on the host to withdraw the exposure.
 
+In the web app, choose **Check HTTP service** on an available service to
+preview its response. This checks plain HTTP only. To expose a local port,
+map a service for another program or use a database client, use the
+desktop app.
+
 ## Files and drives
 
-**Tasks → Files & drives → Browse** opens **Fleetfiles**, your
-fleet-wide logical filesystem. Fleetfiles paths do not name a computer. The app
-keeps namespace and version knowledge on the fleet, places verified file bodies
-on allocated storage, and retrieves only the bodies you open when they are not
-already available locally.
+Open **Tasks → Files & drives**. Choose where you want to work.
 
-The Navigator starts at **Fleetfiles**. Use its folder tree without thinking
-about physical placement. Choose **Local copies** only when you deliberately
-want to inspect one device's native working tree; that view expands Devices and
-shows a **Local copies only** banner so it cannot be mistaken for the whole
-fleet.
+- **Browse → Fleetfiles** gives you one set of folders across the fleet. A file
+  can appear here before its contents are stored on this device. Opening it
+  fetches a verified copy from a device that has one.
+- [Browse a device directly](#browse-a-device-directly) to work with
+  the files on a particular computer, including folders outside Fleetfiles.
+- [Drives](#map-a-drive-or-folder) lets you open a shared folder again
+  or make it available to other desktop programs.
 
-The search chevron switches between **Search this Folder** and **Search
-Fleetfiles**. Fleetfiles search queries the indexed logical namespace across
-folders without reading file bodies. Results and large folders load as you
-scroll. The sidebar's **Mapped drives** section opens connected folders and
-groups **AllMyStuff** mappings separately from **Native mappings** added
-through the operating system. See [Map a drive or folder](#map-a-drive-or-folder).
+On desktop, **Browse** opens the Fleetfiles Navigator. Choose **Local
+copies** to inspect just the files held on one device. The **Local copies
+only** banner tells you when you're seeing that subset.
+
+Use the search chevron to switch between **Search this Folder** and
+**Search Fleetfiles**. Searching the fleet checks names across folders
+without downloading their contents. The **Mapped drives** section groups
+AllMyStuff mappings separately from **Native mappings** added through the
+operating system.
+
+### Files in the web app
+
+- **Fleetfiles** opens the fleet’s folders on demand. Keep a computer
+  with the files online. You can search, download, create folders, upload
+  new files and restore available versions through an authorized computer.
+- **This browser → Browser files** stores files in site data. Check the
+  upload button before choosing files. **Add files to this browser** keeps
+  them here. **Upload to Fleetfiles** sends them to the fleet. Download a
+  copy before clearing site data.
+- Under **Drives → Available to browse**, choose **Open** for a shared
+  folder. Choose **Save shortcut** to find it under **Saved shortcuts**
+  next time. **Remove shortcut** leaves the shared folder intact.
+
+Use the desktop app to keep synchronized copies on disk, allocate storage
+or mount a drive in the operating system. The following storage and sync
+controls apply to desktop installations.
 
 ### Keep a file on this device
 
@@ -355,7 +481,8 @@ select the gear on its card, and choose **Files**. If someone shared a
 specific folder or drive with you, use [Drives](#map-a-drive-or-folder) to
 mount that resource. That share does not provide a whole-computer browser.
 
-The **Files Browser** window transfers directly to and from the computer.
+On desktop, the **Files Browser** window transfers directly to and from
+the computer.
 Uploads read the selected file in small pieces,
 including files larger than 4 GB, and publish it after the host acknowledges
 the complete body and its length is checked. An existing file with the same
@@ -365,7 +492,7 @@ machines awake and the session open until the transfer finishes. If a lost
 connection prevents temporary-file cleanup, the failed transfer shows its
 path so it can be removed after reconnecting.
 
-Downloads stream straight to the receiving machine's Downloads folder.
+Desktop downloads stream straight to the receiving machine's Downloads folder.
 They require enough free space there; previews in the window have a separate
 10 MB limit. Fleetfiles transfers also require sufficient allocated Fleetfiles
 storage on the receiving fleet device.
@@ -424,10 +551,16 @@ details.
 
 ## Share with another person
 
-Use **Sharing** to give another fleet ongoing access. Every row is one
-of your computers. Each checked item is available to all current and future
-devices in the selected fleet. A shared mesh is enough to get started.
+Use **Sharing** on desktop to give another fleet ongoing access. Each row
+represents one of your computers. All current and future devices in the
+selected fleet can use each checked item. A shared mesh is enough to get started.
 You can also connect directly using a nine-digit Connect Number.
+
+For a temporary share in the web app, open **Sharing → Shared by you**
+and choose **+ New share**. Select a connected device, then **Choose files** or
+**Choose folder** and **Share read-only**. Only that device can read the
+selected files while the tab stays open. **Stop sharing** ends access.
+Copies already downloaded stay with the recipient.
 
 ### Connect two fleets
 
@@ -445,9 +578,9 @@ when you want to request a help session.
 
 ### Choose what to share
 
-Find the fleet by name, device or item. If two fleets use the same name,
-look for the device name or short ID underneath. Select the device count
-to see who belongs to the fleet.
+On desktop, find the fleet by name, device or item. If two fleets use the
+same name, look for the device name or short ID underneath. Select the
+device count to see who belongs to the fleet.
 
 - Check **Remote Control** or **Terminal** on a device row. Remote Control
   includes all screens, sound, keyboard, mouse and clipboard. For a
@@ -496,6 +629,13 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
 Choose **Edit venues** or **Edit meshes** to reveal settings for each
 entry. Open **Settings → Fleet** to manage your own fleet.
 
+To run your own connection servers, follow the
+[MyOwnMesh hosting guide](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).
+Use **Networking → Add venue** to enter the server addresses. Join the same
+mesh at that venue on both devices and test from separate networks.
+Check other enabled meshes and default servers too. Leaving signaling
+blank can let devices fall back to public servers.
+
 ## Chat
 
 Open **Tasks → Chat** and choose **My devices** or a fleet on a shared
@@ -505,6 +645,11 @@ request a direct connection, or **Turn on or join a mesh** to find fleets on
 a shared mesh. Choose a saved mesh or enter a mesh name or invite. Other
 people on that mesh can see your device. Open a chat from the results.
 Chat alone grants no device access.
+
+Chat messages use [hybrid post-quantum encryption](CHAT.md#protocol-for-review).
+[Check the mesh link](../README.md#hybrid-post-quantum-key-exchange)
+separately if you need to verify its protection. Native audio and video
+streams still use classical encryption.
 
 Expand a fleet to see its devices and who is online. Everyone in both
 fleets can read the conversation. Use **My devices** to send notes and files
@@ -534,25 +679,33 @@ Terminal or Support. Everyone in the conversation sees the card. Choose
 **Review sharing** to review permissions separately. Support still requires
 approval.
 
-The node encrypts the local Chat archive and search index. **Back up your
-profile before upgrading** if you need to run an older version again.
-Read [Chat security and compatibility](CHAT.md) for the migration, key
-storage and limits. Leave Always On running to receive messages when the
-desktop app is closed.
+On desktop, the node encrypts the local Chat archive and search index.
+**Back up your profile before upgrading** if you need to run an older
+version again. Read [Chat security and compatibility](CHAT.md) for the
+migration, key storage and limits. Leave Always On running to receive
+messages when the desktop app is closed.
 
-Choose **Start call** to open a room and send an invitation in Chat.
-Choose **Join** on the invitation. If you missed the live room invite,
-the host may need to approve you. The browser can join the text chat.
-Use the desktop app for voice and video. Live room chat and file offers
-belong to that session. The invitation stays in the saved conversation.
+### Start or join a call
+
+1. Open a conversation and choose **Start call**. AllMyStuff opens a
+   [room](#rooms) and posts an invitation in the conversation.
+2. On the receiving device, choose **Join** on the invitation. If you
+   missed the live invite, the host may need to approve you.
+3. Turn on the microphone or camera you want to use. **Voice and video
+   work in the web app** as well as on desktop. Allow access when the
+   browser asks. If **Share screen** is available, select what to share
+   in the browser picker.
+4. Hang up to leave. The invitation stays in Chat. Use the original
+   conversation for [files](#chat-attachments) and messages people will
+   need after the call.
+
+### Messages and conversation controls
 
 Choose the smiley beside the message box to search for emoji, browse
 categories or change the skin tone. You can also paste emoji or use your
 device’s emoji keyboard. A line containing only one to five emoji appears
 larger. Use **Shift+Enter** in Chat to start a separate line. Six or more
 emoji and lines that include text stay at the usual size.
-
-### Messages and conversation controls
 
 Hover over a message and choose **•••**, right-click it, or press and hold
 on a touchscreen. React, quote a reply, copy text or pin a message to
@@ -602,20 +755,23 @@ group and have them send a message to upgrade its membership.
 
 ### Chat attachments
 
-In a desktop fleet or group conversation, drop files onto the conversation,
-use the paperclip, or paste a screenshot into the message box. Review the
-attachments and press **Send**. Choose **Details → Files** to browse the full archive or
-**Details → Media** for images and videos.
+In a fleet or group conversation, choose the paperclip, select the files,
+review the attachments and press **Send**. You can also drop files onto the
+conversation or paste a screenshot. Find earlier attachments in **Details
+→ Files** and photos and videos in **Details → Media**.
 
-Chat saves a copy in **Fleetfiles → Desktop → Attachments**. Your fleet can
-open the copy from Fleetfiles. Other participants can download that file
-when a device in the sending fleet can supply it. They do not get access to
-the folder. Update both desktops to use attachment cards. Files offered in
-a live room still belong to that session.
+- **Sending from the web app** uses browser storage. Keep the app open and
+  connected while the recipient downloads the file. Clearing site data can
+  remove the browser copy.
+- **Sending from desktop** saves a copy in **Fleetfiles → Desktop →
+  Attachments**. Your fleet can open it from Fleetfiles. Other participants
+  can download that file when a device in the sending fleet can supply it.
+  They get access to the file alone.
 
-**Settings → Chat** and **Settings → Storage** edit the same **Attachment
-storage** limit. By default, Chat can use all remaining protected Fleetfiles
-space. A custom limit caps the total for that folder within your allocation.
+On desktop, **Settings → Chat** and **Settings → Storage** edit the same
+**Attachment storage** limit. By default, Chat can use all remaining
+protected Fleetfiles space. A custom limit caps the total for that folder
+within your allocation.
 If a batch runs out of space, make room in Files & Drives or adjust Storage.
 The unsent items stay in the conversation draft while the app is open.
 
@@ -633,7 +789,8 @@ by default while AllMyStuff is running, including in the tray. On mobile
 and in supported browsers, enable them there and allow the system prompt.
 Use **Send test notification** to check delivery without contacting anyone.
 Ordinary alerts need the app to be running and receiving messages.
-For Chat in a closed browser, you can also [pair a trusted computer](#chat-alerts-for-a-closed-browser).
+For Chat in a closed browser,
+[pair a trusted computer](#chat-alerts-for-a-closed-browser).
 
 Choose Chat, Support messages, and Support requests and decisions separately.
 Previews show the sender and message text wherever your system displays
@@ -672,25 +829,27 @@ grants access. Review the request and verify the code inside AllMyStuff.
 
 ### Chat alerts for a closed browser
 
-For a new phone, follow [Connect your browser](../README.md#connect-your-browser).
-The first square opens the web app. Scan the second square inside AllMyStuff
-to link it to your PC. If the five minutes run out, choose **New code** on
-the computer and scan again. To resume on your phone, go to **Settings → Fleet**.
+On a phone, [link the Home Screen app](#connect-a-phone) first. If you
+paired a tab instead, you may need to link the Home Screen app separately.
 
-Open AllMyStuff from the Home Screen before linking. A tab can be a
-different device. If you linked the tab first, the Home Screen app may
-ask you to link again. Allow notifications and wait for **Ready for Chat alerts**.
-The phone needs internet even when its screen is off. A call invitation
-triggers the same generic Chat alert as a message. Open Chat to join.
-The PC named there has accepted the phone’s subscription and is online.
-If it goes offline, wake it and open AllMyStuff. If you blocked alerts,
-allow them in your phone’s notification settings and reopen the app.
+1. Keep a trusted fleet computer online with [Always On](#always-on)
+   running so it can receive Chat when its desktop window is closed.
+2. In the web app, open **Overview → Notifications** or **Settings →
+   Notifications**. Enable notifications and allow the browser or system
+   prompt. If you previously blocked alerts, allow them in system or
+   browser settings first.
+3. Check **Chat** and **Chat when the app is closed**. The latter and
+   **Only alert in the background** are on by default. You still need
+   permission and a paired computer for closed-app delivery.
+4. Under **Send from**, leave **Automatic · Any PC** selected or choose a
+   specific computer. Choose **Pair sender** if offered. Look for **Ready
+   for Chat alerts** during setup or **Paired with** and an online computer
+   in Settings.
 
-**Always On**
-lets that computer receive Chat when you close its desktop window. In the
-web app, open **Settings → Notifications**, grant permission and enable
-**Chat** and **Chat when the app is closed**. Leave **Send from** on
-**Automatic** for available computers or choose a specific computer.
+To test, close the phone app, leave the phone connected to the internet
+and have someone send you a new Chat message. A call invitation triggers
+the same generic alert as a message. Open Chat to join. If all paired
+computers are offline, bring one back online and check its status.
 
 Your computer gives ordinary delivery a five-second head start. For a
 recent message still waiting for your browser, it can send an empty request
@@ -713,18 +872,21 @@ sending to it. No AMS notification server or incoming port is required.
 
 ## Rooms
 
-Open **Tasks → Chat → •••** and choose **Create room**, **Join with an ID**,
-or **Manage rooms**.
-Known rooms also appear on the device graph. Each shows whether you are in
-it and connects to the devices currently present. Select the room to join or
-reopen it.
+A room is the live part of a [Chat call](#start-or-join-a-call).
+For a separate session, open **Tasks → Chat → •••**. Choose **Create room**
+on desktop or **Start Call** in the web app. Use **Join with an ID** if
+someone gave you a room ID, or **Manage rooms** to reopen one you know.
 
-Create or join a room, then explicitly offer the screens, control, cameras,
-microphones, chat, or files needed for that session. Room access stays scoped
-to the room.
-
-For a private conversation with one other device, use **Room** on its graph
-card. AllMyStuff reuses the existing private room for that pair when possible.
+- Use the microphone and camera buttons to choose what you send.
+  With the call in focus, **M** toggles your microphone and **V** your camera.
+- **Room chat** is for the current session. On desktop, **Shared Files**
+  offers files for download while you’re present. Desktop also offers
+  system audio and a separate control option for eligible fleet members.
+  Leaving the room ends your participation and its temporary access.
+- In **Devices**, lines connect the room to participating devices.
+  Select the room to join or reopen it. Use **Private room** on a device
+  card to talk with that device. AllMyStuff reuses the private room for
+  that pair when possible.
 
 ## KVMs
 
@@ -747,8 +909,14 @@ will reboot into the media.
 
 ## Performance
 
-Open **Performance** to investigate a slowdown. **System** is the default
-and shows total device usage. Switch to **AllMyStuff** to isolate the
+**In the web app**, expand **Browser connections** to check latency to
+a connected computer, log connection changes while viewing or check site
+storage. **Keep site data** asks the browser to retain local data where
+supported. You can capture browser traffic here. To see system processes,
+hardware usage or temperatures, open Performance on the computer itself.
+
+**On desktop**, Performance opens in **System** by default and shows
+total device usage. Switch to **AllMyStuff** to isolate the
 impact of AllMyStuff and MyOwnMesh. The dashboard and popout remember
 your choice.
 
@@ -782,13 +950,21 @@ I/O also includes network and device operations.
    let the capture finish after two minutes. A partial result means some
    counters were interrupted or unavailable.
 
-The dashboard counts encoded screen and audio payloads separately from
-MyOwnMesh application and background frames. These rates exclude transport
-overhead. Use **Manage meshes** to review this computer's joined networks.
+Desktop counts encoded screen and audio separately from MyOwnMesh
+application and background frames, before transport overhead. The web app
+counts WebRTC data channel frames, including screen frames, and tracks
+signaling events separately. Expect different totals for the same session.
 
 ## Support
 
-Open **Tasks → Support**. Your Connect Number comes first. Select it to copy
+Open **Tasks → Support**. In the web app, choose **Help someone** to
+connect to another computer or **Get help** to receive a request. When
+receiving help in the web app, you can chat and, where supported, choose
+a screen to show. Keyboard and mouse control stay with you. For hands-on
+control or local diagnostics, run the desktop app on the computer receiving
+help.
+
+On desktop, your Connect Number comes first. Select it to copy
 the number. **Offer support** is on the right, or at the bottom on narrow
 screens. To help someone, enter your name and their nine-digit
 Connect Number. They review your request before a connection opens. Reconnect from
@@ -817,7 +993,7 @@ need attention and may leave items requiring manual intervention. Closing
 the Toolbox window does not cancel an active Fix All run. **Advanced**
 shows the individual tools alongside the Wizard.
 
-During a support session, the helper starts with Toolbox and chat. They
+When helping a desktop user, the helper starts with Toolbox and chat. They
 can open full remote control from chat if needed. On a compatible computer
 you have permission to control, **Remote control → Open Toolbox** also
 opens its tools directly. Supported remote applications run on that
@@ -845,8 +1021,8 @@ the appliance's shared approval window.
 
 ## This device and settings
 
-Select **This Device** at the bottom left of **Tasks** to manage the computer
-you’re using.
+On desktop, select **This Device** at the bottom left of **Tasks** to
+manage this computer.
 
 - Select the name or pencil to rename the device. Save an empty name to use the hostname.
 - Review its operating system, hardware, version, and identity.
@@ -860,6 +1036,11 @@ here. **Settings → Devices** manages remembered devices. Use **Font Size**
 for text scaling, **Files** for storage, **Agents** for skill installation,
 and **Performance** for sampling and popout settings. Open **Sharing** or
 **Support** directly from the Tasks sidebar.
+
+On Windows, the desktop installer includes Microsoft’s signed Visual C++
+runtime for the mesh daemon. The PowerShell installer downloads and verifies
+the same prerequisite. The app and node include their own C/C++ runtime,
+including in portable downloads and self-updates.
 
 ## Headless machines
 
@@ -895,14 +1076,17 @@ desktop installs and startup behavior. For a boot-time system installation on
 macOS or Linux, use `allmystuff service --system install` with administrator
 privileges. Run the Windows service installer from an elevated terminal.
 
-Use `amst <machine>` from another authorized device to open a terminal on it.
-In the app, open **Tasks → Terminal** and choose the device. In the terminal
-window, you can start a new shell or attach to an existing session.
+From another authorized device, [open a terminal](#terminal) and check the
+host name. For command-line access, use [amst](#run-a-command-with-amst).
 
 ## Agents
 
-If you already have AllMyStuff, open **Settings → Agents** and choose **Install
-skill** for a detected agent. **View skill** opens the source and **Copy setup
+The [published skill](https://allmystuff.works/SKILL.md) can update between
+app releases. Use it for the latest instructions, even if you installed
+the desktop app earlier.
+
+In the desktop app, open **Settings → Agents** and choose **Install skill**
+for a detected agent. **View skill** opens the source and **Copy setup
 prompt** gives you a message you can paste into your agent.
 
 To start from an agent before installing the app, paste this prompt:
@@ -996,7 +1180,12 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 
 | What you see | Try first |
 | --- | --- |
-| Missing hardware or connections | Use **Refresh** in the main toolbar. It rescans this computer and refreshes connections. |
+| The phone pairing code expired | Choose **New code** on the PC. Scan it from inside the [Home Screen app](#connect-a-phone). |
+| The browser can’t see a nearby PC | Use a [remote claim ID or shared mesh](#claim-a-remote-computer). Wi-Fi alone won't list nearby computers in the browser. |
+| The web app looks out of date | Reload the page. On a phone, scroll to the top and pull down until the refresh indicator is ready. The toolbar refresh reconnects devices. |
+| A monitor stopped updating | Wait for the computer to come back online or click the active monitor again to reconnect its video. |
+| No alerts with the phone locked | Check [closed-app alerts](#chat-alerts-for-a-closed-browser) for a paired PC that's online. |
+| Missing desktop hardware or connections | Use **Refresh** in the main toolbar. It rescans this computer and refreshes connections. |
 | One computer's details are stale | Use **Refresh** on its device card. Check that it is awake and online. |
 | A fleet appears twice | Check [Devices and fleet grouping](#devices-and-fleet-grouping) before changing membership. |
 | A drive is unavailable | Check the source, then choose **Refresh mapping** under **Files & drives → Drives**. |

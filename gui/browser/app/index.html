@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AllMyStuff · Browser app</title>
+  <meta name="description" content="Connect to your devices from this browser with AllMyStuff.">
+  <meta name="theme-color" content="#0a0914">
+  <!-- The shared UI loads its screenshots relative to the website root. -->
+  <base href="../">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="app/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AllMyStuff">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="assets/app-start.css">
+  <link rel="stylesheet" href="assets/home-screen.css">
+  <link rel="stylesheet" href="assets/pull-refresh.css">
+  <script src="assets/browser-app.js" type="module"></script>
+</head>
+<body>
+  <main id="startup">
+    <img src="favicon.svg" alt="" width="48" height="48">
+    <h1>AllMyStuff</h1>
+    <p role="status">Starting the browser app…</p>
+    <noscript>Enable JavaScript to use AllMyStuff in this browser.</noscript>
+    <nav><a href="https://allmystuff.works/">Home</a> · <a href="https://allmystuff.works/download/">Get the desktop app</a></nav>
+  </main>
+  <dialog id="home-screen" aria-labelledby="home-screen-title">
+    <header>
+      <img src="apple-touch-icon.png" width="44" height="44" alt="">
+      <div>
+        <small>AllMyStuff</small>
+        <h2 id="home-screen-title">Add to Home Screen</h2>
+      </div>
+    </header>
+    <div id="apple-steps" hidden>
+      <ol>
+        <li>Tap <strong><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V2m-4 4 4-4 4 4M8 10H4v12h16V10h-4"/></svg> Share</strong>.</li>
+        <li>Choose <strong>Add to Home Screen</strong>.</li>
+        <li>Keep <strong>Open as Web App</strong> on. Tap <strong>Add</strong>.</li>
+        <li>Open the new <strong>AllMyStuff</strong> icon.</li>
+      </ol>
+      <details>
+        <summary>Need help?</summary>
+        <p>Find <strong>Share</strong> in Safari’s page menu. If <strong>Add to Home Screen</strong> is missing, tap <strong>Edit Actions</strong>.</p>
+        <p>Already linked this browser? The Home Screen app may need its own link. Open the new icon before linking for Chat alerts and call invites.</p>
+      </details>
+    </div>
+    <ol id="browser-steps" hidden>
+      <li>Tap the <strong>⋮ menu</strong>.</li>
+      <li>Choose <strong>Add to Home screen</strong> or <strong>Install app</strong>.</li>
+      <li>Tap <strong>Install</strong>. Open <strong>AllMyStuff</strong>.</li>
+    </ol>
+    <ol id="desktop-steps" hidden>
+      <li>Look for <strong>Install</strong> in the address bar or the browser menu. In Safari, choose <strong>File → Add to Dock</strong>.</li>
+      <li>Confirm, then open the new AllMyStuff icon to finish setup.</li>
+    </ol>
+    <button class="btn primary" type="button" id="install-now" hidden>Install AllMyStuff</button>
+    <form method="dialog">
+      <button class="btn primary" autofocus>Got it</button>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,102 @@
+# Building the AllMyStuff web app
+
+The web app boots the same Svelte App, store and task views as desktop. It creates its own browser identity, joins meshes over WebRTC and stores state in IndexedDB. The site can serve it as static files. No desktop process, extension, prebuilt bundle or website checkout is required.
+
+## Build and run
+
+Use Node 22.18+ or 24, pnpm (the version in `gui/package.json`), Rust stable, Clang and llvm-ar. The C compiler must support WebAssembly for ring. Run these commands from the repository root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version '=0.2.122' --locked
+export CC_wasm32_unknown_unknown=clang
+export AR_wasm32_unknown_unknown=llvm-ar
+pnpm --dir gui install --frozen-lockfile
+pnpm --dir gui run build:browser
+pnpm --dir gui run test:browser
+python3 -m http.server 8769 --bind 127.0.0.1 --directory gui/dist-browser
+```
+
+Open [the local app](http://127.0.0.1:8769/app/). On Windows set the same compiler variables in PowerShell with `$env:CC_wasm32_unknown_unknown` and `$env:AR_wasm32_unknown_unknown` pointing to the LLVM executables. Set `WASM_BINDGEN` for a CLI outside PATH. The builder checks the exact CLI version against the Rust dependency before compiling.
+
+For a released build, check out its tag first. This source first appears after v0.5.6. To reproduce the first recovered release, use the commit that adds this directory. Build from a clean checkout with both Cargo lockfiles and the frozen pnpm lockfile. Run `pnpm --dir gui test`, `pnpm --dir gui check` and `cargo test --locked -p allmystuff-browser-core` for the source tests.
+
+## What gets published
+
+CI builds and tests the browser app on pull requests and uploads **allmystuff-browser**. No deployment happens in this repository. Serve the contents of `gui/dist-browser/` at the origin root under HTTPS with the WASM MIME type `application/wasm`. The entry point is `/app/`. The host provides the marketing homepage and download page.
+
+For allmystuff.works, replace the generated `app/runtime/` directory as a unit and copy the other emitted files to the matching site paths. Keep the site's unrelated pages and assets. The source in `gui/browser/` supplies the installable shell, icons, styles, pull-to-refresh behavior and notification worker. It has no compiled runtime inputs. Avoid editing bundled code or applying a separate version override. The published 0.5.6 site's old adapter and adapter-specific checks must retire together on its next runtime update.
+
+## Code shared with the desktop
+
+- `gui/src/browser-app.svelte.ts` wires the browser transports and storage to the shared UI. The normal `pnpm dev` demo is separate.
+- `crates/allmystuff-browser-core` builds the profile, messages, routes and media frames using the workspace version and the graph, protocol, session, mobile core and Support crates. Fleet network IDs come from the same function as the native node.
+- `crates/browser-chat-v2` shares the node’s Chat wire implementation. It has its own Cargo resolution because the TLS adapter and Chat require incompatible versions of the kem crate. Both builds target WebAssembly and use the same binding generator.
+- The MyOwnMesh desktop daemon depends on OS services. The browser implements venue signaling, channel framing and WebRTC in JS. The portable Rust roster verifier and TLS adapter track the protocol in the release pinned by `.myownmesh-rev`. Review those ports on mesh updates. Browser startup verifies stored membership as incoming data and saves canonical repairs under a revision check.
+- The runtime tests exercise the generated JS and both WASM modules with disposable keys. They cover version parity, fleet repair, Chat authentication, group revisions, notification delivery and H.264 and Opus negotiation. Media negotiation tests do not exercise physical cameras or external relays.
+
+## Browser boundaries
+
+Clearing site data can erase this device’s keys, roster, downloads and history. Closing the tab ends live sessions. A browser can found, administer or join a fleet. Use a shared mesh or a remote claim ID. The optional Local discovery adapter requires a compatible LAN bridge. This build does not ship a bridge or provide native mDNS discovery.
+
+Direct remote control, terminal and files use the target's existing permissions. Incoming Support uses chat and a user-selected screen. Browser storage and drive shortcuts stay within this origin. A tab cannot provide OS mounts, unattended access or system-wide input injection. Chat uses the same call routes as desktop, subject to media permissions and codec availability. Closed-app alerts require supported Web Push, permission and a trusted Always On sender.
+
+## Command inventory
+
+`Connected` has an implementation of the operation. `Adapted` covers a
+subset or uses a different mechanism, sometimes shared UI state instead of
+an invoke handler. `Gap` needs implementation. `Native` denotes a local OS,
+service or IPC operation. These are classifications by intent, not a count
+of passing end-to-end tests. The contract test checks inventory drift
+against both Tauri and the node dispatcher.
+
+| Status | Area | Browser behavior | Desktop and node names |
+| --- | --- | --- | --- |
+| Connected | Identity and meshes | Browser identity, mesh configuration, venues, relay connections and remembered peers. Export downloads a JSON file. | `mesh_identity`, `mesh_identity_set_label`, `mesh_config_show`, `mesh_networks`, `mesh_network_add`, `mesh_network_remove`, `mesh_network_update`, `mesh_network_export_file`, `mesh_peers`, `mesh_roster_list`, `mesh_roster_remove`, `network_set_enabled`, `disabled_networks`, `forget_node` |
+| Adapted | Refresh and status | The browser owns its live catalog. Reconnect can renew the indicated peer or network. | `network_reconnect`, `mesh_status`, `session_snapshot` |
+| Connected | Fleet membership | The owner enters the browser claim code. WASM verifies the signed roster and the browser can leave. | `set_claimable`, `owned_roster`, `fleet_leave` |
+| Connected | Peer controls | Shared Rust command builders. Changes go to authorized peers, which decide whether to act. | `refresh_node`, `site_remote_list`, `site_remote_set_exposed`, `kvm_attach`, `kvm_detach`, `kvm_mesh_add`, `kvm_mesh_remove`, `upgrade_node`, `restart_node`, `restart_device` |
+| Connected | Remote sessions | Shared route offers, responses, teardown, display, camera, H.264 and Opus reception, MJPEG and PCM fallback, feedback and keyboard/mouse output. These use callbacks in place of IPC polling. | `connect_route`, `disconnect_route`, `send_input`, `video_watch`, `video_unwatch`, `video_refresh`, `video_feedback`, `tune_route`, `term_send`, `term_watch`, `term_unwatch`, `terminal_sessions` |
+| Adapted | Support | Dial, accept, deny, chat and share a user-selected screen. Receiving is view-only. Chat and call state are scoped to the browser. | `cec_dial`, `cec_dial_node`, `cec_cancel_dial`, `cec_approve`, `cec_deny`, `cec_chat_send`, `cec_online`, `cec_status`, `cec_pending`, `cec_revoke`, `cec_dialed`, `cec_set_label`, `cec_forget_node` |
+| Connected | Files | Read and write through authorized peer routes. The host enforces the effective scope of a folder grant. | `file_send`, `file_watch`, `file_unwatch` |
+| Adapted | Browser storage | IndexedDB files, previews, downloads, clipboard for file operations, a single undo/redo step and local canvas. No replication to other fleet members. | `local_file_locations`, `local_file_list`, `local_file_mkdir`, `local_file_rename`, `local_file_trash`, `local_file_preview`, `local_file_open`, `local_file_operation_apply`, `local_file_operation_state`, `local_file_operation_undo`, `local_file_operation_redo`, `local_file_clipboard_get`, `local_file_clipboard_set`, `files_canvas_snapshot`, `files_canvas_apply`, `fleetfiles_local_desktop` |
+| Adapted | Transfers and drives | Browser uploads and downloads, folder bookmarks and browsing. These do not mount OS drives or use the desktop transfer queue. | `drive_map`, `drive_mappings`, `drive_unmap`, `file_download`, `file_download_cancel`, `file_transfer_start`, `file_transfer_cancel`, `folder_open`, `folder_open_on` |
+| Adapted | Performance | Browser transport counters and capture. The graph uses in-memory samples. No system CPU, GPU or temperatures. | `traffic_capture`, `performance_sample`, `performance_history` |
+| Adapted | Windows and logging | Shared views open in the page. Diagnostic messages go to the developer console. | `open_cec_window`, `open_console_window`, `open_files_window`, `open_files_workspace_window`, `open_terminal_window`, `client_log` |
+| Connected | Fleet ownership | Start, rename, claim an authenticated peer on an active mesh or by remote claim ID, and remove members. The browser signs with its own stored identity. WASM verifies the signed changes. | `fleet_start`, `fleet_set_name`, `claim_node`, `claim_via_code`, `fleet_kick` |
+| Adapted | Public claims | Local offers stay on the LAN. Remote offers use a code unless explicitly shared on joined meshes. Offers expire after five minutes. | `set_public_claims` |
+| Connected | Fleet roles | The owner can sign a manager promotion or demotion. Every edit is verified against the preceding roster. | `fleet_grant_role`, `fleet_revoke_role` |
+| Connected | Mesh actions | Use the shared phrase generator. Reconnect a link or a saved mesh without resetting unrelated meshes. | `mesh_network_id_generate`, `mesh_network_reconnect` |
+| Adapted | Fleetfiles browsing | On-demand ledger reads, search, version history, SHA-256 verified bodies, automatic host selection and downloads. No permanent replica. | `fleetfiles_logical_list`, `fleetfiles_logical_search`, `fleetfiles_version_history`, `fleetfiles_materialize`, `files_namespace_list`, `fleetfiles_recover_body` |
+| Adapted | Fleetfiles changes | Create a folder, upload a new file or restore a recoverable version via an authorized host. No destructive edits or namespace migration. | `files_namespace_mutate`, `fleetfiles_restore_version` |
+| Adapted | Share from this browser | Offer a read-only selection of files to a connected peer, browse incoming grants, stop offers and close active routes. No background folder service. | `share_grant`, `share_revoke`, `folder_share`, `folder_unshare`, `folders` |
+| Adapted | Browse a drive | Open a granted folder, save a shortcut and reopen or refresh the view without an OS mount. | `drive_map_from`, `drive_refresh` |
+| Connected | Room messages | Use the Rust wire codec, host-owned room roster and existing Rooms UI for invites, chat, knocks and join or leave messages. | `room_send` |
+| Adapted | Room views | Open the shared room panel and chat in the tab. | `open_room_window`, `open_chat_window` |
+| Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |
+| Adapted | Toolbox workspace | Open the shared Toolbox in the tab, including approved Support sessions with control access. | `open_toolbox_window` |
+| Adapted | Service checks | Read-only HTTP preview over a Sites route for an advertised service. Includes KVM version and host power where the API allows it. No TLS, credentials or local listener. | `kvm_api` |
+| Adapted | Clipboard | Explicit clipboard actions for text, PNG and files on authorized routes. Browser permissions and transfer limits apply. | `clipboard_drop`, `clipboard_paste`, `clipboard_pull` |
+| Adapted | Remote windows | Browser pop-outs or embedded viewers for monitors and applications. Remember bounds when the browser permits it. No automatic reopening of multiple windows. | `record_console_window`, `saved_console_popouts`, `open_video_window`, `set_application_window_size` |
+| Adapted | Support history | Bounded local technician chat history with clearing. Incoming user chats remain session scoped. | `cec_chat_history` |
+| Adapted | Browser preferences and diagnostics | Local Auto-Hide Mouse preference, in-memory connection events, on-demand peer latency and a site storage estimate. No daemon logs or process counters. | `auto_hide_mouse_preference`, `debug_logging_get`, `debug_logging_set`, `link_status` |
+| Gap | Fleet administration | MFA, service profiles and topology changes require additional protocol support. | `fleet_mfa_disable`, `fleet_mfa_enroll`, `fleet_mfa_status`, `fleet_service_profiles`, `fleet_set_hubs` |
+| Gap | Governance | General mesh governance is distinct from the closed fleet roster. | `mesh_governance_deny`, `mesh_governance_grant_role`, `mesh_governance_mfa_disable`, `mesh_governance_mfa_enroll`, `mesh_governance_mfa_status`, `mesh_governance_propose_kind`, `mesh_governance_revoke_role`, `mesh_governance_sign`, `mesh_governance_spawn_split`, `mesh_governance_state`, `mesh_governance_withdraw`, `mesh_roster_approve` |
+| Gap | FleetFiles | No storage assignments, canvas reconciliation or permanent replica management. | `files_canvas_purge_tombstones`, `files_canvas_status`, `files_namespace_adopt`, `fleet_storage_local_volumes`, `fleet_storage_set_allocation`, `fleet_storage_set_device_role`, `fleet_storage_set_policy`, `fleet_storage_status` |
+| Adapted | Forget shares | Removes received grants on this browser. The owner can offer them again. | `share_stop` |
+| Gap | Sharing | Requesting a new share from a different source device still requires the desktop workflow. | `folder_share_from` |
+| Connected | Call scope | Limit media to confirmed members. | `room_scope_leave`, `room_scope_set` |
+| Gap | Call files | Native room file offers. | `room_set_share_peers`, `room_share_files`, `room_unshare` |
+| Gap | Toolbox and hardware | USB reassignment and remote removable media require a dedicated adapter. | `kvm_media_stage`, `kvm_media_unmount`, `kvm_usb_reassign_here`, `kvm_usb_reassignments` |
+| Native | Services, hardware and updates | The browser cannot manage its own native installation or inspect local machine state. | `agent_skill_install`, `agent_skill_integrations`, `autostart_get`, `autostart_set`, `component_repair`, `component_status`, `host_wifi_scan`, `machine_disks`, `machine_specs`, `machine_temps`, `node_version`, `request_update`, `restart_app`, `restart_self`, `scan_full`, `scan_self`, `service_install`, `service_restart`, `service_start`, `service_status`, `service_stop`, `service_uninstall`, `update_apply`, `update_check`, `update_latest_version`, `update_relaunch`, `update_set_prefs`, `update_status`, `performance_pawnio`, `performance_temperatures` |
+| Native | Host mounts and listeners | Peer Sites can be managed. Binding a local TCP port, exposing a process or mounting a system drive requires a host. | `native_drives`, `local_file_mapped_drives`, `site_exposed`, `site_map`, `site_mappings`, `site_scan`, `site_set_exposed`, `site_unmap` |
+| Native | Filesystem shell and transfers | OS watchers, shell actions and native transfer queue. | `file_open_cache`, `file_operation_dismiss`, `file_transfer_operations`, `file_transfer_scan`, `local_directory_unwatch`, `local_directory_watch`, `local_file_context_menu`, `local_file_icon`, `local_file_operation_dismiss`, `local_file_transfer_cancel`, `local_file_transfer_operations`, `local_file_transfer_scan`, `local_file_transfer_start` |
+| Gap | Support extensions | Standing assistance and the full grant and viewing directory require additional support protocol work. | `cec_ask_help`, `cec_grants`, `cec_help_list`, `cec_help_watch`, `cec_viewing`, `device_support` |
+| Gap | Preferences and diagnostics | Destructive reset and desktop-only Labs remain unavailable. | `factory_reset`, `labs_set`, `reset_networking` |
+| Native | Performance window and service | Browser sampling runs on the page. No separate OS window or service sampler. | `open_performance_destination`, `open_performance_window`, `performance_heartbeat`, `performance_sampling`, `performance_settings`, `resize_performance_window`, `set_performance_foreground`, `set_performance_sampling`, `set_performance_settings` |
+| Native | Process boundaries | Desktop IPC polling, native window coordination and process lifecycle have no direct counterpart in the page. | `file_poll`, `report_upgrade_status`, `retain_route`, `route_dials`, `runtime_owner`, `term_poll`, `video_poll`, `window_behavior_get`, `window_behavior_set`, `yield_runtime` |
+| Adapted | Chat | Encrypted messages, groups, attachment transfers, calls and invitations. | `chat_action` |
+| Adapted | Notifications | Web notifications and browser history. | `show_os_notification`, `dismiss_chat_notifications` |
+| Adapted | Shared connections | Browser grants and file transfers. | `sharing_connection` |
+| Native | Local storage and chrome | Native sync activity, filesystem storage actions and window decorations. | `fleetfiles_activity`, `fleetfiles_storage_action`, `titlebar_event` |
+| Gap | Public offer | Desktop one-time offers. | `offer_public_once` |

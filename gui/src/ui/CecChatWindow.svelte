@@ -8,16 +8,21 @@
 
   // The customer this window is a chat for — their node id, the key the whole
   // chat plane (`cec_chat_send` / `cec://chat`) is keyed by.
-  let { peer, embedded = false, onClose }: { peer: string; embedded?: boolean; onClose?: () => void } = $props();
+  let { peer, embedded = false, receiving = false, onClose }: {
+    peer: string; embedded?: boolean; receiving?: boolean; onClose?: () => void;
+  } = $props();
 
   // The dialed-customer row behind this chat: the display name, their number
   // (for Rename) and node id (for Connect / Remove). Absent for a beat until
   // loadCec lands — everything degrades to the bare peer id meanwhile.
   const cust = $derived(app.cecPeerFor(peer));
   const device = $derived(app.machineByAnyId(peer));
-  const title = $derived(cust ? app.cecCustomerName(cust) : "Device");
-  const online = $derived(cust?.online === true);
-  const thread = $derived(app.chatThread(peer));
+  const title = $derived(receiving ? app.browserReceivingSupport.technician?.agent_name || "Support technician"
+    : cust ? app.cecCustomerName(cust) : "Device");
+  const online = $derived(receiving ? app.browserReceivingSupport.technician?.tech === peer : cust?.online === true);
+  const thread = $derived(receiving ? app.browserIncomingChat : app.chatThread(peer));
+  const browser = $derived(!!app.browserWorkspace);
+  const screenReady = $derived(!browser || (app.isCecCustomer(peer) && app.catalog.capabilities.some(cap => cap.media === "display" && cap.flow !== "sink" && app.isSameMachine(cap.node, peer))));
 
   // Is a live console session for THIS customer open *in this same store*?
   // Each pop-out window boots its own store and the console opens in its own
@@ -41,12 +46,13 @@
   }
 
   onMount(() => {
+    if (receiving) return;
     if (!embedded) void app.init();
-    void app.loadCec();
+    if (!browser) void app.loadCec();
     void app.loadChatHistory(peer).then(scrollToEnd);
     app.markChatRead(peer);
     // Keep the dialed customer's live `online` state fresh while open.
-    return app.watchCecPresence();
+    return browser ? undefined : app.watchCecPresence();
   });
 
   // Stamp / refresh the OS window title as the customer name resolves, and
@@ -63,7 +69,12 @@
   function send() {
     const body = draft.trim();
     if (!body) return;
-    void app.sendChat(peer, body);
+    if (receiving) {
+      if (!app.browserSupportReceiver?.sendChat(body)) {
+        app.toast("warn", "Couldn't send the message. Check that Support is connected and the message is under 4 KB.");
+        return;
+      }
+    } else void app.sendChat(peer, body);
     draft = "";
   }
 
@@ -117,13 +128,13 @@
   }
 </script>
 
-<div class="chat-window">
+<div class="chat-window" class:receiving aria-label={receiving ? "Chat with your technician" : undefined}>
   <header class="bar">
     <div class="who">
       <span class="dot" class:online aria-hidden="true"></span>
       <div class="who-text">
         <div class="name" title={cust?.hostname ?? ""}>{title}</div>
-        {#if cust}
+        {#if cust && !receiving}
           <div class="sub">
             #{cust.number}{#if cust.hostname}&nbsp;· {cust.hostname}{/if} ·
             {online ? "online" : "offline"}
@@ -133,18 +144,26 @@
     </div>
 
     <div class="actions">
-      {#if embedded || cust}
+      {#if !receiving && (embedded || cust)}
         <button
           class="act"
-          disabled={!device || !cust}
+          disabled={!device || !cust || !screenReady}
           onclick={() => app.openSupportRemoteControl(peer)}
-          title="Open the device’s screen and controls in a separate window"
+          title={browser ? "Open the device’s screen and controls" : "Open the device’s screen and controls in a separate window"}
         >
           Remote Control
         </button>
       {/if}
+      {#if browser && !receiving && thread.length}
+        <button class="act" title="Forget this browser’s saved conversation" onclick={() => {
+          if (confirm("Clear this conversation from this browser?")) app.clearWebChat(peer);
+        }}>Clear history</button>
+      {/if}
+      {#if browser && online && !receiving}
+        <button class="act" onclick={() => app.browserSupport?.end()}>End session</button>
+      {/if}
       {#if onClose}<button class="act" onclick={onClose}>Close</button>{/if}
-      {#if !embedded}
+      {#if !embedded && !receiving}
         {#if liveHere}
           <button
             class="act"
@@ -181,12 +200,12 @@
       <div class="empty">
         <p>No messages yet.</p>
         <p class="hint">
-          Send instructions or let the other person know what you’re doing.
+          {receiving ? "Describe what you need help with." : "Send instructions or let the other person know what you’re doing."}
         </p>
       </div>
     {:else}
       {#each thread as m (m.id)}
-        <div class="row" class:mine={m.from === "technician"}>
+        <div class="row" class:mine={m.from === (receiving ? "client" : "technician")}>
           <div class="bubble">
             <span class="text"><ChatText text={m.text}/></span>
             <span class="ts">{fmtTime(m.ts)}</span>
@@ -203,10 +222,11 @@
       placeholder="Write a message… (Enter to send)"
       bind:this={composer}
       bind:value={draft}
+      disabled={browser && !online}
       onkeydown={onKey}
     ></textarea>
     <EmojiPicker input={composer}/>
-    <button class="send" onclick={send} disabled={draft.trim().length === 0}>
+    <button class="send" onclick={send} disabled={draft.trim().length === 0 || (browser && !online)}>
       Send
     </button>
   </footer>
@@ -220,6 +240,13 @@
     min-height: 0;
     background: var(--bg);
     color: var(--ink);
+  }
+
+  .chat-window.receiving {
+    height: clamp(16rem, 42dvh, 29rem);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    overflow: hidden;
   }
 
   /* Top action bar — Control / Answer / Rename / Remove + who we're talking to. */

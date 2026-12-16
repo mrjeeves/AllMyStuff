@@ -1,0 +1,625 @@
+import type { BrowserDevice, BrowserIdentity, BrowserIdentityInfo, BrowserMeshSession } from "./index.mjs";
+import { browserMeshConfig, joinBrowserMesh } from "./index.mjs";
+import {
+  MYOWNMESH_SIGNALING,
+  type ConnectionRequest,
+  type ConnectionSide,
+  type ConnectionState,
+  type sharingConnection,
+} from "../tauri";
+import type { Grant, OwnedRoster, Share } from "../types";
+import type { RouteModule } from "./browser-route-transport";
+import { discoverNumber, type SupportProtocol } from "./browser-support";
+import { incomingShares } from "./browser-incoming";
+import { meshChat, type ChatLink } from "./browser-visible";
+import { createChat, nonce, type ChatBook } from "./browser-chat";
+
+// The same introduction as desktop Sharing. A number locates a device.
+// Only a confirmed pair or a signed fleet manager can install a link.
+export const directChannel = "allmystuff/direct/v1";
+type Side = ConnectionSide & { key: string; revision: number };
+type Link = { id: string; local: Side; remote: Side; dial: boolean };
+type Pending = ConnectionRequest & {
+  peer: string;
+  local?: Side;
+  accepted?: string;
+  reply: (message: unknown) => boolean;
+  intro?: BrowserMeshSession;
+  timer?: ReturnType<typeof setTimeout>;
+};
+type Frame = {
+  type?: string;
+  id?: string;
+  link?: Link;
+  ticket?: string;
+  side?: Side;
+  count?: number;
+  fleet?: boolean;
+  name?: string;
+  device?: string;
+};
+type Connection = {
+  link: Link;
+  session: BrowserMeshSession;
+  peers: BrowserDevice[];
+  retry?: ReturnType<typeof setTimeout>;
+};
+const token = (id: unknown): id is string => typeof id === "string" && /^[\da-f]{32}$/i.test(id);
+const clean = (s: unknown) =>
+  typeof s === "string"
+    ? [
+        ...s
+          .slice(0, 384)
+          .trim()
+          .replace(/[\x00-\x1F\x7F]/g, ""),
+      ]
+        .slice(0, 96)
+        .join("")
+    : "";
+const has = (side: Side, id: string) => side.devices.some((d) => d.key === id);
+function valid(s?: Side): s is Side {
+  return (
+    !!s &&
+    typeof s.key === "string" &&
+    /^[\da-f]{64}$/i.test(s.key) &&
+    Number.isSafeInteger(s.revision) &&
+    s.revision >= 0 &&
+    typeof s.fleet === "boolean" &&
+    typeof s.name === "string" &&
+    s.name.length <= 384 &&
+    Array.isArray(s.devices) &&
+    s.devices.length > 0 &&
+    s.devices.length <= (s.fleet ? 128 : 1) &&
+    s.devices.every(
+      (d) =>
+        d &&
+        typeof d.key === "string" &&
+        /^[a-z2-7]{52}$/.test(d.key) &&
+        typeof d.label === "string" &&
+        d.label.length <= 384,
+    ) &&
+    new Set(s.devices.map((d) => d.key)).size === s.devices.length &&
+    s.devices[0].key === s.anchor
+  );
+}
+function same(a: Side, b: Side) {
+  return (
+    a.anchor === b.anchor &&
+    a.key === b.key &&
+    a.fleet === b.fleet &&
+    a.name === b.name &&
+    a.devices.length === b.devices.length &&
+    a.devices.every((d, i) => d.key === b.devices[i].key && d.label === b.devices[i].label)
+  );
+}
+const seconds = () => Math.floor(Date.now() / 1000);
+
+export function connectChat(
+  identity: BrowserIdentity & BrowserIdentityInfo,
+  core: RouteModule,
+  protocol: SupportProtocol,
+  events: {
+    meshes: () => ChatLink[];
+    grants: () => Record<string,Share>;
+    fromLink: (id:string, peer:string, name:string, grants:Grant[]) => void;
+    changed: () => void;
+    state: (value: ConnectionState, peers: BrowserDevice[]) => void;
+    fleet: (peer: string, channel: string, data: unknown) => boolean;
+    receive: (peer: string, channel: string, payload: unknown, link: BrowserMeshSession) => void;
+    report: (error: unknown) => void;
+  },
+) {
+  const me = identity.id,
+    connections = new Map<string, Connection>(),
+    pending = new Map<string, Pending>();
+  let device = identity.name,
+    notice = "",
+    key = "",
+    space = "",
+    fleet: OwnedRoster | null = null;
+  let home = new Set<string>(),
+    links: Link[] = [],
+    retired = new Set<string>();
+  let suspended = false;
+  const members = () => fleet?.members ?? [];
+  const role = (id: string) => members().find((m) => m.device === id)?.role;
+  const manager = (id: string) => role(id) === "controller" || role(id) === "owner";
+  const name = () => fleet?.name || device;
+  const owner = () => !!fleet?.is_owner || role(me) === "owner";
+  const peerKnown = (id: string) => id === me || !!role(id) || links.some((l) => has(l.remote, id));
+  const incoming = incomingShares(core,me,(peer,msg)=>events.fleet(peer,directChannel,msg),events.grants,events.changed);
+  const visible = meshChat(core);
+  let meshId:string | undefined;
+  const chat = createChat(
+    core,
+    (peer, thread, channel, wire) => {
+      const wrap=(network:string)=>typeof wire==="function"?wire(network):wire;
+      if (thread === "own") return !!fleet?.network_id && events.fleet(peer, channel, wrap(fleet.network_id));
+      if (thread.startsWith("fleet:mesh:")) return visible.send(peer,thread,channel,wire);
+      const c = connections.get(thread.slice(6));
+      return !!c && has(c.link.remote, peer) && c.session.sendChannel(peer, channel, wrap("ams-direct-"+c.link.id));
+    },
+    events.report,
+  );
+  function localSide(): Side {
+    if (fleet && !manager(me)) throw Error("Only a fleet owner or manager can connect the fleet.");
+    const devices = [
+      { key: me, label: clean(device) },
+      ...members()
+        .filter((m) => m.device !== me)
+        .map((m) => ({ key: m.device, label: clean(m.label) }))
+        .sort((a, b) => a.key.localeCompare(b.key)),
+    ];
+    const side = { key, revision: 1, anchor: me, name: clean(name()), fleet: !!fleet, devices };
+    if (!valid(side)) throw Error("Check the signed fleet roster before connecting.");
+    return side;
+  }
+  function snapshot(): ConnectionState {
+    return {
+      notice,
+      links: links.map((l) => ({ ...l, number: protocol.number(l.remote.anchor) })),
+      requests: [...pending.values()].map(
+        ({ ticket, number, inbound, code, expires, accepting, preview }) => ({
+          ticket,
+          number,
+          inbound,
+          code,
+          expires,
+          accepting,
+          preview,
+        }),
+      ),
+    };
+  }
+  function emit(onlyChat=false) {
+    const peers: BrowserDevice[] = [];
+    const book: ChatBook = {
+      me,
+      space,
+      mesh_id: meshId,
+      inFleet: !!fleet,
+      name: fleet?.name || (fleet ? "My fleet" : device),
+      device,
+      owner: owner(),
+      peers: {},
+    };
+    for (const link of links) {
+      const live = connections.get(link.id)?.peers ?? [];
+      peers.push(...live);
+      for (const d of link.remote.devices)
+        book.peers[d.key] = {
+          thread: "fleet:" + link.id,
+          name: link.remote.name,
+          online: live.some((p) => p.id === d.key),
+        };
+    }
+    for (const m of members())
+      if (m.device !== me)
+        book.peers[m.device] = {
+          thread: "own",
+          name: name(),
+          owner: m.role === "owner",
+          online: home.has(m.device),
+        };
+    visible.update(book,events.meshes(),fleet?.network_id);
+    chat.reconcile(book);
+    if (!onlyChat) events.state(snapshot(), peers);
+  }
+  function save(next: Link[], removed = retired) {
+    localStorage.setItem("ams.connections." + space, JSON.stringify({ links: next, retired: [...removed] }));
+    links = next;
+    retired = removed;
+  }
+  function stop(id: string) {
+    const c = connections.get(id);
+    connections.delete(id);
+    clearTimeout(c?.retry);
+    c?.session.close();
+  }
+  function shareLink(link: Link, peer: string) {
+    if (link.local.anchor === me && manager(me) && has(link.local, peer))
+      events.fleet(peer, directChannel, { type: "fleet", link });
+  }
+  function start(link: Link) {
+    stop(link.id);
+    if (suspended) return;
+    const c: Connection = {
+      link,
+      peers: [],
+      session: joinBrowserMesh(
+        browserMeshConfig("ams-direct-" + link.id, MYOWNMESH_SIGNALING),
+        identity,
+        {
+          onStatus(phase) {
+            if (phase !== "idle" || connections.get(link.id) !== c) return;
+            c.peers = [];
+            emit();
+            c.retry = setTimeout(() => {
+              if (connections.get(link.id) === c) start(link);
+            }, 5000);
+          },
+          onDevices(devices) {
+            if (connections.get(link.id) !== c) return;
+            if (link.local.anchor === me)
+              for (const d of devices)
+                if (!c.peers.some((p) => p.id === d.id))
+                  c.session.sendChannel(d.id, directChannel, { type: "roster", side: link.local });
+            c.peers = devices;
+            emit();
+          },
+          onChannel(peer, ch, value) {
+            if (connections.get(link.id) !== c || !has(link.remote, peer)) return;
+            // A linked desktop sends a full grant snapshot from each source,
+            // including non-anchor devices. Only the anchor may edit the link.
+            if (ch === directChannel && value && typeof value === "object" &&
+                "type" in value && value.type === "grants" && "grants" in value && Array.isArray(value.grants)) {
+              events.fromLink(link.id, peer, link.remote.name, value.grants);
+              return;
+            }
+            if (ch === chat.channel) chat.receive(peer, "fleet:" + link.id, value,"ams-direct-"+link.id);
+            else if (ch !== directChannel) events.receive(peer, ch, value, c.session);
+            if (ch !== directChannel || peer !== link.remote.anchor || !value || typeof value !== "object")
+              return;
+            const msg = value as Frame;
+            try {
+              if (msg.type === "remove" && msg.id === link.id) remove(link, false);
+              if (
+                msg.type === "roster" &&
+                valid(msg.side) &&
+                msg.side.anchor === peer &&
+                msg.side.revision > link.remote.revision
+              )
+                install({ ...link, remote: msg.side });
+            } catch (e) {
+              events.report(e);
+            }
+          },
+        },
+        {
+          allowPeer: (p) => has(link.remote, p),
+          directPeers: link.dial ? link.remote.devices.map((d) => d.key) : [],
+        },
+      ),
+    };
+    connections.set(link.id, c);
+  }
+  function permitted(link: Link) {
+    return (
+      !!link &&
+      token(link.id) &&
+      !retired.has(link.id) &&
+      valid(link.local) &&
+      valid(link.remote) &&
+      typeof link.dial === "boolean" &&
+      link.local.key === key &&
+      link.local.fleet === !!fleet &&
+      has(link.local, me) &&
+      (!fleet || (manager(link.local.anchor) && link.local.devices.every((d) => !!role(d.key)))) &&
+      link.remote.key !== key &&
+      !link.remote.devices.some((d) => d.key === me || !!role(d.key)) &&
+      !links.some(
+        (l) =>
+          l.id !== link.id &&
+          (l.remote.key === link.remote.key || link.remote.devices.some((d) => has(l.remote, d.key))),
+      )
+    );
+  }
+  function install(link: Link) {
+    if (!permitted(link)) throw Error("This fleet connection is unavailable or already connected.");
+    const old = links.find((l) => l.id === link.id);
+    if (old) {
+      if (link.dial !== old.dial) return;
+      for (const field of ["local", "remote"] as const) {
+        const prev = old[field],
+          next = link[field];
+        if (
+          prev.key !== next.key ||
+          prev.anchor !== next.anchor ||
+          prev.fleet !== next.fleet ||
+          (prev.revision === next.revision && !same(prev, next))
+        )
+          return;
+        if (prev.revision >= next.revision) link[field] = prev;
+      }
+      if (link.local === old.local && link.remote === old.remote) return;
+    }
+    save([...links.filter((l) => l.id !== link.id), link]);
+    start(link);
+    for (const peer of home) shareLink(link, peer);
+    emit();
+  }
+  function remove(link: Link, notify: boolean) {
+    save(
+      links.filter((l) => l.id !== link.id),
+      new Set([...retired, link.id]),
+    );
+    const payload = { type: "remove", id: link.id };
+    if (notify)
+      for (const d of link.remote.devices)
+        connections.get(link.id)?.session.sendChannel(d.key, directChannel, payload);
+    if (link.local.anchor === me) for (const peer of home) events.fleet(peer, directChannel, payload);
+    stop(link.id);
+    emit();
+  }
+  function finish(p: Pending, message = "") {
+    if (pending.get(p.ticket) !== p) return;
+    pending.delete(p.ticket);
+    clearTimeout(p.timer);
+    p.intro?.close();
+    notice = message;
+    emit();
+  }
+  function queue(p: Pending) {
+    if (
+      !token(p.ticket) ||
+      pending.size >= 12 ||
+      pending.has(p.ticket) ||
+      peerKnown(p.peer) ||
+      [...pending.values()].some((r) => r.peer === p.peer)
+    )
+      return false;
+    pending.set(p.ticket, p);
+    p.timer = setTimeout(() => finish(p, "Connection request expired."), 180_000);
+    notice = "";
+    emit();
+    return true;
+  }
+  function exchange(peer: string, msg: Frame, inbound: boolean, reply: Pending["reply"]) {
+    if (!msg || !token(msg.ticket)) return;
+    const ticket = msg.ticket;
+    if (inbound && msg.type === "invite") {
+      if (
+        typeof msg.count !== "number" ||
+        !Number.isInteger(msg.count) ||
+        msg.count < 1 ||
+        msg.count > 128 ||
+        typeof msg.fleet !== "boolean" ||
+        (!msg.fleet && msg.count !== 1)
+      )
+        return;
+      queue({
+        peer,
+        ticket,
+        inbound,
+        reply,
+        number: protocol.number(peer),
+        code: core.browser_connection_code(ticket),
+        expires: seconds() + 180,
+        accepting: false,
+        preview: { name: clean(msg.name), device: clean(msg.device), count: msg.count, fleet: msg.fleet },
+      });
+      return;
+    }
+    const p = pending.get(ticket);
+    if (!p || p.peer !== peer || p.inbound !== inbound || p.expires <= seconds()) return;
+    if (msg.type === "decline") {
+      finish(p, "Connection request declined.");
+      return;
+    }
+    if (
+      !p.local ||
+      msg.type !== (inbound ? "confirm" : "accept") ||
+      !token(msg.id) ||
+      !valid(msg.side) ||
+      msg.side.anchor !== peer ||
+      (inbound &&
+        (p.accepted !== msg.id ||
+          p.preview.fleet !== msg.side.fleet ||
+          p.preview.count !== msg.side.devices.length))
+    )
+      return;
+    const link = { id: msg.id, local: p.local, remote: msg.side, dial: !inbound };
+    if (!permitted(link) || links.some((l) => l.id === link.id) || !same(localSide(), link.local)) {
+      finish(p, "Fleet membership changed. Try connecting again.");
+      return;
+    }
+    if (!inbound && !reply({ type: "confirm", id: link.id, ticket, side: p.local })) {
+      finish(p, "Could not confirm the connection.");
+      return;
+    }
+    finish(p);
+    install(link);
+  }
+  async function invite(number: string) {
+    const digits = number.replace(/\s/g, "");
+    if (!/^\d{9}$/.test(digits) || digits === protocol.number(me))
+      throw Error("Enter the other device’s nine-digit Connect Number.");
+    const local = localSide(),
+      scope = space;
+    const peer = await discoverNumber(identity, protocol, digits, AbortSignal.timeout(12000));
+    if (scope !== space || !same(local, localSide()) || suspended)
+      throw Error("Your fleet changed. Please try again.");
+    if (peerKnown(peer)) throw Error("You’re already connected to this device.");
+    const ticket = nonce();
+    const reply = (value: unknown) => p.intro?.sendChannel(peer, directChannel, value) ?? false;
+    const p: Pending = {
+      peer,
+      ticket,
+      local,
+      number: digits,
+      inbound: false,
+      expires: seconds() + 180,
+      accepting: false,
+      reply,
+      code: core.browser_connection_code(ticket),
+      preview: { name: digits, count: local.devices.length, fleet: local.fleet },
+    };
+    if (!queue(p)) throw Error("A request already exists or the request list is full.");
+    let sent = false;
+    p.intro = joinBrowserMesh(
+      browserMeshConfig(protocol.room(digits), MYOWNMESH_SIGNALING),
+      identity,
+      {
+        onStatus(phase) {
+          if (phase === "idle") finish(p, "Connection closed.");
+        },
+        onDevices(list) {
+          if (pending.get(ticket) !== p || sent || !list.some((d) => d.id === peer)) return;
+          sent = reply({
+            type: "invite",
+            ticket,
+            name: local.name,
+            device: local.devices[0].label,
+            count: local.devices.length,
+            fleet: local.fleet,
+          });
+          if (!sent) finish(p, "Unable to send the request.");
+        },
+        onChannel(from, name, value) {
+          if (from === peer && name === directChannel && pending.get(ticket) === p)
+            try {
+              exchange(peer, value as Frame, false, reply);
+            } catch (e) {
+              events.report(e);
+            }
+        },
+      },
+      { targetPeer: peer },
+    );
+  }
+  async function action(args: Parameters<typeof sharingConnection>[0]) {
+    if (args.action === "invite") await invite(args.number);
+    else if (args.action === "accept" || args.action === "decline") {
+      const p = pending.get(args.ticket);
+      if (!p || p.expires <= seconds()) throw Error("That request is no longer available.");
+      if (args.action === "decline") {
+        p.reply({ type: "decline", ticket: p.ticket });
+        finish(p);
+      } else {
+        if (!p.inbound || p.accepting || peerKnown(p.peer)) throw Error("This request cannot be accepted.");
+        const local = localSide(),
+          id = nonce();
+        if (!p.reply({ type: "accept", ticket: p.ticket, id, side: local }))
+          throw Error("The other device is offline.");
+        Object.assign(p, { local, accepted: id, accepting: true });
+        emit();
+      }
+    } else if (args.action === "dismiss" || args.action === "restore") {
+      incoming.change(args.items,args.action==="dismiss");
+    } else if (args.action === "remove") {
+      const link = links.find((l) => l.id === args.id);
+      if (!link || link.local.anchor !== me)
+        throw Error("Disconnect from the device that connected this fleet.");
+      remove(link, true);
+    } else throw Error("Share browser files using the file picker.");
+    return snapshot();
+  }
+  function reconcile(next: OwnedRoster | null, label: string, online: string[], id=meshId) {
+    meshId=id;
+    const newSpace = me + (next?.network_id ? ":fleet:" + next.network_id : ":solo");
+    const change = space !== newSpace;
+    const priorHome = home;
+    fleet = next;
+    home = new Set(online.filter(id => id!==me && !!role(id)));
+    device = label;
+    if (change) {
+      const previous = [...pending.values()];
+      pending.clear();
+      for (const p of previous) {
+        clearTimeout(p.timer);
+        p.intro?.close();
+      }
+      for (const id of connections.keys()) stop(id);
+      space = newSpace;
+      key = core.browser_connection_key(fleet?.network_id || me);
+      links = [];
+      retired.clear();
+      notice = "";
+      try {
+        const saved = JSON.parse(localStorage.getItem("ams.connections." + space) ?? "{}");
+        retired = new Set(Array.isArray(saved.retired) ? saved.retired.filter(token) : []);
+        if (Array.isArray(saved.links))
+          for (const link of saved.links)
+            if (permitted(link) && !links.some((l) => l.id === link.id)) links.push(link);
+      } catch (e) {
+        events.report(e);
+      }
+    }
+    try { incoming.reconcile(space,home); } catch(e) { events.report(e); }
+    for (const link of [...links]) {
+      if (link.local.anchor === me && (!fleet || manager(me))) {
+        const local = localSide();
+        if (!same(link.local, local)) {
+          local.revision = link.local.revision + 1;
+          install({ ...link, local });
+          continue;
+        }
+      }
+      if (!permitted(link)) {
+        stop(link.id);
+        links = links.filter((l) => l !== link);
+        continue;
+      }
+      if (!connections.has(link.id)) start(link);
+      for (const peer of home)
+        if (change || !priorHome.has(peer)) {
+          if (peer === link.local.anchor)
+            events.fleet(peer, directChannel, { type: "check_link", id: link.id });
+          else shareLink(link, peer);
+        }
+    }
+    emit();
+  }
+  function homeMessage(peer: string, ch: string, value: unknown) {
+    if (ch === chat.channel) {
+      if(home.has(peer)) chat.receive(peer, "own", value,fleet?.network_id);
+      return true;
+    }
+    if (ch !== directChannel) return false;
+    if (!home.has(peer) || !value) return true;
+    const msg = value as Frame;
+    if (msg.type === "incoming") {
+      try { incoming.receive(peer,value); } catch(e) { events.report(e); }
+      return true;
+    }
+    if (msg.type === "check_link" && token(msg.id) && retired.has(msg.id)) {
+      events.fleet(peer, directChannel, { type: "remove", id: msg.id });
+    }
+    if (!manager(peer)) return true;
+    try {
+      if (msg.type === "fleet" && msg.link?.local?.anchor === peer) install(msg.link);
+      if (msg.type === "remove") {
+        const link = links.find((l) => l.id === msg.id && l.local.anchor === peer);
+        if (link) remove(link, false);
+      }
+    } catch (e) {
+      events.report(e);
+    }
+    return true;
+  }
+  return {
+    chat,
+    action,
+    reconcile,
+    homeMessage, incoming,
+    meshesChanged() { if (space) emit(true); },
+    meshMessage(peer:string, ch:string, value:unknown, link:BrowserMeshSession) {
+      if (ch!==chat.channel) return false;
+      const thread=visible.receive(peer,link);
+      if (thread) chat.receive(peer,thread,value,visible.network(link));
+      return true;
+    },
+    introduction(peer: string, msg: unknown, reply: Pending["reply"]) {
+      try {
+        exchange(peer, msg as Frame, true, reply);
+      } catch (e) {
+        events.report(e);
+      }
+    },
+    session(peer: string) {
+      for (const c of connections.values())
+        if (has(c.link.remote, peer) && c.session.hasPeer(peer)) return c.session;
+      return undefined;
+    },
+    suspend() {
+      suspended = true;
+      for (const p of [...pending.values()]) finish(p);
+      for (const id of connections.keys()) stop(id);
+      emit();
+    },
+    resume() {
+      suspended = false;
+      reconcile(fleet, device, []);
+    },
+  };
+}

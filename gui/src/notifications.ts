@@ -6,6 +6,7 @@ export type Notice =
   | { kind: "request"; id: string; sender: string; control: boolean }
   | { kind: "approved" | "declined"; id: string; sender: string };
 
+export const notificationPrefsKey = "ams.notifications.v1";
 export const defaults = { enabled: true, chat: true, supportChat: true, approvals: true, previews: true };
 export type Preferences = typeof defaults;
 

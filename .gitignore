@@ -23,3 +23,5 @@ gui/src-tauri/windows/vc_redist.*.exe
 .codex-dev/
 .vscode/*
 !.vscode/extensions.json
+/gui/dist-browser/
+/crates/browser-chat-v2/target/

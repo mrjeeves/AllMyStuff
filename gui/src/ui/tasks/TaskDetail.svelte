@@ -2,6 +2,8 @@
   import { app } from "../../store.svelte";
   import { isMobile, isTauri } from "../../tauri";
   import { siteIsWeb } from "../../types";
+  import ServicePreview from "./ServicePreview.svelte";
+  import DeviceSites from "../DeviceSites.svelte";
   import KvmControls from "../KvmControls.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
@@ -47,7 +49,7 @@
       {#if item.kind === "KVMs" && access.sites}
         <button class="btn small" disabled={!node.online} onclick={() => app.openConsoleKind(node.id,"sites")}>Web console</button>
       {/if}
-      {#if isTauri() && !isMobile() && access.control && node.features?.includes("toolbox-v1")}
+      {#if (app.browserWorkspace || (isTauri() && !isMobile())) && access.control && node.features?.includes("toolbox-v1")}
         <button class="btn small" disabled={!node.online} onclick={() => app.openToolbox(node.id)}>Open Toolbox</button>
       {/if}
       {#if access.terminal}<button class="btn small" disabled={!node.online} onclick={() => app.openTerminal(node.id)}>Terminal</button>{/if}
@@ -61,7 +63,20 @@
       </div>
     {/if}
   {:else if item.page === "sites"}
-    {#if mapping}
+    {#if app.browserWorkspace}
+      {#if node && item.site?.scheme === "http"}
+        {#key item.key}<ServicePreview {node} site={item.site} />{/key}
+      {/if}
+      {#if node && app.canManageBrowserSites(node)}
+        {@const host = node}
+        <div class="buttons">
+          <button class="btn small" disabled={!host.online} onclick={() => app.ensureDeviceSites(host.id)}>Refresh</button>
+          <button class="btn small" onclick={() => app.focusNode(host.id)}>Show in Devices</button>
+        </div>
+        {#if host.online}<DeviceSites node={host} />{/if}
+      {/if}
+      <small>Use the desktop app to map this service to a local port.</small>
+    {:else if mapping}
       <strong>{app.siteUrl(mapping)}</strong>
       <div class="buttons">
         {#if siteIsWeb(mapping)}

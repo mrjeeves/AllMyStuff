@@ -2,7 +2,7 @@ import type { FleetIdentity } from "./fleet-order";
 import type { DirectConnection } from "./tauri";
 import type { OwnedMember, VirtualRoom } from "./types";
 
-export type PendingAttachment = {name:string; path?:string; png?:string; preview?:string};
+export type PendingAttachment = {name:string; blob?:File; photo?:{bytes:ArrayBuffer;type:string}; path?:string; png?:string; preview?:string};
 export const resourceKinds = {
   device: {title:"Device", icon:"devices", cap:null},
   folder: {title:"Shared folder", icon:"files", cap:"files"},
@@ -16,6 +16,7 @@ export const resourceKinds = {
 export type ResourceKind = keyof typeof resourceKinds;
 export type ResourceCard = {kind:ResourceKind;device:string;item:string;title:string};
 export type ChatLine = {
+  signature?:string;leave?:boolean;
   inactive?:boolean; card?:ResourceCard;
   attachment?: {name:string; size:number; sha256:string; preview?:string};
   withdrawn?: string;
@@ -26,13 +27,14 @@ export type ChatLine = {
   edited?:boolean; deleted?:boolean; bookmarked?:boolean;
   reactions?:{emoji:string;author:string}[];
   reply?:string; quote?:{name:string;author:string;text:string};
-  group?: { title: string; host: string; members: string[]; policy?:{rev:number} } | null;
+  group?: { title: string; host: string; members: string[]; policy?:{rev:number;issuer?:string;notice?:string;removed?:string[];signers?:Record<string,string>;signature?:string} } | null;
 };
 export type Contact = { id: string; label: string; online: boolean };
 export type MeshContact = { key: string; thread: string; name: string };
 export type Conversation = {
   key: string; title: string; kind: "fleet" | "group" | "room";
   peers: Contact[]; room?: VirtualRoom; hint?: string;
+  signature?:string;leave?:boolean;
   inactive?:boolean;
   unavailable?: "offline" | "upgrade";
 };

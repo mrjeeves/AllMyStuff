@@ -5,7 +5,7 @@
 
   let { configId }: { configId: string } = $props();
   const config = $derived(app.networkConfig(configId));
-  const chosen = $derived(config ? app.venuesForNetwork(config.network_id) : []);
+  const chosen = $derived(config ? app.venuesForNetwork(config.network_id, config.id) : []);
   let draft = $state<ServerSet | null>(null);
   let busy = $state(false);
   let saved = $state(false);

@@ -32,7 +32,8 @@
   }
 
   function create() {
-    app.createRoom(draftName, draftMembers, draftAccess);
+    const id = app.createRoom(draftName, draftMembers, draftAccess);
+    if (app.browserWorkspace) app.joinRoom(id);
     draftName = "";
     draftMembers = [];
     draftAccess = "invite";
@@ -117,9 +118,11 @@
   <!-- Making a room: name it, choose how it admits, pick who's in it. -->
   <div class="draft">
     <p class="hint">
-      A room is a call between machines, and <b>you host the rooms you make</b>: their
-      identity and roster are this device's. Start one with just this node and invite
-      machines later.
+      {#if app.browserWorkspace}
+        Choose who to invite. You’ll join with your microphone and camera off.
+      {:else}
+        You host the rooms you make. Start on this device and invite others anytime.
+      {/if}
     </p>
     <input
       class="name-input"
@@ -168,7 +171,7 @@
       {/if}
     </div>
     <button class="btn primary small wide" onclick={create}>
-      {draftMembers.length === 0 ? "Create room (just this node)" : "Create room"}
+      {app.browserWorkspace ? "Start Call" : draftMembers.length === 0 ? "Create room (just this node)" : "Create room"}
     </button>
   </div>
 {:else if mode === "directory" && app.rooms.length === 0}

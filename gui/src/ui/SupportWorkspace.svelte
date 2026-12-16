@@ -17,6 +17,9 @@
   const supportNumber = $derived(support.raw);
   const error = $derived(support.error);
   const desktop = isTauri();
+  import CecChatWindow from "./CecChatWindow.svelte";
+  const receiving = $derived(app.browserReceivingSupport);
+  const canShareScreen = !!globalThis.navigator?.mediaDevices?.getDisplayMedia;
   const local = $derived(app.localNode);
   const disks = $derived([...(specs?.disks ?? [])].sort((a, b) => Number(a.removable) - Number(b.removable)));
   const os = $derived(specs?.os || local?.summary?.os);
@@ -57,7 +60,73 @@
   }
 </script>
 
-<div class="support-workspace" class:directory={directoryOpen} aria-label="Support workspace">
+<div class="support-workspace" class:directory={directoryOpen && !app.browserWorkspace} aria-label="Support workspace">
+  {#if app.browserWorkspace}
+    <section class="column" aria-label="Receive support">
+      <div class="support-card">
+        <div class="card-heading">
+          <h2>Your Connect Number</h2>
+          {#if receiving.online}<span class="online">Ready for requests</span>{/if}
+        </div>
+        <p>Share this number with the person helping you.</p>
+        {#if number}
+          <SupportNumberTile big copy {number} ready={receiving.online} onclick={() => void copyNumber()} />
+          {#if receiving.starting}<p role="status">Connecting to Support…</p>{/if}
+        {/if}
+        {#if !app.identity}
+          <button class="btn small primary" onclick={() => app.openSettings("devices")}>Name this browser to get a number</button>
+        {:else if !number}<p role="status">Waiting for this browser's identity…</p>
+        {/if}
+        <p>Review their name and approve the request when it arrives.</p>
+        {#if !receiving.technician && receiving.online}
+          <button class="btn small" onclick={() => app.browserSupportReceiver?.stop()}>Stop receiving requests</button>
+        {:else if receiving.number && !receiving.starting && !receiving.online}
+          <button class="btn small" onclick={() => app.browserSupportReceiver?.start()}>
+            {receiving.error ? "Try again" : "Resume receiving requests"}
+          </button>
+        {/if}
+      </div>
+      <div class="support-card">
+        <h2>Support access</h2>
+        {#if receiving.technician}
+          {#if receiving.screen === "sharing"}
+            <p role="status" class="online">Your screen is being shared</p>
+          {/if}
+          <div class="actions">
+            {#if receiving.screen === "sharing"}
+              <button class="btn small" onclick={() => app.browserSupportReceiver?.stopSharing()}>Stop sharing</button>
+            {:else if canShareScreen}
+              <button class="btn primary small" disabled={receiving.screen === "choosing"}
+                onclick={() => void app.browserSupportReceiver?.share()}>
+                {receiving.screen === "choosing" ? "Choosing what to share…" : "Share screen"}
+              </button>
+            {:else}
+              <p>Screen sharing is unavailable in this browser.</p>
+            {/if}
+            <button class="btn small" onclick={() => app.browserSupportReceiver?.end()}>End session</button>
+          </div>
+        {:else if receiving.pending}
+          <div class="access-row">
+            <strong>{receiving.pending.agent_name || "A technician"}</strong>
+            <p>Confirm this code with them before approving · {receiving.pending.verification_code}</p>
+            <div class="actions">
+              <button class="btn primary small" onclick={() => app.browserSupportReceiver?.approve()}>Approve once</button>
+              <button class="btn small" onclick={() => app.browserSupportReceiver?.decline()}>Decline</button>
+            </div>
+          </div>
+        {:else}
+          <p>Incoming requests appear here.</p>
+        {/if}
+        {#if receiving.error}<p class="error" role="alert">{receiving.error}</p>{/if}
+      </div>
+      {#if receiving.technician}
+        {#key receiving.technician.session_id}
+          <CecChatWindow peer={receiving.technician.tech} receiving embedded />
+        {/key}
+      {/if}
+    </section>
+    {#if !directoryOpen}<div class="support-card"><HelpTab /></div>{/if}
+  {:else}
   <section class="column" aria-label="Receive support">
     {#if number}
       <SupportNumberTile big copy {number} ready onclick={() => void copyNumber()} />
@@ -155,9 +224,12 @@
   {#if directoryOpen}
     <section class="support-card offer" aria-label="Offer support"><HelpTab /></section>
   {/if}
+  {/if}
 </div>
 
 <style>
+  .card-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .45rem; }
+  .online { font-size: calc(.72 * var(--ui-font-unit, 1rem)); color: var(--ok); }
   .support-workspace {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     align-items: start; gap: 0.8rem;

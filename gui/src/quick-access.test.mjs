@@ -274,3 +274,13 @@ test("public offer review counts visible fleets by owner across meshes, never by
   assert.deepEqual(visibleFleets(visible, profiles, canonical), ["Studio", "Studio"]);
   assert.deepEqual(visibleFleets(new Set(), profiles, canonical), []);
 });
+
+test("browser overview replaces only the unpinned third default", () => {
+  const pin = {key:"feature:agents",title:"Agents"};
+  assert.equal(overviewKey(pin,2,false,true),"feature:notifications");
+  assert.equal(overviewKey({...pin,pinned:true},2,false,true),pin.key);
+  assert.equal(overviewKey(pin,3,false,true),pin.key);
+  assert.equal(overviewKey({key:"files",title:"Files"},2,false,true),"files");
+  assert.equal(overviewKey(pin,2,false),pin.key);
+  assert.equal(overviewKey(pin,2,true),"feature:always-on");
+});

@@ -1,0 +1,302 @@
+import type { OwnedRoster } from "../types";
+
+export const pushPlanKey = "ams.webpush.v1";
+const lastTarget = pushPlanKey + ".target";
+type Sender = { peer:string; slot:string };
+type Plan = { fleet:string; only:string; senders:Sender[]; removing?:boolean };
+type Send = (peer:string, channel:string, data:unknown)=>boolean;
+type Reply = { action:string; value?:string };
+type Worker = (slot:string)=>Promise<ServiceWorkerRegistration | undefined>;
+
+function stored(): Plan | undefined {
+  try {
+    const data=JSON.parse(localStorage.getItem(pushPlanKey) ?? "null");
+    if (!data?.fleet || typeof data.fleet!=="string") return;
+    // An earlier explicit choice must never become consent to add other PCs.
+    if (typeof data.peer==="string" && data.peer)
+      return {fleet:data.fleet, only:data.peer, senders:[{peer:data.peer,slot:""}]};
+    if (typeof data.only==="string" && Array.isArray(data.senders) &&
+        data.senders.every((s:Sender)=>s?.peer && typeof s.peer==="string" &&
+          (s.slot==="" || /^[a-f0-9-]{36}$/.test(s.slot)))) return data;
+  } catch { /* Browser storage can be disabled. */ }
+  return undefined;
+}
+
+export function initialPushState() {
+  return {plan:stored(), busy:false, error:""};
+}
+
+// One opt-in per fleet. Every PC signs with its own key and gets its own
+// restricted browser subscription. Peer changes drive discovery, never a timer.
+export class FleetPush {
+  readonly state:ReturnType<typeof initialPushState>;
+  private worker:Worker;
+  private allowed:()=>boolean;
+  private fleet?:string;
+  private members=new Set<string>();
+  private online=new Set<string>();
+  private channel="";
+  private send?:Send;
+  private pending=new Map<string,{peer:string; finish:(reply?:Reply)=>void}>();
+  private tried=new Set<string>();
+  private queue=Promise.resolve();
+  private generation=0;
+  private scheduled=false;
+
+  constructor(state:ReturnType<typeof initialPushState>,worker:Worker,allowed:()=>boolean) {
+    this.state=state;
+    this.worker=worker;
+    this.allowed=allowed;
+  }
+
+  connect(fleet:OwnedRoster|null, online:string[], channel:string, send:Send) {
+    if (fleet && !fleet.network_id) return;
+    this.channel=channel;
+    this.send=send;
+    if (this.fleet!==fleet?.network_id) {
+      this.cancel();
+      this.fleet=fleet?.network_id;
+    }
+    this.members=new Set(fleet?.members.map(m=>m.device));
+    const prior=this.online;
+    this.online=new Set(online.filter(id=>this.members.has(id)));
+    for (const id of prior) if (!this.online.has(id)) this.tried.delete(id);
+    for (const op of this.pending.values()) if (!this.online.has(op.peer)) op.finish();
+    const plan=this.state.plan;
+    if (plan && (plan.fleet!==this.fleet || plan.senders.some(s=>!this.members.has(s.peer)) ||
+        (plan.only && !this.members.has(plan.only)) || [...this.online].some(id=>!prior.has(id)))) this.schedule();
+  }
+
+  // The signed Chat key can arrive after the presence event.
+  ready(peer:string) {
+    if (!this.online.has(peer) || !this.state.plan || this.tried.has(peer)) return;
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.scheduled) return;
+    this.scheduled=true;
+    void this.run(async()=>{
+      this.scheduled=false;
+      await this.reconcile();
+    });
+  }
+
+  private run(task:()=>Promise<void>) {
+    // Serialize changes across both reconnects and tabs sharing this identity.
+    const work=async()=>{
+      this.state.busy=true;
+      const change=async()=>{
+        this.state.plan=stored();
+        await task();
+      };
+      try {
+        if (navigator.locks) await navigator.locks.request(pushPlanKey,change);
+        else await change();
+      } catch (e) {
+        this.state.error=e instanceof Error ? e.message : String(e);
+      } finally { this.state.busy=false; }
+    };
+    this.queue=this.queue.then(work);
+    return this.queue;
+  }
+
+  private save(plan?:Plan) {
+    if (plan) localStorage.setItem(pushPlanKey,JSON.stringify(plan));
+    else localStorage.removeItem(pushPlanKey);
+    this.state.plan=plan;
+  }
+
+  private cancel() {
+    this.generation++;
+    this.tried.clear();
+    for (const op of this.pending.values()) op.finish();
+  }
+
+  receive(peer:string,name:string,data:unknown) {
+    if (name!==this.channel || !data || typeof data!=="object" || !("type" in data) || data.type!=="push") return false;
+    if (!("request" in data) || typeof data.request!=="string") return true;
+    const op=this.pending.get(data.request);
+    if (op?.peer===peer && "action" in data && typeof data.action==="string")
+      op.finish({action:data.action, value:"value" in data && typeof data.value==="string" ? data.value : undefined});
+    return true;
+  }
+
+  private ask(peer:string,action:string,value?:string,publicKey?:string) {
+    return new Promise<Reply | undefined>(resolve=>{
+      const request=crypto.randomUUID();
+      // A newly claimed peer may still be processing the signed introduction.
+      // Both operations are idempotent. Retry a lost request once, never poll.
+      const attempt=()=>{
+        try {
+          return this.online.has(peer) && this.send?.(peer,this.channel,{type:"push",request,action,value,key:publicKey});
+        } catch { return false; }
+      };
+      const retry=setTimeout(attempt,1800);
+      const finish=(reply?:Reply)=>{
+        clearTimeout(retry);
+        clearTimeout(timer);
+        this.pending.delete(request);
+        resolve(reply);
+      };
+      const timer=setTimeout(()=>finish(),6500);
+      this.pending.set(request,{peer,finish});
+      if (action==="prepare") this.tried.add(peer);
+      if (attempt()) return;
+      if (action==="prepare") this.tried.delete(peer);
+      finish();
+    });
+  }
+
+  private async pair(fleet:string,peer:string) {
+    const generation=this.generation;
+    const valid=()=>generation===this.generation && fleet===this.fleet && this.online.has(peer) && this.allowed();
+    if (!valid()) return;
+    const reply=await this.ask(peer,"prepare");
+    if (!valid() || reply?.action!=="key" || !reply.value || !/^[a-zA-Z0-9_-]{87}$/.test(reply.value)) return;
+    const slot=crypto.randomUUID();
+    const registration=await this.worker(slot);
+    let sub:PushSubscription|undefined;
+    try {
+      if (!valid()) return;
+      if (!registration?.pushManager) throw Error("Web Push is unavailable.");
+      sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:reply.value});
+      if (!valid()) return;
+      const ack=await this.ask(peer,"subscribe",sub.endpoint,reply.value);
+      if (!valid() || ack?.action!=="enabled") return;
+      const plan=this.state.plan;
+      if (!plan || plan.fleet!==fleet) return;
+      this.save({...plan,senders:[...plan.senders,{peer,slot}]});
+      return true;
+    } finally {
+      if (!this.state.plan?.senders.some(s=>s.slot===slot)) {
+        await sub?.unsubscribe().catch(()=>false);
+        await registration?.unregister().catch(()=>false);
+      }
+    }
+  }
+
+  private async retire(sender:Sender) {
+    const registration=await this.worker(sender.slot);
+    if (!registration?.pushManager) throw Error("Couldn’t reach the browser’s push service.");
+    const sub=await registration.pushManager.getSubscription();
+    if (sub && !await sub.unsubscribe()) throw Error("Couldn’t stop notifications. Retry or revoke permission in site settings.");
+    if (sender.slot) await registration.unregister().catch(()=>false);
+    if (this.state.plan?.fleet===this.fleet && this.online.has(sender.peer)) {
+      try { this.send?.(sender.peer,this.channel,{type:"push",request:crypto.randomUUID(),action:"unsubscribe"}); }
+      catch { /* The browser has already revoked the endpoint. */ }
+    }
+  }
+
+  private async prune(keep:(s:Sender)=>boolean) {
+    const plan=this.state.plan;
+    if (!plan) return;
+    const retired=plan.senders.filter(s=>!keep(s));
+    if (!retired.length) return;
+    const failed=new Set<string>();
+    await Promise.all(retired.map(async sender=>{
+      try { await this.retire(sender); }
+      catch { failed.add(sender.slot); }
+    }));
+    this.save({...plan,senders:plan.senders.filter(s=>!retired.includes(s)||failed.has(s.slot))});
+    if (failed.size) throw Error("Couldn’t disconnect every sender. Retry or revoke notifications in site settings.");
+  }
+
+  // Keep failed revocations for retry without retaining consent to pair.
+  private async stop() {
+    if (this.state.plan) {
+      // Discard the subscriptions, but never broaden a user's choice on
+      // re-enable or automatically grant a new fleet the previous one's access.
+      const {fleet,only}=this.state.plan;
+      localStorage.setItem(lastTarget,JSON.stringify({fleet,only}));
+      this.save({...this.state.plan,removing:true});
+    }
+    await this.prune(()=>false);
+    this.save();
+  }
+
+  remove() {
+    this.cancel();
+    return this.run(async()=>{
+      this.state.error="";
+      await this.stop();
+    });
+  }
+
+  checkSubscription() {
+    if (!this.state.plan && !stored()) return;
+    return this.run(async()=>{
+      const plan=this.state.plan;
+      if (!plan) return;
+      if (plan.removing || !this.allowed()) return this.stop();
+      const missing=new Set<string>();
+      for (const sender of plan.senders) {
+        const registration=await this.worker(sender.slot);
+        if (!registration?.pushManager) throw Error("Couldn’t verify this browser’s push subscription.");
+        if (!await registration.pushManager.getSubscription()) {
+          missing.add(sender.slot);
+          this.tried.delete(sender.peer);
+          if (sender.slot) await registration.unregister().catch(()=>false);
+        }
+      }
+      if (missing.size) {
+        this.save({...plan,senders:plan.senders.filter(s=>!missing.has(s.slot))});
+        this.schedule();
+      }
+    });
+  }
+
+  // Run on enrollment and preference changes, never from a render or timer.
+  // Recheck inside the lock in case another tab paired or opted out first.
+  ensure() {
+    if (!this.fleet || this.state.plan || !this.allowed()) return;
+    const generation=this.generation;
+    return this.run(async()=>{
+      if (!this.fleet || generation!==this.generation || this.state.plan || !this.allowed()) return;
+      const prior=JSON.parse(localStorage.getItem(lastTarget) ?? "null");
+      if (prior && (prior.fleet!==this.fleet || typeof prior.only!=="string" ||
+          (prior.only && !this.members.has(prior.only)))) return;
+      this.state.error="";
+      this.tried.clear();
+      this.save({fleet:this.fleet,only:prior?.only ?? "",senders:[]});
+      await this.reconcile();
+    });
+  }
+
+  enable(only="") {
+    const fleet=this.fleet;
+    const generation=this.generation;
+    return this.run(async()=>{
+      if (!fleet || fleet!==this.fleet || generation!==this.generation || !this.allowed()) return;
+      if (only && !this.members.has(only)) throw Error("Choose a computer in this fleet.");
+      this.state.error="";
+      this.tried.clear();
+      const previous=this.state.plan;
+      if (previous && (previous.removing || previous.fleet!==fleet)) await this.stop();
+      if (generation!==this.generation) return;
+      if (!this.state.plan) this.save({fleet,only,senders:[]});
+      // When switching, keep working subscriptions until the replacement confirms.
+      if (only && !this.state.plan!.senders.some(s=>s.peer===only)) {
+        if (!await this.pair(fleet,only)) throw Error("Couldn’t reach this sender. Bring it online and retry.");
+      }
+      if (generation!==this.generation) return;
+      this.save({...this.state.plan!,only});
+      await this.reconcile();
+    });
+  }
+
+  private async reconcile() {
+    const plan=this.state.plan;
+    if (!plan) return;
+    const generation=this.generation;
+    if (plan.removing || plan.fleet!==this.fleet || (plan.only && !this.members.has(plan.only)) || !this.allowed())
+      return this.stop();
+    await this.prune(s=>this.members.has(s.peer) && (!plan.only || s.peer===plan.only));
+    if (generation!==this.generation) return;
+    const candidates=[...this.online].filter(id=>(!plan.only || plan.only===id) &&
+      !this.tried.has(id) && !this.state.plan?.senders.some(s=>s.peer===id));
+    const results=await Promise.allSettled(candidates.map(id=>this.pair(plan.fleet,id)));
+    if (results.some(r=>r.status==="rejected")) this.state.error="This browser couldn’t register every sender. Retry in Notifications.";
+    else if (this.state.plan?.senders.length) this.state.error="";
+  }
+}

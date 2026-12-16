@@ -6,9 +6,16 @@ import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatP
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
 
+import { browserCommand } from "./browser/browser-backend";
+const connected = () => isTauri() || !!app.browserWorkspace;
 type ChatUpdate = { thread?: string; arrivals?: string[] };
 type Snapshot = { readWindow?:boolean; arrivals?:ChatLine[]; securePeers?:string[]; preferences?:Record<string,ChatPrefs>; lines:ChatLine[]; reveal:boolean; visible?:MeshContact[] };
 async function request<T>(payload:Record<string, unknown>):Promise<T> {
+  if (app.browserWorkspace) {
+    const handler = browserCommand("chat_action");
+    if (!handler) throw Error("Chat is starting");
+    return await handler({payload}) as T;
+  }
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>("chat_action", {payload});
 }
@@ -49,7 +56,10 @@ class Inbox {
   private arrivals = new Set<string>();
   private changeSeq = 0;
   private version = 0;
+  // Incoming receipts refresh the newest page independently of a user's
+  // request for older messages. A conversation change invalidates both.
   private view = 0;
+  private earlier = 0;
   private account = "";
   private reads:Record<string,number> = {};
   // Earlier builds advanced local cursors before signing and skipped older
@@ -101,7 +111,14 @@ class Inbox {
         void this.refresh();
       },100);
     };
-    if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
+    if (app.browserWorkspace) {
+      const browserUpdate = (event:Event) => {
+        const detail=(event as CustomEvent<string|ChatUpdate>).detail;
+        changed(typeof detail==="string" ? {thread:detail} : detail);
+      };
+      window.addEventListener("allmystuff://chat-update",browserUpdate);
+      unlisten=()=>window.removeEventListener("allmystuff://chat-update",browserUpdate);
+    } else if(isTauri()) void import("@tauri-apps/api/event").then(async ({listen})=>{
       unlisten=await listen<ChatUpdate>("allmystuff://chat-update",({payload})=>changed(payload));
       if(stop) unlisten();
     });
@@ -117,7 +134,7 @@ class Inbox {
       this.account=account;
       this.reveal=false;
       this.version++;
-      this.view++;
+      this.view++;this.earlier++;
       this.securePeers=[];this.encryptedChat=false;this.visible=[];this.latest=[];this.messages=[];this.selected="";
       for(const timer of this.timers.values())clearTimeout(timer);
       this.loading=false;this.timers.clear();this.editing.clear();this.prefs={};this.around="";
@@ -130,7 +147,7 @@ class Inbox {
     const arrivals = [...this.arrivals];
     const n=++this.version;
     try {
-      const result:Snapshot=isTauri()?await request<Snapshot>({action:"list",reads:{...this.reads},arrivals:arrivals.length ? arrivals : undefined}):{
+      const result:Snapshot=connected()?await request<Snapshot>({action:"list",reads:{...this.reads},arrivals:arrivals.length ? arrivals : undefined}):{
         reveal:this.reveal, lines:[...new Map(this.demo.map(m=>[m.thread,m])).values()]
       };
       if(n!==this.version)return;
@@ -280,7 +297,7 @@ class Inbox {
 
   async select(row:Conversation){
     if(row.key===this.selected)return;
-    this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
+    this.earlier++;this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
     if(!row.room && row.unavailable!=="upgrade")await this.load();
   }
 
@@ -292,26 +309,26 @@ class Inbox {
   async load(older=false){
     if (this.selected.startsWith("upgrade:")) return;
     if(!older)this.historyReady=false;
-    this.loading=true;
-    const key=this.selected,n=++this.view;
+    if(!older)this.loading=true;
+    const key=this.selected,n=older?++this.earlier:++this.view;
     const before=older ? this.messages[0]?.seq : undefined;
     try{
-      const lines=isTauri()?(await request<Snapshot>({action:"history",thread:key,before,around:older?undefined:this.around||undefined})).lines
+      const lines=connected()?(await request<Snapshot>({action:"history",thread:key,before,around:older?undefined:this.around||undefined})).lines
         :this.demo.filter(m=>m.thread===key);
-      if(n!==this.view||key!==this.selected)return;
+      if(n!==(older ? this.earlier : this.view)||key!==this.selected)return;
       if(older || !this.messages.length)this.hasOlder=lines.length===60;
       this.messages=mergeHistory(this.messages,lines);
       if(!older)this.historyReady=true;
     }catch(e){this.error=String(e);}
-    finally{if(n===this.view)this.loading=false;}
+    finally{if(!older && n===this.view)this.loading=false;}
   }
 
   async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
-    if(file && !isTauri()) throw Error("Attachments require the desktop app.");
-    if(isTauri())thread=await request<string>({action:"send",...params,text,file});
+    if(file && !connected()) throw Error("Attachments require the desktop app.");
+    if(connected())thread=await request<string>({action:"send",...params,text,file});
     else {
       thread??="group:"+crypto.randomUUID();
       const group=params.title?{title:params.title,host:this.me,members:[this.me,...this.threads
@@ -332,7 +349,7 @@ class Inbox {
 
   async identify(reveal: boolean) {
     const account = this.account;
-    if (isTauri()) await request({ action: "identity", reveal });
+    if (connected()) await request({ action: "identity", reveal });
     if (this.account === account) this.reveal = reveal;
   }
 }

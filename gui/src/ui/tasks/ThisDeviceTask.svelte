@@ -5,6 +5,7 @@
   import { displayName, humanBytes, MEDIA } from "../../types";
   import Icon from "./Icon.svelte";
   import LocalToolboxCard from "../LocalToolboxCard.svelte";
+  import BrowserHealth from "../BrowserHealth.svelte";
   import NotificationHistory from "../NotificationHistory.svelte";
 
   let draft = $state<string | null>(null);
@@ -116,6 +117,7 @@
       {#if draft !== null}
         <form onsubmit={event => { event.preventDefault(); void saveName(); }}>
           <input aria-label="Device name" placeholder={hostname || "Device name"} bind:this={field} bind:value={draft}
+            maxlength={app.browserWorkspace ? 64 : undefined} required={!!app.browserWorkspace}
             disabled={saving} onkeydown={event => { if (event.key === "Escape") draft = null; }} />
           <button class="btn primary small" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
           <button type="button" class="btn small" disabled={saving} onclick={() => draft = null}>Cancel</button>
@@ -128,7 +130,7 @@
         <p>{[hostname && hostname !== name ? hostname : "", specs?.os].filter(Boolean).join(" · ")}</p>
       {/if}
     </div>
-    {#if node && draft === null}
+    {#if node && !app.browserWorkspace && draft === null}
       <div class="actions">
         <button class="btn" disabled={!app.backendConnected || app.isRefreshing(node.id)} onclick={() => void app.refreshNode(node.id)}>
           <Icon name="refresh" size={16}/>{app.isRefreshing(node.id) ? "Rescanning…" : "Rescan"}
@@ -154,7 +156,11 @@
           </dd></div>
         {/if}
       </dl>
-      {#if !specs}<p class="empty">Hardware details will appear after a device scan.</p>{/if}
+      {#if app.browserWorkspace}
+        <p class="empty">This browser keeps its own device identity. Clearing site data removes it.</p>
+      {:else if !specs}
+        <p class="empty">Hardware details will appear after a device scan.</p>
+      {/if}
     </section>
 
     <div class="device-side">
@@ -176,13 +182,20 @@
           {/each}
         </div>
       </section>
-      {#if hasToolbox}<LocalToolboxCard />{/if}
+      {#if hasToolbox}
+        <LocalToolboxCard />
+      {:else if app.browserWorkspace}
+        <section>
+          <h2><Icon name="performance" size={20}/>Browser checks</h2>
+          <BrowserHealth />
+        </section>
+      {/if}
     </div>
   </div>
 
   <NotificationHistory />
 
-  {#if node}
+  {#if node && !app.browserWorkspace}
     <details ontoggle={event => { if (!event.currentTarget.open) rebootArmed = false; }}>
       <summary>Restart options</summary>
       <div class="actions">

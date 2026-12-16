@@ -1,0 +1,20 @@
+body {
+  margin: 0;
+  background: #0a0914;
+  color: #f8f5ff;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+#startup {
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100svh;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+#startup h1, #startup p { margin: 0; }
+#startup p { max-width: 44ch; color: #d4cde4; }
+#startup a { color: #ff85cb; }
+@media (scripting: none) { #startup p { display: none; } }

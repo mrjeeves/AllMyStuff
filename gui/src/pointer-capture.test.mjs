@@ -201,7 +201,7 @@ function viewerCapture({
     stageEl: target, stagePointerActive: true, controlActive: true, kvmSource: false,
     selected: { media: "display" },
     app: { consoleControl: true, toggleConsoleControl() {} },
-    document, console: { warn() {} },
+    document, viewerWindow: { document }, console: { warn() {} },
     focusThisWindow() {}, clientLog() {},
     lockedMotion: { reset() {} },
     setMacRelativePointerCapture: async (enabled) => {

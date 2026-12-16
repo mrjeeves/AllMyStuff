@@ -177,7 +177,7 @@
       </section>
     {/each}
     {#if groups.length > 0}
-      <p>Shares use bytes sent and received within each mesh, before transport overhead. Live screen and audio are measured separately.</p>
+      <p>Shares use bytes sent and received within each mesh, before transport overhead. {app.browserWorkspace ? "Browser screen frames are included under Application channels." : "Live screen and audio are measured separately."}</p>
     {/if}
   {/if}
 </div>

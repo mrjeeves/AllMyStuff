@@ -1,0 +1,20 @@
+import { defineConfig } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+
+export default defineConfig({
+  plugins: [svelte()],
+  resolve: { conditions: ["browser", "module", "import", "default"] },
+  build: {
+    target: "es2022",
+    outDir: "dist-browser/app/runtime",
+    lib: {
+      entry: {
+        "ams-app": "src/browser-app.svelte.ts",
+        "ams-browser": "src/browser/index.mjs",
+      },
+      formats: ["es"],
+      fileName: (_format, name) => name + ".js",
+      cssFileName: "ams-app",
+    },
+  },
+});

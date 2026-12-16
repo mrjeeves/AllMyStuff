@@ -65,7 +65,8 @@
                 void app.removeDevice(mesh.configId, member.device_id);
               }}>Confirm removal</button>
             {:else}
-              <button class="btn small danger" onclick={() => removing = member.device_id}>Remove</button>
+              <button class="btn small danger" disabled={!!app.browserWorkspace && member.online}
+                onclick={() => removing = member.device_id}>{app.browserWorkspace ? "Forget" : "Remove"}</button>
             {/if}
           </div>
         {:else}

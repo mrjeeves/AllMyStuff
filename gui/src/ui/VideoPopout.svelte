@@ -52,13 +52,20 @@
   } from "../tauri";
   import { mediaColor, originIcon, type Capability, type InputAction } from "../types";
 
-  const popKey = $derived(app.videoPopoutKey);
+  let { viewer }: { viewer?: import("../browser/browser-windows").WebVideo } = $props();
+  const viewerWindow = $derived(viewer?.popup ?? window);
+  const liveRoute = $derived(viewer ? viewer.route : app.videoPopoutLive);
+  const popKey = $derived(viewer ? "cap:" + viewer.cap : app.videoPopoutKey);
+  function closeView(closeApp: boolean) {
+    if (viewer) viewer.close(closeApp);
+    else void app.closeVideoPopout(closeApp);
+  }
   const capId = $derived(popKey?.startsWith("cap:") ? popKey.slice(4) : null);
   /** The capability this window streams from — the input itself for a
    *  `cap:` popout, the share's source for a `share:` one. */
   const sourceCap = $derived.by((): Capability | null => {
     if (capId) return app.capability(capId) ?? null;
-    const route = app.catalog.routes.find((r) => r.id === app.videoPopoutLive);
+    const route = app.catalog.routes.find((r) => r.id === liveRoute);
     return (route && app.capabilityForDisplay(route.from)) ?? null;
   });
   const sourceMachine = $derived(
@@ -75,7 +82,7 @@
   // The window keeps its application chrome even if the peer disappears
   // from the catalog during a disconnect.
   const application = $derived(capId?.includes(":application:") === true || sourceCap?.origin === "application");
-  const controlRoute = $derived(application ? app.videoPopoutAppControl : sourceCap ? app.controlRouteTo(sourceCap.node) : null);
+  const controlRoute = $derived(application ? (viewer ? viewer.control : app.videoPopoutAppControl) : sourceCap ? app.controlRouteTo(sourceCap.node) : null);
   /** Forwarding is live only over a *desktop* picture — pointer
    *  coordinates normalize onto the streamed frame, and only a screen's
    *  frame maps back onto the remote desktop (a camera feed has no
@@ -91,7 +98,7 @@
   /** The stream's live negotiation state — what tells "connecting" from
    *  "ended" (peer gone, sender stopped sharing) on the placeholder. */
   const routeState = $derived(
-    app.videoPopoutLive ? (app.routeStates[app.videoPopoutLive]?.state ?? null) : null,
+    liveRoute ? (app.routeStates[liveRoute]?.state ?? null) : null,
   );
   const ended = $derived(routeState === "torn_down" || routeState === "rejected");
 
@@ -121,7 +128,7 @@
     // the FSR pass stretches its whole source onto its whole target: the
     // overlay must be exactly the picture's box or the bars get "scaled
     // into" the image. Same fit math as `norm`.
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = viewerWindow.devicePixelRatio || 1;
     const bounds = application ? stage.getBoundingClientRect() : null;
     const bw = bounds?.width ?? base.clientWidth;
     const bh = bounds?.height ?? base.clientHeight;
@@ -262,7 +269,7 @@
   const tuneActivation = new ActiveStreamTune();
   $effect(() => {
     if (application) return;
-    const route = app.videoPopoutLive;
+    const route = liveRoute;
     if (tuneActivation.take(
       route, !!route && app.routeStates[route]?.state === "active", tune,
     ) && route) void tuneRoute(route, tune);
@@ -278,12 +285,18 @@
     frameWidth: number;
     frameHeight: number;
   } | null>(null);
-  const fixedLayout = $derived(fixedWindow?.route === app.videoPopoutLive ? fixedWindow : null);
+  const fixedLayout = $derived(fixedWindow?.route === liveRoute ? fixedWindow : null);
   let lockedViewer = false;
   $effect(() => {
     const size = fixedLayout?.size;
     if (!size && !lockedViewer) return;
     lockedViewer = !!size;
+    if (viewer) {
+      const popup = viewer.popup;
+      if (popup && size) popup.resizeTo(Math.round(size.width * 1000 / size.scale_milli) + popup.outerWidth - popup.innerWidth,
+        Math.round(size.height * 1000 / size.scale_milli) + popup.outerHeight - popup.innerHeight);
+      return;
+    }
     void setApplicationWindowSize(size ?? null)
       .catch((error) => console.debug("Could not set the application viewer size", error));
   });
@@ -293,7 +306,7 @@
     const node = fitNode;
     const tool = fitTool;
     const precise = fitBackingPixels;
-    const route = app.videoPopoutLive;
+    const route = liveRoute;
     const fixed = fixedLayout;
     // Fixed windows drive the viewer. Ask for new native geometry only if
     // the stream's dimensions change, which can also mean an encoder resize.
@@ -325,7 +338,7 @@
     const measure = () => {
       if (resize) {
         const { width, height } = stage.getBoundingClientRect();
-        resize.update(width, height, window.devicePixelRatio || 1);
+        resize.update(width, height, viewerWindow.devicePixelRatio || 1);
       }
       if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
     };
@@ -337,7 +350,7 @@
       });
     };
     function observeDensity() {
-      displayDensity = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      displayDensity = viewerWindow.matchMedia(`(resolution: ${viewerWindow.devicePixelRatio}dppx)`);
       displayDensity.addEventListener("change", densityChanged, { once: true });
     }
     function densityChanged() {
@@ -389,7 +402,7 @@
   }
 
   onMount(() => {
-    windowFocused = document.hasFocus();
+    windowFocused = viewerWindow.document.hasFocus();
     let unlistenClose: (() => void) | undefined;
     const fpsTimer = setInterval(() => {
       fps = frameCount;
@@ -401,11 +414,17 @@
     // ask — the close is held until the route teardown is on the wire.
     // Keys still held ride out first: the control route outlives this
     // window, so without the lift the far machine keeps the modifier.
-    void onThisWindowClose(() => {
+    const blur = () => { keys.releaseAll(); windowFocused = false; };
+    const focus = () => { windowFocused = true; };
+    viewerWindow.addEventListener("blur", blur);
+    viewerWindow.addEventListener("focus", focus);
+    if (!viewer) void onThisWindowClose(() => {
       keys.releaseAll();
-      void app.closeVideoPopout(true);
+      void closeView(true);
     }).then((u) => (unlistenClose = u));
     return () => {
+      viewerWindow.removeEventListener("blur", blur);
+      viewerWindow.removeEventListener("focus", focus);
       unlistenClose?.();
       clearInterval(fpsTimer);
     };
@@ -415,13 +434,13 @@
   // return to a tab — close this window after the note has had a beat.
   $effect(() => {
     if (ownsRoute || !ended) return undefined;
-    const t = setTimeout(() => void app.closeVideoPopout(), 2500);
+    const t = setTimeout(() => void closeView(false), 2500);
     return () => clearTimeout(t);
   });
 
   // Only the parent application viewer acts on its route's child notices.
   $effect(() => {
-    const route = app.videoPopoutLive;
+    const route = liveRoute;
     if (!application || !route) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
@@ -445,7 +464,7 @@
   // claimed the same route's watch slot (claims replace each other; the
   // census tells it to back off, and we re-assert).
   $effect(() => {
-    const route = app.videoPopoutLive;
+    const route = liveRoute;
     void app.videoPopoutRewatch;
     hasFrame = false;
     // Clear the prior stream's frame dims so `norm` can't letterbox pointer
@@ -467,7 +486,7 @@
       if (cancelled) return;
       if (fitTool?.startsWith("cpl-") && s.state === "application_closed") {
         keys.releaseAll();
-        void app.closeVideoPopout();
+        void closeView(false);
         return;
       }
       hostStatus = s.state === "ok" ? null : s;
@@ -522,6 +541,12 @@
       route,
       (f) => {
         if (cancelled) return;
+        if (f.kind === "rtc") {
+          transport = "H.264";
+          inBytes += f.bytes;
+          paint(f.width, f.height, ctx => ctx.drawImage(f.image, 0, 0));
+          return;
+        }
         inBytes += f.data.byteLength;
         if (f.kind === "raw") {
           transport = "H.264";
@@ -588,7 +613,7 @@
   // (see `onPointerMove`). Gated here on the document not already holding
   // focus so it never steals from an open pill menu once this window is active.
   function claimFocus() {
-    if (document.hasFocus()) return;
+    if (viewerWindow.document.hasFocus()) return;
     void focusThisWindow();
     stageEl?.focus({ preventScroll: true });
   }
@@ -608,9 +633,9 @@
   // is on one screen and the rest of the desk stays usable.
   let relativeMouse = $state(false);
   function lockChanged() {
-    pointerLocked = document.pointerLockElement === stageEl;
+    pointerLocked = viewerWindow.document.pointerLockElement === stageEl;
     if (pointerLocked && !wantsCapture) {
-      document.exitPointerLock();
+      viewerWindow.document.exitPointerLock();
       pointerLocked = false;
     }
     lockedMotion.reset();
@@ -632,7 +657,7 @@
       // awaiting here consumes the click's transient user activation before
       // WebKit sees requestPointerLock.
       target.focus({ preventScroll: true });
-      if (!document.hasFocus()) {
+      if (!viewerWindow.document.hasFocus()) {
         void focusThisWindow();
         target.focus({ preventScroll: true });
       }
@@ -640,8 +665,8 @@
         return;
       }
       await target.requestPointerLock();
-      if (!wantsCapture && document.pointerLockElement === target) {
-        document.exitPointerLock();
+      if (!wantsCapture && viewerWindow.document.pointerLockElement === target) {
+        viewerWindow.document.exitPointerLock();
         return;
       }
       setTimeout(() => {
@@ -691,7 +716,7 @@
   function toggleRelativeMouse() {
     if (pointerLocked || nativePointerLocked) {
       relativeMouse = false;
-      if (pointerLocked) document.exitPointerLock();
+      if (pointerLocked) viewerWindow.document.exitPointerLock();
       if (nativePointerLocked) void releaseNativePointerLock();
       return;
     }
@@ -700,6 +725,7 @@
     void maybePointerLock(true);
   }
   $effect(() => {
+    const document = viewerWindow.document;
     document.addEventListener("pointerlockchange", lockChanged);
     const lockFailed = () => void activateNativePointerLock();
     document.addEventListener("pointerlockerror", lockFailed);
@@ -713,7 +739,7 @@
     // Losing control (or the desktop under it) releases the capture; leaving
     // fullscreen releases it only when relative mouse isn't holding it.
     if (!wantsCapture) {
-      if (pointerLocked) document.exitPointerLock();
+      if (pointerLocked) viewerWindow.document.exitPointerLock();
       if (nativePointerLocked) void releaseNativePointerLock();
     }
   });
@@ -723,7 +749,7 @@
     (dx, dy) => {
       send({ kind: "mouse_move_rel", dx, dy });
     },
-    () => window.devicePixelRatio,
+    () => viewerWindow.devicePixelRatio,
   );
   function onLockedMouseMove(e: MouseEvent) {
     if ((!pointerLocked && !nativePointerLocked) || !controlActive || kvmSource) return;
@@ -907,7 +933,7 @@
         {#if openPill === "live"}
           <div class="pill-menu wide" role="group" aria-label="Effective stream dials">
             <EffectiveReadout
-              routeId={app.videoPopoutLive}
+              routeId={liveRoute}
               requested={tune}
               w={frameW}
               h={frameH}

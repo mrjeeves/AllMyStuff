@@ -11,7 +11,7 @@
     back?: () => void;
     otherComputer?: () => void;
   } = $props();
-  const firstRun = $derived(!!otherComputer);
+  const firstRun = $derived(!!otherComputer && !app.browserWorkspace);
   let naming = $state(false);
   let deviceName = $derived(app.identity?.label || app.localNode?.label || "");
 
@@ -79,19 +79,19 @@
 
   async function approve(event: SubmitEvent) {
     event.preventDefault();
-    if (!valid || busy || !available || otherOwner) return;
+    if (!valid || busy || !available || otherOwner || !app.canClaimDevice) return;
     busy = true;
     error = "";
     try {
       const id = manual ? value : await claimFor(invite, value);
-      if (!app.backendConnected || otherOwner || (!manual && readInvite(invite).owner !== owner)) {
+      if (!app.backendConnected || !app.canClaimDevice || otherOwner || (!manual && readInvite(invite).owner !== owner)) {
         throw new Error("This PC changed. Start again.");
       }
       // Explicit one-time consent, using the normal owner-side claim command.
       await app.claimRemoteByCode(id, true);
       step = "done";
       invite = text = "";
-      void app.loadAlwaysOn();
+      if (!app.browserWorkspace) void app.loadAlwaysOn();
     } catch {
       error = "Check the code and keep both apps online. Then try again.";
     } finally {
@@ -103,7 +103,7 @@
 <dialog bind:this={dialog} aria-labelledby="phone-title" aria-modal="true"
   oncancel={e => { e.preventDefault(); if (!busy) close(); }}>
   <div class="bar">
-    <strong>{firstRun ? "Start a fleet" : "Add phone"}</strong>
+    <strong>{otherComputer ? "Start a fleet" : "Add phone"}</strong>
     {#each steps as label, i}
       <span class:active={i === stage} class:complete={i < stage} aria-current={i === stage ? "step" : undefined}>
         <b>{i < stage ? "✓" : i + 1}</b>{label}
@@ -126,16 +126,21 @@
       </form>
     {:else if step === "done"}
       <h2 id="phone-title"><span class="ok">✓</span> Phone added</h2>
-      <p>On your phone, tap <strong>Turn on notifications → Allow</strong>.</p>
-      <p>This PC can send Chat alerts and call invites while the phone app is closed. Keep both devices online.</p>
-      <div class="service">
-        <Icon name="remote" size={24}/>
-        <div>
-          <strong class:ok={service.running}>{service.running ? "Always On is running" : "Keep AllMyStuff open"}</strong>
-          <p>{service.running ? "Keep this PC awake and online." : "Use Always On to send alerts after you quit."}</p>
+      {#if app.browserWorkspace}
+        <p>Keep both apps open until your phone shows the fleet.</p>
+        <p>For alerts while the phone app is closed, add a computer running the desktop app to this fleet. Keep it online and enable notifications on the phone.</p>
+      {:else}
+        <p>On your phone, tap <strong>Turn on notifications → Allow</strong>.</p>
+        <p>This PC can send Chat alerts and call invites while the phone app is closed. Keep both devices online.</p>
+        <div class="service">
+          <Icon name="remote" size={24}/>
+          <div>
+            <strong class:ok={service.running}>{service.running ? "Always On is running" : "Keep AllMyStuff open"}</strong>
+            <p>{service.running ? "Keep this PC awake and online." : "Use Always On to send alerts after you quit."}</p>
+          </div>
+          <button class="btn small" onclick={() => { close(); app.openSettings("always_on"); }}>Always On settings</button>
         </div>
-        <button class="btn small" onclick={() => { close(); app.openSettings("always_on"); }}>Always On settings</button>
-      </div>
+      {/if}
       <div class="buttons"><button class="btn primary" onclick={close}>Done</button></div>
     {:else if otherOwner}
       <h2 id="phone-title">Use your fleet’s owner PC</h2>
@@ -206,7 +211,11 @@
           {/if}
           <p class="notice">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
-            <span>Only add your own phone. It gets access to your devices.</span>
+            <span>Only add your own phone. It gets access to your devices.
+              {#if app.browserWorkspace && !app.inFleet}
+                This browser will own the fleet. Clearing site data removes its owner identity.
+              {/if}
+            </span>
           </p>
         {/if}
         {#if error}<p role="alert">{error}</p>{/if}
@@ -218,7 +227,7 @@
           {#if !manual && !remaining && !busy}
             <button type="button" class="btn primary" onclick={() => link()}>New code</button>
           {:else}
-            <button class="btn primary" disabled={!valid || busy}>{busy ? "Linking…" : "Add this phone"}</button>
+            <button class="btn primary" disabled={!valid || busy || !app.canClaimDevice}>{busy ? "Linking…" : "Add this phone"}</button>
           {/if}
         </div>
       </form>

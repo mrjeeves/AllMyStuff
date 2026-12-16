@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BrowserShares from "./BrowserShares.svelte";
   import { app, canonicalNodeId as canon } from "../../store.svelte";
   import { clipboardWrite, sharingConnection, pickDriveFolder, shareFolderFrom } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
@@ -28,6 +29,7 @@
   let undo = $state<Record<string,Draft>>({});
   let notice = $state("");
   let removing = $state(false);
+  let forget = $state("");
   const colors = ["#ff6cba","#82cdfa","#63e19c","#af9cff"];
   const count = (n: number) => n + (n === 1 ? " item" : " items");
   const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
@@ -69,6 +71,7 @@
     if (item.kind === "terminal" && app.consoleAccess(node).terminal) return () => app.openTerminal(node.id);
     if (item.kind === "files") {
       const id = item.rows[0].grant.capability?.split(":folder:")[1];
+      if (id && app.browserWorkspace) return () => app.openBrowserDrive(node.id,id);
       if (id && app.sharedFoldersFrom(node).some(folder => folder.id === id)) {
         return () => app.openTask("files", "Available", "folder:" + canon(node.id) + ":" + id);
       }
@@ -250,6 +253,7 @@
       <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
     </button>
   </header>
+  {#if app.browserWorkspace && !dismissed}<BrowserShares />{/if}
 
   <div class="body">
     <nav class="directory" class:opened aria-label="Fleets">
@@ -337,7 +341,7 @@
           </section>
         {/if}
 
-        {#if !dismissed}
+        {#if !app.browserWorkspace && !dismissed}
         <section class="sec access">
           <div class="hrow headline"><b class="pink">↗</b><h3>Share with {name}</h3>
             <span class="count">{count(rows.reduce((n,r)=>n+r.row.selected.length,0))}</span>
@@ -437,6 +441,21 @@
             </div>
           {/if}
         </section>
+        {/if}
+        {#if app.browserWorkspace && !dismissed && c.partners.length}
+          <div class="detail">
+            {#each c.partners as partner (partner.id)}
+              {#if forget === partner.id}
+                <div class="spread">
+                  <span>Forget shares from {partner.name} on this browser? The owner can share again.</span>
+                  <button class="txt" onclick={()=>forget=""}>Cancel</button>
+                  <button class="txt warn" onclick={()=>{forget="";app.stopSharingWith(partner.id);}}>Forget</button>
+                </div>
+              {:else}
+                <button class="txt muted" onclick={()=>forget=partner.id}>Forget {partner.name} on this browser</button>
+              {/if}
+            {/each}
+          </div>
         {/if}
         <section class="sec incoming">
           <div class="hrow headline"><b class="cyan">↙</b><h3>{dismissed ? "Dismissed" : "Shared with you"}</h3><span class="count">{count(itemCount(received(c)))}</span>

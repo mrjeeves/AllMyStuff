@@ -115,6 +115,48 @@ jobs:
       - run: pnpm check
       - run: pnpm build
 
+  browser:
+    name: Browser · build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: gui/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: gui/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/browser-chat-v2
+      - name: Install the binding generator for the locked ABI
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -r '.packages[] | select(.name == "allmystuff-browser-core") |
+              .dependencies[] | select(.name == "wasm-bindgen") | .req | ltrimstr("=")')
+          cargo install wasm-bindgen-cli --locked --version "=$version"
+      - run: pnpm --dir gui install --frozen-lockfile
+      - run: pnpm --dir gui run build:browser
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+      - run: pnpm --dir gui run test:browser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: allmystuff-browser
+          path: gui/dist-browser/
+          if-no-files-found: error
+          retention-days: 7
+
   # The headless mesh node (its own workspace): the engine the GUI links + the
   # `allmystuff-serve` binary `allmystuff serve` runs. Same media stack as the
   # GUI backend, minus the webview — built and tested on all three platforms

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/allmystuff-browser-core",
     "crates/allmystuff-inventory",
     "crates/allmystuff-graph",
     "crates/allmystuff-protocol",

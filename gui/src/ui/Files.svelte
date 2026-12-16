@@ -6,8 +6,7 @@
   // a simple list-and-preview surface on this side, and the mesh in
   // between. Two skins, one component: the desktop renders it `windowed`
   // (filling a dedicated OS window per machine); the web preview shows the
-  // same thing as an in-page popover, where it's honest that live file
-  // browsing needs the desktop app.
+  // same component in-page for a scoped folder share.
   //
   // One surface is one *session*: one route (minted by `filesConnect`),
   // request/response events riding it, every request tagged with a
@@ -15,6 +14,7 @@
   // Downloads don't pass through here at all — `fileDownload` registers a
   // backend sink and the chunks stream straight into Downloads.
   import { onMount } from "svelte";
+  import Icon from "./tasks/Icon.svelte";
   import { app } from "../store.svelte";
   import {
     closeThisWindow,
@@ -28,11 +28,11 @@
     watchFiles,
   } from "../tauri";
   import { FileRequests, uploadBrowserFile } from "../files-transfer";
+  import { saveBrowserFile } from "../browser/browser-file-save";
 
-  // Touch has no reliable double-tap (and iOS eats it for zoom), so folders
-  // open on the second *single* tap instead: first tap selects (revealing the
-  // row actions), tapping the selected row again opens it. No timing window.
   const mobile = isMobile();
+  let viewport = $state(window.innerWidth);
+  const compact = $derived(viewport <= 700 || (mobile && viewport <= 960));
   import { displayName, humanBytes, type FileEntry, type FileEvent } from "../types";
 
   let {
@@ -40,7 +40,10 @@
     windowed = false,
     mappedRoute = null,
     mappedLabel = "",
-  }: { host: string; windowed?: boolean; mappedRoute?: string | null; mappedLabel?: string } = $props();
+    browserFolder = null,
+  }: { host: string; windowed?: boolean; mappedRoute?: string | null; mappedLabel?: string;
+       browserFolder?: { id: string; label: string } | null } = $props();
+  const readOnly = $derived(browserFolder?.id.startsWith("webro"));
 
   const node = $derived(app.machineByAnyId(host));
 
@@ -71,6 +74,10 @@
   let nextReq = 1;
   /** The id of the List currently in flight — stale listings are dropped. */
   let listReq = 0;
+  let nextCursor = $state<string | null>(null);
+  let appendPage = false;
+  const folderOpen = new AbortController();
+  const downloads = new Map<number, AbortController>();
   /** Ops (mkdir/rename/delete) awaiting their ok/err. */
   const pendingOps = new Map<number, { label: string; refresh: boolean }>();
   const requests = new FileRequests((event) => {
@@ -187,12 +194,15 @@
    *  the ask. A failed open must leave the path bar on the directory the
    *  list still shows, or one bad folder poisons every later attempt by
    *  compounding onto a path that was never valid. */
-  function list(target: string) {
+  function list(target: string, cursor?: string) {
     const req = nextReq++;
+    appendPage = !!cursor;
     listReq = req;
     listing = true;
     selected = null;
-    send({ kind: "list", req, path: target });
+    armedDelete = null;
+    if (!cursor) closePreview();
+    send({ kind: "list", req, path: target, ...(app.browserFiles ? { cursor, limit: 48 } : {}) });
   }
 
   function open(e: FileEntry) {
@@ -225,7 +235,8 @@
         if (ev.req !== listReq) return; // a stale listing
         path = ev.path;
         home = ev.home;
-        entries = ev.entries;
+        entries = appendPage ? [...new Map([...entries, ...ev.entries].map(entry => [entry.name, entry])).values()] : ev.entries;
+        nextCursor = ev.next_cursor ?? null;
         listing = false;
         return;
       }
@@ -357,6 +368,26 @@
     const req = nextReq++;
     const rid = routeId;
     const source = childPath(e.name);
+    if (app.browserFiles) {
+      const files = app.browserFiles;
+      const controller = new AbortController();
+      downloads.set(req, controller);
+      transfers.push({ req, kind: "down", name: e.name, done: 0, total: e.size, state: "moving", note: "" });
+      const transfer = transfers[transfers.length - 1];
+      try {
+        await saveBrowserFile(e.name, e.size, controller.signal,
+          (offset, length) => files.readRange(rid, source, offset, length, controller.signal),
+          (written) => { transfer.done = written; });
+        transfer.state = "done";
+        transfer.note = "Download completed";
+      } catch (error) {
+        transfer.state = "failed";
+        transfer.note = error instanceof DOMException && error.name === "AbortError" ? "Cancelled" : String(error);
+      } finally {
+        downloads.delete(req);
+      }
+      return;
+    }
     // Register the disk sink *first*, then ask — the first chunk can't
     // race the registration.
     let registered = false;
@@ -491,6 +522,7 @@
   }
 
   function failTransfers(reason: string) {
+    for (const controller of downloads.values()) controller.abort(new Error(reason));
     for (const controller of uploads.values()) controller.abort(new Error(reason));
     requests.close(reason);
     for (const transfer of transfers) {
@@ -528,6 +560,8 @@
   async function endAll() {
     if (closing) return;
     closing = true;
+    folderOpen.abort();
+    for (const controller of downloads.values()) controller.abort(new Error("Download cancelled"));
     for (const controller of uploads.values()) controller.abort(new Error("Upload cancelled"));
     // Give acknowledged staging-file cleanup a bounded opportunity before
     // tearing down this window's temporary route.
@@ -548,8 +582,31 @@
   }
 
   onMount(() => {
-    routeId = mappedRoute ?? app.filesConnect(host);
-    if (!routeId) {
+    // Back/swipe should dismiss the full-screen browser overlay without
+    // leaving AMS. Don't add an entry per directory or touch native windows.
+    let historyKey: string | undefined;
+    const back = () => { if (historyKey && history.state?.amsFiles !== historyKey) void endAll(); };
+    if (app.browserWorkspace && !windowed && (mobile || compact)) {
+      try {
+        const key = crypto.randomUUID();
+        history.pushState({ ...history.state, amsFiles: key }, "");
+        historyKey = key;
+        window.addEventListener("popstate", back);
+      } catch { /* The visible Back button works without session history. */ }
+    }
+    if (browserFolder && app.browserFiles) {
+      path = "/";
+      const files = app.browserFiles;
+      void files.open(host, browserFolder.id, folderOpen.signal).then(id => {
+        if (folderOpen.signal.aborted) files.close(id);
+        else routeId = id;
+      }).catch(error => {
+        if (folderOpen.signal.aborted) return;
+        status = "rejected";
+        note = error instanceof Error ? error.message : String(error);
+      });
+    } else routeId = mappedRoute ?? app.filesConnect(host);
+    if (!routeId && !browserFolder) {
       status = "offline";
       note = "Live file browsing needs the desktop app.";
     }
@@ -583,6 +640,9 @@
       void onThisWindowClose(() => void endAll()).then((u) => (unlistenClose = u));
     }
     return () => {
+      window.removeEventListener("popstate", back);
+      if (historyKey && history.state?.amsFiles === historyKey) history.back();
+      folderOpen.abort();
       failTransfers("The file window closed");
       stopWatch?.();
       unlistenSaved?.();
@@ -599,17 +659,24 @@
   const moving = $derived(transfers.filter((t) => t.state === "moving"));
 </script>
 
+<svelte:window bind:innerWidth={viewport} />
+
 {#if node}
-  <div class="scrim" class:windowed>
+  <div class="scrim" class:windowed class:compact>
     {#if !windowed}
       <button class="backdrop" aria-label="Close files" onclick={() => void endAll()}></button>
     {/if}
     <div class="files" role="dialog" aria-modal={!windowed} aria-label="Files on {displayName(node)}">
       <header class="head" class:framed={windowed && frame.visible} data-tauri-drag-region={windowed ? frame.drag : undefined}>
+        {#if compact && !windowed}
+          <button class="btn small exit" onclick={() => void endAll()} aria-label="Back to AllMyStuff">
+            <Icon name="back" size={17}/> Back
+          </button>
+        {/if}
         <div class="who" data-tauri-drag-region={windowed ? frame.deepDrag : undefined}>
-          <span class="ico">🗂</span>
+          {#if !compact}<span class="ico">🗂</span>{/if}
           <div class="meta">
-            <div class="name">{mappedLabel || displayName(node)}</div>
+            <div class="name">{browserFolder?.label || mappedLabel || displayName(node)}</div>
             <div class="sub">
               <span class="dot" class:on={node.online}></span>
               {node.online ? "online" : "offline"} · files
@@ -618,20 +685,21 @@
         </div>
         <div class="nav">
           <button class="btn small" onclick={goUp} disabled={atRoot || status !== "live"} title="Up one folder">↑ Up</button>
-          <button class="btn small" onclick={goHome} disabled={status !== "live"} title="The machine's home folder">⌂ Home</button>
+          <button class="btn small" onclick={goHome} disabled={status !== "live"} title={browserFolder ? "Shared folder root" : "The machine's home folder"}>⌂ Home</button>
           <div class="pathbar" title={path}>{path}</div>
-          <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh">↻</button>
+          <button class="btn small" onclick={refresh} disabled={status !== "live"} title="Refresh" aria-label="Refresh folder"><Icon name="refresh" size={16}/></button>
         </div>
         {#if windowed && frame.visible}
           <WindowControls compact />
-        {:else}
-          <button class="x" onclick={() => void endAll()} aria-label="Close">✕</button>
+        {:else if !compact || windowed}
+          <button class="x" onclick={() => void endAll()} aria-label="Close files">✕</button>
         {/if}
       </header>
 
-      <div class="toolbar">
+      <div class="toolbar" class:previewing={compact && !!preview}>
+        {#if readOnly}<span>Read-only share</span>{:else}
         <button class="btn small" disabled={status !== "live"} onclick={() => (makingFolder = true)}>＋ New folder</button>
-        <button class="btn small" disabled={status !== "live"} onclick={() => uploadInput?.click()}>⬆ Upload here</button>
+        <button class="btn small" disabled={status !== "live"} onclick={() => uploadInput?.click()}>{compact ? "↑ Upload" : "⬆ Upload here"}</button>
         <input
           class="file-input"
           type="file"
@@ -639,15 +707,16 @@
           bind:this={uploadInput}
           onchange={(e) => void uploadFiles(e.currentTarget.files)}
         />
+        {/if}
         <label class="hidden-toggle">
           <input type="checkbox" bind:checked={showHidden} />
-          <span>Hidden files</span>
+          <span>{compact ? "Hidden" : "Hidden files"}</span>
         </label>
       </div>
 
       <div class="stage">
         {#if status === "live"}
-          <div class="list" role="listbox" aria-label="Files in {path}">
+          <div class="list" inert={compact && !!preview} role="listbox" aria-label="Files in {path}">
             <div class="row header" aria-hidden="true">
               <span class="c-icon"></span>
               <span class="c-name">Name</span>
@@ -680,6 +749,10 @@
                 aria-selected={selected === e.name}
                 tabindex="0"
                 onclick={() => {
+                  if (compact) {
+                    if (renaming !== e.name) { selected = null; open(e); }
+                    return;
+                  }
                   const was = selected === e.name;
                   // On touch, a second tap on the selected row opens it —
                   // the double-click with the timing window removed.
@@ -692,9 +765,9 @@
                   // habit) — folders still wait for the double-click.
                   if (!e.dir && !was) openPreview(e);
                 }}
-                ondblclick={() => open(e)}
+                ondblclick={() => { if (!compact) open(e); }}
                 onkeydown={(ev) => {
-                  if (ev.key === "Enter") open(e);
+                  if (ev.target === ev.currentTarget && ev.key === "Enter") open(e);
                 }}
               >
                 <span class="c-icon">{entryIcon(e)}</span>
@@ -719,22 +792,35 @@
                 {/if}
                 <span class="c-size">{e.dir ? "Folder" : humanBytes(e.size)}</span>
                 <span class="c-when">{whenLabel(e.modified)}</span>
+                {#if compact && (!readOnly || !e.dir) && renaming !== e.name}
+                  <button class="more" aria-label={"Actions for " + e.name} aria-expanded={selected === e.name}
+                    onclick={(ev) => {
+                      ev.stopPropagation();
+                      armedDelete = null;
+                      selected = selected === e.name ? null : e.name;
+                    }}>•••</button>
+                {/if}
                 <span class="c-acts">
                   {#if !e.dir}
-                    <button class="act" title="Save to this machine's Downloads" onclick={(ev) => { ev.stopPropagation(); download(e); }}>⬇</button>
+                    <button class="act" title={app.browserFiles ? "Download" : "Save to this machine's Downloads"} aria-label={`Download ${e.name}`} onclick={(ev) => { ev.stopPropagation(); download(e); }}>{compact ? "Download" : "⬇"}</button>
                   {/if}
-                  <button class="act" title="Rename" onclick={(ev) => { ev.stopPropagation(); startRename(e); }}>✎</button>
+                  {#if !readOnly}
+                  <button class="act" title="Rename" onclick={(ev) => { ev.stopPropagation(); startRename(e); }}>{compact ? "Rename" : "✎"}</button>
                   <button
                     class="act danger"
                     class:armed={armedDelete === e.name}
                     title="Delete"
                     onclick={(ev) => { ev.stopPropagation(); removeEntry(e); }}
-                  >{armedDelete === e.name ? "sure?" : "✕"}</button>
+                  >{armedDelete === e.name ? (compact ? "Confirm" : "sure?") : compact ? "Delete" : "✕"}</button>
+                  {/if}
                 </span>
               </div>
             {/each}
             {#if visible.length === 0 && !listing && !makingFolder}
               <div class="empty">Nothing {showHidden ? "here" : "visible here"}.</div>
+            {/if}
+            {#if !listing && nextCursor}
+              <button class="btn small" onclick={() => list(path, nextCursor ?? undefined)}>Load more</button>
             {/if}
             {#if listing}
               <div class="empty">Loading…</div>
@@ -744,8 +830,18 @@
           {#if preview}
             <div class="preview">
               <header class="p-head">
+                {#if compact}
+                  <button class="btn small" onclick={closePreview} aria-label="Back to files"><Icon name="back" size={15}/> Files</button>
+                {/if}
                 <span class="p-name" title={preview.name}>{preview.name}</span>
-                <button class="x small-x" onclick={closePreview} aria-label="Close preview">✕</button>
+                {#if compact}
+                  {@const file = entries.find(entry => entry.name === preview?.name)}
+                  {#if file}
+                    <button class="btn small" onclick={() => download(file)} aria-label={"Download " + file.name}><Icon name="download" size={18}/></button>
+                  {/if}
+                {:else}
+                  <button class="x small-x" onclick={closePreview} aria-label="Close preview">✕</button>
+                {/if}
               </header>
               {#if preview.loading}
                 <div class="p-body p-center">Loading preview…</div>
@@ -789,11 +885,14 @@
               {#if t.state === "moving"}
                 <progress max={t.total || 1} value={t.total ? t.done : undefined}></progress>
                 <span class="t-note">{humanBytes(t.done)}{t.total ? ` / ${humanBytes(t.total)}` : ""}</span>
-                {#if t.kind === "up"}
+                {#if app.browserFiles && t.kind === "down"}
+                  <button class="x small-x" onclick={() => downloads.get(t.req)?.abort(new Error("Download cancelled"))}
+                    aria-label="Cancel download">✕</button>
+                {:else if t.kind === "up"}
                   <button class="x small-x" onclick={() => uploads.get(t.req)?.abort(new Error("Upload cancelled"))} aria-label="Cancel upload">✕</button>
                 {/if}
               {:else if t.state === "done"}
-                <span class="t-note ok" title={t.note}>{t.kind === "down" ? "saved to Downloads" : "uploaded"} ✓</span>
+                <span class="t-note ok" title={t.note}>{t.kind === "down" ? (app.browserFiles ? "downloaded" : "saved to Downloads") : "uploaded"} ✓</span>
                 <button class="act" title="Dismiss" onclick={() => dismissTransfer(t.req)}>✕</button>
               {:else}
                 <span class="t-note bad" title={t.note}>failed: {t.note}</span>
@@ -886,6 +985,7 @@
   .ico {
     font-size: 1.3rem;
   }
+  .meta { min-width: 0; }
   .meta .name {
     font-weight: 700;
     font-size: 0.92rem;
@@ -915,7 +1015,7 @@
     align-items: center;
     gap: 0.4rem;
     flex: 1;
-    min-width: 0;
+    min-width: min(20rem, 49vw);
   }
   .pathbar {
     flex: 1;
@@ -1193,35 +1293,83 @@
     cursor: pointer;
   }
 
-  /* Last in the stylesheet on purpose: the phone-fullscreen
-     overrides must out-cascade the base rules above (a later
-     `padding` shorthand at equal specificity wipes the safe-area
-     padding-top — exactly the under-the-notch bug). */
-  @media (max-width: 700px) {
-    .files {
-      width: 100%;
-      max-width: 100%;
-      height: 100%;
-      max-height: 100%;
-      border-radius: 0;
-    }
-    .head {
-      padding-top: calc(0.6rem + max(3.4rem, env(safe-area-inset-top, 0px)));
-    }
+  @media (hover: none) {
+    .row { min-height: 2.75rem; }
+    .act { width: 2.5rem; height: 2.5rem; font-size: 0.95rem; }
   }
 
-  /* Touch: the hover-reveal row actions are finger targets here, not mouse
-     targets — give them the ~40px minimum and a little air. (Reveal itself
-     already works on touch: tapping a row selects it, and `.row.selected
-     .c-acts` is visible.) */
-  @media (hover: none) {
-    .row {
-      min-height: 2.75rem;
-    }
-    .act {
-      width: 2.5rem;
-      height: 2.5rem;
-      font-size: 0.95rem;
-    }
+  /* Keep Files and the app exit separate from folder navigation. On a phone
+     only the icon and menu have fixed widths. Metadata fits below the name. */
+  .compact {
+    grid-template: minmax(0,1fr) / minmax(0,1fr);
   }
+  .compact .files {
+    width: 100%;
+    max-width: 100%;
+    height: 100%;
+    max-height: 100%;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 0;
+    padding: var(--safe-top) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .compact .head {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr);
+    gap: .38rem .65rem;
+    padding: .38rem .68rem;
+  }
+  .compact.windowed .head { grid-template-columns: minmax(0,1fr) auto; }
+  .compact .btn { flex: none; gap: .22rem; min-height: 40px; padding: .25rem .62rem; white-space: nowrap; }
+  .exit { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  .compact .meta .name { max-width: none; }
+  .compact .nav { grid-area: 2 / 1 / 3 / -1; min-width: 0; gap: .35rem; }
+  .compact .nav .btn:last-child { width: 40px; justify-content: center; }
+  .compact .pathbar { padding-inline: .4rem; font-size: .73rem; }
+  .compact .toolbar { gap: .35rem; flex-wrap: wrap; padding: .25rem .65rem; font-size: .8rem; }
+  .compact .toolbar .btn { font-size: .78rem; }
+  .compact .toolbar.previewing { display: none; }
+  .compact .hidden-toggle { min-height: 40px; margin-right: .2rem; }
+  .compact .hidden-toggle input { margin: 0; width: 1rem; height: 1rem; }
+  .compact .list { overscroll-behavior: contain; }
+  .compact .row.header { display: none; }
+  .compact .row {
+    grid-template-columns: 1.75rem auto minmax(0,1fr) auto;
+    grid-template-areas: "icon name name more" "icon size time more" "acts acts acts acts";
+    column-gap: .52rem;
+    row-gap: .14rem;
+    padding: .44rem .35rem .32rem;
+    border-bottom: 1px solid var(--line);
+    min-height: 52px;
+    cursor: pointer;
+  }
+  .compact .c-icon { grid-area: icon; font-size: 1.1rem; }
+  .compact .c-name { grid-area: name; font-size: .92rem; font-weight: 620; }
+  .compact .row.selected .c-name { white-space: normal; overflow-wrap: anywhere; }
+  .compact .c-size, .compact .c-when {
+    text-align: left; font-size: .74rem; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis;
+  }
+  .compact .c-size { grid-area: size; }
+  .compact .c-when { grid-area: time; }
+  .compact .c-when:not(:empty)::before { content: "·"; margin-right: .46rem; }
+  .compact .rename-input { grid-column: 2 / -1; grid-row: 1 / 3; width: 100%; min-height: 40px; font-size: max(16px, .9rem); }
+  .compact .rename-input ~ span { display: none; }
+  .more {
+    grid-area: more;
+    width: 44px; height: 44px;
+    color: var(--ink-soft); border: 0; border-radius: var(--r-sm); background: transparent;
+    letter-spacing: .08em;
+  }
+  .more[aria-expanded=true], .more:hover { color: var(--accent-ink); background: var(--surface-2); }
+  .compact .c-acts { display: none; }
+  .compact .row.selected .more + .c-acts {
+    grid-area: acts; display: flex; flex-wrap: wrap; gap: .4rem; padding-block: .32rem;
+  }
+  .compact .row .act { width: auto; min-height: 40px; padding: 0 .64rem; background: var(--surface-2); font: inherit; }
+  .compact .row .act.danger { color: var(--danger); }
+  .compact .row .act.armed { background: var(--danger-soft); }
+  .compact .preview { position: absolute; inset: 0; z-index: 2; width: 100%; max-width: none; border: none; }
+  .compact .p-name { overflow-wrap: anywhere; white-space: normal; max-height: 3.6em; }
+  .compact .p-body { font-size: .84rem; }
+  .compact .transfers { max-height: 22%; }
 </style>

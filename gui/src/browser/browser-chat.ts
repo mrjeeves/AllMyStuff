@@ -1,0 +1,492 @@
+import { ChatReadiness } from "./chat-readiness";
+import { openChatKeys,type SecureChat } from "./browser-chat-keys";
+import { browserPush } from "./browser-push.svelte";
+import { attachmentTransfers,digest } from "./chat-transfer";
+import type { ChatLine, PendingAttachment } from "../chat";
+import { archive, isPublic, type Records, type Change } from "./browser-chat-db";
+import type { RouteModule } from "./browser-route-transport";
+
+export type Contact = { thread:string; name:string; owner?:boolean; online:boolean };
+export type ChatBook = { mesh_id?:string; space:string; inFleet:boolean; me:string; name:string; device:string; owner:boolean;
+  peers:Record<string,Contact> };
+type Evaluation = { helpers:string[]; line:ChatLine; recipients:string[]; allowed:boolean; saved:boolean };
+type Wire = {type:"changes";changes:Change[]} | {type:"applied";ids:string[]} | { type:"identity"; updated:number; reveal:boolean } |
+  { type:"lines"; lines:ChatLine[] } | { type:"saved"; ids:string[] };
+type Input = { after?:number;through?:number;arrivals?:string[]; device?:string;operation?:string;tab?:string; id?:string;ids?:string[];kind?:string;value?:string;query?:string;saved?:boolean;around?:string;file?:PendingAttachment;reply?:string;limit?:number|null; action:string; reads?:Record<string,number>; thread?:string; before?:number; reveal?:boolean };
+export function nonce() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), v=>v.toString(16).padStart(2,"0")).join("");
+}
+
+export function createChat(core: RouteModule, deliver:(peer:string, thread:string, channel:string, payload:unknown)=>boolean,
+  report:(error:unknown)=>void) {
+  const channel = core.browser_chat_channel();
+  const changed = (thread?:string,arrivals?:string[]) =>
+    window.dispatchEvent(new CustomEvent("allmystuff://chat-update", { detail:{thread,arrivals} }));
+  const readiness = new ChatReadiness();
+  const active = new Map<string,{timer?: ReturnType<typeof setTimeout>; busy:boolean; again:boolean; attempts:number}>();
+  let book:ChatBook;
+  let opened:Promise<SecureChat>|undefined;
+  let keys:SecureChat|undefined;
+  const intake=new Map<string,Promise<void>>();
+  function secure(s:ChatBook){
+    if(!keys || keys.space!==s.space)throw Error("Chat keys are unavailable.");
+    return keys;
+  }
+  const context=(c:Change)=>c.kind+":"+c.target;
+  let previous = "";
+  function call<T = Evaluation>(scope:ChatBook, args:unknown):T {
+    const value = JSON.parse(core.browser_chat(JSON.stringify({...scope,now:Date.now()}), JSON.stringify(args)));
+    if (value?.error) throw Error(value.error);
+    return value;
+  }
+  type Update={change:Change;recipients:string[]};
+  function validateChange(scope:ChatBook,change:Change,peer?:string,known?:ChatLine["group"]) {
+    return call<Update|null>(scope,{action:"change",change,peer,known});
+  }
+  // An edit has two signatures. One binds the action to the target.
+  // The other lets a sibling forward the revised line without the old text.
+  async function revision(db:Records,scope:ChatBook,c:Change,peer?:string){
+    if(c.kind!=="edit" && c.kind!=="delete")return true;
+    const row=await db.get(c.target);
+    if(!row || row.author!==c.line.author || row.thread!==c.line.thread || row.attachment)return false;
+    const line={...row,signature:c.revision,text:c.line.text};
+    if(c.kind==="delete"){line.text="Message deleted";delete line.card;}
+    if(peer)return !!c.revision && secure(scope).verify(scope,peer,line,row.group);
+    c.revision=secure(scope).sign(scope,line).signature;
+    return true;
+  }
+  async function local(db:Records,scope:ChatBook,thread:string,kind:string,value:string,target="",wake=new Set<string>()) {
+    const group=isPublic(kind)?await db.group(thread):undefined;
+    if(group && !await db.participates(thread,scope.me))throw Error("You left this group.");
+    const change:Change={kind,target,line:{id:nonce(),thread,seq:0,at:0,author:scope.me,name:scope.name,text:value,group}};
+    change.line.at=await db.stamp(change);
+    const result=validateChange(scope,change);
+    if(!result)throw Error("Invalid Chat action.");
+    if(!await revision(db,scope,result.change))throw Error("Only the author can change this message.");
+    result.change.line=secure(scope).sign(scope,result.change.line,context(result.change));
+    const applied=await db.apply(result.change,result.recipients,scope.me);
+    if(applied===null)throw Error("The message cannot be changed.");
+    if(applied)for(const id of result.recipients)wake.add(id);
+  }
+  function wakePeers(scope:ChatBook,wake:Set<string>) {
+    if(scope.space===book.space)for(const p of wake)flush(p);
+  }
+  function home(scope:ChatBook,peer:string){
+    return peer===scope.me || scope.peers[peer]?.thread==="own";
+  }
+  async function update(scope:ChatBook,input:Input) {
+    const {thread,kind,value}=input;
+    if(!thread || !kind || kind==="delivered")throw Error("Invalid Chat operation.");
+    const wake=new Set<string>();
+    await archive(scope.space,"readwrite",async db=>{
+      if(!await db.group(thread) && !call(scope,{action:"history",line:{id:nonce(),thread,at:0,name:"",author:scope.me,text:""}}).allowed)throw Error("Conversation unavailable.");
+      const ids=kind==="read"?input.ids?.slice(0,120)??[]:[input.id??""];
+      for(const id of ids){
+        if(id){
+          const row=await db.get(id);
+          if(!row || row.thread!==thread || row.withdrawn)continue;
+          if(kind==="read" && (row.seen || row.author===scope.me || (thread!=="own" && home(scope,row.author))))continue;
+        }
+        await local(db,scope,thread,kind,value??"1",id,wake);
+      }
+    });
+    changed();wakePeers(scope,wake);
+    return true;
+  }
+  function valid(scope:ChatBook,peer:string) {
+    return book?.space===scope.space && !!book.peers[peer]?.online &&
+      book.peers[peer].thread===scope.peers[peer]?.thread;
+  }
+  function send(scope:ChatBook, peer:string, wire:unknown) {
+    if(!valid(scope,peer) || !keys?.pins.has(peer))return false;
+    return deliver(peer,scope.peers[peer].thread,channel,(network:string)=>secure(scope).seal(peer,network,wire));
+  }
+  // One outstanding page per peer. New messages, receipts and peer events
+  // wake delivery. Match the desktop's bounded backoff, with no idle scan.
+  function flush(peer:string) {
+    const scope = book;
+    if (!valid(scope,peer)) return;
+    if (!keys?.pins.has(peer)) {
+      void ready(scope,peer).catch(report);
+      return;
+    }
+    const job = active.get(peer) ?? {busy:false, again:false, attempts:0, timer:undefined};
+    clearTimeout(job.timer);
+    job.attempts=0;
+    if (job.busy) { job.again=true; return; }
+    active.set(peer,job);
+    async function run() {
+      if (active.get(peer)!==job) return;
+      job.busy=true;
+      let more=true;
+      try {
+        const [page,changes] = await archive(scope.space,"readonly",db=>Promise.all([
+          db.page(peer,async row=>{
+            if(row.group && !await db.active(peer,scope.me,row,home(scope,peer)))return;
+            const result=call(scope,{action:"pending",line:row});
+            if(row.author===scope.me && (!row.signature || row.removed))
+              result.line=secure(scope).sign(scope,result.line);
+            const dest=scope.peers[peer].thread;
+            if(!result.recipients.includes(peer)){
+              // Only a signed origin can have queued an assisted delivery.
+              if(dest==="own" || row.thread!==dest || row.group || row.withdrawn || row.deleted ||
+                row.removed || row.delivered || !home(scope,row.author))return;
+            }
+            if(!row.group && row.author===scope.me && dest==="own" && !row.delivered &&
+              !row.withdrawn && row.thread!=="own" && !row.deleted && !row.removed){
+              const handoff=(await db.targets(row)).filter(id=>scope.peers[id]?.thread===row.thread).slice(0,128);
+              if(handoff.length)return {...result.line,handoff};
+            }
+            return result.line;
+          }),
+          db.changePage(peer,async c=>{
+            if(!validateChange(scope,c)?.recipients.includes(peer))return false;
+            if(c.line.group && !await db.active(peer,scope.me,c.line,home(scope,peer)))return false;
+            if(c.line.author===scope.me && !c.line.signature){
+              if(!await revision(db,scope,c))return false;
+              c.line=secure(scope).sign(scope,c.line,context(c));
+            }
+            return true;
+          }),
+        ]));
+        more=page.length>0 || changes.length>0;
+        if(page.length)send(scope,peer,{type:"lines",lines:page});
+        if(changes.length)send(scope,peer,{type:"changes",changes});
+      } catch(e) { report(e); }
+      finally {
+        job.busy=false;
+        if (active.get(peer)===job) {
+          if (job.again) { job.again=false; flush(peer); }
+          else if (more && job.attempts<3) job.timer=setTimeout(run,[2000,5000,15000][job.attempts++]);
+          else active.delete(peer);
+        }
+      }
+    }
+    void run();
+  }
+  async function ready(scope:ChatBook, peer:string, introduce=true) {
+    await opened;
+    if(!valid(scope,peer))return;
+    const crypto=secure(scope);
+    if(introduce && (!crypto.pins.has(peer) || scope.peers[peer].thread==="own")){
+      readiness.request(peer,()=>{
+        if(!valid(scope,peer) || keys!==crypto)return false;
+        try {
+          deliver(peer,scope.peers[peer].thread,channel,crypto.hello());
+          return true;
+        } catch(e){report(e);return false}
+      });
+    }
+    if(!crypto.pins.has(peer))return;
+    if (scope.peers[peer].thread==="own") {
+      browserPush.ready(peer);
+      const identity=await archive(scope.space,"readwrite",async db=>{
+        await db.catchUp(peer);
+        return db.setting();
+      });
+      if (scope.owner && identity.updated) send(scope,peer,{type:"identity",updated:identity.updated,reveal:identity.reveal});
+    }
+    if (valid(scope,peer)) flush(peer);
+  }
+  function resume() {
+    if(!book)return;
+    // A hidden tab may have missed another tab's IndexedDB commit, too.
+    changed();
+    for(const [peer,r] of Object.entries(book.peers)){
+      if(!r.online)continue;
+      if(r.thread==="own")void ready(book,peer).catch(report);
+      else flush(peer);
+    }
+  }
+  function reconcile(next:ChatBook) {
+    const key=JSON.stringify(next);
+    if (key===previous && opened) return;
+    previous=key;
+    const prior=book;
+    book=next;
+    if(!opened || prior?.space!==next.space){
+      keys=undefined;
+      const current=openChatKeys(next);
+      opened=current;
+      void current.then(k=>{if(opened===current)keys=k;},e=>{
+        if(opened===current){opened=undefined;report(e)}
+      });
+    }
+    readiness.reconcile(peer=>prior?.space===next.space && !!next.peers[peer]?.online &&
+      prior.peers[peer]?.thread===next.peers[peer].thread);
+    const pending=new Set(active.keys());
+    for(const job of active.values()) clearTimeout(job.timer);
+    active.clear();
+    const linksChanged = !prior || prior.space!==next.space ||
+      Object.keys(next.peers).some(p=>next.peers[p].thread!==prior.peers[p]?.thread);
+    for (const [peer,r] of Object.entries(next.peers)) {
+      if(!r.online) continue;
+      const joined=prior?.space!==next.space || !prior.peers[peer]?.online || prior.peers[peer].thread!==r.thread;
+      if (joined || !keys) void ready(next,peer).catch(report);
+      else if(linksChanged || pending.has(peer)) flush(peer);
+    }
+    changed();
+  }
+  async function receive(space:string,peer:string,thread:string,packet:unknown,network:string) {
+    const crypto=await opened;
+    const scope=book;
+    if(!crypto || crypto.space!==space || scope?.space!==space || scope.peers[peer]?.thread!==thread) return;
+    if(!packet || typeof packet!=="object" || !("type" in packet)) return;
+    if(packet.type==="chat_key_v2" && "public" in packet && "reply" in packet && typeof packet.reply==="boolean"){
+      const learned=await crypto.pin(peer,packet);
+      if(book.space!==space || book.peers[peer]?.thread!==thread)return;
+      if(!packet.reply)deliver(peer,thread,channel,crypto.hello(true));
+      if(packet.reply)readiness.finish(peer);
+      if(learned)changed();
+      if(learned || !packet.reply)await ready(book,peer,false);
+      return;
+    }
+    if(packet.type!=="sealed_v2" || !crypto.pins.has(peer))return;
+    const payload=crypto.open(peer,network,packet);
+    if(payload?.type==="push"){
+      if(thread==="own")browserPush.receive(peer,channel,payload);
+      return;
+    }
+    const wire=call<Wire>(scope,{action:"wire",wire:payload});
+    if(wire.type==="identity") {
+      if(thread!=="own" || !scope.peers[peer].owner) return;
+      await archive(scope.space,"readwrite",async db=>{
+        const old=await db.setting();
+        if (wire.updated>old.updated || wire.updated===old.updated && old.reveal && !wire.reveal)
+          db.save({writer:peer,reveal:wire.reveal,updated:wire.updated});
+      });
+      changed();
+    } else if(wire.type==="applied"){
+      if(await archive(scope.space,"readwrite",db=>db.applied(peer,wire.ids)))flush(peer);
+    } else if(wire.type==="changes"){
+      const ids:string[]=[],wake=new Set<string>();
+      let refresh=false;
+      await archive(scope.space,"readwrite",async db=>{
+        for(const c of wire.changes){
+          const known=c.line.group?await db.group(c.line.thread):undefined;
+          if(!crypto.verify(scope,peer,c.line,known,context(c)))continue;
+          if(known && (!await db.participates(c.line.thread,scope.me) || !await db.participates(c.line.thread,c.line.author)))continue;
+          const result=validateChange(scope,c,peer,known);
+          if(!result || !await revision(db,scope,result.change,peer))continue;
+          const applied=await db.apply(result.change,result.recipients,peer);
+          if(applied===null)continue;
+          if(applied){
+            refresh=true;
+            for(const id of result.recipients)if(id!==peer)wake.add(id);
+          }
+          ids.push(c.line.id);
+        }
+      });
+      if(ids.length)send(scope,peer,{type:"applied",ids});
+      if(refresh)changed();
+      wakePeers(scope,wake);
+    } else if(wire.type==="saved") {
+      const wake=new Set<string>();
+      const acknowledged=await archive(scope.space,"readwrite",async db=>{
+        const rows=await db.acknowledge(peer,wire.ids);
+        if(thread!=="own")for(const row of rows) {
+          if(!row.group && row.thread===thread && home(scope,row.author) && !row.withdrawn)
+            await local(db,scope,row.thread,"delivered",peer,row.id,wake);
+        }
+        return rows.length;
+      });
+      if(acknowledged){changed();flush(peer);wakePeers(scope,wake);}
+    } else {
+      const ids:string[]=[],forward=new Set<string>();
+      const added:string[]=[];
+      await archive(scope.space,"readwrite",async db=>{
+        const prefs=await db.preferences();
+        for(const line of wire.lines) {
+          const known=line.group ? await db.group(line.thread) : undefined;
+          if(!crypto.verify(scope,peer,line,known))continue;
+          const policy=line.group?.policy;
+          const notice=policy && policy.notice===line.id && policy.issuer===line.author;
+          if(known && ((!notice && !await db.participates(line.thread,scope.me)) ||
+            (known.policy?.signature===policy?.signature && !await db.participates(line.thread,line.author))))continue;
+          const result=call<Evaluation|null>(scope,{action:"receive",line,peer,known});
+          if(!result) continue;
+          if(thread!=="own" && prefs[result.line.thread]?.block==="1"){ids.push(line.id);continue;}
+          if(await db.add(result.line,result.recipients,peer)) {
+            added.push(result.line.id);
+            for(const other of result.recipients) if(other!==peer && other!==line.author) forward.add(other);
+          }
+          if(result.helpers.length){
+            const saved=await db.get(line.id);
+            if(saved && saved.author===peer && saved.thread===line.thread && !saved.group && !saved.withdrawn){
+              await db.assist(saved,result.helpers);
+              for(const id of result.helpers)forward.add(id);
+            }
+          }
+          ids.push(line.id);
+        }
+      });
+      if(ids.length)send(scope,peer,{type:"saved",ids});
+      if(scope.space===book.space && added.length)changed(undefined,added);
+      wakePeers(scope,forward);
+    }
+  }
+  // Match the node's presentation boundary. Keep signatures and policy
+  // material in the archive and off the Svelte presentation path.
+  function present(line:ChatLine){
+    const {signature,...copy}=line;
+    if(line.group?.policy)copy.group={...line.group,policy:{rev:line.group.policy.rev}};
+    return copy;
+  }
+  async function action(input:Input) {
+    const scope=book;
+    if (!scope) throw Error("Chat is starting");
+    await opened;
+    if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
+    if(input.action==="compare_keys" && input.device)return secure(scope).compare(scope,input.device);
+    if(input.action==="change")return update(scope,input);
+    if(input.action==="read_status") {
+      const ids=input.ids??[];
+      if(ids.length>256)throw Error("Invalid notification batch");
+      return archive(scope.space,"readonly",async db=>{
+        const rows=await Promise.all(ids.map(id=>db.get(id)));
+        return rows.flatMap(row=>row?.seen || row?.deleted ? [row.id] : []);
+      });
+    }
+    if(input.action==="read_window" && input.thread && input.through) {
+      const {thread,through,after=0}=input;
+      const excluded=new Set([scope.me]);
+      if(thread!=="own")for(const id of Object.keys(scope.peers))if(home(scope,id))excluded.add(id);
+      return archive(scope.space,"readonly",async db=>db.readWindow(thread,after,through,excluded));
+    }
+    if(input.action==="library" && input.thread && input.tab){
+      const {thread,tab}=input;
+      return archive(scope.space,"readonly",async db=>{
+        if(!await db.group(thread) && !call(scope,{action:"history",line:{id:nonce(),thread,at:0,name:"",author:scope.me,text:""}}).allowed)throw Error("Conversation unavailable.");
+        return (await db.library(thread,tab,input.before)).map(present);
+      });
+    }
+    if(input.action==="group" && input.thread){
+      const thread=input.thread;
+      const peers=await archive(scope.space,"readwrite",async db=>{
+        const known=await db.group(thread);
+        if(!known || !await db.participates(thread,scope.me))throw Error("Group unavailable.");
+        if(input.operation==="transfer" && (!input.device || !await db.participates(thread,input.device)))throw Error("Choose a participating device.");
+        const line=secure(scope).manage(scope,{...input,known,nonce:nonce(),now:Date.now(),name:scope.name});
+        const {recipients}=call(scope,{action:"pending",line});
+        await db.add(line,recipients,scope.me);
+        return recipients;
+      });
+      changed();wakePeers(scope,new Set(peers));
+      return true;
+    }
+    if(input.action==="search")return archive(scope.space,"readonly",db=>db.search(input.query??"",!!input.saved,input.thread,input.before,
+      row=>call(scope,{action:"history",line:row}).allowed));
+    if(input.action==="attachment_space")return archive(scope.space,"readwrite",db=>db.storage(input.limit));
+    if(input.action==="remove"){
+      if(!input.id)throw Error("Choose an attachment.");
+      const row=await archive(scope.space,"readonly",db=>db.get(input.id!));
+      if(!row?.attachment || row.author!==scope.me || row.removed)throw Error("Cannot remove this attachment.");
+      const {attachment,...line}=row;
+      const result=call(scope,{action:"pending",line:{...line,id:nonce(),withdrawn:row.id,text:"Attachment removed",at:Date.now()}});
+      result.line=secure(scope).sign(scope,result.line);
+      await archive(scope.space,"readwrite",db=>db.add(result.line,result.recipients,scope.me));
+      changed();
+      wakePeers(scope,new Set(result.recipients));
+      return true;
+    }
+    if (input.action==="identity") {
+      if (!scope.owner || typeof input.reveal!=="boolean") throw Error("Only a fleet owner can change message identity");
+      const reveal=input.reveal;
+      const updated=await archive(scope.space,"readwrite",async db=>{
+        const updated=Math.max(Date.now(),(await db.setting()).updated+1);
+        db.save({updated,reveal,writer:scope.me});
+        return updated;
+      });
+      for(const [peer,r] of Object.entries(scope.peers)) if(r.thread==="own")send(scope,peer,{type:"identity",reveal,updated});
+      changed();
+      return true;
+    }
+    if (input.action==="send") {
+      if(input.thread==="own" && !scope.inFleet) throw Error("Start or join a fleet first.");
+      const {file,...args}=input;
+      const body=file?.photo?.bytes ?? file?.blob;
+      if(file && !body)throw Error("Select the file again.");
+      const attachment=body && file ? {
+        name:file.name, size:body instanceof ArrayBuffer ? body.byteLength : body.size,
+        sha256:await digest(body), preview:file.preview,
+      }:undefined;
+      const result=await archive(scope.space,"readwrite",async db=>{
+        const known=input.thread?.startsWith("group:") ? await db.group(input.thread) : undefined;
+        const r=call(scope,{...args,attachment,nonce:nonce(),known,device:scope.device,reveal:(await db.setting()).reveal});
+        if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
+        if(input.reply){
+          const original=await db.get(input.reply);
+          if(!original || original.thread!==r.line.thread || original.deleted || original.withdrawn)throw Error("Message unavailable.");
+        }
+        if(known && !await db.participates(r.line.thread,scope.me))throw Error("You left this group.");
+        if(known && !known.policy && known.host!==scope.me)throw Error("Ask the group owner to update this group.");
+        r.line=secure(scope).sign(scope,r.line,"",!!r.line.group && !known?.policy,known);
+        if(body)await db.saveBody(r.line.id,body,file?.photo?.type);
+        await db.add(r.line,r.recipients,scope.me);
+        return r;
+      });
+      changed();
+      wakePeers(scope,new Set(result.recipients));
+      return result.line.thread;
+    }
+    return archive(scope.space,"readonly",async db=>{
+      const {reveal}=await db.setting();
+      if(input.action==="list") {
+        const threads=new Set(["own",...Object.values(scope.peers).map(p=>p.thread)]);
+        const visible=Object.entries(scope.peers).flatMap(([key,{thread,name}])=>
+          thread.startsWith("fleet:mesh:") ? [{key,thread,name}] : []);
+        const list=await db.list(input.reads ?? {},scope.me,Object.keys(scope.peers).filter(id=>scope.peers[id].thread==="own" && id!==scope.me));
+        for(const l of list)if(l.group?.policy){
+          l.group=await db.group(l.thread);
+          l.inactive=!await db.participates(l.thread,scope.me);
+        }
+        const arrivals:Partial<ChatLine>[]=[];
+        for(const id of input.arrivals?.slice(-128)??[]){
+          const row=await db.get(id);
+          if(!row || row.seen || row.deleted || row.withdrawn || row.removed ||
+            !call(scope,{action:"history",line:row}).allowed)continue;
+          const {thread,author,name,device,text,at,group}=row;
+          arrivals.push({id,thread,author,name,device,text:text.slice(0,400),at,
+            group:group?{title:group.title,host:group.host,members:[]}:undefined});
+        }
+        return {readWindow:true,reveal,visible,arrivals,securePeers:Object.keys(scope.peers).filter(peer=>keys?.pins.has(peer)),preferences:await db.preferences(),lines:list.filter(l=>l.group || threads.has(l.thread) ||
+          (l.thread.startsWith("fleet:mesh:") && call(scope,{action:"history",line:l}).allowed)).map(present)};
+      }
+      if(input.action!=="history" || !input.thread) throw Error("Unknown chat operation");
+      const rows=await db.history(input.thread,input.before,input.around);
+      const lines:ChatLine[]=[];
+      for(const row of rows){
+        const result=call(scope,{action:"history",line:row,receipts:row.receipts});
+        if(!result.allowed)continue;
+        const line={...result.line,seq:row.seq,removed:row.removed,bookmarked:row.bookmarked,seen:row.seen,
+          deleted:row.deleted,edited:row.edited,reactions:row.reactions,
+          replicated:!row.group && row.thread!=="own" && row.receipts.some(id=>scope.peers[id]?.thread==="own"),
+          saved:result.saved || (row.delivered && home(scope,row.author))};
+        if(row.reply){
+          const prev=await db.get(row.reply);
+          if(prev && prev.thread===row.thread && !prev.deleted && !prev.withdrawn)
+            line.quote={name:prev.name,author:prev.author,text:prev.text.slice(0,180)};
+        }
+        if(row.group?.policy)line.inactive=!await db.participates(row.thread,scope.me);
+        lines.push(present(line));
+      }
+      return {reveal,lines};
+    });
+  }
+  const files=attachmentTransfers(()=>book,secure,(peer,name,data)=>{
+    const r=book?.peers[peer];
+    return !!r?.online && deliver(peer,r.thread,name,data);
+  });
+  return {action,reconcile,resume,channel,files,
+    push(peer:string,name:string,data:unknown){
+      return name===channel && book?.peers[peer]?.thread==="own" && send(book,peer,data);
+    },
+    receive(peer:string,thread:string,payload:unknown,network?:string) {
+    if(!network || book?.peers[peer]?.thread!==thread)return;
+    // Serialize the first encrypted page behind the durable key pin.
+    const space=book.space;
+    const next=(intake.get(peer)??Promise.resolve()).then(()=>receive(space,peer,thread,payload,network)).catch(report);
+    intake.set(peer,next);
+    void next.then(()=>{if(intake.get(peer)===next)intake.delete(peer)});
+  }};
+}

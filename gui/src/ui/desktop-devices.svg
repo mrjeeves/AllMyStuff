@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-120 0 540 166" fill="none">
+  <defs>
+    <linearGradient id="metal" x2=".94" y2=".3">
+      <stop stop-color="#f0e4ff"/><stop offset=".19" stop-color="#a194c8"/>
+      <stop offset=".54" stop-color="#71668f"/><stop offset=".94" stop-color="#c5b6e9"/><stop offset="1" stop-color="#6d6480"/>
+    </linearGradient>
+    <linearGradient id="stand" x2="0" y2="1">
+      <stop stop-color="#262038"/><stop offset=".8" stop-color="#a796ce"/><stop offset="1" stop-color="#675a86"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#040415"/><stop offset="1" stop-color="#060418" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#241365"/><stop offset=".25" stop-color="#7c32b8"/>
+      <stop offset=".55" stop-color="#ed5ea2"/><stop offset=".77" stop-color="#ffa76f"/>
+    </linearGradient>
+    <radialGradient id="sun">
+      <stop stop-color="#fff1a0"/><stop offset=".42" stop-color="#ff8646" stop-opacity=".69"/>
+      <stop offset="1" stop-color="#fa3378" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#ffab97"/><stop offset=".32" stop-color="#cb589e"/><stop offset="1" stop-color="#3e35b1"/>
+    </linearGradient>
+    <linearGradient id="wall" x2=".9" y2=".7">
+      <stop stop-color="#21144c"/><stop offset=".6" stop-color="#6723b3"/><stop offset="1" stop-color="#e846ac"/>
+    </linearGradient>
+    <linearGradient id="wave" x2=".8" y2=".7">
+      <stop stop-color="#ff80a7"/><stop offset=".48" stop-color="#ed209a"/><stop offset="1" stop-color="#481272"/>
+    </linearGradient>
+    <linearGradient id="blue" x2=".5" y2="1">
+      <stop stop-color="#a080ff"/><stop offset=".6" stop-color="#5220ae"/><stop offset="1" stop-color="#171844"/>
+    </linearGradient>
+    <clipPath id="monitor"><rect x="36" y="19" width="178" height="100" rx="3"/></clipPath>
+    <clipPath id="laptop"><rect x="159" y="73" width="120" height="75" rx="3"/></clipPath>
+    <path id="pine" d="M0 0l-2 7h1l-3 6h2l-3 6h3l-4 7H6l-4-7h3l-3-6h2L1 7h1z"/>
+    <g id="pines">
+      <use href="#pine" y="8"/><use href="#pine" x="5" y="4"/>
+      <use href="#pine" x="11" y="10"/><use href="#pine" x="16"/>
+      <use href="#pine" x="23" y="7"/>
+    </g>
+  </defs>
+
+  <!-- The connection path slips behind both screens. -->
+  <g stroke-linecap="round">
+    <path d="M-102 125C-20 125-46 32 76 45S244 189 394 28" stroke="#b38bfc" stroke-width=".8" stroke-dasharray="1 4" opacity=".8"/>
+    <path d="M-85 190C-1 97 59 197 141 75S271 74 405-3" stroke="#f98cc6" stroke-width=".8" stroke-dasharray="1 4" opacity=".65"/>
+  </g>
+  <g fill="#b68ae9">
+    <circle cx="-38" cy="91.9" r="8" opacity=".15"/><circle cx="-38" cy="91.9" r="3" stroke="#e1caff"/>
+    <circle cx="331" cy="83.4" r="7" opacity=".15"/><circle cx="331" cy="83.4" r="2.5" stroke="#e1caff"/>
+  </g>
+  <g fill="#ff67b7">
+    <circle cx="6" cy="144.6" r="6" opacity=".15"/><circle cx="6" cy="144.6" r="2.2" stroke="#ffc0e5"/>
+    <circle cx="261" cy="20.2" r="8" opacity=".2"/><circle cx="261" cy="20.2" r="3" stroke="#ffc0e5"/>
+  </g>
+
+  <!-- Ground the devices on the same surface. -->
+  <ellipse cx="126" cy="148" rx="103" ry="10" fill="url(#shadow)"/>
+  <ellipse cx="220" cy="155" rx="94" ry="10" fill="url(#shadow)"/>
+  <path d="M109 119h32l3 22 11 4v2H95v-2l11-4z" fill="url(#stand)"/>
+  <rect x="95" y="145" width="60" height="2.5" rx="1" fill="url(#metal)"/>
+  <rect x="30" y="13" width="190" height="113" rx="8" fill="#100d23" stroke="url(#metal)" stroke-width="1.6"/>
+  <circle cx="125" cy="16" r=".8" fill="#64598f"/>
+
+  <!-- Dusk over the lake. -->
+  <g clip-path="url(#monitor)">
+    <path fill="url(#sky)" d="M36 19h178v100H36z"/>
+    <circle cx="108" cy="78" r="59" fill="url(#sun)"/>
+    <circle cx="108" cy="78" r="16" fill="#ffefbf"/>
+    <path d="M54 53h27m-7 3h18m33 9h29m-37-3h19m-34 17h39M65 74h19" stroke="#ffc9ad" opacity=".6"/>
+    <path d="M62 41l28-14-24 14z" fill="#ffedf7" opacity=".65"/>
+    <path d="M35 64l8-6 23 11 15-4 24 18 8-4 4 1 22-11 17 10 25-19 34 15v31H35" fill="#b84980"/>
+    <path d="M35 58l11 9 7-2 19 14 10-3 17 10 16 2 27-12 7 1 31-27 15 14 19-13v45H35" fill="#723484"/>
+    <path d="M36 59l23 16 7-1 33 17h23l14-7 13-2 20-12 7-1 27-12 15-10v54H36" fill="#3d2376"/>
+    <path d="M37 91h140v29H37z" fill="url(#water)"/>
+    <path d="M99 92h19m-12 2h9m-18 2h15m-11 3h18m-15 3h7m-3 3h8m-17 4h9" stroke="#ffce94" stroke-linecap="round"/>
+    <path d="M36 70l23 11 19 5 14 6H68l31 6H35zm178-9-79 30-12 3h28l-24 5h87z" fill="#24186a"/>
+    <g fill="#130f3f">
+      <use href="#pines" x="33" y="70"/><use href="#pines" transform="translate(54 87) scale(.64)"/>
+      <use href="#pines" transform="translate(70 98) scale(.42)"/>
+      <path d="M36 90l31 12 36 13 46-13 25-13v32H36z"/>
+    </g>
+    <path d="M49 34h1m12-7h1m18 16h1m26-12h1m25 9h1m21-10h2m11 11h1m13-18h1m19 10h1" stroke="#ffeffd" stroke-linecap="round"/>
+  </g>
+
+  <!-- Laptop and the AllMyStuff mark. -->
+  <rect x="155" y="69" width="128" height="83" rx="6" stroke="url(#metal)" stroke-width="1.4" fill="#0b0b1c"/>
+  <g clip-path="url(#laptop)">
+    <path fill="url(#wall)" d="M159 73h120v75H159z"/>
+    <path fill="url(#wave)" d="M159 128C198 133 222 74 279 79v69H159z"/>
+    <path fill="url(#blue)" d="M159 135c65 7 76-49 120-45v58H159z"/>
+    <path fill="url(#wave)" d="M192 148c40 0 53-39 87-43v43z"/>
+    <path fill="url(#blue)" d="M223 148c25-4 36-24 56-25v25z"/>
+    <path fill="#100f26" d="M208 73h22l-1 3h-20z"/>
+    <g stroke="#fff" stroke-width="2" fill="#fff">
+      <path d="M219 98l-13 22 26-1z" fill="none"/>
+      <circle cx="219" cy="98" r="5.2"/><circle cx="206" cy="120" r="4.2"/><circle cx="232" cy="119" r="4.2"/>
+    </g>
+  </g>
+  <path d="M144 149h150v2q-2 5-11 5H155q-9 0-11-5z" fill="url(#metal)"/>
+  <path d="M144 149h150M148 153h142" stroke="#ece4ff" stroke-opacity=".68"/>
+  <path d="M205 149h28l-2 2h-24z" fill="#524669"/>
+</svg>

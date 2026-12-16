@@ -52,7 +52,7 @@
     {#if !app.inFleet}
       <p>Start or join a fleet to use this setting.</p>
     {:else}
-      <p class="preview">Others see <strong>{app.fleetName || "Your fleet"}{#if inbox.reveal} · {device}{/if}</strong></p>
+      <p class="preview">Others see <strong>{app.fleetName || (app.browserWorkspace ? "My fleet" : "Your fleet")}{#if inbox.reveal} · {device}{/if}</strong></p>
       {#if !canEdit}<p>Only a fleet owner can change this setting.</p>{/if}
     {/if}
     {#if error}<p role="alert">{error}</p>{/if}

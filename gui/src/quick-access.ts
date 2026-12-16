@@ -10,9 +10,10 @@ export const recentKey = "allmystuff.tasks.recent.v1";
 
 // Resolve the default at render time so changing layouts never saves an
 // incidental warning over Agents. Explicit user choices always win.
-export function overviewKey(pin: Shortcut, index: number, needsSetup: boolean) {
-  return needsSetup && index === 2 && pin.key === "feature:agents" && !pin.pinned
-    ? "feature:always-on" : pin.key;
+export function overviewKey(pin: Shortcut, index: number, needsSetup: boolean, browser = false) {
+  if (index !== 2 || pin.key !== "feature:agents" || pin.pinned) return pin.key;
+  if (browser) return "feature:notifications";
+  return needsSetup ? "feature:always-on" : pin.key;
 }
 
 // Only store catalog keys. Resolve names, availability and permissions again

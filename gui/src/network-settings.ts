@@ -133,7 +133,7 @@ function coerce(raw: NetworkSettingsExport): NetworkSettingsExport {
 export function networkAddPayloadFromEnvelope(
   env: NetworkSettingsExport,
   label?: string,
-): Record<string, unknown> {
+): ReturnType<typeof buildNetworkConfig> {
   return buildNetworkConfig({
     networkId: env.network_id,
     label: label ?? env.label,

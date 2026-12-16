@@ -28,16 +28,30 @@ export const shortcuts = [
   { id: "private-networking", title: pages.networking, detail: "Manage venues and meshes", task: "networking" },
 ] as const;
 export type ShortcutTarget = typeof shortcuts[number];
-export type Workspace = { mode: UiMode; task: TaskDestination };
+export type Workspace = { mode: UiMode; task: TaskDestination; filter?: string };
+
+export const browserTaskFilters: Partial<Record<Page, string[]>> = {
+  remote: ["Computers", "KVMs"], sites: ["Available", "Fleet devices"], sharing: ["With you"],
+};
+
+function validFilter(task: TaskDestination, filter?: string | null) {
+  if (!filter || task === "drives") return undefined;
+  if (task === "files") return filter === "Fleetfiles" ? filter : undefined;
+  return browserTaskFilters[task]?.includes(filter) ? filter : undefined;
+}
 
 // 0.4.2 starts every existing profile on Overview once. Only a mode saved
 // after this reset can restore a task, even if a previous task is still stored.
 const modeKey = "allmystuff.uiMode.v2";
 const taskKey = "allmystuff.task.v1";
+const filterKey = "allmystuff.taskFilter.v1";
 const oldFeatureKey = "allmystuff.workspaceFeature.v1";
 type Preferences = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-export function saveWorkspace(storage: Preferences, mode: UiMode, task: TaskDestination) {
+export function saveWorkspace(storage: Preferences, mode: UiMode, task: TaskDestination, filter?: string) {
+  const tab = validFilter(task, filter);
+  if (tab) storage.setItem(filterKey, tab);
+  else storage.removeItem(filterKey);
   storage.setItem(taskKey, task);
   storage.setItem(modeKey, mode);
   storage.removeItem("allmystuff.uiMode.v1");
@@ -49,7 +63,8 @@ export function readWorkspace(storage: Preferences): Workspace {
   if (mode !== "tasks" && mode !== "devices") return { mode: "tasks", task: "home" };
   const saved = storage.getItem(taskKey);
   const task = saved && (saved === "drives" || Object.hasOwn(pages, saved)) ? saved as TaskDestination : "home";
-  return { mode, task };
+  const filter = validFilter(task, storage.getItem(filterKey));
+  return filter ? { mode, task, filter } : { mode, task };
 }
 
 export function taskLocation(task: TaskDestination, filter?: string, selected?: string): TaskLocation {

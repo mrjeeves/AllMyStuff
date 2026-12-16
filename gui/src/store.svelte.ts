@@ -1,3 +1,4 @@
+import { reserveViewer } from "./browser/browser-windows";
 import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // The single source of UI truth. Holds the graph catalog plus the
 // transient interaction state (what's selected, what's being dragged,
@@ -686,6 +687,11 @@ class AppStore {
   /** Node-owned durable shares, including their authoritative authoring
    *  direction. Relationships retain the compatible union used by routing. */
   private durableShares = $state<Share[]>([]);
+  // The browser already projects each source onto its catalog node. Feed
+  // the same directional records to Sharing, including hidden offline items.
+  setBrowserShares(rows: Share[]) {
+    if (this.browserWorkspace && !sameMeshSnapshot(this.durableShares,rows)) this.durableShares=rows;
+  }
   sharingRecords = $derived.by(() => sharingRecords(
     this.sharePartners, this.durableShares, key => this.machineByAnyId(key),
   ));
@@ -693,6 +699,39 @@ class AppStore {
   private deviceHistory = new DeviceHistory();
   deviceNotes = $state.raw(this.deviceHistory.records);
   private profileDetails = $state.raw(this.fleetProfiles.records);
+  rememberFleetProfiles(peers: SessionSnapshot["peers"]) {
+    this.profileDetails = this.fleetProfiles.remember(this.localId, peers, canonicalNodeId);
+  }
+
+  // The browser projects mesh sessions directly, without the desktop poll.
+  // Use the same history and labels, but never treat a cached roster entry
+  // or a temporary Support session as a new observation.
+  reconcileBrowserDirectory(nodes: MeshNode[], connected: ReadonlySet<string>) {
+    const local = canonicalNodeId(this.localId);
+    if (!local || local === "this") return;
+    const kept = this.retainedDeviceIds;
+    const now = Date.now();
+    this.deviceNotes = this.deviceHistory.open(local, kept, now);
+    const seen = new Map<string, MeshNode>();
+    for (const node of nodes) {
+      const id = canonicalNodeId(node.id);
+      const live = connected.has(node.id);
+      const current = node.label === node.id.slice(0, 12) ? undefined : node.label;
+      node.label = (live ? this.deviceLabel(id, current) : this.deviceLabel(id))
+        ?? friendlyDeviceLabel(id, current, node.hostname) ?? shortId(id);
+      if (live && id !== local && (kept.has(id) || this.directConnection(id) || node.relationship.kind === "shared")) {
+        seen.set(id, node);
+      }
+    }
+    this.deviceNotes = this.deviceHistory.observe(seen, kept, now);
+  }
+
+  forgetFleetProfile(nodeId: string) {
+    this.deviceNotes = this.deviceHistory.forget(canonicalNodeId(nodeId));
+    this.fleetProfiles.forget(canonicalNodeId(nodeId));
+    this.profileDetails = this.fleetProfiles.records;
+  }
+
   /** Display only. Access checks and share operations use the original keys. */
   deviceFleets = $derived.by(() => deviceFleetIndex({
     nodes: this.catalog.nodes, shares: this.durableShares, links: this.direct.links,
@@ -843,6 +882,19 @@ class AppStore {
     Record<string, { fp: string; timer: ReturnType<typeof setTimeout> }>
   >({});
   backendConnected = $state(false);
+  browserWorkspace: import("./browser/browser-workspace").BrowserWorkspace | undefined;
+  browserLan = $state<import("./browser/browser-workspace").LocalDiscovery>({ phase: "idle", count: 0 });
+  browserFleet = $state.raw<import("./browser/browser-fleet").BrowserFleet>();
+  browserFleetStatus = $state<import("./browser/browser-fleet").BrowserFleetStatus>({ joining: false });
+  browserSupport: import("./browser/browser-support").BrowserSupport | undefined;
+  browserSupportNode = $state<string | null>(null);
+  browserSupportCode = $state("");
+  browserScreen = $state.raw<import("./browser/browser-fleet-screen").FleetScreenRequest | null>(null);
+  browserSupportReceiver = $state.raw<import("./browser/browser-support-receiver").BrowserSupportReceiver>();
+  browserReceivingSupport = $state<import("./browser/browser-support-receiver").BrowserSupportReceiverState>({
+    online: false, starting: false, screen: "off",
+  });
+  browserIncomingChat = $state<CecChatMsg[]>([]);
 
   // ---- share flow builder (Sender → Receiver) ---------------------
   /** The side-by-side share builder, when open. `sender` makes things
@@ -1017,6 +1069,8 @@ class AppStore {
   /** The remote machine the in-page files popover is open on (web preview
    *  only — the desktop opens a dedicated window per machine). */
   filesNodeId = $state<string | null>(null);
+  browserFolder = $state<{ id: string; label: string } | null>(null);
+  browserFiles: import("./browser/browser-files").BrowserFiles | undefined;
   /** Per-app-run counter so each files session mints a unique viewer-side
    *  endpoint (`{me}:files-view:…`) — unique endpoint, unique route id. */
   private filesViewSeq = 0;
@@ -1506,7 +1560,7 @@ class AppStore {
   }
 
   async startFleet(name: string): Promise<void> {
-    if (!isTauri()) {
+    if (!isTauri() && !this.browserWorkspace) {
       if (!this.inFleet) {
         const device = this.localNode;
         if (!device) throw new Error("This device is still connecting");
@@ -1663,8 +1717,15 @@ class AppStore {
 
   // The mesh may know a key before the signed fleet admits it. Keep this
   // separate from both the graph's live peers and the membership index.
+  browserPendingFleet = $state.raw<readonly { id: string; name?: string }[]>([]);
   pendingFleetDevices = $derived.by(() => {
     const pending = new Map<string, string>();
+    for (const peer of this.browserPendingFleet) {
+      const id = canonicalNodeId(peer.id);
+      if (id && !this.isMe(id) && !this.isFleetMember(id)) {
+        pending.set(id, friendlyDeviceLabel(id, peer.name) ?? "");
+      }
+    }
     const mesh = this.networks.find(net => this.isFleetMesh(net));
     if (mesh) for (const join of this.pendingJoins) {
       const id = canonicalNodeId(join.peer.device_id);
@@ -1728,6 +1789,7 @@ class AppStore {
     if (!match || !label || label.length > 160) return;
     const node = match[1];
     this.appletCaps = [
+      ...this.appletCaps.filter(c => c.id !== capId && c.id !== capId.replace(":application:", ":app-control:")),
       { id: capId, node, label, media: "display", flow: "source", origin: "application" },
       { id: capId.replace(":application:", ":app-control:"), node, label, media: "input", flow: "sink", origin: "application" },
     ];
@@ -1757,37 +1819,15 @@ class AppStore {
       void this.pushLabsTier();
     };
     window.addEventListener("storage", syncDevTools);
+    window.addEventListener("storage", (event) => {
+      if (event.key === driveAlertsKey || event.key === null) this.offlineDriveAlerts = readDriveAlerts();
+    });
     // Console windows switch monitors independently of the main window.
     window.addEventListener("storage", (event) => {
       if (event.key === null || event.key.startsWith(displayPreferencePrefix)) this.displayChoices = {};
     });
-    window.addEventListener("storage", (event) => {
-      if (event.key === driveAlertsKey || event.key === null) this.offlineDriveAlerts = readDriveAlerts();
-    });
-    await onCecSession((event) => {
-      const previous = this.cecSessions.find((session) => session.sessionId === event.session_id);
-      const session = {
-        sessionId: event.session_id,
-        state: event.state,
-        node: event.peer ?? event.tech ?? previous?.node,
-        name: event.agent_name ?? previous?.name,
-      };
-      this.cecSessions = [session, ...this.cecSessions.filter((item) => item.sessionId !== session.sessionId)];
-      this.finishCecDial(session);
-    });
-    await onCecChat(({ peer, message }) => {
-      // The node echoes outgoing lines too. Its sender role is determined
-      // by the dialed directory, just as in cec_chat_send.
-      const customer = this.cecPeerFor(peer);
-      const grant = this.cecGrantList.find(g => sameMachine(g.technician, peer));
-      const active = this.cecSessions.find(s => s.node && sameMachine(s.node, peer) && s.state === "active");
-      const incoming = incomingSupport(message.from, !!customer, !!(grant || active));
-      if (incoming && !this.chatThread(peer).some(m => m.id === message.id)) {
-        notify({kind: "supportChat", id: message.id, peer, text: message.text,
-          sender: customer ? this.cecCustomerName(customer) : grant?.agent_name || active?.name || "Technician"});
-      }
-      this.appendChat(peer, message);
-    });
+    await onCecSession((event) => this.applyCecSession(event));
+    await onCecChat((event) => this.applyCecChat(event));
     this.loadRooms();
     if (!isTauri()) {
       this.seedDemoFleet();
@@ -2690,60 +2730,7 @@ class AppStore {
         // A profile updates details, without restarting the connection grace.
         Object.assign(node, presence);
       }
-      if (!sameMeshSnapshot(node.summary, p.summary)) node.summary = p.summary;
-      // Presence means it's running AllMyStuff — it has wireable stuff.
-      node.app = true;
-      // Ownership the device advertises about itself (Task 4).
-      node.owner = p.owner ?? null;
-      node.claimable = p.claimable ?? false;
-      // App features it supports ("terminal", …). Only overwrite when the
-      // frame carried them: features ALSO arrive on the reliable peer-list/tags
-      // path, so a sparse/missed presence frame must not blank that (an empty
-      // list is omitted on the wire, so "absent" reads as keep-what-we-have).
-      if (p.features && !sameMeshSnapshot(node.features, p.features)) node.features = p.features;
-      // Sites it exposes. Presence is the SOLE source for a peer's sites (no
-      // peer-list fallback), and empty is omitted on the wire — so this must be
-      // presence-authoritative, not guarded: a node that withdraws its last
-      // exposed site (Stop) advertises no `sites`, and that has to CLEAR the
-      // peer's list, not pin the stale one. (Guarding it broke withdrawal of a
-      // node's final site.) A briefly-missed frame self-heals on the next
-      // advert, which presence re-sends on every change.
-      if (!sameMeshSnapshot(node.sites, p.sites ?? [])) node.sites = p.sites ?? [];
-      // KVM-appliance binding (present only on a node advertising FEATURE_KVM)
-      // — what the KVM controls, which site is its web UI, its joining mesh,
-      // and its current mesh memberships. The wire is snake_case; map it onto
-      // the camelCase shape. Absent on an ordinary peer leaves it undefined
-      // (no KVM drawer).
-      node.kvm = p.kvm
-        ? {
-            attachedTo: p.kvm.attached_to || undefined,
-            web: p.kvm.web || undefined,
-            joiningMesh: p.kvm.joining_mesh || undefined,
-            meshes: p.kvm.meshes?.length ? p.kvm.meshes : undefined,
-            hostPowered: p.kvm.host_power?.on ?? undefined,
-            hostPowerVersion: `${p.boot ?? 0}:${p.kvm.host_power?.revision ?? 0}`,
-            powerSignals: p.kvm.host_power?.signals,
-            powerControl: p.kvm.power_control,
-            virtualMedia: p.kvm.virtual_media
-              ? {
-                  source: p.kvm.virtual_media.source,
-                  label: p.kvm.virtual_media.label,
-                  file: p.kvm.virtual_media.file,
-                }
-              : undefined,
-          }
-        : undefined;
-      // The AllMyStuff version it's running — let it tell when the machine
-      // is behind the channel and offer an upgrade. Absent (older peer) =
-      // unknown, and the upgrade button stays hidden.
-      node.version = p.version;
-      // Fleet metadata the device advertises — its fleet's name and its
-      // owner's *person* name — so the graph groups + labels its fleet
-      // ("Casey's fleet") straight from presence, even for fleets we don't
-      // own. Absent (an older peer, or not in a fleet) leaves them undefined.
-      node.fleetId = p.fleet_id || undefined;
-      node.fleetName = p.fleet_name || undefined;
-      node.fleetOwner = p.fleet_owner || undefined;
+      this.applyPeerDetails(node, p);
       // A device that says *we* own it is ours; one owned by someone else
       // stays a guest/unclaimed (you can't flat-claim it). Never auto-flip a
       // relationship the user already set, and never auto-adopt.
@@ -2822,32 +2809,7 @@ class AppStore {
       }
     }
 
-    // A console leg the far side REFUSED: the controlled machine rejects the
-    // control/clipboard route when our events fail its authorization gate
-    // (e.g. this device fell off its fleet roster). Flip the toggle off and
-    // say why — the old behaviour was a live-looking toggle typing into the
-    // void, which read as "controls just stopped working".
-    const refusal = (live: string | null): string | null => {
-      if (!live) return null;
-      const st = states[live];
-      return st?.state === "rejected" ? st.reason || "the far side refused it" : null;
-    };
-    const controlRefused = refusal(this.consoleControlLive);
-    if (controlRefused) {
-      this.toast("warn", `Keyboard & mouse ended: ${controlRefused}`);
-      if (this.consoleControlRouteId) void this.disconnect(this.consoleControlRouteId);
-      this.consoleControlRouteId = null;
-      this.consoleControlLive = null;
-      this.consoleControl = false;
-    }
-    const clipboardRefused = refusal(this.consoleClipboardLive);
-    if (clipboardRefused) {
-      this.toast("warn", `Clipboard passthrough ended: ${clipboardRefused}`);
-      if (this.consoleClipboardRouteId) void this.disconnect(this.consoleClipboardRouteId);
-      this.consoleClipboardRouteId = null;
-      this.consoleClipboardLive = null;
-      this.consoleClipboard = false;
-    }
+    this.handleConsoleRouteRefusals(states);
 
     if (snap.site_state) {
       this.siteStateRevision++;
@@ -2900,7 +2862,7 @@ class AppStore {
           relationship: { kind: "unclaimed" } });
       }
     }
-    this.profileDetails = this.fleetProfiles.remember(this.localId, snap.peers, canonicalNodeId);
+    this.rememberFleetProfiles(snap.peers);
     this.applyDurableShares(snap.shares ?? []);
     this.reconcileFleetRelationships();
     this.reconcileShares();
@@ -2928,7 +2890,7 @@ class AppStore {
   restoreWorkspace() {
     try {
       const saved = readWorkspace(localStorage);
-      this.taskLocation = taskLocation(saved.mode === "devices" ? "devices" : saved.task);
+      this.taskLocation = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
       this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
@@ -2936,7 +2898,7 @@ class AppStore {
   private rememberWorkspace() {
     const { page, filter } = this.taskLocation;
     const task = page === "files" && (filter === "Drives" || filter === "Available") ? "drives" : page;
-    try { saveWorkspace(localStorage, "tasks", task); } catch { /* session only */ }
+    try { saveWorkspace(localStorage, "tasks", task, this.browserWorkspace ? filter : undefined); } catch { /* session only */ }
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string) {
@@ -3089,6 +3051,10 @@ class AppStore {
       return true;
     }
     if (res.denied && res.denied.length) {
+      if (this.browserWorkspace) {
+        this.toast("info", "Ask the owner to share this resource with your browser.");
+        return false;
+      }
       this.pendingShare = {
         from,
         to,
@@ -3162,6 +3128,10 @@ class AppStore {
    *  switches are live the moment the builder opens — otherwise they'd all be
    *  greyed and there'd be nothing to add. */
   openShareFlow(sender?: string | null, receiver?: string | null, caps?: ShareCap[]) {
+    if (this.browserWorkspace) {
+      this.openTask("sharing");
+      return;
+    }
     if (sender !== undefined) this.shareFlowSender = this.isMyDevice(sender) ? sender : null;
     if (!this.isMyDevice(this.shareFlowSender)) this.shareFlowSender = this.localId;
     if (receiver !== undefined) {
@@ -3233,6 +3203,9 @@ class AppStore {
    *  share-in (a console of THEIRS I may open). The drawer's "What X can do"
    *  shows only share-out. */
   isShareOutGrant(g: Grant): boolean {
+    // Browser publications are tracked separately. An invite received from a
+    // fellow fleet member is still an incoming grant on this endpoint.
+    if (this.browserWorkspace && g.capability) return this.isMe(this.capNodeOf(g.capability));
     if (!g.capability) return true;
     return this.isMyDevice(this.capNodeOf(g.capability));
   }
@@ -3692,7 +3665,7 @@ class AppStore {
    *  is the console's "video inputs" tab bar. */
   consoleVideoInputs(nodeId: string): Capability[] {
     const isConsoleInput = (cap: Capability) =>
-      !isApplicationCapability(cap) && (cap.media === "display" || cap.media === "video") && canSource(cap.flow);
+      cap.origin !== "call" && !isApplicationCapability(cap) && (cap.media === "display" || cap.media === "video") && canSource(cap.flow);
     const inputs = this.capsOf(nodeId)
       .filter(isConsoleInput)
       .map((c) => ({ ...c }));
@@ -3719,6 +3692,11 @@ class AppStore {
   /** Use a stable Toolbox window key so an existing
    *  application window is focused and stays outside monitor restoration. */
   async openApplicationWindow(cap: Capability): Promise<void> {
+    if (this.browserWorkspace) {
+      if (!isApplicationSource(cap) || !this.webToolboxAccess(cap.node)) throw new Error("Application access is unavailable.");
+      this.openWebVideo(cap);
+      return;
+    }
     if (!isApplicationSource(cap)) throw new Error("This tool does not offer an application window.");
     const machine = this.machineByAnyId(cap.node);
     if (!await openVideoWindow(`cap:${cap.id}`, `${cap.label} · ${machine ? displayName(machine) : "AllMyStuff"}`)) {
@@ -3786,7 +3764,7 @@ class AppStore {
   /** Reopen the saved support session from the Support workspace. */
   openCecSupportFlowFor(nodeId: string) {
     const peer = this.cecPeerFor(nodeId);
-    this.openTask("support");
+    this.openTask("support", "Offer");
     if (peer && !this.cecDialing) void this.reconnectCec(peer.node);
   }
 
@@ -3958,6 +3936,108 @@ class AppStore {
       this.consoleAutoLegsFallback = null;
     }
     return Promise.allSettled(pending);
+  }
+
+  /** Native snapshots and browser WASM share one profile projection. */
+  applyPeerDetails(node: MeshNode, p: NonNullable<SessionSnapshot["peers"]>[number], live = true) {
+    if (!sameMeshSnapshot(node.summary, p.summary)) node.summary = p.summary;
+    // Presence means it's running AllMyStuff — it has wireable stuff.
+    node.app = true;
+    // Ownership the device advertises about itself (Task 4).
+    if (live) node.owner = p.owner ?? null;
+    node.claimable = live && (p.claimable ?? false);
+    // App features it supports ("terminal", …). Only overwrite when the
+    // frame carried them: features ALSO arrive on the reliable peer-list/tags
+    // path, so a sparse/missed presence frame must not blank that (an empty
+    // list is omitted on the wire, so "absent" reads as keep-what-we-have).
+    if (p.features && !sameMeshSnapshot(node.features, p.features)) node.features = p.features;
+    // Sites it exposes. Presence is the SOLE source for a peer's sites (no
+    // peer-list fallback), and empty is omitted on the wire — so this must be
+    // presence-authoritative, not guarded: a node that withdraws its last
+    // exposed site (Stop) advertises no `sites`, and that has to CLEAR the
+    // peer's list, not pin the stale one. (Guarding it broke withdrawal of a
+    // node's final site.) A briefly-missed frame self-heals on the next
+    // advert, which presence re-sends on every change.
+    if (!sameMeshSnapshot(node.sites, p.sites ?? [])) node.sites = p.sites ?? [];
+    // KVM-appliance binding (present only on a node advertising FEATURE_KVM)
+    // — what the KVM controls, which site is its web UI, its joining mesh,
+    // and its current mesh memberships. The wire is snake_case; map it onto
+    // the camelCase shape. Absent on an ordinary peer leaves it undefined
+    // (no KVM drawer).
+    node.kvm = p.kvm
+      ? {
+          attachedTo: p.kvm.attached_to || undefined,
+          web: p.kvm.web || undefined,
+          joiningMesh: p.kvm.joining_mesh || undefined,
+          meshes: p.kvm.meshes?.length ? p.kvm.meshes : undefined,
+          hostPowered: p.kvm.host_power?.on ?? undefined,
+          hostPowerVersion: `${p.boot ?? 0}:${p.kvm.host_power?.revision ?? 0}`,
+          powerSignals: p.kvm.host_power?.signals,
+          powerControl: p.kvm.power_control,
+          virtualMedia: p.kvm.virtual_media
+            ? {
+                source: p.kvm.virtual_media.source,
+                label: p.kvm.virtual_media.label,
+                file: p.kvm.virtual_media.file,
+              }
+            : undefined,
+        }
+      : undefined;
+    // The AllMyStuff version it's running — let it tell when the machine
+    // is behind the channel and offer an upgrade. Absent (older peer) =
+    // unknown, and the upgrade button stays hidden.
+    node.version = p.version;
+    // Fleet metadata the device advertises — its fleet's name and its
+    // owner's *person* name — so the graph groups + labels its fleet
+    // ("Casey's fleet") straight from presence, even for fleets we don't
+    // own. Absent (an older peer, or not in a fleet) leaves them undefined.
+    if (live) {
+      node.fleetId = p.fleet_id || undefined;
+      node.fleetName = p.fleet_name || undefined;
+      node.fleetOwner = p.fleet_owner || undefined;
+    }
+  }
+
+  /** Apply one state from the browser's shared session engine. */
+  applyBrowserRouteState(route: string, state: RouteLiveState, session?: string) {
+    this.routeStates = { ...this.routeStates, [route]: state };
+    for (const notify of this.routeActivationWaiters.get(route) ?? []) notify(state);
+    if (session) this.routeSessions = { ...this.routeSessions, [route]: session };
+    else if (state.state === "torn_down" || state.state === "rejected") delete this.routeSessions[route];
+    this.handleConsoleRouteRefusals(this.routeStates);
+    this.applyActiveConsoleTune();
+    if (this.consoleAutoLegs && this.consoleVideoLive === route && state.state === "active") {
+      this.startConsoleAutoLegs();
+    }
+  }
+
+  private handleConsoleRouteRefusals(states: Record<string, RouteLiveState>) {
+    // A console leg the far side REFUSED: the controlled machine rejects the
+    // control/clipboard route when our events fail its authorization gate
+    // (e.g. this device fell off its fleet roster). Flip the toggle off and
+    // say why — the old behaviour was a live-looking toggle typing into the
+    // void, which read as "controls just stopped working".
+    const refusal = (live: string | null): string | null => {
+      if (!live) return null;
+      const st = states[live];
+      return st?.state === "rejected" ? st.reason || "the far side refused it" : null;
+    };
+    const controlRefused = refusal(this.consoleControlLive);
+    if (controlRefused) {
+      this.toast("warn", `Keyboard & mouse ended: ${controlRefused}`);
+      if (this.consoleControlRouteId) void this.disconnect(this.consoleControlRouteId);
+      this.consoleControlRouteId = null;
+      this.consoleControlLive = null;
+      this.consoleControl = false;
+    }
+    const clipboardRefused = refusal(this.consoleClipboardLive);
+    if (clipboardRefused) {
+      this.toast("warn", `Clipboard passthrough ended: ${clipboardRefused}`);
+      if (this.consoleClipboardRouteId) void this.disconnect(this.consoleClipboardRouteId);
+      this.consoleClipboardRouteId = null;
+      this.consoleClipboardLive = null;
+      this.consoleClipboard = false;
+    }
   }
 
   /** Forward one keyboard/mouse event down the console's control route.
@@ -4312,7 +4392,8 @@ class AppStore {
   ): Promise<void> {
     if (!this.consoleControlLive || !this.consoleClipboardLive) return;
     await this.forwardClipboardChord(key, code, heldMeta);
-    await clipboardPull(this.consoleClipboardLive);
+    try { await clipboardPull(this.consoleClipboardLive); }
+    catch (error) { this.toast("warn", "Copy failed. " + String(error)); }
   }
 
   /** Paste *into* the remote: push this machine's clipboard down the live
@@ -4340,7 +4421,7 @@ class AppStore {
    * completes before the chord is sent, so slow image/file formats cannot
    * race the paste. */
   async dropConsoleFiles(
-    paths: string[],
+    paths: string[] | File[],
     point: { x: number; y: number; screen?: number },
   ): Promise<void> {
     const control = this.consoleControlLive;
@@ -4476,6 +4557,65 @@ class AppStore {
    *  the route never lands and never heals. Here the leg is wired directly;
    *  if the far side really wouldn't allow it, the host rejects and the popout
    *  shows that. Returns the route id and whether this call created it. */
+  webVideos = $state<import("./browser/browser-windows").WebVideo[]>([]);
+
+  openWebVideo(cap: Capability, parent?: string) {
+    const machine = this.machineByAnyId(cap.node);
+    if (!machine?.online || !this.consoleAccess(machine).remote) return;
+    const application = isApplicationSource(cap);
+    if (application && !this.webToolboxAccess(cap.node)) return;
+    const existing = this.webVideos.find(v => v.cap === cap.id);
+    if (existing) { existing.popup?.focus(); return; }
+    if (this.webVideos.length >= 12) { this.toast("warn", "Close an open viewer first."); return; }
+    const sink = matchEndpoint(this.catalog, this.localId, cap.media, "consume");
+    const input = application && matchEndpoint(this.catalog, this.localId, "input", "provide");
+    const control = application && this.capability(cap.id.replace(":application:", ":app-control:"));
+    if (!sink || (application && (!input || !control))) {
+      this.toast("warn", "This viewer has no compatible endpoint.");
+      return;
+    }
+    const title = cap.label + " · " + machine.label;
+    const popup = parent ? null : reserveViewer(this.localId, cap.id, title);
+    const key = "cap:" + cap.id;
+    if (!application) {
+      this.poppedVideos = { ...this.poppedVideos, [key]: true };
+      if (this.consoleInput === cap.id && this.consoleVideoLive) {
+        this.consoleVideoLive = null;
+        this.consoleVideoRouteId = null;
+      }
+    }
+    const display = this.wirePopoutLeg(cap.id, sink.id);
+    if (!display) { popup?.close(); this.videoPopoutGone(key); return; }
+    const drive = input && control ? this.wirePopoutLeg(input.id, control.id) : null;
+    this.webVideos.push({ cap: cap.id, title, peer: canonicalNodeId(cap.node), parent, popup,
+      route: display.id, control: drive?.id ?? null, support: this.browserSupportNode === canonicalNodeId(cap.node),
+      close: (closeApp = false) => this.closeWebVideo(cap.id, closeApp) });
+  }
+
+  webApplet(peer: string, lane: string, data: unknown, support: boolean) {
+    if (lane !== "allmystuff/control/v1") return;
+    const msg = data as { t?: string; kind?: string; route?: string; tool?: string; title?: string };
+    if (msg?.t !== "app" || msg.kind !== "control_panel_applet" ||
+        !msg.tool || !/^cpl-[a-f0-9]{32}$/.test(msg.tool) || typeof msg.title !== "string" || !msg.title || msg.title.length > 160) return;
+    const origin = this.webVideos.find(v => v.route === msg.route && v.control && v.peer === peer && v.support === support);
+    if (!origin || this.routeStates[origin.route]?.state !== "active" || this.webVideos.length >= 12) return;
+    const capId = origin.cap.split(":application:")[0] + ":application:" + msg.tool;
+    this.setControlPanelApplet(capId, msg.title);
+    const cap = this.capability(capId);
+    if (cap) this.openWebVideo(cap, origin.cap);
+  }
+
+  closeWebVideo(cap: string, closeApp = false) {
+    const view = this.webVideos.find(v => v.cap === cap);
+    if (!view) return;
+    this.webVideos = this.webVideos.filter(v => v !== view);
+    for (const child of this.webVideos.filter(v => v.parent === cap)) this.closeWebVideo(child.cap, closeApp);
+    if (view.control) void this.disconnect(view.control);
+    void this.disconnect(view.route, closeApp && !!view.control);
+    this.appletCaps = this.appletCaps.filter(c => c.id !== cap && c.id !== cap.replace(":application:", ":app-control:"));
+    if (!view.control) this.videoPopoutGone("cap:" + cap);
+  }
+
   private wirePopoutLeg(from: string, to: string): { id: string; created: boolean } | null {
     const src = this.capability(from);
     const sink = this.capability(to);
@@ -4485,7 +4625,7 @@ class AppStore {
     if (!existedBefore) {
       this.addRoute(from, to);
       this.fireBackendConnect(from, to, src.media);
-    } else if (this.backendConnected) {
+    } else if (this.backendConnected && !this.browserWorkspace) {
       void retainRoute(id);
     }
     return { id, created: !existedBefore };
@@ -4513,8 +4653,9 @@ class AppStore {
     decoder: NativeDecoderPreference = "automatic",
     restore = false,
   ) {
-    if (!isTauri() || isMobile()) return;
     const cap = this.capability(capId);
+    if (this.browserWorkspace && cap) return this.openWebVideo(cap);
+    if (!isTauri() || isMobile()) return;
     const node = this.consoleNodeId;
     if (!cap || !node) return;
     const key = `cap:${capId}`;
@@ -4553,6 +4694,7 @@ class AppStore {
    *  answers — it's already gone and the popped mark is stale — un-pop
    *  locally after a beat so the button always resets. */
   askReturnVideo(key: string) {
+    if (this.browserWorkspace) return this.closeWebVideo(key.slice(4));
     void emitVideoLocal({ token: this.windowToken, kind: "return-ask", key });
     setTimeout(() => {
       if (this.poppedVideos[key]) this.videoPopoutGone(key);
@@ -4712,6 +4854,7 @@ class AppStore {
     if (!node) return false;
     if (this.isMe(node.id)) return this.localTerminalAllowed;
     if (!this.terminalSupported(node)) return false;
+    if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id)) || this.hasShareGrant(node, "terminal");
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
     return ownerIsMe || coFleet || this.hasShareGrant(node, "terminal");
@@ -4722,7 +4865,7 @@ class AppStore {
    *  your own shell — the only requirement is a live backend (no backend,
    *  nothing can flow). */
   get localTerminalAllowed(): boolean {
-    return this.backendConnected;
+    return this.backendConnected && !this.browserWorkspace;
   }
 
   /** Open a terminal on a machine. A remote machine gets a shell over the
@@ -4790,6 +4933,10 @@ class AppStore {
    *  (no backend — nothing can flow). */
   terminalConnect(hostNodeId: string, session?: string | null): string | null {
     if (!this.backendConnected) return null;
+    if (this.browserWorkspace) {
+      const host = this.machineByAnyId(hostNodeId);
+      if (!host?.online || !this.terminalAllowed(host)) return null;
+    }
     const from = `${hostNodeId}:terminal`;
     const n = ++this.termViewSeq;
     const to = `${this.localId}:term-view:${Date.now().toString(36)}-${n}`;
@@ -4809,6 +4956,7 @@ class AppStore {
    *  Empty in web mode (no backend, nothing to list). */
   async listTerminalSessions(hostNodeId: string): Promise<TerminalSessionInfo[]> {
     if (!this.backendConnected) return [];
+    if (this.browserWorkspace && !this.terminalAllowed(this.machineByAnyId(hostNodeId))) return [];
     const immediate = await terminalSessions(hostNodeId);
     return immediate ?? [];
   }
@@ -4833,6 +4981,7 @@ class AppStore {
    *  against the facts the far side will enforce. */
   filesAllowed(node: MeshNode | undefined): boolean {
     if (!node || this.isMe(node.id) || !this.filesSupported(node)) return false;
+    if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id));
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
     return ownerIsMe || coFleet;
@@ -4860,13 +5009,21 @@ class AppStore {
       void openFilesWindow(nodeId);
       return;
     }
+    this.browserFolder = null;
     this.filesNodeId = nodeId;
+  }
+
+  openBrowserFolder(host: string, folder: SharedFolderMount) {
+    if (!this.browserFiles || !this.machineByAnyId(host)?.online) return;
+    this.browserFolder = { id: folder.id, label: folder.label };
+    this.filesNodeId = host;
   }
 
   /** Close the in-page files popover (web preview). The desktop's files
    *  windows close themselves, tearing their route down first. */
   closeFiles() {
     this.filesNodeId = null;
+    this.browserFolder = null;
   }
 
   /** App machines that can receive a mapped drive. KVMs stay excluded: they
@@ -4879,6 +5036,25 @@ class AppStore {
 
   /** Remote machines whose filesystem this user is authorized to browse and
    * therefore choose as the source of an inbound native mapping. */
+  browserDrivePins = $state<{ peer: string; folder?: string; label: string }[]>([]);
+
+  toggleBrowserDrive(peer: string, label: string, folder?: string) {
+    const rest = this.browserDrivePins.filter(pin => pin.peer !== peer || pin.folder !== folder);
+    this.browserDrivePins = rest.length === this.browserDrivePins.length ? [...rest, { peer, label, folder }] : rest;
+    try { localStorage.setItem("ams.drivePins." + this.localId, JSON.stringify(this.browserDrivePins)); }
+    catch { this.toast("warn", "Could not save shortcuts in browser storage."); }
+  }
+
+  openBrowserDrive(peer: string, folder?: string) {
+    const node = this.machineByAnyId(peer);
+    if (node?.online) {
+      if (!folder && this.filesAllowed(node)) return this.openFiles(node.id);
+      const grant = this.sharedFoldersFrom(node).find(item => item.id === folder);
+      if (grant) return this.openBrowserFolder(node.id, grant);
+    }
+    this.toast("warn", "This device is offline or access is no longer available.");
+  }
+
   get driveSources(): MeshNode[] {
     return this.catalog.nodes.filter(
       (node) =>
@@ -5152,6 +5328,7 @@ class AppStore {
     const from = `${hostNodeId}:files`;
     const n = ++this.filesViewSeq;
     const to = `${this.localId}:files-view:${Date.now().toString(36)}-${n}`;
+    if (this.browserWorkspace && !this.filesAllowed(this.machineByAnyId(hostNodeId))) return null;
     void connectRoute(from, to, "generic");
     return `route:${from}→${to}`;
   }
@@ -5210,6 +5387,10 @@ class AppStore {
   /** Tear one files session down (window closing). The returned promise
    *  settles when the disconnect is on the wire. */
   filesDisconnect(routeId: string): Promise<unknown> {
+    if (this.browserFiles?.hasRoute(routeId)) {
+      this.browserFiles.close(routeId);
+      return Promise.resolve();
+    }
     return this.disconnect(routeId);
   }
 
@@ -5227,8 +5408,13 @@ class AppStore {
    *  shared with another *person* via a grant ride the pending
    *  share-enforcement work; today, like control/terminal/files, access is
    *  fleet-direct. */
+  canManageBrowserSites(node: MeshNode) {
+    return this.sitesSupported(node) && !this.isMe(node.id) && !!this.browserFleet?.owns(canonicalNodeId(node.id));
+  }
+
   sitesAllowed(node: MeshNode | undefined): boolean {
     if (!node || this.isMe(node.id) || !this.sitesSupported(node)) return false;
+    if (this.browserWorkspace) return this.canManageBrowserSites(node) || this.sharedSitesFrom(node).length > 0;
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
     return ownerIsMe || coFleet || this.sharedSitesFrom(node).length > 0;
@@ -5264,6 +5450,7 @@ class AppStore {
   }
 
   visibleSitesFrom(node: MeshNode): SiteAdvert[] {
+    if (this.browserWorkspace) return this.canManageBrowserSites(node) ? node.sites ?? [] : this.sharedSitesFrom(node);
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
     return ownerIsMe || coFleet ? node.sites ?? [] : this.sharedSitesFrom(node);
@@ -5405,6 +5592,7 @@ class AppStore {
    *  this, and the customer's node still enforces the grant per frame. */
   isCecCustomer(nodeId: string | undefined): boolean {
     if (!nodeId) return false;
+    if (this.browserWorkspace) return !!this.browserSupportNode && sameMachine(this.browserSupportNode, nodeId);
     return this.cecCustomers.some((c) => sameMachine(c.node, nodeId));
   }
 
@@ -5437,7 +5625,8 @@ class AppStore {
     const self = this.isMe(node.id);
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    const mineOrFleet = node.relationship.kind === "mine" || ownerIsMe || coFleet;
+    const mineOrFleet = this.browserWorkspace ? !!this.browserFleet?.owns(canonicalNodeId(node.id))
+      : node.relationship.kind === "mine" || ownerIsMe || coFleet;
     // A dialed CEC customer is authorized for the remote-control legs by its own
     // consent grant, not by ownership/fleet — so screen view + control + audio +
     // clipboard become available on it (the customer's node still gates each
@@ -5473,7 +5662,7 @@ class AppStore {
       // appears under Drives as a named native mount instead; treating it as
       // Files would open a root browser the grant does not (and must not)
       // authorize.
-      files: this.filesSupported(node) && !self && mineOrFleet,
+      files: this.browserWorkspace ? this.filesAllowed(node) : this.filesSupported(node) && !self && mineOrFleet,
       terminal:
         this.terminalSupported(node) &&
         (self ? this.localTerminalAllowed : mineOrFleet || this.hasShareGrant(node, "terminal")),
@@ -5495,7 +5684,7 @@ class AppStore {
       // Audio passthrough: only when the machine has audio to send and you may
       // hear it.
       audio:
-        !self &&
+        !self && (!this.browserWorkspace || typeof AudioContext === "function") &&
         exposes("audio", "provide") &&
         (mineOrFleet || isCec || this.hasShareGrant(node, "audio")),
       // Control (keyboard & mouse): the machine must accept control and you must
@@ -5506,7 +5695,7 @@ class AppStore {
         (mineOrFleet || isCec || this.hasShareGrant(node, "control")),
       // The clipboard rides with control (same grant), gated on the endpoint.
       clipboard:
-        !self &&
+        !self && (!this.browserWorkspace || !!navigator.clipboard) &&
         exposes("clipboard", "consume") &&
         (mineOrFleet || isCec || this.hasShareGrant(node, "clipboard") || this.hasShareGrant(node, "control")),
     };
@@ -5518,6 +5707,7 @@ class AppStore {
     else if (kind === "files") this.openFiles(nodeId);
     else if (kind === "terminal") this.openTerminal(nodeId);
     else if (kind === "sites") {
+      if (this.browserWorkspace) { this.openTask("sites"); return; }
       const n = this.node(nodeId);
       // A KVM's globe opens its own web UI through the KVM front door, which
       // picks the right web site (`kvmWebSite`) rather than just sites[0].
@@ -5597,6 +5787,7 @@ class AppStore {
     // Gate on the runtime, not `backendConnected` — this runs during init,
     // before the subscription flips that flag, but the commands themselves
     // degrade to empty if the session isn't ready yet (a later call refills).
+    if (this.browserWorkspace) return;
     if (!isTauri()) {
       this.seedDemoSites();
       return;
@@ -5713,6 +5904,10 @@ class AppStore {
    *  auto-heal refusal backoff instead of
    *  treating the call as a person insisting that access has changed. */
   async mapSite(nodeId: string, site: SiteAdvert, quiet = false, userInitiated = true, remember = userInitiated) {
+    if (this.browserWorkspace) {
+      if (!quiet) this.toast("info", "Use the desktop app to bind a Site to a local port.");
+      return;
+    }
     const node = this.node(nodeId);
     if (!node) return;
     // A KVM's own web UI rides this same proxy path — gated by its session
@@ -6869,12 +7064,18 @@ class AppStore {
     // member re-advertises and a fresh list will confirm.
     const key = canonicalNodeId(nodeId);
     const cur = this.remoteSites[key];
+    if (this.browserWorkspace) {
+      if (!cur || !this.browserFleet?.owns(key)) return;
+      try { await siteRemoteSetExposed(nodeId, next); }
+      catch (error) { this.toast("warn", String(error)); }
+      return;
+    }
     if (cur) this.remoteSites = { ...this.remoteSites, [key]: { ...cur, exposed: next } };
     if (this.backendConnected) await siteRemoteSetExposed(nodeId, next);
   }
 
   /** A fleet member answered with its site list (the `node-sites` reply). */
-  private applyNodeSites(e: NodeSitesEvent) {
+  applyNodeSites(e: NodeSitesEvent) {
     const services: ListeningService[] = (e.services ?? []).map((s) => ({
       id: s.id,
       name: s.name,
@@ -6940,7 +7141,8 @@ class AppStore {
         }
         if (this.claimSheet === sheet && sheet?.deviceId === nodeId) this.claimSheet = null;
         // Only the authenticated Claimed event below announces success.
-        this.toast("info", "Asking " + n.label + " to join your fleet…");
+        if (this.browserWorkspace) this.toast("ok", n.label + " is joining your fleet.");
+        else this.toast("info", "Asking " + n.label + " to join your fleet…");
       } catch (error) {
         this.toast("warn", "Couldn’t ask " + n.label + " to join · " + errMsg(error));
       } finally {
@@ -7076,6 +7278,15 @@ class AppStore {
   /** Flip this device's public-claims setting (the Fleet pane toggle).
    *  Return true only when the requested setting has been applied. */
   async setPublicClaims(on: boolean) {
+    if (this.browserWorkspace) {
+      try {
+        if (await setPublicClaims(on) !== on) throw new Error("The browser did not confirm the offer.");
+        return true;
+      } catch (error) {
+        this.toast("warn", errMsg(error));
+        return false;
+      }
+    }
     if (isTauri() && !this.backendConnected) {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
       return false;
@@ -7107,13 +7318,19 @@ class AppStore {
     return false;
   }
 
+  /** A browser has one outstanding claim or offer at a time. */
+  get canClaimDevice() {
+    return !this.browserWorkspace || (!!this.browserFleet && !this.browserFleetStatus.offering &&
+      !this.browserFleetStatus.joining && !this.browserFleetStatus.progress && (!this.inFleet || this.isFleetOwner));
+  }
+
   /** Claim a remote device by the claim code shown on it. Slow by nature
    *  (joins a rendezvous network, waits for the device to appear) — the
    *  caller shows its own progress state; this resolves or throws with an
    *  actionable message. */
   async claimRemoteByCode(code: string, publicOnce = false): Promise<void> {
     if (!this.backendConnected) {
-      this.toast("warn", "Remote claiming needs the desktop app");
+      this.toast("warn", "Connect this device before claiming another one.");
       return;
     }
     await claimViaCode(code, publicOnce);
@@ -7123,6 +7340,16 @@ class AppStore {
   /** Put *this* device into (or out of) claim mode so another of your
    *  machines can adopt it. */
   async setLocalClaimable(on: boolean, publicMeshes?: string[], reviewed = false) {
+    if (this.browserWorkspace) {
+      if (on) {
+        this.browserFleet?.startClaim();
+        if (this.browserFleet) this.openSettings("fleet");
+        else this.openTask("device");
+      } else {
+        this.browserFleet?.cancelClaim();
+      }
+      return;
+    }
     if (isTauri() && !this.backendConnected) {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
       return false;
@@ -7252,6 +7479,42 @@ class AppStore {
     return this.joinedRoomIds.includes(roomId);
   }
 
+  webCalls?: ReturnType<typeof import("./browser/browser-route-transport").createBrowserRoutes>["calls"];
+  private webCallRooms = $state<Record<string, string>>({});
+
+  webCallRoute(room: string, route: Route) {
+    this.webCallRooms[route.id] = room;
+    this.addRoute(route.from, route.to);
+  }
+
+  webCallClosed(id: string) {
+    const legs = this.roomRoutes[this.webCallRooms[id]];
+    if (legs) for (const channel of ROOM_CHANNELS) legs[channel] = legs[channel].filter(leg => leg !== id);
+    delete this.webCallRooms[id];
+    this.catalog.routes = this.catalog.routes.filter(r => r.id !== id);
+  }
+
+  // Browser capture resolves asynchronously. Bind the result to the original
+  // call even if another panel opened while the device picker was visible.
+  webCallSource(room: string, id: string, on: boolean) {
+    if (!this.isJoined(room)) return;
+    const channel = id.endsWith(":call-mic") ? "mic" : id.endsWith(":call-camera") ? "cam" : "screen";
+    this.setRoomSend(room, channel, on);
+    if (!on) { this.dropRoomLegs(room, channel); return; }
+    const call = this.rooms.find(r => r.id === room);
+    for (const member of this.roomPresence[room] ?? []) {
+      if (!this.isMe(member) && call?.members.some(m => sameMachine(m, member))) {
+        this.wireActiveRoomLegsToMember(room, member);
+      }
+    }
+  }
+
+  private toggleWebCall(room: string, kind: "mic" | "cam" | "screen") {
+    const id = this.capsOf(this.localId).find(cap => cap.id.endsWith(":call-" + (kind === "cam" ? "camera" : kind)))?.id;
+    if (id && this.webCalls) this.webCalls.toggle(room, kind, id);
+    else this.toast("warn", "This browser does not support that device.");
+  }
+
   /** One room's send toggles (all-off until joined and flipped). */
   roomSendState(roomId: string): RoomSendState {
     return this.roomSend[roomId] ?? ROOM_SEND_OFF;
@@ -7301,6 +7564,7 @@ class AppStore {
     const out: { route: Route; member: MeshNode }[] = [];
     for (const r of this.catalog.routes) {
       if (r.media !== "display" && r.media !== "video") continue;
+      if (this.browserWorkspace && this.webCallRooms[r.id] !== room.id) continue;
       const from = this.capabilityForDisplay(r.from);
       const to = this.capabilityForDisplay(r.to);
       if (!from || !to || !this.isMe(to.node) || this.isMe(from.node)) continue;
@@ -7318,6 +7582,7 @@ class AppStore {
     let sound = false;
     for (const r of this.catalog.routes) {
       if (r.media !== "audio") continue;
+      if (this.browserWorkspace && this.webCallRooms[r.id] !== this.roomOpenId) continue;
       const from = this.capability(r.from);
       const to = this.capability(r.to);
       if (!from || !to || !this.isMe(to.node) || !sameMachine(from.node, memberNodeId)) continue;
@@ -7845,6 +8110,7 @@ class AppStore {
   toggleRoomMic() {
     const roomId = this.roomOpenId;
     if (!roomId) return;
+    if (this.browserWorkspace) return this.toggleWebCall(roomId, "mic");
     if (this.roomSendState(roomId).mic) {
       this.dropRoomLegs(roomId, "mic");
       this.setRoomSend(roomId, "mic", false);
@@ -7904,6 +8170,7 @@ class AppStore {
   toggleRoomScreen(sourceId?: string) {
     const roomId = this.roomOpenId;
     if (!roomId) return;
+    if (this.browserWorkspace) return this.toggleWebCall(roomId, "screen");
     if (this.roomSendState(roomId).screen) {
       this.dropRoomLegs(roomId, "screen");
       this.setRoomSend(roomId, "screen", false);
@@ -7928,6 +8195,7 @@ class AppStore {
   toggleRoomCam() {
     const roomId = this.roomOpenId;
     if (!roomId) return;
+    if (this.browserWorkspace) return this.toggleWebCall(roomId, "cam");
     if (this.roomSendState(roomId).cam) {
       this.dropRoomLegs(roomId, "cam");
       this.setRoomSend(roomId, "cam", false);
@@ -8732,8 +9000,11 @@ class AppStore {
     const id = res.route.id;
     const existedBefore = this.catalog.routes.some((r) => r.id === id);
     if (!existedBefore) {
-      this.addRoute(res.route.from, res.route.to);
+      // The browser transport installs its route synchronously after checking
+      // the capture and membership lease. A failed offer must not leave a tile.
+      if (!this.browserWorkspace) this.addRoute(res.route.from, res.route.to);
       this.fireBackendConnect(res.route.from, res.route.to, res.route.media, undefined, roomId);
+      if (this.browserWorkspace && this.webCallRooms[id] !== roomId) return null;
     }
     return { id, created: !existedBefore };
   }
@@ -8797,6 +9068,9 @@ class AppStore {
    *  Add only their missing legs so screen/camera/mic/control follows room
    *  presence instead of requiring the sharer to toggle everything off/on. */
   private wireActiveRoomLegsToMember(roomId: string, memberId: string) {
+    const room = this.rooms.find(r => r.id === roomId);
+    if (!this.isJoined(roomId) || !room?.members.some(m => sameMachine(m, memberId)) ||
+        !this.roomPresence[roomId]?.some(m => sameMachine(m, memberId))) return;
     const state = this.roomSendState(roomId);
     const node = this.machineByAnyId(memberId);
     if (!node || !isAppNode(node) || !node.online) return;
@@ -8809,6 +9083,13 @@ class AppStore {
       if (leg?.created) this.legsOf(roomId)[channel].push(leg.id);
     };
 
+    if (this.browserWorkspace) {
+      const inputs = this.capsOf(this.localId).filter(c => c.origin === "call");
+      if (state.mic) wire("mic", inputs.find(c => c.media === "audio"), "audio");
+      if (state.cam) wire("cam", inputs.find(c => c.media === "video"), "video");
+      if (state.screen) wire("screen", inputs.find(c => c.media === "display"), "display");
+      return;
+    }
     if (state.mic) wire("mic", this.localAudioSource("mic"), "audio");
     if (state.sound) wire("sound", this.localAudioSource("system"), "audio");
     if (state.cam) {
@@ -8838,9 +9119,10 @@ class AppStore {
   private dropRoomLegs(roomId: string, channel: RoomChannel) {
     const legs = this.roomRoutes[roomId];
     if (!legs) return;
-    const n = legs[channel].length;
-    for (const id of legs[channel]) void this.disconnect(id);
+    const pending = legs[channel];
+    const n = pending.length;
     legs[channel] = [];
+    for (const id of pending) void this.disconnect(id);
     if (n) this.callLog(`drop "${channel}": tore down ${n} leg(s) in ${roomId}`);
   }
 
@@ -8850,16 +9132,16 @@ class AppStore {
    *  main graph, an open room window) reload the same list. */
   private saveRooms() {
     try {
-      localStorage.setItem(ROOMS_STORE_KEY, JSON.stringify(this.rooms));
+      localStorage.setItem(this.browserWorkspace ? ROOMS_STORE_KEY + "." + this.localId : ROOMS_STORE_KEY, JSON.stringify(this.rooms));
     } catch {
       /* storage unavailable (private mode) — rooms last the session */
     }
     void emitRoomLocal({ token: this.windowToken, kind: "sync" });
   }
 
-  private loadRooms() {
+  loadRooms() {
     try {
-      const raw = localStorage.getItem(ROOMS_STORE_KEY);
+      const raw = localStorage.getItem(this.browserWorkspace ? ROOMS_STORE_KEY + "." + this.localId : ROOMS_STORE_KEY);
       if (!raw) return;
       const rooms = JSON.parse(raw) as VirtualRoom[];
       if (Array.isArray(rooms)) {
@@ -8909,6 +9191,10 @@ class AppStore {
    *  button; only a failure toasts. */
   async setIdentityLabel(label: string): Promise<boolean> {
     try {
+      if (this.browserWorkspace) {
+        await meshIdentitySetLabel(label);
+        return true;
+      }
       if (isTauri()) await meshIdentitySetLabel(label);
       this.identity = { device_id: this.identity?.device_id ?? "", label };
       this.applyLocalLabel();
@@ -8994,9 +9280,8 @@ class AppStore {
     const venues = venueIds.map((v) => this.venueById(v)).filter((v): v is Venue => !!v);
     const s = unionServers(venues);
     try {
-      await meshNetworkAdd(
-        buildNetworkConfig({ networkId: id, signaling: s.signaling, stun: s.stun, turn: s.turn }),
-      );
+      const config = buildNetworkConfig({ networkId: id, signaling: s.signaling, stun: s.stun, turn: s.turn });
+      await meshNetworkAdd(config);
       this.networkVenues[id] = venues.map((v) => v.id);
       this.persistNetworkVenues();
       await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
@@ -9061,7 +9346,8 @@ class AppStore {
       return;
     }
     try {
-      await meshNetworkAdd(networkAddPayloadFromEnvelope(env));
+      const config = networkAddPayloadFromEnvelope(env);
+      await meshNetworkAdd(config);
       // No toast — the imported mesh appears as a row in the Meshes list.
       await this.refreshNetworks();
       await this.loadNetworkConfigs();
@@ -9192,20 +9478,36 @@ class AppStore {
    *  the link comes back without taking the peer down with it. */
   async restartNetwork() {
     if (this.refreshing) return;
-    if (!isTauri()) {
+    if (!this.browserWorkspace && !isTauri()) {
       this.toast("info", "Refresh needs a live connection to the app");
       return;
     }
     clearTimeout(this.refreshDismiss);
-    this.restartFlow = newRefreshFlow(!isMobile());
+    const browser = this.browserWorkspace;
+    this.restartFlow = newRefreshFlow(!isMobile() && !browser);
+    if (browser) {
+      Object.assign(this.restartFlow.scan, {label:"Browser",detail:"Checking this browser’s connection"});
+      Object.assign(this.restartFlow.inventory, {label:"Site storage",detail:"Checking storage for this browser"});
+    }
     const joined = [...this.networks];
     try {
       await runRefresh(this.restartFlow, {
-        scan: () => requestNodeRefresh(),
+        scan: async () => {
+          if (!browser) return requestNodeRefresh();
+          return navigator.onLine !== false;
+        },
         inventory: async () => {
+          if (browser) return browser.refreshStorage();
           if (!await this.hydrateFromBackend()) throw new Error("Couldn’t rescan this device");
         },
         meshes: async ({ report }) => {
+          if (browser) {
+            report("Reading saved meshes");
+            await browser.refreshDevice();
+            report("Reconnecting meshes");
+            await networkReconnect();
+            return;
+          }
           const failures: string[] = [];
           for (const [index, network] of joined.entries()) {
             report("Refreshing mesh " + (index + 1) + " of " + joined.length);
@@ -9223,6 +9525,11 @@ class AppStore {
         // Reconnect only queues ICE. Report what the peer snapshot actually
         // shows without polling or waiting indefinitely for offline devices.
         devices: async (progress) => {
+          if (browser) {
+            browser.refreshCatalog();
+            progress.connecting=this.networks.some(n=>n.phase==="connecting");
+            return;
+          }
           if (!await this.syncMeshGraph(progress)) throw new Error("Some device information is unavailable");
         },
         updates: () => this.checkUpdates(),
@@ -9279,7 +9586,7 @@ class AppStore {
   /** Pull every network's full config (servers) from the daemon for the
    *  Servers pane. Safe to call often; no-op in web mode. */
   async loadNetworkConfigs() {
-    if (!isTauri()) return;
+    if (!isTauri() && !this.browserWorkspace) return;
     try {
       this.networkConfigs = (await meshConfigShow()) ?? [];
     } catch (e) {
@@ -9356,8 +9663,9 @@ class AppStore {
 
   /** The venues a mesh uses, by its wire id. Defaults to Public when unmapped
    *  (matching the daemon defaults a fresh mesh already gets). */
-  venuesForNetwork(networkId: string): Venue[] {
-    const ids = this.networkVenues[networkId];
+  venuesForNetwork(networkId: string, configId?: string): Venue[] {
+    const ids = (configId && this.browserWorkspace ? this.networkVenues[configId] : undefined)
+      ?? this.networkVenues[networkId];
     if (!ids || ids.length === 0) {
       const pub = this.venueById(PUBLIC_VENUE_ID);
       return pub ? [pub] : [];
@@ -9545,7 +9853,7 @@ class AppStore {
     if (!cfg) return;
     const all = this.venuesForNetwork(networkId);
     const active = all.filter((v) => this.isVenueActive(v.id));
-    await this.updateNetworkServers(cfg.id, unionServers(active.length ? active : all));
+    await this.updateNetworkServers(cfg.id, unionServers(this.browserWorkspace ? all : active.length ? active : all));
   }
 
   /** Save a mesh's current inline servers as a new named venue and switch the
@@ -9609,6 +9917,10 @@ class AppStore {
   // ---- settings · approvals · fleet · updates ---------------------
 
   openSettings(tab: SettingsTab = "fleet") {
+    if (this.browserWorkspace && tab === "always_on") {
+      this.openTask("device");
+      return;
+    }
     this.settingsTab = tab;
     this.settingsOpen = true;
     void this.refreshNetworks();
@@ -9671,7 +9983,12 @@ class AppStore {
    *  that arrived a breath earlier. */
   async loadChatHistory(peer: string) {
     peer = canonicalNodeId(peer);
-    const msgs = await cecChatHistory(peer);
+    let msgs: CecChatMsg[] | null;
+    if (this.browserWorkspace) {
+      try { msgs = JSON.parse(localStorage.getItem(this.webHistoryKey(peer)) ?? "[]"); }
+      catch { return; }
+      if (!Array.isArray(msgs)) return;
+    } else msgs = await cecChatHistory(peer);
     if (!msgs) return;
     const seen = new Set(msgs.map((m) => m.id));
     const extra = (this.chatThreads[peer] ?? []).filter((m) => !seen.has(m.id));
@@ -9690,6 +10007,12 @@ class AppStore {
     peer = canonicalNodeId(peer);
     const body = text.trim();
     if (!body) return;
+    if (this.browserSupport) {
+      const sent = this.browserSupport.sendChat(peer, body);
+      if (!sent) this.toast("warn", "Couldn't send the message. Check that the support session is still connected and the message is under 4 KB.");
+      else this.appendChat(peer, { ...sent, from: "technician", text: body });
+      return;
+    }
     const tempId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     this.appendChat(peer, {
       id: tempId,
@@ -9720,7 +10043,32 @@ class AppStore {
    *  own line echoed back). A technician echo that arrives before its send call
    *  reconciled the optimistic copy collapses that still-pending copy in place
    *  rather than doubling it. An inbound customer line bumps the unread badge. */
+  applyCecChat(event: { peer: string; message: CecChatMsg }) {
+    const { peer, message } = event;
+    // The node echoes outgoing lines too. Its sender role is determined
+    // by the dialed directory, just as in cec_chat_send.
+    const customer = this.cecPeerFor(peer);
+    const grant = this.cecGrantList.find(g => sameMachine(g.technician, peer));
+    const active = this.cecSessions.find(s => s.node && sameMachine(s.node, peer) && s.state === "active");
+    const incoming = incomingSupport(message.from, !!customer, !!(grant || active));
+    if (incoming && !this.chatThread(peer).some(m => m.id === message.id)) {
+      notify({kind: "supportChat", id: message.id, peer, text: message.text,
+        sender: customer ? this.cecCustomerName(customer) : grant?.agent_name || active?.name || "Technician"});
+    }
+    this.appendChat(peer, message);
+  }
+
+  private webHistoryKey(peer: string) {
+    return "ams.support.history." + this.localId + "." + canonicalNodeId(peer);
+  }
+
+  clearWebChat(peer: string) {
+    localStorage.removeItem(this.webHistoryKey(peer));
+    this.chatThreads[canonicalNodeId(peer)] = [];
+  }
+
   private appendChat(peer: string, msg: CecChatMsg) {
+    peer = canonicalNodeId(peer);
     let thread = this.chatThreads[peer] ?? [];
     if (thread.some((m) => m.id === msg.id)) return;
     if (msg.from === "technician") {
@@ -9735,6 +10083,15 @@ class AppStore {
         this.chatThreads = { ...this.chatThreads, [peer]: thread };
         return;
       }
+    }
+    if (this.browserWorkspace) {
+      try {
+        const key = this.webHistoryKey(peer);
+        const saved = JSON.parse(localStorage.getItem(key) ?? "[]");
+        if (Array.isArray(saved) && !saved.some(line => line.id === msg.id)) {
+          localStorage.setItem(key, JSON.stringify([...saved.slice(-99), msg]));
+        }
+      } catch { /* The session stays usable when storage is blocked. */ }
     }
     this.chatThreads = { ...this.chatThreads, [peer]: [...thread, msg] };
     if (msg.from === "client") {
@@ -9759,7 +10116,35 @@ class AppStore {
   }
 
   /** Open (or focus) a device's Toolbox, with chat for a support connection. */
+  webSites: ReturnType<typeof import("./browser/browser-sites").createSitesClient> | undefined;
+  webPublisher: ReturnType<typeof import("./browser/browser-publisher").createPublisher> | undefined;
+  webShares = $state.raw<import("./browser/browser-publisher").PublishedFolder[]>([]);
+  webPeers = $state.raw<string[]>([]);
+  webProbe?: (peer:string) => Promise<number>;
+  webDiskChange = $state.raw<{dir:string} | null>(null);
+  webLatency = $state.raw<Record<string,number>>({});
+  webLedger: ReturnType<typeof import("./browser/browser-ledger").createLedger> | undefined;
+  webFleetPeers = $state<string[]>([]);
+  webToolbox = $state<{peer: string; support: boolean} | null>(null);
+
+  webToolboxAccess(peer: string) {
+    const node = this.machineByAnyId(peer);
+    if (!node?.online || !node.features?.includes("toolbox-v1") || !this.consoleAccess(node).control) return null;
+    return this.browserSupportNode === canonicalNodeId(peer) ? "support" as const : "mesh" as const;
+  }
+
   openToolbox(peer = "local", support = false) {
+    if (this.browserWorkspace) {
+      const access = this.webToolboxAccess(peer);
+      if (!access || (support && access !== "support")) {
+        if (support) this.supportChatNode = peer;
+        else this.toast("warn", "This device is not offering remote Toolbox access.");
+        return;
+      }
+      this.supportChatNode = null;
+      this.webToolbox = { peer: canonicalNodeId(peer), support: access === "support" };
+      return;
+    }
     if (!isTauri() || isMobile()) return;
     void openToolboxWindow(peer, support).catch((error) => this.toast("warn", String(error)));
   }
@@ -9849,8 +10234,13 @@ class AppStore {
       // stuck true forever (every Connect button then silently disabled until
       // restart). The UI must always get its state back.
       const agent = this.cecAgentName.trim();
+      const browser = this.browserSupport;
+      if (this.browserWorkspace && !browser) throw new Error("Name this browser in Settings to offer support.");
+      const dial = browser
+        ? byNode ? browser.dialNode(canonicalNodeId(target.node), agent) : browser.dial(target.number, agent)
+        : byNode ? cecDialNode(target.node, agent) : cecDial(target.number, agent);
       const r = await Promise.race([
-        byNode ? cecDialNode(target.node, agent) : cecDial(target.number, agent),
+        dial,
         new Promise<never>((_, reject) => {
           dialTimeout = setTimeout(() => reject(new Error("no answer from the node after 60s")), 60_000);
         }),
@@ -9895,7 +10285,8 @@ class AppStore {
    *  tab gets its state back. The attempt row stays in the directory. */
   async cancelCecDial() {
     clientLog("[cec] cancel requested");
-    await cecCancelDial();
+    if (this.browserSupport) this.browserSupport.cancel();
+    else await cecCancelDial();
   }
 
   /** The inline wait status a CEC row should show for `node`: "dialing" while
@@ -9914,6 +10305,18 @@ class AppStore {
     return null;
   }
 
+  applyCecSession(event: import("./tauri").CecSessionEvent) {
+    const previous = this.cecSessions.find((session) => session.sessionId === event.session_id);
+    const session = {
+      sessionId: event.session_id,
+      state: event.state,
+      node: event.peer ?? event.tech ?? previous?.node,
+      name: event.agent_name ?? previous?.name,
+    };
+    this.cecSessions = [session, ...this.cecSessions.filter((item) => item.sessionId !== session.sessionId)];
+    this.finishCecDial(session);
+  }
+
   private finishCecDial(session?: { sessionId: string; state: string; node?: string }) {
     const pending = this.cecAwaitingApproval;
     if (!pending || !session) return;
@@ -9930,7 +10333,8 @@ class AppStore {
       this.cecAwaitingApproval = null;
       const peer = canonicalNodeId(pending.node);
       this.markChatRead(peer);
-      if (isMobile()) this.supportChatNode = peer;
+      if (this.browserWorkspace) this.openToolbox(peer, true);
+      else if (isMobile()) this.supportChatNode = peer;
       else this.openToolbox(peer, true);
     } else if (session.state === "denied" || session.state === "ended") {
       this.cecAwaitingApproval = null;
@@ -9942,7 +10346,8 @@ class AppStore {
   async stopCecWait() {
     clientLog("[cec] stop-waiting requested");
     this.cecAwaitingApproval = null;
-    await cecCancelDial();
+    if (this.browserSupport) this.browserSupport.cancel();
+    else await cecCancelDial();
     void this.loadCec();
   }
 
@@ -9951,7 +10356,8 @@ class AppStore {
    *  `forgetNode` on the customer's id. */
   async removeCecCustomer(node: string) {
     try {
-      await forgetNode(node);
+      if (this.browserSupport) this.browserSupport.forget(canonicalNodeId(node));
+      else await forgetNode(node);
     } catch (e) {
       this.toast("warn", `Couldn't remove it: ${errMsg(e)}`);
     }
@@ -9979,7 +10385,8 @@ class AppStore {
     for (const c of stale) {
       if (!c.node) continue;
       try {
-        await forgetNode(c.node);
+        if (this.browserSupport) this.browserSupport.forget(canonicalNodeId(c.node));
+        else await forgetNode(c.node);
       } catch {
         /* keep going — one failure shouldn't strand the rest */
       }
@@ -10125,9 +10532,7 @@ class AppStore {
     }
     // Drop it (and any other view of the same machine) from the local graph.
     this.devicePresence.delete(canonicalNodeId(nodeId));
-    this.deviceNotes = this.deviceHistory.forget(canonicalNodeId(nodeId));
-    this.fleetProfiles.forget(canonicalNodeId(nodeId));
-    this.profileDetails = this.fleetProfiles.records;
+    this.forgetFleetProfile(nodeId);
     this.catalog.nodes = this.catalog.nodes.filter((n) => !sameMachine(n.id, nodeId));
     this.catalog.capabilities = this.catalog.capabilities.filter(
       (c) => !sameMachine(c.node, nodeId),
@@ -10218,6 +10623,11 @@ class AppStore {
    *  roster (the others drop us), releases our owner, and pushes the now-
    *  empty roster back via `allmystuff://owned`. */
   async leaveFleet() {
+    if (this.browserWorkspace) {
+      try { await fleetLeave(); }
+      catch (error) { this.toast("warn", String(error)); }
+      return;
+    }
     if (this.backendConnected) {
       try {
         await fleetLeave();
@@ -10842,6 +11252,17 @@ class AppStore {
     }
     const canon = canonicalNodeId(nodeId);
     this.beginRefresh(canon); // ring starts spinning, button disabled
+    if (this.browserWorkspace) {
+      try {
+        if (this.isMe(nodeId)) await networkReconnect();
+        else {
+          await requestNodeRefresh(nodeId);
+          if (this.sitesAllowed(n)) this.ensureDeviceSites(nodeId);
+        }
+      } catch (error) { this.toast("warn", String(error)); }
+      finally { this.endRefresh(canon); }
+      return;
+    }
     // The graph's "This device" card is authoritative even during the brief
     // startup window where the canonical local id is still converging. Its
     // Refresh button must always take the full local scan path, never fall
@@ -11232,6 +11653,10 @@ class AppStore {
    *  goes back to unclaimed, every grant (and any route riding one) goes
    *  with it. */
   stopSharingWith(personId: string) {
+    if (this.browserWorkspace) {
+      void shareStop(personId).catch(error => this.toast("warn", String(error)));
+      return;
+    }
     for (const n of this.catalog.nodes) {
       if (n.relationship.kind === "shared" && n.relationship.person.id === personId) {
         n.relationship = { kind: "unclaimed" };

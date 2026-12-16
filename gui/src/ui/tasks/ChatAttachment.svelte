@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { browserCommand } from "../../browser/browser-backend";
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
@@ -20,6 +21,8 @@
     }
     return author?.id ?? line.author;
   });
+  let controller=$state.raw<AbortController>();
+  let done=$state(0);
   let confirming = $state(false);
   let busy = $state(false);
   let error = $state("");
@@ -29,14 +32,19 @@
     if(!file || busy || line.removed)return;
     busy=true;error="";
     try{
-      if(home){
+      if(app.browserWorkspace){
+        const download=browserCommand("chat_attachment");
+        if(!download)throw Error("Chat is starting.");
+        controller=new AbortController();done=0;
+        await download({id:line.id,peer:host,signal:controller.signal,progress:(n:number)=>done=n});
+      }else if(home){
         const result=await fleetfilesMaterialize("Desktop/Attachments/"+line.id+"--"+file.name);
         if(!result.path) throw Error("This attachment isn’t available in Fleetfiles yet.");
         await localFileOpen(result.path);
       }else if(download?.state==="done") await localFileOpen(download.note,true);
       else await app.downloadSharedFile(host,{token,name:file.name,size:file.size});
     }catch(e){error=String(e);}
-    finally{busy=false;}
+    finally{busy=false;controller=undefined;}
   }
 
   async function remove(){
@@ -55,18 +63,21 @@
       {#if file.preview}<img src={"data:image/jpeg;base64,"+file.preview} alt={file.name} />{/if}
       <div class="title">
         <svg width="22" height="26" viewBox="0 0 22 26" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 2h10l6 6v16H3z M13 2v6h6 M7 13h8 M7 17h6"/></svg>
-        <div><strong>{file.name}</strong><small>{humanBytes(file.size)}{home?" · Fleetfiles":""}</small></div>
+        <div><strong>{file.name}</strong><small>{humanBytes(file.size)}{app.browserWorkspace?(sender?" · In browser":""):home?" · Fleetfiles":""}</small></div>
       </div>
       {#if confirming}
-        <small>Stop sharing and move the Fleetfiles copy to the Recycle Bin or Trash? Existing downloads will stay on other devices.</small>
+        <small>{app.browserWorkspace?"Stop sharing and remove the copy stored in this browser?":"Stop sharing and move the Fleetfiles copy to the Recycle Bin or Trash?"} Existing downloads will stay on other devices.</small>
         <div><button disabled={busy} onclick={remove}>Remove attachment</button>
         <button disabled={busy} onclick={()=>confirming=false}>Cancel</button></div>
+      {:else if controller}
+        <progress max={file.size||1} value={done}></progress>
+        <div>{humanBytes(done)} <button onclick={()=>controller?.abort()}>Cancel</button></div>
       {:else if download?.state==="fetching"}
         <progress max={file.size || 1} value={download.done}></progress>
         <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(token)}>Cancel</button></div>
       {:else}
         <div>
-          <button disabled={busy} onclick={open}>{busy?"Opening…":home?"Open":download?.state==="done"?"Show in Downloads":download?.state==="error"?"Retry":"Download"}</button>
+          <button disabled={busy} onclick={open}>{busy?"Opening…":app.browserWorkspace?(error?"Retry":"Download"):home?"Open":download?.state==="done"?"Show in Downloads":download?.state==="error"?"Retry":"Download"}</button>
           {#if sender}<button disabled={busy} onclick={()=>confirming=true}>Remove</button>{/if}
         </div>
       {/if}

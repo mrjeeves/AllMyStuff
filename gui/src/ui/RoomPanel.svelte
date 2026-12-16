@@ -311,7 +311,7 @@
 {/snippet}
 
 {#if room}
-  <div class="room-wrap" class:windowed>
+  <div class="room-wrap" class:windowed class:web={!!app.browserWorkspace}>
     <section class="room" aria-label="Room {room.name}">
       <header class="head">
         {#if renaming}
@@ -584,6 +584,7 @@
         <div class="bar-group">
           <button
             class="ctl"
+            aria-pressed={app.roomMic}
             class:on={app.roomMic}
             onclick={() => app.toggleRoomMic()}
             title="Talk to the room: your microphone to the members' speakers (m)"
@@ -593,6 +594,7 @@
           </button>
           <button
             class="ctl"
+            aria-pressed={app.roomCam}
             class:on={app.roomCam}
             onclick={() => app.toggleRoomCam()}
             title="Send your camera to the room: members see it as a live tile (v)"
@@ -603,9 +605,11 @@
         </div>
         <div class="bar-sep"></div>
         <div class="bar-group">
+          {#if !app.browserWorkspace || typeof navigator.mediaDevices?.getDisplayMedia === "function"}
           <div class="files-wrap">
             <button
               class="ctl"
+              aria-pressed={app.roomScreen}
               class:on={app.roomScreen}
               onclick={shareScreen}
               title={app.roomScreenSources.length > 1
@@ -626,6 +630,8 @@
               </div>
             {/if}
           </div>
+          {/if}
+          {#if !app.browserWorkspace}
           <button
             class="ctl"
             class:on={app.roomSound}
@@ -652,6 +658,7 @@
             <span class="ctl-icon">🗂</span>
             <span class="ctl-label">Share files</span>
           </button>
+          {/if}
         </div>
         <div class="bar-spacer"></div>
         <div class="bar-group">
@@ -660,11 +667,13 @@
             <span class="ctl-label">Chat</span>
             {#if unread > 0}<span class="ctl-badge">{unread}</span>{/if}
           </button>
+          {#if !app.browserWorkspace}
           <button class="ctl" class:lit={app.roomFilesOpen} onclick={toggleFiles} title="Shared Files: what's been shared into this call">
             <span class="ctl-icon">🗂</span>
             <span class="ctl-label">Files</span>
             {#if sharedFiles.length > 0}<span class="ctl-badge">{sharedFiles.length}</span>{/if}
           </button>
+          {/if}
           <button class="ctl" class:lit={app.roomPeopleOpen} onclick={togglePeople} title="Who's here, invites, and asks to join">
             <span class="ctl-icon">👥</span>
             <span class="ctl-label">People</span>
@@ -1532,5 +1541,19 @@
   }
   .files-empty b {
     color: var(--ink-soft);
+  }
+  @media (max-width: 720px) {
+    .room-wrap.web { position: fixed; padding: 0; z-index: 78; }
+    .web .room { width: 100%; height: 100%; border: 0; border-radius: 0; }
+    .web .head { padding-top: max(.55rem, env(safe-area-inset-top)); gap: .4rem; }
+    .web .title { max-width: 62vw; overflow: hidden; text-overflow: ellipsis; }
+    .web .body { position: relative; }
+    .web .side { position: absolute; inset: 0; width: auto; z-index: 2; }
+    .web .stage { padding: .4rem; }
+    .web .bar { gap: .2rem; padding: .45rem .25rem max(.45rem, env(safe-area-inset-bottom)); justify-content: space-evenly; }
+    .web .bar-group { gap: .1rem; }
+    .web .bar-sep, .web .bar-spacer, .web .bar-group:empty { display: none; }
+    .web .ctl, .web .leave { min-width: 2.8rem; padding: .35rem .2rem; }
+    .web .ctl-label { font-size: .75rem; }
   }
 </style>

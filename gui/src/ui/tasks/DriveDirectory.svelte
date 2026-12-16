@@ -21,7 +21,7 @@
     filter: string;
   } = $props();
 
-  const sections = [
+  const sections = app.browserWorkspace ? [["Mounted","Saved shortcuts"], ["Available","Available to browse"]] : [
     ["Local","This Device"], ["Mounted","Mapped here"], ["Available","Available to map"], ["Shared","Shared by you"],
   ];
   const order = new Intl.Collator(undefined, { numeric:true, sensitivity:"base" });
@@ -40,6 +40,15 @@
       const group = item.node ? fleetGroupForDevice(item.node) : item.drive
         ? fleetGroupForDeviceId(item.drive.direction === "in" ? item.drive.host : item.drive.target) : undefined;
       result.push({ ...item, group });
+    }
+    if (app.browserWorkspace) {
+      for (const pin of app.browserDrivePins) {
+        const node = app.machineByAnyId(pin.peer);
+        const live = !!node?.online;
+        result.push({ key: JSON.stringify(["shortcut", pin.peer, pin.folder]), kind: "Drives", page: "files",
+          title: pin.label, detail: node?.label ?? "Saved device", filter: "Mounted", live,
+          status: live ? "Online" : "Offline", pin, node });
+      }
     }
     // Windows may still have a mapping after its AMS route disappears.
     // Keep those browsable, with no AMS unmap action for OS-only mappings.
@@ -116,7 +125,11 @@
   <div class="toolbar">
     <label><Icon name="search" size={16}/><input type="search" aria-label="Search drives and sources" placeholder="Search drives and sources"
       bind:this={search} bind:value={query} oninput={() => select(filter)} /></label>
-    <button class="btn small" onclick={() => app.openShareFlow(null,null)}><Icon name="sharing" size={15}/> Share a folder</button>
+    {#if app.browserWorkspace}
+      <a class="btn small" href={app.browserWorkspace.downloadUrl}>Get desktop app to mount drives</a>
+    {:else}
+      <button class="btn small" onclick={() => app.openShareFlow(null,null)}><Icon name="sharing" size={15}/> Share a folder</button>
+    {/if}
   </div>
   <div class="filters" role="group" aria-label="Drive filters">
     <button aria-pressed={filter === "All"} onclick={() => select("All")}>All <b>{matching.length}</b></button>
@@ -134,7 +147,7 @@
             {#each group.rows.slice(0,limit-before) as item, i (item.key)}
               {@const drive = item.drive}
               {@const isOpen = expanded === item.key}
-              {@const manageable = !!(drive || item.node)}
+              {@const manageable = !!(drive || item.node || item.pin)}
               {#if item.group && group.rows[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
               {#if group.key === "Local"}
                 <button class="volume" onclick={() => open(item)} title={item.detail}>
@@ -157,7 +170,7 @@
                       <span class="copy"><strong>{item.title}</strong><small>{item.detail}</small></span>
                       {#if item.status}<small class:live={item.live} class:warn={!!item.warning}>{item.status}</small>{/if}
                       {#if item.directory || item.partner || manageable}
-                        <span class="link">{item.directory ? "Open" : item.partner ? "View share" : isOpen ? "Close" : item.node ? "Map" : "Manage"}</span>
+                        <span class="link">{item.directory ? "Open" : item.partner ? "View share" : isOpen ? "Close" : app.browserWorkspace ? "Browse" : item.node ? "Map" : "Manage"}</span>
                       {/if}
                     </button>
                     {#if item.open}
@@ -194,6 +207,14 @@
                             <button class="btn small danger" onclick={() => confirm = item.key}>Unmap drive</button>
                           </div>
                         {/if}
+                      {:else if app.browserWorkspace && (item.pin || item.node)}
+                        {@const peer = item.pin?.peer ?? item.node!.id}
+                        {@const folder = item.pin?.folder ?? item.folderId}
+                        {@const saved = app.browserDrivePins.some(pin => pin.peer === peer && pin.folder === folder)}
+                        <div class="mapping-actions">
+                          <button class="btn small" disabled={!item.node?.online} onclick={() => app.openBrowserDrive(peer,folder)}>Open</button>
+                          <button class="btn small" onclick={() => app.toggleBrowserDrive(peer,item.title,folder)}>{saved ? "Remove shortcut" : "Save shortcut"}</button>
+                        </div>
                       {:else if item.node}
                         <DrivePanel target={item.node.id} sourceOnly folderId={item.folderId} />
                       {/if}

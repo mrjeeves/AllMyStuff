@@ -1,0 +1,73 @@
+/* This dialog sits outside the Svelte mount so it can use native focus and dismissal. */
+#home-screen {
+  width: min(25rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 5vw, 1.4rem);
+  border: 1px solid var(--line-strong);
+  border-radius: 1.15rem;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  font: inherit;
+  font-size: .9rem;
+  line-height: 1.48;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#home-screen [hidden] { display: none; }
+#home-screen #install-now { width: 100%; justify-content: center; }
+#home-screen::backdrop {
+  background: rgb(3 2 11 / 72%);
+  backdrop-filter: blur(5px);
+}
+#home-screen header, #home-screen form {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+#home-screen img { border-radius: .65rem; }
+#home-screen small { font-weight: 650; color: var(--ink-soft); }
+#home-screen h2 {
+  margin: .08em 0 0;
+  font-size: 1.15rem;
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+#home-screen ol { padding: 0; margin: 1.25rem 0; }
+#home-screen li {
+  position: relative;
+  padding-left: 2.15rem;
+  margin-block: .9rem;
+  list-style: none;
+}
+#home-screen li::before {
+  content: counter(list-item);
+  position: absolute;
+  left: 0;
+  top: -.08em;
+  display: grid;
+  place-items: center;
+  width: 1.58rem;
+  height: 1.58rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 750;
+}
+#home-screen svg { width: 1.25em; vertical-align: -.2em; color: var(--accent-ink); }
+#home-screen p {
+  padding: .85em 1em;
+  border-radius: .7rem;
+  background: var(--surface-2);
+  font-size: .92em;
+  color: var(--ink-soft);
+}
+#home-screen p strong { color: var(--ink); }
+#home-screen form {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 1.15rem;
+}
+#home-screen summary { color: var(--accent-ink); cursor: pointer; }
+#home-screen button { min-height: 42px; padding-inline: 1.2rem; }

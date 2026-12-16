@@ -1,0 +1,517 @@
+// Exercise the shipped WASM and JS glue together, offline, with throwaway
+// device keys. No mesh, real profile, installed app or npm packages needed.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import { test } from "node:test";
+import {
+  BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof,
+  browser_fleet_commit, browser_fleet_network, browser_fleet_payload, browser_verify_fleet,
+  browser_chat_thread, browser_incoming_key, browser_profile, initSync,
+} from "./dist-browser/app/runtime/ams-browser-core.js";
+
+import { restoreBrowserFleet } from "./src/browser/restore-fleet.ts";
+import { ChatDevice, initSync as initChat } from "./dist-browser/app/runtime/ams-chat-v2.js";
+
+initChat({module:await readFile(new URL("./dist-browser/app/runtime/ams-chat-v2_bg.wasm",import.meta.url))});
+const module = await readFile(new URL("./dist-browser/app/runtime/ams-browser-core_bg.wasm", import.meta.url));
+initSync({ module });
+
+function deviceId(bytes) {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+  let bits = 0, word = 0, id = "";
+  for (const byte of bytes) {
+    word = (word << 8) | byte;
+    bits += 8;
+    while (bits >= 5) id += alphabet[(word >>> (bits -= 5)) & 31];
+  }
+  return bits ? id + alphabet[(word << (5 - bits)) & 31] : id;
+}
+
+async function identity() {
+  const key = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
+  return { id: deviceId(raw), pkcs8: new Uint8Array(await crypto.subtle.exportKey("pkcs8", key.privateKey)) };
+}
+
+const [alice, bob, other] = await Promise.all([identity(), identity(), identity()]);
+
+function pair(t, server = bob) {
+  const client = new BrowserTls(alice.pkcs8.slice(), bob.id, true);
+  const host = new BrowserTls(server.pkcs8.slice(), alice.id, false);
+  t.after(() => { client.free(); host.free(); });
+  assert.equal(client.ready(), false);
+  assert.equal(host.open(client.flight()), undefined);
+  assert.equal(host.ready(), false);
+  return { client, host };
+}
+
+test("the compiled browser advertises this AMS release", async () => {
+  const encoded = browser_profile(alice.id, "Browser", 1, Date.now(), JSON.stringify({capabilities: [], claimable: false}));
+  const profile = JSON.parse(encoded);
+  const pkg = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
+  assert.equal(profile.version, pkg.version);
+  assert.ok(profile.features.includes("chat-v2"));
+  assert.equal(browser_chat_channel(), "allmystuff/chat/v2");
+});
+
+async function signedFleet() {
+  const key = await crypto.subtle.importKey("pkcs8", alice.pkcs8, "Ed25519", false, ["sign"]);
+  const secret = "ab".repeat(32);
+  const network = browser_fleet_network(secret);
+  let at = 100;
+  const change = async (previous, action, target = "") => {
+    const payload = browser_fleet_payload(network, action, target);
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, payload));
+    const result = browser_fleet_commit(network, alice.id, previous && JSON.stringify(previous),
+      action, target, at++, signature);
+    assert.ok(result, "Could not sign " + action);
+    return JSON.parse(result).proof;
+  };
+  const genesis = await change(undefined, "found");
+  const first = await change(genesis, "admit", bob.id);
+  const second = await change(first, "admit", other.id);
+  return { secret, network, first, second, change };
+}
+
+function duplicateGrant(proof) {
+  return { ...proof, member_log: [...proof.member_log, proof.member_log[0]] };
+}
+
+test("a duplicate cannot hide a missing signed grant or eviction at equal log length", async () => {
+  const { network, first, second, change } = await signedFleet();
+  const removed = await change(second, "remove", other.id);
+  const merge = (a, b) => JSON.parse(browser_verify_fleet(network, alice.id, JSON.stringify(a), JSON.stringify(b)));
+  for (const [previous, incoming, role] of [[first, second, "member"], [second, removed, undefined]]) {
+    const stale = duplicateGrant(previous);
+    assert.equal(stale.member_log.length, incoming.member_log.length);
+    const repaired = merge(stale, incoming);
+    assert.equal(repaired.roles[other.id], role);
+    assert.equal(repaired.removed.includes(other.id), role === undefined);
+    assert.equal(repaired.roles[bob.id], "member");
+    assert.deepEqual(repaired.proof, incoming);
+    assert.deepEqual(merge(incoming, stale), repaired);
+    assert.deepEqual(merge(repaired.proof, repaired.proof), repaired);
+    const local = await change(stale, role === "member" ? "admit" : "remove", other.id);
+    assert.equal(local.member_log.length, incoming.member_log.length);
+    assert.deepEqual(merge(local, local).roles, repaired.roles);
+  }
+});
+
+test("restore saves canonical membership once and never trusts a modified grant", async () => {
+  const { secret, first } = await signedFleet();
+  const protocol = { network: browser_fleet_network, verify: browser_verify_fleet };
+  const original = { key: secret, owner: alice.id, name: "Test", labels: { [bob.id]: "Laptop" }, proof: first };
+  const writes = [];
+  const save = async record => writes.push(record);
+  const restored = await restoreBrowserFleet({ ...original, proof: duplicateGrant(first) }, protocol, save);
+  assert.equal(restored.roles[bob.id], "member");
+  assert.deepEqual(writes, [original]);
+  await restoreBrowserFleet(writes[0], protocol, save);
+  const invalid = structuredClone(original);
+  invalid.proof.member_log[0].variant.target = other.id;
+  const filtered = await restoreBrowserFleet(invalid, protocol, save);
+  assert.equal(filtered.roles[other.id], undefined);
+  assert.deepEqual(filtered.proof.member_log, []);
+  assert.deepEqual(writes[1].proof, filtered.proof);
+
+  const broken = structuredClone(original);
+  broken.proof.transitions[0].signatures[0] = "invalid";
+  assert.equal(await restoreBrowserFleet(broken, protocol, save), undefined);
+  assert.equal(writes.length, 2);
+});
+
+test("mesh chat binds a shared thread to the two authenticated identities", () => {
+  const fleet = browser_chat_proof(alice.id, "sample fleet");
+  const sibling = browser_chat_proof(other.id, "sample fleet");
+  const solo = browser_chat_proof(bob.id);
+  const a = JSON.parse(fleet).key, b = JSON.parse(solo).key;
+  const thread = "fleet:mesh:" + [a, b].sort().join(".");
+  assert.equal(browser_chat_thread(b, alice.id, fleet), thread);
+  assert.equal(browser_chat_thread(b, other.id, sibling), thread);
+  assert.equal(browser_chat_thread(a, bob.id, solo), thread);
+  assert.equal(browser_chat_thread(a, other.id, sibling), undefined);
+  assert.equal(browser_chat_thread(b, other.id, fleet), undefined);
+  assert.equal(browser_chat_thread(a, other.id, solo), undefined);
+
+  const book = mesh_id => JSON.stringify({ me: other.id, mesh_id, peers: {}, now: Date.now(), name: "Phone" });
+  const line = { id: "ab".repeat(16), thread, at: 1, name: "Bob", author: bob.id, text: "Hi" };
+  const history = JSON.stringify({ action: "history", line });
+  assert.equal(JSON.parse(browser_chat(book(a), history)).allowed, true);
+  assert.equal(JSON.parse(browser_chat(book(JSON.parse(browser_chat_proof(other.id)).key), history)).allowed, false);
+  // Archive access alone cannot send a message without a live or remembered route.
+  const send = JSON.stringify({ action: "send", thread, text: "Hello", nonce: line.id });
+  assert.ok(JSON.parse(browser_chat(book(a), send)).error);
+});
+
+test("dismissals follow the desktop resource key across console grants and restarts", () => {
+  const key = (media, scope, role = "provide", peer = alice.id) => browser_incoming_key(JSON.stringify({
+    id: "grant", role, media, capability: peer + ":" + scope,
+  }));
+  const digest = scope => createHash("sha256").update(alice.id + "\0" + scope).digest("hex");
+  const consoleKey = digest("console");
+  assert.equal(key("display", "screen:1", "provide", alice.id + "-ABC12"), consoleKey);
+  assert.equal(key("input", "control", "consume"), consoleKey);
+  assert.equal(key("audio", "system-audio"), consoleKey);
+  assert.equal(key("clipboard", "clipboard", "both"), consoleKey);
+  assert.notEqual(key("display", "screen", "provide", bob.id), consoleKey);
+  assert.equal(key("generic", "terminal"), digest("Generic:Provide:terminal"));
+  assert.notEqual(key("storage", "folder:A"), key("storage", "folder:B"));
+});
+
+test("hybrid TLS rejects a device with a different signing key", t => {
+  const { client, host } = pair(t, other);
+  assert.throws(() => client.open(host.flight()));
+  assert.equal(client.ready(), false);
+});
+
+test("hybrid TLS carries fragmented frames in both directions and rejects tampering", t => {
+  const { client, host } = pair(t);
+  client.open(host.flight());
+  host.open(client.flight());
+  assert.ok(client.ready() && host.ready());
+  const prefix = Uint8Array.of(0, 77, 79, 77, 84, 76, 83, 1);
+  const data = new Uint8Array(256 * 1024).fill(65);
+  for (const [sender, receiver] of [[client, host], [host, client]]) {
+    const wire = sender.seal(data);
+    assert.deepEqual(wire.slice(0, prefix.length), prefix);
+    assert.equal(Buffer.from(wire).includes(data.subarray(0, 128)), false);
+    for (let i = prefix.length; i < wire.length; i += 65535 - prefix.length) {
+      const payload = wire.subarray(i, i + 65535 - prefix.length);
+      const frame = receiver.open(Buffer.concat([prefix, payload]));
+      if (i + payload.length < wire.length) assert.equal(frame, undefined);
+      else assert.deepEqual(frame, data);
+    }
+  }
+  const altered = client.seal(data.subarray(0, 128));
+  altered[altered.length - 1] ^= 1;
+  assert.throws(() => host.open(altered));
+});
+
+const workerCode = await readFile(new URL("./dist-browser/app/notifications-sw.js", import.meta.url), "utf8");
+function worker(windows = [], silent = false, suffix = "", cache) {
+  const events = new Map(), banners = [], opened = [];
+  const scope = "https://example.org/app/";
+  const self = {
+    location:{ href:scope + "notifications-sw.js" },
+    registration:{ scope:scope + suffix, async showNotification(title,opts) { banners.push({ title,...opts }); } },
+    caches:{ open:cache && (async()=>cache), async match(url) { return silent && url === scope + "silent"; } },
+    clients:{
+      async matchAll() { return windows; },
+      async openWindow(url) { opened.push(url); },
+    },
+    addEventListener(type,handler) { events.set(type,handler); },
+  };
+  runInNewContext(workerCode,{self,URL,Response});
+  async function emit(type,event) {
+    let operation;
+    events.get(type)({...event,waitUntil(p) { operation=p; }});
+    assert.ok(operation,"keep worker alive until the operation completes");
+    await operation;
+  }
+  return {events,banners,opened,emit};
+}
+
+test("a closed browser gets a generic Chat notification, never peer-controlled content or a link", async () => {
+  const {emit,events,banners,opened} = worker([],true);
+  assert.ok(!events.has("fetch"));
+  await emit("push",{data:{text:()=>"private message",json:()=>({url:"https://other.invalid/"})}});
+  assert.equal(banners.length,1);
+  assert.equal(banners[0].title,"AllMyStuff");
+  assert.equal(banners[0].silent,true);
+  assert.equal(banners[0].tag,"ams-chat");
+  assert.equal(banners[0].data.chat,true);
+  assert.ok(Number.isSafeInteger(banners[0].data.at));
+  assert.ok(!JSON.stringify(banners).includes("private message"));
+  let closed=false;
+  await emit("notificationclick",{notification:{...banners[0],close(){closed=true;}}});
+  assert.equal(closed,true);
+  assert.deepEqual(opened,["https://example.org/app/#push-chat"]);
+});
+
+test("each backup sender uses the app’s sound setting, notification tag and launch URL", async () => {
+  for (const slot of ["push/a/", "push/b/"]) {
+    const {emit,banners,opened}=worker([],true,slot);
+    await emit("push",{});
+    assert.equal(banners[0].tag,"ams-chat");
+    assert.equal(banners[0].renotify,false);
+    assert.equal(banners[0].silent,true);
+    assert.equal(banners[0].icon,"https://example.org/app/icon-192.png");
+    await emit("notificationclick",{notification:{...banners[0],close(){}}});
+    assert.deepEqual(opened,["https://example.org/app/#push-chat"]);
+  }
+});
+
+test("clicks reuse an open app, skip other pages and resolve only local history IDs", async () => {
+  const messages=[];
+  let focused=false;
+  const {emit,opened}=worker([
+    {url:"https://example.org/",focus(){throw Error("wrong page");}},
+    {url:"https://example.org/app/index.html",async focus(){focused=true;},postMessage(m){messages.push(m);}},
+  ]);
+  const click=data=>emit("notificationclick",{notification:{data,close(){}}});
+  await click({id:123});
+  await click({id:"https://other.invalid"});
+  await click({chat:true});
+  assert.equal(focused,true);
+  assert.equal(opened.length,0);
+  assert.deepEqual(messages.map(m=>[m.type,m.id]),[
+    ["ams-notification",123],["ams-notification",0],["ams-chat",undefined],
+  ]);
+});
+
+test("changes to drafts and read IDs stay within the signed home roster", () => {
+  const thread = "fleet:direct";
+  const book = JSON.stringify({me:alice.id, name:"Alice", now:12345,
+    peers:{[other.id]:{thread:"own",name:"Sibling"}, [bob.id]:{thread,name:"Bob"}}});
+  const parse = args => JSON.parse(browser_chat(book,JSON.stringify(args)));
+  const line = {id:"b".repeat(32),at:12345,thread,name:"Alice",author:alice.id,text:"draft"};
+  const change = {kind:"draft",target:"",line};
+  assert.deepEqual(parse({action:"change",change}).recipients,[other.id]);
+  for (const kind of ["draft","read","delivered","alias","pin","mute","archive","block","bookmark"]) {
+    const target=["read","delivered","bookmark"].includes(kind) ? "a".repeat(32) : "";
+    const from = id => parse({action:"change",peer:id,change:{kind,target,line:{...line,author:id,text:"1"}}});
+    assert.equal(from(bob.id),null,kind);
+    assert.equal(from(other.id).change.kind,kind);
+  }
+  const wire = {type:"changes",changes:[change]};
+  assert.equal(parse({action:"wire",wire}).changes[0].line.text,"draft");
+  assert.ok(parse({action:"wire",wire:{...wire,changes:Array(9).fill(change)}}).error);
+});
+
+test("handoff instructions are accepted only from a signed original author and stripped before storage", () => {
+  const thread = "fleet:direct";
+  const peers = {[bob.id]:{name:"Bob",thread}, [other.id]:{name:"Sibling",thread:"own"}};
+  const line = {id:"a".repeat(32),at:42,thread,name:"Someone",author:other.id,text:"message",handoff:[bob.id]};
+  const receive = (peer,line) => JSON.parse(browser_chat(
+    JSON.stringify({me:alice.id,name:"Alice",now:42,peers}),
+    JSON.stringify({action:"receive",peer,line})));
+  const copy=receive(other.id,line);
+  assert.deepEqual(copy.helpers,[bob.id]);
+  assert.equal(copy.line.handoff,undefined);
+  assert.deepEqual(receive(bob.id,{...line,author:bob.id}).helpers,[]);
+  assert.equal(receive(bob.id,line),null);
+  peers[other.id].thread=thread;
+  assert.equal(receive(bob.id,line).line.author,other.id);
+  assert.equal(receive(bob.id,{...line,withdrawn:"c".repeat(32)}),null);
+  delete peers[other.id];
+  assert.equal(receive(bob.id,line),null);
+});
+
+test("attachment metadata and replies round trip, but unsafe paths and mismatched withdrawals fail", () => {
+  const thread="own",id="a".repeat(32),reply="b".repeat(32);
+  const book=JSON.stringify({me:alice.id,name:"Alice",now:11,peers:{[other.id]:{thread,name:"Sibling"}}});
+  const file={name:"report.txt",size:4,sha256:"1".repeat(64)};
+  const send=(attachment,extra={})=>JSON.parse(browser_chat(book,JSON.stringify({
+    action:"send",thread,nonce:id,text:"Report",reply,attachment,...extra})));
+  const {line}=send(file);
+  assert.deepEqual(line.attachment,file);
+  assert.equal(line.reply,reply);
+  for (const name of ["../file", "folder\\file", "NUL", "unsafe:stream", "file."]) {
+    assert.ok(send({...file,name}).error);
+  }
+  assert.ok(send({...file,preview:"unsafe"}).error);
+  assert.ok(send({...file,sha256:"short"}).error);
+  assert.ok(send(file,{withdrawn:reply}).error);
+});
+
+// The exact JS and WASM modules served by Pages must interoperate, including
+// serialization of signed fields retained in the browser's delivery queue.
+function chatPair() {
+  const left = new ChatDevice(alice.id, crypto.getRandomValues(new Uint8Array(64)));
+  const right = new ChatDevice(bob.id, crypto.getRandomValues(new Uint8Array(64)));
+  const key = device => JSON.stringify(JSON.parse(device.hello(false)).public);
+  left.pin(bob.id, left.authenticate(bob.id,right.hello(false)));
+  right.pin(alice.id, right.authenticate(alice.id,left.hello(true)));
+  const book = (me, peer) => JSON.stringify({me, peers:{[peer]:{thread:"fleet:direct",name:"Peer"}}});
+  return {left,right,key,a:book(alice.id,bob.id),b:book(bob.id,alice.id)};
+}
+
+test("Chat locks keys and binds ciphertext to sender, recipient and network", () => {
+  const {left,right,key} = chatPair();
+  const replace = new ChatDevice(bob.id, crypto.getRandomValues(new Uint8Array(64)));
+  try {
+    assert.throws(()=>left.pin(bob.id,key(replace)));
+    const intro=JSON.parse(right.hello(false));
+    assert.throws(()=>left.authenticate(other.id,JSON.stringify(intro)));
+    assert.throws(()=>left.authenticate(bob.id,JSON.stringify({...intro,proof:""})));
+    const code=(d,me,peer)=>d.line("compare_keys",JSON.stringify({me,peers:{[peer]:{thread:"own"}}}),JSON.stringify({device:peer}));
+    assert.equal(code(left,alice.id,bob.id),code(right,bob.id,alice.id));
+    const wire = JSON.stringify({type:"push",request:"pair privately",action:"prepare"});
+    assert.throws(()=>left.seal(other.id,"home",wire));
+    const frame = left.seal(bob.id,"home",wire);
+    assert.equal(JSON.parse(frame).type,"sealed_v2");
+    assert.ok(!frame.includes("pair privately"));
+    assert.deepEqual(JSON.parse(right.open(alice.id,"home",frame)),JSON.parse(wire));
+    assert.throws(()=>right.open(alice.id,"other",frame));
+    assert.throws(()=>right.open(other.id,"home",frame));
+    assert.throws(()=>right.open(alice.id,"home",wire));
+    for(const field of ["enc","body","signature"]) {
+      const broken=JSON.parse(frame);
+      broken[field]=(broken[field][0]==="A"?"B":"A")+broken[field].slice(1);
+      assert.throws(()=>right.open(alice.id,"home",JSON.stringify(broken)));
+    }
+  } finally { left.free();right.free();replace.free(); }
+});
+
+test("signed messages keep their author through handoff and bind edits to their target", () => {
+  const {left,right,a,b}=chatPair();
+  try {
+    const message = {author:alice.id,id:"1".repeat(32),thread:"fleet:direct",
+      name:"Original",text:"Good morning",at:12345};
+    const sign = (line,context="")=>JSON.parse(left.line("sign",a,JSON.stringify({line,context})));
+    const valid = (line,context="")=>right.line("verify",b,JSON.stringify({peer:alice.id,line,context}))==="true";
+    const line = sign(message);
+    assert.ok(valid({...line,handoff:[bob.id]}));
+    assert.equal(Object.hasOwn(line,"target"),false);
+    const book=JSON.stringify({me:alice.id,name:"Alice",now:12345,
+      peers:{[bob.id]:{thread:"fleet:direct",name:"Bob"},[other.id]:{thread:"fleet:direct",name:"Studio"}}});
+    const legacy={...message,target:bob.id};
+    const history=JSON.parse(browser_chat(book,JSON.stringify({action:"history",line:legacy})));
+    assert.equal(history.line.text,message.text);
+    assert.equal(Object.hasOwn(history.line,"target"),false);
+    const sent=JSON.parse(browser_chat(book,JSON.stringify({action:"send",thread:message.thread,target:bob.id,
+      nonce:message.id,text:message.text})));
+    assert.equal(Object.hasOwn(sent.line,"target"),false);
+    assert.deepEqual(new Set(sent.recipients),new Set([bob.id,other.id]));
+    assert.ok(!valid({...line,text:"altered"}));
+    assert.ok(!valid({...line,name:"different"}));
+    assert.ok(!valid(message));
+    const edit = sign(message,"edit:"+message.id);
+    assert.ok(valid(edit,"edit:"+message.id));
+    assert.ok(!valid(edit,"delete:"+message.id));
+    const change={kind:"edit",target:message.id,line:edit,revision:line.signature};
+    const payload=JSON.parse(browser_chat(JSON.stringify({...JSON.parse(a),name:"Alice",now:12345}),
+      JSON.stringify({action:"wire",wire:{type:"changes",changes:[change]}})));
+    assert.equal(payload.changes[0].revision,line.signature);
+    assert.ok(!valid(edit,"edit:"+"2".repeat(32)));
+    assert.throws(()=>sign({...message,author:bob.id}));
+    const card={kind:"device",device:alice.id,item:"",title:"This device"};
+    assert.ok(valid(sign({...message,card})));
+    assert.throws(()=>sign({...message,card:{...card,device:bob.id}}));
+  } finally { left.free();right.free(); }
+});
+
+test("group revisions require the owner, resist rollback and deliver removal notices", () => {
+  const {left,right,a,b}=chatPair();
+  try {
+    const first = {id:"1".repeat(32),name:"Alice",author:alice.id,
+      thread:"group:"+alice.id+":"+"1".repeat(32),at:10,text:"Hello",
+      group:{host:alice.id,title:"Project",members:[alice.id,bob.id]}};
+    const intro=JSON.parse(left.line("sign",a,JSON.stringify({line:first,issue:true})));
+    const valid=(line,known)=>right.line("verify",b,JSON.stringify({line,known,peer:alice.id}))==="true";
+    assert.ok(valid(intro));
+    const manage={thread:first.thread,nonce:"2".repeat(32),now:20,name:"Alice",known:intro.group,operation:"rename",title:"Build"};
+    assert.throws(()=>right.line("group",b,JSON.stringify(manage)));
+    const next=JSON.parse(left.line("group",a,JSON.stringify(manage)));
+    assert.ok(valid(next,intro.group));
+    const transfer=JSON.parse(left.line("group",a,JSON.stringify({...manage,known:next.group,
+      operation:"transfer",device:bob.id,nonce:"4".repeat(32)})));
+    assert.ok(valid(transfer,next.group));
+    assert.ok(valid(transfer));
+    assert.throws(()=>left.line("group",a,JSON.stringify({...manage,known:transfer.group})));
+    const successor=JSON.parse(right.line("group",b,JSON.stringify({...manage,known:transfer.group,
+      name:"Bob",title:"New owner",nonce:"5".repeat(32)})));
+    assert.equal(left.line("verify",a,JSON.stringify({line:successor,peer:bob.id,known:transfer.group})),"true");
+    assert.ok(!valid(intro,next.group));
+    const removed=JSON.parse(left.line("group",a,JSON.stringify({...manage,known:next.group,
+      operation:"remove",device:bob.id,nonce:"3".repeat(32)})));
+    assert.ok(valid(removed,next.group));
+    const result=JSON.parse(browser_chat(JSON.stringify({...JSON.parse(a),name:"Alice",now:30}),
+      JSON.stringify({action:"pending",line:removed})));
+    assert.deepEqual(result.recipients,[bob.id]);
+  } finally { left.free();right.free(); }
+});
+
+test("push wakes open apps without a click, and backup senders share one audible alert",async()=>{
+  const messages=[],state=new Map();
+  const cache={async match(key){return state.get(key)?.clone()},async put(key,value){state.set(key,value)}};
+  const windows=["https://elsewhere.example/app/", "https://example.org/", "https://example.org/app/", "https://example.org/app/index.html"]
+    .map(url=>({url,postMessage(data){messages.push([url,data.type])}}));
+  const a=worker(windows,false,"push/a/",cache), b=worker(windows,false,"push/b/",cache);
+  await a.emit("push",{});
+  assert.deepEqual(messages,[
+    ["https://example.org/app/","ams-chat-wake"],
+    ["https://example.org/app/index.html","ams-chat-wake"],
+  ]);
+  assert.equal(a.opened.length,0);
+  await b.emit("push",{});
+  assert.equal(!!a.banners[0].silent,false);
+  assert.equal(b.banners[0].silent,true);
+  assert.equal(b.banners[0].tag,a.banners[0].tag);
+});
+
+test("call offers are bound to the authenticated sender, room and viewer", t => {
+  const caller = new BrowserRouteSession(alice.id);
+  const viewer = new BrowserRouteSession(bob.id);
+  t.after(() => { caller.free(); viewer.free(); });
+  const room = "room:" + alice.id + ":test";
+  const mic = alice.id + ":call-mic";
+  const sink = bob.id + ":audio-out";
+  assert.equal(caller.offer_call(bob.id, room, mic, other.id + ":audio-out", false), undefined);
+  assert.equal(caller.offer_call(bob.id, room, alice.id + ":files", sink, false), undefined);
+  const offer = caller.offer_call(bob.id, room, mic, sink, false);
+  const { route } = JSON.parse(offer);
+  assert.equal(viewer.accept_call(other.id, room, offer), undefined);
+  assert.equal(viewer.accept_call(alice.id, room + "2", offer), undefined);
+  assert.equal(viewer.accept_call(alice.id, room, offer.replaceAll(sink, bob.id + ":call-mic")), undefined);
+  const samples = new Int16Array([5, -16, 20]);
+  assert.equal(caller.call_audio(route.id, 1, 24000, samples), undefined);
+  const accept = viewer.accept_call(alice.id, room, offer);
+  assert.equal(caller.receive_control(other.id, accept), undefined);
+  caller.receive_control(bob.id, accept);
+  const frame = caller.call_audio(route.id, 2, 24000, samples);
+  assert.equal(viewer.audio(other.id, frame), undefined);
+  assert.deepEqual(viewer.audio(alice.id, frame).samples(), samples);
+  viewer.receive_control(alice.id, caller.teardown(route.id));
+  assert.equal(viewer.audio(alice.id, frame), undefined);
+  assert.equal(caller.call_audio(route.id, 3, 24000, samples), undefined);
+});
+
+test("Chat negotiates H.264 and Opus with desktop endpoints in both directions", t => {
+  const web = new BrowserRouteSession(alice.id);
+  const desktop = new BrowserRouteSession(bob.id);
+  t.after(() => { web.free(); desktop.free(); });
+  const room = "room:" + alice.id + ":codecs";
+  for (const [source, sink, field, codec] of [
+    ["camera", "video-in", "video", "h264"],
+    ["mic", "audio-out", "audio", "opus"],
+  ]) {
+    const send = web.offer_call(bob.id, room, alice.id + ":call-" + source, bob.id + ":" + sink, true);
+    assert.deepEqual(JSON.parse(send)[field], [codec]);
+    const accept = desktop.accept_call(alice.id, room, send);
+    assert.equal(JSON.parse(accept).kind, "accept");
+    web.receive_control(bob.id, accept);
+
+    // Desktop publishes a scanned device ID, unlike the web call source.
+    const receive = desktop.offer_call(alice.id, room, bob.id + ":call-" + source, alice.id + ":" + sink, true)
+      .replaceAll(bob.id + ":call-" + source, bob.id + ":" + source + ":device-1");
+    assert.deepEqual(JSON.parse(receive)[field], [codec]);
+    assert.equal(JSON.parse(web.accept_call(bob.id, room, receive)).kind, "accept");
+  }
+});
+
+test("camera and screen offers use different routes and reassemble channel frames", t => {
+  const sender = new BrowserRouteSession(alice.id);
+  const receiver = new BrowserRouteSession(bob.id);
+  t.after(() => { sender.free(); receiver.free(); });
+  const room = "room:" + alice.id + ":test";
+  const legs = [["camera", "video-in"], ["screen", "display-in"]].map(([kind, sink]) => {
+    const offer = sender.offer_call(bob.id, room, alice.id + ":call-" + kind, bob.id + ":" + sink, false);
+    sender.receive_control(bob.id, receiver.accept_call(alice.id, room, offer));
+    return JSON.parse(offer).route.id;
+  });
+  assert.notEqual(legs[0], legs[1]);
+  const bytes = new Uint8Array(53_000).fill(101);
+  const packets = legs.map(id => JSON.parse(sender.call_video(id, 1, 640, 480, bytes)));
+  for (const parts of packets) {
+    assert.equal(parts.length, 2);
+    assert.equal(receiver.video(alice.id, JSON.stringify(parts[0])), undefined);
+  }
+  for (const parts of packets) {
+    const f = receiver.video(alice.id, JSON.stringify(parts[1]));
+    assert.equal(f.width(), 640);
+    assert.deepEqual(f.jpeg(), bytes);
+  }
+});

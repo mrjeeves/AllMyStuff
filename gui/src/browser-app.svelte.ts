@@ -1,0 +1,835 @@
+import { listenForChatResume } from "./browser/chat-readiness";
+import { browserPush } from "./browser/browser-push.svelte";
+import { refreshStorage } from "./browser/browser-health.svelte";
+import { connectChat } from "./browser/browser-direct";
+import { setupFor, type BrowserSetup } from "./browser/browser-workspace";
+import { version as webVersion } from "../package.json";
+import { observeTraffic, trafficCapture, onCapture } from "./browser/browser-traffic";
+import { createBrowserControls } from "./browser/browser-controls";
+import { generateNetworkPhrase } from "./network-phrase";
+import { createSitesClient } from "./browser/browser-sites";
+import { createPublisher } from "./browser/browser-publisher";
+import { createBrowserDisk } from "./browser/browser-disk";
+import { createLedger } from "./browser/browser-ledger";
+import { createToolboxClient } from "./browser/browser-toolbox";
+import { registerBrowserBackend, type Commands } from "./browser/browser-backend";
+import { createBrowserNetworks, meshAddress } from "./browser/browser-networks";
+import { notify } from "./notifications";
+import { mount, tick } from "svelte";
+import App from "./ui/App.svelte";
+import { app } from "./store.svelte";
+import { setBrowserFilesTransport, setBrowserRouteTransport } from "./tauri";
+import { pages, shortcuts, type Page } from "./task-navigation";
+import { createBrowserRoutes, loadBrowserRoutes } from "./browser/browser-route-transport";
+import { createBrowserSupport, isSupportRoute } from "./browser/browser-support";
+import { createFleetScreen } from "./browser/browser-fleet-screen";
+import { createBrowserSupportReceiver } from "./browser/browser-support-receiver";
+import { createBrowserFiles } from "./browser/browser-files";
+import { createBrowserFleet } from "./browser/browser-fleet";
+import {
+  browserMeshKey, createBrowserIdentity, describeBrowserIdentity, forgetBrowserMesh,
+  loadBrowserMeshHistory, renameBrowserIdentity, saveBrowserMeshSelection,
+  type BrowserDevice, type BrowserIdentity, type BrowserIdentityInfo, type BrowserMeshAddress, type BrowserMeshSession,
+} from "./browser/index.mjs";
+import type { Capability, MeshNode, NetworkConfigFull } from "./types";
+import { LOCAL_CLAIM_NETWORK_ID } from "./types";
+import "./app.css";
+
+type Identity = BrowserIdentity & BrowserIdentityInfo;
+function report(error: unknown) {
+  app.toast("warn", error instanceof Error ? error.message : String(error));
+}
+
+function appConfig(address: BrowserMeshAddress): NetworkConfigFull {
+  const ice = (address.iceServers ?? []).map(item => ({
+    ...item, urls: Array.isArray(item.urls) ? item.urls : [item.urls],
+  }));
+  return {
+    id: browserMeshKey(address),
+    network_id: address.mesh,
+    label: address.mesh,
+    signaling: { servers: address.relays ?? [address.relay] },
+    stun_servers: ice.filter(item => item.urls.some(url => /^stuns?:/.test(url))).map(({ urls }) => ({ urls })),
+    turn_servers: ice.filter(item => item.urls.some(url => /^turns?:/.test(url)))
+      .map(({ urls, username, credential }) => ({ urls, username, credential })),
+  };
+}
+
+export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToHomeScreen }: {
+  downloadUrl: string;
+  addToHomeScreen?: () => void;
+}) {
+  let history = await loadBrowserMeshHistory();
+  let identity: Identity | undefined;
+  let suggestedName = $state("");
+  let toolbox: ReturnType<typeof createToolboxClient> | undefined;
+  let controls: ReturnType<typeof createBrowserControls> | undefined;
+  let disk: ReturnType<typeof createBrowserDisk> | undefined;
+  const profiles = new Map<string, { advert: unknown; profile: NonNullable<import("./tauri").SessionSnapshot["peers"]>[number] | undefined }>();
+  let fleetScreen: ReturnType<typeof createFleetScreen> | undefined;
+  let display: Capability | undefined;
+  const screenFor = (peer: string) => app.browserFleet?.owns(peer) ? display : undefined;
+  const networks = createBrowserNetworks({
+    identity() {
+      if (!identity) throw new Error("Name this browser before joining a mesh.");
+      return { ...identity, capabilities: localCapabilities, screenFor };
+    },
+    localStatus(value) {
+      app.browserLan = value;
+      if (value.phase === "idle") app.browserFleet?.localDisconnected();
+    },
+    active: address => app.isVenueActive(venueFor(address)),
+    changed() { direct?.meshesChanged(); showNetworkLists(); updateCatalog(); },
+    receive(peer, channel, payload, reply, source, link) {
+      if (direct?.meshMessage(peer,channel,payload,link)) return;
+      if (!app.browserFleet?.receiveOwnership(peer, channel, payload, reply, source)) receivePeer(peer, channel, payload, link);
+    },
+    error: report,
+  });
+  let localCapabilities: Capability[] = [];
+  let remote: ReturnType<typeof createBrowserRoutes> | undefined;
+  let supportDevice: BrowserDevice | undefined;
+  let fleetAddress: BrowserMeshAddress | undefined;
+  let direct: ReturnType<typeof connectChat> | undefined;
+  let directPeers: BrowserDevice[] = [];
+  let fleetPeers: BrowserDevice[] = [];
+
+  function venueFor(address: BrowserMeshAddress) {
+    const relay = new URL(address.relay);
+    const known = app.venues.find(venue => venue.signaling.some(server => {
+      try { return new URL(server).href === relay.href; } catch { return false; }
+    }));
+    if (known) return known.id;
+    const id = "browser-venue:" + relay.href;
+    app.venues = [...app.venues, {
+      id, label: relay.host, signaling: [relay.href], stun: [], turn: [],
+    }];
+    return id;
+  }
+
+  function showNetworkLists() {
+    const addresses = [...history.meshes, ...(fleetAddress ? [fleetAddress] : [])];
+    const enabled = [...history.enabled, ...(fleetAddress ? [fleetAddress] : [])];
+    const venues = { ...app.networkVenues };
+    for (const address of addresses) {
+      const ids = [...new Set((address.relays ?? [address.relay]).map(relay => venueFor({ ...address, relay })))];
+      venues[address.mesh] = venues[browserMeshKey(address)] = ids;
+    }
+    app.networkVenues = venues;
+    app.networkConfigs = addresses.map(appConfig);
+    const joined = new Set(enabled.map(browserMeshKey));
+    app.disabledNets = history.meshes.map(appConfig).filter(net => !joined.has(net.id));
+    app.networks = enabled.map(address => ({
+      config_id: browserMeshKey(address), network_id: address.mesh, label: address.mesh,
+      phase: address === fleetAddress || networks.joined(browserMeshKey(address)) ? "active" : "connecting",
+    }));
+    if (app.browserLan.phase === "joined") {
+      app.networks.push({ config_id: LOCAL_CLAIM_NETWORK_ID, network_id: LOCAL_CLAIM_NETWORK_ID,
+        label: "Local", phase: "active" });
+    }
+    const active = app.networks.find(net => net.phase === "active");
+    app.sessionNetwork = active?.config_id ?? null;
+    app.meshStatus = active ? "joined" : enabled.length ? "connecting" : "idle";
+  }
+
+  function sendPeer(peer: string, channel: string, payload: unknown) {
+    return app.browserFleet?.send(peer, channel, payload) || direct?.session(peer)?.sendChannel(peer,channel,payload) || networks.send(peer, channel, payload);
+  }
+
+  const rooms = "allmystuff/rooms/v1";
+  let roomCodec: ((value:string) => string | undefined) | undefined;
+  function receivePeer(peer: string, channel: string, payload: unknown, link: BrowserMeshSession) {
+    if (channel === rooms) {
+      const wire = roomCodec?.(JSON.stringify(payload));
+      if (!wire) return;
+      const message = JSON.parse(wire);
+      if (message.kind === "invite" && !app.rooms.some(r => r.id === message.room) &&
+        message.room.split(":")[1] !== peer) return;
+      app.handleRoomMessage(peer, message);
+      return;
+    }
+    if(direct?.chat.files.receive(peer,channel,payload))return;
+    fleetScreen?.receive(peer, channel, payload, link);
+    app.webApplet(peer, channel, payload, false);
+    toolbox?.receive(peer, channel, payload, false);
+    controls?.receive(peer, channel, payload);
+    app.webSites?.receive(peer, channel, payload);
+    app.webPublisher?.receive(peer, channel, payload);
+    app.browserFiles?.receive(peer, channel, payload);
+    if (peer === app.browserSupportNode && isSupportRoute(channel, payload)) return;
+    remote?.receive(peer, channel, payload, link);
+  }
+
+  function updateCatalog() {
+    fleetScreen?.reconcile();
+    const members = history.enabled.map(address => address.mesh);
+    const devices = new Map<string, BrowserDevice>();
+    const membership = new Map<string, Set<string>>();
+    const online = new Set<string>();
+    for (const address of history.enabled) {
+      const id = browserMeshKey(address);
+      for (const peer of [...networks.roster(id), ...networks.online(id)]) {
+        const meshes = membership.get(peer.id) ?? new Set<string>();
+        membership.set(peer.id, meshes.add(address.mesh));
+        if (!online.has(peer.id)) devices.set(peer.id, peer);
+      }
+      for (const peer of networks.online(id)) {
+        online.add(peer.id);
+        if (peer.presence || !devices.get(peer.id)?.presence) devices.set(peer.id, peer);
+      }
+    }
+    if (app.browserLan.phase === "joined") {
+      members.push(LOCAL_CLAIM_NETWORK_ID);
+      for (const peer of networks.localPeers()) {
+        const meshes = membership.get(peer.id) ?? new Set<string>();
+        membership.set(peer.id, meshes.add(LOCAL_CLAIM_NETWORK_ID));
+        online.add(peer.id);
+        if (peer.presence || !devices.get(peer.id)?.presence) devices.set(peer.id, peer);
+      }
+    }
+    const connectedFleet = new Set(fleetPeers.map(peer => peer.id));
+    const reachable = new Set([...online, ...connectedFleet, ...directPeers.map(p=>p.id)]);
+    const connected = new Set(reachable);
+    app.webPeers = [...connected];
+    app.webLatency = Object.fromEntries([...devices].flatMap(([id,device]) =>
+      reachable.has(id) && device.roundTripMs ? [[id,device.roundTripMs]] : []));
+    app.webPublisher?.peers(reachable);
+    const fleetMembers = new Set(app.ownedFleet?.members.map(member => member.device));
+    const fleetMesh = fleetAddress ? [fleetAddress.mesh] : [];
+    for (const member of app.ownedFleet?.members ?? []) {
+      if (!devices.has(member.device)) {
+        devices.set(member.device, { id: member.device, name: member.label });
+      }
+    }
+    for (const peer of [...directPeers, ...fleetPeers]) devices.set(peer.id, { ...devices.get(peer.id), ...peer });
+    if (identity) devices.delete(identity.id);
+    if (supportDevice) {
+      const ordinary = devices.get(supportDevice.id);
+      devices.set(supportDevice.id, {
+        ...supportDevice,
+        ...ordinary,
+        capabilities: Array.from(new Map(
+          [...(ordinary?.capabilities ?? []), ...(supportDevice.capabilities ?? [])].map(cap => [cap.id, cap]),
+        ).values()),
+      });
+      reachable.add(supportDevice.id);
+    }
+    for (const id of profiles.keys()) {
+      if (!devices.has(id)) { profiles.delete(id); remote?.forgetProfile(id); }
+    }
+    const freshProfiles: NonNullable<import("./tauri").SessionSnapshot["peers"]> = [];
+    const nodes: MeshNode[] = Array.from(devices.values(), (peer) => {
+      const share = direct?.incoming.snapshot()[peer.id];
+      const member = fleetMembers.has(peer.id);
+      const node: MeshNode = {
+        id: peer.id,
+        label: peer.name || peer.hostname || peer.id.slice(0, 12),
+        hostname: peer.hostname,
+        kind: "machine",
+        online: reachable.has(peer.id),
+        relationship: share?.grants.length ? { kind: "shared", ...share } : { kind: member ? "mine" : "unclaimed" },
+        features: peer.features,
+        app: Boolean(peer.app || peer.appVersion),
+        version: peer.appVersion,
+        summary: peer.summary,
+        networks: [...(membership.get(peer.id) ?? []), ...(member ? fleetMesh : [])],
+      };
+      if (peer.presence && remote) {
+        let cached = profiles.get(peer.id);
+        if (cached?.advert !== peer.presence) {
+          cached = { advert: peer.presence, profile: remote.profile(peer.id, peer.presence) };
+          profiles.set(peer.id, cached);
+        }
+        if (cached?.profile) {
+          // Saved roster adverts can outlive the display cache. Never renew
+          // old membership data by replaying them, or from a Support route.
+          const live = connected.has(peer.id);
+          app.applyPeerDetails(node, cached.profile, live);
+          if (live) freshProfiles.push(cached.profile);
+        }
+      }
+      node.claimable = !member && !node.owner && !!networks.claimTarget(peer.id);
+      return node;
+    });
+    if (identity) {
+      app.rememberFleetProfiles(freshProfiles);
+      app.reconcileBrowserDirectory(nodes, connected);
+      nodes.unshift({
+        id: identity.id, label: identity.name, kind: "this", online: true, version: webVersion,
+        relationship: { kind: "mine" }, app: true, claimable: !!app.browserFleetStatus.offering,
+        networks: [...members, ...fleetMesh],
+      });
+    }
+    app.catalog = {
+      nodes,
+      capabilities: [...localCapabilities, ...Array.from(devices.values()).flatMap(peer => {
+        const caps = (peer.presence ? profiles.get(peer.id)?.profile?.capabilities : undefined) ?? peer.capabilities ?? [];
+        if (peer.id !== supportDevice?.id) return caps;
+        return Array.from(new Map([...caps, ...(supportDevice.capabilities ?? [])].map(cap => [cap.id, cap])).values());
+      })],
+      routes: app.catalog.routes,
+    };
+    app.webSites?.reconcile();
+    if (app.selectedNodeId && !nodes.some(node => node.id === app.selectedNodeId)) app.selectNode(null);
+    const fileAndRoutePeers = connected;
+    remote?.keepOnlinePeers(fileAndRoutePeers, supportDevice?.id);
+    app.browserFiles?.reconcile(fileAndRoutePeers);
+    controls?.reconcile(fileAndRoutePeers);
+    for (const peer of Object.keys(app.remoteSites)) {
+      if (!fileAndRoutePeers.has(peer) || !app.browserFleet?.owns(peer)) delete app.remoteSites[peer];
+    }
+    if (app.rosterNetwork) app.roster = rosterRows(app.rosterNetwork);
+  }
+
+  function rosterRows(id: string) {
+    const peers = networks.roster(id);
+    const online = new Set(networks.online(id).map(peer => peer.id));
+    return peers.map(peer => ({ device_id: peer.id, label: peer.name, online: online.has(peer.id) }));
+  }
+
+  async function initializeIdentity(saved: BrowserIdentity) {
+    suggestedName = saved.suggested ? saved.name : "";
+    identity = { ...saved, ...await describeBrowserIdentity(saved) };
+    disk ??= createBrowserDisk(identity.id);
+    if (!controls) {
+      disk.commands.traffic_capture = ({ action }) => trafficCapture(action);
+      disk.commands.on_traffic_capture = ({ callback }) => onCapture(callback as Parameters<typeof onCapture>[0]);
+      registerBrowserBackend({ ...meshCommands, ...disk.commands });
+    }
+    app.localId = identity.id;
+    app.loadRooms();
+    try {
+      const pins = JSON.parse(localStorage.getItem("ams.drivePins." + identity.id) ?? "[]");
+      if (Array.isArray(pins)) app.browserDrivePins = pins.filter(pin =>
+        typeof pin?.peer === "string" && typeof pin.label === "string" && (!pin.folder || typeof pin.folder === "string"));
+    } catch { /* Optional device-local shortcuts. */ }
+    app.identity = { device_id: identity.displayId, pubkey: identity.id, label: identity.name };
+    app.backendConnected = true;
+    if (!remote) {
+      try {
+        await initializeRoutes(identity);
+      } catch (error) {
+        console.warn("Couldn't initialize browser sessions", error);
+      }
+    }
+    app.browserFleet?.updateName(identity.name);
+    updateCatalog();
+  }
+
+  function reconcileSessionAccess() {
+    const folder = app.browserFolder?.id;
+    if (folder && app.filesNodeId && !app.sharedFoldersFrom(app.filesNodeId).some(f => f.id === folder)) {
+      app.closeFiles();
+      app.toast("info","The shared folder is no longer available.");
+    }
+    toolbox?.reconcile();
+    for (const view of app.webVideos) {
+      const device = app.machineByAnyId(view.peer);
+      if (!device?.online || !app.consoleAccess(device).remote || (view.control && !app.webToolboxAccess(view.peer)) ||
+          view.support !== (view.peer === app.browserSupportNode)) view.close();
+    }
+    if (app.webToolbox && !app.webToolboxAccess(app.webToolbox.peer)) app.webToolbox = null;
+    const terminal = app.terminalNodeId;
+    if (terminal && !app.terminalAllowed(app.machineByAnyId(terminal))) remote?.revokeTerminalAccess(terminal);
+    const node = app.consoleNode;
+    if (node && !app.consoleAccess(node).remote) void app.closeConsole();
+    else if (node) {
+      const access = app.consoleAccess(node);
+      if (app.consoleControl && !access.control) app.toggleConsoleControl();
+      if (app.consoleAudio && !access.audio) app.toggleConsoleAudio();
+    }
+  }
+
+  async function initializeRoutes(device: Identity) {
+    const bindings = await loadBrowserRoutes(device.displayId);
+    app.webProbe = peer => app.browserFleet?.owns(peer)
+      ? app.browserFleet?.probe(peer) ?? networks.probe(peer) : networks.probe(peer);
+    roomCodec = bindings.roomMessage;
+    localCapabilities = bindings.capabilities.filter(c => c.origin !== "call" ||
+      (c.media === "display" ? typeof navigator.mediaDevices?.getDisplayMedia === "function" :
+      typeof navigator.mediaDevices?.getUserMedia === "function"));
+    if (typeof navigator.mediaDevices?.getDisplayMedia === "function") {
+      display = bindings.supportDisplay;
+      fleetScreen = createFleetScreen(display.id, bindings.createSupportScreen,
+        peer => !!app.browserFleet?.owns(peer),
+        request => app.browserScreen = request, report);
+    }
+    controls = createBrowserControls(bindings, {
+      send: sendPeer,
+      owns: peer => !!app.browserFleet?.owns(peer),
+      label: peer => app.machineByAnyId(peer)?.label ?? peer.slice(0, 12),
+      sites: event => app.applyNodeSites(event),
+      notice: report,
+    });
+    toolbox = createToolboxClient(bindings.peerCommand, peer => app.webToolboxAccess(peer),
+      (peer, channel, payload, support) => support
+        ? app.browserSupport?.sendRoute(peer, channel, payload) ?? false
+        : sendPeer(peer, channel, payload));
+    // Mesh Chat routes use live, peer-bound proofs. Only signed siblings sync fleet data.
+    const connections = connectChat(device, bindings.chatCore, bindings.support, {
+      meshes: networks.chatLinks,
+      grants: () => remote?.receivedShares() ?? {},
+      fromLink: (id,peer,name,grants) => remote?.directShares(id,peer,name,grants),
+      changed() {
+        app.setBrowserShares(Object.values(connections.incoming.snapshot()));
+        updateCatalog();
+        reconcileSessionAccess();
+      },
+      fleet: (peer,channel,payload) => !!app.browserFleet?.send(peer,channel,payload),
+      state(value,peers) {
+        app.direct = value;
+        directPeers = peers;
+        remote?.pruneDirectShares(value.links);
+        updateCatalog();
+        reconcileSessionAccess();
+      },
+      report, receive: receivePeer,
+    });
+    direct = connections;
+    const {chat} = connections;
+    listenForChatResume(chat.resume);
+    registerBrowserBackend({ ...meshCommands, ...disk!.commands, ...controls.commands, toolbox: toolbox.call,
+      sharing_connection: ({payload}) => connections.action(payload as Parameters<typeof connections.action>[0]),
+      chat_attachment: args=>chat.files.download(args as Parameters<typeof chat.files.download>[0]),
+      chat_action: ({payload}) => chat.action(payload as Parameters<typeof chat.action>[0]) });
+    remote = createBrowserRoutes(device.displayId, bindings,
+      peer => peer === app.browserSupportNode ? app.browserSupport?.mediaSession(peer)
+        : app.browserFleet?.mediaSession(peer) ?? direct?.session(peer) ?? networks.mediaSession(peer),
+      (peer, channel, payload) => {
+        if (peer === app.browserSupportNode && isSupportRoute(channel, payload)) {
+          return app.browserSupport?.sendRoute(peer, channel, payload) ?? false;
+        }
+        return sendPeer(peer, channel, payload);
+      },
+      (route, state, session) => {
+        app.browserFiles?.routeState(route, state);
+        app.applyBrowserRouteState(route, state, session);
+      },
+      connections.incoming.project, peer => !!app.browserFleet?.owns(peer), files => {
+        if (disk) void runtime.importFiles("/", files).then(() => app.toast("info", "Clipboard files saved to Browser files."), report);
+      }, {
+        link: peer => app.browserFleet?.mediaSession(peer) ?? direct?.session(peer) ?? networks.mediaSession(peer),
+        validSource: route => {
+          const cap = app.capability(route.from);
+          return !!cap && cap.media === route.media && cap.flow !== "sink" && cap.origin !== "application";
+        },
+        route: (room, route) => app.webCallRoute(room, route),
+        remove: id => app.webCallClosed(id),
+        source: (room, id, on) => app.webCallSource(room, id, on),
+        warn: message => app.toast("warn", message),
+      });
+    app.webCalls = remote.calls;
+    setBrowserRouteTransport(remote.transport);
+    app.browserFiles = createBrowserFiles(device.displayId,
+      sendPeer,
+      (route, state) => app.applyBrowserRouteState(route, state),
+      (peer, folder) => folder === undefined ? !!app.browserFleet?.owns(peer) : connections.incoming.snapshot()[peer]?.grants.some(grant =>
+        grant.media === "storage" && (grant.role === "provide" || grant.role === "both") &&
+        grant.capability?.split(":").slice(1).join(":") === "folder:" + folder,
+      ) ?? false,
+      route => remote?.transport.disconnect(route),
+    );
+    setBrowserFilesTransport(app.browserFiles);
+    remote?.calls.close();
+    fleetScreen?.close();
+    app.webPublisher?.reset();
+    app.webSites = createSitesClient(device.displayId, sendPeer, (peer,port,target) => {
+      const node = app.machineByAnyId(peer);
+      return !!node?.online && app.sitesAllowed(node) && app.visibleSitesFrom(node).some(site =>
+        site.scheme === "http" && site.port === port && site.id === "tcp:" + port &&
+        (target === "home" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
+    });
+    app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer, rows => app.webShares = rows);
+    app.webPublisher.peers(new Set(app.webPeers));
+    const ledger = createLedger((peer, channel, data) => app.browserFleet?.send(peer, channel, data) ?? false);
+    app.webLedger = ledger;
+    app.browserFleet = await createBrowserFleet({ ...device, capabilities: localCapabilities, screenFor }, bindings.fleet, {
+      confirmTab,
+      profile: networks.setFleetProfile,
+      status(value) {
+        app.browserFleetStatus = value;
+        networks.offerClaim(value.meshOffer?.key ?? (!!value.code && !!value.publicClaims));
+        networks.offerLocalClaim(!!value.localOffer);
+        if (app.localNode) app.localNode.claimable = !!value.offering;
+      },
+      devices(fleet, address, peers, meshId, pending) {
+        app.browserPendingFleet = pending;
+        app.ownedFleet = fleet;
+        const computers=peers.filter(p => p.runtime !== "browser").map(p => p.id);
+        browserPush.connect(fleet, computers, bindings.chatCore.browser_chat_channel(),
+          (peer,channel,data)=>chat.push(peer,channel,data));
+        fleetAddress = fleet ? address : undefined;
+        fleetPeers = peers;
+        connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId);
+        app.webFleetPeers = computers;
+        ledger.reconcile(app.webFleetPeers);
+        showNetworkLists();
+        updateCatalog();
+        reconcileSessionAccess();
+      },
+      channel(peer, name, payload, link) {
+        if (connections.homeMessage(peer,name,payload)) return;
+        ledger.receive(peer, name, payload);
+        receivePeer(peer, name, payload, link);
+      },
+    });
+    app.browserSupport = createBrowserSupport({ ...device, capabilities: localCapabilities }, bindings.support, {
+      directory(rows) { app.cecCustomers = rows; },
+      session(event, code) {
+        app.browserSupportCode = code ?? "";
+        app.applyCecSession(event);
+      },
+      device(profile) {
+        const changingSupportPeer = profile?.id !== supportDevice?.id;
+        const affected = profile?.id ?? supportDevice?.id;
+        if (changingSupportPeer && affected && app.consoleNodeId && app.isSameMachine(app.consoleNodeId, affected)) {
+          void app.closeConsole();
+        }
+        supportDevice = profile;
+        app.browserSupportNode = profile?.id ?? null;
+        updateCatalog();
+        reconcileSessionAccess();
+        if (profile && app.supportChatNode === profile.id && app.webToolboxAccess(profile.id)) {
+          app.openToolbox(profile.id, true);
+        }
+      },
+      chat(peer, message) { app.applyCecChat({ peer, message }); },
+      route(peer, channel, payload) {
+        app.webApplet(peer, channel, payload, true);
+        toolbox?.receive(peer, channel, payload, true);
+        remote?.receive(peer, channel, payload);
+      },
+      notice: report,
+    });
+    app.browserSupportReceiver = createBrowserSupportReceiver(
+      device, bindings.support, bindings.supportDisplay, bindings.createSupportScreen,
+      {
+        introduction: connections.introduction,
+        state(value) { app.browserReceivingSupport = value; },
+        chat(message) {
+          if (!app.browserIncomingChat.some(line => line.id === message.id)) {
+            const tech = app.browserReceivingSupport.technician;
+            if (message.from === "technician" && tech) {
+              notify({kind:"supportChat", id:message.id, peer:tech.tech,
+                sender:tech.agent_name || "Technician", text:message.text});
+            }
+            app.browserIncomingChat = [...app.browserIncomingChat, message];
+          }
+        },
+        resetChat() { app.browserIncomingChat = []; },
+        newRequest() {
+          const req = app.browserReceivingSupport.pending;
+          if (req) notify({kind:"request",id:req.session_id,sender:req.agent_name || "A technician",control:req.want_control});
+          if (app.taskLocation.page !== "support") app.toast("info", "A support request is waiting in Support.");
+        },
+      },
+    );
+  }
+
+  async function configure(config: BrowserMeshAddress, enabled: boolean) {
+    if (!identity) throw new Error("Name this browser before joining a mesh.");
+    if (enabled && !globalThis.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
+    history = await saveBrowserMeshSelection(config, enabled);
+    if (app.browserFleetStatus.meshOffer?.key === browserMeshKey(config)) app.browserFleet?.cancelClaim();
+    await networks.stop(browserMeshKey(config));
+    if (enabled) await networks.open(config);
+    showNetworkLists();
+    updateCatalog();
+  }
+
+  async function resume(reportFailure = false) {
+    const results = await Promise.allSettled(history.enabled.map(config => networks.open(config)));
+    showNetworkLists();
+    updateCatalog();
+    const failed = results.filter(result => result.status === "rejected");
+    if (reportFailure && failed.length) throw failed[0].reason;
+    for (const failure of failed) report(failure.reason);
+  }
+
+  function savedMesh(id: string) {
+    return history.meshes.find(address => browserMeshKey(address) === id || address.mesh === id);
+  }
+
+  // Only remember the guide's place. Publishing is an explicit, transient action.
+  // Installation does not turn the original browser tab into the new app.
+  const standalone = window.matchMedia("(display-mode: standalone)");
+  const inApp = () => standalone.matches || !!(navigator as Navigator & { standalone?: boolean }).standalone;
+  let installed = $state(inApp());
+  let tabAccepted = $state(false);
+  function confirmTab() {
+    if (installed || tabAccepted || !addToHomeScreen) return true;
+    return window.confirm("Link this browser tab? You may miss alerts when it closes. For Chat and call invites, open AllMyStuff from your Home Screen first.");
+  }
+  let setup = $state.raw<BrowserSetup>({ step: "done" });
+  const setupKey = () => "allmystuff.browserSetup.v1." + app.localId;
+  function restoreSetup(): BrowserSetup {
+    let saved: unknown;
+    try { saved = JSON.parse(localStorage.getItem(setupKey()) ?? "null"); }
+    catch { /* IndexedDB still owns the browser identity. */ }
+    return setupFor(saved, app.inFleet, !installed && !!addToHomeScreen, !!suggestedName);
+  }
+
+  const runtime = {
+    refreshStorage,
+    async refreshDevice() {
+      history = await loadBrowserMeshHistory();
+      showNetworkLists();
+    },
+    refreshCatalog: updateCatalog,
+    get installed() { return installed; },
+    get tabAccepted() { return tabAccepted; },
+    acceptTab() { tabAccepted = true; },
+    get setup() { return setup; },
+    restartSetup() { tabAccepted = false; runtime.setSetup(setupFor(null, app.inFleet, !installed && !!addToHomeScreen, true)); },
+    setSetup(next: BrowserSetup) {
+      if (next.step !== "link" && next.step !== "name") tabAccepted = false;
+      setup = next;
+      try { localStorage.setItem(setupKey(), JSON.stringify(next)); } catch { /* This visit only. */ }
+    },
+    get suggestedName() { return suggestedName; },
+    discoverLocal: networks.discoverLocal,
+    downloadUrl,
+    addToHomeScreen,
+    observeTraffic,
+    async importFiles(dir: string, files: File[]) {
+      if (!disk) throw new Error("Name this browser first.");
+      const result = await disk.importFiles(dir, files);
+      app.webDiskChange = {dir};
+      return result;
+    },
+    async rename(name: string) {
+      const clean = name.trim();
+      if (!clean || clean.length > 64) throw new Error("Enter a browser device name of up to 64 characters.");
+      if (!identity || !app.identity) throw new Error("Browser identity is unavailable.");
+      const saved = await renameBrowserIdentity(clean, { keepSuggested: clean === suggestedName });
+      suggestedName = "";
+      if (identity.name === saved.name) return;
+      identity.name = saved.name;
+      app.identity.label = saved.name;
+      networks.rename(saved.name);
+      app.browserFleet?.updateName(saved.name);
+      app.browserSupport?.updateName(saved.name);
+      app.browserSupportReceiver?.updateName(saved.name);
+      updateCatalog();
+    },
+    async join(config: NetworkConfigFull) {
+      await configure(meshAddress(config, history.meshes.find(address => address.mesh === config.network_id)), true);
+    },
+    async updateNetwork(config: NetworkConfigFull) {
+      const prior = savedMesh(config.id);
+      if (prior) await configure(meshAddress(config, prior), history.enabled.some(address => browserMeshKey(address) === config.id));
+    },
+    async toggle(id: string, enabled: boolean) {
+      if (id === LOCAL_CLAIM_NETWORK_ID) {
+        if (!enabled) networks.discoverLocal(null);
+        return;
+      }
+      const config = savedMesh(id);
+      if (config) await configure(config, enabled);
+    },
+    async forget(id: string) {
+      const config = savedMesh(id);
+      if (!config) return;
+      id = browserMeshKey(config);
+      if (app.browserFleetStatus.meshOffer?.key === id) app.browserFleet?.cancelClaim();
+      await networks.stop(id);
+      history = await forgetBrowserMesh(config);
+      networks.forget(id);
+      if (app.rosterNetwork === id) {
+        app.rosterNetwork = null;
+        app.roster = [];
+      }
+      showNetworkLists();
+      updateCatalog();
+    },
+    async reconnect() {
+      app.browserFleet?.reconnect();
+      await networks.stop();
+      await resume(true);
+    },
+  };
+
+  async function forgetPeer(config: BrowserMeshAddress, peer: string) {
+    if (networks.online(browserMeshKey(config)).some(item => item.id === peer)) {
+      throw new Error("Disconnect the device before removing its saved entry.");
+    }
+    await networks.removePeer(config, peer);
+    if (!history.meshes.some(m => networks.roster(browserMeshKey(m)).some(p => p.id === peer))) {
+      app.forgetFleetProfile(peer);
+    }
+  }
+
+  function fleet() {
+    if (!app.browserFleet) throw new Error("Name this browser before setting up a fleet.");
+    return app.browserFleet;
+  }
+
+  const meshCommands: Commands = {
+    room_scope_set({room, members}) {
+      if (typeof room === "string" && Array.isArray(members)) remote?.calls.scope(room, members);
+      return null;
+    },
+    room_scope_leave({room}) {
+      if (typeof room === "string") remote?.calls.leave(room);
+      return null;
+    },
+    room_send({ members, message }) {
+      const wire = roomCodec?.(JSON.stringify(message));
+      if (!wire || !Array.isArray(members)) return 0;
+      const event = JSON.parse(wire);
+      let count = 0;
+      for (const peer of new Set(members)) {
+        if (typeof peer === "string" && peer !== app.localId && sendPeer(peer,rooms,event)) count++;
+      }
+      return count;
+    },
+    clipboard_paste: ({ routeId }) => remote?.clip.paste(String(routeId)),
+    clipboard_pull: ({ routeId }) => remote?.clip.pull(String(routeId)),
+    clipboard_drop: ({ routeId, files }) => remote?.clip.upload(String(routeId), files as File[]),
+    fleet_start: ({ name }) => fleet().start(String(name)),
+    fleet_set_name: ({ name }) => fleet().rename(String(name)),
+    fleet_kick: ({ device }) => fleet().remove(String(device).split("-")[0]),
+    claim_via_code: ({ code, publicOnce }) => {
+      if (publicOnce !== true) throw new Error("Confirm this remote claim before continuing.");
+      return fleet().claim(String(code));
+    },
+    claim_node: ({ node, publicOnce }) => {
+      const target = networks.claimTarget(String(node).split("-")[0]);
+      if (!target) throw new Error("This device is no longer advertising a claim. Try its remote claim ID.");
+      if (!target.local && publicOnce !== true) return "confirm_public";
+      return fleet().claim(target);
+    },
+    mesh_identity: () => app.identity,
+    mesh_identity_set_label: ({ label }) => runtime.rename(String(label)),
+    mesh_network_add: ({ config }) => runtime.join(config as NetworkConfigFull),
+    mesh_network_update: ({ config }) => runtime.updateNetwork(config as NetworkConfigFull),
+    mesh_network_remove: ({ network }) => runtime.forget(String(network)),
+    network_set_enabled: ({ network, enabled }) => runtime.toggle(String(network), enabled === true),
+    mesh_network_id_generate: () => ({ network_id: generateNetworkPhrase() }),
+    mesh_network_reconnect: ({network}) => {
+      const id = String(network);
+      if (id === app.fleetNetworkId) return app.browserFleet?.reconnect();
+      return runtime.toggle(id,true);
+    },
+    network_reconnect: ({ peer, network }) => {
+      if (peer) {
+        const id = String(peer).split("-")[0];
+        const fleet = (!network || network === app.fleetNetworkId) && app.browserFleet?.reconnectPeer(id);
+        const mesh = networks.reconnectPeer(id,network ? String(network) : undefined);
+        if (!mesh && !fleet) throw new Error("There is no active connection to restart.");
+        return;
+      }
+      if (network && network === app.fleetNetworkId) return app.browserFleet?.reconnect();
+      if (network) return runtime.toggle(String(network), true);
+      return runtime.reconnect();
+    },
+    mesh_networks: () => ({ networks: [...app.networks] }),
+    mesh_config_show: () => ({ config: { networks: [...app.networkConfigs] } }),
+    disabled_networks: () => [...app.disabledNets],
+    owned_roster: () => app.ownedFleet,
+    set_claimable: ({ claimable }) => {
+      if (claimable === true) fleet().startClaim();
+      else fleet().cancelClaim();
+      return !!app.browserFleetStatus.offering;
+    },
+    set_public_claims: ({ on }) => fleet().setPublicClaims(on === true),
+    fleet_leave: () => fleet().leave(),
+    share_stop: ({ person }) => remote?.forgetShare(String(person)),
+    mesh_roster_list: async ({ network }) => {
+      const config = savedMesh(String(network));
+      if (!config) return { roster: [] };
+      await networks.load(config);
+      return { roster: rosterRows(browserMeshKey(config)) };
+    },
+    mesh_peers: ({ network }) => {
+      const config = savedMesh(String(network));
+      const peers = config ? networks.online(browserMeshKey(config)) : [];
+      return { peers: peers.map(peer => ({ device_id: peer.id, label: peer.name, status: "active" })) };
+    },
+    mesh_roster_remove: ({ network, deviceId }) => {
+      const config = savedMesh(String(network));
+      return config ? forgetPeer(config, String(deviceId)) : undefined;
+    },
+    forget_node: async ({ node }) => {
+      const peer = String(node).split("-")[0];
+      if (app.browserFleet?.owns(peer)) throw new Error("Manage fleet membership from the fleet owner.");
+      if (app.machineByAnyId(peer)?.online) throw new Error("This device is still online.");
+      for (const config of history.meshes) await forgetPeer(config, peer);
+    },
+    mesh_network_export_file: ({ path, config }) => {
+      const file = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file);
+      link.download = String(path);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      return path;
+    },
+  };
+  registerBrowserBackend(meshCommands);
+
+  app.browserWorkspace = runtime;
+  void refreshStorage().catch(()=>{});
+  app.catalog = { nodes: [], capabilities: [], routes: [] };
+  // The browser is a usable device before the first task renders. IndexedDB
+  // keeps the winning name and key together even if two tabs open at once.
+  const words = generateNetworkPhrase(2).split("-").map(word => word[0].toUpperCase() + word.slice(1));
+  await initializeIdentity(await createBrowserIdentity(words.join(" ") + " Browser", { suggested: true }));
+  showNetworkLists();
+  await resume();
+  setup = restoreSetup();
+  standalone.addEventListener("change", () => {
+    installed = inApp();
+    if (installed && setup.step === "install") runtime.setSetup({ step: "name" });
+  });
+
+  function followLink() {
+    const id = location.hash.slice(1);
+    if (!id) return;
+    // Use an incoming shortcut once so it cannot override later navigation on reload.
+    const target = shortcuts.find(link => link.id === id);
+    if (id === "devices" || id === "normal" || id === "advanced") app.openDevices();
+    else if (id === "chat") app.openTask("rooms");
+    else if (id === "network") app.openTask("networking");
+    else if (id === "fleet") app.openSettings("fleet");
+    else if (id === "agent-skill") app.openSettings("agents");
+    else if (id === "features" || id === "tasks" || id === "overview") app.openTask("home");
+    else if (Object.hasOwn(pages, id)) app.openTask(id as Page);
+    else if (target && "task" in target) app.openTask(target.task);
+    else if (target && "settings" in target) app.openSettings(target.settings);
+    else return;
+    window.history.replaceState(window.history.state, "", location.pathname + location.search);
+  }
+
+  // Resolve navigation before rendering. A temporary Overview during startup
+  // would unnecessarily subscribe a browser that opened a different task.
+  app.restoreWorkspace();
+  if (location.hash) followLink();
+  const component = mount(App, { target });
+  await tick();
+
+  let resumeSupport = false;
+  window.addEventListener("hashchange", followLink);
+  window.addEventListener("pagehide", () => {
+    for (const id of [...app.joinedRoomIds]) app.leaveRoom(id);
+    remote?.calls.close();
+    fleetScreen?.close();
+    app.webPublisher?.reset();
+    for (const viewer of app.webVideos) viewer.close(true);
+    app.browserSupport?.end();
+    direct?.suspend();
+    resumeSupport = app.browserSupportReceiver?.suspend() ?? false;
+    networks.discoverLocal(null);
+    app.browserFleet?.cancelClaim();
+    app.browserFleet?.close();
+    void networks.stop();
+  });
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    direct?.resume();
+    if (resumeSupport) app.browserSupportReceiver?.ensureListening();
+    void runtime.reconnect().catch(report);
+  });
+
+  return component;
+}

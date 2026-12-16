@@ -32,6 +32,7 @@ export function useFilesDriveList() {
   });
 
   onMount(() => {
+    if (app.browserWorkspace) { ready = true; return; }
     active = true;
     refresh();
     const timer = window.setInterval(refresh, 30_000);

@@ -4,6 +4,7 @@
   import { notifications as alerts } from "../notifications.svelte";
   import { pageSize, redact } from "../notifications";
   import Icon from "./tasks/Icon.svelte";
+  import BrowserNotificationAccess from "./BrowserNotificationAccess.svelte";
 
   let { compact = false, close = () => {} }: { compact?: boolean; close?: () => void } = $props();
   let panel: HTMLElement;
@@ -54,6 +55,10 @@
         onclick={() => { close(); app.openSettings("notifications"); }}><Icon name="settings" size={17}/></button>
     </div>
   </header>
+
+  {#if app.browserWorkspace}
+    <BrowserNotificationAccess workspace={app.browserWorkspace} {close} />
+  {/if}
 
   {#if clearing && log.total}
     <div class="confirm">

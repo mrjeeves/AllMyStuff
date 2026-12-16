@@ -166,6 +166,9 @@ pub enum TermEvent {
     Unknown,
 }
 
+/// Keep terminal byte frames below the shared data channel's message limit.
+pub const MAX_TERM_DATA_BYTES: usize = 16 * 1024;
+
 impl TermFrame {
     pub fn new(route: impl Into<String>, seq: u64, event: TermEvent) -> Self {
         TermFrame {
@@ -1027,6 +1030,11 @@ const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
 impl VideoAssembler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Discard an incomplete frame when its display route ends.
+    pub fn drop_route(&mut self, route: &str) {
+        self.partial.remove(route);
     }
 
     /// Feed one inbound frame (or chunk). Returns the complete frame once

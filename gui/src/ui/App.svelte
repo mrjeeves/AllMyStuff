@@ -4,20 +4,20 @@
   import WindowBar from "./WindowBar.svelte";
   import { onMount, untrack } from "svelte";
   import { notifications, startNotifications } from "../notifications.svelte";
+  import { unreadIndicators } from "../browser/browser-notifications";
   import NotificationBell from "./NotificationBell.svelte";
   import { inbox } from "../chat.svelte";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
-  import { monitorToolbox } from "../toolbox-alerts.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
-  // Runtime mobile tag on the root element: CSS can then target the real
-  // phone shell (fixed notch clearances) without catching narrow desktop
-  // windows, which share the width media queries.
+  // Mobile browsers need touch sizing too. Only the native webview needs
+  // a minimum clearance for the system status bar.
   if (typeof document !== "undefined" && isMobile()) {
     document.documentElement.classList.add("is-mobile");
+    document.documentElement.classList.toggle("is-native-mobile", isTauri());
   }
   import {
     appVersion,
@@ -51,6 +51,9 @@
   import ConsoleHost from "./ConsoleHost.svelte";
   import CecHost from "./CecHost.svelte";
   import CecChatWindow from "./CecChatWindow.svelte";
+  import BrowserViewer from "./BrowserViewer.svelte";
+  import BrowserScreenPrompt from "./BrowserScreenPrompt.svelte";
+  import { monitorToolbox } from "../toolbox-alerts.svelte";
   import ToolboxWindow from "./ToolboxWindow.svelte";
   import Files from "./Files.svelte";
   import FilesHost from "./FilesHost.svelte";
@@ -58,6 +61,7 @@
   import PublicClaimReview from "./PublicClaimReview.svelte";
   import RefreshProgress from "./RefreshProgress.svelte";
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
+  import Icon from "./tasks/Icon.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
   import FleetSetup from "./tasks/FleetSetup.svelte";
   import Terminal from "./Terminal.svelte";
@@ -85,11 +89,16 @@
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
   const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
-  if (mainWindow) app.restoreWorkspace();
+  if (mainWindow && !app.browserWorkspace) app.restoreWorkspace();
   $effect(() => {
     if (!mainWindow) return;
     const device = inbox.me;
     untrack(() => void notifications.useDevice(device));
+  });
+  $effect(() => {
+    if (mainWindow && app.browserWorkspace && !notifications.loading) {
+      unreadIndicators(notifications.log.unread,notifications.web);
+    }
   });
   onMount(() => mainWindow ? startNotifications() : undefined);
   onMount(() => mainWindow ? inbox.connect() : undefined);
@@ -103,6 +112,7 @@
   });
   monitorToolbox(mainWindow);
 
+  const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   onMount(frame.connect);
   $effect(() => {
     document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
@@ -124,9 +134,7 @@
     root.style.setProperty("--console-font-unit", performancePreferences.fontUnit("consoleFontScale"));
   });
 
-  // Which build this is. Comes from gui/src-tauri/Cargo.toml via Tauri
-  // (kept in sync by scripts/bump-version.sh); empty in the in-browser
-  // preview, where the badge below simply doesn't render.
+  // The browser uses the GUI package version. Desktop reads its version from Tauri.
   let version = $state("");
 
   let infoOpen = $state(false);
@@ -172,7 +180,7 @@
   }
 
 
-  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : app.roomsDialog === "directory" ? "Manage rooms" : "Create room");
+  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : app.roomsDialog === "directory" ? "Manage rooms" : app.browserWorkspace ? "Start Call" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -221,6 +229,15 @@
       performanceTarget
     )
       return;
+    // Surface the running version like MyOwnMesh / MyOwnLLM — in the brand
+    // and stamped into the window title.
+    void appVersion().then((v) => {
+      if (v) {
+        version = v;
+        if (!app.browserWorkspace) void setWindowTitle(`AllMyStuff ${v}`);
+      }
+    });
+    if (app.browserWorkspace) return;
     // Wire up live backend data (scan + presence + routes) if the Tauri
     // backend is here; otherwise the demo graph stands in so the app is
     // never empty.
@@ -256,14 +273,6 @@
       }).catch((error) => console.warn("Can't listen for Performance navigation", error));
     }
 
-    // Surface the running version like MyOwnMesh / MyOwnLLM — in the brand
-    // and stamped into the window title.
-    void appVersion().then((v) => {
-      if (v) {
-        version = v;
-        void setWindowTitle(`AllMyStuff ${v}`);
-      }
-    });
     return () => {
       mounted = false;
       filesStorageReady = false;
@@ -313,7 +322,7 @@
   <Toasts />
 {:else}
 <div class="shell" class:with-frame={frame.visible}>
-  <header class="topbar" class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
+  <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
@@ -331,7 +340,29 @@
       </div>
     </div>
 
+    {#if mobileInstall}
+      {#if !app.browserWorkspace?.installed}
+        <button class="btn primary desktop-download" title="Add to Home Screen"
+          aria-label="Add to Home Screen" aria-haspopup="dialog" onclick={mobileInstall}>
+          <Icon name="download" size={17} /><span>Add to Home Screen</span>
+        </button>
+      {/if}
+    {:else if app.browserWorkspace}
+      <a class="btn primary desktop-download" href={app.browserWorkspace.downloadUrl}
+        target="_blank" rel="noopener noreferrer" title="Get Desktop App" aria-label="Get Desktop App (opens in a new tab)">
+        <Icon name="download" size={17} /><span>Get Desktop App</span>
+      </a>
+    {/if}
+
     <div class="actions" data-tauri-drag-region={frame.drag}>
+      <div class="notices">
+      {#if app.browserScreen?.state === "sharing"}
+        {@const current = app.browserScreen}
+        <button class="btn" onclick={current.stop} title={"Sharing with " + (app.machineByAnyId(current.peer)?.label || current.peer.slice(0,12))}>Stop sharing</button>
+      {/if}
+      {#if app.browserReceivingSupport.screen === "sharing" && app.taskLocation.page !== "support"}
+        <button class="btn" onclick={() => app.browserSupportReceiver?.stopSharing()}>Stop sharing</button>
+      {/if}
       <!-- The clock-skew warning: this machine's clock is well out of line
            with its peers' (estimated passively from traffic that was already
            flowing). Persistent while it holds — a wrong clock quietly breaks
@@ -352,16 +383,17 @@
       {#if app.claimables.length > 0}
         <button class="nudge claim" aria-label={app.claimables.length + " to claim"} onclick={() => app.openClaim()} title="A device is ready to claim">
           <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          <span>{app.claimables.length}<span class="claim-label"> to claim</span></span>
+          <span>{app.claimables.length}<span class="claim-label">&nbsp;to claim</span></span>
         </button>
       {/if}
+      </div>
       <div class="tools" data-tauri-drag-region={frame.drag}>
         <NotificationBell />
         <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
           aria-label="How it works" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
-        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title="Rescan this device and refresh connections" aria-label="Refresh">↻</button>
+        <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"} aria-label="Refresh">↻</button>
         <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
           ⚙
         </button>
@@ -419,6 +451,14 @@
   <!-- The web preview's in-page console + terminal + files; on the desktop
        these sessions open in their own windows instead and never activate
        here. -->
+  {#each app.webVideos as viewer (viewer.cap)}<BrowserViewer {viewer}/>{/each}
+  {#if app.webToolbox}
+    {#key app.webToolbox.peer}
+      <div class="mobile-support-chat" role="dialog" aria-label="Remote Toolbox" hidden={!!app.consoleNodeId}>
+        <ToolboxWindow peer={app.webToolbox.peer} support={app.webToolbox.support}/>
+      </div>
+    {/key}
+  {/if}
   {#if app.supportChatNode}
     {#key app.supportChatNode}
       <div class="mobile-support-chat" role="dialog" aria-modal="true" aria-label="Support chat" hidden={!!app.consoleNodeId}>
@@ -433,8 +473,8 @@
     {/key}
   {/if}
   {#if app.filesNodeId}
-    {#key app.filesNodeId}
-      <Files host={app.filesNodeId} windowed={false} />
+    {#key app.filesNodeId + ":" + (app.browserFolder?.id ?? "")}
+      <Files host={app.filesNodeId} windowed={false} browserFolder={app.browserFolder} />
     {/key}
   {/if}
   <ShareSheet />
@@ -478,6 +518,16 @@
   {#if app.settingsOpen || taskPage !== "support"}
     <CecApprovalPrompt />
   {/if}
+  {#if app.browserScreen?.state === "requested"}
+    {@const request = app.browserScreen}
+    {#key request}
+      <BrowserScreenPrompt label={app.machineByAnyId(request.peer)?.label || request.peer.slice(0,12)}
+        choose={request.share} decline={request.stop} />
+    {/key}
+  {:else if app.browserReceivingSupport.screen === "requested" && app.browserSupportReceiver}
+    <BrowserScreenPrompt support label={app.browserReceivingSupport.technician?.agent_name || "Your support technician"}
+      choose={app.browserSupportReceiver.share} decline={app.browserSupportReceiver.stopSharing} />
+  {/if}
   <Toasts><RefreshProgress /></Toasts>
 </div>
 {/if}
@@ -505,6 +555,36 @@
     border-bottom: 1px solid var(--line);
     flex-shrink: 0;
     z-index: 30;
+  }
+  /* Equal tracks center the download until the controls need more room.
+     Reserve their natural width first, then let the wordmark yield. */
+  .topbar.browser-topbar {
+    --header-gap: 1rem;
+    grid-template-columns: minmax(1.5rem, 1fr) auto minmax(max-content, 1fr);
+    column-gap: var(--header-gap);
+  }
+  .browser-topbar .brand { container: browser-brand / inline-size; }
+  .browser-topbar .actions {
+    /* Wrap only after leaving room for the logo, install action and gutters. */
+    --install-space: 12rem;
+    grid-column: 3;
+    min-width: 0;
+    max-width: calc(100cqw - 1.5rem - var(--install-space) - 2 * var(--header-gap));
+  }
+  .browser-topbar:not(:has(.desktop-download)) .actions { --install-space: 0px; }
+  .browser-topbar .tools { flex: none; }
+  @container browser-brand (width < 14rem) {
+    .brandtext .tag, .brandtext .ver { display: none; }
+  }
+  @container browser-brand (width < 8rem) {
+    .brandtext { display: none; }
+  }
+
+  .desktop-download { grid-column: 2; justify-self: center; white-space:nowrap; text-decoration:none; font-weight:650; }
+  .desktop-download:focus-visible { outline:2px solid white; outline-offset:3px; }
+  @container toolbar (width < 48rem) {
+    .desktop-download :global(svg) { display:none; }
+    .desktop-download { padding-inline:.8em; font-size:.8rem; }
   }
   .topbar.framed {
     padding: 0 0 0 1rem;
@@ -586,6 +666,7 @@
   @container toolbar (width < 18rem) {
     .brandtext { display: none; }
   }
+  .notices { display: contents; }
   .actions, .tools {
     display: flex;
     gap: 0.5rem;
@@ -788,11 +869,8 @@
     font-weight: 650;
   }
 
-  /* The webview runs edge-to-edge under the camera bump, and this WKWebView
-     does not report safe-area insets — clear the bump with a fixed floor,
-     max()'d with the inset wherever it IS reported. */
   :global(html.is-mobile) .topbar {
-    padding-top: calc(0.4rem + max(3.4rem, env(safe-area-inset-top, 0px)));
+    padding-top: calc(0.4rem + var(--safe-top));
   }
 
   /* Touch: the header's icon-only controls are the app's most-tapped
@@ -815,7 +893,7 @@
       gap: 0.5rem;
       row-gap: 0.4rem;
       padding: 0.5rem 0.75rem;
-      padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
+      padding-top: calc(0.5rem + var(--safe-top));
     }
     .brand {
       flex: 1 1 17rem;
@@ -824,6 +902,48 @@
     .actions {
       margin-left: auto;
     }
+  }
+
+  /* Keep the touch targets intact while the space around them shrinks. */
+  @media (max-width: 700px) {
+    .topbar.browser-topbar {
+      --tap: clamp(36px, 10vw, 42px);
+      display: grid;
+      --header-gap: clamp(4px, 1.4vw, 10px);
+      row-gap: 4px;
+      padding: calc(5px + var(--safe-top)) clamp(5px, 1.8vw, 12px) 5px;
+    }
+    .browser-topbar .brand { min-width: 0; flex-wrap: nowrap; gap: .3rem; }
+    .browser-topbar .tag { display: none; }
+    .browser-topbar .name { font-size: clamp(14px, 4vw, 1rem); }
+    .browser-topbar .actions, .browser-topbar .tools { gap: clamp(2px, .8vw, 5px); }
+    .browser-topbar .actions { margin-left: 0; }
+    .browser-topbar .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
+    .browser-topbar .nudge { padding: .3rem .5rem; gap: .3rem; }
+    .browser-topbar .tools .btn, .browser-topbar .desktop-download {
+      height: var(--tap);
+      padding-block: 0;
+      justify-content: center;
+    }
+    .browser-topbar .tools button {
+      width: var(--tap);
+      padding-inline: 0;
+      font-size: 1.05rem;
+    }
+  }
+  @container toolbar (width < 515px) or (width < 32rem) {
+    .browser-topbar .actions { --install-space: var(--tap, 42px); }
+    .browser-topbar .desktop-download { width: var(--tap, 42px); padding-inline: 0; }
+    .browser-topbar .desktop-download :global(svg) { display: block; }
+    .browser-topbar .desktop-download span { display: none; }
+  }
+
+  @container toolbar (width < 28rem) {
+    .browser-topbar .notices:has(button + button) .claim-label,
+    .browser-topbar .skew-label { display: none; }
+  }
+  @container toolbar (width < 18rem) {
+    .browser-topbar .claim-label { display: none; }
   }
 
   /* Phone header: the version tag is noise there — About in Settings

@@ -4,6 +4,7 @@
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
+  import BrowserFleetSection from "./settings/BrowserFleetSection.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
   import NotificationsSection from "./settings/NotificationsSection.svelte";
   import ChatSection from "./settings/ChatSection.svelte";
@@ -38,7 +39,8 @@
     { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
     ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "⚠️" }] : []),
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "🛠️" }] : []),
-  ]);
+  ].filter((tab) => !app.browserWorkspace ||
+    ["font_size", "fleet", "devices", "chat", "notifications", "agents"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
 
   function close() {
     app.settingsOpen = false;
@@ -73,7 +75,11 @@
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}
-        <FleetSection />
+        {#if app.browserWorkspace}
+          <BrowserFleetSection settings />
+        {:else}
+          <FleetSection />
+        {/if}
       {:else if app.settingsTab === "files" && !isMobile()}
         <FilesSection />
       {:else if app.settingsTab === "devices"}

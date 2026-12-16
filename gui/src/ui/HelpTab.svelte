@@ -146,6 +146,9 @@
               <span class="wait-line">
                 <span class="wait-dot" aria-hidden="true"></span>
                 {phase === "approval" ? "Waiting for them to approve…" : "Connecting…"}
+                {#if phase === "approval" && app.browserSupportCode}
+                  <span>Code {app.browserSupportCode}</span>
+                {/if}
               </span>
               <button
                 class="stop-btn"
@@ -159,7 +162,7 @@
                 class="reopen"
                 class:on={c.online}
                 disabled={app.cecDialing}
-                title={c.online ? "Open chat and Toolbox after approval" : "Reconnect to open Support"}
+                title={c.online ? (app.browserWorkspace ? "Open Support chat" : "Open chat and Toolbox after approval") : "Reconnect to open Support"}
                 onclick={() => void app.reconnectCec(c.node)}
               >
                 {c.online ? "Open Support" : "Reconnect"}

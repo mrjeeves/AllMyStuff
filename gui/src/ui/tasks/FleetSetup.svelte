@@ -4,18 +4,21 @@
   import AddPhone from "./AddPhone.svelte";
   import Icon from "./Icon.svelte";
 
-  let { close }: { close: () => void } = $props();
+  import { untrack } from "svelte";
+  import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
+
+  let { close, initial = "welcome" }: { close: () => void; initial?: "welcome" | "phone" } = $props();
   type Page = "welcome" | "join" | "phone" | "computer" | "solo";
   const offering = $derived(!app.inFleet && !!(app.localNode?.claimable || app.publicOffer));
-  const connected = $derived(!!app.localNode && !!app.ownedFleet && app.backendConnected);
-  let page = $state<Page>("welcome");
+  const connected = $derived(app.backendConnected && (app.browserWorkspace ? app.canClaimDevice : !!app.localNode && !!app.ownedFleet));
+  let page = $state<Page>(untrack(() => initial));
   let name = $derived(app.identity?.label || app.localNode?.label || "");
   let owner = $state("");
   let error = $state("");
   let busy = $state(false);
   let startedHere = $state(false);
   const canSave = $derived(!busy && connected && !!name.trim() && !app.inFleet);
-  const ready = $derived(app.inFleet && !!app.ownedFleet?.key);
+  const ready = $derived(app.inFleet && !!(app.browserWorkspace ? app.fleetNetworkId : app.ownedFleet?.key));
 
   function modal(dialog: HTMLDialogElement) {
     dialog.showModal();
@@ -23,6 +26,12 @@
   }
 
   function show(next: Page) {
+    if (next === "join" && app.browserWorkspace) {
+      if (app.browserWorkspace.setup.step === "done") app.browserWorkspace.restartSetup();
+      close();
+      app.openTask("home");
+      return;
+    }
     error = "";
     page = next;
   }
@@ -85,7 +94,7 @@
 
 {#snippet deviceName()}
   <label>This computer’s name
-    <input bind:value={name} required maxlength="120" disabled={busy} placeholder="Studio PC" autocomplete="off" />
+    <input bind:value={name} required maxlength={app.browserWorkspace ? 64 : 120} disabled={busy} placeholder="Studio PC" autocomplete="off" />
   </label>
 {/snippet}
 
@@ -117,7 +126,7 @@
           <span><strong>Join my fleet</strong><small>Use another computer to claim this one.</small></span>
           <Icon name="next" size={17}/>
         </button>
-        <button class="choice start" onclick={() => show("phone")} disabled={offering}>
+        <button class="choice start" onclick={() => show("phone")} disabled={offering || !app.canClaimDevice}>
           <span class="symbol"><Icon name="add" size={23}/></span>
           <span><strong>Start a fleet</strong><small>Link my phone or set up a new group of devices.</small></span>
           <Icon name="next" size={17}/>
@@ -150,23 +159,30 @@
         {/if}
       {:else if page === "computer"}
         <h2 id="fleet-heading">Link another computer</h2>
-        <p>On the second computer, open AllMyStuff and choose <strong>Join my fleet → Make claimable</strong>.</p>
-        {@render deviceName()}
-        <div class="nearby">
-          {#each app.claimables as device (device.id)}
-            <button class="choice" disabled={!canSave} onclick={() => act("review", device.id)}>
-              <span class="symbol"><Icon name="remote" size={20}/></span>
-              <span><strong>{displayName(device)}</strong><small>Ready to claim</small></span>
-              <b>Review <Icon name="next" size={14}/></b>
-            </button>
-          {:else}
-            <div class="note" role="status"><Icon name="devices" size={23}/><span>Waiting for the other computer. Keep both on the same network.</span></div>
-          {/each}
-        </div>
-        <button class="btn wide" disabled={busy} onclick={() => show("solo")}><span>or</span> Start with just this computer <Icon name="next" size={15}/></button>
+        {#if app.browserWorkspace}
+          <p>On the other computer, make it claimable and get its remote claim ID.</p>
+          <p>This browser will own the fleet. Clearing site data removes its owner identity.</p>
+          <RemoteClaimForm />
+        {:else}
+          <p>On the second computer, open AllMyStuff and choose <strong>Join my fleet → Make claimable</strong>.</p>
+          {@render deviceName()}
+          <div class="nearby">
+            {#each app.claimables as device (device.id)}
+              <button class="choice" disabled={!canSave} onclick={() => act("review", device.id)}>
+                <span class="symbol"><Icon name="remote" size={20}/></span>
+                <span><strong>{displayName(device)}</strong><small>Ready to claim</small></span>
+                <b>Review <Icon name="next" size={14}/></b>
+              </button>
+            {:else}
+              <div class="note" role="status"><Icon name="devices" size={23}/><span>Waiting for the other computer. Keep both on the same network.</span></div>
+            {/each}
+          </div>
+        {/if}
+        <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}><span>or</span> Start with just this computer <Icon name="next" size={15}/></button>
       {:else}
         <h2 id="fleet-heading">Start with this computer</h2>
         <p>Give your fleet your name. Add more devices anytime.</p>
+        {#if app.browserWorkspace}<p>This browser will own the fleet. Clearing site data removes its owner identity.</p>{/if}
         <form onsubmit={e => { e.preventDefault(); void act("solo"); }}>
           {@render deviceName()}
           <label>Your name

@@ -9,13 +9,17 @@
     "dev": "vite",
     "dev:tauri": "cargo build --manifest-path ../node/Cargo.toml --bin allmystuff-serve && vite",
     "build": "vite build",
-    "test": "node --test --experimental-strip-types \"src/*.test.mjs\"",
+    "build:browser": "node build-browser.mjs",
+    "test:browser": "node --experimental-strip-types --test test-browser.mjs",
+    "test": "node --test --experimental-strip-types \"src/*.test.mjs\" \"src/browser/*.test.mjs\"",
     "preview": "vite preview",
     "tauri": "tauri",
     "check": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
     "@emoji-mart/data": "1.2.1",
+    "@noble/curves": "2.2.0",
+    "@noble/hashes": "2.2.0",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-dialog": "^2",
@@ -27,6 +31,7 @@
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
     "emoji-regex": "11.0.0",
+    "jsqr": "1.4.0",
     "qrcode-generator": "2.0.4"
   },
   "devDependencies": {

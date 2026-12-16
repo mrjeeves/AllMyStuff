@@ -142,6 +142,22 @@ export function usePerformanceMonitor(mainWindow: boolean, selected: () => boole
   const foreground = $derived(visible && !frozen && (popout || (selected() && !app.settingsOpen)));
   const requestedInterval = $derived(foreground ? performancePreferences.current.foregroundMs : performancePreferences.current.backgroundMs);
   const interval = $derived(actualInterval ?? requestedInterval);
+  $effect(() => {
+    const browser = app.browserWorkspace;
+    if (!mainWindow || !browser) return;
+    const delay = requestedInterval;
+    const sample = () => observe([browser.observeTraffic(app.networks, delay)]);
+    const visibility = () => { visible = !document.hidden; };
+    visibility();
+    document.addEventListener("visibilitychange", visibility);
+    untrack(sample);
+    const timer = setInterval(sample, delay);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  });
+
   let heartbeatInFlight = Promise.resolve();
   $effect(() => {
     if (!listening) return;

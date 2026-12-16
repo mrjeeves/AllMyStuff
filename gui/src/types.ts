@@ -468,6 +468,7 @@ export function networkDisplayName(n: {
 /** An approved member of a network's roster (from `mesh_roster_list`). */
 export interface RosterPeer {
   device_id: string;
+  online?: boolean;
   label: string;
   approved_at?: number;
 }
@@ -778,7 +779,14 @@ export interface RouteLiveState {
  *  fixed binary header + the payload — see `watchVideo`). Either a
  *  standalone JPEG frame (the MJPEG transport) or one H.264 access unit
  *  from the mesh's track lane, for WebCodecs. */
-export interface VideoFrameMsg {
+export type VideoFrameMsg = {
+  /** Browser RTP decoder output. Draw synchronously without copying pixels. */
+  kind: "rtc";
+  image: HTMLVideoElement;
+  width: number;
+  height: number;
+  bytes: number;
+} | {
   /** `raw` = RGBA the backend already decoded (paint it, no codec). */
   kind: "jpeg" | "h264" | "raw";
   /** H.264: this unit is an IDR — a safe decoder entry point. */

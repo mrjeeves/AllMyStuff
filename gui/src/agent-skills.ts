@@ -16,5 +16,5 @@ export type AgentSkillIntegration = {
   path: string;
 };
 
-export const agentSkillSource = "https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md";
+export const agentSkillSource = "https://allmystuff.works/SKILL.md";
 export const agentSetupPrompt = `Install the AllMyStuff skill from ${agentSkillSource} for this agent. If already installed, compare it with the source and preserve local edits. Once loaded, check which devices I can reach from here. Ask before installing software or changing access.`;

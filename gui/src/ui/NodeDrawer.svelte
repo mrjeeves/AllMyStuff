@@ -1,4 +1,8 @@
 <script lang="ts">
+  import DeviceArt from "./DeviceArt.svelte";
+  import Icon from "./tasks/Icon.svelte";
+  import KvmControls from "./KvmControls.svelte";
+  import { deviceArt, appearance } from "../device-appearance.svelte";
   import DeviceSites from "./DeviceSites.svelte";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
@@ -25,7 +29,6 @@
   // The single derived standing — every section and button below reads it, so
   // the drawer can't contradict the graph (or itself).
   const st = $derived(node ? app.standingOf(node) : null);
-  const shared = $derived(st?.kind === "shared");
   // A device on the mesh that isn't running AllMyStuff: nothing to wire.
   const meshonly = $derived(!!st && !st.app);
   // A remote machine you can open a console session on.
@@ -124,17 +127,7 @@
   /** The KVM (if any) controlling *this* (non-KVM) machine — drives the
    *  "Controlled by KVM <label>" affordance shown on the target node. */
   const controllingKvm = $derived(node && !isKvm ? app.kvmAttachedTo(node.id) ?? null : null);
-  /** The candidate machines this KVM can be pointed at. */
-  const kvmTargets = $derived(node && isKvm ? app.kvmAttachTargets(node.id) : []);
-  /** The attach picker's draft target — defaults to the KVM's owner. */
-  let kvmTarget = $state("");
-  $effect(() => {
-    // Re-default the picker whenever the shown KVM changes.
-    kvmTarget = node && isKvm ? app.kvmDefaultTarget(node.id) ?? "" : "";
-  });
-  /** Whether the "are you absolutely sure?" Detach confirmation is showing. */
-  let detachConfirm = $state(false);
-  /** Whether the Unclaim confirmation is showing (same scrim/popup chrome). */
+  /** Whether the Unclaim confirmation is showing. */
   let unclaimConfirm = $state(false);
   /** Two-step arm for "Forget this node" — a second click confirms, so a
    *  stray tap can't drop a device off the graph. */
@@ -142,7 +135,6 @@
   $effect(() => {
     // A fresh selection clears any half-finished confirmation.
     void node?.id;
-    detachConfirm = false;
     unclaimConfirm = false;
     forgetArmed = false;
   });
@@ -157,11 +149,6 @@
       forgetArmed = true;
       setTimeout(() => (forgetArmed = false), 3500);
     }
-  }
-  function doDetach() {
-    if (!node) return;
-    void app.detachKVM(node.id);
-    detachConfirm = false;
   }
   function doUnclaim() {
     if (!node) return;
@@ -344,9 +331,7 @@
           tabindex="-1"
           aria-hidden="true">‹</button
         >
-        <span class="rail-avatar" aria-hidden="true"
-          >{meshonly ? "📡" : shared ? "🧑" : node.kind === "this" ? "💻" : "🖥"}</span
-        >
+        <span class="rail-avatar" aria-hidden="true"><DeviceArt art={deviceArt(node)}/></span>
         {#if !isLocalFallback}
           <button
             class="rail-btn rail-btn-action"
@@ -372,7 +357,8 @@
       ></div>
       <div class="drawer-body">
         <header class="head">
-      <span class="avatar">{!st || !st.app ? "📡" : st.shared ? "🧑" : st.self ? "💻" : "🖥"}</span>
+      <button class="avatar" title="Customize icon and colors" aria-label="Edit device appearance"
+        onclick={() => appearance.editing = node}><DeviceArt art={deviceArt(node)}/></button>
       <div class="title">
         <div class="name">{displayName(node)}</div>
         <div class="kindline">
@@ -391,7 +377,7 @@
             {:else if !st.self}
               <span class="pill soft">unclaimed</span>
             {/if}
-            {#if st.inFleet}<span class="pill fleet" title="In your fleet · {st.role}">🔗 {st.role}</span>{/if}
+            {#if st.inFleet}<span class="pill fleet" title="In your fleet · {st.role}">{st.role}</span>{/if}
           {/if}
           <span class="state" class:on={node.online}>{node.online ? "online" : "offline"}</span>
         </div>
@@ -413,44 +399,6 @@
       {/if}
     </header>
 
-    {#if node.summary}
-      <section class="stats">
-        <div class="stat"><span>System</span><b>{node.summary.os}</b></div>
-        {#if node.summary.product}
-          <!-- The machine's model — what identifies a CEC customer's box; it
-               rides presence from the far node's DMI product field. -->
-          <div class="stat"><span>Model</span><b>{node.summary.product}</b></div>
-        {/if}
-        <div class="stat"><span>Chip</span><b>{node.summary.cpu}</b></div>
-        <div class="stat"><span>Memory</span><b>{humanBytes(node.summary.ram_bytes)}</b></div>
-        <div class="stat"><span>Things</span><b>{node.summary.device_count}</b></div>
-      </section>
-    {/if}
-
-    <!-- Upgrade this machine: it's a fleet box running an AllMyStuff older
-         than the channel's latest release. The far side runs its own
-         self-updater and restarts; its next presence advert (the new
-         version) makes this button disappear. Fleet/owner only — the same
-         rule the far side enforces before acting. -->
-    {#if isKvm && node}
-      <button
-        class="btn console-open"
-        disabled={app.isKvmUpdating(node.id)}
-        title="Update this KVM's firmware, or reboot it when already current"
-        onclick={() => app.updateKvm(node.id)}
-      >
-        ⬆ {app.isKvmUpdating(node.id) ? "Updating…" : "Update"}
-      </button>
-    {:else if isRemoteApp && inMyFleet && app.upgradeAvailable(node)}
-      <button
-        class="btn console-open upgrade-open"
-        title="Update {displayName(node)} to {app.latestRelease} and restart it"
-        onclick={() => app.upgradeRemote(node.id)}
-      >
-        ⬆ Upgrade AllMyStuff
-      </button>
-    {/if}
-
     {#if cecPeer}
       <button
         class="btn primary console-open"
@@ -465,45 +413,125 @@
       </button>
     {:else if isRemoteApp && app.consoleAccess(node).remote}
       <button class="btn primary console-open" onclick={() => app.openConsole(node.id)}>
-        🖥 Remote Control
-      </button>
-    {/if}
-    {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote}
-      <button class="btn console-open" onclick={() => app.openToolbox(node.id)}>
-        Toolbox
+        <Icon name="remote"/> Remote Control
       </button>
     {/if}
 
-    {#if app.supportAllowed(node)}
-      <button class="btn console-open" onclick={() => app.openSupport(node.id)}>Support</button>
-    {/if}
-
-    <!-- Open the file manager: a finder-like view of that machine's disk,
-         over the mesh. Owner/fleet only — the same rule as the terminal,
-         enforced again on the far side. -->
-    {#if isRemoteApp && app.filesAllowed(node)}
-      <button class="btn console-open" onclick={() => app.openFiles(node.id)}>
-        🗂 Open Files
+    <div class="shortcuts">
+      {#if isRemoteApp && app.filesAllowed(node)}
+        <button class="btn" onclick={() => app.openFiles(node.id)}><Icon name="files"/>Files</button>
+      {/if}
+      {#if (isRemoteApp && app.terminalAllowed(node)) || (node.kind === "this" && app.localTerminalAllowed)}
+        <button class="btn" onclick={() => app.openTerminal(node.id)}><Icon name="terminal"/>Terminal</button>
+      {/if}
+      {#if !cecPeer && isRemoteApp && node.features?.includes("toolbox-v1") && app.consoleAccess(node).remote}
+        <button class="btn" onclick={() => app.openToolbox(node.id)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 8h18v12H3zM8 8V4h8v4M3 13h18M12 11v5"/></svg>
+          Toolbox
+        </button>
+      {/if}
+      {#if app.supportAllowed(node)}
+        <button class="btn" onclick={() => app.openSupport(node.id)}><Icon name="support"/>Support</button>
+      {/if}
+    </div>
+    <!-- Upgrade this machine: it's a fleet box running an AllMyStuff older
+         than the channel's latest release. The far side runs its own
+         self-updater and restarts; its next presence advert (the new
+         version) makes this button disappear. Fleet/owner only — the same
+         rule the far side enforces before acting. -->
+    {#if !app.isKvm(node) && isRemoteApp && inMyFleet && app.upgradeAvailable(node)}
+      <button
+        class="btn console-open upgrade-open"
+        title="Update {displayName(node)} to {app.latestRelease} and restart it"
+        onclick={() => app.upgradeRemote(node.id)}
+      >
+        ⬆ Upgrade AllMyStuff
       </button>
     {/if}
 
-    <!-- Open a terminal: a real shell on that machine, over the mesh.
-         Only for machines that advertise the feature *and* are effectively
-         yours (owner/fleet — the same rule the far side enforces). -->
-    {#if isRemoteApp && app.terminalAllowed(node)}
-      <button class="btn console-open" onclick={() => app.openTerminal(node.id)}>
-        📟 Open Terminal
-      </button>
+    {#if node && app.kvmDoors(node) && !app.browserWorkspace}
+      <section class="block kvm-section">
+        <h4>KVM</h4>
+        {#if node.kvm?.attachedTo}
+          {@const target = app.kvmTargetNode(node)}
+          <p class="kvm-note">
+            Controls <b>{target ? displayName(target) : "a machine"}</b>.
+          </p>
+        {:else}
+          <p class="kvm-note">Not pointed at any machine yet.</p>
+        {/if}
+        {#if node.kvm?.joiningMesh}
+          <!-- The device's own joining mesh — where it reappears after an
+               unclaim/reset, and the same name it shows on its screen. -->
+          <p class="kvm-note">
+            Joining mesh: <code class="kvm-mesh-id">{node.kvm.joiningMesh}</code>
+          </p>
+        {/if}
+        {#key node.id}
+          <KvmControls {node} inDrawer>
+            <button class="btn small primary" disabled={!node.online} onclick={() => app.openKVM(node.id)}>Web console</button>
+          </KvmControls>
+        {/key}
+        {#if kvmOwner}
+          <!-- Meshes shelf — the fleet owner's membership tool: every mesh
+               the KVM advertises it's on, with the fleet mesh locked (it's
+               governed by the fleet key) and the joining mesh tagged. -->
+          <div class="kvm-meshes">
+            <label class="kvm-attach-label" for="kvm-mesh-add">Meshes</label>
+            {#if node.kvm?.meshes?.length}
+              <ul class="kvm-mesh-list">
+                {#each node.kvm.meshes as m (m)}
+                  <li class="kvm-mesh-row">
+                    <code class="kvm-mesh-id">{m}</code>
+                    {#if app.kvmMeshIsFleet(m)}
+                      <span class="kvm-mesh-tag fleet" title="The fleet's own mesh: leave it by unclaiming the device">fleet</span>
+                    {:else}
+                      {#if m === node.kvm?.joiningMesh}
+                        <span class="kvm-mesh-tag" title="The device's own joining mesh">joining</span>
+                      {/if}
+                      <button
+                        class="kvm-mesh-x"
+                        title="Take this KVM off {m}"
+                        aria-label="Remove {displayName(node)} from {m}"
+                        onclick={() => app.kvmRemoveMesh(node.id, m)}
+                      >✕</button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="kvm-note">No meshes reported yet: the device advertises its list.</p>
+            {/if}
+            <div class="kvm-attach-row">
+              <input
+                id="kvm-mesh-add"
+                class="kvm-select"
+                type="text"
+                placeholder="mesh name (e.g. den-site-mesh)"
+                bind:value={meshDraft}
+                onkeydown={(e) => e.key === "Enter" && addMesh()}
+              />
+              <button class="btn small" disabled={!meshDraft.trim()} onclick={addMesh}>＋ Add</button>
+            </div>
+          </div>
+          <div class="kvm-detach">
+            <button class="btn small danger" onclick={() => (unclaimConfirm = true)}>Unclaim…</button>
+          </div>
+        {/if}
+      </section>
     {/if}
-
-    <!-- Open a terminal to *this* machine — the same mesh-native terminal
-         UI, but the shell runs right here over a loopback route (no peer).
-         It's our own machine, so there's no support/ownership gate; only a
-         live backend is needed to carry it. -->
-    {#if node.kind === "this" && app.localTerminalAllowed}
-      <button class="btn console-open" onclick={() => app.openTerminal(node.id)}>
-        📟 Open Terminal
-      </button>
+    {#if node.summary}
+      <section class="stats">
+        <div class="stat"><span>System</span><b>{node.summary.os}</b></div>
+        {#if node.summary.product}
+          <!-- The machine's model — what identifies a CEC customer's box; it
+               rides presence from the far node's DMI product field. -->
+          <div class="stat"><span>Model</span><b>{node.summary.product}</b></div>
+        {/if}
+        <div class="stat"><span>Chip</span><b>{node.summary.cpu}</b></div>
+        <div class="stat"><span>Memory</span><b>{humanBytes(node.summary.ram_bytes)}</b></div>
+        <div class="stat"><span>Things</span><b>{node.summary.device_count}</b></div>
+      </section>
     {/if}
 
     <!-- Fleet controls — always present for your own machines and fleet
@@ -836,108 +864,6 @@
       </section>
     {/if}
 
-    <!-- KVM appliance section — for a KVM you own. The same quick actions as
-         the graph drawer, plus the buried, confirm-gated Detach at the very
-         bottom (detaching strips a machine of its out-of-band access). -->
-    {#if isKvm && node}
-      <section class="block kvm-section">
-        <h4>KVM</h4>
-        {#if node.kvm?.attachedTo}
-          {@const target = app.kvmTargetNode(node)}
-          <p class="kvm-note">
-            Controls <b>{target ? displayName(target) : "a machine"}</b>.
-          </p>
-        {:else}
-          <p class="kvm-note">Not pointed at any machine yet.</p>
-        {/if}
-        {#if node.kvm?.joiningMesh}
-          <!-- The device's own joining mesh — where it reappears after an
-               unclaim/reset, and the same name it shows on its screen. -->
-          <p class="kvm-note">
-            Joining mesh: <code class="kvm-mesh-id">{node.kvm.joiningMesh}</code>
-          </p>
-        {/if}
-        <div class="kvm-actions">
-          <!-- The KVM's web UI, over the sites proxy — the globe/Sites
-               affordance. Its native screen + keyboard console is the separate
-               "🖥 Remote Control" button above (the generic one every machine
-               gets), so this globe stays the web-UI front door. -->
-          <button class="btn small primary" onclick={() => app.openKVM(node.id)}>🌐 Open KVM</button>
-          <button class="btn small" onclick={() => app.openKvmWifi(node.id)}>⌁ Wi-Fi</button>
-          <button class="btn small" title="Wake with a Shift key press" onclick={() => app.kvmFeature(node.id, "wake")}>⌨ Wake</button>
-          <button class="btn small" title="Pulse the power button" onclick={() => app.kvmFeature(node.id, "short")}>⏻ Short press</button>
-          <button class="btn small" title="Hold the power button for 12 seconds" onclick={() => app.kvmFeature(node.id, "long")}>⏻ Long press</button>
-          <button class="btn small" onclick={() => app.kvmFeature(node.id, "reset")}>↻ Reset</button>
-        </div>
-        <div class="kvm-attach">
-          {#if kvmTargets.length === 0}
-            <p class="kvm-note">No machines of yours to attach to yet.</p>
-          {:else}
-            <label class="kvm-attach-label" for="kvm-target">Point this KVM at</label>
-            <div class="kvm-attach-row">
-              <select id="kvm-target" class="kvm-select" bind:value={kvmTarget}>
-                {#each kvmTargets as t (t.id)}
-                  <option value={t.id}>{displayName(t)}</option>
-                {/each}
-              </select>
-              <button class="btn small" disabled={!kvmTarget} onclick={() => kvmTarget && app.attachKVM(node.id, kvmTarget)}>🔗 Attach</button>
-            </div>
-          {/if}
-        </div>
-        {#if kvmOwner}
-          <!-- Meshes shelf — the fleet owner's membership tool: every mesh
-               the KVM advertises it's on, with the fleet mesh locked (it's
-               governed by the fleet key) and the joining mesh tagged. -->
-          <div class="kvm-meshes">
-            <label class="kvm-attach-label" for="kvm-mesh-add">Meshes</label>
-            {#if node.kvm?.meshes?.length}
-              <ul class="kvm-mesh-list">
-                {#each node.kvm.meshes as m (m)}
-                  <li class="kvm-mesh-row">
-                    <code class="kvm-mesh-id">{m}</code>
-                    {#if app.kvmMeshIsFleet(m)}
-                      <span class="kvm-mesh-tag fleet" title="The fleet's own mesh: leave it by unclaiming the device">fleet</span>
-                    {:else}
-                      {#if m === node.kvm?.joiningMesh}
-                        <span class="kvm-mesh-tag" title="The device's own joining mesh">joining</span>
-                      {/if}
-                      <button
-                        class="kvm-mesh-x"
-                        title="Take this KVM off {m}"
-                        aria-label="Remove {displayName(node)} from {m}"
-                        onclick={() => app.kvmRemoveMesh(node.id, m)}
-                      >✕</button>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {:else}
-              <p class="kvm-note">No meshes reported yet: the device advertises its list.</p>
-            {/if}
-            <div class="kvm-attach-row">
-              <input
-                id="kvm-mesh-add"
-                class="kvm-select"
-                type="text"
-                placeholder="mesh name (e.g. den-site-mesh)"
-                bind:value={meshDraft}
-                onkeydown={(e) => e.key === "Enter" && addMesh()}
-              />
-              <button class="btn small" disabled={!meshDraft.trim()} onclick={addMesh}>＋ Add</button>
-            </div>
-          </div>
-        {/if}
-        <!-- Detach + Unclaim live at the very bottom, behind annoying
-             confirms. Unclaim is the bigger hammer: the device forgets its
-             owner and fleet and resets to its joining mesh in claim mode. -->
-        <div class="kvm-detach">
-          <button class="btn small danger" onclick={() => (detachConfirm = true)}>Detach</button>
-          {#if kvmOwner}
-            <button class="btn small danger" onclick={() => (unclaimConfirm = true)}>Unclaim…</button>
-          {/if}
-        </div>
-      </section>
-    {/if}
     {/if}
 
     <!-- Forget this node — in every node's gear. Drops it from the graph +
@@ -958,31 +884,6 @@
       </div>
     {/if}
   </aside>
-
-  {#if detachConfirm && node}
-    <div class="kvm-scrim">
-      <button class="kvm-backdrop" onclick={() => (detachConfirm = false)} aria-label="Cancel"></button>
-      <div class="kvm-popup" role="dialog" aria-modal="true" aria-label="Detach this KVM" tabindex="-1">
-        <header class="kvm-modal-head">
-          <span class="kvm-mark" aria-hidden="true">!</span>
-          <div class="kvm-modal-text">
-            <div class="kvm-modal-title">Are you absolutely sure?</div>
-            <div class="kvm-modal-sub">{displayName(node)}</div>
-          </div>
-        </header>
-        <p class="kvm-modal-lead">
-          Detaching removes this machine's out-of-band screen &amp; keyboard. You
-          won't be able to reach it through the KVM until you attach it again :
-          including when its own agent is down (a crashed OS, a BIOS screen, a
-          headless box). This is exactly the case the KVM is there for.
-        </p>
-        <footer class="kvm-modal-foot">
-          <button class="btn small" onclick={() => (detachConfirm = false)}>Keep it attached</button>
-          <button class="btn small danger" onclick={doDetach}>Yes, detach it</button>
-        </footer>
-      </div>
-    </div>
-  {/if}
 
   {#if unclaimConfirm && node}
     <div class="kvm-scrim">
@@ -1109,7 +1010,7 @@
     z-index: 0;
   }
   .rail-avatar {
-    font-size: calc(1.35 * var(--ui-font-unit, 1rem));
+    width:26px; height:24px;
     line-height: 1;
   }
   .rail-btn {
@@ -1135,19 +1036,24 @@
     }
   }
   .head {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.6rem;
-    margin-bottom: 0.9rem;
+    position:relative; display:flex; flex-direction:column; align-items:center;
+    gap:.5rem; margin-bottom:1rem; text-align:center;
   }
+  .head .x { position:absolute; top:0; right:0; }
+  .head .collapse { right:auto; left:0; }
   .avatar {
-    font-size: calc(1.7 * var(--ui-font-unit, 1rem));
-    line-height: 1;
+    width:90px; height:76px; padding:0; background:transparent; border:none;
+    cursor:pointer; filter:drop-shadow(0 6px 16px var(--accent-soft));
   }
-  .title {
-    flex: 1;
-    min-width: 0;
-  }
+  .avatar:hover { filter:drop-shadow(0 4px 14px var(--accent)); }
+  .title { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+  .console-open.primary { justify-content:center; }
+  .kindline,.netline { justify-content:center; }
+  .shortcuts { display:flex; flex-wrap:wrap; gap:6px; }
+  .shortcuts:not(:empty) { margin-bottom:.8rem; }
+  .shortcuts .btn:only-child { flex-direction:row; padding:.5rem; }
+  .shortcuts .btn { display:flex; flex:1 0 4.5rem; flex-direction:column; justify-content:center;
+    gap:6px; padding:.7rem .3rem; border-radius:9px; font-size:calc(.78 * var(--ui-font-unit, 1rem)); }
   .name {
     font-weight: 700;
     font-size: calc(1.1 * var(--ui-font-unit, 1rem));
@@ -1321,27 +1227,10 @@
   .x:hover {
     background: var(--line-strong);
   }
-  .stats {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.5rem;
-    margin-bottom: 0.8rem;
-  }
-  .stat {
-    background: var(--surface-2);
-    border-radius: var(--r-sm);
-    padding: 0.5rem 0.6rem;
-  }
-  .stat span {
-    display: block;
-    font-size: calc(0.66 * var(--ui-font-unit, 1rem));
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--ink-faint);
-  }
-  .stat b {
-    font-size: calc(0.86 * var(--ui-font-unit, 1rem));
-  }
+  .stats { border-top:1px solid var(--line); margin:.8rem 0; padding-top:.6rem; }
+  .stat { display:grid; grid-template-columns:30% 1fr; gap:10px; padding:.32rem 0; }
+  .stat span { font-size:calc(.8 * var(--ui-font-unit, 1rem)); color:var(--ink-soft); }
+  .stat b { font-size:calc(.84 * var(--ui-font-unit, 1rem)); overflow-wrap:anywhere; }
   .rescan {
     margin-bottom: 0.8rem;
   }
@@ -1659,9 +1548,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem;
-  }
-  .kvm-attach {
-    margin-top: 0.55rem;
   }
   .kvm-attach-label {
     display: block;

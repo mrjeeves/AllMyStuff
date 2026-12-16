@@ -180,8 +180,8 @@ starts the desktop app or the installed headless node as appropriate.
 
 **Ask your agent to work on the computer that has the files, runs the
 service or needs help.** It can read logs in a remote terminal, map a
-project folder as a local drive, send a file in encrypted chat or help
-someone through an approved remote desktop session.
+project folder as a local drive, send a file in [chat with hybrid post-quantum
+encryption](docs/CHAT.md), or help someone through an approved remote desktop session.
 
 Start with the skill, even before installing AllMyStuff. You don't need
 to set up Tailscale, configure a VPN or create an AllMyStuff account.

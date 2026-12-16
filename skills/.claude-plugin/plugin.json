@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.5.7",
-  "description": "Run commands on a remote computer, map its folders as local drives, share files in encrypted chat and provide remote support with screen control. No VPN or AllMyStuff account required.",
+  "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required.",
   "author": {
     "name": "Chris Paul",
     "url": "https://allmystuff.works"

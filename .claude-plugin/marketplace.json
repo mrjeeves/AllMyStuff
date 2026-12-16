@@ -8,8 +8,8 @@
     {
       "name": "allmystuff",
       "source": "./skills",
-      "description": "Run commands on a remote computer, map its folders as local drives, share files in encrypted chat and provide remote support with screen control. No VPN or AllMyStuff account required."
+      "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required."
     }
   ],
-  "description": "Remote terminal, mapped drives, encrypted chat and remote support."
+  "description": "Remote terminal, mapped drives, chat with hybrid post-quantum encryption and remote support."
 }

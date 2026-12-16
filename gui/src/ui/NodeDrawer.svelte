@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fleetManagement } from "../tauri";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
   import KvmControls from "./KvmControls.svelte";
@@ -453,6 +454,12 @@
       </button>
     {/if}
 
+    {#if node && app.managedAccess(node.id)}
+      <section class="block">
+        <h4>Managed device</h4>
+        <button class="btn small" onclick={()=>fleetManagement({kind:"disconnect",device:node!.id}).catch(e=>app.toast("warn",String(e)))}>Disconnect device</button>
+      </section>
+    {/if}
     {#if node && app.kvmDoors(node) && !app.browserWorkspace}
       <section class="block kvm-section">
         <h4>KVM</h4>

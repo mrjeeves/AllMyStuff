@@ -99,6 +99,9 @@ mod toolbox_mesh;
 mod fleetfiles_sync;
 mod inventory_cache;
 mod management;
+pub(crate) fn managed_network(id: &str) -> bool {
+    management::reserved(id)
+}
 
 pub struct Mesh {
     client: Arc<ControlClient>,
@@ -2050,7 +2053,11 @@ impl State {
                 }
             }
         }
-        self.network = self.networks.first().cloned();
+        self.network = self
+            .networks
+            .iter()
+            .find(|n| !management::reserved(n))
+            .cloned();
         self.networks.clone()
     }
 
@@ -3408,6 +3415,9 @@ impl Mesh {
         let networks = { self.state.lock().networks.clone() };
         let mut local_claim_peers = None;
         for network in networks {
+            if management::control_only(&network) {
+                continue;
+            }
             let Ok(resp) = self
                 .client
                 .request(&Request::PeersList {
@@ -3517,6 +3527,7 @@ impl Mesh {
                     let network = st.peer_networks.get(peer)?;
                     (network != LOCAL_CLAIM_NETWORK_ID
                         && !crate::cec::is_cec_network(network)
+                        && !management::reserved(network)
                         && !direct::managed(network)
                         && st.networks.contains(network))
                     .then(|| (peer.clone(), network.clone()))
@@ -3990,6 +4001,9 @@ impl Mesh {
         }
 
         self.direct_restore().await;
+        if let Err(e) = self.restore_manager_bridges().await {
+            tracing::warn!("Manager mesh: {e}");
+        }
 
         // CEC hygiene: the daemon persists CEC rooms and auto-rejoins them,
         // so a crash mid-ask (or an exit with the queue view armed) leaves
@@ -4064,6 +4078,7 @@ impl Mesh {
             loop {
                 tokio::time::sleep(SWEEP).await;
                 let Some(mesh) = mesh.upgrade() else { break };
+                mesh.expire_managed();
                 // NOTE: no `is_technician` skip here. That early-out assumed a
                 // technician node hosts nothing consent-gated — but the role
                 // flips permanently on the first dial, and a DUAL-ROLE node
@@ -4557,7 +4572,7 @@ impl Mesh {
             },
         });
         for network in networks {
-            if direct::managed(&network) {
+            if direct::managed(&network) || management::reserved(&network) {
                 continue;
             }
             let _ = self
@@ -4580,6 +4595,9 @@ impl Mesh {
         // a passive clock-skew sample (see NodeProfile::sent_at).
         profile.sent_at = unix_now_ms();
         for network in networks {
+            if management::reserved(&network) {
+                continue;
+            }
             if direct::managed(&network) {
                 for peer in self.direct.targets(&network) {
                     self.send_presence_to_on_network(&peer, &network).await;
@@ -4743,7 +4761,14 @@ impl Mesh {
                             // below — only the outreach is withheld.)
                             let gated = crate::cec::is_cec_network(event_network)
                                 && !self.cec.relationship_with(device);
-                            if !gated
+                            if management::reserved(event_network) {
+                                if !management::control_only(event_network)
+                                    && self.manager_mesh_peer(event_network, device)
+                                {
+                                    self.send_presence_to_on_network(device, event_network)
+                                        .await;
+                                }
+                            } else if !gated
                                 && (!direct::managed(event_network)
                                     || self.direct.permits(event_network, device))
                             {
@@ -4832,6 +4857,18 @@ impl Mesh {
         network: String,
         payload: Value,
     ) {
+        if management::reserved(&network) {
+            if !self.manager_mesh_peer(&network, &from) {
+                return;
+            }
+            if management::control_only(&network) {
+                if channel != management::CHANNEL {
+                    return;
+                }
+            } else if !matches!(channel, CHANNEL_CONTROL | CHANNEL_PRESENCE | CHANNEL_MEDIA) {
+                return;
+            }
+        }
         if direct::managed(&network) && !self.direct.permits(&network, &from) {
             return;
         }
@@ -5005,6 +5042,14 @@ impl Mesh {
                     {
                         // An older client may have replaced a newer build.
                         self.state.lock().inventory_cache.forget(&from);
+                    }
+                    if management::reserved(&network) {
+                        if !same_node(profile.node.as_str(), &from) {
+                            return;
+                        }
+                        profile.owner = None;
+                        profile.kvm = None;
+                        profile.claimable = false;
                     }
                     if direct::managed(&network) {
                         if !same_node(profile.node.as_str(), &from) {
@@ -5262,7 +5307,7 @@ impl Mesh {
             }
             CHANNEL_CONTROL => {
                 if let Ok(msg) = serde_json::from_value::<ControlMessage>(payload) {
-                    if direct::managed(&network)
+                    if (direct::managed(&network) || management::reserved(&network))
                         && matches!(
                             &msg,
                             ControlMessage::Ownership(_) | ControlMessage::Share(_)
@@ -8733,6 +8778,7 @@ impl Mesh {
             "routes": routes,
             "shares": shares,
             "direct": self.direct.snapshot(),
+            "managed_devices":self.management.access.snapshot(),
             "device_styles": self.device_styles(&me),
             "site_state": {
                 "exposed": self.sites.exposed_map(),
@@ -11089,6 +11135,10 @@ impl Mesh {
             drive_relationship_peer
         } else {
             self.sender_may_control(from.as_str())
+                || (matches!(
+                    &message,
+                    AppControl::Restart | AppControl::RestartDevice | AppControl::Upgrade
+                ) && self.management.access.authorized(from.as_str()))
         };
         if !authorized {
             tracing::warn!(
@@ -12906,6 +12956,7 @@ impl Mesh {
                 id != LOCAL_CLAIM_NETWORK_ID
                     && !id.starts_with("amsclaim-")
                     && !crate::cec::is_cec_network(id)
+                    && !management::reserved(id)
                     && !direct::managed(id)
                     && st.networks.contains(id)
             });
@@ -13407,7 +13458,10 @@ impl Mesh {
                 // CEC owns its admission policy. The public area and queue are
                 // signaling-only; selected customer rooms opt into admission
                 // explicitly. Never auto-open any of them here.
-                if crate::cec::is_cec_network(nid) || direct::managed(nid) {
+                if management::reserved(nid)
+                    || crate::cec::is_cec_network(nid)
+                    || direct::managed(nid)
+                {
                     return false;
                 }
                 // Never auto-open the fleet's closed mesh — its members are the
@@ -13865,6 +13919,14 @@ impl Mesh {
         // pre-gate session.)
         if crate::cec::is_cec_network(network) && !self.cec.relationship_with(peer) {
             return;
+        }
+        if management::reserved(network) {
+            if management::control_only(network) || !self.manager_mesh_peer(network, peer) {
+                return;
+            }
+            profile.owner = None;
+            profile.claimable = false;
+            profile.kvm = None;
         }
         if direct::managed(network) {
             if !self.direct.permits(network, peer) {
@@ -14507,6 +14569,9 @@ impl Mesh {
         ];
         for network in networks {
             for channel in channels {
+                if management::control_only(network) && channel != management::CHANNEL {
+                    continue;
+                }
                 // A failed subscribe used to be discarded (`let _ =`) —
                 // and one transient refusal meant presence/control/media on
                 // that network were dead for the whole session, silently:
@@ -18341,7 +18406,7 @@ impl Mesh {
                 // The full service inventory is management data for a
                 // co-owned machine. A curated cross-fleet site grant must not
                 // widen into permission to enumerate every local listener.
-                if !self.sender_may_control(from) {
+                if !self.sender_may_control(from) && !self.management.access.authorized(from) {
                     tracing::warn!("site list from {} refused: not owner/fleet", short_id(from));
                     return;
                 }
@@ -18387,7 +18452,7 @@ impl Mesh {
                 );
             }
             SiteControl::SetExposed { exposed } => {
-                if !self.sender_may_control(from) {
+                if !self.sender_may_control(from) && !self.management.access.authorized(from) {
                     tracing::warn!(
                         "site set-exposed from {} refused: not owner/fleet",
                         short_id(from)
@@ -19868,9 +19933,9 @@ impl Mesh {
     /// through"). A grant authorizes only its own plane — a control grant never
     /// opens a shell, a files grant never injects — and the owner/fleet check
     /// runs first, so this only ever *widens* access to exactly who the owner
-    /// chose, never narrows the existing owner/fleet path. Config writes
-    /// (`SetExposed`) and the `Upgrade` command deliberately stay
-    /// owner/fleet-only and keep calling [`Self::sender_may_control`] directly.
+    /// chose, never narrows the existing owner/fleet path. A current manager
+    /// lease authorizes device tools without changing fleet membership.
+    /// Site changes and upgrades check that lease at their own entry points.
     ///
     /// `eval_cec_grant` selects the CEC arm: `true` evaluates the customer's
     /// live consent grant (admission / sweep); `false` trusts an already-admitted
@@ -19879,7 +19944,7 @@ impl Mesh {
     /// to the `Control` capability; screen *viewing* is gated separately at the
     /// Display offer and by the sweep.
     fn may_drive(&self, sender: &str, plane: DrivePlane, eval_cec_grant: bool) -> bool {
-        if self.sender_may_control(sender) {
+        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
             return true;
         }
         // CEC Support: a dialed technician holds no fleet membership, so the
@@ -19992,7 +20057,7 @@ impl Mesh {
             display.from = format!("{node}:screen").into();
             return self.sender_may_source_media(sender, &display);
         }
-        if self.sender_may_control(sender) {
+        if self.sender_may_control(sender) || self.management.access.authorized(sender) {
             return true;
         }
         // A dialed CEC technician holds no fleet membership; their authority to
@@ -22834,6 +22899,10 @@ impl Mesh {
             &st.networks,
         )
         .into_iter()
+        .filter(|network| {
+            !management::control_only(network)
+                && (!management::reserved(network) || self.manager_mesh_peer(network, peer))
+        })
         .filter(|network| !direct::managed(network) || self.direct.permits(network, peer))
         .collect()
     }

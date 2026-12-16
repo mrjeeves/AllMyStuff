@@ -1,6 +1,3 @@
-// The graph asks the native fleet settings provider for verified navigation
-// targets. Receiving a shortcut never grants permissions to a device.
-export const fleetControlsKey = Symbol("fleet controls");
 export type FleetRole = "owner" | "manager" | "member";
 export type FleetControl = {
   fleet: string;
@@ -8,7 +5,6 @@ export type FleetControl = {
   open: () => void;
 };
 export type VisibleFleet = { key: string; ids: string[] };
-export type FleetControls = (visible: () => VisibleFleet[]) => () => ReadonlyMap<string, FleetControl>;
 
 // Direct connections hide the remote fleet ID. Match their actual signed
 // device IDs. A mesh profile alone, or a matching display name, is insufficient.

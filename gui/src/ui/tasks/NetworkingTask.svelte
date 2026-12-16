@@ -4,6 +4,7 @@
   import { isTauri } from "../../tauri";
   import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
   import Icon from "./Icon.svelte";
+  import ManagerMeshes from "../settings/ManagerMeshes.svelte";
   import MeshSettings from "../settings/MeshSettings.svelte";
   import VenueSettings from "../settings/VenueSettings.svelte";
 
@@ -165,6 +166,10 @@
       <p>No meshes configured on this device.</p>
     {/each}
   </section>
+
+  {#if !app.browserWorkspace && app.backendConnected && (app.myFleetRole==="owner" || app.myFleetRole==="manager")}
+    {#key app.localId + ":" + app.ownedFleet?.key}<ManagerMeshes/>{/key}
+  {/if}
 
   <section aria-label="Venues" class="venues">
     <header>

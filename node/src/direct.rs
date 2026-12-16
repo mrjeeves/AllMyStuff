@@ -729,7 +729,7 @@ impl Mesh {
 
     // The numbered room is just the introduction. Never remove a room
     // belonging to an independent Support dial, or our own listener.
-    async fn release_intro(self: &Arc<Self>, peer: &str) {
+    pub(super) async fn release_intro(self: &Arc<Self>, peer: &str) {
         let network = room(peer);
         if self.direct_me().is_ok_and(|k| room(&k) == network)
             || self

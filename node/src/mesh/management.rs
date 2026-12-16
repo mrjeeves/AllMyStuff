@@ -3,7 +3,12 @@
 //! The source owner vouches for its own signed roles. Each further hop is
 //! always manager-level. No delegated action can edit trust or assign owners.
 use super::*;
+mod access;
+mod bridge;
+use access::Access;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use bridge::Mode;
+pub(super) use bridge::{bridge as control_only, reserved};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -63,6 +68,12 @@ struct Link {
     // Set only for a grant. A return address confers no authority.
     issuer: String,
     include: bool,
+    #[serde(default)]
+    bridge: Mode,
+    // Earlier previews only promised roster changes. Never silently give
+    // those links a terminal, even if the viewer now supports device use.
+    #[serde(default)]
+    device_access: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -100,10 +111,26 @@ impl Book {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Admin {
     Settings,
-    Add { code: String, include: bool },
-    Include { id: String, include: bool },
-    Remove { id: String },
-    Forget { id: String },
+    Bridge {
+        id: String,
+        state: Mode,
+        number: Option<String>,
+    },
+    Add {
+        device_access: bool,
+        code: String,
+        include: bool,
+    },
+    Include {
+        id: String,
+        include: bool,
+    },
+    Remove {
+        id: String,
+    },
+    Forget {
+        id: String,
+    },
 }
 
 // No Debug here. A private remote claim ID must never be logged.
@@ -111,6 +138,8 @@ enum Admin {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Task {
     Browse,
+    Probe,
+    Access { access: Access },
     Promote { device: String },
     Demote { device: String },
     Evict { device: String },
@@ -151,6 +180,8 @@ impl Task {
     fn operation(&self) -> &'static str {
         match self {
             Self::Browse => "browse",
+            Self::Probe => "probe",
+            Self::Access { .. } => "device",
             Self::Promote { .. } => "promote",
             Self::Demote { .. } => "demote",
             Self::Evict { .. } => "evict",
@@ -175,6 +206,13 @@ impl Task {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestBody {
+    Host {
+        access: Access,
+        issuer: String,
+    },
+    End {
+        session: String,
+    },
     Admin {
         fleet: String,
         edit: Admin,
@@ -245,6 +283,10 @@ fn valid_id(id: &str) -> bool {
 
 type Pending = HashMap<(String, String), oneshot::Sender<Answer>>;
 pub(super) struct Management {
+    bridges: Mutex<HashMap<String, String>>,
+    networks: tokio::sync::Mutex<()>,
+    intros: tokio::sync::Mutex<()>,
+    pub(super) access: access::Sessions,
     pending: Mutex<Pending>,
     invite: Mutex<Option<(Instant, Invite)>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
@@ -254,6 +296,10 @@ pub(super) struct Management {
 impl Default for Management {
     fn default() -> Self {
         Self {
+            bridges: Default::default(),
+            networks: Default::default(),
+            intros: Default::default(),
+            access: Default::default(),
             pending: Default::default(),
             invite: Default::default(),
             seen: Default::default(),
@@ -371,6 +417,12 @@ impl Mesh {
         Ok(home)
     }
     async fn manager_roles(&self, home: &Contact) -> Result<Roles, String> {
+        let roles = self.signed_roles(home).await?;
+        manager(&roles, &home.peer)?;
+        Ok(roles)
+    }
+
+    async fn signed_roles(&self, home: &Contact) -> Result<Roles, String> {
         let network = self.fleet_network_id().ok_or(STALE)?;
         let data = self
             .client
@@ -401,24 +453,32 @@ impl Mesh {
                 return Err(STALE.into());
             }
         }
-        manager(&roles, &home.peer)?;
         Ok(roles)
     }
 
-    async fn send_management(&self, network: &str, peer: &str, packet: &Packet) -> bool {
-        let Ok(payload) = serde_json::to_value(packet) else {
-            return false;
-        };
+    async fn send_management(
+        &self,
+        network: &str,
+        peer: &str,
+        packet: &Packet,
+    ) -> Result<bool, String> {
+        let payload = serde_json::to_value(packet).map_err(|_| STALE)?;
         let request = Request::ChannelSendTo {
             network: network.into(),
             channel: CHANNEL.into(),
             peer: peer.into(),
             payload,
         };
-        matches!(self.client.request(&request).await, Ok(r) if r.ok)
+        // A daemon refusal means no channel was available. A lost IPC
+        // response is ambiguous, so never redispatch on another network.
+        self.client
+            .request(&request)
+            .await
+            .map(|r| r.ok)
+            .map_err(|_| "Couldn’t confirm delivery. Refresh before trying again.".into())
     }
 
-    async fn call_manager(&self, peer: &str, body: RequestBody) -> Answer {
+    async fn call_manager(self: &Arc<Self>, peer: &str, body: RequestBody) -> Answer {
         let nonce = random_id()?;
         let key = (peer.to_string(), nonce.clone());
         let timeout = body.timeout();
@@ -433,18 +493,7 @@ impl Mesh {
             }
         }
         let _guard = Guard(&self.management.pending, key);
-        let send = async {
-            self.ensure_peer_link(peer).await;
-            for network in self.peer_network_candidates(peer) {
-                if self.send_management(&network, peer, &packet).await {
-                    return rx.await.map_err(|_| "Manager disconnected")?;
-                }
-            }
-            Err("Can't reach the signing device. Check that it's online and connected.".into())
-        };
-        tokio::time::timeout(timeout, send)
-            .await
-            .map_err(|_| "No reply. Check both devices and refresh before trying again.")?
+        self.send_manager_request(peer, &packet, rx, timeout).await
     }
 
     pub(super) fn receive_management(
@@ -475,7 +524,12 @@ impl Mesh {
                 }
                 return;
             }
-            Packet::Ask { nonce, body } => (nonce, body),
+            Packet::Ask { nonce, body } => {
+                if matches!(body, RequestBody::Host { .. }) && !self.is_fleet_network(&network) {
+                    return;
+                }
+                (nonce, body)
+            }
         };
         if !valid_id(&nonce) {
             return;
@@ -498,7 +552,8 @@ impl Mesh {
         crate::spawn(async move {
             let _permit = permit;
             let result = mesh.answer_management(&peer, body).await;
-            mesh.send_management(&network, &peer, &Packet::Reply { nonce, result })
+            let _ = mesh
+                .send_management(&network, &peer, &Packet::Reply { nonce, result })
                 .await;
         });
     }
@@ -508,6 +563,16 @@ impl Mesh {
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Local {
             Invite,
+            Bridges,
+            Connect {
+                gateway: String,
+                route: Vec<String>,
+                destination: String,
+                device: String,
+            },
+            Disconnect {
+                device: String,
+            },
             Cancel,
             Preview {
                 code: String,
@@ -525,10 +590,27 @@ impl Mesh {
         let home = self.manager_home()?;
         let (gateway, body) =
             match serde_json::from_value(input).map_err(|_| "Invalid management command")? {
+                Local::Bridges => {
+                    self.manager_roles(&home).await?;
+                    let book = load(&home)?;
+                    return Ok(json!({"grants":book.grants,"destinations":book.destinations}));
+                }
+                Local::Connect {
+                    gateway,
+                    route,
+                    destination,
+                    device,
+                } => {
+                    return self
+                        .connect_managed(gateway, route, destination, device)
+                        .await
+                }
+                Local::Disconnect { device } => return self.disconnect_managed(&device).await,
                 Local::Invite => {
                     if manager(&self.manager_roles(&home).await?, &home.peer)? {
                         return Err(DENIED.into());
                     }
+                    self.manager_listen().await?;
                     let ticket = Invite {
                         contact: home,
                         secret: random_id()?,
@@ -590,6 +672,10 @@ impl Mesh {
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
         let (via, mut route, task, as_manager) = match body {
+            RequestBody::End { session } => return self.end_access(from, &session).await,
+            RequestBody::Host { access, issuer } => {
+                return self.accept_access(&home, from, &issuer, access).await
+            }
             RequestBody::Pair {
                 ticket,
                 destination,
@@ -619,12 +705,20 @@ impl Mesh {
                         id,
                         contact: destination,
                         issuer: String::new(),
+                        bridge: Mode::On,
+                        device_access: true,
                         include: false,
                     },
                     false,
                 )?;
                 save(&book)?;
                 slot.take();
+                let mesh = self.clone();
+                crate::spawn(async move {
+                    if let Err(e) = mesh.restore_manager_bridges().await {
+                        tracing::warn!("Manager mesh: {e}");
+                    }
+                });
                 return Ok(json!(home));
             }
             RequestBody::Admin { fleet, edit } => {
@@ -633,7 +727,14 @@ impl Mesh {
                 }
                 return self.manage_links(&home, from, edit).await;
             }
-            RequestBody::Start { fleet, route, task } => {
+            RequestBody::Start {
+                fleet,
+                route,
+                mut task,
+            } => {
+                if let Task::Access { access } = &mut task {
+                    access.actor = from.to_string();
+                }
                 if fleet != home.fleet {
                     return Err(DENIED.into());
                 }
@@ -670,8 +771,17 @@ impl Mesh {
                 let book = load(&home)?;
                 let roles = self.manager_roles(&home).await?;
                 authorize(&book, &roles, from, &id, &via, is_manager)?;
+                if matches!(task, Task::Access { .. })
+                    && !book.grants.iter().any(|l| l.id == id && l.device_access)
+                {
+                    return Err("This older grant covers roster management only. Ask the owner to review and replace it for device access.".into());
+                }
                 if route.is_empty() {
                     task.check_destination(&home)?;
+                    if let Task::Access { access } = task {
+                        let link = book.grants.iter().find(|l| l.id == id).ok_or(DENIED)?;
+                        return self.issue_access(&home, link, &roles, access).await;
+                    }
                     tracing::info!(source=%short_id(from),via=via.len(), op=task.operation(),"delegated fleet management");
                     if let Task::ClaimById { code, .. } = &task {
                         let network = id_network(code)?;
@@ -692,6 +802,7 @@ impl Mesh {
                 if manager(&roles, &home.peer)? {
                     return Err(DENIED.into());
                 }
+                self.management.access.relay(&task, &id, from, from)?;
                 (via, route, task, true)
             }
         };
@@ -706,6 +817,9 @@ impl Mesh {
             return Err("This route returns to a fleet already visited".into());
         }
         let mut via = via;
+        self.management
+            .access
+            .relay(&task, &id, from, &link.contact.peer)?;
         via.push(home.fleet);
         self.call_manager(
             &link.contact.peer,
@@ -724,10 +838,17 @@ impl Mesh {
     async fn manage_links(self: &Arc<Self>, home: &Contact, from: &str, edit: Admin) -> Answer {
         let _guard = self.management.edit.lock().await;
         let roles = self.manager_roles(home).await?;
-        if manager(&roles, from)? {
+        let local_transport = from == home.peer && matches!(edit, Admin::Bridge { .. });
+        if manager(&roles, from)? && !local_transport {
             return Err("Only a direct owner can change external access".into());
         }
         let mut book = load(home)?;
+        let revoked = match &edit {
+            Admin::Remove { id } | Admin::Include { id, include: false } | Admin::Forget { id } => {
+                Some(id.clone())
+            }
+            _ => None,
+        };
         match edit {
             Admin::Settings => {
                 return Ok(
@@ -735,7 +856,14 @@ impl Mesh {
                 "inactive":book.grants.iter().filter(|l|role(&roles,&l.issuer)!=Some("owner")).map(|l|&l.id).collect::<Vec<_>>()}),
                 )
             }
-            Admin::Add { code, include } => {
+            Admin::Add {
+                code,
+                include,
+                device_access,
+            } => {
+                if !device_access {
+                    return Err("Review device access before granting manager rights.".into());
+                }
                 let ticket = Invite::decode(&code)?;
                 if ticket.contact.fleet == home.fleet || ticket.contact.peer == home.peer {
                     return Err("Choose a different fleet".into());
@@ -747,6 +875,8 @@ impl Mesh {
                         id: id.clone(),
                         contact: contact.clone(),
                         issuer: from.into(),
+                        bridge: Mode::On,
+                        device_access: true,
                         include,
                     },
                     true,
@@ -765,6 +895,7 @@ impl Mesh {
                     return Err(STALE.into());
                 }
             }
+            Admin::Bridge { id, state, number } => book.set_bridge(&id, state, number)?,
             Admin::Include { id, include } => {
                 let link = book.grants.iter_mut().find(|l| l.id == id).ok_or(STALE)?;
                 link.include = include;
@@ -773,10 +904,17 @@ impl Mesh {
             Admin::Remove { id } => book.grants.retain(|l| l.id != id),
             Admin::Forget { id } => book.destinations.retain(|l| l.id != id),
         }
-        if manager(&self.manager_roles(home).await?, from)? {
+        if manager(&self.manager_roles(home).await?, from)? && !local_transport {
             return Err(STALE.into());
         }
         save(&book)?;
+        drop(_guard);
+        if let Some(id) = revoked {
+            self.close_link_sessions(&id).await;
+        }
+        self.restore_manager_bridges()
+            .await
+            .map_err(|e| format!("Access saved. Bridge needs attention: {e}"))?;
         Ok(Value::Null)
     }
 
@@ -884,7 +1022,7 @@ impl Mesh {
             })
             .unwrap_or_default();
         let target = match &task {
-            Task::Browse => {
+            Task::Browse | Task::Probe => {
                 let mut list = Vec::with_capacity(devices.len());
                 for (id, (name, level)) in &devices {
                     let label = if !name.trim().is_empty() {
@@ -906,7 +1044,9 @@ impl Mesh {
                 };
                 return Ok(json!({"home":home,"devices":list,"destinations":destinations}));
             }
-            Task::ClaimOptions | Task::ClaimById { .. } => return Err(DENIED.into()),
+            Task::Access { .. } | Task::ClaimOptions | Task::ClaimById { .. } => {
+                return Err(DENIED.into())
+            }
             Task::Claim { device, .. }
             | Task::Promote { device }
             | Task::Demote { device }
@@ -977,7 +1117,8 @@ fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
         Task::Demote { .. } => role == "controller" && !fixed,
         Task::Evict { .. } => matches!(role, "member" | "controller"),
         Task::Claim { .. } => role == "available",
-        Task::Browse => true,
+        Task::Browse | Task::Probe => true,
+        Task::Access { .. } => false,
         Task::ClaimOptions | Task::ClaimById { .. } => false,
     }
 }
@@ -998,6 +1139,8 @@ mod tests {
             id: random_id().unwrap(),
             contact: fleet(i),
             issuer: "direct".into(),
+            bridge: Mode::On,
+            device_access: true,
             include: false,
         }
     }
@@ -1066,6 +1209,17 @@ mod tests {
         assert!(!test(&book, &via, false));
     }
 
+    #[test]
+    fn earlier_roster_only_links_never_silently_gain_device_access() {
+        let mut old = serde_json::to_value(link(4)).unwrap();
+        old.as_object_mut().unwrap().remove("device_access");
+        let l: Link = serde_json::from_value(old).unwrap();
+        assert!(!l.device_access);
+        assert!(
+            serde_json::from_value::<Admin>(json!({"op":"add","code":"old","include":false}))
+                .is_err()
+        );
+    }
     #[test]
     fn a_name_or_a_route_alone_never_authorizes() {
         let l = link(2);

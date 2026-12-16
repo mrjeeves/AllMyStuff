@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { getContext, tick } from "svelte";
-  import { fleetControlsKey, type FleetControls, type FleetRole } from "../fleet-controls";
+  import { tick } from "svelte";
+  import type { FleetRole } from "../fleet-controls";
+  import { createControls } from "../managed-controls.svelte";
   import { canonicalNodeId } from "../device-presence";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionBar, actionLabels, type DeviceAction } from "../device-map";
@@ -85,17 +86,15 @@
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
   const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
 
-  // The optional native provider only exists where delegated fleet settings
-  // are supported. Never fold a remote role into the local permission state.
-  const controlsFor = getContext<FleetControls | undefined>(fleetControlsKey);
-  const controls = controlsFor?.(() => fleetGroups.map(g => ({
+  // Remote roles label the roster. They never grant local fleet membership.
+  const controls = createControls(() => fleetGroups.map(g => ({
     key: g.key, ids: g.rows.map(n => canonicalNodeId(n.id)),
   })));
-  const managed = $derived(controls?.());
+  const managed = $derived(controls());
   function roleFor(node: MeshNode): FleetRole | undefined {
     const standing = app.standingOf(node);
     if (standing.inFleet) return standing.role ?? "member";
-    return managed?.get(fleetGroupForDevice(node, graphNodes).key)?.roles.get(canonicalNodeId(node.id));
+    return managed.get(fleetGroupForDevice(node, graphNodes).key)?.roles.get(canonicalNodeId(node.id));
   }
 
   // ---- views ------------------------------------------------------------
@@ -1154,7 +1153,7 @@
      top level so both the graph's node layer and the list can render it — one
      card body means the two views can never drift apart. -->
 {#snippet fleetGear(key: string, name: string)}
-  {@const external = managed?.get(key)}
+  {@const external = managed.get(key)}
   {#if key === "mine" || external}
     {@const label = external ? "Manage " + name + " · " + external.fleet.slice(0, 8) : "Fleet settings"}
     <button class="fleet-gear" title={label} aria-label={label}

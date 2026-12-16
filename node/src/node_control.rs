@@ -1764,6 +1764,16 @@ pub async fn dispatch(
         "mesh_network_id_generate" => daemon_request(client, Request::NetworkIdGenerate).await,
         "mesh_network_add" => {
             let config: Value = try_arg!(arg(a, "config"));
+            if ["id", "network_id"].iter().any(|k| {
+                config
+                    .get(*k)
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::mesh::managed_network)
+            }) {
+                return DispatchOut::Err(
+                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
+                );
+            }
             sync_after(
                 mesh,
                 daemon_request(client, Request::NetworkAdd { config }).await,
@@ -1772,6 +1782,16 @@ pub async fn dispatch(
         }
         "mesh_network_update" => {
             let config: Value = try_arg!(arg(a, "config"));
+            if ["id", "network_id"].iter().any(|k| {
+                config
+                    .get(*k)
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::mesh::managed_network)
+            }) {
+                return DispatchOut::Err(
+                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
+                );
+            }
             let target = config
                 .get("network_id")
                 .or_else(|| config.get("id"))
@@ -1806,6 +1826,11 @@ pub async fn dispatch(
         }
         "mesh_network_remove" => {
             let network: String = try_arg!(arg(a, "network"));
+            if crate::mesh::managed_network(&network) {
+                return DispatchOut::Err(
+                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
+                );
+            }
             // A disabled network is no longer present in the daemon: its full
             // config is parked in `DisabledNetworks`. Leaving one therefore
             // means deleting that parked config, not asking the daemon to
@@ -2134,6 +2159,11 @@ pub async fn dispatch(
         "disabled_networks" => DispatchOut::Json(Value::Array(disabled.list())),
         "network_set_enabled" => {
             let network: String = try_arg!(arg(a, "network"));
+            if crate::mesh::managed_network(&network) {
+                return DispatchOut::Err(
+                    "Use Fleet manager bridges in Networking to change this mesh.".into(),
+                );
+            }
             let enabled: bool = try_arg!(arg(a, "enabled"));
             network_set_enabled(mesh, client, disabled, network, enabled).await
         }

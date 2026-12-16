@@ -4,6 +4,7 @@
   import { app } from "../../store.svelte";
   import { fleetManagement } from "../../tauri";
 
+  import ManagerBridge from "./ManagerBridge.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
   interface Policy { home: Contact; grants: Link[]; inactive: string[]; destinations: Link[] }
@@ -90,6 +91,27 @@
       note = edit.op === "remove" ? "Access removed. Existing membership changes remain." : "Saved.";
     });
   }
+  function openDevice(device:Device) {
+    if (app.managedAccess(device.id)) {
+      app.focusNode(device.id);
+      return;
+    }
+    const target=route.at(-1);
+    if (!target || target.contact.fleet!==page?.home.fleet || device.role==="available" || device.fixed) return;
+    void run(async()=>{
+      await fleetManagement({kind:"connect",gateway,route:route.map(l=>l.id),destination:target.contact.fleet,device:device.id});
+      // Allow the new private session to advertise its endpoints before focusing it.
+      for(let i=0;i<60;i++) {
+        if (!panel?.isConnected) return;
+        if (app.managedAccess(device.id) && app.machineByAnyId(device.id)?.online) {
+          app.focusNode(device.id);
+          return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,200));
+      }
+      throw new Error("Waiting for the device. Check that both devices are online and up to date, then try again.");
+    });
+  }
   function applyAction() {
     const chosen = action;
     if (!chosen) return;
@@ -132,7 +154,8 @@
         <button disabled={busy} onclick={()=>run(refresh)}>Refresh</button>
       </div>
       {#if mode==="access" && policy}
-        <p>Only links on this device are shown. Keep it and the other fleet’s owner device online. Choose an Always On device when possible.</p>
+        <p>Linked fleets get device access, including Remote Control, Terminal and files. They can manage members and managers. Only your owners can change ownership or grant external access.</p>
+        <p>Off pauses just the private bridge. Remove the grant to end access on every route.</p>
         {#each policy.grants as link (link.id)}
           <div class="entry">
             <div class="line">
@@ -149,6 +172,10 @@
             <label class="check"><input type="checkbox" checked={link.include} disabled={busy || policy.inactive.includes(link.id)}
               onchange={(e)=>{const box=e.currentTarget; box.checked=link.include; change({op:"include",id:link.id,include:!link.include});}} />
               Include their managers</label>
+            {#if link.device_access===false}
+              <p>Older roster-only grant. Remove it and add the fleet again to enable device access.</p>
+            {/if}
+            <ManagerBridge {link} {busy} {change}/>
             {#if removing===link.id}<p>Stops future requests. Devices and managers they added will stay.</p>{/if}
           </div>
         {:else}
@@ -164,14 +191,14 @@
             {:else}
               <strong>{candidate.name || "Unnamed fleet"}</strong>
               <small>Confirm this identity with their owner · {fingerprint(candidate)}</small>
-              <p>Trust this owner device to act for their fleet. Their owners can claim devices, add or remove managers and remove members. They cannot change owners or external access.</p>
+              <p>Trust this fleet’s owners with Remote Control, Terminal, files, Sites and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
               <label class="check"><input type="checkbox" bind:checked={include} />Include their managers</label>
               <p>Includes managers they trust through other fleets, up to five links. Removing access leaves earlier changes in place.</p>
             {/if}
             <div class="line end">
               <button disabled={busy} onclick={resetForm}>Cancel</button>
               {#if candidate}
-                <button class="primary" disabled={busy} onclick={()=>change({op:"add",code,include})}>Grant manager access</button>
+                <button class="primary" disabled={busy} onclick={()=>change({op:"add",code,include,device_access:true})}>Grant manager access</button>
               {:else}
                 <button class="primary" disabled={!code.trim() || busy} onclick={()=>run(async()=>{candidate=await fleetManagement<Contact>({kind:"preview",code});})}>Review fleet</button>
               {/if}
@@ -189,17 +216,17 @@
             {#if busy}
               <p>Checking manager access…</p>
             {:else}
-              <p>Check that both linked devices are online and share a mesh or direct connection, then refresh.</p>
+              <p>Keep both linked devices online. Refresh to try a shared mesh, the bridge or their Connect Number.</p>
               <button onclick={()=>select("manage",gateway)}>← All managed fleets</button>
             {/if}
           </div>
         {:else if !route.length}
-          <p>Keep both linked devices online on a shared mesh or direct connection. A manager code grants access but doesn’t connect the devices.</p>
+          <p>The private bridge connects the linked devices. With it off, AMS can use a shared mesh or their Connect Number.</p>
         {/if}
         {#if owner && !route.length && app.isMe(gateway)}
           <div class="entry">
             <strong>Offer to manage another fleet</strong>
-            <p>Give their owner a single-use code from this device. Keep it online to handle requests.</p>
+            <p>Give their owner this single-use code. Keep this device online to handle requests.</p>
             {#if offer}
               <input class="field" aria-label="Your manager code" value={offer} readonly onclick={(e)=>e.currentTarget.select()} />
               <small>Valid for 10 minutes · {page ? fingerprint(page.home) : ""}</small>
@@ -228,6 +255,12 @@
                     <small>{device.role==="controller" ? "Manager" : device.role==="available" ? "Ready to claim" : device.role}
                       {device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
                   </div>
+                  {#if device.role!=="available" && !device.fixed}
+                    <button disabled={busy} class="primary" onclick={()=>openDevice(device)}>{app.managedAccess(device.id)?"Show device":"Connect"}</button>
+                    {#if app.managedAccess(device.id)}
+                      <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"disconnect",device:device.id});})}>Disconnect</button>
+                    {/if}
+                  {/if}
                   {#if device.role!=="owner" && !device.signer && action?.device.id!==device.id}
                     {#if device.role==="available"}
                       <button disabled={busy} onclick={()=>action={op:"claim",device}}>Claim</button>
@@ -252,6 +285,7 @@
           {/if}
           {#if route.length < 5}
             {#each page.destinations.filter(d=>!route.some(r=>r.contact.fleet===d.contact.fleet)) as dest (dest.id)}
+              <div class="entry">
               <div class="line">
                 <button class="grow" disabled={busy} onclick={()=>run(()=>browse([...route,dest]))}>
                   {dest.contact.name || "Fleet"} · {dest.contact.fleet.slice(0,8)} →
@@ -264,6 +298,8 @@
                     <button disabled={busy} onclick={()=>removing=dest.id}>Forget</button>
                   {/if}
                 {/if}
+              </div>
+              {#if !route.length && owner}<ManagerBridge link={dest} {busy} {change}/>{/if}
               </div>
             {:else}
               {#if !route.length}<p>No managed fleets on this owner device. Refresh when their owner has added you.</p>{/if}

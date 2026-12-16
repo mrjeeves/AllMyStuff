@@ -107,6 +107,7 @@ export function setDeviceStyle(edit: StyleEdit) {
 export interface SessionSnapshot {
   device_styles?: DeviceStyles | null;
   direct?: ConnectionState;
+  managed_devices?: string[];
   ready: boolean;
   me?: string;
   network?: string | null;

@@ -1,10 +1,10 @@
-import { setContext, untrack } from "svelte";
+import { untrack } from "svelte";
 import { app } from "./store.svelte";
 import { canonicalNodeId } from "./device-presence";
 import { fleetManagement } from "./tauri";
 import { endpoint, nextDestinations, routeKey, verifySigner, visibleDestination,
   type Destination, type Contact, type Link } from "./claim-destinations";
-import { fleetControlsKey, verifiedControls, type FleetControl, type FleetControls,
+import { verifiedControls, type FleetControl,
   type FleetRole, type VisibleFleet } from "./fleet-controls";
 
 export interface ManagedPage {
@@ -16,9 +16,9 @@ export interface ManagedPage {
   }[];
 }
 
-export async function browseFleet(d: Destination) {
+export async function browseFleet(d: Destination, passive = false) {
   const page = await fleetManagement<ManagedPage>({
-    kind: "manage", gateway: d.gateway, route: d.route.map(l => l.id), task: { op: "browse" },
+    kind: "manage", gateway: d.gateway, route: d.route.map(l => l.id), task: { op: passive && d.route.length ? "probe" : "browse" },
   });
   if (d.route.length) verifySigner(d, page.home);
   return page;
@@ -50,7 +50,7 @@ function owners() {
   return [...gateways].sort();
 }
 
-function createControls(visible: () => VisibleFleet[]) {
+export function createControls(visible: () => VisibleFleet[]) {
   let controls = $state.raw<FleetControl[]>([]);
   const gateways = $derived(owners());
   const identity = $derived.by(() => app.backendConnected && !app.browserWorkspace && app.ownedFleet?.key &&
@@ -95,7 +95,7 @@ function createControls(visible: () => VisibleFleet[]) {
     }
     async function check(d: Destination) {
       let page: ManagedPage;
-      try { page = await browseFleet(d); }
+      try { page = await browseFleet(d, true); }
       catch {
         // A revoked or unsupported route must never grant a gear. Selecting
         // it explicitly in Fleet settings exposes the exact error.
@@ -126,8 +126,7 @@ function createControls(visible: () => VisibleFleet[]) {
   return () => verifiedControls(visible(), controls);
 }
 
-export function provideFleetControls() {
-  setContext<FleetControls>(fleetControlsKey, createControls);
+export function watchManagementIdentity() {
   $effect(() => {
     if (!app.settingsOpen || app.settingsTab !== "fleet") pending = null;
   });

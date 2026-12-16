@@ -1281,17 +1281,27 @@ class AppStore {
    *  managed transport. It stays in the catalog for the support console, but
    *  is deliberately absent from the normal node graph. */
   isCecOnlyNode(node: MeshNode): boolean {
-    return !this.directConnection(node.id) && this.cecOnlyNodeCanons.includes(canonicalNodeId(node.id));
+    return !this.managedAccess(node.id) && !this.directConnection(node.id) && this.cecOnlyNodeCanons.includes(canonicalNodeId(node.id));
+  }
+
+  // Private management meshes are controlled through the grant. Never expose
+  // their network IDs as ordinary join/edit/invite targets.
+  isManagerMesh(net:{network_id?:string;config_id?:string}):boolean {
+    return /^ams-(mgr|use)-[a-zA-Z0-9_-]{32}$/.test(net.network_id ?? net.config_id ?? "");
+  }
+  managedDevices = $state.raw<string[]>([]);
+  managedAccess(id:string) {
+    return !this.browserWorkspace && this.backendConnected && this.managedDevices.includes(canonicalNodeId(id));
   }
 
   /** User meshes. Support connections have their own section. */
   normalNetworks = $derived.by(() =>
-    this.networks.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-")),
+    this.networks.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-") && !this.isManagerMesh(n)),
   );
 
   /** Parked user meshes, excluding CEC's private/public workflow rooms. */
   normalDisabledNets = $derived.by(() =>
-    this.disabledNets.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-")),
+    this.disabledNets.filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-") && !this.isManagerMesh(n)),
   );
 
   // The menu and Networking must agree while a toggle moves a mesh between
@@ -2208,6 +2218,7 @@ class AppStore {
       // permanent offline card. Customers are CEC-tab material — the area
       // only ever contributes links this daemon actually HOLDS right now
       // (the infra hubs, a customer while we're dialed in), gated below.
+      if (this.isManagerMesh(net) && net.network_id?.startsWith("ams-mgr-")) continue;
       const cecArea = this.isManagedCecMesh(net);
       const direct = net.network_id?.startsWith("ams-direct-");
       let peers: PeerInfo[] = [];
@@ -2225,6 +2236,7 @@ class AppStore {
         }
       }
       for (const p of peers) {
+        if (this.isManagerMesh(net) && net.network_id?.startsWith("ams-use-") && !this.managedAccess(p.device_id)) continue;
         if (direct && "ams-direct-" + this.directConnection(p.device_id)?.id !== net.network_id) continue;
         if (cecArea) {
           // Held links only: connected now, or a link that was connected
@@ -2455,7 +2467,7 @@ class AppStore {
     const me = this.node(this.localId) ?? this.catalog.nodes.find((n) => n.kind === "this");
     if (me) {
       const localNets = nets
-        .filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-"))
+        .filter((n) => !this.isManagedCecMesh(n) && !n.network_id?.startsWith("ams-direct-") && !this.isManagerMesh(n))
         .map((n) => this.meshLabel(n))
         .sort();
       if (!sameMeshSnapshot(me.networks, localNets)) me.networks = localNets;
@@ -2674,6 +2686,8 @@ class AppStore {
    *  nodes (keeping any relationship the user already set), and live route
    *  states are reflected. */
   applySessionSnapshot(snap: SessionSnapshot) {
+    const managed = snap.ready ? snap.managed_devices ?? [] : [];
+    if (!sameMeshSnapshot(this.managedDevices,managed)) this.managedDevices=managed;
     if (!snap.ready) return;
     if (snap.me) this.setLocalId(snap.me);
     if (snap.network !== undefined) this.sessionNetwork = snap.network ?? null;
@@ -4997,7 +5011,7 @@ class AppStore {
     if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id)) || this.hasShareGrant(node, "terminal");
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.hasShareGrant(node, "terminal");
+    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.hasShareGrant(node, "terminal");
   }
 
   /** Whether a terminal to *this* machine is offerable. The running binary
@@ -5124,7 +5138,7 @@ class AppStore {
     if (this.browserWorkspace) return !!this.browserFleet?.owns(canonicalNodeId(node.id));
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet;
+    return ownerIsMe || coFleet || this.managedAccess(node.id);
   }
 
   /** Open the file manager on a remote machine. On the desktop this opens
@@ -5557,7 +5571,7 @@ class AppStore {
     if (this.browserWorkspace) return this.canManageBrowserSites(node) || this.sharedSitesFrom(node).length > 0;
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.sharedSitesFrom(node).length > 0;
+    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.sharedSitesFrom(node).length > 0;
   }
 
   /** Exact services another fleet shared from `node`. A legacy broad Sites
@@ -5586,14 +5600,14 @@ class AppStore {
     if (!node || this.isMe(node.id) || !this.sitesSupported(node)) return false;
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.sharedSitesFrom(node).some((shared) => shared.id === site.id);
+    return ownerIsMe || coFleet || this.managedAccess(node.id) || this.sharedSitesFrom(node).some((shared) => shared.id === site.id);
   }
 
   visibleSitesFrom(node: MeshNode): SiteAdvert[] {
     if (this.browserWorkspace) return this.canManageBrowserSites(node) ? node.sites ?? [] : this.sharedSitesFrom(node);
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet ? node.sites ?? [] : this.sharedSitesFrom(node);
+    return ownerIsMe || coFleet || this.managedAccess(node.id) ? node.sites ?? [] : this.sharedSitesFrom(node);
   }
 
   // ---- cross-fleet console access (the share-enforcement the gates above
@@ -5766,7 +5780,7 @@ class AppStore {
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
     const mineOrFleet = this.browserWorkspace ? !!this.browserFleet?.owns(canonicalNodeId(node.id))
-      : node.relationship.kind === "mine" || ownerIsMe || coFleet;
+      : node.relationship.kind === "mine" || ownerIsMe || coFleet || this.managedAccess(node.id);
     // A dialed CEC customer is authorized for the remote-control legs by its own
     // consent grant, not by ownership/fleet — so screen view + control + audio +
     // clipboard become available on it (the customer's node still gates each
@@ -11509,7 +11523,7 @@ class AppStore {
     if (this.isMe(node.id)) return true;
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet;
+    return ownerIsMe || coFleet || this.managedAccess(node.id);
   }
 
   /** Restart a machine's AllMyStuff app. Your own machine relaunches locally;

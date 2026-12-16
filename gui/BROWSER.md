@@ -4,7 +4,7 @@ The web app boots the same Svelte App, store and task views as desktop. It creat
 
 ## Build and run
 
-Use Node 22.18+ or 24, pnpm (the version in `gui/package.json`), Rust stable, Clang and llvm-ar. The C compiler must support WebAssembly for ring. Run these commands from the repository root.
+Use Node 22.18+ or 24, pnpm (the version in `gui/package.json`), Rust stable, Clang and llvm-ar. The C compiler must support WebAssembly for ring. On Ubuntu, install both tools with `sudo apt-get install clang llvm`. Run these commands from the repository root.
 
 ```sh
 rustup target add wasm32-unknown-unknown

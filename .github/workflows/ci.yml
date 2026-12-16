@@ -138,6 +138,14 @@ jobs:
           workspaces: |
             .
             crates/browser-chat-v2
+      - name: Ensure the WebAssembly compiler and archiver are available
+        run: |
+          if ! command -v clang || ! command -v llvm-ar; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang llvm
+          fi
+          clang --version
+          llvm-ar --version
       - name: Install the binding generator for the locked ABI
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 |

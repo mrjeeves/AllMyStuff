@@ -5,6 +5,7 @@
   import { displayName } from "../../types";
   import NetworkServers from "./NetworkServers.svelte";
   import FleetManagers from "./FleetManagers.svelte";
+  import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import {
     fleetMfaStatus,
     fleetMfaEnroll,
@@ -115,13 +116,6 @@
     redundancyDraft = governedRedundancy;
   }
 
-  // A code can be used for one attempt without opting into persistent public claims.
-  // Slow by nature (joins a randomized rendezvous network and waits for the
-  // device to appear), so it carries its own busy + error state.
-  let claimCode = $state("");
-  let claiming = $state(false);
-  let confirmCode = $state("");
-  let claimErr = $state<string | null>(null);
   let claimIdCopied = $state(false);
   const localClaimId = $derived(fleet?.claim_code?.trim() ?? "");
 
@@ -136,25 +130,6 @@
     }
   }
 
-  async function claimByCode(once = false) {
-    const code = claimCode.trim();
-    if (!code || claiming) return;
-    if (!app.publicClaims && (!once || confirmCode !== code)) {
-      confirmCode = code;
-      return;
-    }
-    confirmCode = "";
-    claiming = true;
-    claimErr = null;
-    try {
-      await app.claimRemoteByCode(code, once);
-      claimCode = "";
-    } catch (e) {
-      claimErr = String(e);
-    } finally {
-      claiming = false;
-    }
-  }
   // Two-step confirm: first click arms (shows "sure?"), second acts. The
   // armed id is the member's device (or "leave" for the leave button).
   let armed = $state<string | null>(null);
@@ -354,42 +329,7 @@
         </div>
 
       {/if}
-        <div class="claim-direction">
-          <div class="claim-direction-title">Claim a remote device</div>
-          <div class="claim-code-row">
-            <input
-              class="mfa-input code-input"
-              aria-label="Remote claim ID"
-              placeholder="Remote claim ID (xxxx-xxxx-…)"
-              bind:value={claimCode}
-              oninput={() => confirmCode = ""}
-              disabled={claiming}
-              onkeydown={(e) => {
-                if (e.key === "Enter") void claimByCode();
-              }}
-            />
-            <button
-              class="btn small primary"
-              disabled={claiming || !claimCode.trim()}
-              onclick={() => void claimByCode()}
-            >
-              {claiming ? "Claiming…" : "Claim device"}
-            </button>
-          </div>
-          {#if confirmCode && !app.publicClaims}
-            <p class="hint">Allow public claiming just for this remote ID? Your saved setting will stay off.</p>
-            <div class="claim-code-row">
-              <button class="btn small" onclick={() => confirmCode = ""}>Cancel</button>
-              <button class="btn small primary" onclick={() => void claimByCode(true)}>Allow once and claim</button>
-            </div>
-          {/if}
-          {#if claimErr}
-            <div class="mfa-status err" role="alert">⚠ {claimErr}</div>
-          {/if}
-          <p class="hint">
-            Enter the remote claim ID shown on the other device.
-          </p>
-        </div>
+      <RemoteClaimForm />
     </section>
   {/snippet}
 
@@ -1129,12 +1069,6 @@
     font-size: 0.9rem;
     cursor: pointer;
     user-select: none;
-  }
-  .claim-code-row {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    margin-top: 0.5rem;
   }
   .claim-direction {
     margin-top: 0.65rem;

@@ -15,6 +15,16 @@ Use native AMS on each participating device. Both sides need a working route, fo
 
 On the helping side, open **Fleets we manage**. Select the owner device that generated the code, refresh and select a fleet. You can claim an offered device under the signer’s existing claim rules, promote a member to manager, step a manager down or remove a member or manager. Owner and signing device rows are read-only. An MFA-protected signer requires a local change. No security code is sent to another fleet.
 
+### Choose where a device joins
+
+In the native app, open a claim from **Overview**, the device graph or a device’s details. **Add device to** defaults to your own fleet. If there are no managed destinations, the picker stays hidden. Select a different fleet to check the signing device’s access. Compare the short fleet ID if names match. The button names the fleet that will receive the device.
+
+- **Nearby device** — The destination’s signing device must see an eligible offer. If only your computer can see it, use a remote claim ID. If only the signer can see it, open the selected roster under **Fleets we manage** and claim it there.
+- **Remote claim ID** — On the device being added, [get the private ID](USING-ALLMYSTUFF.md#claim-a-remote-computer). On the helping device, open **Settings → Fleet → Claim a remote device**, select the destination, enter the full ID and review **Claim into …**. You can also enter the ID directly on a managed roster. Verify the destination and trusted route before confirming. The designated helping owner, any intermediate signers and the final signer receive the private ID. Use only a route you trust with that ID. The signer uses it for this single attempt. Saved public claiming settings stay unchanged.
+- **Another level of delegation** — Select the first managed fleet to reveal its destinations, then select the one you intend to manage. Access is checked at each hop.
+
+If a signing device is unavailable, bring it online and choose **Refresh**. A failed external claim never retries in your own fleet. After a timeout, check the destination roster before trying again. The dedicated **Add phone** pairing flow links to the computer’s own fleet.
+
 To withdraw access, go back to **Who can manage us** on the receiving side, select the original signing device and remove the link. Each signer holds its own links. Check other signers if you set up additional links. **Forget** on the helping side only removes a saved destination. Review any devices added and roles changed while access was active.
 
 ## What each side trusts
@@ -30,4 +40,6 @@ Each link after the first treats the request as manager access, even if an owner
 - Create two fleets and link them as above. Check that a second owner can view the managed roster and a member cannot. Promote a spare member and verify the change on another device in the receiving fleet.
 - Verify the helping manager is denied. Enable **Include their managers** and repeat. Check that neither the signing device nor owners can be changed remotely.
 - Stop a designated device and verify a new action fails. Start it, refresh, unlink and retry from a still-open roster. The next action should be denied. Earlier changes should remain.
+- With two destinations sharing a name, confirm the fleet ID in the picker. Try both a visible offer and a remote ID. Change the destination during ID review and verify that the confirmation changes. Check the new device appears only in the selected roster.
+- Remove a link while a remote ID is waiting for its device. When the device comes online, verify the signer refuses the claim. Check that public claiming settings did not change.
 - Try reuse of a consumed code and a cancelled code. Both must fail. Check a three-fleet route with the final manager option off and on.

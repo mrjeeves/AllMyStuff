@@ -1573,7 +1573,7 @@
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
         class="node-drawer claim-go"
-        onclick={(e) => { e.stopPropagation(); void app.claim(n.id); claimRevealed = null; }}
+        onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
       >＋ Claim this device</button>
     {:else if app.kvmAllowed(n) && app.kvmRevealed === n.id}
       {@const targets = app.kvmAttachTargets(n.id)}

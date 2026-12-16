@@ -106,14 +106,70 @@ enum Admin {
     Forget { id: String },
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+// No Debug here. A private remote claim ID must never be logged.
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Task {
     Browse,
     Promote { device: String },
     Demote { device: String },
     Evict { device: String },
-    Claim { device: String },
+    Claim { device: String, destination: String },
+    ClaimById { code: String, destination: String },
+    ClaimOptions,
+}
+
+// Retain the original authorization across the long rendezvous without
+// keeping a policy lock held while we wait for another computer to appear.
+pub(super) struct IdClaim<'a> {
+    home: &'a Contact,
+    from: &'a str,
+    via: &'a [String],
+    id: &'a str,
+    manager: bool,
+}
+
+fn id_network(code: &str) -> Result<String, String> {
+    let code = code.trim();
+    let network = claim_code_network_id(code);
+    let normalized = network.strip_prefix("amsclaim-").ok_or(STALE)?;
+    if code.len() > 64
+        || !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b' ')
+        || normalized.len() != 26
+        || !normalized
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    {
+        return Err("Enter the full 26-character remote claim ID from the new device.".into());
+    }
+    Ok(network)
+}
+
+impl Task {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Browse => "browse",
+            Self::Promote { .. } => "promote",
+            Self::Demote { .. } => "demote",
+            Self::Evict { .. } => "evict",
+            Self::Claim { .. } => "claim",
+            Self::ClaimById { .. } => "claim_by_id",
+            Self::ClaimOptions => "claim_options",
+        }
+    }
+
+    fn check_destination(&self, home: &Contact) -> Result<(), String> {
+        match self {
+            Task::Claim { destination, .. } | Task::ClaimById { destination, .. }
+                if *destination != home.fleet =>
+            {
+                Err(STALE.into())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -148,6 +204,31 @@ enum RequestBody {
 enum Packet {
     Ask { nonce: String, body: RequestBody },
     Reply { nonce: String, result: Answer },
+}
+
+impl RequestBody {
+    fn timeout(&self) -> Duration {
+        let normal = Duration::from_secs(15);
+        match self {
+            Self::Start {
+                task: Task::ClaimById { .. },
+                route,
+                ..
+            }
+            | Self::Forward {
+                task: Task::ClaimById { .. },
+                route,
+                ..
+            } => {
+                // Outer hops need to outlive the signer's discovery, confirmation and cleanup.
+                CLAIM_DISCOVERY_TIMEOUT
+                    + CLAIM_REPLY_TIMEOUT
+                    + normal * 2
+                    + Duration::from_secs(3 * route.len().min(MAX_HOPS) as u64)
+            }
+            _ => normal,
+        }
+    }
 }
 
 fn random_id() -> Result<String, String> {
@@ -340,6 +421,7 @@ impl Mesh {
     async fn call_manager(&self, peer: &str, body: RequestBody) -> Answer {
         let nonce = random_id()?;
         let key = (peer.to_string(), nonce.clone());
+        let timeout = body.timeout();
         let packet = Packet::Ask { nonce, body };
         let (tx, rx) = oneshot::channel();
         self.management.pending.lock().insert(key.clone(), tx);
@@ -360,7 +442,7 @@ impl Mesh {
             }
             Err("Can't reach the signing device. Check that it's online and connected.".into())
         };
-        tokio::time::timeout(Duration::from_secs(15), send)
+        tokio::time::timeout(timeout, send)
             .await
             .map_err(|_| "No reply. Check both devices and refresh before trying again.")?
     }
@@ -403,7 +485,7 @@ impl Mesh {
         };
         {
             let mut seen = self.management.seen.lock();
-            seen.retain(|_, t| t.elapsed() < Duration::from_secs(90));
+            seen.retain(|_, t| t.elapsed() < Duration::from_secs(180));
             if seen.len() >= 1024
                 || seen
                     .insert((peer.clone(), nonce.clone()), Instant::now())
@@ -487,6 +569,14 @@ impl Mesh {
                     },
                 ),
             };
+        if let RequestBody::Start {
+            task: Task::ClaimById { code, .. },
+            ..
+        } = &body
+        {
+            // Reject typos and unrelated credentials before sending anything off-device.
+            id_network(code)?;
+        }
         let gateway = pubkey_part(&gateway);
         if gateway == home.peer {
             self.answer_management(&home.peer, body).await
@@ -581,7 +671,22 @@ impl Mesh {
                 let roles = self.manager_roles(&home).await?;
                 authorize(&book, &roles, from, &id, &via, is_manager)?;
                 if route.is_empty() {
-                    tracing::info!(source=%short_id(from),via=via.len(),?task,"delegated fleet management");
+                    task.check_destination(&home)?;
+                    tracing::info!(source=%short_id(from),via=via.len(), op=task.operation(),"delegated fleet management");
+                    if let Task::ClaimById { code, .. } = &task {
+                        let network = id_network(code)?;
+                        self.check_signer(&home, &roles).await?;
+                        drop(_lock);
+                        let request = IdClaim {
+                            home: &home,
+                            from,
+                            via: &via,
+                            id: &id,
+                            manager: is_manager,
+                        };
+                        self.claim_on_rendezvous(network, Some(request)).await?;
+                        return Ok(Value::Null);
+                    }
                     return self.manage_roster(&home, &roles, &book, task).await;
                 }
                 if manager(&roles, &home.peer)? {
@@ -675,6 +780,44 @@ impl Mesh {
         Ok(Value::Null)
     }
 
+    pub(super) async fn send_managed_id_claim(
+        self: &Arc<Self>,
+        req: IdClaim<'_>,
+        target: &str,
+        network: &str,
+    ) -> Result<Instant, String> {
+        // Re-read the link, signed roles and MFA after discovery. Revocation
+        // must still work while the signer is waiting on a remote ID.
+        let _lock = self.management.edit.lock().await;
+        let roles = self.manager_roles(req.home).await?;
+        authorize(
+            &load(req.home)?,
+            &roles,
+            req.from,
+            req.id,
+            req.via,
+            req.manager,
+        )?;
+        self.check_signer(req.home, &roles).await?;
+        if pubkey_part(target) == req.home.peer
+            || role(&roles, target).is_some()
+            || self
+                .ownership
+                .any_fleet_member(|id| pubkey_part(id) == pubkey_part(target))
+            || self.claimable_on_network(network).as_deref() != Some(target)
+        {
+            return Err("This device is already a member or its offer changed.".into());
+        }
+        // The explicit ID authorizes only this rendezvous. No general
+        // public-mesh override is accepted from a manager.
+        self.send_claim(
+            target.to_string(),
+            network.to_string(),
+            Some(&req.home.fleet),
+        )
+        .await
+    }
+
     async fn manage_roster(
         self: &Arc<Self>,
         home: &Contact,
@@ -683,6 +826,18 @@ impl Mesh {
         task: Task,
     ) -> Answer {
         let network = self.fleet_network_id().ok_or(STALE)?;
+        if matches!(task, Task::ClaimOptions) {
+            // Only return offers visible to the signer. A picker doesn't need
+            // the entire roster of every managed fleet.
+            let unavailable = self.check_signer(home, roles).await.err();
+            let destinations = if manager(roles, &home.peer)? {
+                &[][..]
+            } else {
+                book.destinations.as_slice()
+            };
+            return Ok(json!({"home":home,"destinations":destinations,
+                "available":self.manager_claimables(), "unavailable":unavailable}));
+        }
         let data = self
             .client
             .request(&Request::RosterList {
@@ -710,26 +865,7 @@ impl Mesh {
                 .entry(peer.clone())
                 .or_insert_with(|| (String::new(), level.clone()));
         }
-        // Only devices the signer can normally claim, with the same local
-        // discovery and public-claim rules. No code or override crosses fleets.
-        let claimables = {
-            let state = self.state.lock();
-            state
-                .peer_claimable_networks
-                .keys()
-                .filter(|key| {
-                    claim_route(
-                        &state.peer_claimable_networks,
-                        key,
-                        self.ownership.public_claims_allowed(),
-                        None,
-                    )
-                    .is_ok()
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        for peer in claimables {
+        for peer in self.manager_claimables() {
             devices
                 .entry(peer)
                 .or_insert_with(|| (String::new(), "available".into()));
@@ -770,7 +906,8 @@ impl Mesh {
                 };
                 return Ok(json!({"home":home,"devices":list,"destinations":destinations}));
             }
-            Task::Claim { device }
+            Task::ClaimOptions | Task::ClaimById { .. } => return Err(DENIED.into()),
+            Task::Claim { device, .. }
             | Task::Promote { device }
             | Task::Demote { device }
             | Task::Evict { device } => device.clone(),
@@ -779,6 +916,36 @@ impl Mesh {
         if target == home.peer || !allowed(&task, level, kvms.contains(&target)) {
             return Err(DENIED.into());
         }
+        self.check_signer(home, roles).await?;
+        match task {
+            Task::Promote { .. } => {
+                self.grant_as(target, "manager".into(), None, Some(&network))
+                    .await?
+            }
+            Task::Demote { .. } => self.revoke_as(target, None, Some(&network)).await?,
+            Task::Evict { .. } => self.kick_as(target, None, Some(&network)).await?,
+            Task::Claim { .. } => {
+                self.request_claim_in(target, None, Some(&home.fleet))
+                    .await?;
+            }
+            _ => return Err(DENIED.into()),
+        }
+        Ok(Value::Null)
+    }
+
+    fn manager_claimables(&self) -> Vec<String> {
+        let state = self.state.lock();
+        let public = self.ownership.public_claims_allowed();
+        state
+            .peer_claimable_networks
+            .keys()
+            .filter(|key| claim_route(&state.peer_claimable_networks, key, public, None).is_ok())
+            .cloned()
+            .collect()
+    }
+
+    async fn check_signer(&self, home: &Contact, roles: &Roles) -> Result<(), String> {
+        let network = self.fleet_network_id().ok_or(STALE)?;
         // Never accept an MFA code across fleets, nor send a Release before
         // discovering the signer cannot authorize a change without one.
         let status = self
@@ -801,17 +968,7 @@ impl Mesh {
         {
             return Err(STALE.into());
         }
-        match task {
-            Task::Promote { .. } => {
-                self.grant_as(target, "manager".into(), None, Some(&network))
-                    .await?
-            }
-            Task::Demote { .. } => self.revoke_as(target, None, Some(&network)).await?,
-            Task::Evict { .. } => self.kick_as(target, None, Some(&network)).await?,
-            Task::Claim { .. } => self.claim(target).await?,
-            Task::Browse => unreachable!(),
-        }
-        Ok(Value::Null)
+        Ok(())
     }
 }
 fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
@@ -821,6 +978,7 @@ fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
         Task::Evict { .. } => matches!(role, "member" | "controller"),
         Task::Claim { .. } => role == "available",
         Task::Browse => true,
+        Task::ClaimOptions | Task::ClaimById { .. } => false,
     }
 }
 
@@ -928,7 +1086,10 @@ mod tests {
     #[test]
     fn only_the_closed_set_of_manager_tasks_crosses_fleets() {
         let tasks = [
-            Task::Claim { device: "d".into() },
+            Task::Claim {
+                device: "d".into(),
+                destination: fleet(2).fleet,
+            },
             Task::Promote { device: "d".into() },
             Task::Demote { device: "d".into() },
             Task::Evict { device: "d".into() },
@@ -949,11 +1110,74 @@ mod tests {
             json!({"op":"owner","device":"d"}),
             json!({"op":"add","code":"x","include":true}),
             json!({"op":"promote","device":"d","role":"owner"}),
-            json!({"op":"claim","device":"d","public_once":true}),
+            json!({"op":"claim","device":"d","destination":fleet(2).fleet,"public_once":true}),
+            json!({"op":"claim_by_id","code":"x","destination":fleet(2).fleet,"public_once":true}),
+            json!({"op":"claim","device":"d"}),
+            json!({"op":"claim_by_id","code":"x"}),
         ] {
             assert!(serde_json::from_value::<Task>(task).is_err());
         }
     }
+    #[test]
+    fn both_claim_methods_pin_the_selected_fleet_even_when_names_match() {
+        let home = fleet(1);
+        let other = fleet(2);
+        assert_eq!(home.name, other.name);
+        for task in [
+            Task::Claim {
+                device: "pc".into(),
+                destination: other.fleet.clone(),
+            },
+            Task::ClaimById {
+                code: "abcdefghijklmnopqrstuvwxyz".into(),
+                destination: other.fleet.clone(),
+            },
+        ] {
+            let encoded = serde_json::to_value(&task).unwrap();
+            let decoded: Task = serde_json::from_value(encoded).unwrap();
+            assert!(decoded.check_destination(&home).is_err());
+            assert!(decoded.check_destination(&other).is_ok());
+            assert!(!decoded.operation().contains("abcdefghijklmnopqrstuvwxyz"));
+        }
+    }
+
+    #[test]
+    fn delegated_ids_are_full_private_codes_and_get_time_for_both_phases() {
+        let id = allmystuff_protocol::claim_code_from_bytes(&[123; 16]);
+        let pretty = format_claim_code(&id).to_uppercase();
+        assert_eq!(id_network(&pretty).unwrap(), claim_code_network_id(&id));
+        for invalid in [
+            "",
+            "123-456-789",
+            "not-a-claim",
+            "00000000000000000000000000",
+            &format!("{}!", id),
+        ] {
+            assert!(id_network(invalid).is_err());
+        }
+        let task = || Task::ClaimById {
+            code: pretty.clone(),
+            destination: fleet(2).fleet,
+        };
+        let start = |task| RequestBody::Start {
+            fleet: fleet(1).fleet,
+            route: vec![link(2).id],
+            task,
+        };
+        let last = RequestBody::Forward {
+            fleet: fleet(2).fleet,
+            via: vec![fleet(1).fleet],
+            id: link(2).id,
+            manager: false,
+            route: vec![],
+            task: task(),
+        };
+        assert!(last.timeout() > CLAIM_DISCOVERY_TIMEOUT + CLAIM_REPLY_TIMEOUT);
+        assert!(start(task()).timeout() > last.timeout());
+        assert_eq!(start(Task::Browse).timeout(), Duration::from_secs(15));
+        assert_eq!(start(Task::ClaimOptions).timeout(), Duration::from_secs(15));
+    }
+
     #[test]
     fn bounded_routes_count_links_and_reject_cycles() {
         let id = random_id().unwrap();

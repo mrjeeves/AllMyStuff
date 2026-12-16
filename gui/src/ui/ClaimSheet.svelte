@@ -1,15 +1,36 @@
 <script lang="ts">
-  // The "claim a device" sheet — opened from the top-bar nudge (the claim
-  // step's answer to the join approvals popup). Claiming is the thing you do
-  // right after joining a network, so it gets the same forefront treatment:
-  // a clear list of the devices offering themselves for adoption, a plain
-  // explanation of what claiming *does*, and one obvious button each.
-  //
-  // Claiming is authorization — you're vouching for a machine and linking it
-  // into your fleet — so the language here is deliberately the same shape the
-  // sharing flow uses, because that's the next thing people reach for.
-  import { app } from "../store.svelte";
   import { displayName, humanBytes } from "../types";
+  import { app } from "../store.svelte";
+  import { canonicalNodeId } from "../device-presence";
+  import { endpoint, fleetLabel, managedRequest, type Choice } from "../claim-destinations";
+  import { fleetManagement } from "../tauri";
+  import ClaimFleet from "./ClaimFleet.svelte";
+
+  let choice = $state<Choice | null>(null);
+  let multiple = $state(false);
+  let sending = $state("");
+  let error = $state("");
+  const name = $derived(choice ? fleetLabel(endpoint(choice).name) : app.fleetName ? fleetLabel(app.fleetName) : "my fleet");
+
+  function visibleToSigner(id: string) {
+    return !choice || choice.available.includes(canonicalNodeId(id));
+  }
+  async function claim(id: string) {
+    if (busy) return;
+    const selected = choice;
+    if (!selected) return app.claim(id);
+    if (!selected.ready || !visibleToSigner(id)) return;
+    const sheet = app.claimSheet;
+    sending = id;
+    error = "";
+    try {
+      await fleetManagement(managedRequest(selected, { op: "claim", device: canonicalNodeId(id) }));
+      app.toast("info", "Claim sent to " + name + ". Check its roster for confirmation.");
+      if (app.claimSheet === sheet) close();
+    } catch (e) {
+      error = String(e);
+    } finally { sending = ""; }
+  }
 
   // If the selected device goes away, close instead of presenting a different target.
   const deviceId = $derived(app.claimSheet?.deviceId);
@@ -17,6 +38,7 @@
     ? app.claimables
     : app.claimables.filter(node => node.id === deviceId));
 
+  const busy = $derived(!!sending || claimables.some(n => app.isSendingClaim(n.id)));
   function close() {
     app.claimSheet = null;
   }
@@ -55,7 +77,7 @@
       <footer class="confirm-actions">
         <button class="btn" onclick={cancel} disabled={pending}>Cancel</button>
         <button class="btn primary" disabled={pending} onclick={() => void app.claim(target.id, true)}>
-          {pending ? "Asking…" : "Allow once and claim"}
+          {pending ? "Asking…" : multiple ? "Allow once and claim into " + name : "Allow once and claim"}
         </button>
       </footer>
     {:else}
@@ -65,21 +87,23 @@
         <div class="title">
           {claimables.length === 1 ? "A device is ready to claim" : `${claimables.length} devices ready to claim`}
         </div>
-        <div class="sub">Claiming makes a device yours: it joins your fleet.</div>
+        <div class="sub">Verify the device before giving it fleet access.</div>
       </div>
       <button class="x" onclick={close} aria-label="Close">✕</button>
     </header>
 
-    <p class="lead">
-      Your devices recognise each other once they share a fleet. Claim one and
-      it's linked to everything else you own under a shared key: your machines
-      trust each other for screen, files and control. It's the same kind of
-      “yes, I allow this” you'll use to share with people.
-    </p>
+    <div class="lead">
+      <ClaimFleet bind:choice bind:multiple disabled={busy} onselect={() => error = ""}/>
+      <span>Devices in the same fleet trust each other for screen, files and control.</span>
+      {#if choice?.ready && claimables.some(n => !visibleToSigner(n.id))}
+        <p>The signing device can only claim offers it can see. For a remote device, use its ID in Settings → Fleet.</p>
+      {/if}
+      {#if error}<p role="alert">{error}</p>{/if}
+    </div>
 
     <div class="list">
       {#each claimables as n (n.id)}
-        {@const pending = app.isSendingClaim(n.id)}
+        {@const pending = app.isSendingClaim(n.id) || sending === n.id}
         <div class="card" class:pending>
           <span class="avatar" aria-hidden="true">🖥</span>
           <div class="who">
@@ -91,8 +115,9 @@
               <div class="nets">{#each n.networks as net}<span class="net-chip">{net}</span>{/each}</div>
             {/if}
           </div>
-          <button class="btn small primary claim-btn" disabled={pending} onclick={() => void app.claim(n.id)}>
-            {pending ? "Asking…" : "Claim"}
+          <button class="btn small primary claim-btn" disabled={busy || !!choice && (!choice.ready || !visibleToSigner(n.id))}
+            onclick={() => void claim(n.id)}>
+            {pending ? "Asking…" : multiple ? "Claim into " + name : "Claim"}
           </button>
         </div>
       {/each}
@@ -103,9 +128,7 @@
     </div>
 
     <footer class="foot">
-      A device only shows up here when it's started in claim mode (or you toggle
-      “offer for adoption” on it). Sharing a machine with someone else works the
-      same way: from the device on the graph.
+      Only claim a device you’re authorized to add. Use Sharing for someone else’s computer.
     </footer>
     {/if}
   </div>
@@ -257,7 +280,15 @@
     padding: 0.02rem 0.4rem;
   }
   .claim-btn {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 48%;
     flex-shrink: 0;
+  }
+  .lead [role=alert] { color: var(--danger); }
+  @media (max-width: 32rem) {
+    .card { flex-wrap: wrap; }
+    .claim-btn { min-width: 100%; }
   }
   .claim-btn:disabled {
     opacity: 0.8;

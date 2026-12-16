@@ -2,8 +2,8 @@
   import { app } from "../../store.svelte";
   import { fleetManagement } from "../../tauri";
 
-  interface Contact { name: string; peer: string; fleet: string }
-  interface Link { id: string; contact: Contact; include: boolean }
+  import RemoteClaimForm from "./RemoteClaimForm.svelte";
+  import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
   interface Policy { home: Contact; grants: Link[]; inactive: string[]; destinations: Link[] }
   interface Device {
     id: string; label: string; role: "owner" | "controller" | "member" | "available";
@@ -81,7 +81,11 @@
     const chosen = action;
     if (!chosen) return;
     void run(async () => {
-      await fleetManagement({kind:"manage",gateway,route:route.map(l=>l.id),task:{op:chosen.op, device:chosen.device.id}});
+      if (chosen.op === "claim") {
+        await fleetManagement(managedRequest({ gateway, route }, { op: "claim", device: chosen.device.id }));
+      } else {
+        await fleetManagement({kind:"manage",gateway,route:route.map(l=>l.id),task:{op:chosen.op, device:chosen.device.id}});
+      }
       action = null;
       await browse(route);
       note = chosen.op === "claim" ? "Claim sent. Refresh after the device accepts." : "Change submitted. Refresh to check the signed roster.";
@@ -185,8 +189,11 @@
           {#if route.length}
             <div class="line">
               <button disabled={busy} onclick={()=>run(()=>browse(route.slice(0,-1)))}>← Back</button>
-              <div class="grow"><strong>{page.home.name || "Managed fleet"}</strong><small>{fingerprint(page.home)}</small></div>
+              <div class="grow"><strong>{fleetLabel(page.home.name)}</strong><small>{fingerprint(page.home)}</small></div>
             </div>
+            {#key routeKey({ gateway, route })}
+              <RemoteClaimForm fixed={{ gateway, route }} />
+            {/key}
             {#each page.devices as device (device.id)}
               <div class="entry">
                 <div class="line">
@@ -208,9 +215,9 @@
                 </div>
                 {#if action?.device.id===device.id}
                   <div class="line">
-                    <span class="grow">Confirm in {page.home.name || "this fleet"}?</span>
+                    <span class="grow">Confirm in {fleetLabel(page.home.name)} · {page.home.fleet.slice(0,8)}?</span>
                     <button disabled={busy} onclick={()=>action=null}>Cancel</button>
-                    <button disabled={busy} class="primary" onclick={applyAction}>{verbs[action.op]}</button>
+                    <button disabled={busy} class="primary" onclick={applyAction}>{action.op === "claim" ? "Claim into " + fleetLabel(page.home.name) : verbs[action.op]}</button>
                   </div>
                 {/if}
               </div>

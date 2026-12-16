@@ -307,7 +307,7 @@
   /** Adopt this device — gated: only takes if it's in claim mode (Task 4). */
   function claimThis() {
     if (!node) return;
-    app.claim(node.id);
+    app.openClaim(node.id);
   }
 </script>
 
@@ -668,14 +668,12 @@
           <div class="claim-card-head">
             <span class="claim-glyph" aria-hidden="true">＋</span>
             <div>
-              <div class="claim-card-title">Make {displayName(node)} yours</div>
+              <div class="claim-card-title">Claim {displayName(node)}</div>
               <div class="claim-card-sub">It's in claim mode: offering itself for adoption.</div>
             </div>
           </div>
           <p class="claim-card-what">
-            Claiming links it into your fleet under a shared key, so your
-            devices trust each other for screen, files and control. It's the
-            same kind of authorization you'll use to share with people.
+            Check the device and its destination before granting access to fleet resources.
           </p>
           <button class="btn primary claim-go" onclick={claimThis}>Claim this device</button>
           {#if !app.isKvm(node)}

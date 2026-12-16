@@ -338,7 +338,8 @@ pub struct Mesh {
     /// this machine. The outbound-claim mirror of the per-sender guards the
     /// other ownership arms already apply. In-memory only: a claim interrupted
     /// by a restart simply needs re-issuing.
-    pending_claims: Mutex<HashMap<String, Instant>>,
+    pending_claims: Mutex<HashMap<String, PendingClaim>>,
+    code_claim: tokio::sync::Mutex<()>,
     management: management::Management,
     /// Latest passive clock-skew sample per peer (ms; positive = the peer's
     /// wall clock reads ahead of ours) with when it landed, from the
@@ -1321,6 +1322,12 @@ const ROUTE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Limit a single adoption attempt to the same reply window as claim-by-code.
 const CLAIM_REPLY_TIMEOUT: Duration = Duration::from_secs(45);
+const CLAIM_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(75);
+
+struct PendingClaim {
+    until: Instant,
+    fleet: Option<String>,
+}
 
 /// Room windows refresh their membership lease every 10 seconds. Missing
 /// three beats expires the scope and tears down every route that used it.
@@ -2502,6 +2509,7 @@ impl Mesh {
             fleet_authorized: Mutex::new(std::collections::HashSet::new()),
             fleet_auth_refresh: tokio::sync::Mutex::new(()),
             pending_claims: Mutex::new(HashMap::new()),
+            code_claim: Default::default(),
             management: management::Management::default(),
             peer_clock_skew: Mutex::new(HashMap::new()),
             clock_skew_warned: std::sync::atomic::AtomicBool::new(false),
@@ -11510,17 +11518,17 @@ impl Mesh {
                 // sibling arms already apply (`Release`/`FleetKey` check the
                 // recorded owner). Consumed on use, so a replayed or duplicate
                 // confirmation is ignored.
-                if !take_claim_confirmation(
+                let Some(claim) = take_claim_confirmation(
                     &mut self.pending_claims.lock(),
                     from.as_str(),
                     Instant::now(),
-                ) {
+                ) else {
                     tracing::warn!(
                         "ignoring unsolicited or expired claim confirmation from {}",
                         short_id(from.as_str())
                     );
                     return;
-                }
+                };
                 // The device we claimed (`from`) accepted us as its owner.
                 // Make the claim *do* something durable: mint our fleet key on
                 // the first adoption, record ourselves and the new device in
@@ -11539,6 +11547,7 @@ impl Mesh {
                             &label,
                             from.as_str(),
                             &self.peer_label(&from),
+                            claim.fleet.as_deref(),
                         )
                     });
                 let key = match result {
@@ -12189,6 +12198,15 @@ impl Mesh {
         node: String,
         public_once: Option<bool>,
     ) -> Result<Option<&'static str>, String> {
+        self.request_claim_in(node, public_once, None).await
+    }
+
+    async fn request_claim_in(
+        self: &Arc<Self>,
+        node: String,
+        public_once: Option<bool>,
+        destination: Option<&str>,
+    ) -> Result<Option<&'static str>, String> {
         // Address the claim on the network where the peer actually advertised
         // `claimable: true`, preferring the LAN rendezvous. A multi-homed peer
         // also sends ordinary `claimable: false` presence on its other meshes;
@@ -12206,7 +12224,7 @@ impl Mesh {
         let ClaimRoute::Send(claim_network) = route else {
             return Ok(Some("confirm_public"));
         };
-        self.send_claim(node, claim_network).await?;
+        self.send_claim(node, claim_network, destination).await?;
         Ok(None)
     }
 
@@ -12214,7 +12232,12 @@ impl Mesh {
         self: &Arc<Self>,
         node: String,
         claim_network: String,
+        destination: Option<&str>,
     ) -> Result<Instant, String> {
+        let current = self.ownership.fleet_display_id();
+        if destination.is_some_and(|expected| expected != current) {
+            return Err("The selected fleet changed. Refresh and try again.".into());
+        }
         let me = self.local_node_id().ok_or("mesh not ready")?;
         // Record that we're now awaiting this device's `Claimed` confirmation,
         // so the inbound handler honours only a confirmation we actually
@@ -12223,8 +12246,14 @@ impl Mesh {
         let deadline = now + CLAIM_REPLY_TIMEOUT;
         {
             let mut pending = self.pending_claims.lock();
-            pending.retain(|_, until| *until > now);
-            pending.insert(pubkey_part(&node).to_string(), deadline);
+            pending.retain(|_, claim| claim.until > now);
+            pending.insert(
+                pubkey_part(&node).to_string(),
+                PendingClaim {
+                    until: deadline,
+                    fleet: (!current.is_empty()).then_some(current),
+                },
+            );
         }
         tracing::info!("claiming {} (sending ownership claim)", short_id(&node));
         let msg = ControlMessage::Ownership(OwnershipControl::Claim { owner: me.into() });
@@ -12243,7 +12272,10 @@ impl Mesh {
             .await;
         if result.is_err() {
             let mut pending = self.pending_claims.lock();
-            if pending.get(pubkey_part(&node)) == Some(&deadline) {
+            if pending
+                .get(pubkey_part(&node))
+                .is_some_and(|p| p.until == deadline)
+            {
                 pending.remove(pubkey_part(&node));
             }
         }
@@ -12276,6 +12308,20 @@ impl Mesh {
         if network == claim_code_network_id("") {
             return Err("enter the claim code shown on the device".into());
         }
+        self.claim_on_rendezvous(network, None).await
+    }
+
+    async fn claim_on_rendezvous(
+        self: &Arc<Self>,
+        network: String,
+        delegated: Option<management::IdClaim<'_>>,
+    ) -> Result<(), String> {
+        // Concurrent requests for the same ID could tear down each other's network.
+        let _guard = self
+            .code_claim
+            .try_lock()
+            .map_err(|_| "A remote claim is already in progress on this device")?;
+        let fleet = self.ownership.fleet_display_id();
         tracing::info!("remote claim: joining private rendezvous");
         let _ = self
             .client
@@ -12292,7 +12338,7 @@ impl Mesh {
             .await;
         self.sync_networks().await;
 
-        let result = self.claim_via_code_inner(&network).await;
+        let result = self.claim_via_code_inner(&network, &fleet, delegated).await;
 
         // Rendezvous down again, success or not — it existed for this one
         // claim. `purge` drops its signed-state residue too.
@@ -12307,12 +12353,15 @@ impl Mesh {
         result
     }
 
-    async fn claim_via_code_inner(self: &Arc<Self>, network: &str) -> Result<(), String> {
-        // Wait for the device's claimable presence on the rendezvous.
-        const DISCOVER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(75);
+    async fn claim_via_code_inner(
+        self: &Arc<Self>,
+        network: &str,
+        fleet: &str,
+        delegated: Option<management::IdClaim<'_>>,
+    ) -> Result<(), String> {
         const POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
-        let discover_by = std::time::Instant::now() + DISCOVER_DEADLINE;
+        let discover_by = std::time::Instant::now() + CLAIM_DISCOVERY_TIMEOUT;
         let target = loop {
             if let Some(node) = self.claimable_on_network(network) {
                 break node;
@@ -12333,11 +12382,20 @@ impl Mesh {
         );
         // The code authorizes exactly this rendezvous, even if another
         // claimable advert for the same peer arrives while joining it.
-        let claimed_by = self.send_claim(target.clone(), network.to_owned()).await?;
+        let claimed_by = if let Some(request) = delegated {
+            self.send_managed_id_claim(request, &target, network)
+                .await?
+        } else {
+            self.send_claim(target.clone(), network.to_owned(), Some(fleet))
+                .await?
+        };
 
         // The `Claimed` reply mints the fleet key and records the member —
         // that's the durable signal the claim landed.
         loop {
+            if !fleet.is_empty() && self.ownership.fleet_display_id() != fleet {
+                return Err("The selected fleet changed during the claim.".into());
+            }
             let claimed = self
                 .ownership
                 .fleet_member_ids()
@@ -24255,13 +24313,13 @@ fn fold_scoped_claimable(
 }
 
 fn take_claim_confirmation(
-    pending: &mut HashMap<String, Instant>,
+    pending: &mut HashMap<String, PendingClaim>,
     peer: &str,
     now: Instant,
-) -> bool {
+) -> Option<PendingClaim> {
     pending
         .remove(pubkey_part(peer))
-        .is_some_and(|until| now < until)
+        .filter(|claim| now < claim.until)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25356,12 +25414,17 @@ mod tests {
     fn claim_confirmation_expires_and_is_consumed_only_by_the_selected_peer() {
         let now = Instant::now();
         let deadline = now + CLAIM_REPLY_TIMEOUT;
-        let mut pending = HashMap::from([("desktop".into(), deadline)]);
-        assert!(!take_claim_confirmation(&mut pending, "other", now));
-        assert!(take_claim_confirmation(&mut pending, "desktop", now));
-        assert!(!take_claim_confirmation(&mut pending, "desktop", now));
-        pending.insert("desktop".into(), deadline);
-        assert!(!take_claim_confirmation(&mut pending, "desktop", deadline));
+        let request = || PendingClaim {
+            until: deadline,
+            fleet: Some("studio".into()),
+        };
+        let mut pending = HashMap::from([("desktop".into(), request())]);
+        assert!(take_claim_confirmation(&mut pending, "other", now).is_none());
+        let accepted = take_claim_confirmation(&mut pending, "desktop", now).unwrap();
+        assert_eq!(accepted.fleet.as_deref(), Some("studio"));
+        assert!(take_claim_confirmation(&mut pending, "desktop", now).is_none());
+        pending.insert("desktop".into(), request());
+        assert!(take_claim_confirmation(&mut pending, "desktop", deadline).is_none());
         assert!(pending.is_empty());
     }
 

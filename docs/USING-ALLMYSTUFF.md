@@ -902,13 +902,26 @@ prompt** gives you a message you can paste into your agent.
 To start from an agent before installing the app, paste this prompt:
 
 ```text
-Install the AllMyStuff skill from https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md in this agent environment. Then use it to help me access my devices.
+Install the AllMyStuff skill from https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md for this agent. If already installed, compare it with the source and preserve local edits. Once loaded, check which devices I can reach from here. Ask before installing software or changing access.
 ```
 
-The [AllMyStuff skill](../skills/allmystuff/SKILL.md) explains initial setup and
-how to use the app and its command-line tools for screen control, terminals,
-files, mapped drives, and Sites. The agent uses the device permissions and
-approvals available to you.
+Reload skills or start a new agent session if needed. Run the agent on the
+computer with AllMyStuff access. An agent running in a cloud workspace may
+have no way to reach the app on your computer.
+
+**Already installed?** The desktop installer leaves existing copies alone.
+Use **Copy setup prompt** to compare the path shown under **Agents** with
+the [published skill](https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md).
+Review any personal changes before updating.
+
+Try a request with a clear destination and a way to check the result.
+
+- “Check free space on the studio PC and tell me which computer answered.”
+- “Keep my project folder available offline on this laptop. Check for pending transfers.”
+- “Connect this laptop to my studio dashboard. It reads a mapped drive on the studio PC. Check that the dashboard can read it, then give me the local address.”
+
+The skill explains how to use the app and its terminal. Your existing
+permissions still apply. Seeing a device in the list only confirms discovery.
 
 ## When something looks stale
 

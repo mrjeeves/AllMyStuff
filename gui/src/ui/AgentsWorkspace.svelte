@@ -69,7 +69,7 @@
     <header>
       <div>
         <h2>AllMyStuff skill</h2>
-        <p>Install it for an agent on this device, or copy the prompt to set up an agent elsewhere.</p>
+        <p>Choose Install skill below for a new setup. Copy the prompt to check an existing copy or set up an agent elsewhere.</p>
       </div>
       <div class="actions">
         <button class="btn small" onclick={() => void openExternal(agentSkillSource)}>View skill</button>

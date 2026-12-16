@@ -100,6 +100,7 @@ export function connectChat(
   protocol: SupportProtocol,
   events: {
     meshes: () => ChatLink[];
+    latency: (peer: string, ms: number) => void;
     grants: () => Record<string,Share>;
     fromLink: (id:string, peer:string, name:string, grants:Grant[]) => void;
     changed: () => void;
@@ -238,6 +239,7 @@ export function connectChat(
               if (connections.get(link.id) === c) start(link);
             }, 5000);
           },
+          onLatency: events.latency,
           onDevices(devices) {
             if (connections.get(link.id) !== c) return;
             if (link.local.anchor === me)

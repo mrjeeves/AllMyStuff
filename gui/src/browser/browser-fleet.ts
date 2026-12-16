@@ -59,6 +59,7 @@ function addressFor(network: string, rawVenue?: string) {
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {
   confirmTab?(): boolean;
+  latency?(peer: string, ms: number): void;
   status(value: BrowserFleetStatus): void;
   devices(roster: OwnedRoster | null, address: BrowserMeshAddress | undefined, peers: BrowserDevice[], meshId: string, pending: Pick<BrowserDevice, "id" | "name">[]): void;
   profile(value: Pick<BrowserIdentity, "owner" | "fleetId" | "fleetName" | "chatFleet">, home?:string): void;
@@ -445,6 +446,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     currentAddress = address;
     const local = { ...identity, ...fleetProfile() };
     fleetLink = joinBrowserMesh(address, local, {
+      onLatency: events.latency,
       onStatus(phase, detail) {
         if (generation !== round) return;
         if (phase === "joined") {

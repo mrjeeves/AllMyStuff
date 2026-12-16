@@ -54,13 +54,15 @@
 
   let { viewer }: { viewer?: import("../browser/browser-windows").WebVideo } = $props();
   const viewerWindow = $derived(viewer?.popup ?? window);
-  const liveRoute = $derived(viewer ? viewer.route : app.videoPopoutLive);
+
   const popKey = $derived(viewer ? "cap:" + viewer.cap : app.videoPopoutKey);
   function closeView(closeApp: boolean) {
     if (viewer) viewer.close(closeApp);
     else void app.closeVideoPopout(closeApp);
   }
   const capId = $derived(popKey?.startsWith("cap:") ? popKey.slice(4) : null);
+  const waiting = $derived(!!capId && !!app.waitingPopouts[capId]);
+  const liveRoute = $derived(waiting ? null : viewer ? viewer.route : app.videoPopoutLive);
   /** The capability this window streams from — the input itself for a
    *  `cap:` popout, the share's source for a `share:` one. */
   const sourceCap = $derived.by((): Capability | null => {
@@ -404,12 +406,6 @@
   onMount(() => {
     windowFocused = viewerWindow.document.hasFocus();
     let unlistenClose: (() => void) | undefined;
-    const fpsTimer = setInterval(() => {
-      fps = frameCount;
-      frameCount = 0;
-      recvMbps = (inBytes * 8) / 1e6;
-      inBytes = 0;
-    }, 1000);
     // The OS chrome's ✕ runs the same teardown as a "Return video here"
     // ask — the close is held until the route teardown is on the wire.
     // Keys still held ride out first: the control route outlives this
@@ -426,7 +422,6 @@
       viewerWindow.removeEventListener("blur", blur);
       viewerWindow.removeEventListener("focus", focus);
       unlistenClose?.();
-      clearInterval(fpsTimer);
     };
   });
 
@@ -482,6 +477,12 @@
     let unwatch: (() => void) | undefined;
     let unwatchStatus: (() => void) | undefined;
 
+    const fpsTimer = setInterval(() => {
+      fps = frameCount;
+      frameCount = 0;
+      recvMbps = (inBytes * 8) / 1e6;
+      inBytes = 0;
+    }, 1000);
     void watchVideoStatus(route, (s) => {
       if (cancelled) return;
       if (fitTool?.startsWith("cpl-") && s.state === "application_closed") {
@@ -570,6 +571,7 @@
 
     return () => {
       cancelled = true;
+      clearInterval(fpsTimer);
       unwatch?.();
       unwatchStatus?.();
     };
@@ -888,7 +890,9 @@
       <div class="glyph">{sourceCap ? originIcon(sourceCap.origin, sourceCap.media) : "🪟"}</div>
       <div class="title">{sourceCap?.label ?? "Video"}</div>
       <div class="note">
-        {#if ended}
+        {#if waiting}
+          Waiting for device…
+        {:else if ended}
           The stream ended{ownsRoute ? ": the machine may be offline" : ": the sender stopped sharing"}.
         {:else if hostStatus?.detail}
           {hostStatus.detail}

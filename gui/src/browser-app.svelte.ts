@@ -69,7 +69,11 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   let fleetScreen: ReturnType<typeof createFleetScreen> | undefined;
   let display: Capability | undefined;
   const screenFor = (peer: string) => app.browserFleet?.owns(peer) ? display : undefined;
+  function latency(peer: string, ms: number) {
+    if (app.webPeers.includes(peer)) app.webLatency[peer] = ms;
+  }
   const networks = createBrowserNetworks({
+    latency,
     identity() {
       if (!identity) throw new Error("Name this browser before joining a mesh.");
       return { ...identity, capabilities: localCapabilities, screenFor };
@@ -191,8 +195,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const reachable = new Set([...online, ...connectedFleet, ...directPeers.map(p=>p.id)]);
     const connected = new Set(reachable);
     app.webPeers = [...connected];
-    app.webLatency = Object.fromEntries([...devices].flatMap(([id,device]) =>
-      reachable.has(id) && device.roundTripMs ? [[id,device.roundTripMs]] : []));
+    for (const peer of Object.keys(app.webLatency)) {
+      if (!connected.has(peer)) delete app.webLatency[peer];
+    }
     app.webPublisher?.peers(reachable);
     const fleetMembers = new Set(app.ownedFleet?.members.map(member => member.device));
     const fleetMesh = fleetAddress ? [fleetAddress.mesh] : [];
@@ -272,6 +277,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     app.webSites?.reconcile();
     if (app.selectedNodeId && !nodes.some(node => node.id === app.selectedNodeId)) app.selectNode(null);
     const fileAndRoutePeers = connected;
+    // Release owned console routes before transport cleanup marks unrelated
+    // routes rejected. This also handles a loss and return in the same turn.
+    app.reconcileOpenViewers();
     remote?.keepOnlinePeers(fileAndRoutePeers, supportDevice?.id);
     app.browserFiles?.reconcile(fileAndRoutePeers);
     controls?.reconcile(fileAndRoutePeers);
@@ -325,6 +333,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     toolbox?.reconcile();
     for (const view of app.webVideos) {
       const device = app.machineByAnyId(view.peer);
+      if (app.waitingPopouts[view.cap] && !view.control && !view.support && view.peer !== app.browserSupportNode) continue;
       if (!device?.online || !app.consoleAccess(device).remote || (view.control && !app.webToolboxAccess(view.peer)) ||
           view.support !== (view.peer === app.browserSupportNode)) view.close();
     }
@@ -332,6 +341,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const terminal = app.terminalNodeId;
     if (terminal && !app.terminalAllowed(app.machineByAnyId(terminal))) remote?.revokeTerminalAccess(terminal);
     const node = app.consoleNode;
+    if (app.consoleWaiting) return;
     if (node && !app.consoleAccess(node).remote) void app.closeConsole();
     else if (node) {
       const access = app.consoleAccess(node);
@@ -367,6 +377,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         : sendPeer(peer, channel, payload));
     // Mesh Chat routes use live, peer-bound proofs. Only signed siblings sync fleet data.
     const connections = connectChat(device, bindings.chatCore, bindings.support, {
+      latency,
       meshes: networks.chatLinks,
       grants: () => remote?.receivedShares() ?? {},
       fromLink: (id,peer,name,grants) => remote?.directShares(id,peer,name,grants),
@@ -444,6 +455,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const ledger = createLedger((peer, channel, data) => app.browserFleet?.send(peer, channel, data) ?? false);
     app.webLedger = ledger;
     app.browserFleet = await createBrowserFleet({ ...device, capabilities: localCapabilities, screenFor }, bindings.fleet, {
+      latency,
       confirmTab,
       profile: networks.setFleetProfile,
       status(value) {

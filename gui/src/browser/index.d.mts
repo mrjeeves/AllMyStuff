@@ -31,7 +31,6 @@ export interface BrowserDevice {
   owner?: string;
   fleetName?: string;
   fleetOwner?: string;
-  roundTripMs?: number;
 }
 export interface BrowserMeshAddress {
   mesh: string;
@@ -80,6 +79,7 @@ export function joinBrowserMesh(
   events: {
     onStatus(state: "connecting" | "joined" | "idle", detail: string): void;
     onDevices(devices: BrowserDevice[]): void;
+    onLatency?(peer: string, ms: number): void;
     onChannel(peer: string, channel: string, message: unknown): void;
     onMeshFrame?(peer: string, frame: { kind: string; [key: string]: unknown }): void;
   },

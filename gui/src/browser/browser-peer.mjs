@@ -35,7 +35,7 @@ function deviceSummary(value) {
     device_count: value.device_count, product: label(value.product) };
 }
 
-export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, direct, onDevice, onChannel, onMeshFrame, onClose, initiate = false, governance = false, denial }) {
+export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, direct, onDevice, onLatency, onChannel, onMeshFrame, onClose, initiate = false, governance = false, denial }) {
   const pc = new RTCPeerConnection({ iceServers });
   // Negotiate empty lanes once, before opening the data channel. Only an
   // accepted call with local consent can attach a sender via replaceTrack.
@@ -152,8 +152,8 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
   }
 
   let presence;
-  function reportDevice(roundTripMs) {
-    onDevice({ id: peerId, dataProtection: tls ? "hybrid_tls" : "classical", name: peerLabel, hostname, appVersion, os, app, runtime, presence, summary, owner, fleetName, fleetOwner, capabilities, features, roundTripMs });
+  function reportDevice() {
+    onDevice({ id: peerId, dataProtection: tls ? "hybrid_tls" : "classical", name: peerLabel, hostname, appVersion, os, app, runtime, presence, summary, owner, fleetName, fleetOwner, capabilities, features });
   }
 
   function finishPing(error) {
@@ -163,7 +163,9 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
     pendingPing = undefined;
     if (error) { reject(error); return; }
     const elapsed = Math.max(1, Math.round(performance.now() - start));
-    reportDevice(elapsed);
+    // A pong changes the latency reading only. Publishing presence here would
+    // replay roster, fleet and session reconciliation once per peer.
+    onLatency?.(peerId, elapsed);
     resolve(elapsed);
   }
 

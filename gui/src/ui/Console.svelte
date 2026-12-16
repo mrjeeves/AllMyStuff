@@ -110,7 +110,7 @@
   // open-time pick can come up empty; pick reactively when they show up. Guarded
   // on nothing being selected, so it never overrides a manual pick.
   $effect(() => {
-    if ((!selectedId || !inputs.some((input) => input.id === selectedId)) && inputs.length > 0) {
+    if (!app.consoleWaiting && (!selectedId || !inputs.some((input) => input.id === selectedId)) && inputs.length > 0) {
       app.setConsoleInput(inputs[0].id);
     }
   });
@@ -767,39 +767,6 @@
         nativeDecode = true;
       }
     }
-    let fbTick = 0;
-    let fbFailsSent = 0;
-    const fpsTimer = setInterval(() => {
-      fps = frameCount;
-      const inRate = inCount;
-      inFps = inRate;
-      decFps = decCount;
-      frameCount = 0;
-      inCount = 0;
-      decCount = 0;
-      recvMbps = (inBytes * 8) / 1e6;
-      inBytes = 0;
-      // Healthy: most of what arrives gets painted. Anything else is an
-      // anomaly worth wearing on the chip.
-      pipeDiag =
-        inRate > 2 && fps < inRate / 2
-          ? `in ${inRate}/s · out ${fps}/s · q ${queuePeek()}${decodeModeNote ? ` · ${decodeModeNote}` : ""}`
-          : "";
-      // The active decoder checks elapsed time without output, not paint
-      // cadence or a burst of calls awaiting their first event-loop turn.
-      stallKick();
-      // (Letterbox auto-detect no longer runs here — it samples the decoded
-      // frame from the paint path via maybeDetect(), so it never reads the
-      // live canvas and can't trigger Chromium's CPU-raster demotion.)
-      // Every other tick, report our decode health back to the streamer so
-      // it can adapt (receiver → sender). decode_fails is the delta since the
-      // last report; recv_fps is what we actually painted.
-      const fbRoute = app.consoleVideoLive;
-      if (fbRoute && ++fbTick % 2 === 0) {
-        void sendVideoFeedback(fbRoute, fps, decodeFails - fbFailsSent, queuePeek());
-        fbFailsSent = decodeFails;
-      }
-    }, 1000);
     if (windowed) {
       // The OS chrome's ✕ must tear the session's routes down too — the
       // close is held until they're on the wire (see onThisWindowClose).
@@ -822,7 +789,6 @@
       mounted = false;
       unlistenClose?.();
       unlistenFileDrag?.();
-      clearInterval(fpsTimer);
       if (vv) {
         vv.removeEventListener("resize", onViewport);
         vv.removeEventListener("scroll", onViewport);
@@ -918,6 +884,39 @@
     let unwatchStatus: (() => void) | undefined;
     void app.loadDebugLogging();
     const stageStats = new VideoStageStats(performance.now());
+    let fbTick = 0;
+    let fbFailsSent = 0;
+    const fpsTimer = setInterval(() => {
+      fps = frameCount;
+      const inRate = inCount;
+      inFps = inRate;
+      decFps = decCount;
+      frameCount = 0;
+      inCount = 0;
+      decCount = 0;
+      recvMbps = (inBytes * 8) / 1e6;
+      inBytes = 0;
+      // Healthy: most of what arrives gets painted. Anything else is an
+      // anomaly worth wearing on the chip.
+      pipeDiag =
+        inRate > 2 && fps < inRate / 2
+          ? `in ${inRate}/s · out ${fps}/s · q ${queuePeek()}${decodeModeNote ? ` · ${decodeModeNote}` : ""}`
+          : "";
+      // The active decoder checks elapsed time without output, not paint
+      // cadence or a burst of calls awaiting their first event-loop turn.
+      stallKick();
+      // (Letterbox auto-detect no longer runs here — it samples the decoded
+      // frame from the paint path via maybeDetect(), so it never reads the
+      // live canvas and can't trigger Chromium's CPU-raster demotion.)
+      // Every other tick, report our decode health back to the streamer so
+      // it can adapt (receiver → sender). decode_fails is the delta since the
+      // last report; recv_fps is what we actually painted.
+      const fbRoute = route;
+      if (fbRoute && ++fbTick % 2 === 0) {
+        void sendVideoFeedback(fbRoute, fps, decodeFails - fbFailsSent, queuePeek());
+        fbFailsSent = decodeFails;
+      }
+    }, 1000);
     const stageTimer = setInterval(() => {
       const report = stageStats.snapshot(performance.now());
       if (app.debugLoggingEnabled) {
@@ -1235,6 +1234,7 @@
     });
     return () => {
       cancelled = true;
+      clearInterval(fpsTimer);
       clearInterval(stageTimer);
       document.removeEventListener("visibilitychange", resumeDecodeProgress);
       unwatch?.();
@@ -2198,7 +2198,14 @@
   onblur={() => void releaseNativePointerLock()}
 />
 
-{#if node}
+{#if app.consoleWaiting && !node}
+  <div class="scrim" class:windowed>
+    <div class="screen">
+      <div class="screen-title">Waiting for device…</div>
+      <button onclick={() => void endSession()}>Close console</button>
+    </div>
+  </div>
+{:else if node}
   <div class="scrim" class:windowed>
     <div
       bind:this={consoleEl}
@@ -2301,7 +2308,12 @@
               </svg>
             </div>
           {/if}
-          {#if hasFrame}
+          {#if app.consoleWaiting}
+            <div class="screen">
+              <div class="screen-title">Waiting for device…</div>
+              <div class="screen-note">{selected?.label ?? displayName(node)} will reconnect automatically.</div>
+            </div>
+          {:else if hasFrame}
             <!-- the canvas above is the stage; a host-reported stall (the
                  remote display sleeping mid-session) banners over it. -->
             {#if videoRefused}

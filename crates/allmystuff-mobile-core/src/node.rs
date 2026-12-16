@@ -70,6 +70,7 @@ pub fn mobile_profile(
         node: node.clone(),
         label,
         // A phone has no separate hostname; the label is the whole story.
+        art: None,
         hostname: String::new(),
         summary: InventorySummary {
             os: cfg.os.clone(),

@@ -387,6 +387,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         reconcileSessionAccess();
       },
       fleet: (peer,channel,payload) => !!app.browserFleet?.send(peer,channel,payload),
+      styles(value) { app.deviceStyles = value; },
       state(value,peers) {
         app.direct = value;
         directPeers = peers;
@@ -400,7 +401,9 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const {chat} = connections;
     listenForChatResume(chat.resume);
     registerBrowserBackend({ ...meshCommands, ...disk!.commands, ...controls.commands, toolbox: toolbox.call,
-      sharing_connection: ({payload}) => connections.action(payload as Parameters<typeof connections.action>[0]),
+      sharing_connection: ({payload}) => (payload as {action: string}).action === "device_style"
+        ? connections.styles.change(payload as Parameters<typeof connections.styles.change>[0])
+        : connections.action(payload as Parameters<typeof connections.action>[0]),
       chat_attachment: args=>chat.files.download(args as Parameters<typeof chat.files.download>[0]),
       chat_action: ({payload}) => chat.action(payload as Parameters<typeof chat.action>[0]) });
     remote = createBrowserRoutes(device.displayId, bindings,

@@ -6,6 +6,7 @@ export type DeviceNote = {
   id: string;
   label: string;
   hostname: string;
+  art?: NonNullable<MeshNode["art"]>;
   os: string;
   model: string;
   version: string;
@@ -28,11 +29,18 @@ function deviceNames(id: string, n: Pick<MeshNode, "id" | "label" | "hostname">,
   };
 }
 
+// A peer-list sweep can lack a profile (undefined). Only a fresh advert
+// can say a previously chosen icon was cleared (null).
+function sameArt(a: DeviceNote["art"], b: DeviceNote["art"]) {
+  return a?.icon === b?.icon && a?.color === b?.color && a?.trim === b?.trim;
+}
+
 function note(id: string, n: MeshNode, previous: DeviceNote | undefined, now: number): DeviceNote {
   const networks = meshes(n.networks);
   return {
     id,
     ...deviceNames(id, n, previous),
+    art: n.art === undefined ? previous?.art : n.art ?? undefined,
     os: field(n.summary?.os) || previous?.os || "",
     model: field(n.summary?.product) || previous?.model || "",
     version: field(n.version) || previous?.version || "",
@@ -60,6 +68,8 @@ export class DeviceHistory {
         const id = field(row.id);
         if (now - row.seen >= lifetime && !kept.has(id)) continue;
         this.rows.set(id, { id, label: field(row.label), hostname: field(row.hostname),
+          art: row.art?.icon ? {icon: field(row.art.icon), color: field(row.art.color) || undefined,
+            trim: field(row.art.trim) || undefined} : undefined,
           os: field(row.os), model: field(row.model), version: field(row.version),
           networks: meshes(row.networks), seen: row.seen });
       }
@@ -79,7 +89,7 @@ export class DeviceHistory {
       const old = this.rows.get(id);
       const fresh = note(id, node, old, now);
       if (old && now - old.seen < interval && fresh.label === old.label && fresh.hostname === old.hostname &&
-        fresh.os === old.os && fresh.model === old.model && fresh.version === old.version &&
+        sameArt(fresh.art, old.art) && fresh.os === old.os && fresh.model === old.model && fresh.version === old.version &&
         fresh.networks.length === old.networks.length && fresh.networks.every((v,i) => v === old.networks[i])) continue;
       edit().delete(id);
       edit().set(id, fresh);
@@ -95,13 +105,13 @@ export class DeviceHistory {
     return this.records;
   }
 
-  // A profile can supply a name, never a new last-contact time.
-  updateName(id: string, label: string, hostname?: string) {
+  // A profile can supply a name and icon, never a new last-contact time.
+  updateProfile(id: string, label: string, hostname?: string, art?: DeviceNote["art"]) {
     const old = this.rows.get(id);
     if (!old) return this.records;
     const names = deviceNames(id, { id, label, hostname }, old);
-    if (names.label !== old.label || names.hostname !== old.hostname) {
-      this.save(new Map(this.rows).set(id, { ...old, ...names }));
+    if (names.label !== old.label || names.hostname !== old.hostname || !sameArt(art, old.art)) {
+      this.save(new Map(this.rows).set(id, { ...old, ...names, art }));
     }
     return this.records;
   }

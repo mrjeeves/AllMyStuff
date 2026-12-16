@@ -9,14 +9,21 @@ export const iconGroups = {
 export const palette = ["#26bde5", "#9b75ef", "#ed569e", "#fe9271", "#ebbd4d", "#5ed18f", "#30cebb", "#7998ff", "#9ba7c2", "#484962"];
 export type Appearance = { icon: string; color?: string; trim?: string };
 
+export type DeviceStyles = { scope: string; items: Record<string, Appearance | null> };
+export type StyleEdit = { scope: string; device: string; art: Appearance | null; import?: boolean };
+
 export function readAppearance(raw: string | null): Appearance | undefined {
-  try {
-    const item = JSON.parse(raw ?? "null");
-    if (!item || typeof item.icon !== "string" ||
-      !Object.values(iconGroups).some(group => Object.hasOwn(group, item.icon))) return;
-    const color = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
-    return { icon: item.icon, color: color(item.color), trim: color(item.color) && color(item.trim) };
-  } catch { return; }
+  try { return normalizeAppearance(JSON.parse(raw ?? "null")); }
+  catch { return; }
+}
+
+export function normalizeAppearance(value: unknown): Appearance | undefined {
+  const item = value as Partial<Appearance> | undefined;
+  const icon = item?.icon;
+  if (typeof icon !== "string" || !Object.values(iconGroups).some(group => Object.hasOwn(group, icon))) return;
+  const color = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
+  const main = color(item?.color);
+  return { icon, color: main, trim: main && color(item?.trim) };
 }
 
 export function defaultArt(description: string, kvm: boolean): Appearance {

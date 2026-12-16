@@ -2,7 +2,7 @@
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
   import KvmControls from "./KvmControls.svelte";
-  import { deviceArt, appearance } from "../device-appearance.svelte";
+  import { deviceArt, appearance, canStyle } from "../device-appearance.svelte";
   import DeviceSites from "./DeviceSites.svelte";
   import { app } from "../store.svelte";
   import { isMobile } from "../tauri";
@@ -357,8 +357,12 @@
       ></div>
       <div class="drawer-body">
         <header class="head">
-      <button class="avatar" title="Customize icon and colors" aria-label="Edit device appearance"
-        onclick={() => appearance.editing = node}><DeviceArt art={deviceArt(node)}/></button>
+      {#if canStyle(node)}
+        <button class="avatar" title="Customize icon and colors" aria-label="Edit device appearance"
+          onclick={() => appearance.editing = node}><DeviceArt art={deviceArt(node)}/></button>
+      {:else}
+        <span class="avatar"><DeviceArt art={deviceArt(node)}/></span>
+      {/if}
       <div class="title">
         <div class="name">{displayName(node)}</div>
         <div class="kindline">
@@ -1045,7 +1049,8 @@
     width:90px; height:76px; padding:0; background:transparent; border:none;
     cursor:pointer; filter:drop-shadow(0 6px 16px var(--accent-soft));
   }
-  .avatar:hover { filter:drop-shadow(0 4px 14px var(--accent)); }
+  span.avatar { display:block; cursor:inherit; }
+  button.avatar:hover { filter:drop-shadow(0 4px 14px var(--accent)); }
   .title { min-width:0; max-width:100%; overflow-wrap:anywhere; }
   .console-open.primary { justify-content:center; }
   .kindline,.netline { justify-content:center; }

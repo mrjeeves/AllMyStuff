@@ -33,6 +33,7 @@ import { advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePr
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
+import { normalizeAppearance, type DeviceStyles } from "./device-map";
 import { ActiveStreamTune } from "./stream-tune";
 import {
   exportNetworkSettings,
@@ -731,6 +732,7 @@ class AppStore {
     nodes: this.catalog.nodes, shares: this.durableShares, links: this.direct.links,
     local: this.localId, mine: this.fleetMemberIds, profiles: this.profileDetails,
   }, canonicalNodeId));
+  deviceStyles = $state.raw<DeviceStyles | null>(null);
   direct = $state.raw<ConnectionState>({ links: [], requests: [], notice: "" });
   private directDevices = $derived(new Map(this.direct.links.flatMap(link =>
     link.remote.devices.map(device => [device.key, link] as const))));
@@ -2697,7 +2699,7 @@ class AppStore {
       // A full name can arrive after the last successful mesh poll. Keep
       // that detail even if the very next poll is a disconnect.
       if (presence.online && this.deviceNotes.has(key)) {
-        this.deviceNotes = this.deviceHistory.updateName(key, label, p.hostname);
+        this.deviceNotes = this.deviceHistory.updateProfile(key, label, p.hostname, normalizeAppearance(p.art));
       }
       if (!node) {
         // A freshly-discovered peer starts unclaimed — claim it (only if it
@@ -2822,6 +2824,9 @@ class AppStore {
       this.startConsoleAutoLegs();
     }
 
+    if (!this.browserWorkspace && !sameMeshSnapshot(this.deviceStyles, snap.device_styles ?? null)) {
+      this.deviceStyles = snap.device_styles ?? null;
+    }
     if (snap.direct && !sameMeshSnapshot(this.direct, snap.direct)) {
       const previouslyLinked = new Set(this.directDevices.keys());
       this.direct = snap.direct;
@@ -4037,6 +4042,8 @@ class AppStore {
 
   /** Native snapshots and browser WASM share one profile projection. */
   applyPeerDetails(node: MeshNode, p: NonNullable<SessionSnapshot["peers"]>[number], live = true) {
+    const art = normalizeAppearance(p.art) ?? null;
+    if (!sameMeshSnapshot(node.art, art)) node.art = art;
     if (!sameMeshSnapshot(node.summary, p.summary)) node.summary = p.summary;
     // Presence means it's running AllMyStuff — it has wireable stuff.
     node.app = true;

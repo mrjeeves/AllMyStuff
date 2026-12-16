@@ -89,6 +89,7 @@ export function incomingShares(core:RouteModule, me:string, send:(peer:string,ms
       if (entries.length>64 || entries.some(([id,c])=>!valid(id,c))) return;
       merge(changes,peer);
       if(request) batch(peer,prefs,false);
+      return request || undefined;
     },
     change(items:{source:string;id:string}[],dismissed:boolean) {
       const changes:Preferences={};

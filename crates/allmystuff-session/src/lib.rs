@@ -784,6 +784,7 @@ mod tests {
             protocol: allmystuff_protocol::PROTOCOL_VERSION,
             node: node.into(),
             label: node.into(),
+            art: None,
             hostname: node.into(),
             summary: InventorySummary {
                 os: "linux".into(),

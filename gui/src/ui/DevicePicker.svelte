@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { app } from "../store.svelte";
   import { appearance, automatic, deviceArt, saveAppearance } from "../device-appearance.svelte";
   import { iconGroups, palette, type Appearance } from "../device-map";
   import { displayName, type MeshNode } from "../types";
@@ -8,9 +9,12 @@
   let { node }: { node: MeshNode } = $props();
   let dialog: HTMLDialogElement;
   let draft = $state<Appearance>({ icon: "desktop" });
-  let error = $state(false);
+  let error = $state("");
+  let saving = $state(false);
+  let scope = $state<string>();
   let reset = $state(false);
   onMount(() => {
+    scope = app.deviceStyles?.scope;
     draft = { ...deviceArt(node) };
     dialog.showModal();
   });
@@ -19,15 +23,18 @@
     draft[channel] = color;
     if (!draft.color) draft.trim = undefined;
   }
-  function save() {
-    try { saveAppearance(node, reset ? null : { ...draft }); }
-    catch { error = true; }
+  async function save() {
+    if (saving) return;
+    saving = true;
+    try { await saveAppearance(node, reset ? null : { ...draft }, scope); }
+    catch (reason) { error = reason instanceof Error ? reason.message : String(reason); }
+    finally { saving = false; }
   }
 </script>
 <dialog bind:this={dialog} aria-label="Device appearance" onclose={() => appearance.editing = null}>
   <header>
     <div class="sample"><DeviceArt art={draft}/></div>
-    <div><h3>{displayName(node)}</h3><small>Shown on this device only</small></div>
+    <div><h3>{displayName(node)}</h3><small>{scope ? "Visible to everyone who can see this device" : "Shown on this device only"}</small></div>
     <button class="btn small" aria-label="Close" onclick={() => dialog.close()}>✕</button>
   </header>
   <section>
@@ -56,11 +63,11 @@
     {/snippet}
     {@render colors("color", "Color")}
     {#if draft.color}{@render colors("trim", "Trim")}{/if}
-    {#if error}<p role="alert">Couldn’t save this appearance. Check local storage.</p>{/if}
+    {#if error}<p role="alert">{error}</p>{/if}
   </section>
   <footer>
     <button class="btn small" onclick={() => { draft = automatic(node); reset = true; }}>Use default</button>
-    <button class="btn primary" onclick={save}>Done</button>
+    <button class="btn primary" disabled={saving} onclick={save}>{saving ? "Saving…" : "Done"}</button>
   </footer>
 </dialog>
 <style>

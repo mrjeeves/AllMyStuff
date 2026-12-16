@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionBar, actionLabels, type DeviceAction } from "../device-map";
-  import { appearance, deviceArt } from "../device-appearance.svelte";
+  import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
@@ -75,6 +75,9 @@
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());
+  $effect(() => {
+    if (app.deviceStyles) for (const node of graphNodes) importAppearance(node);
+  });
 
   type DeviceFleet = FleetGroup<MeshNode>;
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
@@ -1408,10 +1411,14 @@
     aria-label={displayName(n)}
   >
     <div class="node-top">
-      <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
-        onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
-        <DeviceArt art={deviceArt(n)}/>
-      </button>
+      {#if canStyle(n)}
+        <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
+          onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
+          <DeviceArt art={deviceArt(n)}/>
+        </button>
+      {:else}
+        <span class="avatar"><DeviceArt art={deviceArt(n)}/></span>
+      {/if}
       <div class="node-id">
         {#if st.self && renamingSelf}
           <input
@@ -2048,9 +2055,11 @@
             <span class="nm-label">{actionLabels[key]}</span>
           </button>
         {/each}
-        <button class="nm-item" role="menuitem" onclick={() => { appearance.editing = mn; nodeMenu = null; }}>
-          <span class="nm-icon">{@render cicon("palette")}</span><span class="nm-label">Icon and colors</span>
-        </button>
+        {#if canStyle(mn)}
+          <button class="nm-item" role="menuitem" onclick={() => { appearance.editing = mn; nodeMenu = null; }}>
+            <span class="nm-icon">{@render cicon("palette")}</span><span class="nm-label">Icon and colors</span>
+          </button>
+        {/if}
         {#if st.app && !st.self && !st.mine && !st.inFleet && !app.isKvm(mn) && !app.isCecCustomer(mn.id) && !app.browserWorkspace}
           <button class="nm-item" role="menuitem" onclick={() => {
             nodeMenu = null;
@@ -2513,7 +2522,8 @@
     flex:none; width:clamp(32px,calc(2.65 * var(--ui-font-unit)),54px); aspect-ratio:1.12;
     border:0; background:transparent; border-radius:6px; padding:0; cursor:pointer;
   }
-  .avatar:hover { background:var(--accent-soft); outline:1px solid var(--accent); }
+  span.avatar { display:block; cursor:inherit; }
+  button.avatar:hover { background:var(--accent-soft); outline:1px solid var(--accent); }
   .node-id {
     min-width: 0;
     flex: 1;

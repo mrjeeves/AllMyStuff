@@ -298,6 +298,7 @@ mod tests {
             protocol: 1,
             node: NodeId::from("kvm-1"),
             label: "Den KVM".into(),
+            art: None,
             hostname: String::new(),
             summary: Default::default(),
             capabilities: Vec::new(),

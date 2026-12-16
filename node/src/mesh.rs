@@ -4396,6 +4396,7 @@ impl Mesh {
             // device's label for an unnamed fleet it owns.
             label: label.clone(),
             hostname,
+            art: self.public_art(me),
             summary: allmystuff_bridge::node_summary(&inv),
             capabilities: Self::advertised_capabilities(&inv, &node),
             // Tell peers who owns this device and whether it's up for
@@ -8716,6 +8717,7 @@ impl Mesh {
             "routes": routes,
             "shares": shares,
             "direct": self.direct.snapshot(),
+            "device_styles": self.device_styles(&me),
             "site_state": {
                 "exposed": self.sites.exposed_map(),
                 "mappings": self.site_mapping_values(Some(session)),
@@ -11691,6 +11693,7 @@ impl Mesh {
     }
 
     fn stamp_profile_ownership(&self, profile: &mut NodeProfile) {
+        profile.art = self.public_art(profile.node.as_str());
         profile.owner = self.ownership.owner().map(NodeId::from);
         profile.claimable = self.ownership.claimable();
         profile.fleet_id = self.ownership.fleet_display_id();

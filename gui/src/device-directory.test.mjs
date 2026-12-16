@@ -59,3 +59,15 @@ test("roster, manual saves and a live display ID yield one row without reviving 
   assert.deepEqual(directoryNodes([],[],[],history.records,canon),[]);
   assert.equal(directoryNodes([],[],["peer"],history.records,canon)[0].label,"Studio");
 });
+
+test("public artwork follows the remembered name through restart until an explicit reset", () => {
+  const {history,storage,writes} = fixture();
+  const art = {icon:"tower",color:"#ab1234",trim:"#0f0f00"};
+  history.updateProfile("peer","Studio","HOST",art);
+  history.observe([["peer",pc]],kept,now+100);
+  assert.equal(writes.length,2);
+  const restarted = new DeviceHistory();
+  assert.deepEqual(restarted.open("me",kept,now+200,storage).get("peer").art,art);
+  restarted.observe([["peer",{...pc,art:null}]],kept,now+300);
+  assert.equal(restarted.records.get("peer").art, undefined);
+});

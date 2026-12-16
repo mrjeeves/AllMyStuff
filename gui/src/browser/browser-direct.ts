@@ -1,3 +1,4 @@
+import { setBrowserAppearance } from "./browser-presence";
 import type { BrowserDevice, BrowserIdentity, BrowserIdentityInfo, BrowserMeshSession } from "./index.mjs";
 import { browserMeshConfig, joinBrowserMesh } from "./index.mjs";
 import {
@@ -11,6 +12,8 @@ import type { Grant, OwnedRoster, Share } from "../types";
 import type { RouteModule } from "./browser-route-transport";
 import { discoverNumber, type SupportProtocol } from "./browser-support";
 import { incomingShares } from "./browser-incoming";
+import { browserDeviceStyles } from "./browser-device-styles";
+import type { DeviceStyles } from "../device-map";
 import { meshChat, type ChatLink } from "./browser-visible";
 import { createChat, nonce, type ChatBook } from "./browser-chat";
 
@@ -82,7 +85,7 @@ function valid(s?: Side): s is Side {
     s.devices[0].key === s.anchor
   );
 }
-function same(a: Side, b: Side) {
+function sameRoster(a: Side, b: Side) {
   return (
     a.anchor === b.anchor &&
     a.key === b.key &&
@@ -91,6 +94,12 @@ function same(a: Side, b: Side) {
     a.devices.length === b.devices.length &&
     a.devices.every((d, i) => d.key === b.devices[i].key && d.label === b.devices[i].label)
   );
+}
+function same(a: Side, b: Side) {
+  return sameRoster(a, b) && a.devices.every(({art}, i) => {
+    const other = b.devices[i].art;
+    return art?.icon === other?.icon && art?.color === other?.color && art?.trim === other?.trim;
+  });
 }
 const seconds = () => Math.floor(Date.now() / 1000);
 
@@ -104,6 +113,7 @@ export function connectChat(
     grants: () => Record<string,Share>;
     fromLink: (id:string, peer:string, name:string, grants:Grant[]) => void;
     changed: () => void;
+    styles: (styles: DeviceStyles | null) => void;
     state: (value: ConnectionState, peers: BrowserDevice[]) => void;
     fleet: (peer: string, channel: string, data: unknown) => boolean;
     receive: (peer: string, channel: string, payload: unknown, link: BrowserMeshSession) => void;
@@ -128,6 +138,16 @@ export function connectChat(
   const name = () => fleet?.name || device;
   const owner = () => !!fleet?.is_owner || role(me) === "owner";
   const peerKnown = (id: string) => id === me || !!role(id) || links.some((l) => has(l.remote, id));
+  const styles = browserDeviceStyles(me, (peer,msg) => events.fleet(peer,directChannel,msg), value => {
+    events.styles(value);
+    setBrowserAppearance(identity.displayId, value?.items[me]);
+    if (value && links.length) queueMicrotask(() => {
+      if (suspended || (fleet?.network_id ? key : "solo") !== value.scope || (fleet && !manager(me))) return;
+      try {
+        for (const link of [...links]) if (link.local.anchor === me) refreshSide(link);
+      } catch (error) { events.report(error); }
+    });
+  });
   const incoming = incomingShares(core,me,(peer,msg)=>events.fleet(peer,directChannel,msg),events.grants,events.changed);
   const visible = meshChat(core);
   let meshId:string | undefined;
@@ -142,13 +162,20 @@ export function connectChat(
     },
     events.report,
   );
+  function refreshSide(link: Link) {
+    const local = localSide();
+    if (same(link.local, local)) return false;
+    local.revision = link.local.revision + 1;
+    install({ ...link, local });
+    return true;
+  }
   function localSide(): Side {
     if (fleet && !manager(me)) throw Error("Only a fleet owner or manager can connect the fleet.");
     const devices = [
-      { key: me, label: clean(device) },
+      { key: me, label: clean(device), art: styles.art(me) },
       ...members()
         .filter((m) => m.device !== me)
-        .map((m) => ({ key: m.device, label: clean(m.label) }))
+        .map((m) => ({ key: m.device, label: clean(m.label), art: styles.art(m.device) }))
         .sort((a, b) => a.key.localeCompare(b.key)),
     ];
     const side = { key, revision: 1, anchor: me, name: clean(name()), fleet: !!fleet, devices };
@@ -318,7 +345,7 @@ export function connectChat(
           prev.key !== next.key ||
           prev.anchor !== next.anchor ||
           prev.fleet !== next.fleet ||
-          (prev.revision === next.revision && !same(prev, next))
+          (prev.revision === next.revision && !sameRoster(prev, next))
         )
           return;
         if (prev.revision >= next.revision) link[field] = prev;
@@ -326,7 +353,17 @@ export function connectChat(
       if (link.local === old.local && link.remote === old.remote) return;
     }
     save([...links.filter((l) => l.id !== link.id), link]);
-    start(link);
+    const active = connections.get(link.id);
+    if (active && old && sameRoster(old.local, link.local) && sameRoster(old.remote, link.remote)) {
+      // Keep the existing channel and its callbacks alive for an icon edit.
+      const publish = link.local.anchor === me && link.local.revision > old.local.revision;
+      Object.assign(active.link, link);
+      if (publish) {
+        for (const peer of active.peers) {
+          active.session.sendChannel(peer.id, directChannel, { type: "roster", side: link.local });
+        }
+      }
+    } else start(link);
     for (const peer of home) shareLink(link, peer);
     emit();
   }
@@ -537,16 +574,10 @@ export function connectChat(
         events.report(e);
       }
     }
+    try { styles.reconcile(fleet?.network_id ? key : "solo", home, new Set(members().map(m => m.device))); } catch(e) { events.report(e); }
     try { incoming.reconcile(space,home); } catch(e) { events.report(e); }
     for (const link of [...links]) {
-      if (link.local.anchor === me && (!fleet || manager(me))) {
-        const local = localSide();
-        if (!same(link.local, local)) {
-          local.revision = link.local.revision + 1;
-          install({ ...link, local });
-          continue;
-        }
-      }
+      if (link.local.anchor === me && (!fleet || manager(me)) && refreshSide(link)) continue;
       if (!permitted(link)) {
         stop(link.id);
         links = links.filter((l) => l !== link);
@@ -570,8 +601,12 @@ export function connectChat(
     if (ch !== directChannel) return false;
     if (!home.has(peer) || !value) return true;
     const msg = value as Frame;
+    if (msg.type === "device_styles") {
+      try { styles.receive(peer,value); } catch(e) { events.report(e); }
+      return true;
+    }
     if (msg.type === "incoming") {
-      try { incoming.receive(peer,value); } catch(e) { events.report(e); }
+      try { if (incoming.receive(peer,value)) styles.sendSaved(peer); } catch(e) { events.report(e); }
       return true;
     }
     if (msg.type === "check_link" && token(msg.id) && retired.has(msg.id)) {
@@ -593,7 +628,7 @@ export function connectChat(
     chat,
     action,
     reconcile,
-    homeMessage, incoming,
+    homeMessage, incoming, styles,
     meshesChanged() { if (space) emit(true); },
     meshMessage(peer:string, ch:string, value:unknown, link:BrowserMeshSession) {
       if (ch!==chat.channel) return false;

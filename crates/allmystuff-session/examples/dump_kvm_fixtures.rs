@@ -46,6 +46,7 @@ fn main() {
         protocol: PROTOCOL_VERSION,
         node: "kvm-abcdef".into(),
         label: "NanoKVM (den-tower)".into(),
+        art: None,
         hostname: "nanokvm".into(),
         summary: InventorySummary {
             os: "linux".into(),

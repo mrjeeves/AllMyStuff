@@ -232,6 +232,7 @@ impl Mesh {
             }
         }
         if request {
+            self.send_saved_styles(network, peer);
             if let Some(prefs) = self.direct.inner.lock().saved.incoming.get(&fleet) {
                 self.send_incoming(network, peer, prefs, false);
             }

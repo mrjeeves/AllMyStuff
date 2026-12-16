@@ -178,6 +178,7 @@ export interface InventorySummary {
 }
 
 export interface MeshNode {
+  art?: import("./device-map").Appearance | null;
   id: string;
   /** Peer process incarnation advertised by the installed node. */
   boot?: number;

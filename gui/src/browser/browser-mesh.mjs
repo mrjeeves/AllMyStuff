@@ -6,6 +6,7 @@ import {
 import { createBrowserPeer } from "./browser-peer.mjs";
 import { LOCAL_CLAIM_NETWORK_ID } from "../types";
 import { openLocalDiscovery } from "./browser-local.mjs";
+import { watchBrowserAppearance } from "./browser-presence";
 import { openBrowserVenue } from "./browser-venue.mjs";
 
 const defaultVenue = MYOWNMESH_SIGNALING;
@@ -43,6 +44,9 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
   const peers = new Map();
   const devices = new Map();
   const profile = { ...identity };
+  watchBrowserAppearance(profile.displayId, () => {
+    for (const peer of peers.values()) peer.publishPresence();
+  }, controller.signal);
   let venue;
   let announces;
   let reannounce;

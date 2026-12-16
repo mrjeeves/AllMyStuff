@@ -316,11 +316,9 @@ status pills dock to a thumb-reach bottom bar in portrait, panels
 (`swipe.ts`), Files/Terminal go fullscreen, and every fixed edge honours
 `env(safe-area-inset-*)` (with a fixed floor where WKWebView under-reports).
 
-**The graph** pans with a finger (radial) or scrolls natively (grid),
-**pinch-zooms** in radial view (two fingers zoom about their midpoint;
-the zoombar buttons remain as the accessible fallback), opens node menus
-from a tap-able gear (never right-click), and reserves drag-to-share for
-the desktop (a finger drag is navigation).
+**Devices** opens a searchable list grouped by fleet on phones and tablets.
+Scroll with a finger, tap a device to inspect it, or use the gear for actions.
+The desktop grid also supports zoom and drag-to-share.
 
 **The remote console** is the deepest adaptation (`console-touch.ts` — a
 trackpad model, not tap-the-pixel): one finger steers a relative cursor,

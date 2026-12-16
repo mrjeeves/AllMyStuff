@@ -11,6 +11,13 @@ import unittest
 
 BUMP_SCRIPT = Path(__file__).with_name("bump-version.sh")
 BASH = os.environ.get("BASH", "bash")
+JSON_MANIFESTS = (
+    "gui/package.json",
+    "gui/mobile/package.json",
+    "gui/mobile/tauri.conf.json",
+    "skills/.claude-plugin/plugin.json",
+    "skills/.codex-plugin/plugin.json",
+)
 MANIFESTS = (
     "Cargo.toml",
     "node/Cargo.toml",
@@ -61,7 +68,7 @@ class ReleaseBumpTests(unittest.TestCase):
                 manifest += f'allmystuff-pixels = {{ path = "{pixels_path}" }}\n'
             self.write(f"{directory}/Cargo.toml", manifest)
             self.write(f"{directory}/src/lib.rs", "")
-        for relative in ("gui/package.json", "gui/mobile/package.json", "gui/mobile/tauri.conf.json"):
+        for relative in JSON_MANIFESTS:
             self.write(relative, '{"version": "0.2.123"}\n')
         for manifest in MANIFESTS:
             self.cargo("generate-lockfile", "--offline", "--manifest-path", manifest)
@@ -101,7 +108,7 @@ class ReleaseBumpTests(unittest.TestCase):
                 for name in ("allmystuff-gui", "allmystuff-mobile"):
                     if name in packages:
                         self.assertEqual(packages[name], version)
-            for relative in ("gui/package.json", "gui/mobile/package.json", "gui/mobile/tauri.conf.json"):
+            for relative in JSON_MANIFESTS:
                 self.assertEqual(json.loads((self.root / relative).read_text())["version"], version)
 
     def test_root_resolution_failure_stops_release(self):

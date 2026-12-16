@@ -426,8 +426,13 @@ jobs:
             dist-bin/*.AppImage
             dist-bin/*-setup.exe
 
+  agent-skill:
+    uses: ./.github/workflows/agent-skill.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
   publish:
-    needs: bundles
+    needs: [bundles, agent-skill]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -440,6 +445,7 @@ jobs:
       - name: Verify release assets
         working-directory: dist-bin
         env:
+          SKILL_PACKAGED: ${{ needs.agent-skill.outputs.packaged }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
@@ -459,6 +465,12 @@ jobs:
               exit 1
             fi
           }
+          # Manual rebuilds of old tags may predate the packaging script.
+          if [[ "$SKILL_PACKAGED" == true ]]; then
+            for kind in skill claude openai; do
+              check_archive "allmystuff-$kind-$version.zip"
+            done
+          fi
           for platform in linux-x86_64 linux-aarch64 macos-aarch64 macos-x86_64 windows-x86_64; do
             ext=tar.gz
             if [[ "$platform" == windows-* ]]; then ext=zip; fi

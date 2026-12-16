@@ -121,6 +121,42 @@ just pin-locks
 That updates the Cargo locks represented by pin files and verifies that the
 resolved revisions agree.
 
+## Package the agent skill
+
+Edit [skills/allmystuff/SKILL.md](skills/allmystuff/SKILL.md) for every
+agent. The desktop installer embeds this file. Both GitHub marketplaces
+point at `./skills` so their plugins also use it directly. Keep the common
+metadata in both plugin manifests in sync.
+
+Run from the repository root with Python 3.11 or newer.
+
+```sh
+python3 -B scripts/package_skill.tests.py
+python3 scripts/package_skill.py
+```
+
+The build produces three ZIPs and SHA-256 checksums under
+`target/agent-skill/`. On a pull request, download the `release-agent-skill`
+artifact from **Agent skill** to inspect the same packages. Extract that outer
+artifact first.
+
+| ZIP | Use |
+| --- | --- |
+| `allmystuff-skill-<version>.zip` | Extract into an agent's skills directory. |
+| `allmystuff-claude-<version>.zip` | Extract and run `claude plugin validate --strict <directory>`. Test with `claude --plugin-dir <directory>`. |
+| `allmystuff-openai-<version>.zip` | Upload the intact ZIP for [OpenAI review](https://developers.openai.com/plugins/deploy/submission). It requests local execution because the skill uses the local app and CLI. |
+
+To check the repository marketplaces before merging, follow the
+[plugin instructions](docs/USING-ALLMYSTUFF.md#install-from-an-agent) in
+a disposable profile. Substitute `./` for `mrjeeves/AllMyStuff` from the
+checkout root. Confirm the agent loads one skill and can explain setup
+without installing anything. Check that merely listing a device grants
+no new access. Keep review data separate from personal devices.
+
+The [Claude directory](https://claude.ai/directory/manage) uses the public
+plugin source. Submit from the merged repository. Publishing an AMS release
+doesn't submit changes to either directory.
+
 ## Release
 
 Maintainers cut a release from a clean, current branch on macOS or Linux:
@@ -129,10 +165,11 @@ Maintainers cut a release from a clean, current branch on macOS or Linux:
 just release 1.2.3
 ```
 
-The recipe updates all workspace versions and represented locks, commits the
+The recipe updates workspace and plugin versions and represented locks, commits the
 release, pushes it, and pushes the version tag. The tag starts the release
 workflow. Do not create a second release or manually push another tag for the
-same version.
+same version. The release workflow attaches the skill ZIPs and their checksums
+alongside the app downloads. It also covers these ZIPs in the existing signing step.
 
 Release-key setup is documented in [RELEASE-SIGNING.md](RELEASE-SIGNING.md).
 

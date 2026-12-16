@@ -1,0 +1,20 @@
+{
+  "name": "allmystuff-tools",
+  "interface": {
+    "displayName": "AllMyStuff"
+  },
+  "plugins": [
+    {
+      "name": "allmystuff",
+      "source": {
+        "source": "local",
+        "path": "./skills"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

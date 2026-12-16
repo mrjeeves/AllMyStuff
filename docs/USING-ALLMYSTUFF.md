@@ -920,6 +920,69 @@ Use **Copy setup prompt** to compare the path shown under **Agents** with
 the [published skill](https://github.com/mrjeeves/AllMyStuff/blob/main/skills/allmystuff/SKILL.md).
 Review any personal changes before updating.
 
+### Install from an agent
+
+You can start with the skill on a computer that has never run AllMyStuff.
+Choose **one** of the following ways to install it. The standalone skill
+and the plugins use the [same instructions](../skills/allmystuff/SKILL.md).
+They give the agent guidance. You still decide whether to install the app,
+pair a computer or change access.
+
+**Skills CLI**
+
+With Node.js available, run the following command and select
+your agent. Omit `-g` to limit installation to the current project.
+
+```sh
+npx skills add mrjeeves/AllMyStuff --skill allmystuff -g
+```
+
+**Codex plugin**
+
+Register the AllMyStuff marketplace and install the plugin
+from a local terminal with the Codex CLI.
+
+```sh
+codex plugin marketplace add mrjeeves/AllMyStuff
+codex plugin add allmystuff@allmystuff-tools
+```
+
+**Claude Code plugin**
+
+Enter these commands one at a time inside Claude Code.
+
+```text
+/plugin marketplace add mrjeeves/AllMyStuff
+/plugin install allmystuff@allmystuff-tools
+```
+
+Start a new session. The plugin skill is namespaced as `allmystuff:allmystuff`.
+In Claude Code, try `/allmystuff:allmystuff`. For a standalone install, use
+the shorter name below.
+
+**Manual install**
+
+Copy the [allmystuff folder](../skills/allmystuff)
+into the directory for your agent, keeping `allmystuff/SKILL.md` together.
+These are the default personal paths used by **Settings → Agents**. If you
+customized the agent's home, use the path shown in the app.
+
+| Agent | Directory under your home folder | After installation |
+| --- | --- | --- |
+| Codex | `.agents/skills/` | Ask Codex to use `$allmystuff`. |
+| Claude Code | `.claude/skills/` | Run `/allmystuff`. |
+| Gemini CLI | `.gemini/skills/` | Run `/skills reload` and ask for AllMyStuff. |
+| OpenCode | `.config/opencode/skills/` | Ask OpenCode to load `allmystuff`. |
+| GitHub Copilot CLI | `.copilot/skills/` | Run `/skills reload` and ask for AllMyStuff. |
+| Cursor | `.cursor/skills/` | Open an Agent chat and choose `/allmystuff`. |
+| OpenClaw | `.openclaw/skills/` | Start a new session and ask for AllMyStuff. |
+
+### First connection
+
+> Help me set up AllMyStuff on this computer. Check what's installed and
+> ask before installing anything. Tell me which devices are reachable
+> without changing permissions.
+
 Try a request with a clear destination and a way to check the result.
 
 - “Check free space on the studio PC and tell me which computer answered.”

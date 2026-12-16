@@ -1,0 +1,57 @@
+name: Agent skill
+
+on:
+  pull_request:
+    paths:
+      - "skills/**"
+      - ".agents/plugins/marketplace.json"
+      - ".claude-plugin/marketplace.json"
+      - "scripts/package_skill*.py"
+      - "scripts/bump-version.sh"
+      - "gui/src-tauri/icons/icon.png"
+      - "Cargo.toml"
+      - "LICENSE"
+      - ".github/workflows/agent-skill.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      packaged:
+        value: ${{ jobs.package.outputs.packaged }}
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    outputs:
+      packaged: ${{ steps.build.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          persist-credentials: false
+      # Manual release rebuilds can target a tag from before we shipped the skill.
+      - name: Test and package the skill
+        id: build
+        if: ${{ !inputs.tag || hashFiles('scripts/package_skill.py') != '' }}
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 -B scripts/package_skill.tests.py
+          python3 scripts/package_skill.py ${TAG:+--tag "$TAG"}
+          cd target/agent-skill
+          sha256sum --check *.sha256
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outcome == 'success'
+        with:
+          name: release-agent-skill
+          path: target/agent-skill/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

@@ -56,57 +56,71 @@ function createControls(visible: () => VisibleFleet[]) {
   const identity = $derived.by(() => app.backendConnected && !app.browserWorkspace && app.ownedFleet?.key &&
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")
     ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole]) : "");
-  const lookup = $derived.by(() => {
-    if (!identity || app.taskLocation.page !== "devices" || app.settingsOpen || app.refreshing) return "";
-    const groups = visible().filter(g => g.key !== "mine" && g.key !== "unknown");
-    if (!groups.length) return "";
-    return JSON.stringify([identity,gateways,groups.map(g =>
-      g.key.startsWith("fleet:id:") ? g.key : g.key + ":" + [...g.ids].sort().join(",")).sort()]);
-  });
+  const hasOtherFleet = $derived(visible().some(g => g.key !== "mine" && g.key !== "unknown"));
+  const session = $derived(identity && app.taskLocation.page === "devices" && !app.settingsOpen &&
+    !app.refreshing && hasOtherFleet ? JSON.stringify([identity, gateways]) : "");
 
   $effect(() => {
-    if (!lookup) {
+    if (!session) {
       if (!identity || !app.settingsOpen) controls = [];
       return;
     }
     let active = true;
-    const groups = untrack(visible);
+    let running = 0;
     const queue: Destination[] = untrack(() => gateways.map(gateway => ({ gateway, route: [] })));
     const found: FleetControl[] = [];
+    const requested = new Set<string>();
+    let links = $state.raw<Destination[]>([]);
     controls = [];
-    // One pass when entering the graph or refreshing it. No timer or recursive
-    // discovery. The node rechecks the entire chain on every management action.
-    async function worker() {
-      while (active && queue.length) {
-        const d = queue.shift()!;
-        try {
-          const page = await browseFleet(d);
-          if (!active) return;
-          if (!d.route.length) {
-            const direct = nextDestinations(d, page);
-            const nested = [...visited.values()].filter(v => v.gateway === d.gateway &&
-              direct.some(first => first.route[0].id === v.route[0].id));
-            queue.unshift(...[...direct, ...nested].filter(v => visibleDestination(v, groups)));
-            continue;
-          }
-          const roles = new Map<string,FleetRole>();
-          for (const device of page.devices) {
-            if (device.role === "available") continue;
-            roles.set(canonicalNodeId(device.id), device.role === "controller" ? "manager" : device.role);
-          }
-          found.push({ fleet: endpoint(d).fleet, roles, open() {
-            if (!active) return;
-            pending = d;
-            app.openSettings("fleet");
-          }});
-          controls = [...found];
-        } catch {
-          // Unreachable, revoked or unsupported routes must never grant a gear.
-          // Manual selection under Fleet settings exposes the exact error.
+
+    // A peer joining or leaving must not cause new probes of existing routes.
+    // Check each route once per graph session, with bounded concurrency.
+    $effect(() => {
+      const groups = visible();
+      for (const d of links) {
+        const key = routeKey(d);
+        if (!requested.has(key) && visibleDestination(d, groups)) {
+          requested.add(key);
+          queue.push(d);
         }
       }
+      untrack(pump);
+    });
+
+    function pump() {
+      while (active && running < 3 && queue.length) {
+        running++;
+        void check(queue.shift()!).finally(() => { running--; pump(); });
+      }
     }
-    for (let i = 0; i < 3; i++) void worker();
+    async function check(d: Destination) {
+      let page: ManagedPage;
+      try { page = await browseFleet(d); }
+      catch {
+        // A revoked or unsupported route must never grant a gear. Selecting
+        // it explicitly in Fleet settings exposes the exact error.
+        return;
+      }
+      if (!active) return;
+      if (!d.route.length) {
+        const direct = nextDestinations(d, page);
+        const nested = [...visited.values()].filter(v => v.gateway === d.gateway &&
+          direct.some(first => first.route[0].id === v.route[0].id));
+        links = [...links, ...direct, ...nested];
+        return;
+      }
+      const roles = new Map<string,FleetRole>();
+      for (const device of page.devices) {
+        if (device.role === "available") continue;
+        roles.set(canonicalNodeId(device.id), device.role === "controller" ? "manager" : device.role);
+      }
+      found.push({ fleet: endpoint(d).fleet, roles, open() {
+        if (!active) return;
+        pending = d;
+        app.openSettings("fleet");
+      }});
+      controls = [...found];
+    }
     return () => { active = false; };
   });
   return () => verifiedControls(visible(), controls);

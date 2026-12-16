@@ -8,8 +8,8 @@
     {
       "name": "allmystuff",
       "source": "./skills",
-      "description": "Set up AllMyStuff from scratch. Connect computers, run remote commands, move files and reach private services over a mesh you can host yourself."
+      "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required."
     }
   ],
-  "description": "Agent tools for connecting your computers with AllMyStuff."
+  "description": "Remote terminal, mapped drives, chat with hybrid post-quantum encryption and remote support."
 }

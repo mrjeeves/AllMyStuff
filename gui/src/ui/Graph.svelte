@@ -1014,6 +1014,14 @@
     return MENU_PAD + items * MENU_ITEM_H;
   }
 
+  // Resolve the target before closing the menu. Template constants derived
+  // from nodeMenu are re-evaluated as soon as we clear it.
+  function updateFromMenu(node: MeshNode) {
+    nodeMenu = null;
+    if (app.kvmAllowed(node)) void app.updateKvm(node.id);
+    else if (app.canUpdateAllMyStuff(node)) app.updateAllMyStuff(node.id);
+  }
+
   function openNodeMenu(e: MouseEvent, nodeId: string, confirm?: DeviceAction) {
     e.stopPropagation();
     fleetMenu = null;
@@ -1930,11 +1938,11 @@
         {/each}
         {#if app.kvmAllowed(mn)}
           <button class="nm-item" role="menuitem" disabled={app.isKvmUpdating(menuId)}
-            onclick={() => { nodeMenu = null; void app.updateKvm(menuId); }}>
+            onclick={() => updateFromMenu(mn)}>
             <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update KVM</span>
           </button>
         {:else if app.canUpdateAllMyStuff(mn)}
-          <button class="nm-item" role="menuitem" onclick={() => { nodeMenu = null; app.updateAllMyStuff(menuId); }}>
+          <button class="nm-item" role="menuitem" onclick={() => updateFromMenu(mn)}>
             <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update AllMyStuff</span>
           </button>
         {/if}

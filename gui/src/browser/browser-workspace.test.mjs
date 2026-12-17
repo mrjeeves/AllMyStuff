@@ -17,6 +17,7 @@ test("leave established browsers and explicit skips alone", () => {
   assert.equal(setupFor(null, true, false, false).step, "done");
   assert.equal(setupFor(null, false, false, false).step, "done");
   assert.equal(setupFor({step:"done"}, false, true, true).step, "done");
+  assert.equal(setupFor({step:"done"}, true, false, false).step, "done");
 });
 
 test("a saved link step never implies consent to claim an ordinary tab", () => {

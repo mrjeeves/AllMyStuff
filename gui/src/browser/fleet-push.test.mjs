@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FleetPush, initialPushState } from "./fleet-push.ts";
+import { FleetPush, initialPushState, waitForPush } from "./fleet-push.ts";
 
 const key="ams.webpush.v1";
 const channel="allmystuff/chat/v2";
-function fixture(saved) {
+function fixture(saved, wrap=worker=>worker) {
   const db=new Map();
   if (saved) db.set(key,JSON.stringify(saved));
   Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
@@ -24,7 +24,7 @@ function fixture(saved) {
     },
     unregister:async()=>{removed.push(slot);return true}
   });
-  const push=new FleetPush(state,worker,()=>permission);
+  const push=new FleetPush(state,wrap(worker),()=>permission);
   const send=(peer,name,msg)=>{
     sent.push([peer,msg.action]);
     if (peer==="old") return false;
@@ -37,6 +37,86 @@ function fixture(saved) {
   const settle=async()=>{await push.queue; await push.queue};
   return {push,state,db,active,removed,sent,send,connect,settle,revoke:()=>{permission=false}};
 }
+
+test("skipping a prompt or timing out ignores a late permission grant",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const permission=Promise.withResolvers();
+  const controller=new AbortController();
+  const skipped=waitForPush(permission.promise,"timeout",{signal:controller.signal});
+  controller.abort();
+  await assert.rejects(skipped,{name:"AbortError"});
+  const timeout=waitForPush(permission.promise,"timeout",{ms:30_000});
+  t.mock.timers.tick(30_000);
+  await assert.rejects(timeout,/timeout/);
+  permission.resolve("granted");
+  assert.equal(await waitForPush(permission.promise,"timeout"),"granted");
+});
+
+for (const stage of ["worker","subscription"]) {
+  test("a stalled "+stage+" releases setup, and late completion cannot replace the retry",async t=>{
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const entered=Promise.withResolvers(), resume=Promise.withResolvers();
+    let stalled;
+    const {push,state,active,removed,sent,connect}=fixture(null,worker=>async slot=>{
+      const reg=await worker(slot);
+      if (stalled) return reg;
+      stalled=slot;
+      const wait=async()=>{entered.resolve(); await resume.promise};
+      if (stage==="worker") await wait();
+      else {
+        const subscribe=reg.pushManager.subscribe;
+        reg.pushManager.subscribe=async options=>{await wait();return subscribe(options)};
+      }
+      return reg;
+    });
+    connect(["one"]);
+    const setup=push.enable();
+    await entered.promise;
+    assert.equal(state.busy,true);
+    t.mock.timers.tick(15_000);
+    await setup;
+    assert.equal(state.busy,false);
+    assert.match(state.error,/try again/i);
+    assert.deepEqual(state.plan.senders,[]);
+    await push.enable();
+    const current=state.plan.senders[0].slot;
+    assert.notEqual(current,stalled);
+    resume.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(removed,[stalled]);
+    assert.deepEqual([...active.keys()],[current]);
+    assert.deepEqual(sent,[["one","prepare"],["one","prepare"],["one","subscribe"]]);
+    assert.equal(state.error,"");
+  });
+}
+
+test("a suspended tab cannot hold a new sender request indefinitely",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const locked=Promise.withResolvers();
+  const original=Object.getOwnPropertyDescriptor(navigator,"locks");
+  t.after(()=>{if (original) Object.defineProperty(navigator,"locks",original); else delete navigator.locks});
+  let held=true;
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{
+    request:async(name,{signal},change)=>{
+      assert.equal(name,key);
+      if (!held) return change();
+      locked.resolve();
+      return new Promise((_,reject)=>signal.addEventListener("abort",()=>reject(signal.reason)));
+    }
+  }});
+  const {push,state,connect,sent}=fixture();
+  connect(["one"]);
+  const setup=push.enable();
+  await locked.promise;
+  t.mock.timers.tick(10_000);
+  await setup;
+  assert.equal(state.busy,false);
+  assert.match(state.error,/another tab/i);
+  assert.deepEqual(sent,[]);
+  held=false;
+  await push.enable();
+  assert.equal(state.plan.senders.length,1);
+});
 
 test("automatic pairs only after consent and uses independent subscriptions for current and future siblings",async()=>{
   const {push,state,db,active,removed,sent,connect,settle}=fixture();

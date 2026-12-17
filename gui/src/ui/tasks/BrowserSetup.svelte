@@ -36,7 +36,8 @@
   let disposed = false;
 
   $effect(() => {
-    if (app.inFleet && workspace.setup.step !== "alerts") workspace.setSetup({ step:"alerts" });
+    const step = workspace.setup.step;
+    if (app.inFleet && step !== "done" && step !== "alerts") workspace.setSetup({ step:"alerts" });
   });
   $effect(() => {
     const until = status.until;
@@ -66,7 +67,7 @@
   }
 
   function finish() {
-    cancel();
+    if (!app.inFleet) cancel();
     workspace.setSetup({ step: "done" });
   }
 

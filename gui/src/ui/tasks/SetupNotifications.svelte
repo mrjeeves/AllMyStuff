@@ -18,6 +18,19 @@
   const sender = $derived(push.plan?.senders.find(s => app.webFleetPeers.includes(s.peer))?.peer);
   const optedOut = $derived(!alerts.prefs.chat || !alerts.web.closed || push.plan?.removing);
   const waiting = $derived(permission === "granted" && alerts.prefs.enabled && !!push.plan);
+  let request: AbortController | undefined;
+  async function enable() {
+    request = new AbortController();
+    await alerts.enablePush(push.plan?.only ?? "", request.signal);
+    request = undefined;
+  }
+  function skip() {
+    // A late answer to a browser prompt must not opt the user in after skipping.
+    // Once enabled, let the sender handshake finish independently of the tour.
+    request?.abort();
+    finish();
+  }
+
   function computer(id: string) {
     return app.machineByAnyId(id)?.label ||
       app.ownedFleet?.members.find(member => member.device === id)?.label || "Your PC";
@@ -46,12 +59,18 @@
     <h2>Check your alert settings</h2>
     <p>{#if push.plan?.removing}Finish removing the previous sender.{:else}Turn on <strong>Chat</strong> and <strong>Chat when the app is closed</strong>.{/if}</p>
   {:else if !app.fleetNetworkId || busy}
-    <h2>{busy ? "Setting up alerts…" : "Connecting to your PC…"}</h2>
-    <p>{busy && permission === "default" ? "Tap Allow if asked." : "Keep both apps open."}</p>
+    <div class="connected">✓ Device linked</div>
+    {#if busy && permission === "default"}
+      <h2>Waiting for permission…</h2>
+      <p>Tap Allow if asked. You can also turn on alerts later in Settings → Notifications.</p>
+    {:else}
+      <h2>{push.phase || "Connecting to your PC…"}</h2>
+      <p>You can continue while we connect. Check progress in Settings → Notifications.</p>
+    {/if}
   {:else if waiting || push.error}
     <h2>{push.error ? "Couldn’t set up alerts" : "Waiting for your PC"}</h2>
     <p>{push.error || status.detail}</p>
-    <p>Open AllMyStuff on <strong>{push.plan?.only ? computer(push.plan.only) : "your PC"}</strong>.</p>
+    {#if !push.error}<p>Open AllMyStuff on <strong>{push.plan?.only ? computer(push.plan.only) : "your PC"}</strong>.</p>{/if}
   {:else}
     <div class="connected">✓ Device linked</div>
     <h2>Get Chat alerts</h2>
@@ -70,11 +89,11 @@
       <button class="btn" onclick={() => app.openSettings("notifications")}>Notification settings</button>
     {:else}
       <button class="btn primary" disabled={busy || !app.fleetNetworkId}
-        onclick={() => alerts.enablePush(push.plan?.only ?? "")}>
-        <Icon name="bell" size={17} />{busy ? "Connecting…" : waiting || push.error ? "Try again" : "Turn on notifications"}
+        onclick={enable}>
+        <Icon name="bell" size={17} />{busy ? "Connecting…" : waiting || push.error || alerts.error ? "Try again" : "Turn on notifications"}
       </button>
     {/if}
-    <button class="later" disabled={busy} onclick={finish}>Not now</button>
+    <button class="later" onclick={skip}>Not now</button>
   {/if}
 </div>
 

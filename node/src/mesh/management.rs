@@ -1,14 +1,16 @@
 //! External fleet managers. A link designates ONE signing device, so unlink
 //! does not depend on an offline replica learning that a grant was withdrawn.
-//! The source owner vouches for its own signed roles. Each further hop is
+//! The pinned gateway checks its own signed roles. Each further hop is
 //! always manager-level. No delegated action can edit trust or assign owners.
 use super::*;
 mod access;
 mod bridge;
+mod handoff;
 use access::Access;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use bridge::Mode;
 pub(super) use bridge::{bridge as control_only, reserved};
+use handoff::{Handoff, Pin, Transfer, Update};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -61,7 +63,7 @@ impl Invite {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Link {
     id: String,
     contact: Contact,
@@ -74,6 +76,10 @@ struct Link {
     // those links a terminal, even if the viewer now supports device use.
     #[serde(default)]
     device_access: bool,
+    #[serde(default)]
+    pin: Pin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moving: Option<Transfer>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -82,6 +88,9 @@ struct Book {
     peer: String,
     grants: Vec<Link>,
     destinations: Vec<Link>,
+    // Receipts outlive removal of a grant: retrying a lost reply must not restore it.
+    #[serde(default)]
+    received: HashSet<String>,
 }
 impl Book {
     fn scope(&self, home: &Contact) -> bool {
@@ -97,6 +106,12 @@ impl Book {
             e.contact.fleet == link.contact.fleet && (grant || e.contact.peer != link.contact.peer)
         }) {
             return Err("Already linked. Remove the current link before changing devices.".into());
+        }
+        if entries
+            .iter()
+            .any(|e| e.contact.fleet == link.contact.fleet && e.moving.is_some())
+        {
+            return Err(handoff::IN_PROGRESS.into());
         }
         entries.retain(|e| e.contact.fleet != link.contact.fleet);
         if entries.len() >= MAX_LINKS {
@@ -206,6 +221,15 @@ impl Task {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestBody {
+    Handoff {
+        fleet: String,
+        step: Box<Handoff>,
+    },
+    Rebind {
+        update: Update,
+        commit: bool,
+        retry: bool,
+    },
     Host {
         access: Access,
         issuer: String,
@@ -248,6 +272,7 @@ impl RequestBody {
     fn timeout(&self) -> Duration {
         let normal = Duration::from_secs(15);
         match self {
+            Self::Handoff { .. } => normal * 5,
             Self::Start {
                 task: Task::ClaimById { .. },
                 route,
@@ -291,6 +316,7 @@ pub(super) struct Management {
     invite: Mutex<Option<(Instant, Invite)>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
     incoming: Arc<Semaphore>,
+    handoff: tokio::sync::Mutex<()>,
     edit: tokio::sync::Mutex<()>,
 }
 impl Default for Management {
@@ -304,6 +330,7 @@ impl Default for Management {
             invite: Default::default(),
             seen: Default::default(),
             incoming: Arc::new(Semaphore::new(12)),
+            handoff: Default::default(),
             edit: Default::default(),
         }
     }
@@ -372,7 +399,9 @@ fn authorize(
         .iter()
         .find(|e| e.id == id && e.contact.peer == from && Some(&e.contact.fleet) == via.last())
         .ok_or(DENIED)?;
-    if role(roles, &link.issuer) != Some("owner") || (is_manager || via.len() > 1) && !link.include
+    if link.moving.is_some()
+        || role(roles, &link.issuer) != Some("owner")
+        || (link.pin.manager || is_manager || via.len() > 1) && !link.include
     {
         return Err(DENIED.into());
     }
@@ -525,7 +554,9 @@ impl Mesh {
                 return;
             }
             Packet::Ask { nonce, body } => {
-                if matches!(body, RequestBody::Host { .. }) && !self.is_fleet_network(&network) {
+                if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
+                    && !self.is_fleet_network(&network)
+                {
                     return;
                 }
                 (nonce, body)
@@ -551,10 +582,23 @@ impl Mesh {
         let mesh = self.clone();
         crate::spawn(async move {
             let _permit = permit;
+            let switched = match &body {
+                RequestBody::Rebind {
+                    update,
+                    commit: true,
+                    ..
+                } => Some(update.id.clone()),
+                _ => None,
+            };
             let result = mesh.answer_management(&peer, body).await;
+            let applied = result.as_ref().is_ok_and(|v| v == &Value::Bool(true));
             let _ = mesh
                 .send_management(&network, &peer, &Packet::Reply { nonce, result })
                 .await;
+            // Reply over the original bridge before retiring that mesh.
+            if let Some(id) = switched.filter(|_| applied) {
+                mesh.finish_switch(&id).await;
+            }
         });
     }
 
@@ -564,6 +608,12 @@ impl Mesh {
         enum Local {
             Invite,
             Bridges,
+            Move {
+                gateway: String,
+                id: String,
+                grant: bool,
+                target: String,
+            },
             Connect {
                 gateway: String,
                 route: Vec<String>,
@@ -590,6 +640,22 @@ impl Mesh {
         let home = self.manager_home()?;
         let (gateway, body) =
             match serde_json::from_value(input).map_err(|_| "Invalid management command")? {
+                Local::Move {
+                    gateway,
+                    id,
+                    grant,
+                    target,
+                } => {
+                    return self
+                        .move_bridge(
+                            &home,
+                            pubkey_part(&gateway),
+                            id,
+                            grant,
+                            pubkey_part(&target),
+                        )
+                        .await;
+                }
                 Local::Bridges => {
                     self.manager_roles(&home).await?;
                     let book = load(&home)?;
@@ -671,7 +737,14 @@ impl Mesh {
 
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
-        let (via, mut route, task, as_manager) = match body {
+        let (via, mut route, task, as_manager, hosting_manager) = match body {
+            RequestBody::Handoff { fleet, step } if fleet == home.fleet => {
+                return self.handoff(&home, from, *step).await;
+            }
+            RequestBody::Handoff { .. } => return Err(DENIED.into()),
+            RequestBody::Rebind { update, commit, .. } => {
+                return self.rebind(&home, from, update, commit).await;
+            }
             RequestBody::End { session } => return self.end_access(from, &session).await,
             RequestBody::Host { access, issuer } => {
                 return self.accept_access(&home, from, &issuer, access).await
@@ -708,6 +781,8 @@ impl Mesh {
                         bridge: Mode::On,
                         device_access: true,
                         include: false,
+                        pin: Pin::default(),
+                        moving: None,
                     },
                     false,
                 )?;
@@ -740,18 +815,22 @@ impl Mesh {
                 }
                 let roles = self.manager_roles(&home).await?;
                 let level = manager(&roles, from)?;
-                if manager(&roles, &home.peer)? {
-                    return Err("Select the owner device that made the manager code".into());
-                }
+                let hosting_manager = manager(&roles, &home.peer)?;
                 if route.is_empty() {
                     if !matches!(task, Task::Browse) {
                         return Err(DENIED.into());
                     }
                     return Ok(
-                        json!({"home":home,"destinations":load(&home)?.destinations,"devices":[]}),
+                        json!({"home":home,"destinations":load(&home)?.routes(hosting_manager),"devices":[]}),
                     );
                 }
-                (Vec::new(), route, task, level)
+                (
+                    Vec::new(),
+                    route,
+                    task,
+                    level || hosting_manager,
+                    hosting_manager,
+                )
             }
             RequestBody::Forward {
                 fleet,
@@ -799,11 +878,9 @@ impl Mesh {
                     }
                     return self.manage_roster(&home, &roles, &book, task).await;
                 }
-                if manager(&roles, &home.peer)? {
-                    return Err(DENIED.into());
-                }
+                let hosting_manager = manager(&roles, &home.peer)?;
                 self.management.access.relay(&task, &id, from, from)?;
-                (via, route, task, true)
+                (via, route, task, true, hosting_manager)
             }
         };
         check_path(&home.fleet, &via, &route)?;
@@ -811,7 +888,7 @@ impl Mesh {
         let link = load(&home)?
             .destinations
             .into_iter()
-            .find(|l| l.id == id)
+            .find(|l| l.id == id && l.routable(hosting_manager))
             .ok_or(STALE)?;
         if via.contains(&link.contact.fleet) {
             return Err("This route returns to a fleet already visited".into());
@@ -843,6 +920,20 @@ impl Mesh {
             return Err("Only a direct owner can change external access".into());
         }
         let mut book = load(home)?;
+        if let Admin::Remove { id }
+        | Admin::Forget { id }
+        | Admin::Include { id, .. }
+        | Admin::Bridge { id, .. } = &edit
+        {
+            if book
+                .grants
+                .iter()
+                .chain(&book.destinations)
+                .any(|l| l.id == *id && l.moving.is_some())
+            {
+                return Err(handoff::IN_PROGRESS.into());
+            }
+        }
         let revoked = match &edit {
             Admin::Remove { id } | Admin::Include { id, include: false } | Admin::Forget { id } => {
                 Some(id.clone())
@@ -878,6 +969,8 @@ impl Mesh {
                         bridge: Mode::On,
                         device_access: true,
                         include,
+                        pin: Pin::default(),
+                        moving: None,
                     },
                     true,
                 )?;
@@ -968,11 +1061,7 @@ impl Mesh {
             // Only return offers visible to the signer. A picker doesn't need
             // the entire roster of every managed fleet.
             let unavailable = self.check_signer(home, roles).await.err();
-            let destinations = if manager(roles, &home.peer)? {
-                &[][..]
-            } else {
-                book.destinations.as_slice()
-            };
+            let destinations = book.routes(manager(roles, &home.peer)?);
             return Ok(json!({"home":home,"destinations":destinations,
                 "available":self.manager_claimables(), "unavailable":unavailable}));
         }
@@ -1037,11 +1126,7 @@ impl Mesh {
                         "fixed": kvms.contains(id), "signer": *id == home.peer
                     }));
                 }
-                let destinations = if manager(roles, &home.peer)? {
-                    &[][..]
-                } else {
-                    book.destinations.as_slice()
-                };
+                let destinations = book.routes(manager(roles, &home.peer)?);
                 return Ok(json!({"home":home,"devices":list,"destinations":destinations}));
             }
             Task::Access { .. } | Task::ClaimOptions | Task::ClaimById { .. } => {
@@ -1142,6 +1227,8 @@ mod tests {
             bridge: Mode::On,
             device_access: true,
             include: false,
+            pin: Pin::default(),
+            moving: None,
         }
     }
     fn roles() -> Roles {

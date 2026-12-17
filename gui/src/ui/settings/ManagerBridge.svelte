@@ -1,10 +1,15 @@
 <script lang="ts">
   import type { Link } from "../../claim-destinations";
-  let {link, busy, change}: {
+  import Icon from "../tasks/Icon.svelte";
+  let {link, busy, change, targets=[], move}: {
+    targets?: {id:string;label:string;role:string|null|undefined;online:boolean}[];
+    move?:(to:string)=>void;
     link:Link; busy:boolean;
     change:(edit:Record<string,unknown>)=>void;
   }=$props();
   let confirm=$state(false);
+  let choosing=$state(false);
+  let destination=$state("");
   let number=$state("");
   const mode=$derived(link.bridge ?? "on");
   function apply(state:"on"|"off"|"deleted") {
@@ -16,19 +21,45 @@
 
 <div class="bridge">
   <div class="tools">
-    <span class="grow"><strong>Manager bridge</strong>
-      <small>{mode==="on"?"Private mesh for these two fleets":mode==="off"?"Paused · Connect Number fallback":"Removed from this device"}</small>
+    <span class="grow"><strong>Private bridge</strong>
+      <small>{mode==="on"?"Pausing keeps access on other routes.":mode==="off"?"Paused · Connect Number fallback":"Removed from this device"}</small>
     </span>
     {#if mode!=="deleted"}
       <button class="toggle" role="switch" aria-label={"Manager bridge for "+link.contact.name} aria-checked={mode==="on"}
         disabled={busy} onclick={()=>apply(mode==="on"?"off":"on")}>{mode==="on"?"On":"Off"} <i></i></button>
-      <button disabled={busy} onclick={()=>confirm=!confirm} aria-expanded={confirm}>Delete mesh</button>
+      {#if mode==="on" && move}
+        <button class="move" disabled={busy} onclick={()=>{choosing=!choosing;confirm=false;destination="";}} aria-expanded={choosing}><Icon name="transfer" size={15}/>Move bridge</button>
+      {/if}
+      <button disabled={busy} onclick={()=>{confirm=!confirm;choosing=false;}} aria-expanded={confirm}>Delete mesh</button>
     {/if}
   </div>
   {#if mode==="deleted"}
     <div class="tools">
       <input class="grow" type="text" inputmode="numeric" placeholder="Their Connect Number" aria-label="Linked device Connect Number" bind:value={number} maxlength={15}/>
       <button disabled={busy || number.replace(/\D/g,"").length!==9} onclick={()=>apply("on")}>Restore bridge</button>
+    </div>
+  {:else if choosing && move && mode==="on"}
+    <div class="choose">
+      <strong>Move this bridge to</strong>
+      {#each targets as target (target.id)}
+        <button class="option" disabled={busy || !target.online} aria-pressed={destination===target.id}
+          onclick={()=>destination=target.id}>
+          <Icon name="remote" size={16}/>
+          <span class="grow">{target.label}</span>
+          <span>{target.role==="manager"?"Manager":"Owner"}{target.online?"":" · Offline"}</span>
+        </button>
+      {:else}
+        <p>No other eligible hosts. Choose another owner or enable managers on the grant.</p>
+      {/each}
+      <small>Keep both hosts and the other fleet online. Permissions stay the same. Reconnect open sessions afterward.</small>
+      {#if targets.some(t=>t.role==="manager")}
+        <small>Manager hosts need “Include their managers” enabled on the granting fleet.</small>
+      {/if}
+      <div class="tools end">
+        <button disabled={busy} onclick={()=>choosing=false}>Cancel</button>
+        <button class="move" disabled={busy || !targets.some(t=>t.online && t.id===destination)}
+          onclick={()=>move?.(destination)}>Confirm move</button>
+      </div>
     </div>
   {:else if confirm}
     <div role="alert">Delete this bridge from this device? Without another shared mesh, you’ll need the linked device’s Connect Number to reach the managed fleet again. This keeps the manager grant.</div>
@@ -43,7 +74,12 @@
   strong,small{display:block}
   small{color:var(--ink-dim,#c6bed6);font-size:.92em;line-height:1.45}
   button,input{font:inherit;border:1px solid var(--line-strong);border-radius:9px;padding:6px 10px;background:var(--surface-2);color:inherit}
-  button{cursor:pointer;font-weight:600}
+  button{cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+  .choose{display:grid;gap:8px;background:var(--surface);border-radius:12px;padding:12px}
+  .move,.option[aria-pressed=true]{border-color:#984077;color:var(--accent-ink);background:var(--accent-soft)}
+  .option{text-align:left;flex-wrap:wrap;gap:9px;min-width:0;overflow-wrap:anywhere}
+  .option span:last-child{font-weight:500;color:var(--ink-soft);font-size:.94em}
+  .end{justify-content:flex-end}
   button:hover{border-color:var(--accent)}
   button:disabled{opacity:.6}
   .toggle{display:flex;align-items:center;gap:7px;background:none;border-color:transparent}

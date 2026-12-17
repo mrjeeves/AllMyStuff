@@ -39,11 +39,11 @@ export function rememberRoute(d: Destination) {
   visited.set(routeKey(d), $state.snapshot(d));
 }
 
-function owners() {
+function bridgeHosts() {
   const gateways = new Set<string>();
-  if (app.myFleetRole === "owner") gateways.add(canonicalNodeId(app.localId));
+  if (app.myFleetRole === "owner" || app.myFleetRole === "manager") gateways.add(canonicalNodeId(app.localId));
   for (const m of app.ownedFleet?.members ?? []) {
-    if (app.fleetRoleOf(m.device) !== "owner" || app.isMe(m.device)) continue;
+    if (app.isMe(m.device) || !["owner", "manager"].includes(app.fleetRoleOf(m.device) ?? "")) continue;
     const node = app.machineByAnyId(m.device);
     if (node?.online && !app.isKvm(node)) gateways.add(canonicalNodeId(m.device));
   }
@@ -52,7 +52,7 @@ function owners() {
 
 export function createControls(visible: () => VisibleFleet[]) {
   let controls = $state.raw<FleetControl[]>([]);
-  const gateways = $derived(owners());
+  const gateways = $derived(bridgeHosts());
   const identity = $derived.by(() => app.backendConnected && !app.browserWorkspace && app.ownedFleet?.key &&
     (app.myFleetRole === "owner" || app.myFleetRole === "manager")
     ? JSON.stringify([app.localId,app.ownedFleet.key,app.myFleetRole]) : "");

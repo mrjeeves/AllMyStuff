@@ -29,7 +29,7 @@ pub(super) fn room(prefix: &str, id: &str) -> String {
 
 impl Link {
     pub(super) fn network(&self) -> String {
-        room(BRIDGE, &self.id)
+        room(BRIDGE, self.pin.epoch.as_deref().unwrap_or(&self.id))
     }
 }
 
@@ -38,7 +38,9 @@ impl Book {
         self.grants
             .iter()
             .chain(&self.destinations)
-            .filter(|l| l.bridge == Mode::On && valid_id(&l.id) && l.contact.valid())
+            .filter(|l| {
+                l.moving.is_none() && l.bridge == Mode::On && valid_id(&l.id) && l.contact.valid()
+            })
             .map(|l| (l.network(), l.contact.peer.clone()))
             .collect()
     }
@@ -165,7 +167,7 @@ impl Mesh {
         }
         // Host only the numbered listener, never publish a new directory entry
         // or approve a Support session as a side effect of a management link.
-        if !book.grants.is_empty() {
+        if !book.grants.is_empty() || book.destinations.iter().any(|l| l.pin.previous.is_some()) {
             if let Err(e) = self.manager_listen().await {
                 failure = Some(e);
             }
@@ -204,19 +206,39 @@ impl Mesh {
         let Packet::Ask { body, .. } = packet else {
             return Err(DENIED.into());
         };
-        let external = matches!(body, RequestBody::Pair { .. } | RequestBody::Forward { .. });
-        // A host invitation is only valid on the signer's own closed fleet.
+        let external = matches!(
+            body,
+            RequestBody::Pair { .. } | RequestBody::Forward { .. } | RequestBody::Rebind { .. }
+        );
+        // Host invitations and local handoff steps require the closed fleet.
         // If that peer is sighted but has no active channel yet, let the
         // same-fleet reliable path below establish it before giving up.
-        let mut networks = if matches!(body, RequestBody::Host { .. }) {
+        let mut networks = if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
+        {
             vec![self.fleet_network_id().ok_or(STALE)?]
         } else {
             let mut candidates = self.peer_network_candidates(peer);
             candidates.retain(|n| !reserved(n) && !crate::cec::is_cec_network(n));
             candidates
         };
-        if let RequestBody::Forward { id, .. } = body {
-            let net = room(BRIDGE, id);
+        let bridge = match body {
+            RequestBody::Forward { id, .. } => Some(id),
+            RequestBody::Rebind {
+                update,
+                retry: false,
+                ..
+            } => Some(&update.id),
+            _ => None,
+        };
+        if let Some(id) = bridge {
+            let book = load(&self.manager_home()?)?;
+            let net = book
+                .destinations
+                .iter()
+                .chain(&book.grants)
+                .find(|l| l.id == *id && l.contact.peer == peer)
+                .ok_or(STALE)?
+                .network();
             if self.manager_mesh_peer(&net, peer) {
                 networks.insert(0, net);
             }
@@ -327,6 +349,8 @@ mod tests {
             include: true,
             bridge: Mode::On,
             device_access: true,
+            pin: Pin::default(),
+            moving: None,
         });
         book
     }

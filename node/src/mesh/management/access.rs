@@ -263,9 +263,7 @@ impl Mesh {
         if gateway == home.peer {
             self.answer_management(gateway, body).await?;
         } else {
-            if manager(&self.manager_roles(&home).await?, gateway)? {
-                return Err(DENIED.into());
-            }
+            manager(&self.manager_roles(&home).await?, gateway)?;
             self.call_manager(gateway, body).await?;
         }
         self.install_endpoint(a, false, gateway).await

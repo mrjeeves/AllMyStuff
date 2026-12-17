@@ -4,6 +4,8 @@
   import { app } from "../../store.svelte";
   import { fleetManagement } from "../../tauri";
 
+  import Icon from "../tasks/Icon.svelte";
+  import { canonicalNodeId } from "../../device-presence";
   import ManagerBridge from "./ManagerBridge.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
@@ -15,12 +17,11 @@
   const signers = $derived((app.ownedFleet?.members ?? []).filter(m =>
     ["owner", "manager"].includes(app.fleetRoleOf(m.device) ?? "") && !app.isKvm(app.machineByAnyId(m.device))
   ));
-  let mode = $state<"access" | "manage">("access");
+  let mode = $state<"access" | "manage">("manage");
   let gateway = $state("");
   let busy = $state(false);
   let error = $state("");
   let note = $state("");
-  let policy = $state<Policy | null>(null);
   let page = $state<Page | null>(null);
   let route = $state<Link[]>([]);
   let action = $state<{op:Action; device:Device} | null>(null);
@@ -45,9 +46,65 @@
       panel?.scrollIntoView({block:"start"});
     });
   });
-  const choices = $derived(signers.filter(m => mode === "access" || app.fleetRoleOf(m.device) === "owner"));
+  const hosts = $derived.by(() => {
+    const rows = signers.map(m => ({
+      id: canonicalNodeId(m.device),
+      label: app.deviceLabel(m.device, m.label) || m.device.slice(0,10),
+      role: app.fleetRoleOf(m.device),
+      online: app.isMe(m.device) || app.machineByAnyId(m.device)?.online === true,
+    }));
+    if (!rows.some(row => app.isMe(row.id))) {
+      rows.unshift({ id:canonicalNodeId(app.localId), label:"This device", role:app.myFleetRole, online:true });
+    }
+    return rows.sort((a,b)=>Number(app.isMe(b.id))-Number(app.isMe(a.id)) || a.label.localeCompare(b.label));
+  });
+  function hostName(id: string) {
+    return hosts.find(h => h.id===canonicalNodeId(id))?.label || id.slice(0,10);
+  }
+  let policies = $state<Policy[]>([]);
+  let missing = $state<string[]>([]);
+  let loaded = $state(false);
+  let checking = $state(false);
+  let revision = 0;
+  const grants = $derived(policies.flatMap(p=>p.grants.map(link=>({ link, host:p.home.peer, inactive:p.inactive.includes(link.id) }))));
+  const destinations = $derived(policies.flatMap(p=>p.destinations.map(link=>({ link, host:p.home.peer, inactive:false }))));
+  const rows = $derived(mode==="manage" ? destinations : grants);
+  let details = $state("");
+  let operation = $state("");
+  const offline = $derived(hosts.filter(h=>!h.online));
+  const current = $derived(route.at(-1)?.contact);
   function fingerprint(c: Contact) { return c.fleet.slice(0,8) + " · " + c.peer.slice(0,8); }
 
+  // Look up this fleet's eligible hosts only on open or explicit refresh.
+  // An unreachable host shouldn't block the other rosters or erase a link.
+  async function list() {
+    const ticket = ++revision;
+    const queue = hosts.filter(h => h.online);
+    checking = true;
+    missing = [];
+    policies = [];
+    loaded = false;
+    async function next() {
+      for (let row; (row = queue.shift());) {
+        if (ticket !== revision || !panel?.isConnected) return;
+        const gateway = row.id;
+        try {
+          const result = owner
+            ? await fleetManagement<Policy>({kind:"settings",gateway,edit:{op:"settings"}})
+            : { ...await browseFleet({gateway,route:[]}), grants:[], inactive:[] };
+          if (ticket !== revision) return;
+          if (canonicalNodeId(result.home.peer)!==gateway) throw new Error("Unexpected bridge host");
+          policies = [...policies,result].sort((a,b)=>hostName(a.home.peer).localeCompare(hostName(b.home.peer)));
+        } catch { if (ticket === revision) missing.push(row.label); }
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(3,queue.length)},next));
+    if (ticket === revision) {
+      loaded = true;
+      checking = false;
+      if (details && !route.length) { await tick(); scrollToDetails(); }
+    }
+  }
   async function run(work: () => Promise<void>) {
     if (busy) return;
     busy = true;
@@ -69,27 +126,42 @@
     resetForm();
   }
   async function refresh() {
-    if (!gateway) throw new Error("Choose an online owner device.");
-    if (mode === "manage") return browse(route);
-    policy = await fleetManagement<Policy>({kind:"settings",gateway,edit:{op:"settings"}});
-    resetForm();
+    if (route.length) return browse(route);
+    await list();
   }
-  function select(next: "access" | "manage", device?: string) {
+  function select(next: "access" | "manage") {
     if (busy) return;
     mode = next;
-    gateway = device ?? (owner ? app.localId : signers.find(m => app.fleetRoleOf(m.device)==="owner")?.device ?? "");
+    gateway = canonicalNodeId(app.localId);
     route = [];
-    policy = page = null;
+    page = null;
+    details = error = note = "";
     resetForm();
-    void run(refresh);
+    if (!loaded && !checking) void list();
   }
-  function change(edit: Record<string, unknown>) {
+  async function showBridge() {
+    const key = canonicalNodeId(gateway) + ":" + route[0].id;
+    select("manage");
+    details = key;
+    await tick();
+    scrollToDetails();
+  }
+  function scrollToDetails() {
+    panel?.querySelector(".selected")?.scrollIntoView({ block:"nearest" });
+  }
+  function change(edit: Record<string, unknown>, host = gateway) {
     void run(async () => {
-      await fleetManagement({kind:"settings", gateway, edit});
+      await fleetManagement({kind:"settings", gateway:host, edit});
       resetForm();
-      await refresh();
+      await list();
       note = edit.op === "remove" ? "Access removed. Existing membership changes remain." : "Saved.";
     });
+  }
+  function openRoute(host:string, link:Link) {
+    gateway = host;
+    route = [link];
+    page = null;
+    void run(refresh);
   }
   function openDevice(device:Device) {
     if (app.managedAccess(device.id)) {
@@ -126,64 +198,152 @@
       note = chosen.op === "claim" ? "Claim sent. Refresh after the device accepts." : "Change submitted. Refresh to check the signed roster.";
     });
   }
+  function move(host:string,link:Link,target:string) {
+    void run(async()=>{
+      operation = "Moving the bridge to " + hostName(target) + "…";
+      try {
+        await fleetManagement({kind:"move",gateway:host,id:link.id,grant:mode==="access",target});
+        details = "";
+        note = "Bridge moved to " + hostName(target) + ". Reconnect any open sessions.";
+      } finally {
+        operation = "";
+        await list();
+        void app.refreshNetworks();
+      }
+    });
+  }
 </script>
 
 <details class="managers" bind:this={panel} bind:open ontoggle={(e) => {
-  if (e.currentTarget.open && !busy && !route.length && !policy && !page) select(owner ? "access" : "manage");
+  if (e.currentTarget.open && !busy && !route.length) {
+    loaded = false;
+    select(mode);
+  }
 }}>
-  <summary><span>External managers</span><small>Fleet-to-fleet access</small></summary>
+  <summary>
+    <span class="symbol"><Icon name="devices" size={23}/></span>
+    <span class="title">External managers
+      <small>{owner ? "Manage another fleet or choose who can manage yours." : "Open devices in fleets that trust your managers."}</small>
+    </span>
+    <span class="chevron"><Icon name="next" size={20}/></span>
+  </summary>
   {#if open}
     <div class="body">
-      {#if owner}
-        <div class="switch">
-          <button disabled={busy} aria-pressed={mode==="access"} onclick={()=>select("access")}>Who can manage us</button>
-          <button disabled={busy} aria-pressed={mode==="manage"} onclick={()=>select("manage")}>Fleets we manage</button>
+      {#if route.length && current}
+        <div class="line head">
+          <button disabled={busy} onclick={()=>route.length===1 ? select("manage") : run(()=>browse(route.slice(0,-1)))}>
+            <Icon name="back" size={14}/>{route.length===1?"All fleets":"Back"}
+          </button>
+          <div class="grow">
+            <strong>{fleetLabel(current.name)}</strong>
+            <small>Via {hostName(gateway)} · {fingerprint(current)}</small>
+          </div>
+          {#if owner && route.length===1}
+            <button disabled={busy} onclick={showBridge}>Bridge</button>
+          {/if}
+          <button disabled={busy} onclick={()=>run(refresh)}><Icon name="refresh" size={15}/>Refresh</button>
         </div>
-      {/if}
-      <div class="line">
-        <label class="grow">{mode==="access" ? "Sign changes on" : "Connect through"}
-          <select value={gateway} disabled={busy} onchange={(e)=>select(mode,e.currentTarget.value)}>
-            {#if !choices.some(m=>app.isMe(m.device)) && owner}<option value={app.localId}>This device</option>{/if}
-            {#each choices as m (m.device)}
-              <option value={app.isMe(m.device) ? app.localId : m.device}>
-                {app.isMe(m.device) ? "This device" : app.deviceLabel(m.device,m.label) || m.device.slice(0,10)} · {app.fleetRoleOf(m.device)}
-              </option>
-            {/each}
-          </select>
-        </label>
-        <button disabled={busy} onclick={()=>run(refresh)}>Refresh</button>
-      </div>
-      {#if mode==="access" && policy}
-        <p>Linked fleets get device access, including Remote Control, Terminal and files. They can manage members and managers. Only your owners can change ownership or grant external access.</p>
-        <p>Off pauses just the private bridge. Remove the grant to end access on every route.</p>
-        {#each policy.grants as link (link.id)}
-          <div class="entry">
+      {:else}
+        <div class="line">
+          {#if owner}
+            <div class="switch" role="group" aria-label="Direction of access">
+              <button disabled={busy} aria-pressed={mode==="manage"} onclick={()=>select("manage")}>Fleets we manage <b>{destinations.length}</b></button>
+              <button disabled={busy} aria-pressed={mode==="access"} onclick={()=>select("access")}>Who manages us <b>{grants.length}</b></button>
+            </div>
+          {:else}
+            <strong class="grow">Fleets we manage</strong>
+          {/if}
+          <button class="refresh" disabled={busy || checking} title="Refresh" aria-label="Refresh" onclick={()=>{note=error=""; void list();}}><Icon name="refresh" size={16}/></button>
+        </div>
+        {#if error}<p class="danger" role="alert">{error}</p>{/if}
+        {#each rows as {link,host,inactive} (host + ":" + link.id)}
+          {@const key = host + ":" + link.id}
+          {@const canBrowse = mode==="manage" && !link.moving}
+          <div class="entry" class:selected={details===key}>
             <div class="line">
-              <div class="grow"><strong>{link.contact.name || "Unnamed fleet"}</strong>
-                <small>{fingerprint(link.contact)} {policy.inactive.includes(link.id) ? "· Inactive · granting owner changed" : ""}</small>
+              <div class="grow">
+                <strong>{fleetLabel(link.contact.name)}</strong>
+                <small title={fingerprint(link.contact)}>
+                  {#if link.moving}<span class="pending">Move pending</span>
+                  {:else if inactive}<span class="pending">Grant inactive</span>
+                  {:else if link.bridge==="off"}Bridge paused
+                  {:else if link.bridge==="deleted"}Bridge deleted
+                  {:else}<span class="on">Bridge on</span>{/if}
+                  · Via {hostName(host)}{app.isMe(host) ? " (here)" : ""}
+                </small>
               </div>
-              {#if removing===link.id}
-                <button disabled={busy} onclick={()=>removing=""}>Cancel</button>
-                <button class="danger" disabled={busy} onclick={()=>change({op:"remove",id:link.id})}>Confirm removal</button>
-              {:else}
-                <button disabled={busy} onclick={()=>removing=link.id}>Remove</button>
+              {#if canBrowse}
+                <button class="primary" disabled={busy} onclick={()=>openRoute(host,link)}>Devices <Icon name="next" size={14}/></button>
+              {/if}
+              {#if owner}
+                {#if link.moving}
+                  <button class="primary" disabled={busy} onclick={()=>link.moving && move(host,link,link.moving.target)}>Finish move to {hostName(link.moving.target)}</button>
+                {:else}
+                  <button disabled={busy} aria-expanded={details===key} onclick={()=>{
+                    details = details===key ? "" : key; resetForm();
+                  }}>{mode==="access"?"Access":"Bridge"} <span class="down"><Icon name="next" size={14}/></span></button>
+                {/if}
               {/if}
             </div>
-            <label class="check"><input type="checkbox" checked={link.include} disabled={busy || policy.inactive.includes(link.id)}
-              onchange={(e)=>{const box=e.currentTarget; box.checked=link.include; change({op:"include",id:link.id,include:!link.include});}} />
-              Include their managers</label>
-            {#if link.device_access===false}
-              <p>Older roster-only grant. Remove it and add the fleet again to enable device access.</p>
+            {#if mode==="access"}
+              <small>{link.include?"Owners and managers":"Owners only"} · {link.device_access===false ? "Roster only" : "Devices and roster"}</small>
             {/if}
-            <ManagerBridge {link} {busy} {change}/>
-            {#if removing===link.id}<p>Stops future requests. Devices and managers they added will stay.</p>{/if}
+            {#if details===key && owner && !link.moving}
+              <div class="sub">
+                {#if mode==="access"}
+                  {#if inactive}<p class="pending">The owner who granted access has changed. Review this grant.</p>{/if}
+                  <label class="check"><input type="checkbox" checked={link.include} disabled={busy || inactive}
+                    onchange={(e)=>{e.currentTarget.checked=link.include; change({op:"include",id:link.id,include:!link.include},host);}} />
+                    Include their managers</label>
+                  <p>This includes managers they trust through other fleets.{link.pin?.manager ? " Turning it off blocks their manager-hosted bridge until it returns to an owner." : ""}</p>
+                  {#if link.device_access===false}
+                    <p>This older grant covers the roster only. Pair again to grant device access.</p>
+                  {/if}
+                {/if}
+                <ManagerBridge {link} {busy} change={(edit)=>change(edit,host)}
+                  targets={inactive ? [] : hosts.filter(h=>h.id!==host && (h.role==="owner" || mode==="manage" || link.include))}
+                  move={inactive ? undefined : (to)=>move(host,link,to)} />
+                <div class="line">
+                  <small class="grow">Fleet · device ID &nbsp; {fingerprint(link.contact)}</small>
+                  {#if removing===key}
+                    <button disabled={busy} onclick={()=>removing=""}>Cancel</button>
+                    <button class="danger" disabled={busy} onclick={()=>change({op:mode==="access"?"remove":"forget",id:link.id},host)}>
+                      {mode==="access"?"Confirm removal":"Confirm forget"}
+                    </button>
+                  {:else}
+                    <button class="danger" disabled={busy} onclick={()=>removing=key}>{mode==="access"?"Remove access":"Forget fleet"}</button>
+                  {/if}
+                </div>
+                {#if removing===key}
+                  <p>{mode==="access"?"Stops new requests on every route. Existing membership changes remain.":"Removes this saved destination. Only the other fleet can revoke the grant."}</p>
+                {/if}
+              </div>
+            {/if}
           </div>
         {:else}
-          <p>No external fleets manage you through this device.</p>
+          {#if loaded && !busy && !adding && !offer}
+            <p class="empty">{mode==="access"?"No external managers found on the devices checked.":"No managed fleets found on the devices checked."}</p>
+          {/if}
         {/each}
+        {#if loaded && (missing.length || offline.length)}
+          <details class="unavailable">
+            <summary>{missing.length+offline.length} {missing.length+offline.length===1 ? "host wasn’t checked" : "hosts weren’t checked"}</summary>
+            {#if offline.length}<p>Offline · {offline.map(h=>h.label).join(", ")}</p>{/if}
+            {#if missing.length}<p>No reply · {missing.join(", ")}. Check that AMS is up to date and refresh.</p>{/if}
+          </details>
+        {/if}
+      {/if}
+      {#if mode==="access"}
         {#if adding}
           <div class="entry">
             {#if !candidate}
+              <label>Host the bridge on
+                <select bind:value={gateway} disabled={busy}>
+                  {#each hosts as host}
+                    <option value={host.id} disabled={!host.online}>{host.label} · {host.role}{host.online?"":" · offline"}</option>
+                  {/each}
+                </select>
+              </label>
               <label>Manager code
                 <input class="field" type="text" autocomplete="off" spellcheck="false" placeholder="Paste code from the other fleet’s owner" bind:value={code} />
               </label>
@@ -205,52 +365,39 @@
             </div>
           </div>
         {:else}
-          <button disabled={busy} class="primary" onclick={()=>adding=true}>+ Add external fleet</button>
-          <small>Their owners get manager rights. “Include their managers” also admits managers from linked fleets.</small>
-        {/if}
-      {:else if mode==="manage"}
-        {#if route.length && !page}
-          {@const target = route[route.length - 1].contact}
-          <div class="entry">
-            <strong>{fleetLabel(target.name)}</strong><small>{fingerprint(target)}</small>
-            {#if busy}
-              <p>Checking manager access…</p>
-            {:else}
-              <p>Keep both linked devices online. Refresh to try a shared mesh, the bridge or their Connect Number.</p>
-              <button onclick={()=>select("manage",gateway)}>← All managed fleets</button>
-            {/if}
+          <div class="line callout">
+            <p class="grow">Have a code from another fleet’s owner? Review their access before granting it.</p>
+            <button disabled={busy} class="primary" onclick={()=>{gateway=canonicalNodeId(app.localId); adding=true;}}><Icon name="add" size={16}/>Add external fleet</button>
           </div>
-        {:else if !route.length}
-          <p>The private bridge connects the linked devices. With it off, AMS can use a shared mesh or their Connect Number.</p>
         {/if}
-        {#if owner && !route.length && app.isMe(gateway)}
-          <div class="entry">
-            <strong>Offer to manage another fleet</strong>
-            <p>Give their owner this single-use code. Keep this device online to handle requests.</p>
+      {:else}
+        {#if route.length && !page && !busy}
+          <p>Check that both bridge hosts are online and refresh to try again.</p>
+        {/if}
+        {#if owner && !route.length}
+          <div class="line callout">
+            <div class="grow">
+              <strong>Manage another fleet</strong>
+              <p>Give its owner a one-time code. This device will host your end of the bridge.</p>
+            </div>
             {#if offer}
               <input class="field" aria-label="Your manager code" value={offer} readonly onclick={(e)=>e.currentTarget.select()} />
-              <small>Valid for 10 minutes · {page ? fingerprint(page.home) : ""}</small>
-              <div class="line">
-                <button disabled={busy} onclick={()=>run(async()=>{await navigator.clipboard.writeText(offer); note="Copied.";})}>Copy code</button>
-                <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"cancel"});offer="";})}>Cancel code</button>
-              </div>
+              <small class="grow">Valid for 10 minutes</small>
+              <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"cancel"});offer="";})}>Cancel code</button>
+              <button class="primary" disabled={busy} onclick={()=>run(async()=>{await navigator.clipboard.writeText(offer); note="Copied.";})}><Icon name="copy" size={15}/>Copy code</button>
             {:else}
-              <button disabled={busy} onclick={()=>run(async()=>{ offer=(await fleetManagement<{code:string}>({kind:"invite"})).code; })}>Make manager code</button>
+              <button class="primary" disabled={busy} onclick={()=>run(async()=>{ offer=(await fleetManagement<{code:string}>({kind:"invite"})).code; })}><Icon name="add" size={16}/>Make manager code</button>
             {/if}
           </div>
         {/if}
-        {#if page}
-          {#if route.length}
-            <div class="line">
-              <button disabled={busy} onclick={()=>run(()=>browse(route.slice(0,-1)))}>← Back</button>
-              <div class="grow"><strong>{fleetLabel(page.home.name)}</strong><small>{fingerprint(page.home)}</small></div>
-            </div>
+        {#if page && route.length}
             {#key routeKey({ gateway, route })}
               <RemoteClaimForm fixed={{ gateway, route }} />
             {/key}
             {#each page.devices as device (device.id)}
               <div class="entry">
                 <div class="line">
+                  <span class="computer"><Icon name={device.role==="available" ? "claim" : "remote"} size={19}/></span>
                   <div class="grow"><strong>{device.label || device.id.slice(0,12)}</strong>
                     <small>{device.role==="controller" ? "Manager" : device.role==="available" ? "Ready to claim" : device.role}
                       {device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
@@ -282,59 +429,81 @@
                 {/if}
               </div>
             {/each}
-          {/if}
           {#if route.length < 5}
             {#each page.destinations.filter(d=>!route.some(r=>r.contact.fleet===d.contact.fleet)) as dest (dest.id)}
-              <div class="entry">
-              <div class="line">
-                <button class="grow" disabled={busy} onclick={()=>run(()=>browse([...route,dest]))}>
-                  {dest.contact.name || "Fleet"} · {dest.contact.fleet.slice(0,8)} →
-                </button>
-                {#if !route.length && owner}
-                  {#if removing===dest.id}
-                    <button class="danger" disabled={busy} onclick={()=>change({op:"forget",id:dest.id})}>Confirm forget</button>
-                    <button disabled={busy} onclick={()=>removing=""}>Cancel</button>
-                  {:else}
-                    <button disabled={busy} onclick={()=>removing=dest.id}>Forget</button>
-                  {/if}
-                {/if}
-              </div>
-              {#if !route.length && owner}<ManagerBridge link={dest} {busy} {change}/>{/if}
-              </div>
-            {:else}
-              {#if !route.length}<p>No managed fleets on this owner device. Refresh when their owner has added you.</p>{/if}
+              <button class="line" disabled={busy} onclick={()=>run(()=>browse([...route,dest]))}>
+                {fleetLabel(dest.contact.name)} · {dest.contact.fleet.slice(0,8)} <Icon name="next" size={14}/>
+              </button>
             {/each}
           {/if}
         {/if}
       {/if}
-      {#if error}<p class="danger" role="alert">{error}</p>{/if}
-      <div aria-live="polite">{busy ? "Checking fleet access…" : note}</div>
+      {#if error && route.length}<p class="danger" role="alert">{error}</p>{/if}
+      <div aria-live="polite">{busy ? operation || "Checking fleet access…" : checking && !route.length ? "Checking available hosts…" : note}</div>
     </div>
   {/if}
 </details>
 
 <style>
-  .managers {margin: 14px 0; padding: 14px 16px; border-radius: 14px; border:1px solid #36314c; background:#12111e; color:#f4f2fa; overflow-wrap:anywhere}
-  summary {cursor:pointer; font-weight:700; font-size:1.04em}
-  summary::marker {color:#ff68b3}
-  summary small {display:inline; margin-left:10px}
-  .body,.entry {display:grid; gap:10px; min-width:0; margin-top:12px}
-  .entry {padding:12px; border-radius:10px; border:1px solid #333147; background:#0c0b15; margin:0}
-  .line,.switch,.check {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
-  .grow,.switch button {flex:1 1 140px; min-width:0}
-  .line {align-items:end}
+  .managers {
+    margin: 12px 0; border-radius: 15px; color: var(--ink); overflow-wrap:anywhere;
+    background: linear-gradient(112deg, var(--violet-soft), transparent 75%) var(--surface);
+    border: 1px solid color-mix(in srgb, var(--violet) 46%,var(--line));
+    scroll-margin: 10px; container-type:inline-size;
+  }
+  .managers[open] {background:var(--surface)}
+  .managers > summary {
+    list-style:none; display:flex; gap:12px; cursor:pointer; align-items:center;
+    padding:15px; border-radius:14px; transition:background .15s;
+  }
+  .managers > summary::-webkit-details-marker {display:none}
+  .managers > summary:hover {background:var(--violet-soft)}
+  .symbol,.chevron,.down {display:grid;place-items:center}
+  .symbol {color:#c8a6ff; height:40px; width:40px; flex:none; border-radius:12px; background:var(--violet-soft);border:1px solid #7045a2}
+  .title {flex:1;min-width:0;font-size:1.17em;font-weight:700}
+  .title small {font-size:.82em;margin-top:3px}
+  .chevron {color:var(--accent-ink);transition:transform .16s}
+  [open] > summary .chevron, .down {transform:rotate(90deg)}
+  [aria-expanded=true] .down {transform:rotate(-90deg)}
+  .body,.entry,.sub {display:grid; gap:11px; min-width:0;grid-template-columns:minmax(0,1fr)}
+  .body {padding:0 14px 14px}
+  .entry,.callout {padding:13px; border-radius:12px; border:1px solid var(--line-strong); background:var(--bg)}
+  .callout {background:var(--surface-2)}
+  .selected {border-color:#6a5197}
+  .sub {border-top:1px solid var(--line-strong);padding-top:12px}
+  .line,.switch,.check {display:flex; align-items:center; flex-wrap:wrap; gap:9px}
+  .grow,.switch {flex:1 1 165px; min-width:0}
+  .switch {border-radius:11px; background:var(--bg); padding:3px; border:1px solid var(--line-strong); gap:3px}
+  .switch button {flex:1 1 125px; min-width:0; color:var(--ink-soft); background:transparent; border-color:transparent}
+  .switch b {font-size:.86em; padding:1px 6px; background:#ffffff12; border-radius:12px}
   .end {justify-content:flex-end}
-  button,select,.field {font:inherit; min-height:32px; border-radius:8px; border:1px solid #39394f; padding:6px 10px; background:#1e1e30; color:inherit}
-  select,.field {box-sizing:border-box; display:block; margin-top:5px; width:100%; background:#0a0912}
-  button {cursor:pointer; font-weight:600}
-  button:enabled:hover,button[aria-pressed=true] {border-color:#fe56b8; color:#ffd3eb; background:#3b1734}
-  button.primary {background:#a70b60; border-color:#e43391; color:white; justify-self:start}
-  button:disabled {opacity:.55; cursor:default}
+  strong {font-size:1.07em;line-height:1.5}
+  button,select,.field {font:inherit; min-height:34px; max-width:100%; border-radius:9px; border:1px solid var(--line-strong); padding:6px 11px; background:var(--surface-2); color:inherit}
+  select,.field {box-sizing:border-box; display:block; margin-top:5px; width:100%; background:var(--bg)}
+  button {cursor:pointer; font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:6px}
+  button:enabled:hover,.switch button[aria-pressed=true],button[aria-expanded=true] {border-color:var(--accent); color:#ffd3eb; background:var(--accent-soft)}
+  button.primary {color:var(--accent-ink);border-color:#87315e;background:#34132a}
+  button.primary:hover {color:white}
+  button.refresh {padding:9px}
+  button:disabled {opacity:.65; cursor:default}
   :focus-visible {outline:2px solid #65e1d7; outline-offset:2px}
   .check {cursor:pointer; font-weight:600}
-  input {accent-color:#ff359b}
-  small,p {display:block; font-weight:400; color:#c3c1d4; font-size:.93em; line-height:1.42; margin:0}
-  .danger {color:#ff9195}
+  input {accent-color:var(--accent)}
+  small,p,.unavailable {display:block;font-weight:400;color:#c3c1d4;font-size:.94em;line-height:1.48;margin:0}
+  .unavailable summary {cursor:pointer}
+  .empty {padding:8px 4px;text-align:center}
+  .on {color:var(--ok)}
+  .on::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;vertical-align:2px;margin-right:6px}
+  .computer {color:#ba9bff;display:flex;align-items:center;padding:7px;border-radius:10px;background:var(--violet-soft)}
+  .pending {color:var(--warn)}
+  .danger {color:#ff969d}
   [aria-live] {color:#66e2cf}
   [aria-live]:empty {display:none}
+  @container (max-width:430px) {
+    .body {padding:0 9px 10px}
+    .entry,.callout {padding:10px}
+    .grow {flex-basis:100%}
+    .computer {display:none}
+    .switch button {padding-inline:5px}
+  }
 </style>

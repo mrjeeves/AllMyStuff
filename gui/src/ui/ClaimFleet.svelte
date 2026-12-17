@@ -25,15 +25,15 @@
     multiple = options.length > 0;
   }
 
-  // Only consult the helping fleet's owners when the claim UI is open.
+  // Only consult the helping fleet's eligible hosts when the claim UI is open.
   // Destination signers are contacted on selection, never in a background poll.
   async function discover() {
     const ticket = ++generation;
     warnings = [];
     const gateways = new Set<string>();
-    if (app.myFleetRole === "owner") gateways.add(canonicalNodeId(app.localId));
+    if (app.myFleetRole === "owner" || app.myFleetRole === "manager") gateways.add(canonicalNodeId(app.localId));
     for (const m of app.ownedFleet?.members ?? []) {
-      if (app.fleetRoleOf(m.device) !== "owner" || app.isMe(m.device)) continue;
+      if (app.isMe(m.device) || !["owner", "manager"].includes(app.fleetRoleOf(m.device) ?? "")) continue;
       const machine = app.machineByAnyId(m.device);
       if (app.isKvm(machine)) continue;
       if (machine?.online === false) {

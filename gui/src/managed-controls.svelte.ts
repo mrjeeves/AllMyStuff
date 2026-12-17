@@ -1,4 +1,5 @@
 import { untrack } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 import { app } from "./store.svelte";
 import { canonicalNodeId } from "./device-presence";
 import { fleetManagement } from "./tauri";
@@ -9,10 +10,11 @@ import { verifiedControls, type FleetControl,
 
 export interface ManagedPage {
   home: Contact;
+  device_access?: boolean;
   destinations: Link[];
   devices: {
     id: string; label: string; role: "owner" | "controller" | "member" | "available";
-    fixed: boolean; signer: boolean;
+    fixed: boolean; signer: boolean; device_access?: boolean; kvm_host?: string | null;
   }[];
 }
 
@@ -22,6 +24,28 @@ export async function browseFleet(d: Destination, passive = false) {
   });
   if (d.route.length) verifySigner(d, page.home);
   return page;
+}
+
+// A graph button and Settings both request the same short-lived access.
+// Only the node's approved session snapshot lets the action proceed.
+const connecting = new Map<string, Promise<void>>();
+export async function connectManagedDevice(d: Destination, device: string) {
+  const key = JSON.stringify([app.localId, routeKey(d), device]);
+  const pending = connecting.get(key);
+  if (pending) return pending;
+  const request = (async () => {
+    if (!app.managedAccess(device)) {
+      await fleetManagement({ kind:"connect", gateway:d.gateway, route:d.route.map(l=>l.id),
+        destination:endpoint(d).fleet, device });
+    }
+    for (let i=0; i<60; i++) {
+      if (app.managedAccess(device) && app.machineByAnyId(device)?.online) return;
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    throw new Error("Waiting for the device. Check that both devices are online and up to date, then try again.");
+  })();
+  connecting.set(key,request);
+  try { await request; } finally { connecting.delete(key); }
 }
 
 // The destination is consumed once by the settings panel. Keep only routes
@@ -110,11 +134,26 @@ export function createControls(visible: () => VisibleFleet[]) {
         return;
       }
       const roles = new Map<string,FleetRole>();
+      const devices = new Set<string>();
+      const kvmHosts = new SvelteMap<string,string>();
       for (const device of page.devices) {
         if (device.role === "available") continue;
-        roles.set(canonicalNodeId(device.id), device.role === "controller" ? "manager" : device.role);
+        const id = canonicalNodeId(device.id);
+        if (device.device_access) devices.add(id);
+        if (device.fixed) kvmHosts.set(id,device.kvm_host ? canonicalNodeId(device.kvm_host) : "");
+        roles.set(id, device.role === "controller" ? "manager" : device.role);
       }
-      found.push({ fleet: endpoint(d).fleet, roles, open() {
+      const connect = page.device_access && d.route.every(l => l.device_access !== false)
+        ? (id:string) => connectManagedDevice(d,id) : undefined;
+      const attach = connect && (async (device:string, target:string) => {
+        if (!active || !kvmHosts.has(device) || !devices.has(device) ||
+            !devices.has(target) || kvmHosts.has(target)) throw new Error("Refresh the fleet and choose a computer in it.");
+        await fleetManagement({kind:"manage",gateway:d.gateway,route:d.route.map(l=>l.id),
+          task:{op:"attach",device,target,destination:endpoint(d).fleet}});
+        // Wait for the appliance's own advertisement to agree before enabling its controls.
+        kvmHosts.set(device,target);
+      });
+      found.push({ fleet: endpoint(d).fleet, roles, devices, kvmHosts, connect, attach, open() {
         if (!active) return;
         pending = d;
         app.openSettings("fleet");

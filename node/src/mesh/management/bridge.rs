@@ -213,8 +213,10 @@ impl Mesh {
         // Host invitations and local handoff steps require the closed fleet.
         // If that peer is sighted but has no active channel yet, let the
         // same-fleet reliable path below establish it before giving up.
-        let mut networks = if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
-        {
+        let mut networks = if matches!(
+            body,
+            RequestBody::Host { .. } | RequestBody::KvmHost { .. } | RequestBody::Handoff { .. }
+        ) {
             vec![self.fleet_network_id().ok_or(STALE)?]
         } else {
             let mut candidates = self.peer_network_candidates(peer);

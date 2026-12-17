@@ -1,10 +1,10 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { FleetRole } from "../fleet-controls";
+  import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
   import { canonicalNodeId } from "../device-presence";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { actionBar, actionLabels, type DeviceAction } from "../device-map";
+  import { actionBar, actionLabels, cardTargets, type DeviceAction } from "../device-map";
   import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
   import DeviceArt from "./DeviceArt.svelte";
   import DevicePicker from "./DevicePicker.svelte";
@@ -718,47 +718,103 @@
     } };
   }
 
-  function actionsFor(n: MeshNode) {
-    const cons = app.consoleAccess(n);
-    const kvm = app.isKvm(n);
-    const allowed = app.kvmAllowed(n);
-    const attached = !kvm ? app.kvmAttachedTo(n.id) : null;
-    const powerId = kvm && app.kvmDoors(n) ? n.id :
-      attached && app.kvmPassthroughDoors(attached, n) ? attached.id : null;
-    const available = {
-      remote: !!cons.remote, media: kvm && allowed, power: !!powerId, wifi: allowed,
-      sites: !!cons.sites, link: allowed,
-      drives: !kvm && isAppNode(n) && (app.isMe(n.id) || app.isFleetMember(n.id) ||
-        app.filesAllowed(n) || app.sharedFoldersFrom(n).length > 0),
-      support: app.supportAllowed(n), terminal: !!cons.terminal, files: !!cons.files, refresh: true,
-      restartApp: !kvm && app.canRestartApp(n), restartDevice: !kvm && app.canRestartDevice(n),
-      forget: n.kind !== "this" && !app.isMe(n.id),
-    };
-    return { ...actionBar(available, barWidths.get(n.id) ?? 0, mobile), powerId, available };
+  // A verified route lets the graph *request* access. Only the node's
+  // active session (or an existing share) lets a click run the action.
+  function deviceRoute(node: MeshNode) {
+    if (app.isMe(node.id) || app.isFleetMember(node.id)) return;
+    const control = managed.get(fleetGroupForDevice(node, graphNodes).key);
+    if (control || !app.isKvm(node)) return control;
+    const pc = app.kvmTargetNode(node);
+    return pc && managed.get(fleetGroupForDevice(pc, graphNodes).key);
   }
 
-  function runAction(e: MouseEvent, n: MeshNode, key: DeviceAction) {
+  function managerFor(node: MeshNode) {
+    const host = app.isKvm(node) ? (node.kvm?.attachedTo ? canonicalNodeId(node.kvm.attachedTo) : "") : undefined;
+    return controlForDevice(deviceRoute(node), canonicalNodeId(node.id), host);
+  }
+
+  function attachmentRoute(node: MeshNode) {
+    if (!app.isKvm(node) || app.kvmAllowed(node)) return;
+    const id = canonicalNodeId(node.id);
+    const route = controlForDevice(deviceRoute(node),id);
+    return route?.attach && route.kvmHosts?.has(id) && route.roles.get(id) === "member" ? route : undefined;
+  }
+
+  function actionsFor(n: MeshNode, preview = true) {
+    const cons = app.consoleAccess(n);
+    const kvm = app.isKvm(n);
+    const canConnect = preview && isAppNode(n) && !!managerFor(n);
+    const allowed = app.kvmAllowed(n);
+    const attached = kvm ? n : app.kvmAttachedTo(n.id, candidate =>
+      app.kvmPassthroughDoors(candidate, n) || (preview && !!managerFor(candidate)));
+    const viaKvm = attached && (kvm ? app.kvmDoors(attached) :
+      app.kvmPassthroughDoors(attached, n));
+    const appliance = attached && (viaKvm || (preview && !!managerFor(attached))) ? attached : undefined;
+    const remote = !!cons.remote || (canConnect && (!kvm || app.kvmHasNativeScreen(n)));
+    const fallbackScreen = !kvm && !!appliance?.online && app.kvmHasNativeScreen(appliance)
+      && (!n.online || !remote) && (preview || app.consoleAccess(appliance).remote);
+    const targets = cardTargets(n.id, appliance?.id ?? null, {
+      remote, wifi: allowed || (kvm && (canConnect || app.managedAccess(n.id))),
+      sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
+      link: allowed || !!attachmentRoute(n),
+      drives: !kvm && isAppNode(n) && (app.isMe(n.id) || app.isFleetMember(n.id) ||
+        app.filesAllowed(n) || app.sharedFoldersFrom(n).length > 0 || (canConnect && app.filesSupported(n))),
+      support: app.supportAllowed(n),
+      terminal: !!cons.terminal || (canConnect && app.terminalSupported(n)),
+      files: !!cons.files || (canConnect && app.filesSupported(n)),
+      restartApp: !kvm && (canConnect || app.canRestartApp(n)),
+      restartDevice: !kvm && (canConnect || app.canRestartDevice(n)),
+      forget: n.kind !== "this" && !app.isMe(n.id),
+    }, fallbackScreen);
+    return { ...actionBar(targets, barWidths.get(n.id) ?? 0, mobile), powerId: targets.power, targets };
+  }
+
+  const opening = new SvelteSet<string>();
+  async function runAction(e: MouseEvent, n: MeshNode, key: DeviceAction) {
     e.stopPropagation();
-    const { powerId, available } = actionsFor(n);
-    if (!available[key]) return;
+    const target = actionsFor(n).targets[key];
+    if (!target || opening.has(n.id)) return;
     if ((key === "restartDevice" || key === "restartApp" || key === "forget") &&
         !(nodeMenu?.id === n.id && nodeMenu.confirm === key)) {
       nodeMenu = null;
       openNodeMenu(e, n.id, key);
       return;
     }
+    // A gear item disappears as soon as the menu closes. Save its anchor
+    // before opening the lease, then re-check both permission and binding.
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     nodeMenu = null;
+    if (actionsFor(n,false).targets[key] !== target) {
+      const peer = app.machineByAnyId(target);
+      const access = peer && managerFor(peer);
+      if (!access?.connect) return;
+      opening.add(n.id);
+      try {
+        await access.connect(canonicalNodeId(target));
+        const current = app.machineByAnyId(n.id);
+        if (!current || !barWidths.has(n.id)) return;
+        if (actionsFor(current,false).targets[key] !== target) {
+          app.toast("warn", "Device access or the KVM attachment changed. Refresh and try again.");
+          return;
+        }
+      } catch (error) {
+        app.toast("warn", String(error));
+        return;
+      } finally {
+        opening.delete(n.id);
+      }
+    }
     switch (key) {
-      case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(n.id, key); break;
-      case "drives": case "media": openNodeDriveMenu(e, n); break;
-      case "power": if (powerId) openKvmPowerMenu(e, powerId); break;
-      case "wifi": void app.openKvmWifi(n.id); break;
-      case "link": toggleKvmAttach(n.id); break;
-      case "support": app.openSupport(n.id); break;
-      case "refresh": void app.refreshNode(n.id); break;
-      case "restartApp": void app.restartNodeApp(n.id); break;
-      case "restartDevice": void app.restartNodeDevice(n.id); break;
-      case "forget": void app.forgetNode(n.id); break;
+      case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(target, key); break;
+      case "drives": case "media": openDriveMenu(rect, n.id, target); break;
+      case "power": openKvmPowerMenu(rect, target); break;
+      case "wifi": void app.openKvmWifi(target); break;
+      case "link": toggleKvmAttach(target); break;
+      case "support": app.openSupport(target); break;
+      case "refresh": void app.refreshNode(target); break;
+      case "restartApp": void app.restartNodeApp(target); break;
+      case "restartDevice": void app.restartNodeDevice(target); break;
+      case "forget": void app.forgetNode(target); break;
     }
   }
 
@@ -792,9 +848,29 @@
       app.kvmRevealed = null;
       return;
     }
-    kvmTarget = app.kvmDefaultTarget(kvmId) ?? "";
+    const node = app.node(kvmId);
+    if (!node) return;
+    kvmTarget = attachmentRoute(node) ? "" : app.kvmDefaultTarget(kvmId) ?? "";
     app.kvmRevealed = kvmId;
     claimRevealed = null;
+  }
+
+  function attachmentTargets(node: MeshNode) {
+    const route = attachmentRoute(node);
+    if (!route) return app.kvmAttachTargets(node.id);
+    return app.catalog.nodes.filter(n => isAppNode(n) && !app.isKvm(n) &&
+      route.devices?.has(canonicalNodeId(n.id)) && !route.kvmHosts?.has(canonicalNodeId(n.id)));
+  }
+
+  async function attach(node: MeshNode, target: string) {
+    const route = attachmentRoute(node);
+    if (!route?.attach) return app.attachKVM(node.id,target);
+    try {
+      await route.attach(canonicalNodeId(node.id),canonicalNodeId(target));
+      app.toast("info","Attachment requested. Waiting for the KVM to confirm.");
+    } catch (error) {
+      app.toast("warn",String(error));
+    }
   }
 
   // This Device's graph label is the fastest place to rename the machine.
@@ -948,8 +1024,7 @@
     nodeMenu = { id: nodeId, left, edge, above, confirm };
   }
 
-  function openKvmPowerMenu(e: MouseEvent, kvmId: string) {
-    e.stopPropagation();
+  function openKvmPowerMenu(rect: DOMRect, kvmId: string) {
     nodeMenu = null;
     fleetMenu = null;
     fleetEvictArmed = null;
@@ -957,7 +1032,6 @@
       kvmPowerMenu = null;
       return;
     }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const menuHeight = MENU_PAD + 4 * MENU_ITEM_H;
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - MENU_W - 8));
     const top = rect.bottom + menuHeight + 8 > window.innerHeight
@@ -987,8 +1061,7 @@
     fleetMenu = { id: nodeId, left, top };
   }
 
-  function openDriveMenu(e: MouseEvent, nodeId: string, target = nodeId) {
-    e.stopPropagation();
+  function openDriveMenu(rect: DOMRect, nodeId: string, target: string) {
     nodeMenu = null;
     fleetMenu = null;
     kvmPowerMenu = null;
@@ -1000,7 +1073,6 @@
       driveMenu = null;
       return;
     }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const menuW = 346;
     const menuH = 430;
     const left = rect.left + menuW + 8 > window.innerWidth
@@ -1010,12 +1082,6 @@
       ? Math.max(8, rect.top - menuH - 6)
       : rect.bottom + 6;
     driveMenu = { anchorId: nodeId, target, left, top };
-  }
-
-  function openNodeDriveMenu(e: MouseEvent, node: MeshNode) {
-    // A KVM's Drives surface is virtual media on the KVM itself. It must not
-    // silently become a drive map to the computer attached behind the KVM.
-    openDriveMenu(e, node.id, node.id);
   }
 
   // Close the menu on any outside pointer-down (the gear + the menu are exempt
@@ -1298,7 +1364,7 @@
         {/if}
       </div>
     </div>
-    <div class="node-consoles" data-bar={n.id} use:measureBar class:touch={mobile}>
+    <div class="node-consoles" aria-busy={opening.has(n.id)} data-bar={n.id} use:measureBar class:touch={mobile}>
       {#each bar.visible as key (key)}
         {#if key === "power" && bar.powerId}
           <KvmPowerTooltip nodeId={bar.powerId} suppressed={kvmPowerMenu?.kvmId === bar.powerId}>
@@ -1335,8 +1401,8 @@
         class="node-drawer claim-go"
         onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
       >＋ Claim this device</button>
-    {:else if app.kvmAllowed(n) && app.kvmRevealed === n.id}
-      {@const targets = app.kvmAttachTargets(n.id)}
+    {:else if bar.targets.link && app.kvmRevealed === n.id}
+      {@const targets = attachmentTargets(n)}
       <!-- The attach picker, dropped out by the card's link button: pick
            which machine this KVM is wired into and Set. Everything else
            (Open KVM, reboot, power/reset) lives in the button bar now —
@@ -1346,7 +1412,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
       <div class="node-drawer kvm-drawer" onclick={(e) => e.stopPropagation()}>
         {#if targets.length === 0}
-          <p class="kvm-empty">No machines of yours to attach to yet.</p>
+          <p class="kvm-empty">No computers available in this fleet.</p>
         {:else}
           <div class="kvm-row">
             <select
@@ -1354,6 +1420,7 @@
               title="Which machine this KVM controls"
               bind:value={kvmTarget}
             >
+              {#if attachmentRoute(n)}<option disabled value="">Choose a computer</option>{/if}
               {#each targets as t (t.id)}
                 <option value={t.id}>{displayName(t)}</option>
               {/each}
@@ -1364,7 +1431,7 @@
               onclick={(e) => {
                 e.stopPropagation();
                 if (!kvmTarget) return;
-                void app.attachKVM(n.id, kvmTarget);
+                void attach(n, kvmTarget);
                 app.kvmRevealed = null;
               }}
             >Set</button>
@@ -1826,7 +1893,7 @@
       {#if nodeMenu.confirm}
         {@const key = nodeMenu.confirm}
         <strong class="confirm-device">{displayName(mn)}</strong>
-        <button class="nm-item armed" role="menuitem" disabled={!bar.available[key]}
+        <button class="nm-item armed" role="menuitem" disabled={!bar.targets[key]}
           onclick={e => runAction(e, mn, key)}>
           <span class="nm-icon">{@render cicon(key)}</span>
           <span class="nm-text"><span class="nm-label">{actionLabels[key]}?</span>
@@ -2478,6 +2545,7 @@
   }
   .touch .cbtn,.touch :global(.trigger) { height:34px;max-width:40px; }
   .cbtn svg { width:16px; height:16px; }
+  .node-consoles[aria-busy=true] .cbtn {cursor:progress;opacity:.65}
   .cbtn.power-on { color:#55e9b4; }
   .node-gear { margin-left:auto; flex:none; color:#afaec6; background:#252436; }
   .node-gear svg { width:15px;height:15px; }

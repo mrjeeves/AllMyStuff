@@ -37,18 +37,40 @@ export function defaultArt(description: string, kvm: boolean): Appearance {
   return { icon: "desktop" };
 }
 
-export const actionLabels = {
-  remote: "Remote control", media: "Insert media via KVM", power: "Power", wifi: "Wi-Fi",
-  sites: "Sites", link: "Attach", drives: "Drives", support: "Support", terminal: "Terminal",
-  files: "Files", refresh: "Refresh details", restartApp: "Restart app",
-  restartDevice: "Restart device", forget: "Forget this node",
-};
-export type DeviceAction = keyof typeof actionLabels;
+// One ordered definition for the card and the beginning of its gear menu.
+const actions = [
+  ["remote", "Remote control"], ["media", "Insert Media via KVM"], ["power", "Power"],
+  ["wifi", "Wi-Fi"], ["sites", "Sites"], ["link", "Attach"], ["drives", "Drives"],
+  ["support", "Support"], ["terminal", "Terminal"], ["files", "Files"],
+  ["refresh", "Refresh details"], ["restartApp", "Restart app"],
+  ["restartDevice", "Restart device"], ["forget", "Forget this node"],
+] as const;
+export type DeviceAction = typeof actions[number][0];
+export const actionLabels = Object.fromEntries(actions) as Record<DeviceAction, string>;
+const actionOrder = actions.map(([key]) => key);
+
+// Media and power go to the appliance even on the attached computer's
+// card. The PC's Drives, Files and other actions always stay on the PC.
+export function cardTargets(id: string, appliance: string | null, pc: {
+  remote: boolean; terminal: boolean; files: boolean; sites: boolean;
+  drives: boolean; support: boolean; restartApp: boolean; restartDevice: boolean;
+  forget: boolean; wifi: boolean; link: boolean;
+}, fallbackScreen: boolean) {
+  const targets: Partial<Record<DeviceAction, string>> = { refresh: id };
+  for (const [key, enabled] of Object.entries(pc)) {
+    if (enabled) targets[key as DeviceAction] = id;
+  }
+  if (appliance) {
+    targets.media = targets.power = appliance;
+    if (fallbackScreen) targets.remote = appliance;
+  }
+  return targets;
+}
 
 // Keep the gear reachable even before the first ResizeObserver delivery.
 // Dimensions are unzoomed CSS pixels, as are the card measurements.
-export function actionBar(available: Record<DeviceAction, boolean>, width: number, touch: boolean) {
-  const actions = (Object.keys(actionLabels) as DeviceAction[]).filter(k => available[k]);
+export function actionBar(available: Partial<Record<DeviceAction, string | boolean>>, width: number, touch: boolean) {
+  const actions = actionOrder.filter(k => available[k]);
   const gear = touch ? 32 : 22;
   const cell = touch ? 36 : 24; // Includes the gap preceding the next button.
   const count = Math.max(0, Math.floor((width - gear) / cell));

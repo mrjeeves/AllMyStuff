@@ -154,12 +154,31 @@ enum Admin {
 enum Task {
     Browse,
     Probe,
-    Access { access: Access },
-    Promote { device: String },
-    Demote { device: String },
-    Evict { device: String },
-    Claim { device: String, destination: String },
-    ClaimById { code: String, destination: String },
+    Access {
+        access: Access,
+    },
+    Attach {
+        device: String,
+        target: String,
+        destination: String,
+    },
+    Promote {
+        device: String,
+    },
+    Demote {
+        device: String,
+    },
+    Evict {
+        device: String,
+    },
+    Claim {
+        device: String,
+        destination: String,
+    },
+    ClaimById {
+        code: String,
+        destination: String,
+    },
     ClaimOptions,
 }
 
@@ -197,6 +216,7 @@ impl Task {
             Self::Browse => "browse",
             Self::Probe => "probe",
             Self::Access { .. } => "device",
+            Self::Attach { .. } => "attach",
             Self::Promote { .. } => "promote",
             Self::Demote { .. } => "demote",
             Self::Evict { .. } => "evict",
@@ -208,7 +228,9 @@ impl Task {
 
     fn check_destination(&self, home: &Contact) -> Result<(), String> {
         match self {
-            Task::Claim { destination, .. } | Task::ClaimById { destination, .. }
+            Task::Claim { destination, .. }
+            | Task::ClaimById { destination, .. }
+            | Task::Attach { destination, .. }
                 if *destination != home.fleet =>
             {
                 Err(STALE.into())
@@ -229,6 +251,10 @@ enum RequestBody {
         update: Update,
         commit: bool,
         retry: bool,
+    },
+    KvmHost {
+        access: Access,
+        issuer: String,
     },
     Host {
         access: Access,
@@ -554,8 +580,12 @@ impl Mesh {
                 return;
             }
             Packet::Ask { nonce, body } => {
-                if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
-                    && !self.is_fleet_network(&network)
+                if matches!(
+                    body,
+                    RequestBody::Host { .. }
+                        | RequestBody::KvmHost { .. }
+                        | RequestBody::Handoff { .. }
+                ) && !self.is_fleet_network(&network)
                 {
                     return;
                 }
@@ -737,7 +767,7 @@ impl Mesh {
 
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
-        let (via, mut route, task, as_manager, hosting_manager) = match body {
+        let (via, mut route, task, as_manager, hosting_manager, device_access) = match body {
             RequestBody::Handoff { fleet, step } if fleet == home.fleet => {
                 return self.handoff(&home, from, *step).await;
             }
@@ -746,6 +776,9 @@ impl Mesh {
                 return self.rebind(&home, from, update, commit).await;
             }
             RequestBody::End { session } => return self.end_access(from, &session).await,
+            RequestBody::KvmHost { access, issuer } => {
+                return self.host_kvm(&home, from, &issuer, access).await
+            }
             RequestBody::Host { access, issuer } => {
                 return self.accept_access(&home, from, &issuer, access).await
             }
@@ -830,6 +863,7 @@ impl Mesh {
                     task,
                     level || hosting_manager,
                     hosting_manager,
+                    true,
                 )
             }
             RequestBody::Forward {
@@ -850,9 +884,8 @@ impl Mesh {
                 let book = load(&home)?;
                 let roles = self.manager_roles(&home).await?;
                 authorize(&book, &roles, from, &id, &via, is_manager)?;
-                if matches!(task, Task::Access { .. })
-                    && !book.grants.iter().any(|l| l.id == id && l.device_access)
-                {
+                let devices_allowed = book.grants.iter().any(|l| l.id == id && l.device_access);
+                if matches!(task, Task::Access { .. } | Task::Attach { .. }) && !devices_allowed {
                     return Err("This older grant covers roster management only. Ask the owner to review and replace it for device access.".into());
                 }
                 if route.is_empty() {
@@ -876,11 +909,13 @@ impl Mesh {
                         self.claim_on_rendezvous(network, Some(request)).await?;
                         return Ok(Value::Null);
                     }
-                    return self.manage_roster(&home, &roles, &book, task).await;
+                    return self
+                        .manage_roster(&home, &roles, &book, task, devices_allowed)
+                        .await;
                 }
                 let hosting_manager = manager(&roles, &home.peer)?;
                 self.management.access.relay(&task, &id, from, from)?;
-                (via, route, task, true, hosting_manager)
+                (via, route, task, true, hosting_manager, devices_allowed)
             }
         };
         check_path(&home.fleet, &via, &route)?;
@@ -898,18 +933,27 @@ impl Mesh {
             .access
             .relay(&task, &id, from, &link.contact.peer)?;
         via.push(home.fleet);
-        self.call_manager(
-            &link.contact.peer,
-            RequestBody::Forward {
-                fleet: link.contact.fleet,
-                via,
-                id,
-                manager: as_manager,
-                route,
-                task,
-            },
-        )
-        .await
+        let roster = matches!(task, Task::Browse | Task::Probe);
+        let mut response = self
+            .call_manager(
+                &link.contact.peer,
+                RequestBody::Forward {
+                    fleet: link.contact.fleet,
+                    via,
+                    id,
+                    manager: as_manager,
+                    route,
+                    task,
+                },
+            )
+            .await?;
+        // A downstream grant cannot upgrade a roster-only hop.
+        if roster && (!device_access || !link.device_access) {
+            if let Some(page) = response.as_object_mut() {
+                page.insert("device_access".into(), Value::Bool(false));
+            }
+        }
+        Ok(response)
     }
 
     async fn manage_links(self: &Arc<Self>, home: &Contact, from: &str, edit: Admin) -> Answer {
@@ -1055,6 +1099,7 @@ impl Mesh {
         roles: &Roles,
         book: &Book,
         task: Task,
+        devices_allowed: bool,
     ) -> Answer {
         let network = self.fleet_network_id().ok_or(STALE)?;
         if matches!(task, Task::ClaimOptions) {
@@ -1097,7 +1142,7 @@ impl Mesh {
                 .entry(peer)
                 .or_insert_with(|| (String::new(), "available".into()));
         }
-        let kvms: HashSet<String> = self
+        let kvms: BTreeMap<String, Option<String>> = self
             .state
             .lock()
             .session
@@ -1105,8 +1150,14 @@ impl Mesh {
             .map(|session| {
                 session
                     .peers()
-                    .filter(|p| p.kvm.is_some())
-                    .map(|p| pubkey_part(p.node.as_str()).to_string())
+                    .filter_map(|p| {
+                        let kvm = p.kvm.as_ref()?;
+                        let pc = kvm
+                            .attached_to
+                            .as_ref()
+                            .map(|id| pubkey_part(id.as_str()).to_string());
+                        Some((pubkey_part(p.node.as_str()).to_string(), pc))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -1121,13 +1172,31 @@ impl Mesh {
                     } else {
                         self.peer_label(&NodeId::from(id.as_str()))
                     };
+                    let kvm_host = kvms
+                        .get(id)
+                        .and_then(Option::as_ref)
+                        .filter(|pc| *pc != id && roles.contains_key(*pc));
                     list.push(json!({
                         "id": id, "label": label, "role": level,
-                        "fixed": kvms.contains(id), "signer": *id == home.peer
+                        "device_access":devices_allowed && roles.contains_key(id),
+                        "kvm_host":kvm_host,
+                        "fixed": kvms.contains_key(id), "signer": *id == home.peer
                     }));
                 }
                 let destinations = book.routes(manager(roles, &home.peer)?);
-                return Ok(json!({"home":home,"devices":list,"destinations":destinations}));
+                return Ok(
+                    json!({"home":home,"devices":list,"destinations":destinations, "device_access":devices_allowed}),
+                );
+            }
+            Task::Attach { device, target, .. } => {
+                // The signer sends the ordinary attach command. A delegated
+                // operator can only bind hardware within this signed fleet.
+                if !devices_allowed || !attachment_allowed(roles, &kvms, device, target) {
+                    return Err(DENIED.into());
+                }
+                self.check_signer(home, roles).await?;
+                self.kvm_attach(device.clone(), target.clone()).await?;
+                return Ok(Value::Null);
             }
             Task::Access { .. } | Task::ClaimOptions | Task::ClaimById { .. } => {
                 return Err(DENIED.into())
@@ -1138,7 +1207,7 @@ impl Mesh {
             | Task::Evict { device } => device.clone(),
         };
         let (_, level) = devices.get(&target).ok_or(STALE)?;
-        if target == home.peer || !allowed(&task, level, kvms.contains(&target)) {
+        if target == home.peer || !allowed(&task, level, kvms.contains_key(&target)) {
             return Err(DENIED.into());
         }
         self.check_signer(home, roles).await?;
@@ -1196,6 +1265,18 @@ impl Mesh {
         Ok(())
     }
 }
+fn attachment_allowed(
+    roles: &Roles,
+    kvms: &BTreeMap<String, Option<String>>,
+    device: &str,
+    target: &str,
+) -> bool {
+    kvms.contains_key(device)
+        && !kvms.contains_key(target)
+        && roles.get(device).is_some_and(|role| role == "member")
+        && roles.contains_key(target)
+}
+
 fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
     match task {
         Task::Promote { .. } => role == "member" && !fixed,
@@ -1203,7 +1284,7 @@ fn allowed(task: &Task, role: &str, fixed: bool) -> bool {
         Task::Evict { .. } => matches!(role, "member" | "controller"),
         Task::Claim { .. } => role == "available",
         Task::Browse | Task::Probe => true,
-        Task::Access { .. } => false,
+        Task::Access { .. } | Task::Attach { .. } => false,
         Task::ClaimOptions | Task::ClaimById { .. } => false,
     }
 }
@@ -1324,6 +1405,37 @@ mod tests {
         book.grants[0].issuer = "tech".into();
         assert!(!check(&book, &l.contact.peer, &l.id, &via));
     }
+    #[test]
+    fn attachment_requires_a_known_kvm_and_computer_in_the_selected_fleet() {
+        let roles = Roles::from([
+            ("pc".into(), "owner".into()),
+            ("kvm".into(), "member".into()),
+            ("other".into(), "member".into()),
+        ]);
+        let kvms = BTreeMap::from([
+            ("kvm".into(), None),
+            ("other".into(), None),
+            ("outsider".into(), None),
+        ]);
+        let task = Task::Attach {
+            device: "kvm".into(),
+            target: "pc".into(),
+            destination: fleet(2).fleet,
+        };
+        assert!(task.check_destination(&fleet(2)).is_ok());
+        assert!(task.check_destination(&fleet(1)).is_err());
+        assert!(attachment_allowed(&roles, &kvms, "kvm", "pc"));
+        for (a, b) in [
+            ("kvm", "kvm"),
+            ("kvm", "other"),
+            ("pc", "kvm"),
+            ("outsider", "pc"),
+            ("kvm", "visitor"),
+        ] {
+            assert!(!attachment_allowed(&roles, &kvms, a, b));
+        }
+    }
+
     #[test]
     fn only_the_closed_set_of_manager_tasks_crosses_fleets() {
         let tasks = [

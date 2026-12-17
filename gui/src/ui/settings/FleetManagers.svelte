@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { browseFleet, rememberRoute, takeManagedTarget, type ManagedPage as Page } from "../../managed-controls.svelte";
+  import { browseFleet, connectManagedDevice, rememberRoute, takeManagedTarget, type ManagedPage as Page } from "../../managed-controls.svelte";
   import { app } from "../../store.svelte";
   import { fleetManagement } from "../../tauri";
 
@@ -169,19 +169,10 @@
       return;
     }
     const target=route.at(-1);
-    if (!target || target.contact.fleet!==page?.home.fleet || device.role==="available" || device.fixed) return;
+    if (!target || target.contact.fleet!==page?.home.fleet || device.role==="available" || (device.fixed && !device.kvm_host)) return;
     void run(async()=>{
-      await fleetManagement({kind:"connect",gateway,route:route.map(l=>l.id),destination:target.contact.fleet,device:device.id});
-      // Allow the new private session to advertise its endpoints before focusing it.
-      for(let i=0;i<60;i++) {
-        if (!panel?.isConnected) return;
-        if (app.managedAccess(device.id) && app.machineByAnyId(device.id)?.online) {
-          app.focusNode(device.id);
-          return;
-        }
-        await new Promise(resolve=>setTimeout(resolve,200));
-      }
-      throw new Error("Waiting for the device. Check that both devices are online and up to date, then try again.");
+      await connectManagedDevice({gateway,route},device.id);
+      if (panel?.isConnected) app.focusNode(device.id);
     });
   }
   function applyAction() {
@@ -402,7 +393,8 @@
                     <small>{device.role==="controller" ? "Manager" : device.role==="available" ? "Ready to claim" : device.role}
                       {device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
                   </div>
-                  {#if device.role!=="available" && !device.fixed}
+                  {#if device.role!=="available" && (app.managedAccess(device.id) || (page.device_access!==false &&
+                    device.device_access!==false && (!device.fixed || (device.kvm_host && app.machineByAnyId(device.id)?.online))))}
                     <button disabled={busy} class="primary" onclick={()=>openDevice(device)}>{app.managedAccess(device.id)?"Show device":"Connect"}</button>
                     {#if app.managedAccess(device.id)}
                       <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"disconnect",device:device.id});})}>Disconnect</button>

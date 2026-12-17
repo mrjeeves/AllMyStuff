@@ -39,9 +39,10 @@ export function defaultArt(description: string, kvm: boolean): Appearance {
 
 // One ordered definition for the card and the beginning of its gear menu.
 const actions = [
-  ["remote", "Remote control"], ["media", "Insert Media via KVM"], ["power", "Power"],
-  ["wifi", "Wi-Fi"], ["sites", "Sites"], ["link", "Attach"], ["drives", "Drives"],
-  ["support", "Support"], ["terminal", "Terminal"], ["files", "Files"],
+  ["palette", "Icon and colors"], ["chat", "Private Chat"], ["share", "Manage Sharing"],
+  ["remote", "Remote control"], ["power", "Power"], ["wifi", "Wi-Fi"], ["sites", "Sites"],
+  ["link", "Attach"], ["terminal", "Terminal"], ["support", "Support"], ["drives", "Drives"],
+  ["media", "Insert Media via KVM"], ["files", "Files"],
   ["refresh", "Refresh details"], ["restartApp", "Restart app"],
   ["restartDevice", "Restart device"], ["forget", "Forget this node"],
 ] as const;
@@ -52,6 +53,7 @@ const actionOrder = actions.map(([key]) => key);
 // Media and power go to the appliance even on the attached computer's
 // card. The PC's Drives, Files and other actions always stay on the PC.
 export function cardTargets(id: string, appliance: string | null, pc: {
+  palette: boolean; chat: boolean; share: boolean;
   remote: boolean; terminal: boolean; files: boolean; sites: boolean;
   drives: boolean; support: boolean; restartApp: boolean; restartDevice: boolean;
   forget: boolean; wifi: boolean; link: boolean;

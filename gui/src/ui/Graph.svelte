@@ -745,6 +745,9 @@
   function actionsFor(n: MeshNode, preview = true) {
     const cons = app.consoleAccess(n);
     const kvm = app.isKvm(n);
+    const st = app.standingOf(n);
+    const contact = st.app && !st.self && !st.mine && !st.inFleet && !kvm &&
+      !app.isCecCustomer(n.id) && !app.browserWorkspace;
     const canConnect = preview && isAppNode(n) && !!managerFor(n);
     const allowed = app.kvmAllowed(n);
     const attached = kvm ? n : app.kvmAttachedTo(n.id, candidate =>
@@ -756,6 +759,7 @@
     const fallbackScreen = !kvm && !!appliance?.online && app.kvmHasNativeScreen(appliance)
       && (!n.online || !remote) && (preview || app.consoleAccess(appliance).remote);
     const targets = cardTargets(n.id, appliance?.id ?? null, {
+      palette: canStyle(n), chat: contact, share: contact,
       remote, wifi: allowed,
       sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
       link: allowed || !!attachmentRoute(n),
@@ -768,7 +772,9 @@
       restartDevice: !kvm && (canConnect || app.canRestartDevice(n)),
       forget: n.kind !== "this" && !app.isMe(n.id),
     }, fallbackScreen);
-    return { ...actionBar(targets, barWidths.get(n.id) ?? 0, mobile), powerId: targets.power, targets };
+    const bar = actionBar(targets, barWidths.get(n.id) ?? 0, mobile);
+    const hasMenu = bar.overflow.length > 0 || allowed || app.canUpdateAllMyStuff(n);
+    return { ...bar, powerId: targets.power, targets, st, hasMenu };
   }
 
   const opening = new SvelteSet<string>();
@@ -807,6 +813,9 @@
       }
     }
     switch (key) {
+      case "palette": appearance.editing = n; break;
+      case "chat": app.openDirectRoom(target); break;
+      case "share": app.openShareFlow(app.localId, target, app.existingShareCaps(app.localId, target)); break;
       case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(target, key); break;
       case "drives": case "media": openDriveMenu(rect, n.id, target); break;
       case "power": openKvmPowerMenu(rect, target); break;
@@ -1086,6 +1095,13 @@
     driveMenu = { anchorId: nodeId, target, left, top };
   }
 
+  // A resize or permission change can move the last menu item onto the card.
+  $effect(() => {
+    if (!nodeMenu || nodeMenu.confirm) return;
+    const node = app.node(nodeMenu.id);
+    if (!node || !actionsFor(node).hasMenu) nodeMenu = null;
+  });
+
   // Close the menu on any outside pointer-down (the gear + the menu are exempt
   // so they can toggle / be clicked), and on Escape.
   $effect(() => {
@@ -1132,7 +1148,7 @@
   </button>
 {/snippet}
 
-{#snippet cicon(kind: DeviceAction | "kvm" | "update" | "reset" | "share" | "room" | "gear" | "palette")}
+{#snippet cicon(kind: DeviceAction | "kvm" | "update" | "reset" | "gear")}
   {#if kind === "media" || kind === "support" || kind === "refresh" || kind === "restartApp" || kind === "restartDevice" || kind === "forget" || kind === "gear" || kind === "palette"}
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       {#if kind === "media"}
@@ -1194,7 +1210,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6" />
     </svg>
-  {:else if kind === "room"}
+  {:else if kind === "chat"}
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M4 5.5h16v11H9l-5 3.5z" /><circle cx="9" cy="11" r=".7" fill="currentColor" stroke="none" /><circle cx="12" cy="11" r=".7" fill="currentColor" stroke="none" /><circle cx="15" cy="11" r=".7" fill="currentColor" stroke="none" />
     </svg>
@@ -1250,8 +1266,8 @@
        never shows contradictory state (e.g. "unclaimed" while wearing a
        fleet badge). It recomputes live from the fleet roster + the device's
        advert, so claiming or fleet changes reflect immediately. -->
-  {@const st = app.standingOf(n)}
   {@const bar = actionsFor(n)}
+  {@const st = bar.st}
   {@const role = roleFor(n)}
   {@const status = n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
   {@const host = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
@@ -1339,7 +1355,7 @@
         title={n.needsTurn && !n.online ? "Direct connection failed. Add a TURN server to the mesh venue." : status}></span>
     </div>
     <div class="node-meta">
-      {#if canStyle(n)}
+      {#if bar.targets.palette}
         <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
           onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
           <DeviceArt art={deviceArt(n)}/>
@@ -1385,9 +1401,11 @@
             onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
       {/each}
-      <button class="cbtn node-gear" style:width="{bar.gear}px" title="Settings and more actions"
-        aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
-        onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
+      {#if bar.hasMenu}
+        <button class="cbtn node-gear" style:width="{bar.gear}px" title="Settings and more actions"
+          aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
+          onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
+      {/if}
     </div>
     <!-- Grid and list rows reserve space for an open drawer. -->
     {#if st.self && st.app && !st.inFleet && !st.offering}
@@ -1891,7 +1909,6 @@
     style:max-height="calc(100vh - {nodeMenu.edge + 8}px)">
     {#if mn}
       {@const bar = actionsFor(mn)}
-      {@const st = app.standingOf(mn)}
       {#if nodeMenu.confirm}
         {@const key = nodeMenu.confirm}
         <strong class="confirm-device">{displayName(mn)}</strong>
@@ -1911,20 +1928,6 @@
             <span class="nm-label">{actionLabels[key]}</span>
           </button>
         {/each}
-        {#if canStyle(mn)}
-          <button class="nm-item" role="menuitem" onclick={() => { appearance.editing = mn; nodeMenu = null; }}>
-            <span class="nm-icon">{@render cicon("palette")}</span><span class="nm-label">Icon and colors</span>
-          </button>
-        {/if}
-        {#if st.app && !st.self && !st.mine && !st.inFleet && !app.isKvm(mn) && !app.isCecCustomer(mn.id) && !app.browserWorkspace}
-          <button class="nm-item" role="menuitem" onclick={() => {
-            nodeMenu = null;
-            app.openShareFlow(app.localId, menuId, app.existingShareCaps(app.localId, menuId));
-          }}><span class="nm-icon">{@render cicon("share")}</span><span class="nm-label">Manage sharing</span></button>
-          <button class="nm-item" role="menuitem" onclick={() => { nodeMenu = null; app.openDirectRoom(menuId); }}>
-            <span class="nm-icon">{@render cicon("room")}</span><span class="nm-label">Private chat</span>
-          </button>
-        {/if}
         {#if app.kvmAllowed(mn)}
           <button class="nm-item" role="menuitem" disabled={app.isKvmUpdating(menuId)}
             onclick={() => { nodeMenu = null; void app.updateKvm(menuId); }}>

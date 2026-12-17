@@ -5,11 +5,11 @@ import { controlForDevice, verifiedControls } from "./fleet-controls.ts";
 import { fleetGrid } from "./fleet-grid.ts";
 
 test("the action strip is a prefix of permitted actions, regardless of width", () => {
-  const order = ["remote", "media", "power", "wifi", "sites", "link", "drives", "support",
-    "terminal", "files", "refresh", "restartApp", "restartDevice", "forget"];
+  const order = ["palette", "chat", "share", "remote", "power", "wifi", "sites", "link", "terminal",
+    "support", "drives", "media", "files", "refresh", "restartApp", "restartDevice", "forget"];
   assert.deepEqual(Object.keys(actionLabels), order);
   for (const touch of [false, true]) {
-    for (const disabled of [[], ["remote","media","power","wifi","link"], ["drives","support","terminal"]]) {
+    for (const disabled of [[], ["palette"], ["chat","share"], ["palette","chat","share","remote","media","power","wifi","link"], ["drives","support","terminal"]]) {
       const access = Object.fromEntries([...order].reverse().map(k => [k, !disabled.includes(k)]));
       const permitted = order.filter(k => access[k]);
       let last = 0;
@@ -26,7 +26,7 @@ test("the action strip is a prefix of permitted actions, regardless of width", (
 });
 
 test("computer and KVM keep separate destinations across the card and its gear", () => {
-  const pc = { forget:true, restartDevice:true, restartApp:true, files:true, terminal:true,
+  const pc = { palette:false, chat:false, share:false, forget:true, restartDevice:true, restartApp:true, files:true, terminal:true,
     support:true, drives:true, sites:true, remote:true, wifi:false, link:false };
   const targets = cardTargets("pc","kvm",pc,false);
   assert.equal(targets.remote,"pc");
@@ -37,18 +37,23 @@ test("computer and KVM keep separate destinations across the card and its gear",
   for (const touch of [false,true]) {
     const three = touch ? 140 : 94;
     const bar = actionBar(targets,three,touch);
-    assert.deepEqual(bar.visible,["remote","media","power"]);
-    assert.deepEqual(bar.overflow,["sites","drives","support","terminal","files","refresh","restartApp","restartDevice","forget"]);
-    assert.equal(actionBar(targets,three-1,touch).overflow[0],"power");
+    assert.deepEqual(bar.visible,["remote","power","sites"]);
+    assert.deepEqual(bar.overflow,["terminal","support","drives","media","files","refresh","restartApp","restartDevice","forget"]);
+    assert.equal(actionBar(targets,three-1,touch).overflow[0],"sites");
   }
+  const contact = cardTargets("pc","kvm",{...pc,chat:true,share:true},true);
+  assert.deepEqual(actionBar(contact,94,false).visible,["chat","share","remote"]);
+  assert.equal(contact.chat,"pc");
+  assert.equal(contact.share,"pc");
+  assert.equal(contact.remote,"kvm");
   const offline = cardTargets("pc","kvm",pc,true);
   assert.equal(offline.remote,"kvm");
   assert.equal(offline.drives,"pc");
   const none = cardTargets("pc",null,pc,false);
   assert.ok(!none.media && !none.power);
-  const kvm = cardTargets("kvm","kvm",{remote:true,wifi:true,sites:true,link:true,forget:true},false);
-  assert.deepEqual(actionBar(kvm,142,false).visible,["remote","media","power","wifi","sites"]);
-  assert.deepEqual(actionBar(kvm,142,false).overflow,["link","refresh","forget"]);
+  const kvm = cardTargets("kvm","kvm",{palette:true,remote:true,wifi:true,sites:true,link:true,forget:true},false);
+  assert.deepEqual(actionBar(kvm,142,false).visible,["palette","remote","power","wifi","sites"]);
+  assert.deepEqual(actionBar(kvm,142,false).overflow,["link","media","refresh","forget"]);
 });
 
 test("a managed KVM can be reached directly with no PC online or attached", () => {

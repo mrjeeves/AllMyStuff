@@ -213,10 +213,8 @@ impl Mesh {
         // Host invitations and local handoff steps require the closed fleet.
         // If that peer is sighted but has no active channel yet, let the
         // same-fleet reliable path below establish it before giving up.
-        let mut networks = if matches!(
-            body,
-            RequestBody::Host { .. } | RequestBody::KvmHost { .. } | RequestBody::Handoff { .. }
-        ) {
+        let mut networks = if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
+        {
             vec![self.fleet_network_id().ok_or(STALE)?]
         } else {
             let mut candidates = self.peer_network_candidates(peer);
@@ -248,6 +246,11 @@ impl Mesh {
         let timed_out =
             || "No reply. Check both devices and refresh before trying again.".to_string();
         if matches!(body, RequestBody::End { .. }) {
+            // A KVM receives management commands only over its closed fleet.
+            // Prefer that existing route over any other mesh we share with it.
+            if let Some(fleet) = self.fleet_network_id() {
+                networks.sort_by_key(|net| *net != fleet);
+            }
             for (net, p) in self.management.bridges.lock().iter() {
                 if p == peer {
                     networks.insert(0, net.clone());

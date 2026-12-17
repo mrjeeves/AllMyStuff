@@ -28,7 +28,7 @@ export function verifiedControls(visible: VisibleFleet[], controls: FleetControl
 // Group membership by itself is insufficient. Verify the individual ID too.
 export function controlForDevice(control: FleetControl | undefined, id: string, host?: string) {
   if (!control?.connect || !control.roles.has(id) || !control.devices?.has(id)) return;
-  // KVM controls require the same physical binding here and at the signer.
+  // A shortcut on a PC also needs its verified binding. Direct appliance access stands alone.
   if (host !== undefined && (!host || host === id || !control.devices.has(host) ||
     control.kvmHosts?.get(id) !== host)) return;
   return control;

@@ -18,6 +18,7 @@
     children: Snippet;
   } = $props();
   const owned = $derived(app.kvmAllowed(node));
+  const mediaAllowed = $derived(owned || app.managedAccess(node.id));
   const attached = $derived(app.kvmTargetNode(node));
   const section = $derived(expanded?.node === node.id ? expanded.panel : null);
   const name = $derived(displayName(node));
@@ -41,8 +42,10 @@
         disabled={!node.online} onclick={() => toggle(node.id, "power")}>Power</button>
     {/snippet}
   </KvmPowerTooltip>
-  {#if owned}
+  {#if mediaAllowed}
     <button class="btn small" aria-expanded={section === "media"} disabled={!node.online} onclick={() => toggle(node.id, "media")}>Install media</button>
+  {/if}
+  {#if owned}
     <button class="btn small" disabled={!node.online} onclick={() => app.openKvmWifi(node.id)}>Wi-Fi</button>
     <button class="btn small" disabled={!node.online || app.isKvmUpdating(node.id)} title="Update the KVM or reboot it if already current"
       onclick={() => app.updateKvm(node.id)}>{app.isKvmUpdating(node.id) ? "Updating…" : "Update"}</button>
@@ -64,7 +67,7 @@
       }}>{item.label}</button>
     {/each}
   </div>
-{:else if node.online && owned && section === "media"}
+{:else if node.online && mediaAllowed && section === "media"}
   <div class="details"><KvmMediaPanel kvm={node.id} /></div>
 {:else if node.online && owned && section === "attachment"}
   {@const targets = app.kvmAttachTargets(node.id)}

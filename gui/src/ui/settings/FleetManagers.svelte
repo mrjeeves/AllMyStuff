@@ -169,9 +169,9 @@
       return;
     }
     const target=route.at(-1);
-    if (!target || target.contact.fleet!==page?.home.fleet || device.role==="available" || (device.fixed && !device.kvm_host)) return;
+    if (!target || target.contact.fleet!==page?.home.fleet || device.role==="available") return;
     void run(async()=>{
-      await connectManagedDevice({gateway,route},device.id);
+      await connectManagedDevice({gateway,route},device.id,device.fixed);
       if (panel?.isConnected) app.focusNode(device.id);
     });
   }
@@ -391,10 +391,10 @@
                   <span class="computer"><Icon name={device.role==="available" ? "claim" : "remote"} size={19}/></span>
                   <div class="grow"><strong>{device.label || device.id.slice(0,12)}</strong>
                     <small>{device.role==="controller" ? "Manager" : device.role==="available" ? "Ready to claim" : device.role}
-                      {device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
+                      {device.fixed ? " · Hardware KVM" : ""}{device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
                   </div>
                   {#if device.role!=="available" && (app.managedAccess(device.id) || (page.device_access!==false &&
-                    device.device_access!==false && (!device.fixed || (device.kvm_host && app.machineByAnyId(device.id)?.online))))}
+                    device.device_access!==false && (!device.fixed || device.device_access===true)))}
                     <button disabled={busy} class="primary" onclick={()=>openDevice(device)}>{app.managedAccess(device.id)?"Show device":"Connect"}</button>
                     {#if app.managedAccess(device.id)}
                       <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"disconnect",device:device.id});})}>Disconnect</button>

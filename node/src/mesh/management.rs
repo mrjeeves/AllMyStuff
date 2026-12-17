@@ -252,10 +252,6 @@ enum RequestBody {
         commit: bool,
         retry: bool,
     },
-    KvmHost {
-        access: Access,
-        issuer: String,
-    },
     Host {
         access: Access,
         issuer: String,
@@ -580,12 +576,8 @@ impl Mesh {
                 return;
             }
             Packet::Ask { nonce, body } => {
-                if matches!(
-                    body,
-                    RequestBody::Host { .. }
-                        | RequestBody::KvmHost { .. }
-                        | RequestBody::Handoff { .. }
-                ) && !self.is_fleet_network(&network)
+                if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
+                    && !self.is_fleet_network(&network)
                 {
                     return;
                 }
@@ -776,9 +768,6 @@ impl Mesh {
                 return self.rebind(&home, from, update, commit).await;
             }
             RequestBody::End { session } => return self.end_access(from, &session).await,
-            RequestBody::KvmHost { access, issuer } => {
-                return self.host_kvm(&home, from, &issuer, access).await
-            }
             RequestBody::Host { access, issuer } => {
                 return self.accept_access(&home, from, &issuer, access).await
             }

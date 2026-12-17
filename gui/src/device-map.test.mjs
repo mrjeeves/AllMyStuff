@@ -51,6 +51,15 @@ test("computer and KVM keep separate destinations across the card and its gear",
   assert.deepEqual(actionBar(kvm,142,false).overflow,["link","refresh","forget"]);
 });
 
+test("a managed KVM can be reached directly with no PC online or attached", () => {
+  const appliance = { fleet:"studio", roles:new Map([["kvm","member"]]), connect:async()=>{},
+    devices:new Set(["kvm"]), kvmHosts:new Map([["kvm",""]]) };
+  assert.equal(controlForDevice(appliance,"kvm"),appliance);
+  assert.equal(controlForDevice(appliance,"kvm","pc"),undefined);
+  assert.equal(controlForDevice({...appliance,devices:new Set()},"kvm"),undefined);
+  assert.equal(controlForDevice({...appliance,connect:undefined},"kvm"),undefined);
+});
+
 test("only individually verified devices and matching KVM bindings can request manager access", () => {
   const roster = { fleet:"studio", roles:new Map([["pc","member"],["kvm","member"],["other","member"]]) };
   const control = { ...roster, connect:async()=>{}, devices:new Set(["pc","kvm","other"]),

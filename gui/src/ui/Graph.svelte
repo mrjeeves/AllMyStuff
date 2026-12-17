@@ -728,9 +728,11 @@
     return pc && managed.get(fleetGroupForDevice(pc, graphNodes).key);
   }
 
-  function managerFor(node: MeshNode) {
-    const host = app.isKvm(node) ? (node.kvm?.attachedTo ? canonicalNodeId(node.kvm.attachedTo) : "") : undefined;
-    return controlForDevice(deviceRoute(node), canonicalNodeId(node.id), host);
+  function managerFor(node: MeshNode, attached = false) {
+    const id = canonicalNodeId(node.id);
+    const host = attached && node.kvm?.attachedTo ? canonicalNodeId(node.kvm.attachedTo) : undefined;
+    const route = controlForDevice(deviceRoute(node), id, host);
+    return !app.isKvm(node) || route?.kvmHosts?.has(id) ? route : undefined;
   }
 
   function attachmentRoute(node: MeshNode) {
@@ -746,15 +748,15 @@
     const canConnect = preview && isAppNode(n) && !!managerFor(n);
     const allowed = app.kvmAllowed(n);
     const attached = kvm ? n : app.kvmAttachedTo(n.id, candidate =>
-      app.kvmPassthroughDoors(candidate, n) || (preview && !!managerFor(candidate)));
+      app.kvmPassthroughDoors(candidate, n) || (preview && !!managerFor(candidate,true)));
     const viaKvm = attached && (kvm ? app.kvmDoors(attached) :
       app.kvmPassthroughDoors(attached, n));
-    const appliance = attached && (viaKvm || (preview && !!managerFor(attached))) ? attached : undefined;
+    const appliance = attached && (viaKvm || (preview && !!managerFor(attached,!kvm))) ? attached : undefined;
     const remote = !!cons.remote || (canConnect && (!kvm || app.kvmHasNativeScreen(n)));
     const fallbackScreen = !kvm && !!appliance?.online && app.kvmHasNativeScreen(appliance)
       && (!n.online || !remote) && (preview || app.consoleAccess(appliance).remote);
     const targets = cardTargets(n.id, appliance?.id ?? null, {
-      remote, wifi: allowed || (kvm && (canConnect || app.managedAccess(n.id))),
+      remote, wifi: allowed,
       sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
       link: allowed || !!attachmentRoute(n),
       drives: !kvm && isAppNode(n) && (app.isMe(n.id) || app.isFleetMember(n.id) ||

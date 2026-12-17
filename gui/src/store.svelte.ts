@@ -6277,26 +6277,17 @@ class AppStore {
     return named ?? sites.find((s) => siteIsWeb(s)) ?? undefined;
   }
 
-  /** Whether the KVM is YOURS to curate — owner / co-fleet / shared, the rule
-   *  for attach/detach and the drawer's fleet tools. The session doors (web
-   *  Site, Power/Reset) are the wider `kvmDoors`: a help technician gets
-   *  those, never this. */
+  /** Appliance administration requires ownership or co-fleet membership.
+   *  A shared Site, a support session or a managed console cannot confer it. */
   kvmAllowed(node: MeshNode | undefined): boolean {
     if (!this.isKvm(node) || this.isMe(node!.id)) return false;
     const ownerIsMe = !!node!.owner && this.isMe(node!.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node!.id);
-    return ownerIsMe || coFleet || this.hasShareGrant(node, "sites");
+    return ownerIsMe || coFleet;
   }
 
-  /** Whether the KVM's session doors — its manufacturer web Site and the
-   *  Power/Reset that ride the same tunnel — are yours to open: a KVM you
-   *  curate (`kvmAllowed`), an approved managed session on this appliance,
-   *  or one you hold live CEC standing toward (you
-   *  dialed it, or its hand is up in your watched queue). The appliance is the
-   *  real authority: it accepts a tunnel only from its owner, its fleet, or a
-   *  tech it admitted for the live support session (admitted while asking or
-   *  on dial, dropped on hangup) — so widening this gate can't grant access
-   *  the KVM itself would refuse; it just stops the GUI refusing first. */
+  /** The appliance checks temporary grants on every request. Ordinary Site
+   *  shares remain scoped to the named Site via the usual Sites UI. */
   kvmDoors(node: MeshNode | undefined): boolean {
     if (!this.isKvm(node)) return false;
     return this.kvmAllowed(node) || this.managedAccess(node!.id) || this.cecStanding(node!.id);

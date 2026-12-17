@@ -6,6 +6,8 @@
   import { scanPhoneCode } from "../../browser/phone-camera";
   import { readInvite } from "../../phone-setup";
   import Icon from "./Icon.svelte";
+  import { isSamsungInternet } from "../../browser/browser-notifications";
+  import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
   import InstallPreview from "./InstallPreview.svelte";
   import SetupNotifications from "./SetupNotifications.svelte";
 
@@ -36,7 +38,8 @@
   let disposed = false;
 
   $effect(() => {
-    if (app.inFleet && workspace.setup.step !== "alerts") workspace.setSetup({ step:"alerts" });
+    const step = workspace.setup.step;
+    if (app.inFleet && step !== "done" && step !== "alerts") workspace.setSetup({ step:"alerts" });
   });
   $effect(() => {
     const until = status.until;
@@ -66,7 +69,7 @@
   }
 
   function finish() {
-    cancel();
+    if (!app.inFleet) cancel();
     workspace.setSetup({ step: "done" });
   }
 
@@ -180,11 +183,12 @@
     {:else if installing}
       <div class="install">
         <InstallPreview {mobile} {justInstalled} />
+        <AndroidNotificationHelp installed={false} needsPermission={false} linked={false} />
       </div>
       <div class="actions">
         {#if !justInstalled}
-          <button class="btn primary" aria-haspopup="dialog" onclick={workspace.addToHomeScreen}>
-            {mobile ? "Add to Home Screen" : "Install web app"}
+          <button class="btn" class:primary={!isSamsungInternet()} aria-haspopup="dialog" onclick={workspace.addToHomeScreen}>
+            {isSamsungInternet() ? "Install with Samsung Internet" : mobile ? "Add to Home Screen" : "Install web app"}
           </button>
         {/if}
         <button class="link" onclick={() => warning = true}>Continue in browser</button>

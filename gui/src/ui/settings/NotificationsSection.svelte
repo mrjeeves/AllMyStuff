@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import { browserPush } from "../../browser/browser-push.svelte";
+  import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
   import BrowserPush from "./BrowserPush.svelte";
   import { webHint } from "../../browser/browser-notifications";
   import { notifications as alerts } from "../../notifications.svelte";
@@ -62,6 +63,8 @@
     <div class="block">
       <strong>In this browser</strong>
       <small role="status">{webHint(alerts.permission)}</small>
+      <AndroidNotificationHelp installed={app.browserWorkspace.installed} linked={app.inFleet}
+        needsPermission={alerts.permission === "default" || alerts.permission === "denied"} />
       {#if alerts.permission === "install" && app.browserWorkspace.addToHomeScreen}
         <button class="btn small" onclick={app.browserWorkspace.addToHomeScreen}>Add to Home Screen</button>
       {/if}

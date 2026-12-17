@@ -1,7 +1,7 @@
 import { callPreview } from "./chat-call";
-import { pushPlanKey } from "./browser/fleet-push";
+import { pushPlanKey, waitForPush } from "./browser/fleet-push";
 import { browserPush } from "./browser/browser-push.svelte";
-import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
+import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, requestWebPermission, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
@@ -33,7 +33,7 @@ function activate(id: number) {
 
 let next = Math.floor(Math.random() * 1_000_000_000);
 
-async function permission(request: boolean) {
+async function permission(request: boolean, signal?: AbortSignal) {
   if (desktop) return;
   if (isTauri()) {
     const plugin = await import("@tauri-apps/plugin-notification");
@@ -42,7 +42,16 @@ async function permission(request: boolean) {
   } else {
     const current = webPermission();
     if (current === "granted") return;
-    if (request && current === "default" && await Notification.requestPermission() === "granted") return;
+    if (request && current === "default") {
+      // Start the prompt in the tap itself. Browsers can leave it unanswered.
+      const watch = new AbortController();
+      try {
+        const answer = await waitForPush(requestWebPermission(watch.signal),
+          "No response from the browser. Check notification permissions and try again.", { ms: 30_000, signal });
+        if (answer === "granted") return;
+        if (answer === "default") throw Error("Permission wasn’t granted. You can try again later.");
+      } finally { watch.abort(); }
+    }
     throw Error(webHint(webPermission()));
   }
   throw Error("Allow notifications for AllMyStuff in your device or browser settings.");
@@ -258,13 +267,17 @@ class Notifications {
     }
   }
 
-  async set(option: keyof Preferences, value: boolean, sender?:string) {
+  async set(option: keyof Preferences, value: boolean, sender?:string, signal?:AbortSignal) {
     this.busy = true;
     this.tested = false;
     this.error = "";
     try {
-      if (option === "enabled" && value) await permission(true);
+      if (option === "enabled" && value) {
+        await permission(true, signal);
+        if (signal?.aborted) return;
+      }
       if (option === "enabled" && app.browserWorkspace) {
+        this.permission = webPermission();
         if (value) void notificationWorker();
         else void closeWebAlerts();
       }
@@ -274,13 +287,14 @@ class Notifications {
       if (app.browserWorkspace && sender!==undefined && this.web.closed && this.prefs.chat)
         await browserPush.enable(sender);
       if (option === "previews" && !value) await this.change({ action: "redact" });
-    } catch (e) { this.error = String(e); }
-    finally { this.busy = false; if (app.browserWorkspace) this.permission=webPermission(); }
+    } catch (e) {
+      if (!signal?.aborted) this.error = e instanceof Error ? e.message : String(e);
+    } finally { this.busy = false; if (app.browserWorkspace) this.permission=webPermission(); }
   }
 
-  async enablePush(only="") {
+  async enablePush(only="", signal?:AbortSignal) {
     // Ask for system permission directly inside the tap, before any network I/O.
-    await this.set("enabled",true,only);
+    await this.set("enabled",true,only,signal);
   }
 
   async test() {
@@ -353,7 +367,7 @@ export function startNotifications() {
     // Permission is requested only on a tap. Once allowed, enrollment,
     // a settings change or a restored session can complete setup in any order.
     $effect(()=>{
-      if (app.browserWorkspace && app.fleetNetworkId && notifications.prefs.enabled &&
+      if (app.browserWorkspace && app.fleetNetworkId && !notifications.busy && notifications.prefs.enabled &&
           notifications.prefs.chat && notifications.web.closed &&
           notifications.permission==="granted" && supportsPush())
         untrack(()=>void browserPush.ensure());

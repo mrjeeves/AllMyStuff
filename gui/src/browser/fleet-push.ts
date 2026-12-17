@@ -8,6 +8,39 @@ type Send = (peer:string, channel:string, data:unknown)=>boolean;
 type Reply = { action:string; value?:string };
 type Worker = (slot:string)=>Promise<ServiceWorkerRegistration | undefined>;
 
+class PushTimeout extends Error {}
+
+// Wait at the browser API boundary, never race a whole task that could still
+// save its results after a retry. Only new, private slots need late cleanup.
+export function waitForPush<T>(operation:Promise<T>, message:string, options:{
+  ms?:number; signal?:AbortSignal; discard?:(value:T)=>void;
+}={}) {
+  const {ms=15_000,signal,discard}=options;
+  return new Promise<T>((resolve,reject)=>{
+    let expired=false;
+    function clear() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort",abort);
+    }
+    function abort() {
+      expired=true;
+      clear();
+      reject(signal?.aborted ? signal.reason : new PushTimeout(message));
+    }
+    const timer=setTimeout(abort,ms);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort",abort,{once:true});
+    operation.then(value=>{
+      clear();
+      if (expired) discard?.(value);
+      else resolve(value);
+    },error=>{ clear(); reject(error); });
+  });
+}
+
+const workerTimeout="The browser’s notification service didn’t start. Try again.";
+const subscriptionTimeout="The browser’s push service didn’t respond. Check your connection and try again.";
+
 function stored(): Plan | undefined {
   try {
     const data=JSON.parse(localStorage.getItem(pushPlanKey) ?? "null");
@@ -23,7 +56,7 @@ function stored(): Plan | undefined {
 }
 
 export function initialPushState() {
-  return {plan:stored(), busy:false, error:""};
+  return {plan:stored(), busy:false, phase:"", error:""};
 }
 
 // One opt-in per fleet. Every PC signs with its own key and gets its own
@@ -39,9 +72,10 @@ export class FleetPush {
   private send?:Send;
   private pending=new Map<string,{peer:string; finish:(reply?:Reply)=>void}>();
   private tried=new Set<string>();
+  private verify=new Set<string>();
   private queue=Promise.resolve();
   private generation=0;
-  private scheduled=false;
+  private scheduled?:Promise<void>;
 
   constructor(state:ReturnType<typeof initialPushState>,worker:Worker,allowed:()=>boolean) {
     this.state=state;
@@ -60,7 +94,10 @@ export class FleetPush {
     this.members=new Set(fleet?.members.map(m=>m.device));
     const prior=this.online;
     this.online=new Set(online.filter(id=>this.members.has(id)));
-    for (const id of prior) if (!this.online.has(id)) this.tried.delete(id);
+    for (const id of prior) if (!this.online.has(id)) {
+      this.tried.delete(id);
+      this.verify.delete(id);
+    }
     for (const op of this.pending.values()) if (!this.online.has(op.peer)) op.finish();
     const plan=this.state.plan;
     if (plan && (plan.fleet!==this.fleet || plan.senders.some(s=>!this.members.has(s.peer)) ||
@@ -70,16 +107,21 @@ export class FleetPush {
   // The signed Chat key can arrive after the presence event.
   ready(peer:string) {
     if (!this.online.has(peer) || !this.state.plan || this.tried.has(peer)) return;
+    // A provider can expire a sender on the PC while the phone still has
+    // a subscription. Verify its signing key once per signed connection.
+    if (this.state.plan.senders.some(s=>s.peer===peer)) this.verify.add(peer);
     this.schedule();
   }
 
   private schedule() {
     if (this.scheduled) return;
-    this.scheduled=true;
-    void this.run(async()=>{
-      this.scheduled=false;
+    const scheduled=this.run(async()=>{
+      this.scheduled=undefined;
       await this.reconcile();
     });
+    this.scheduled=scheduled;
+    // A lock timeout can prevent the callback from running.
+    void scheduled.then(()=>{ if (this.scheduled===scheduled) this.scheduled=undefined; });
   }
 
   private run(task:()=>Promise<void>) {
@@ -87,15 +129,27 @@ export class FleetPush {
     const work=async()=>{
       this.state.busy=true;
       const change=async()=>{
+        this.state.phase="Checking notification senders…";
         this.state.plan=stored();
         await task();
       };
       try {
-        if (navigator.locks) await navigator.locks.request(pushPlanKey,change);
-        else await change();
+        if (navigator.locks) {
+          // A suspended tab may still hold the lock. Cancel the queued request
+          // itself so it can't run later after the user has already retried.
+          const controller=new AbortController();
+          const timer=setTimeout(()=>controller.abort(new PushTimeout(
+            "Another tab is setting up alerts. Close that tab and try again.")),10_000);
+          try {
+            await navigator.locks.request(pushPlanKey,{signal:controller.signal},()=>{
+              clearTimeout(timer);
+              return change();
+            });
+          } finally { clearTimeout(timer); }
+        } else await change();
       } catch (e) {
         this.state.error=e instanceof Error ? e.message : String(e);
-      } finally { this.state.busy=false; }
+      } finally { this.state.busy=false; this.state.phase=""; }
     };
     this.queue=this.queue.then(work);
     return this.queue;
@@ -110,6 +164,7 @@ export class FleetPush {
   private cancel() {
     this.generation++;
     this.tried.clear();
+    this.verify.clear();
     for (const op of this.pending.values()) op.finish();
   }
 
@@ -152,36 +207,72 @@ export class FleetPush {
     const generation=this.generation;
     const valid=()=>generation===this.generation && fleet===this.fleet && this.online.has(peer) && this.allowed();
     if (!valid()) return;
+    this.state.phase="Connecting to your PC…";
     const reply=await this.ask(peer,"prepare");
     if (!valid() || reply?.action!=="key" || !reply.value || !/^[a-zA-Z0-9_-]{87}$/.test(reply.value)) return;
+    const previous=this.state.plan?.senders.find(s=>s.peer===peer);
+    let oldRegistration:ServiceWorkerRegistration|undefined;
+    let old:PushSubscription|null=null;
+    if (previous) {
+      oldRegistration=await waitForPush(this.worker(previous.slot),workerTimeout);
+      if (!oldRegistration?.pushManager) throw Error("Couldn’t check this sender.");
+      old=await waitForPush(oldRegistration.pushManager.getSubscription(),subscriptionTimeout);
+      if (!valid()) return;
+      // Do not rotate working subscriptions or legacy ones with an opaque key.
+      const key=old?.options?.applicationServerKey;
+      if (old && (!key || btoa(String.fromCharCode(...new Uint8Array(key)))
+          .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")===reply.value)) {
+        this.verify.delete(peer);
+        return true;
+      }
+    }
     const slot=crypto.randomUUID();
-    const registration=await this.worker(slot);
+    this.state.phase="Starting notifications…";
+    const registration=await waitForPush(this.worker(slot),workerTimeout,{
+      discard:reg=>void reg?.unregister().catch(()=>false)
+    });
     let sub:PushSubscription|undefined;
     try {
       if (!valid()) return;
       if (!registration?.pushManager) throw Error("Web Push is unavailable.");
-      sub=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:reply.value});
+      this.state.phase="Registering with the push service…";
+      // New Chrome profiles can take longer than worker startup to obtain
+      // their first endpoint. The user can leave the guide during this wait.
+      sub=await waitForPush(registration.pushManager.subscribe({
+        userVisibleOnly:true,applicationServerKey:reply.value
+      }),subscriptionTimeout,{ms:45_000,discard:late=>void late.unsubscribe().catch(()=>false)});
       if (!valid()) return;
+      this.state.phase="Confirming with your PC…";
       const ack=await this.ask(peer,"subscribe",sub.endpoint,reply.value);
-      if (!valid() || ack?.action!=="enabled") return;
+      if (!valid()) return;
+      if (ack?.action!=="enabled") {
+        if (previous) throw Error("Couldn’t reconnect this sender.");
+        return;
+      }
       const plan=this.state.plan;
       if (!plan || plan.fleet!==fleet) return;
-      this.save({...plan,senders:[...plan.senders,{peer,slot}]});
+      this.save({...plan,senders:[...plan.senders.filter(s=>s.peer!==peer),{peer,slot}]});
+      this.verify.delete(peer);
+      // The new endpoint is committed. Retire only the old browser scope.
+      // An unsubscribe message to the PC here would delete its new pairing.
+      void old?.unsubscribe().catch(()=>false);
+      if (previous?.slot) void oldRegistration?.unregister().catch(()=>false);
       return true;
     } finally {
       if (!this.state.plan?.senders.some(s=>s.slot===slot)) {
-        await sub?.unsubscribe().catch(()=>false);
-        await registration?.unregister().catch(()=>false);
+        // This failed attempt owns its unique scope. Cleanup cannot block a retry.
+        void sub?.unsubscribe().catch(()=>false);
+        void registration?.unregister().catch(()=>false);
       }
     }
   }
 
   private async retire(sender:Sender) {
-    const registration=await this.worker(sender.slot);
+    const registration=await waitForPush(this.worker(sender.slot),workerTimeout);
     if (!registration?.pushManager) throw Error("Couldn’t reach the browser’s push service.");
-    const sub=await registration.pushManager.getSubscription();
-    if (sub && !await sub.unsubscribe()) throw Error("Couldn’t stop notifications. Retry or revoke permission in site settings.");
-    if (sender.slot) await registration.unregister().catch(()=>false);
+    const sub=await waitForPush(registration.pushManager.getSubscription(),subscriptionTimeout);
+    if (sub && !await waitForPush(sub.unsubscribe(),subscriptionTimeout)) throw Error("Couldn’t stop notifications. Retry or revoke permission in site settings.");
+    if (sender.slot) void registration.unregister().catch(()=>false);
     if (this.state.plan?.fleet===this.fleet && this.online.has(sender.peer)) {
       try { this.send?.(sender.peer,this.channel,{type:"push",request:crypto.randomUUID(),action:"unsubscribe"}); }
       catch { /* The browser has already revoked the endpoint. */ }
@@ -231,12 +322,12 @@ export class FleetPush {
       if (plan.removing || !this.allowed()) return this.stop();
       const missing=new Set<string>();
       for (const sender of plan.senders) {
-        const registration=await this.worker(sender.slot);
+        const registration=await waitForPush(this.worker(sender.slot),workerTimeout);
         if (!registration?.pushManager) throw Error("Couldn’t verify this browser’s push subscription.");
-        if (!await registration.pushManager.getSubscription()) {
+        if (!await waitForPush(registration.pushManager.getSubscription(),subscriptionTimeout)) {
           missing.add(sender.slot);
           this.tried.delete(sender.peer);
-          if (sender.slot) await registration.unregister().catch(()=>false);
+          if (sender.slot) void registration.unregister().catch(()=>false);
         }
       }
       if (missing.size) {
@@ -294,9 +385,11 @@ export class FleetPush {
     await this.prune(s=>this.members.has(s.peer) && (!plan.only || s.peer===plan.only));
     if (generation!==this.generation) return;
     const candidates=[...this.online].filter(id=>(!plan.only || plan.only===id) &&
-      !this.tried.has(id) && !this.state.plan?.senders.some(s=>s.peer===id));
+      !this.tried.has(id) && (this.verify.has(id) || !this.state.plan?.senders.some(s=>s.peer===id)));
     const results=await Promise.allSettled(candidates.map(id=>this.pair(plan.fleet,id)));
-    if (results.some(r=>r.status==="rejected")) this.state.error="This browser couldn’t register every sender. Retry in Notifications.";
+    const timeout=results.find(r=>r.status==="rejected" && r.reason instanceof PushTimeout);
+    if (timeout?.status==="rejected") this.state.error=timeout.reason.message;
+    else if (results.some(r=>r.status==="rejected")) this.state.error="This browser couldn’t register every sender. Retry in Notifications.";
     else if (this.state.plan?.senders.length) this.state.error="";
   }
 }

@@ -366,6 +366,12 @@
       </p>
     </section>
 
+    {#if hasKey && !app.browserWorkspace && (app.myFleetRole === "owner" || app.myFleetRole === "manager")}
+      {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
+        <FleetManagers />
+      {/key}
+    {/if}
+
     {#if app.isFleetOwner && fleetMesh}
       <details class="block fleet-venue" ontoggle={e => { if (e.currentTarget.open) void app.loadNetworkConfigs(); }}>
         <summary>Fleet venue and servers</summary>
@@ -392,12 +398,6 @@
           Waiting for the fleet owner to provide the shared key.
         </p>
       </section>
-    {/if}
-
-    {#if hasKey && !app.browserWorkspace && (app.myFleetRole === "owner" || app.myFleetRole === "manager")}
-      {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
-        <FleetManagers />
-      {/key}
     {/if}
 
     <section class="block">

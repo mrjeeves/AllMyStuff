@@ -6277,28 +6277,20 @@ class AppStore {
     return named ?? sites.find((s) => siteIsWeb(s)) ?? undefined;
   }
 
-  /** Whether the KVM is YOURS to curate — owner / co-fleet / shared, the rule
-   *  for attach/detach and the drawer's fleet tools. The session doors (web
-   *  Site, Power/Reset) are the wider `kvmDoors`: a help technician gets
-   *  those, never this. */
+  /** Appliance administration requires ownership or co-fleet membership.
+   *  A shared Site, a support session or a managed console cannot confer it. */
   kvmAllowed(node: MeshNode | undefined): boolean {
     if (!this.isKvm(node) || this.isMe(node!.id)) return false;
     const ownerIsMe = !!node!.owner && this.isMe(node!.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node!.id);
-    return ownerIsMe || coFleet || this.hasShareGrant(node, "sites");
+    return ownerIsMe || coFleet;
   }
 
-  /** Whether the KVM's session doors — its manufacturer web Site and the
-   *  Power/Reset that ride the same tunnel — are yours to open: a KVM you
-   *  curate (`kvmAllowed`), or one you hold live CEC standing toward (you
-   *  dialed it, or its hand is up in your watched queue). The appliance is the
-   *  real authority: it accepts a tunnel only from its owner, its fleet, or a
-   *  tech it admitted for the live support session (admitted while asking or
-   *  on dial, dropped on hangup) — so widening this gate can't grant access
-   *  the KVM itself would refuse; it just stops the GUI refusing first. */
+  /** The appliance checks temporary grants on every request. Ordinary Site
+   *  shares remain scoped to the named Site via the usual Sites UI. */
   kvmDoors(node: MeshNode | undefined): boolean {
     if (!this.isKvm(node)) return false;
-    return this.kvmAllowed(node) || this.cecStanding(node!.id);
+    return this.kvmAllowed(node) || this.managedAccess(node!.id) || this.cecStanding(node!.id);
   }
 
   hardwareKvms = $derived(this.catalog.nodes.filter((node) =>
@@ -6313,7 +6305,7 @@ class AppStore {
   kvmPassthroughDoors(kvm: MeshNode | undefined, attached: MeshNode | undefined): boolean {
     if (!this.isKvm(kvm) || !attached || !kvm!.kvm?.attachedTo) return false;
     if (!sameMachine(kvm!.kvm!.attachedTo!, attached.id)) return false;
-    return this.kvmAllowed(kvm) || this.cecStanding(attached.id);
+    return this.kvmAllowed(kvm) || this.managedAccess(kvm!.id) || this.cecStanding(attached.id);
   }
 
   /** Graph presence for a saved KVM support customer, gated by its session doors. */
@@ -6387,7 +6379,8 @@ class AppStore {
    *  screen share or technician grant does not confer that authority. */
   supportAllowed(node: MeshNode | null | undefined): boolean {
     if (!node) return false;
-    return this.isKvm(node) ? this.kvmAllowed(node) : this.canRestartApp(node);
+    if (this.isKvm(node)) return this.kvmAllowed(node);
+    return this.ownsOrSharesFleet(node);
   }
 
   openSupport(nodeId: string) {
@@ -7011,9 +7004,9 @@ class AppStore {
   /** The KVM (if any) currently attached to `nodeId` — scan the catalog for a
    *  KVM node whose binding points here, so a controlled machine can show
    *  "Controlled by KVM <label>" with its own Open-KVM affordance. */
-  kvmAttachedTo(nodeId: string): MeshNode | undefined {
+  kvmAttachedTo(nodeId: string, eligible?: (candidate: MeshNode) => boolean): MeshNode | undefined {
     return this.catalog.nodes.find(
-      (n) => this.isKvm(n) && !!n.kvm?.attachedTo && sameMachine(n.kvm.attachedTo, nodeId),
+      (n) => this.isKvm(n) && !!n.kvm?.attachedTo && sameMachine(n.kvm.attachedTo, nodeId) && (!eligible || eligible(n)),
     );
   }
 
@@ -11514,16 +11507,16 @@ class AppStore {
     });
   }
 
-  /** Whether "Restart app" is offerable for `node`: your own machine (restart
-   *  it locally) or one you may drive — owner/fleet — since the far side gates
-   *  the restart on exactly that, the same rule as Upgrade. A guest's machine
-   *  is never restartable from here. */
-  canRestartApp(node: MeshNode | null | undefined): boolean {
+  private ownsOrSharesFleet(node: MeshNode | null | undefined): boolean {
     if (!node || !isAppNode(node)) return false;
     if (this.isMe(node.id)) return true;
     const ownerIsMe = !!node.owner && this.isMe(node.owner);
     const coFleet = this.isFleetMember(this.localId) && this.isFleetMember(node.id);
-    return ownerIsMe || coFleet || this.managedAccess(node.id);
+    return ownerIsMe || coFleet;
+  }
+
+  canRestartApp(node: MeshNode | null | undefined): boolean {
+    return this.ownsOrSharesFleet(node) || (!!node && isAppNode(node) && this.managedAccess(node.id));
   }
 
   /** Restart a machine's AllMyStuff app. Your own machine relaunches locally;

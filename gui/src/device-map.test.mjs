@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actionBar, actionLabels, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
-import { verifiedControls } from "./fleet-controls.ts";
+import { actionBar, actionLabels, cardTargets, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
+import { controlForDevice, verifiedControls } from "./fleet-controls.ts";
 import { fleetGrid } from "./fleet-grid.ts";
 
 test("the action strip is a prefix of permitted actions, regardless of width", () => {
-  const order = ["remote", "media", "power", "wifi", "sites", "link", "drives", "support",
-    "terminal", "files", "refresh", "restartApp", "restartDevice", "forget"];
+  const order = ["palette", "chat", "share", "remote", "power", "wifi", "sites", "link", "terminal",
+    "support", "drives", "media", "files", "refresh", "restartApp", "restartDevice", "forget"];
   assert.deepEqual(Object.keys(actionLabels), order);
   for (const touch of [false, true]) {
-    for (const disabled of [[], ["remote","media","power","wifi","link"], ["drives","support","terminal"]]) {
-      const access = Object.fromEntries(order.map(k => [k, !disabled.includes(k)]));
+    for (const disabled of [[], ["palette"], ["chat","share"], ["palette","chat","share","remote","media","power","wifi","link"], ["drives","support","terminal"]]) {
+      const access = Object.fromEntries([...order].reverse().map(k => [k, !disabled.includes(k)]));
       const permitted = order.filter(k => access[k]);
       let last = 0;
       for (let w = 32; w < 660; w += 0.75) {
@@ -22,6 +22,62 @@ test("the action strip is a prefix of permitted actions, regardless of width", (
       }
       assert.equal(last, permitted.length);
     }
+  }
+});
+
+test("computer and KVM keep separate destinations across the card and its gear", () => {
+  const pc = { palette:false, chat:false, share:false, forget:true, restartDevice:true, restartApp:true, files:true, terminal:true,
+    support:true, drives:true, sites:true, remote:true, wifi:false, link:false };
+  const targets = cardTargets("pc","kvm",pc,false);
+  assert.equal(targets.remote,"pc");
+  assert.equal(targets.drives,"pc");
+  assert.equal(targets.files,"pc");
+  assert.equal(targets.media,"kvm");
+  assert.equal(targets.power,"kvm");
+  for (const touch of [false,true]) {
+    const three = touch ? 140 : 94;
+    const bar = actionBar(targets,three,touch);
+    assert.deepEqual(bar.visible,["remote","power","sites"]);
+    assert.deepEqual(bar.overflow,["terminal","support","drives","media","files","refresh","restartApp","restartDevice","forget"]);
+    assert.equal(actionBar(targets,three-1,touch).overflow[0],"sites");
+  }
+  const contact = cardTargets("pc","kvm",{...pc,chat:true,share:true},true);
+  assert.deepEqual(actionBar(contact,94,false).visible,["chat","share","remote"]);
+  assert.equal(contact.chat,"pc");
+  assert.equal(contact.share,"pc");
+  assert.equal(contact.remote,"kvm");
+  const offline = cardTargets("pc","kvm",pc,true);
+  assert.equal(offline.remote,"kvm");
+  assert.equal(offline.drives,"pc");
+  const none = cardTargets("pc",null,pc,false);
+  assert.ok(!none.media && !none.power);
+  const kvm = cardTargets("kvm","kvm",{palette:true,remote:true,wifi:true,sites:true,link:true,forget:true},false);
+  assert.deepEqual(actionBar(kvm,142,false).visible,["palette","remote","power","wifi","sites"]);
+  assert.deepEqual(actionBar(kvm,142,false).overflow,["link","media","refresh","forget"]);
+});
+
+test("a managed KVM can be reached directly with no PC online or attached", () => {
+  const appliance = { fleet:"studio", roles:new Map([["kvm","member"]]), connect:async()=>{},
+    devices:new Set(["kvm"]), kvmHosts:new Map([["kvm",""]]) };
+  assert.equal(controlForDevice(appliance,"kvm"),appliance);
+  assert.equal(controlForDevice(appliance,"kvm","pc"),undefined);
+  assert.equal(controlForDevice({...appliance,devices:new Set()},"kvm"),undefined);
+  assert.equal(controlForDevice({...appliance,connect:undefined},"kvm"),undefined);
+});
+
+test("only individually verified devices and matching KVM bindings can request manager access", () => {
+  const roster = { fleet:"studio", roles:new Map([["pc","member"],["kvm","member"],["other","member"]]) };
+  const control = { ...roster, connect:async()=>{}, devices:new Set(["pc","kvm","other"]),
+    kvmHosts:new Map([["kvm","pc"]]) };
+  const visible = [{key:"fleet:id:studio",ids:["pc","kvm","spoof"]}];
+  assert.equal(verifiedControls(visible,[roster,control]).get(visible[0].key),control);
+  assert.equal(controlForDevice(roster,"pc"),undefined);
+  assert.equal(controlForDevice(control,"pc"),control);
+  assert.equal(controlForDevice(control,"kvm","pc"),control);
+  assert.equal(controlForDevice(control,"spoof"),undefined);
+  for (const invalid of ["","other","kvm"]) assert.equal(controlForDevice(control,"kvm",invalid),undefined);
+  for (const granted of [["kvm"],["pc"]]) {
+    assert.equal(controlForDevice({...control,devices:new Set(granted)},"kvm","pc"),undefined);
   }
 });
 

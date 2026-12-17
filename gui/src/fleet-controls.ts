@@ -3,6 +3,10 @@ export type FleetControl = {
   fleet: string;
   roles: ReadonlyMap<string, FleetRole>;
   open: () => void;
+  devices?: ReadonlySet<string>;
+  kvmHosts?: ReadonlyMap<string, string>;
+  attach?: (device:string, target:string) => Promise<void>;
+  connect?: (device:string) => Promise<void>;
 };
 export type VisibleFleet = { key: string; ids: string[] };
 
@@ -15,8 +19,17 @@ export function verifiedControls(visible: VisibleFleet[], controls: FleetControl
     const matches = controls.filter(c =>
       (!group.key.startsWith("fleet:id:") || group.key === "fleet:id:" + c.fleet) &&
       group.ids.some(id => c.roles.has(id)));
-    const first = matches[0];
+    const first = matches.find(c => c.connect) ?? matches[0];
     if (first && matches.every(c => c.fleet === first.fleet)) result.set(group.key, first);
   }
   return result;
+}
+
+// Group membership by itself is insufficient. Verify the individual ID too.
+export function controlForDevice(control: FleetControl | undefined, id: string, host?: string) {
+  if (!control?.connect || !control.roles.has(id) || !control.devices?.has(id)) return;
+  // A shortcut on a PC also needs its verified binding. Direct appliance access stands alone.
+  if (host !== undefined && (!host || host === id || !control.devices.has(host) ||
+    control.kvmHosts?.get(id) !== host)) return;
+  return control;
 }

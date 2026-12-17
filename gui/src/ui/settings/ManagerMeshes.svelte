@@ -29,7 +29,11 @@
       <article>
         <strong>{fleetLabel(link.contact.name)}</strong>
         <span> · {links.grants.includes(link)?"Manages us":"We manage"} · {link.contact.fleet.slice(0,8)}</span>
-        <ManagerBridge {link} {busy} change={refresh}/>
+        {#if link.moving}
+          <p>Move pending. An owner can finish the move in <button onclick={()=>app.openSettings("fleet")}>Fleet settings</button>.</p>
+        {:else}
+          <ManagerBridge {link} {busy} change={refresh}/>
+        {/if}
       </article>
     {/each}
     {#if error}<p role="alert">{error}</p>{/if}

@@ -263,9 +263,7 @@ impl Mesh {
         if gateway == home.peer {
             self.answer_management(gateway, body).await?;
         } else {
-            if manager(&self.manager_roles(&home).await?, gateway)? {
-                return Err(DENIED.into());
-            }
+            manager(&self.manager_roles(&home).await?, gateway)?;
             self.call_manager(gateway, body).await?;
         }
         self.install_endpoint(a, false, gateway).await
@@ -428,6 +426,39 @@ mod tests {
             session: random_id().unwrap(),
         }
     }
+    // Shared with the NanoKVM, Pro and Go firmware protocol tests.
+    #[test]
+    fn direct_host_wire_and_room_match_the_appliance() {
+        let mut a = access();
+        a.session = "0123456789abcdef0123456789abcdef".into();
+        a.destination = "435b91653b52e7472304f9e7d0abb64e850fedcd6f3f127e6a13a3c30f5a4b5e".into();
+        assert_eq!(a.room(), "ams-use-izstyEf-nSl4HGAPrjVV0_OSnPnKJkn9");
+        let nonce = "n".repeat(32);
+        let packet = Packet::Ask {
+            nonce: nonce.clone(),
+            body: RequestBody::Host {
+                access: a.clone(),
+                issuer: "o".repeat(52),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(packet).unwrap(),
+            json!({"kind":"ask","nonce":nonce,
+            "body":{"kind":"host","issuer":"o".repeat(52),"access":{"actor":"a".repeat(52),
+            "device":"b".repeat(52),"session":a.session,"destination":a.destination}}})
+        );
+        let reply: Packet =
+            serde_json::from_value(json!({"kind":"reply","nonce":nonce,"result":{"Ok":null}}))
+                .unwrap();
+        assert!(matches!(
+            reply,
+            Packet::Reply {
+                result: Ok(Value::Null),
+                ..
+            }
+        ));
+    }
+
     #[test]
     fn a_lease_is_directional_and_cannot_be_retargeted() {
         let a = access();

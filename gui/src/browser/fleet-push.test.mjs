@@ -74,6 +74,11 @@ for (const stage of ["worker","subscription"]) {
     await entered.promise;
     assert.equal(state.busy,true);
     t.mock.timers.tick(15_000);
+    if (stage==="subscription") {
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(state.busy,true);
+      t.mock.timers.tick(30_000);
+    }
     await setup;
     assert.equal(state.busy,false);
     assert.match(state.error,/try again/i);
@@ -89,6 +94,43 @@ for (const stage of ["worker","subscription"]) {
     assert.equal(state.error,"");
   });
 }
+
+test("the signed PC can repair a lost sender key even if the browser still has a subscription",async()=>{
+  const slot=crypto.randomUUID();
+  const saved={fleet:"home",only:"one",senders:[{peer:"one",slot}]};
+  const {state,push,active,removed,connect,settle,sent}=fixture(saved);
+  active.set(slot,{options:{applicationServerKey:new Uint8Array(65).fill(1).buffer},
+    unsubscribe:async()=>active.delete(slot)});
+  connect(["one","other"]);
+  await settle();
+  assert.deepEqual(sent,[]);
+  push.ready("one");
+  await settle();
+  const next=state.plan.senders[0];
+  assert.notEqual(next.slot,slot);
+  assert.equal(next.peer,"one");
+  assert.equal(state.plan.only,"one");
+  assert.deepEqual([...active.keys()],[next.slot]);
+  assert.deepEqual(removed,[slot]);
+  push.ready("one");
+  await settle();
+  assert.deepEqual(sent,[["one","prepare"],["one","subscribe"]]);
+});
+
+test("one signing key check per connection keeps a matching subscription unchanged",async()=>{
+  const slot=crypto.randomUUID();
+  const saved={fleet:"home",only:"",senders:[{peer:"one",slot}]};
+  const {state,push,active,removed,connect,settle,sent}=fixture(saved);
+  active.set(slot,{options:{applicationServerKey:new Uint8Array(65).buffer}});
+  connect(["one"]);
+  push.ready("one");
+  await settle();
+  push.ready("one");
+  await settle();
+  assert.deepEqual(state.plan,saved);
+  assert.deepEqual(removed,[]);
+  assert.deepEqual(sent,[["one","prepare"]]);
+});
 
 test("a suspended tab cannot hold a new sender request indefinitely",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});

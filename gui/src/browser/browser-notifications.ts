@@ -34,6 +34,36 @@ export function webPermission() {
   return "Notification" in window ? Notification.permission : "unsupported";
 }
 
+export function isSamsungInternet() {
+  return /SamsungBrowser\//i.test(navigator.userAgent);
+}
+
+// An installed Android app can return from App info with permission changed
+// while its original requestPermission() promise is still pending. Only accept
+// the browser's own permission value, never infer consent from a focus event.
+export function requestWebPermission(signal:AbortSignal): Promise<NotificationPermission> {
+  const prompt=Notification.requestPermission();
+  return new Promise((resolve,reject)=>{
+    prompt.then(resolve,reject);
+    function check() {
+      if (signal.aborted) return;
+      const permission=Notification.permission;
+      if (permission==="granted" || permission==="denied") resolve(permission);
+    }
+    window.addEventListener("focus",check,{signal});
+    window.addEventListener("pageshow",check,{signal});
+    document.addEventListener("visibilitychange",check,{signal});
+    if (navigator.permissions?.query) {
+      void navigator.permissions.query({name:"notifications"}).then(status=>{
+        if (signal.aborted) return;
+        status.addEventListener("change",check,{signal});
+        check();
+      }).catch(()=>{ /* Some browsers do not expose notification permissions here. */ });
+    }
+    check();
+  });
+}
+
 export function webHint(current:ReturnType<typeof webPermission>) {
   switch (current) {
     case "insecure": return "Open AllMyStuff over HTTPS for system alerts.";

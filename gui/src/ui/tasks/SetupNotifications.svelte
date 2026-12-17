@@ -3,6 +3,7 @@
   import { notifications as alerts } from "../../notifications.svelte";
   import { browserPush } from "../../browser/browser-push.svelte";
   import { notificationStatus, supportsPush, webHint } from "../../browser/browser-notifications";
+  import AndroidNotificationHelp from "../AndroidNotificationHelp.svelte";
   import Icon from "./Icon.svelte";
 
   let { finish }: { finish: () => void } = $props();
@@ -96,6 +97,8 @@
     <button class="later" onclick={skip}>Not now</button>
   {/if}
 </div>
+<AndroidNotificationHelp installed={!!app.browserWorkspace?.installed} linked
+  needsPermission={permission === "denied" || (permission === "default" && (busy || !!alerts.error))} />
 
 <style>
   .connected { color:var(--ok); font-weight:700; font-size:.93em; }

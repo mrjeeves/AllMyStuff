@@ -15,6 +15,11 @@ test("the Alerts step always offers an enabled exit while the phone or PC is bus
   });
   Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:()=>null}});
   globalThis.window={location:{search:""},PushManager:{}};
+  const ua=Object.getOwnPropertyDescriptor(navigator,"userAgent");
+  Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Android SamsungBrowser/31.0"});
+  t.after(()=>{if(ua) Object.defineProperty(navigator,"userAgent",ua);else delete navigator.userAgent});
+  globalThis.location={origin:"https://allmystuff.works"};
+  t.after(()=>delete globalThis.location);
   Object.defineProperty(navigator,"serviceWorker",{configurable:true,value:{}});
   t.after(()=>delete navigator.serviceWorker);
   server=await createServer({optimizeDeps:{noDiscovery:true},server:{middlewareMode:true,hmr:false,watch:null}});
@@ -29,6 +34,9 @@ test("the Alerts step always offers an enabled exit while the phone or PC is bus
     notifications.busy=permission==="default";
     browserPush.state.busy=!notifications.busy;
     const {body}=render(Alerts,{props:{finish(){}}});
+    assert.match(body,/Open in Chrome/);
+    assert.match(body,/Chrome needs its own link/);
+    assert.equal(body.includes("No permission prompt?"),permission==="default");
     assert.match(body,/<button\b[^>]*\bdisabled\b[^>]*>.*Connecting/s);
     assert.match(body,/<button\b(?![^>]*\bdisabled\b)[^>]*>Not now<\/button>/);
   }

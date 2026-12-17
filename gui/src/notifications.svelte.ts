@@ -1,7 +1,7 @@
 import { callPreview } from "./chat-call";
 import { pushPlanKey, waitForPush } from "./browser/fleet-push";
 import { browserPush } from "./browser/browser-push.svelte";
-import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
+import { closeChatPush, closeWebAlerts, listenWeb, loadWebOptions, notificationWorker, requestWebPermission, saveWebOptions, showWeb, supportsPush, webOptionsKey, webHint, webPermission } from "./browser/browser-notifications";
 import { untrack } from 'svelte';
 import { chatAlerts, openHistory, readHistory, changeHistory, type HistoryChange, type HistoryPage } from "./notification-storage";
 import { inbox } from "./chat.svelte";
@@ -44,10 +44,13 @@ async function permission(request: boolean, signal?: AbortSignal) {
     if (current === "granted") return;
     if (request && current === "default") {
       // Start the prompt in the tap itself. Browsers can leave it unanswered.
-      const answer = await waitForPush(Notification.requestPermission(),
-        "No response from the browser. Check notification permissions or try again.", { ms: 30_000, signal });
-      if (answer === "granted") return;
-      if (answer === "default") throw Error("Permission wasn’t granted. You can try again later.");
+      const watch = new AbortController();
+      try {
+        const answer = await waitForPush(requestWebPermission(watch.signal),
+          "No response from the browser. Check notification permissions and try again.", { ms: 30_000, signal });
+        if (answer === "granted") return;
+        if (answer === "default") throw Error("Permission wasn’t granted. You can try again later.");
+      } finally { watch.abort(); }
     }
     throw Error(webHint(webPermission()));
   }

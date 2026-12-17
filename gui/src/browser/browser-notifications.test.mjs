@@ -1,6 +1,44 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadWebOptions, notificationStatus, webOptionsKey } from "./browser-notifications.ts";
+import { loadWebOptions, notificationStatus, requestWebPermission, webOptionsKey } from "./browser-notifications.ts";
+
+test("an unanswered OS prompt recovers on a real permission change, never on focus alone",async t=>{
+  function install(key,value) {
+    const descriptor=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(descriptor) Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key]});
+  }
+  const status=new EventTarget();
+  install("navigator",{permissions:{query:async()=>status}});
+  install("window",new EventTarget());
+  install("document",new EventTarget());
+  let prompts=0;
+  install("Notification",{permission:"default",requestPermission(){
+    prompts++;
+    return new Promise(()=>{});
+  }});
+  for(const [target,event,permission] of [
+    [window,"focus","granted"],[document,"visibilitychange","granted"],
+    [status,"change","granted"],[window,"pageshow","denied"]
+  ]){
+    const watch=new AbortController();
+    Notification.permission="default";
+    let result;
+    const before=prompts;
+    const pending=requestWebPermission(watch.signal).then(answer=>result=answer);
+    assert.equal(prompts,before+1,"permission request must start in the tap");
+    await Promise.resolve();
+    target.dispatchEvent(new Event(event));
+    await Promise.resolve();
+    assert.equal(result,undefined);
+    Notification.permission=permission;
+    target.dispatchEvent(new Event(event));
+    await pending;
+    assert.equal(result,permission);
+    assert.equal(prompts,before+1);
+    watch.abort();
+  }
+});
 
 test("background and closed-app alerts default on independently of saved options", () => {
   const data = new Map();

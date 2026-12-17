@@ -72,6 +72,7 @@ export class FleetPush {
   private send?:Send;
   private pending=new Map<string,{peer:string; finish:(reply?:Reply)=>void}>();
   private tried=new Set<string>();
+  private verify=new Set<string>();
   private queue=Promise.resolve();
   private generation=0;
   private scheduled?:Promise<void>;
@@ -93,7 +94,10 @@ export class FleetPush {
     this.members=new Set(fleet?.members.map(m=>m.device));
     const prior=this.online;
     this.online=new Set(online.filter(id=>this.members.has(id)));
-    for (const id of prior) if (!this.online.has(id)) this.tried.delete(id);
+    for (const id of prior) if (!this.online.has(id)) {
+      this.tried.delete(id);
+      this.verify.delete(id);
+    }
     for (const op of this.pending.values()) if (!this.online.has(op.peer)) op.finish();
     const plan=this.state.plan;
     if (plan && (plan.fleet!==this.fleet || plan.senders.some(s=>!this.members.has(s.peer)) ||
@@ -103,6 +107,9 @@ export class FleetPush {
   // The signed Chat key can arrive after the presence event.
   ready(peer:string) {
     if (!this.online.has(peer) || !this.state.plan || this.tried.has(peer)) return;
+    // A provider can expire a sender on the PC while the phone still has
+    // a subscription. Verify its signing key once per signed connection.
+    if (this.state.plan.senders.some(s=>s.peer===peer)) this.verify.add(peer);
     this.schedule();
   }
 
@@ -157,6 +164,7 @@ export class FleetPush {
   private cancel() {
     this.generation++;
     this.tried.clear();
+    this.verify.clear();
     for (const op of this.pending.values()) op.finish();
   }
 
@@ -202,6 +210,22 @@ export class FleetPush {
     this.state.phase="Connecting to your PC…";
     const reply=await this.ask(peer,"prepare");
     if (!valid() || reply?.action!=="key" || !reply.value || !/^[a-zA-Z0-9_-]{87}$/.test(reply.value)) return;
+    const previous=this.state.plan?.senders.find(s=>s.peer===peer);
+    let oldRegistration:ServiceWorkerRegistration|undefined;
+    let old:PushSubscription|null=null;
+    if (previous) {
+      oldRegistration=await waitForPush(this.worker(previous.slot),workerTimeout);
+      if (!oldRegistration?.pushManager) throw Error("Couldn’t check this sender.");
+      old=await waitForPush(oldRegistration.pushManager.getSubscription(),subscriptionTimeout);
+      if (!valid()) return;
+      // Do not rotate working subscriptions or legacy ones with an opaque key.
+      const key=old?.options?.applicationServerKey;
+      if (old && (!key || btoa(String.fromCharCode(...new Uint8Array(key)))
+          .replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")===reply.value)) {
+        this.verify.delete(peer);
+        return true;
+      }
+    }
     const slot=crypto.randomUUID();
     this.state.phase="Starting notifications…";
     const registration=await waitForPush(this.worker(slot),workerTimeout,{
@@ -212,16 +236,27 @@ export class FleetPush {
       if (!valid()) return;
       if (!registration?.pushManager) throw Error("Web Push is unavailable.");
       this.state.phase="Registering with the push service…";
+      // New Chrome profiles can take longer than worker startup to obtain
+      // their first endpoint. The user can leave the guide during this wait.
       sub=await waitForPush(registration.pushManager.subscribe({
         userVisibleOnly:true,applicationServerKey:reply.value
-      }),subscriptionTimeout,{discard:late=>void late.unsubscribe().catch(()=>false)});
+      }),subscriptionTimeout,{ms:45_000,discard:late=>void late.unsubscribe().catch(()=>false)});
       if (!valid()) return;
       this.state.phase="Confirming with your PC…";
       const ack=await this.ask(peer,"subscribe",sub.endpoint,reply.value);
-      if (!valid() || ack?.action!=="enabled") return;
+      if (!valid()) return;
+      if (ack?.action!=="enabled") {
+        if (previous) throw Error("Couldn’t reconnect this sender.");
+        return;
+      }
       const plan=this.state.plan;
       if (!plan || plan.fleet!==fleet) return;
-      this.save({...plan,senders:[...plan.senders,{peer,slot}]});
+      this.save({...plan,senders:[...plan.senders.filter(s=>s.peer!==peer),{peer,slot}]});
+      this.verify.delete(peer);
+      // The new endpoint is committed. Retire only the old browser scope.
+      // An unsubscribe message to the PC here would delete its new pairing.
+      void old?.unsubscribe().catch(()=>false);
+      if (previous?.slot) void oldRegistration?.unregister().catch(()=>false);
       return true;
     } finally {
       if (!this.state.plan?.senders.some(s=>s.slot===slot)) {
@@ -350,7 +385,7 @@ export class FleetPush {
     await this.prune(s=>this.members.has(s.peer) && (!plan.only || s.peer===plan.only));
     if (generation!==this.generation) return;
     const candidates=[...this.online].filter(id=>(!plan.only || plan.only===id) &&
-      !this.tried.has(id) && !this.state.plan?.senders.some(s=>s.peer===id));
+      !this.tried.has(id) && (this.verify.has(id) || !this.state.plan?.senders.some(s=>s.peer===id)));
     const results=await Promise.allSettled(candidates.map(id=>this.pair(plan.fleet,id)));
     const timeout=results.find(r=>r.status==="rejected" && r.reason instanceof PushTimeout);
     if (timeout?.status==="rejected") this.state.error=timeout.reason.message;

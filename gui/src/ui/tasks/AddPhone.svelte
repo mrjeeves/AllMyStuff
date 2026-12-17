@@ -157,7 +157,7 @@
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6l1.5-2h5L16 6h4q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2z"/><circle cx="12" cy="13" r="4"/></svg>
               <span>Scan with your phone’s <strong>Camera</strong>.</span>
             </li>
-            <li><Icon name="add" size={20}/><span>Tap <strong>Add to Home Screen</strong>.</span></li>
+            <li><Icon name="add" size={20}/><span>On Android, open in Chrome for Chat alerts. Tap <strong>Add to Home Screen</strong>.</span></li>
             <li>
               <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="var(--accent)" stroke="none"/><path d="M12 7 7 16h10Z" stroke="white"/><g fill="white" stroke="none"><circle cx="12" cy="7" r="2.4"/><circle cx="7" cy="16" r="2.2"/><circle cx="17" cy="16" r="2.2"/></g></svg>
               <span>Open the <strong>AllMyStuff</strong> icon.</span>

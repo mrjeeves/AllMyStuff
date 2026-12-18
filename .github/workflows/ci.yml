@@ -158,6 +158,8 @@ jobs:
           CC_wasm32_unknown_unknown: clang
           AR_wasm32_unknown_unknown: llvm-ar
       - run: pnpm --dir gui run test:browser
+      - name: Keep authenticated WebRTC sessions through a signaling outage
+        run: node --test gui/test-browser-mesh.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: allmystuff-browser

@@ -1,5 +1,4 @@
 import { loadBrowserCore } from "./browser-presence";
-import { base32Bytes } from "./browser-identity.mjs";
 import {
   MYOWNMESH_SIGNALING, MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN_PASS,
 } from "../tauri";
@@ -47,6 +46,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
   watchBrowserAppearance(profile.displayId, () => {
     for (const peer of peers.values()) peer.publishPresence();
   }, controller.signal);
+  let core;
   let venue;
   let announces;
   let reannounce;
@@ -72,38 +72,45 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     }
     if (!peer) {
       if (peers.size >= maxPeers || !["announce", "offer", "candidate"].includes(message.kind)) return;
-      try { base32Bytes(id, 32); } catch { return; }
-      peer = createBrowserPeer({
-        mesh: config.mesh, identity: profile, boot, peerId: id, iceServers: config.iceServers,
-        initiate: Boolean(targetPeer || directPeers?.includes(id)), governance: !!onMeshFrame, denial,
-        direct: (kind, fields) => venue.direct(id, kind, fields),
-        onLatency,
-        onDevice: device => {
-          if (controller.signal.aborted) return;
-          devices.set(id, device);
-          onDevices(Array.from(devices.values()));
-        },
-        onChannel,
-        onMeshFrame,
-        onClose: () => {
-          peers.delete(id);
-          if (!devices.delete(id)) return;
-          onDevices(Array.from(devices.values()));
-          if (onMeshFrame && !controller.signal.aborted && (!allowPeer || allowPeer(id)) && !reannounce) {
-            reannounce = setTimeout(() => {
-              reannounce = undefined;
-              void venue?.announce();
-            }, 2000);
-          }
-        },
-      });
+      try {
+        peer = createBrowserPeer({
+          core,
+          mesh: config.mesh, identity: profile, boot, peerId: id, iceServers: config.iceServers,
+          initiate: Boolean(targetPeer || directPeers?.includes(id)), governance: !!onMeshFrame, denial,
+          direct: (kind, fields) => venue.direct(id, kind, fields),
+          onLatency,
+          onDevice: device => {
+            if (controller.signal.aborted) return;
+            devices.set(id, device);
+            onDevices(Array.from(devices.values()));
+          },
+          onChannel,
+          onMeshFrame,
+          onClose: () => {
+            peers.delete(id);
+            if (!devices.delete(id)) return;
+            onDevices(Array.from(devices.values()));
+            if (onMeshFrame && !controller.signal.aborted && (!allowPeer || allowPeer(id)) && !reannounce) {
+              reannounce = setTimeout(() => {
+                reannounce = undefined;
+                void venue?.announce();
+              }, 2000);
+            }
+          },
+        });
+      } catch { return; }
       peers.set(id, peer);
     }
     peer.handle(message);
   }
 
+  function dialRoster() {
+    for (const from of directPeers) if (!peers.has(from)) onMessage({kind: "announce", from});
+  }
+
   onStatus("connecting", "Opening the venue…");
-  loadBrowserCore().then(() => {
+  loadBrowserCore().then(bindings => {
+    core = bindings;
     if (controller.signal.aborted) return;
     if (local) return openLocalDiscovery({
       identity, nearby: local === "nearby", signal: controller.signal, onMessage, onClose: close,
@@ -111,6 +118,11 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     return openBrowserVenue({
       ...config, deviceId: identity.id, signal: controller.signal, onMessage, onClose: close,
       discoveryOnly: mode === "announce",
+      hasPeers: () => devices.size > 0,
+      onRejoin: () => {
+        if (directPeers) dialRoster();
+        else if (!targetPeer) void venue?.announce();
+      },
     });
   }).then(connection => {
     if (!connection || controller.signal.aborted) return;
@@ -120,11 +132,8 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     if (directPeers) {
       // Silent networks never announce their membership. Only the original
       // dialer initiates connections to devices in the approved roster.
-      const dial = () => {
-        for (const from of directPeers) if (!peers.has(from)) onMessage({kind: "announce", from});
-      };
-      dial();
-      if (directPeers.length) announces = setInterval(dial, 30_000);
+      dialRoster();
+      if (directPeers.length) announces = setInterval(dialRoster, 30_000);
     } else if (!targetPeer) {
       void venue.announce();
       announces = setInterval(() => void venue.announce(), 30_000);

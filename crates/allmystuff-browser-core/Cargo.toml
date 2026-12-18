@@ -23,7 +23,5 @@ serde_json.workspace = true
 wasm-bindgen = "=0.2.122"
 
 bytes = "1"
-ring = { version = "0.17.14", features = ["wasm32_unknown_unknown_js"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
-rustls-pq-addon = { version = "=0.0.2", default-features = false, features = ["x25519"] }
-rustls-pki-types = { version = "1", features = ["web"] }
+allmystuff-peer = { path = "../allmystuff-peer" }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh.git", rev = "915e5e631d30e38c0d4ff7bad575b5928fe6b604", features = ["browser-tls", "nostr"] }

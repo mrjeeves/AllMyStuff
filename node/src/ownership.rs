@@ -420,18 +420,7 @@ impl Ownership {
     /// Stable across renames, claimant changes and restarts. Keep this
     /// namespace separate from network IDs and approved Sharing connections.
     pub fn fleet_display_id(&self) -> String {
-        Self::display_id(self.inner.lock().fleet_key.as_deref())
-    }
-
-    fn display_id(key: Option<&str>) -> String {
-        use sha2::{Digest, Sha256};
-        let Some(key) = key.filter(|key| !key.is_empty()) else {
-            return String::new();
-        };
-        let mut digest = Sha256::new();
-        digest.update(b"AMS fleet display v1\0");
-        digest.update(key.as_bytes());
-        format!("{:x}", digest.finalize())
+        allmystuff_peer::fleet_display_id(self.inner.lock().fleet_key.as_deref())
     }
 
     /// The closed MyOwnMesh network that backs this fleet, derived
@@ -541,7 +530,9 @@ impl Ownership {
     ) -> Result<String, &'static str> {
         let mut current = self.inner.lock();
         // Check the selected destination under the same lock as the roster edit.
-        if expected_fleet.is_some_and(|id| Self::display_id(current.fleet_key.as_deref()) != id) {
+        if expected_fleet
+            .is_some_and(|id| allmystuff_peer::fleet_display_id(current.fleet_key.as_deref()) != id)
+        {
             return Err("The selected fleet changed while waiting for this device");
         }
         let mut next = current.clone();

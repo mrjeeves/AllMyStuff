@@ -1,5 +1,5 @@
 //! A browser binding of the shared session and media engines. The browser
-//! supplies the authenticated peer, transports the existing channel payloads,
+//! supplies sockets and WebRTC, carries the authenticated channel payloads,
 //! and paints pixels. The host keeps its ordinary route authorization.
 
 use allmystuff_graph::{MediaKind, Route};
@@ -20,9 +20,8 @@ mod chat;
 mod chat_visible;
 mod commands;
 mod fleet;
-mod governance;
-mod hybrid;
 mod incoming;
+mod mesh;
 mod support;
 mod support_screen;
 mod tls;

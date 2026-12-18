@@ -3,63 +3,8 @@
 //! Bind the chat-only public identity to the authenticated transport peer.
 //! This is never a grant, a direct link or evidence of local fleet membership.
 use super::*;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
-use sha2::{Digest, Sha256};
-
-const PREFIX: &str = "fleet:mesh:";
-
-#[derive(Serialize, Deserialize, Clone)]
-pub(in crate::mesh) struct Proof {
-    key: String,
-    signature: String,
-}
-
-fn binding(peer: &str) -> String {
-    format!("AMS chat member v1\0{peer}")
-}
-
-fn proof(key: &str, peer: &str) -> Proof {
-    let seed = Sha256::new()
-        .chain_update(b"AMS chat identity v1\0")
-        .chain_update(key.as_bytes())
-        .finalize();
-    let signer = Ed25519KeyPair::from_seed_unchecked(&seed).expect("SHA-256 seed is 32 bytes");
-    Proof {
-        key: B64.encode(signer.public_key()),
-        signature: B64.encode(signer.sign(binding(peer).as_bytes())),
-    }
-}
-
-// A standalone device represents only its own authenticated transport key.
-fn single(peer: &str) -> Proof {
-    Proof {
-        key: B64.encode(Sha256::digest(format!("AMS chat device v1\0{peer}"))),
-        signature: String::new(),
-    }
-}
-
-impl Proof {
-    fn verified(&self, peer: &str) -> bool {
-        if self.signature.is_empty() {
-            return self.key == single(peer).key;
-        }
-        if self.key.len() != 43 || self.signature.len() != 86 {
-            return false;
-        }
-        let (Ok(public), Ok(signature)) = (B64.decode(&self.key), B64.decode(&self.signature))
-        else {
-            return false;
-        };
-        UnparsedPublicKey::new(&ED25519, public)
-            .verify(binding(peer).as_bytes(), &signature)
-            .is_ok()
-    }
-}
-
-fn pair(a: &str, b: &str) -> String {
-    format!("{PREFIX}{}.{}", a.min(b), a.max(b))
-}
+pub(in crate::mesh) use allmystuff_peer::chat::Proof;
+use allmystuff_peer::chat::{pair, proof, single, PREFIX};
 
 fn ordinary(network: &str) -> bool {
     !network.is_empty()

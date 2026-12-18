@@ -1,26 +1,17 @@
 import { nativeCallDescription } from "./browser-call-sdp.mjs";
 import { recordFrame } from "./browser-traffic";
-import { base32, base32Bytes } from "./browser-identity.mjs";
+import { base32 } from "./browser-identity.mjs";
 import { CAP_TAG_ALLMYSTUFF } from "../types";
-import { AMS_PRESENCE_CHANNEL, browserCapabilities, browserPresence, loadBrowserCore } from "./browser-presence";
+import { AMS_PRESENCE_CHANNEL, browserCapabilities, browserPresence } from "./browser-presence";
 
 const utf8 = new TextEncoder();
 const reader = new TextDecoder("utf-8", { fatal: true });
 const channelLabel = "myownmesh";
-const heartbeatIntervalMs = 30_000;
 
-function signatureInput(nonce, signer, verifier, description) {
-  const fingerprint = description?.sdp?.match(/^a=fingerprint:(.+)$/m)?.[1].trim().toLowerCase();
-  if (!fingerprint) throw new Error("The peer channel has no DTLS fingerprint.");
-  return utf8.encode("myownmesh-mesh-auth-v1:" + [nonce, signer, verifier, fingerprint].join("|"));
-}
-
-function hybridProof(payload) {
-  const prefix = utf8.encode("myownmesh-hybrid-tls-v1:");
-  const result = new Uint8Array(prefix.length + payload.length);
-  result.set(prefix);
-  result.set(payload, prefix.length);
-  return result;
+function fingerprint(description) {
+  const value = description?.sdp?.match(/^a=fingerprint:(.+)$/m)?.[1].trim().toLowerCase();
+  if (!value) throw new Error("The peer channel has no DTLS fingerprint.");
+  return value;
 }
 
 function label(value) {
@@ -35,8 +26,13 @@ function deviceSummary(value) {
     device_count: value.device_count, product: label(value.product) };
 }
 
-export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, direct, onDevice, onLatency, onChannel, onMeshFrame, onClose, initiate = false, governance = false, denial }) {
-  const pc = new RTCPeerConnection({ iceServers });
+export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServers, direct, onDevice, onLatency, onChannel, onMeshFrame, onClose, initiate = false, governance = false, denial }) {
+  // Reject an invalid wire identity before allocating a peer connection.
+  const nonce = base32(crypto.getRandomValues(new Uint8Array(32)));
+  let handshake = new core.BrowserHandshake(identity.id, peerId, nonce);
+  let pc;
+  try { pc = new RTCPeerConnection({ iceServers }); }
+  catch (error) { handshake.free(); throw error; }
   // Negotiate empty lanes once, before opening the data channel. Only an
   // accepted call with local consent can attach a sender via replaceTrack.
   const receivers = new Map();
@@ -61,7 +57,6 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
     if (remote.track.readyState === "live" &&
         remote.getParameters?.()?.codecs?.some(c => c.mimeType.toLowerCase() === codec)) return remote;
   }
-  const nonce = base32(crypto.getRandomValues(new Uint8Array(32)));
   const code = base32(crypto.getRandomValues(new Uint8Array(4))).slice(0, 6);
   const candidates = [];
   let offerId;
@@ -69,9 +64,7 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
   let retries = 0;
   let channel;
   let closed = false;
-  let remoteHello = false;
   let verified = false;
-  let expectsHybrid = false;
   let tls;
   let peerApproved = false;
   let active = false;
@@ -97,6 +90,8 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
   function close(flush = false) {
     if (closed) return;
     closed = true;
+    handshake?.free();
+    handshake = undefined;
     tls?.free();
     tls = undefined;
     clearTimeout(deadline);
@@ -124,18 +119,12 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
     if (mesh) recordFrame(mesh, frame, "sent", bytes.byteLength);
   }
 
-  // Each SCTP packet starts with MoM's eight-byte marker. The length
-  // and contents of the original frame travel inside the TLS stream.
-  function sendRecords(wire) {
-    if (!wire) return;
-    const size = 65_535, prefix = 8;
-    channel.send(wire.subarray(0, size));
-    for (let start = size; start < wire.length; start += size - prefix) {
-      const part = wire.subarray(start, start + size - prefix);
-      const packet = new Uint8Array(prefix + part.length);
-      packet.set(wire.subarray(0, prefix));
-      packet.set(part, prefix);
+  // The same MoM packetizer runs in the native sender and in WASM.
+  function sendRecords(packet) {
+    while (packet) {
       channel.send(packet);
+      if (packet.byteLength < 65_535) break;
+      packet = tls.flight();
     }
   }
 
@@ -208,9 +197,9 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
     clearTimeout(deadline);
     lastMessage = performance.now();
     heartbeat = setInterval(() => {
-      if (performance.now() - lastMessage > 75_000) close();
+      if (core.mesh_peer_timed_out(performance.now() - lastMessage)) close();
       else void ping().catch(() => {});
-    }, heartbeatIntervalMs);
+    }, core.mesh_heartbeat_ms());
     reportDevice();
     publishPresence();
     void ping().catch(() => {});
@@ -244,42 +233,25 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
 
     switch (frame.kind) {
       case "hello": {
-        if (remoteHello || frame.protocol !== 1 || frame.device_id !== peerId) throw new Error("Unexpected hello.");
-        base32Bytes(frame.nonce, 32);
-        remoteHello = true;
-        expectsHybrid = Array.isArray(frame.features) && frame.features.includes("hybrid_tls_v1");
-        peerLabel = label(frame.label);
-        readCapabilities(frame.capabilities);
-        const payload = signatureInput(frame.nonce, identity.id, peerId, pc.localDescription);
-        const [signature, proof] = await Promise.all([payload, hybridProof(payload)].map(
-          input => crypto.subtle.sign("Ed25519", identity.privateKey, input)));
-        if (!closed) send({ kind: "auth_response", signature: base32(new Uint8Array(signature)),
-          hybrid_signature: base32(new Uint8Array(proof)) });
-        break;
-      }
-      case "auth_response": {
-        if (!remoteHello || verified || tls) throw new Error("Unexpected authentication response.");
-        const key = await crypto.subtle.importKey("raw", base32Bytes(peerId, 32), "Ed25519", false, ["verify"]);
-        const payload = signatureInput(nonce, peerId, identity.id, pc.remoteDescription);
-        if (!await crypto.subtle.verify("Ed25519", key, base32Bytes(frame.signature, 64), payload) || closed) {
-          close(); return;
-        }
-        if (frame.hybrid_signature == null && !expectsHybrid) {
-          approve(); // Legacy peer, as in MoM's compatibility mode.
-          break;
-        }
-        if (typeof frame.hybrid_signature !== "string" ||
-            !await crypto.subtle.verify("Ed25519", key, base32Bytes(frame.hybrid_signature, 64), hybridProof(payload))) {
-          throw new Error("Missing or invalid hybrid proof.");
-        }
-        if (closed) return;
-        peerApproved = false;
-        const { BrowserTls } = await loadBrowserCore();
+        if (!handshake) throw new Error("Unexpected hello.");
         const secret = new Uint8Array(await crypto.subtle.exportKey("pkcs8", identity.privateKey));
         try {
           if (closed) return;
-          tls = new BrowserTls(secret, peerId, pc.localDescription.type === "offer");
+          const response = handshake.answer(JSON.stringify(frame), fingerprint(pc.localDescription), secret);
+          peerLabel = label(frame.label);
+          readCapabilities(frame.capabilities);
+          send(JSON.parse(response));
         } finally { secret.fill(0); }
+        break;
+      }
+      case "auth_response": {
+        if (!handshake) throw new Error("Unexpected authentication response.");
+        tls = handshake.verify(JSON.stringify(frame), fingerprint(pc.remoteDescription),
+          pc.localDescription.type === "offer");
+        handshake.free();
+        handshake = undefined;
+        if (!tls) { approve(); break; }
+        peerApproved = false;
         sendRecords(tls.flight());
         break;
       }
@@ -342,10 +314,7 @@ export function createBrowserPeer({ mesh, identity, boot, peerId, iceServers, di
     channel.binaryType = "arraybuffer";
     channel.addEventListener("open", () => {
       try {
-        send({ kind: "hello", protocol: 1, device_id: identity.id, nonce, label: identity.name,
-          verification_code: code,
-          features: ["hybrid_tls_v1", "typed_channels", "capabilities_update", ...(governance ? ["network_state_v1"] : [])],
-          capabilities: browserCapabilities });
+        send(JSON.parse(handshake.hello(identity.name ?? "", code, JSON.stringify(browserCapabilities), governance)));
       } catch { close(); }
     });
     channel.addEventListener("message", event => {

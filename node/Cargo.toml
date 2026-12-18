@@ -152,6 +152,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 allmystuff-inventory = { path = "../crates/allmystuff-inventory" }
 allmystuff-graph = { path = "../crates/allmystuff-graph" }
 allmystuff-protocol = { path = "../crates/allmystuff-protocol" }
+allmystuff-peer = { path = "../crates/allmystuff-peer" }
 allmystuff-bridge = { path = "../crates/allmystuff-bridge" }
 allmystuff-session = { path = "../crates/allmystuff-session" }
 allmystuff-updater = { path = "../crates/allmystuff-updater" }

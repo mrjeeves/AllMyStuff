@@ -1,11 +1,11 @@
-use crate::governance::{
-    member_log_verdict, merge_member_logs, transition_payload, verify_log, NetworkKind, Role,
-    Transition, TransitionVariant,
-};
 use crate::to_json;
 use allmystuff_protocol::{
     claim_code_from_bytes, claim_code_network_id, derive_fleet_network_id, format_claim_code,
     ControlMessage, OwnershipControl, CLAIM_CODE_BYTES,
+};
+use myownmesh_protocol::network_state::{
+    member_log_verdict, merge_member_logs, transition_payload, verify_log, NetworkKind, Role,
+    Transition, TransitionVariant,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,18 +41,9 @@ pub fn browser_fleet_network(key: &str) -> String {
     derive_fleet_network_id(key)
 }
 
-/// Mirrors Ownership::fleet_display_id. This is public grouping metadata,
-/// separate from the network identifier and the signed membership proof.
 #[wasm_bindgen]
 pub fn browser_fleet_display_id(key: &str) -> String {
-    use sha2::{Digest, Sha256};
-    if key.is_empty() {
-        return String::new();
-    }
-    let mut digest = Sha256::new();
-    digest.update(b"AMS fleet display v1\0");
-    digest.update(key.as_bytes());
-    format!("{:x}", digest.finalize())
+    allmystuff_peer::fleet_display_id(Some(key))
 }
 
 #[wasm_bindgen]
@@ -99,8 +90,9 @@ fn check(network: &str, claimer: &str, previous: Proof, incoming: Proof) -> Opti
     // Keep verified signatures, even if we haven't caught up to the authority
     // that authored a given member change yet.
     let mut member_log = incoming.member_log;
-    member_log
-        .retain(|entry| crate::governance::verify_transition_signatures(network, entry).is_ok());
+    member_log.retain(|entry| {
+        myownmesh_protocol::network_state::verify_transition_signatures(network, entry).is_ok()
+    });
     let member_log = merge_member_logs(&previous.member_log, &member_log);
     if member_log.len() > 1536 {
         return None;

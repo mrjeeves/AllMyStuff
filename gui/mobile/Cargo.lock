@@ -189,6 +189,7 @@ dependencies = [
  "allmystuff-cec-protocol",
  "allmystuff-graph",
  "allmystuff-inventory",
+ "allmystuff-peer",
  "allmystuff-pixels",
  "allmystuff-protocol",
  "allmystuff-session",
@@ -237,6 +238,17 @@ dependencies = [
  "windows-sys 0.60.2",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "allmystuff-peer"
+version = "0.5.8"
+dependencies = [
+ "allmystuff-graph",
+ "base64 0.22.1",
+ "ring",
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]

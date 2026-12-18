@@ -1,0 +1,198 @@
+//! WebAssembly boundary for MyOwnMesh. The browser supplies WebSocket,
+//! DTLS fingerprints and monotonic / wall clock samples.
+use crate::{tls::BrowserTls, to_json};
+use ed25519_dalek::{pkcs8::DecodePrivateKey, SigningKey};
+use myownmesh_protocol::{
+    exchange::{self, Exchange, Handshake},
+    identity::{display_suffix, normalize_device_id},
+    liveness,
+    protocol::{features::peer_supports, Feature, HelloMessage, MeshMessage},
+    signing::handshake_payload,
+    venue::Venue,
+    PROTOCOL_VERSION,
+};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub fn mesh_display_id(raw: &str) -> Result<String, String> {
+    let id = normalize_device_id(raw).map_err(|e| e.to_string())?;
+    Ok(format!("{id}-{}", display_suffix(id.as_bytes())))
+}
+
+#[wasm_bindgen]
+pub struct BrowserVenue {
+    venue: Venue,
+}
+
+#[wasm_bindgen]
+impl BrowserVenue {
+    #[wasm_bindgen(constructor)]
+    pub fn new(mesh: &str, device: &str) -> Self {
+        Self {
+            venue: Venue::new(mesh, device.into()),
+        }
+    }
+
+    pub fn subscriptions(&self, now: u32, discovery: bool) -> Vec<String> {
+        self.venue.subscriptions(now.into(), discovery)
+    }
+    pub fn publish(&self, to: Option<String>, json: &str, now: u32) -> Option<String> {
+        self.venue
+            .publish(to, serde_json::from_str(json).ok()?, now.into())
+    }
+    pub fn receive(&mut self, raw: &str, now: u32) -> Option<String> {
+        self.venue
+            .receive(raw, now.into())
+            .map(|message| to_json(&message))
+    }
+}
+
+#[wasm_bindgen]
+pub struct BrowserRelayRetry {
+    retry: liveness::RelayRetryState,
+    seed: String,
+}
+
+#[wasm_bindgen]
+impl BrowserRelayRetry {
+    #[wasm_bindgen(constructor)]
+    pub fn new(mesh: &str, device: &str, relay: &str) -> Self {
+        Self {
+            retry: Default::default(),
+            seed: format!("{device}:{mesh}:{relay}"),
+        }
+    }
+
+    pub fn retry_ms(&mut self, admitted_ms: u32) -> u32 {
+        if u64::from(admitted_ms) >= liveness::RELAY_STABLE_SESSION_MS {
+            self.retry.note_stable();
+        }
+        self.retry.note_failure();
+        self.retry.next_wait_ms(&self.seed) as u32
+    }
+}
+
+#[wasm_bindgen]
+pub fn mesh_heartbeat_ms() -> u32 {
+    liveness::HEARTBEAT_INTERVAL_MS as u32
+}
+
+#[wasm_bindgen]
+pub fn mesh_peer_timed_out(silence_ms: f64) -> bool {
+    liveness::peer_timed_out(silence_ms as u64)
+}
+
+#[wasm_bindgen]
+pub struct BrowserHandshake {
+    local: String,
+    peer: String,
+    nonce: String,
+    stage: Handshake,
+    required: bool,
+    key: Option<SigningKey>,
+}
+
+#[wasm_bindgen]
+impl BrowserHandshake {
+    #[wasm_bindgen(constructor)]
+    pub fn new(local: &str, peer: &str, nonce: &str) -> Result<Self, String> {
+        if normalize_device_id(peer).as_deref().ok() != Some(peer) || local == peer {
+            return Err("Invalid peer identity".into());
+        }
+        Ok(Self {
+            local: local.into(),
+            peer: peer.into(),
+            nonce: nonce.into(),
+            stage: Handshake::Waiting,
+            required: false,
+            key: None,
+        })
+    }
+
+    pub fn hello(
+        &self,
+        label: &str,
+        code: &str,
+        capabilities: &str,
+        governance: bool,
+    ) -> Result<String, String> {
+        let mut features = vec![
+            Feature::HYBRID_TLS_V1,
+            Feature::TYPED_CHANNELS,
+            Feature::CAPABILITIES_UPDATE,
+        ];
+        if governance {
+            features.push(Feature::NETWORK_STATE_V1);
+        }
+        Ok(to_json(&MeshMessage::Hello(HelloMessage {
+            protocol: PROTOCOL_VERSION,
+            device_id: self.local.clone(),
+            label: label.into(),
+            nonce: self.nonce.clone(),
+            verification_code: code.into(),
+            capabilities: Some(serde_json::from_str(capabilities).map_err(|e| e.to_string())?),
+            max_connections: None,
+            features: features.into_iter().map(str::to_owned).collect(),
+            app_version: Some(env!("CARGO_PKG_VERSION").into()),
+        })))
+    }
+
+    pub fn answer(
+        &mut self,
+        raw: &str,
+        fingerprint: &str,
+        pkcs8: &mut [u8],
+    ) -> Result<String, String> {
+        let key = SigningKey::from_pkcs8_der(pkcs8);
+        pkcs8.fill(0);
+        let key = key.map_err(|_| "Invalid identity")?;
+        let Ok(MeshMessage::Hello(hello)) = serde_json::from_str(raw) else {
+            return Err("Expected hello".into());
+        };
+        if self.stage != Handshake::Waiting
+            || hello.device_id != self.peer
+            || hello.protocol != PROTOCOL_VERSION
+            || fingerprint.is_empty()
+            || data_encoding::BASE32_NOPAD
+                .decode(hello.nonce.to_ascii_uppercase().as_bytes())
+                .map_or(true, |v| v.len() != 32)
+        {
+            return Err("Unexpected hello".into());
+        }
+        self.required = peer_supports(&hello.features, Feature::HYBRID_TLS_V1);
+        let payload = handshake_payload(&hello.nonce, &self.local, &self.peer, fingerprint);
+        let response = exchange::response(&key, &payload);
+        self.stage = exchange::next_handshake(self.stage, Exchange::Responded, self.required)
+            .map_err(|_| "Hybrid required")?;
+        self.key = Some(key);
+        Ok(to_json(&MeshMessage::AuthResponse(response)))
+    }
+
+    pub fn verify(
+        &mut self,
+        raw: &str,
+        fingerprint: &str,
+        offerer: bool,
+    ) -> Result<Option<BrowserTls>, String> {
+        let Some(key) = self.key.take() else {
+            return Err("Unexpected authentication response".into());
+        };
+        let Ok(MeshMessage::AuthResponse(response)) = serde_json::from_str(raw) else {
+            return Err("Expected proof".into());
+        };
+        if fingerprint.is_empty() {
+            return Err("Missing channel binding".into());
+        }
+        let payload = handshake_payload(&self.nonce, &self.peer, &self.local, fingerprint);
+        let hybrid = exchange::verify_response(&self.peer, &payload, &response)
+            .map_err(|e| e.to_string())?;
+        self.stage =
+            exchange::next_handshake(self.stage, Exchange::Verified { hybrid }, self.required)
+                .map_err(|_| "Missing hybrid proof")?;
+        match self.stage {
+            Handshake::Classical => Ok(None),
+            Handshake::NegotiatingHybrid => BrowserTls::start(&key, &self.peer, offerer).map(Some),
+            _ => Err("Unexpected authentication state".into()),
+        }
+    }
+}

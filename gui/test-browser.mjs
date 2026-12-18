@@ -6,9 +6,9 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import {
-  BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof,
+  BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof,
   browser_fleet_commit, browser_fleet_network, browser_fleet_payload, browser_verify_fleet,
-  browser_chat_thread, browser_incoming_key, browser_profile, initSync,
+  browser_chat_thread, browser_incoming_key, browser_profile, initSync, mesh_display_id,
 } from "./dist-browser/app/runtime/ams-browser-core.js";
 
 import { restoreBrowserFleet } from "./src/browser/restore-fleet.ts";
@@ -46,6 +46,37 @@ async function identity() {
 }
 
 const [alice, bob, other] = await Promise.all([identity(), identity(), identity()]);
+
+test("existing browser device IDs keep their display suffix", () => {
+  const suffix = createHash("sha256").update(alice.id).digest("hex").slice(0, 5).toUpperCase();
+  assert.equal(mesh_display_id(alice.id), alice.id + "-" + suffix);
+});
+
+function exchange(t) {
+  const a = new BrowserHandshake(alice.id, bob.id, deviceId(new Uint8Array(32).fill(1)));
+  const b = new BrowserHandshake(bob.id, alice.id, deviceId(new Uint8Array(32).fill(2)));
+  t.after(() => { a.free(); b.free(); });
+  const hello = b.hello("Bob", "123456", "{}", false);
+  const response = b.answer(a.hello("Alice", "234567", "{}", false), "fingerprint-b", bob.pkcs8.slice());
+  return { a, hello, response };
+}
+
+test("the browser binds authentication to the expected peer and DTLS channel", t => {
+  const { a, hello, response } = exchange(t);
+  const wrong = { ...JSON.parse(hello), device_id: other.id };
+  assert.throws(() => a.answer(JSON.stringify(wrong), "fingerprint-a", alice.pkcs8.slice()));
+  a.answer(hello, "fingerprint-a", alice.pkcs8.slice());
+  assert.throws(() => a.verify(response, "different-channel", true));
+});
+
+test("a peer advertising hybrid cannot fall back to a classical proof", t => {
+  const { a, hello, response } = exchange(t);
+  a.answer(hello, "fingerprint-a", alice.pkcs8.slice());
+  const proof = JSON.parse(response);
+  assert.ok(proof.hybrid_signature);
+  delete proof.hybrid_signature;
+  assert.throws(() => a.verify(JSON.stringify(proof), "fingerprint-b", true), /Missing hybrid proof/);
+});
 
 function pair(t, server = bob) {
   const client = new BrowserTls(alice.pkcs8.slice(), bob.id, true);
@@ -184,15 +215,18 @@ test("hybrid TLS carries fragmented frames in both directions and rejects tamper
   const prefix = Uint8Array.of(0, 77, 79, 77, 84, 76, 83, 1);
   const data = new Uint8Array(256 * 1024).fill(65);
   for (const [sender, receiver] of [[client, host], [host, client]]) {
-    const wire = sender.seal(data);
-    assert.deepEqual(wire.slice(0, prefix.length), prefix);
-    assert.equal(Buffer.from(wire).includes(data.subarray(0, 128)), false);
-    for (let i = prefix.length; i < wire.length; i += 65535 - prefix.length) {
-      const payload = wire.subarray(i, i + 65535 - prefix.length);
-      const frame = receiver.open(Buffer.concat([prefix, payload]));
-      if (i + payload.length < wire.length) assert.equal(frame, undefined);
-      else assert.deepEqual(frame, data);
+    let count = 0;
+    let received;
+    for (let packet = sender.seal(data); packet; packet = sender.flight()) {
+      count++;
+      assert.ok(packet.length <= 65535);
+      assert.deepEqual(packet.slice(0, prefix.length), prefix);
+      assert.equal(Buffer.from(packet).includes(data.subarray(0, 128)), false);
+      assert.equal(received, undefined);
+      received = receiver.open(packet);
     }
+    assert.ok(count > 1);
+    assert.deepEqual(received, data);
   }
   const altered = client.seal(data.subarray(0, 128));
   altered[altered.length - 1] ^= 1;

@@ -62,6 +62,7 @@ interface RouteCore {
 type FleetBindings = import("./browser-fleet").FleetBindings;
 
 export interface RouteModule {
+  mesh_display_id(id: string): string;
   browser_chat(book:string, args:string): string;
   browser_chat_channel(): string;
   browser_chat_proof(peer:string, key?:string): string;

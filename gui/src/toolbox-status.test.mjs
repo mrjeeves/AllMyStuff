@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { toolboxSchedule, readToolboxStatus, saveToolboxStatus, toolboxStatusKey } from "./toolbox-status.ts";
+import { toolboxSchedule, readToolboxStatus, saveToolboxStatus, toolboxStatusKey, toolboxOverview } from "./toolbox-status.ts";
+
+test("unmeasured Mac disk activity counts as neither an alert nor a pass", () => {
+  const disk = { id: "disk_io", state: "unknown" };
+  const memory = { id: "memory", state: "passed" };
+  const healthy = { total: 1, passed: 1, alerts: [] };
+  assert.deepEqual(toolboxOverview([memory, { ...disk, unsupported: true }], ""), healthy);
+  for (const os of ["macOS 15", "MacIntel", "Darwin"]) {
+    assert.deepEqual(toolboxOverview([memory, disk], os), healthy);
+  }
+  for (const os of ["Windows 11", "Linux", ""]) {
+    assert.deepEqual(toolboxOverview([disk], os).alerts, [disk]);
+  }
+  const busy = { ...disk, state: "attention" };
+  const missing = { ...memory, state: "unknown" };
+  assert.deepEqual(toolboxOverview([busy, missing], "macOS"), { total: 2, passed: 0, alerts: [busy, missing] });
+});
 
 function scheduleAt(t, date) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: date.getTime() });

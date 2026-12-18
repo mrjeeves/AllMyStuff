@@ -12,7 +12,7 @@
   import { describeToolboxRun } from "../toolbox-progress";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
-  import { readToolboxStatus, toolboxStatusKey } from "../toolbox-status";
+  import { readToolboxStatus, toolboxOverview, toolboxStatusKey, unsupportedCheck } from "../toolbox-status";
 
   let { peer, support, onBack }: { peer: string; support: boolean; onBack?: () => void } = $props();
   // Keep both panes mounted across phone rotations and chat switches.
@@ -42,6 +42,7 @@
     attention: { symbol: "!", label: "Needs attention" },
     issue: { symbol: "!", label: "Action needed" },
     unknown: { symbol: "?", label: "Unavailable" },
+    unsupported: { symbol: "–", label: "Not measured" },
   } as const;
   const timestamps = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   let tools = $state<ToolboxTool[]>([]);
@@ -76,10 +77,11 @@
     try { return localStorage.getItem(localAdvancedKey) === "1"; }
     catch { return false; }
   }));
-  const passed = $derived(checks.filter((check) => check.state === "passed").length);
-  const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
+  const targetOS = $derived(device?.summary?.os || (remote ? "" : navigator.platform));
+  const overview = $derived(toolboxOverview(checks, targetOS));
+  const needsAttention = $derived(overview.alerts.filter(check => check.state === "attention" || check.state === "issue").length);
   const automaticTools = $derived(tools.filter(tool => !tool.open && !tool.remote_window &&
-    checks.some(check => check.state !== "passed" &&
+    overview.alerts.some(check =>
       [check.fix, check.action].some(action => action?.automatic && action.tool === tool.id))));
   const needsElevation = $derived(!canElevate && automaticTools.some(tool => tool.elevated));
   const canRunWithoutSetup = $derived(automaticTools.some(tool => !tool.elevated || canElevate));
@@ -398,7 +400,7 @@
               <h2>Wizard</h2>
               {#if checks.length}
                 <div class="totals" aria-label="Health overview">
-                  <span class="passed">{passed} of {checks.length} passed</span>
+                  {#if overview.total}<span class="passed">{overview.passed} of {overview.total} passed</span>{/if}
                   {#if checkedAt}<span>Last checked {timestamps.format(checkedAt)}</span>{/if}
                   {#if needsAttention}<span class="attention">{needsAttention} need attention</span>{/if}
                 </div>
@@ -431,7 +433,7 @@
           {/if}
           <ul class="checklist" aria-busy={healthLoading}>
             {#each checks as check (check.id)}
-              {@const indicator = indicators[check.state]}
+              {@const indicator = indicators[unsupportedCheck(check, targetOS) ? "unsupported" : check.state]}
               {@const actions = [check.action, check.fix]}
               {@const run = runs.find((entry) => actions.some((action) => action?.tool === entry.tool))}
               <li class="check">

@@ -1,7 +1,7 @@
 import { onMount, untrack } from "svelte";
 import { app } from "./store.svelte";
 import { isMobile, isTauri, onToolboxHealthChanged, toolboxCachedHealth, toolboxHealth } from "./tauri";
-import { readToolboxStatus, saveToolboxStatus, toolboxSchedule, type ToolboxStatus } from "./toolbox-status";
+import { readToolboxStatus, saveToolboxStatus, toolboxOverview, toolboxSchedule, type ToolboxStatus } from "./toolbox-status";
 
 let latest = $state.raw<ToolboxStatus>();
 
@@ -72,7 +72,7 @@ export function monitorToolbox(mainWindow: boolean) {
 export function useToolboxAlerts() {
   const priority = { issue: 0, attention: 1, unknown: 2, passed: 3 };
   const alerts = $derived(latest
-    ? latest.checks.filter(check => check.state !== "passed")
+    ? toolboxOverview(latest.checks, app.localNode?.summary?.os || navigator.platform).alerts
       .sort((a, b) => priority[a.state] - priority[b.state]) : []);
   const issue = $derived(alerts.some(check => check.state === "issue"));
   const description = $derived(alerts.map(check =>

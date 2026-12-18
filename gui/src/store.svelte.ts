@@ -1476,6 +1476,8 @@ class AppStore {
    *  is, owner governance acts (evict, grant/withdraw role) need a fresh code,
    *  so the UI prompts for one. Refreshed on the mesh poll. */
   fleetMfaEnrolled = $state(false);
+  fleetExternallyManaged = $state<boolean | null>(null);
+  private fleetSecurityRead = 0;
 
   /** A pending owner-governance action waiting on a custody code. When set, a
    *  small modal collects the code and calls `run(code)`. Null = no prompt. */
@@ -1483,10 +1485,15 @@ class AppStore {
 
   async loadFleetMfa() {
     if (!isTauri()) return;
+    const read = ++this.fleetSecurityRead;
     try {
-      this.fleetMfaEnrolled = (await fleetMfaStatus()).enrolled;
+      const status = await fleetMfaStatus();
+      if (read !== this.fleetSecurityRead) return;
+      this.fleetMfaEnrolled = status.enrolled;
+      this.fleetExternallyManaged = status.no_fleet ? null : status.externally_managed ?? null;
     } catch {
-      this.fleetMfaEnrolled = false;
+      // An unavailable signer is not proof that its authenticator was removed.
+      if (read === this.fleetSecurityRead) this.fleetExternallyManaged = null;
     }
   }
 

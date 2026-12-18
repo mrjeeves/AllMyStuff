@@ -97,8 +97,8 @@ export function cardTargets(id: string, appliance: string | null, pc: {
 // Dimensions are unzoomed CSS pixels, as are the card measurements.
 export function actionBar(available: Partial<Record<DeviceAction, string | boolean>>, width: number, touch: boolean) {
   const actions = actionOrder.filter(k => available[k]);
-  const gear = touch ? 32 : 22;
-  const cell = touch ? 36 : 24; // Includes the gap preceding the next button.
-  const count = Math.max(0, Math.floor((width - gear) / cell));
-  return { visible: actions.slice(0, count), overflow: actions.slice(count), gear };
+  // The gear lives in the identity row. The strip has its full width,
+  // with a 2px gap between adjacent 22px buttons and no trailing gap.
+  const count = touch ? 0 : Math.max(0, Math.floor((width + 2) / 24));
+  return { visible: actions.slice(0, count), overflow: actions.slice(count) };
 }

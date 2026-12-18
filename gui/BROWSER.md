@@ -95,7 +95,7 @@ against both Tauri and the node dispatcher.
 | Gap | Preferences and diagnostics | Destructive reset and desktop-only Labs remain unavailable. | `factory_reset`, `labs_set`, `reset_networking` |
 | Native | Performance window and service | Browser sampling runs on the page. No separate OS window or service sampler. | `open_performance_destination`, `open_performance_window`, `performance_heartbeat`, `performance_sampling`, `performance_settings`, `resize_performance_window`, `set_performance_foreground`, `set_performance_sampling`, `set_performance_settings` |
 | Native | Process boundaries | Desktop IPC polling, native window coordination and process lifecycle have no direct counterpart in the page. | `file_poll`, `report_upgrade_status`, `retain_route`, `route_dials`, `runtime_owner`, `term_poll`, `video_poll`, `window_behavior_get`, `window_behavior_set`, `yield_runtime` |
-| Adapted | Chat | Encrypted messages, groups, attachment transfers, calls and invitations. | `chat_action` |
+| Adapted | Chat | Encrypted messages, groups, attachment transfers, verified original image previews, calls and invitations. | `chat_action`, `chat_image` |
 | Adapted | Notifications | Web notifications and browser history. | `show_os_notification`, `dismiss_chat_notifications` |
 | Adapted | Shared connections | Browser grants and file transfers. | `sharing_connection` |
 | Native | Local storage and chrome | Native sync activity, filesystem storage actions and window decorations. | `fleetfiles_activity`, `fleetfiles_storage_action`, `titlebar_event` |

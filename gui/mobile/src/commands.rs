@@ -239,6 +239,19 @@ pub async fn kvm_mesh_remove(
 // ---- sharing with people -------------------------------------------------
 
 #[tauri::command]
+pub async fn chat_image(
+    path: String,
+    size: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || {
+        allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn chat_action(
     state: tauri::State<'_, crate::engine::EngineState>,
     payload: Value,

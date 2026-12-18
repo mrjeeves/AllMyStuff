@@ -399,6 +399,11 @@ export async function watchLocalDirectory(
   };
 }
 
+export async function chatImage(path: string, size: number, sha256: string): Promise<Blob> {
+  const bytes = await requiredInvoke<ArrayBuffer>("chat_image", {path, size, sha256});
+  return new Blob([bytes]);
+}
+
 export function localFilePreview(path: string): Promise<LocalFilePreview> {
   return isTauri() || browserCommand("local_file_preview")
     ? requiredInvoke<LocalFilePreview>("local_file_preview", { path })
@@ -2508,6 +2513,7 @@ export async function fleetSetHubs(
  *  closed network. `no_fleet` is true when there's no fleet to enroll yet. */
 export interface FleetMfaStatus {
   enrolled: boolean;
+  externally_managed?: boolean | null;
   no_fleet?: boolean;
 }
 export async function fleetMfaStatus(): Promise<FleetMfaStatus> {

@@ -2366,6 +2366,19 @@ async fn local_file_icon(path: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+async fn chat_image(
+    path: String,
+    size: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || {
+        allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn local_file_preview(path: String) -> Result<LocalPreview, String> {
     tokio::task::spawn_blocking(move || {
         use base64::Engine as _;
@@ -6301,6 +6314,7 @@ fn main() {
             local_directory_unwatch,
             local_file_icon,
             local_file_preview,
+            chat_image,
             local_file_open,
             local_file_context_menu,
             local_file_mkdir,

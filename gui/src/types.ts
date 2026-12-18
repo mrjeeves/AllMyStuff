@@ -415,16 +415,14 @@ export function isAppNode(n: { kind?: NodeKind; app?: boolean }): boolean {
   return n.kind === "this" || n.app === true;
 }
 
-/** Both the graph and Overview count AMS peers, including this device.
- * Mesh-only neighbours remain visible for discovery, separately. */
+/** Count the unfiltered Devices cards. The live AMS capability marker can
+ * disappear while a roster member is offline and is not a membership test. */
 export function deviceTotals(nodes: readonly MeshNode[], connected: boolean) {
-  let online = 0, total = 0;
+  let online = 0;
   for (const node of nodes) {
-    if (!isAppNode(node)) continue;
-    total++;
     if (node.kind === "this" ? connected : node.online) online++;
   }
-  return { online, total, meshOnly: nodes.length - total };
+  return { online, total: nodes.length };
 }
 
 export interface Route {

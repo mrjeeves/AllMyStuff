@@ -2016,6 +2016,7 @@ pub async fn dispatch(
         }
         "mesh_governance_mfa_enroll" => {
             let network: String = try_arg!(arg(a, "network"));
+            let _guard = try_arg!(mesh.check_enrollment(&network).await);
             daemon_request(client, Request::GovernanceMfaEnroll { network }).await
         }
         "mesh_governance_mfa_status" => {
@@ -2030,11 +2031,26 @@ pub async fn dispatch(
 
         // ---- fleet custody MFA (targets the fleet's closed network) -------
         "fleet_mfa_status" => match mesh.fleet_network_id() {
-            Some(network) => daemon_request(client, Request::GovernanceMfaStatus { network }).await,
+            Some(network) => {
+                let mut status =
+                    daemon_request(client, Request::GovernanceMfaStatus { network }).await;
+                if let DispatchOut::Json(Value::Object(fields)) = &mut status {
+                    // Preserve the enrolled flag even while the management
+                    // store is unavailable. Enrollment itself fails closed.
+                    fields.insert(
+                        "externally_managed".into(),
+                        json!(mesh.hosts_external_management().ok()),
+                    );
+                }
+                status
+            }
             None => DispatchOut::Json(json!({ "enrolled": false, "no_fleet": true })),
         },
         "fleet_mfa_enroll" => match mesh.fleet_network_id() {
-            Some(network) => daemon_request(client, Request::GovernanceMfaEnroll { network }).await,
+            Some(network) => {
+                let _guard = try_arg!(mesh.check_enrollment(&network).await);
+                daemon_request(client, Request::GovernanceMfaEnroll { network }).await
+            }
             None => DispatchOut::Err(
                 "not in a fleet yet — adopt a device to found one before enrolling".into(),
             ),

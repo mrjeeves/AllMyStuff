@@ -5,7 +5,7 @@
   import type { ChatLine, Conversation } from "../../chat";
   import { humanBytes } from "../../types";
   import ChatImageViewer from "./ChatImageViewer.svelte";
-  import { fleetfilesMaterialize, localFileOpen, localFilePreview } from "../../tauri";
+  import { fleetfilesMaterialize, localFileOpen, chatImage } from "../../tauri";
   let { line, conversation, large = false }: {line:ChatLine;conversation:Conversation;large?:boolean} = $props();
   const token = $derived("chat:" + line.id);
   const download = $derived(app.sharedDownloads[token]);
@@ -34,50 +34,72 @@
   let previewStatus = $state("");
   const image = $derived(original || "data:image/jpeg;base64," + line.attachment?.preview);
 
-  // Only read a full image on demand. Never turn a Chat thumbnail into
-  // an implicit download to the recipient's Downloads folder.
+  // Expanding the card starts one transfer. The overlay shares that same
+  // request and decoded source, even when opened mid-download.
+  const requested = $derived(expanded || viewing);
+
+  function enlarge(overlay: boolean) {
+    if (overlay) viewing = true;
+    else expanded = !expanded;
+    const file = line.attachment;
+    if (!file || line.removed || !requested || app.browserWorkspace || home) return;
+    if ((!download || download.state === "error") && imageType(file.name) && file.size <= maxPhoto) {
+      void app.downloadSharedFile(host, {token, name:file.name, size:file.size});
+    }
+  }
+
+  const maxPhoto = 64 * 1024 * 1024;
+  function imageType(name: string) {
+    const type = name.match(/\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i)?.[1]?.toLowerCase();
+    return type && "image/" + (type === "jpg" ? "jpeg" : type);
+  }
+
   $effect(() => {
     const file = line.attachment;
+    if (!requested || !file?.preview || line.removed) return;
+    const mime = imageType(file.name);
+    if (!mime || file.size > maxPhoto) {
+      previewStatus = "Thumbnail only · Open the file to see the original";
+      return;
+    }
     const browser = !!app.browserWorkspace;
-    const local = !browser && !home && download?.state === "done" ? download.note : undefined;
-    if (!viewing || !file?.preview || line.removed) return;
+    const remote = !browser && !home;
+    if (remote && download?.state !== "done") {
+      previewStatus = download?.state === "fetching" ? "Downloading original…" :
+        download?.state === "error" ? "Thumbnail only · Download failed" : "Thumbnail only";
+      return;
+    }
+    const local = remote ? download?.note : undefined;
     const id = line.id;
-    const peer = host;
+    const peer = browser ? host : "";
     let url = "";
     const request = new AbortController();
     const { signal } = request;
-    const mime = file.name.match(/\.(png|jpe?g|gif|webp|bmp)$/i)?.[1]?.toLowerCase();
-    previewStatus = "Thumbnail preview";
-    if (!browser && !home && !local) {
-      previewStatus = "Thumbnail preview · Download first for more detail";
-      return;
-    }
-    if (!mime || file.size > (browser ? 24 : 4) * 1024 ** 2) return;
-    previewStatus = "Loading original…";
+    previewStatus = browser ? "Downloading original…" : "Loading original…";
     void (async () => {
-      let source: string;
+      let blob: Blob;
       if (browser) {
         const fetchImage = browserCommand("chat_attachment");
-        const blob = await fetchImage?.({id, peer, signal, preview:true, progress:() => {}});
-        if (signal.aborted || !(blob instanceof Blob)) return;
-        url = URL.createObjectURL(blob.slice(0, blob.size, "image/" + (mime === "jpg" ? "jpeg" : mime)));
-        source = url;
+        const body = await fetchImage?.({id, peer, signal, preview:true, progress:() => {}});
+        if (!(body instanceof Blob)) throw Error("The original isn’t available yet.");
+        blob = body;
       } else {
-        if (!local && /[\\/]/.test(id + file.name)) return;
+        if (/[\\/]/.test(id + file.name)) throw Error("Invalid photo name.");
         const path = local ?? (await fleetfilesMaterialize("Desktop/Attachments/" + id + "--" + file.name)).path;
-        if (!path || signal.aborted) return;
-        const result = await localFilePreview(path);
-        if (signal.aborted || result.kind !== "image" || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(result.mime)) return;
-        source = "data:" + result.mime + ";base64," + result.data;
+        if (signal.aborted) return;
+        if (!path) throw Error("The photo isn’t available on this device.");
+        blob = await chatImage(path, file.size, file.sha256);
       }
-      // A file may have been changed after it was downloaded. Keep the
-      // thumbnail visible unless the replacement can actually be decoded.
+      if (signal.aborted) return;
+      url = URL.createObjectURL(blob.slice(0, blob.size, mime));
       const probe = new Image();
-      probe.src = source;
+      probe.src = url;
       await probe.decode();
-      if (!signal.aborted) original = source;
-    })().catch(() => { /* Keep the inline preview available offline. */ }).finally(() => {
-      if (!signal.aborted) previewStatus = original ? "Original image" : "Thumbnail preview";
+      if (signal.aborted) return;
+      original = url;
+      previewStatus = "Original image";
+    })().catch(() => {
+      if (!signal.aborted) previewStatus = "Thumbnail only · Couldn’t load the original";
     });
     return () => {
       request.abort();
@@ -121,12 +143,13 @@
     <div class="card" class:expanded={large || expanded}>
       {#if file.preview}
         <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
-          aria-expanded={large ? undefined : expanded} onclick={() => { if (large) viewing = true; else expanded = !expanded; }}>
-          <img src={"data:image/jpeg;base64,"+file.preview} alt={file.name} />
+          aria-expanded={large ? undefined : expanded} onclick={() => enlarge(large)}>
+          <img src={image} alt={file.name} />
         </button>
         {#if large || expanded}
           <div>
-            <button onclick={() => viewing = true}>Enlarge ↗</button>
+            <button onclick={() => enlarge(true)}>Enlarge ↗</button>
+            {#if expanded && !original}<small role="status">{previewStatus}</small>{/if}
             {#if !large}<button onclick={() => expanded = false}>Collapse</button>{/if}
           </div>
         {/if}

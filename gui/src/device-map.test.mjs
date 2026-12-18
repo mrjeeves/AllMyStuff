@@ -15,13 +15,14 @@ test("the action strip is a prefix of permitted actions, regardless of width", (
       const permitted = order.filter(k => access[k]);
       let last = 0;
       for (let w = 32; w < 660; w += 0.75) {
-        const { visible, overflow, gear } = actionBar(access, w, touch);
+        const { visible, overflow } = actionBar(access, w, touch);
         assert.deepEqual(visible.concat(overflow), permitted);
         assert.ok(visible.length >= last);
-        assert.ok(gear + visible.length * (touch ? 36 : 24) <= w);
+        assert.ok(visible.length * 24 - 2 <= w);
+        if (touch) assert.deepEqual(visible, []);
         last = visible.length;
       }
-      assert.equal(last, permitted.length);
+      assert.equal(last, touch ? 0 : permitted.length);
     }
   }
 });
@@ -35,15 +36,13 @@ test("computer and KVM keep separate destinations across the card and its gear",
   assert.equal(targets.files,"pc");
   assert.equal(targets.media,"kvm");
   assert.equal(targets.power,"kvm");
-  for (const touch of [false,true]) {
-    const three = touch ? 140 : 94;
-    const bar = actionBar(targets,three,touch);
-    assert.deepEqual(bar.visible,["remote","power","sites"]);
-    assert.deepEqual(bar.overflow,["terminal","support","drives","media","files","refresh","restartApp","restartDevice","forget"]);
-    assert.equal(actionBar(targets,three-1,touch).overflow[0],"sites");
-  }
+  const bar = actionBar(targets,70,false);
+  assert.deepEqual(bar.visible,["remote","power","sites"]);
+  assert.deepEqual(bar.overflow,["terminal","support","drives","media","files","refresh","restartApp","restartDevice","forget"]);
+  assert.equal(actionBar(targets,69,false).overflow[0],"sites");
+  assert.deepEqual(actionBar(targets,800,true).overflow, [...bar.visible,...bar.overflow]);
   const contact = cardTargets("pc","kvm",{...pc,chat:true,share:true},true);
-  assert.deepEqual(actionBar(contact,94,false).visible,["chat","share","remote"]);
+  assert.deepEqual(actionBar(contact,70,false).visible,["chat","share","remote"]);
   assert.equal(contact.chat,"pc");
   assert.equal(contact.share,"pc");
   assert.equal(contact.remote,"kvm");
@@ -53,8 +52,8 @@ test("computer and KVM keep separate destinations across the card and its gear",
   const none = cardTargets("pc",null,pc,false);
   assert.ok(!none.media && !none.power);
   const kvm = cardTargets("kvm","kvm",{palette:true,remote:true,wifi:true,sites:true,link:true,forget:true},false);
-  assert.deepEqual(actionBar(kvm,142,false).visible,["palette","remote","power","wifi","sites"]);
-  assert.deepEqual(actionBar(kvm,142,false).overflow,["link","media","refresh","forget"]);
+  assert.deepEqual(actionBar(kvm,118,false).visible,["palette","remote","power","wifi","sites"]);
+  assert.deepEqual(actionBar(kvm,118,false).overflow,["link","media","refresh","forget"]);
 });
 
 test("a managed KVM can be reached directly with no PC online or attached", () => {
@@ -188,9 +187,13 @@ test("video-free sessions advertise only the channels available to this viewer",
   assert.equal(consoleChannels({control:true,audio:false,clipboard:true}), "Mouse & keyboard · Clipboard");
 });
 
-test("Overview and Devices count local connectivity and every AMS peer, excluding bare mesh signals", () => {
+test("Overview and Devices count every card even when offline devices lose their AMS marker", () => {
   const self = {kind:"this",online:false};
   const devices = [self, {app:true,online:true,kvm:{}}, {app:true,online:false}, {online:true,app:false}];
-  assert.deepEqual(deviceTotals(devices, true), {online:2, total:3, meshOnly:1});
-  assert.deepEqual(deviceTotals([self], false), {online:0, total:1, meshOnly:0});
+  assert.deepEqual(deviceTotals(devices, true), {online:3, total:4});
+  assert.deepEqual(deviceTotals([self], false), {online:0, total:1});
+  const cards = [self, ...Array.from({length:23}, (_,i)=>({app:i<11, online:i<11}))];
+  assert.deepEqual(deviceTotals(cards, true), {online:12, total:24});
+  cards[15].app = true;
+  assert.equal(deviceTotals(cards, true).total, 24);
 });

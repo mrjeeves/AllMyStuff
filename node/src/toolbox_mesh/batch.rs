@@ -136,9 +136,9 @@ impl Mesh {
                     Some((step, tool.title))
                 });
             let Some((step, title)) = next else {
-                let remaining = checks.iter().filter(|check| !check.passed()).count();
+                let remaining = checks.iter().filter(|check| check.needs_review()).count();
                 return match remaining {
-                    0 => "All Wizard checks passed.".into(),
+                    0 => "No Wizard checks need review.".into(),
                     1 => "Automatic checks finished. 1 check still needs review.".into(),
                     _ => {
                         format!("Automatic checks finished. {remaining} checks still need review.")

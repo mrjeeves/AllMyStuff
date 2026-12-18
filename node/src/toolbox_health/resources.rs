@@ -168,6 +168,16 @@ fn disk_check(reading: Option<(String, f64)>) -> Check {
             check.checked_at = Some(now());
             check
         }
+        None if cfg!(target_os = "macos") => {
+            let mut check = Check::new(
+                "disk_io",
+                "Disk I/O",
+                State::Unknown,
+                "Toolbox doesn’t measure disk active time on macOS.",
+            );
+            check.unsupported = true;
+            check
+        }
         None => Check::new(
             "disk_io",
             "Disk I/O",
@@ -279,6 +289,21 @@ mod tests {
         assert_eq!(check.state, State::Attention);
         assert_eq!(check.details[1].state, State::Attention);
         assert_eq!(check.details[2].state, State::Unknown);
+    }
+
+    #[test]
+    fn unsupported_disk_activity_is_neutral_only_on_macos() {
+        let unavailable = disk_check(None);
+        let wire = serde_json::to_value(&unavailable).unwrap();
+        assert_eq!(wire["state"], "unknown");
+        assert_eq!(wire.get("unsupported").is_some(), cfg!(target_os = "macos"));
+        assert_eq!(unavailable.needs_review(), !cfg!(target_os = "macos"));
+        assert!(unavailable.automatic_steps().next().is_none());
+        assert!(memory_check(None).needs_review());
+        let busy = disk_check(Some(("Disk 0".into(), 95.0)));
+        assert!(busy.needs_review());
+        assert!(!busy.unsupported);
+        assert!(!disk_check(Some(("Disk 0".into(), 0.0))).needs_review());
     }
 
     #[test]

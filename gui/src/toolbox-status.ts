@@ -8,6 +8,19 @@ export interface ToolboxStatus {
 
 export const toolboxStatusKey = "allmystuff.toolbox.status.v1";
 
+export function unsupportedCheck(check: ToolboxCheck, targetOS: string) {
+  if (check.state !== "unknown") return false;
+  // Older snapshots and remote nodes don't send the capability flag.
+  // Use the checked computer's OS, never the remote viewer's platform.
+  return check.unsupported ?? (check.id === "disk_io" && /^(mac|darwin)/i.test(targetOS));
+}
+
+export function toolboxOverview(checks: ToolboxCheck[], targetOS: string) {
+  const applicable = checks.filter(check => !unsupportedCheck(check, targetOS));
+  const alerts = applicable.filter(check => check.state !== "passed");
+  return { total: applicable.length, passed: applicable.length - alerts.length, alerts };
+}
+
 // Keep just the latest local reading. Never persist run output, event logs or
 // another device's health. The node remains authoritative for tool actions.
 export function readToolboxStatus(): ToolboxStatus | undefined {

@@ -28,6 +28,9 @@ pub(crate) struct Check {
     id: &'static str,
     title: &'static str,
     state: State,
+    // Keep "unknown" on the wire for viewers that predate this distinction.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unsupported: bool,
     summary: String,
     checked_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,6 +80,7 @@ impl Check {
             id,
             title,
             state,
+            unsupported: false,
             summary: summary.into(),
             checked_at: None,
             last_update_at: None,
@@ -137,8 +141,7 @@ impl Check {
         [(self.fix, true), (self.action, false)]
             .into_iter()
             .filter_map(|(action, repair)| {
-                let action =
-                    action.filter(|action| action.automatic && self.state != State::Passed)?;
+                let action = action.filter(|action| action.automatic && self.needs_review())?;
                 Some(FixStep {
                     tool: action.tool,
                     repair,
@@ -147,8 +150,8 @@ impl Check {
             })
     }
 
-    pub(crate) fn passed(&self) -> bool {
-        self.state == State::Passed
+    pub(crate) fn needs_review(&self) -> bool {
+        self.state != State::Passed && !(self.state == State::Unknown && self.unsupported)
     }
 }
 

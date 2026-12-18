@@ -1,3 +1,4 @@
+import { subscribeRoom } from "./browser-relay.mjs";
 import { recordSignal } from "./browser-traffic";
 import { loadBrowserCore } from "./browser-presence";
 
@@ -33,13 +34,7 @@ export async function openBrowserVenue({
     if (stopped || !sockets.size) return;
     const data = codec.publish(to, JSON.stringify({ ...fields, kind, peer_id: deviceId }), seconds());
     if (!data) return;
-    for (const socket of sockets) {
-      if (socket.readyState !== WebSocket.OPEN) continue;
-      try {
-        socket.send(data);
-        recordSignal(mesh, kind === "announce", "sent");
-      } catch { socket.close(); }
-    }
+    for (const socket of sockets) socket.send({ text: data, announce: kind === "announce" });
   }
   const channel = {
     announce: () => send("announce"),
@@ -55,7 +50,7 @@ export async function openBrowserVenue({
 
     for (const url of addresses) {
       let socket, timer, admitted, refusal;
-      let attempted = false;
+      let attempted = false, checking = false;
       const retry = new BrowserRelayRetry(mesh, deviceId, url);
       const cancel = () => {
         clearTimeout(timer);
@@ -90,50 +85,64 @@ export async function openBrowserVenue({
       function connect() {
         if (stopped) return;
         admitted = undefined;
+        checking = false;
         refusal = undefined;
-        try { socket = new WebSocket(url); }
-        catch { lost(); return; }
-        const current = socket;
-        timer = setTimeout(() => current.close(), 10_000);
-        current.addEventListener("close", lost, { once: true });
-        current.addEventListener("open", () => {
-          if (stopped || socket !== current) return;
-          try {
-            for (const sub of codec.subscriptions(seconds(), discoveryOnly)) current.send(sub);
-          } catch { current.close(); return; }
-          if (!attempted) { attempted = true; initial--; }
-          sockets.add(current);
-          // Replayed presence may arrive before EOSE. Make the channel
-          // available for replies, but don't report a successful join yet.
-          if (!opened) { opened = true; resolve(channel); }
-        }, { once: true });
-        current.addEventListener("message", event => {
-          if (stopped || socket !== current || typeof event.data !== "string" || event.data.length > 65_536) return;
-          if (/^\s*\[\s*"(EOSE|NOTICE|CLOSED)"/.test(event.data)) {
-            let frame;
-            try { frame = JSON.parse(event.data); } catch { return; }
-            const [kind, sub] = frame;
-            if (kind === "EOSE" && sub === "presence" && admitted === undefined) {
-              clearTimeout(timer);
-              admitted = performance.now();
-              onAdmitted?.();
-            } else if (kind === "CLOSED" && (sub === "presence" || sub === "negotiation")) {
-              refusal = "The venue refused the mesh subscription.";
-              current.close();
-            } else if (kind === "NOTICE" && sub === "too many connections from your address") {
-              refusal = "The venue reached its connection limit for this network.";
-            } else if (kind === "NOTICE" && typeof sub === "string" && sub.startsWith("rate limit exceeded")) {
-              refusal = "The venue limited signaling traffic.";
-            }
-            return;
-          }
-          const raw = codec.receive(event.data, seconds());
+        try {
+          socket = subscribeRoom({
+            url, device: deviceId, mesh, shared: !!onRetry && !discoveryOnly,
+            subscriptions: () => codec.subscriptions(seconds(), discoveryOnly),
+            opened(current) {
+              if (stopped || socket !== current) return;
+              if (!attempted) { attempted = true; initial--; }
+              sockets.add(current);
+              // Presence replay may require a reply before EOSE.
+              if (!opened) { opened = true; resolve(channel); }
+            },
+            sent: announce => recordSignal(mesh, announce, "sent"),
+            lost, message,
+          });
+        } catch { lost(); return; }
+        timer = setTimeout(() => socket?.close(), 10_000);
+      }
+
+      function message(frame) {
+        if (stopped || !socket) return;
+        const [kind, sub] = frame;
+        if (kind === "EOSE" && sub === "presence" && (admitted === undefined || checking)) {
+          clearTimeout(timer);
+          checking = false;
+          admitted ??= performance.now();
+          onAdmitted?.();
+        } else if (kind === "CLOSED") {
+          refusal = "The venue refused the mesh subscription.";
+          socket.close();
+        } else if (kind === "NOTICE" && sub === "too many connections from your address") {
+          refusal = "The venue reached its connection limit for this network.";
+        } else if (kind === "NOTICE" && typeof sub === "string" && sub.startsWith("rate limit exceeded")) {
+          refusal = "The venue limited signaling traffic.";
+        } else if (kind === "EVENT") {
+          const raw = codec.receive(JSON.stringify(frame), seconds());
           if (!raw) return;
-          const message = JSON.parse(raw);
-          if (discoveryOnly && message.kind !== "announce") return;
-          recordSignal(mesh, message.kind === "announce", "received");
-          onMessage(message);
-        });
+          const received = JSON.parse(raw);
+          if (discoveryOnly && received.kind !== "announce") return;
+          recordSignal(mesh, received.kind === "announce", "received");
+          onMessage(received);
+        }
+      }
+
+      // A suspended Home Screen tab can resume with an apparently open
+      // socket. Refresh presence in place and reuse the admission
+      // deadline. Leave working RTC channels and any active backoff alone.
+      if (onRetry) {
+        const resume = () => {
+          if (stopped || checking || document.hidden || !socket || admitted === undefined) return;
+          checking = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => socket?.close(), 10_000);
+          socket.subscribe();
+        };
+        document.addEventListener("visibilitychange", resume, { signal });
+        window.addEventListener("online", resume, { signal });
       }
       connect();
     }

@@ -56,3 +56,38 @@ test("live resize sends immediately and keeps only the newest size while awaitin
   resize.update(1100, 720, 2);
   assert.equal(sent.length, 3);
 });
+
+test("the last fit survives a transient error, but a dead host never polls", async () => {
+  const sizes = [];
+  const fit = scheduleApplicationResize(async (...size) => {
+    sizes.push(size);
+    throw new Error("not ready");
+  }, 0);
+  fit.update(930, 562, 2);
+  fit.update(930, 562, 2); // Initial observer notification while awaiting the first reply.
+  await new Promise(setImmediate);
+  assert.deepEqual(sizes, [[1860, 1124, 2000], [1860, 1124, 2000]]);
+  fit.stop();
+});
+
+test("a lost reply cannot swallow a return drag or replay a resize after close", async () => {
+  const sizes = [];
+  let fail;
+  const fit = scheduleApplicationResize((...size) => {
+    sizes.push(size);
+    if (sizes.length === 1) return Promise.resolve();
+    return new Promise((_, reject) => { fail = reject; });
+  }, 0);
+  fit.update(930, 562, 2);
+  await new Promise(setImmediate);
+  fit.update(942, 562, 2);
+  fit.update(1030, 562, 2);
+  fit.update(930, 562, 2);
+  fail(new Error("lost reply"));
+  await new Promise(setImmediate);
+  assert.deepEqual(sizes.map(size => size[0]), [1860, 1884, 1860]);
+  fit.stop();
+  fail(new Error("closed"));
+  await new Promise(setImmediate);
+  assert.equal(sizes.length, 3);
+});

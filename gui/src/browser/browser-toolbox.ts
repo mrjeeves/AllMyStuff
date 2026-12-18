@@ -20,7 +20,10 @@ export function createToolboxClient(
       if (!payload) throw new Error("This Toolbox operation is unavailable.");
       const support = path === "support";
       return new Promise<unknown>((resolve, reject) => {
-        const timer = setTimeout(() => finish("The remote Toolbox did not respond."), 12000);
+        // Match the node's single-flight resize deadline. Other operations
+        // (including tool launches) can legitimately take much longer.
+        const timeout = (operation as { kind?: string } | null)?.kind === "resize_window" ? 1500 : 12000;
+        const timer = setTimeout(() => finish("The remote Toolbox did not respond."), timeout);
         function finish(error?: string, value?: unknown) {
           clearTimeout(timer);
           pending.delete(request);

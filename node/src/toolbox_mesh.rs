@@ -94,7 +94,13 @@ impl Mesh {
             toolbox: &self.toolbox,
             request: &request,
         };
-        tokio::time::timeout(Duration::from_secs(12), async {
+        // Resize is single-flight. A lost reply must not hold a whole drag
+        // behind the timeout used for launching tools and collecting reports.
+        let timeout = match operation {
+            ToolboxOperation::ResizeWindow { .. } => Duration::from_millis(1500),
+            _ => Duration::from_secs(12),
+        };
+        tokio::time::timeout(timeout, async {
             self.send_control(
                 node,
                 &ControlMessage::App(AppControl::Toolbox {

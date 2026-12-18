@@ -6,6 +6,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionBar, actionLabels, cardTargets, type DeviceAction } from "../device-map";
   import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
+  import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
@@ -14,7 +15,7 @@
   import { app } from "../store.svelte";
   import { performancePreferences } from "../performance-settings.svelte";
   import { isMobile } from "../tauri";
-  import { displayName, mediaColor, isAppNode, MEDIA, type MediaKind } from "../types";
+  import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode, VirtualRoom } from "../types";
   import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
@@ -78,6 +79,7 @@
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());
+  const totals = $derived(deviceTotals(graphNodes, app.backendConnected));
   $effect(() => {
     if (app.deviceStyles) for (const node of graphNodes) importAppearance(node);
   });
@@ -1374,7 +1376,7 @@
       <div class="node-info">
         <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
           {#if host}KVM · {displayName(host)}
-          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : n.summary?.os || "Device"}{/if}
+          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}{/if}
         </div>
         {#if st.inFleet}
           <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
@@ -1477,7 +1479,7 @@
   {#if !mobile}
     <div class="map-head">
       <strong>Devices</strong>
-      <span>{graphNodes.filter(n => n.online).length} online · {graphNodes.length} total</span>
+      <span>{totals.online} of {totals.total} online{#if totals.meshOnly} · {totals.meshOnly} mesh only{/if}</span>
       <div class="zoombar">
         <button
           class="zbtn"

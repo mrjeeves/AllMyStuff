@@ -7,7 +7,10 @@
   import KvmControls from "../KvmControls.svelte";
   import Displays from "./Displays.svelte";
   import Icon from "./Icon.svelte";
-  import { connectDisplay, type Item } from "./catalog";
+  import DeviceArt from "../DeviceArt.svelte";
+  import { deviceArt } from "../../device-appearance.svelte";
+  import { consoleChannels } from "../../device-map";
+  import { displayChoice, connectDisplay, type Item } from "./catalog";
 
   let { item }: { item: Item } = $props();
   let source = $state<string>();
@@ -29,21 +32,40 @@
 
 <section class="detail" aria-label="Details">
   <header>
-    <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
+    {#if item.page === "remote" && node}
+      <span class="remote-art"><DeviceArt art={deviceArt(node)} /></span>
+    {:else}
+      <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
+    {/if}
     <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
     {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
   </header>
   {#if item.page === "remote" && node}
     {#if access.remote}
       {#if streams.length}<small class="live">Streaming here · {streams.join(", ")}</small>{/if}
-      <strong>Choose a display</strong>
-      <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
-      <strong>Session mode</strong>
-      <div class="mode">
-        <button disabled={!access.control} aria-pressed={access.control && !viewOnly} onclick={() => viewOnly = false}>Control</button>
-        <button aria-pressed={viewOnly || !access.control} onclick={() => viewOnly = true}>View only</button>
-      </div>
-      <button class="btn primary" disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>Connect ↗</button>
+      {@const displays = displayChoice(node, source).inputs}
+      {@const channels = consoleChannels(access)}
+      {#if displays.length && node.online}
+        <strong>Choose a display</strong>
+        <div class="displays"><Displays {node} {source} choose={key => source = key} /></div>
+      {:else if !node.online}
+        <small>Reconnect this device to check available screens and controls.</small>
+      {:else}
+        <small>{node.summary?.os === "Browser" ? "This browser isn’t sharing its screen." : "No display is available."}
+          {channels ? "Available without video · " + channels : "Open the console to check for other sources."}</small>
+      {/if}
+      {#if node.online && access.control}
+        <strong>Session mode</strong>
+        <div class="mode">
+          <button aria-pressed={!viewOnly} onclick={() => viewOnly = false}>Control</button>
+          <button aria-pressed={viewOnly} onclick={() => viewOnly = true}>View only</button>
+        </div>
+      {:else if node.online}
+        <small>Mouse and keyboard control unavailable.</small>
+      {/if}
+      <button class="btn" class:primary={node.online} disabled={!node.online} onclick={() => connectDisplay(node, source, viewOnly)}>
+        {node.online ? "Connect ↗" : "Connect · Offline"}
+      </button>
     {/if}
     {#snippet shortcuts()}
       {#if item.kind === "KVMs" && access.sites}
@@ -118,6 +140,8 @@
   header,.buttons { display:flex; align-items:center; gap:.8em; }
   header { padding-bottom:1em; border-bottom:1px solid var(--line); }
   header div { min-width:0; flex:1; }
+  .remote-art { width:2.8em; flex:none; }
+  .detail > .btn:disabled { color:var(--ink-soft); background:var(--bg); border:1px solid var(--line); opacity:1; box-shadow:none; cursor:not-allowed; }
   header .symbol { color:var(--tone); }
   small { color:var(--ink-soft); font-size:.9em; }
   .live { color:var(--ok); }

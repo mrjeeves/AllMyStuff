@@ -156,7 +156,7 @@
         <div class="secret">{code}</div>
         <button class="link" onclick={() => copy(code)}>{copied ? "Copied" : "Copy ID"}</button>
         <p>On the PC, choose <strong>Use an ID instead</strong>. Enter the ID and click <strong>Add this phone</strong>.</p>
-        <details><summary>Can’t find Add phone?</summary>
+        <details><summary>Can’t find the phone option?</summary>
           <p>Go to <strong>Settings → Fleet → Claim a remote device</strong>. Enter this ID, choose <strong>Claim device</strong>, then <strong>Allow once and claim</strong> if asked.</p>
         </details>
       {/if}
@@ -228,7 +228,7 @@
           <Icon name="remote" size={22} />
           <div>
             <strong>{mobile ? "On your PC" : "Already have a fleet? On the owner PC"}</strong>
-            <span>Choose {#if mobile}<strong>Start a fleet</strong> or {/if}<strong>Overview → Add phone</strong>.</span>
+            <span>Choose {#if mobile}<strong>Start a fleet</strong> or {/if}<strong>Overview → Add device → Phone or tablet</strong>.</span>
             <span>Click <strong>I opened the app</strong>. Name the PC if asked.</span>
           </div>
         </div>
@@ -242,8 +242,8 @@
           </button>
           <button class="link" disabled={!app.canClaimDevice || busy} onclick={() => start(false)}>Use an ID instead</button>
         </div>
-        <details><summary>Can’t find Add phone?</summary>
-          <p>Open AllMyStuff on the PC that owns your fleet. If you see a code, tap <strong>Scan PC code</strong>.</p>
+        <details><summary>Can’t find the phone option?</summary>
+          <p>Use the PC that owns your fleet. In older versions, choose <strong>Add phone</strong>. If you see a code, tap <strong>Scan PC code</strong>.</p>
         </details>
       {/if}
     {/if}

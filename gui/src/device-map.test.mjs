@@ -1,6 +1,7 @@
+import { deviceTotals } from "./types.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actionBar, actionLabels, cardTargets, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
+import { browserProduct, consoleChannels, deviceCategory, systemLabel, actionBar, actionLabels, cardTargets, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
 import { controlForDevice, verifiedControls } from "./fleet-controls.ts";
 import { fleetGrid } from "./fleet-grid.ts";
 
@@ -165,4 +166,31 @@ test("fleet gears follow verified membership, never a name, untrusted advert or 
   assert.deepEqual([...verifiedControls(groups,[a,b])], [["direct:linked",a]]);
   assert.deepEqual([...verifiedControls([{key:"fleet:id:b",ids:["three"]}], [a,b])], [["fleet:id:b",b]]);
   assert.equal(verifiedControls(groups, []).size, 0);
+});
+
+test("browser form factor can travel without a user agent and overrides a nickname", () => {
+  for (const [ua,platform,touches,product] of [
+    ["iPhone Mobile", "iPhone", 5, "Phone"], ["Macintosh", "MacIntel", 5, "Tablet"],
+    ["Android Mobile", "Linux", 5, "Phone"], ["Android", "Linux", 5, "Tablet"],
+    ["Windows", "Win32", 0, "Browser"],
+  ]) {
+    assert.equal(browserProduct({ userAgent:ua, platform, maxTouchPoints:touches }), product);
+    assert.equal(deviceCategory("Browser", product, "Office"), product === "Browser" ? "Browsers" : "Phones");
+  }
+  assert.equal(deviceCategory("Browser", "", "My phone"), "Phones");
+  assert.equal(deviceCategory("windows 11", "", "Phone repair"), "Computers");
+  assert.equal(systemLabel("windows 11 (26300)"), "Windows 11 (26300)");
+  assert.equal(systemLabel("macOS"), "macOS");
+});
+
+test("video-free sessions advertise only the channels available to this viewer", () => {
+  assert.equal(consoleChannels({control:false,audio:false,clipboard:false}), "");
+  assert.equal(consoleChannels({control:true,audio:false,clipboard:true}), "Mouse & keyboard · Clipboard");
+});
+
+test("Overview and Devices count local connectivity and every AMS peer, excluding bare mesh signals", () => {
+  const self = {kind:"this",online:false};
+  const devices = [self, {app:true,online:true,kvm:{}}, {app:true,online:false}, {online:true,app:false}];
+  assert.deepEqual(deviceTotals(devices, true), {online:2, total:3, meshOnly:1});
+  assert.deepEqual(deviceTotals([self], false), {online:0, total:1, meshOnly:0});
 });

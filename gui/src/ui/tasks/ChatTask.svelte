@@ -12,6 +12,7 @@
   import ChatDetails from "./ChatDetails.svelte";
   import ChatOffer from "./ChatOffer.svelte";
   import ChatResource from "./ChatResource.svelte";
+  import ChatImageViewer from "./ChatImageViewer.svelte";
   import ChatAttachment from "./ChatAttachment.svelte";
   import ChatPhotoPicker from "./ChatPhotoPicker.svelte";
   import { preparePhotos } from "../../browser/chat-photos";
@@ -233,6 +234,7 @@
   let fileInput = $state<HTMLInputElement>();
   let selection: {thread:string; drafts:typeof inbox.attachments} | undefined;
   const drafts = $derived(inbox.attachments);
+  let pendingImage = $state.raw<PendingAttachment>();
   const pending = $derived(drafts[key] ?? []);
   const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || (isTauri() && !isMobile())) && !!key && (group || (!current?.room && !current?.unavailable)));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
@@ -450,7 +452,7 @@
 {#snippet avatar(t:Conversation)}
   <span class="avatar" class:group={t.kind==="group"} class:room={!!t.room}>
     {#if t.room}<Icon name="rooms"/>{:else if t.kind==="group"}<Icon name="sharing"/>{:else}{initials(t.title)}{/if}
-    {#if t.peers.some(p=>p.online)}<i></i>{/if}
+    {#if (t.key==="own" && app.backendConnected) || t.peers.some(p=>p.online)}<i></i>{/if}
   </span>
 {/snippet}
 
@@ -560,7 +562,7 @@
         {:else if current}
           {@render avatar(current)}
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
-            <small><span>{key==="own" ? current.hint : label(current)}</span> · {current.peers.filter(p=>p.online).length} online{current.room?" · Session chat":""}</small>
+            <small><span>{key==="own" ? current.hint : label(current)}</span> · {current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online{current.room?" · Session chat":""}</small>
           </div>
           {#if !current.room && current.unavailable!=="upgrade" && (isTauri() || app.browserWorkspace) && inbox.encryptedChat}
             <button class="btn small" aria-expanded={detailsOpen} title="People, shared media, files and saved messages" onclick={()=>detailsOpen=!detailsOpen}>Details</button>
@@ -600,7 +602,7 @@
             {/if}
             <div class="msg" data-id={m.id} class:mine class:first class:highlighted={highlighted===m.id}
               role="group" aria-label={m.name}
-              oncontextmenu={e=>{if(full&&!current?.inactive&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
+              oncontextmenu={e=>{if((e.target as Element).closest("dialog"))return;if(full&&!current?.inactive&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
               onpointerdown={e=>{if(e.pointerType==="touch"){const el=e.currentTarget;holding=setTimeout(()=>options(el,m),550);}}}
               onpointerup={()=>clearTimeout(holding)} onpointercancel={()=>clearTimeout(holding)} onpointermove={()=>clearTimeout(holding)}>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
@@ -694,13 +696,22 @@
         {#if selectedGroup}<small>{app.isMe(selectedGroup.host)?"Group owner":"Group chat"} · {selectedGroup.members.length} devices</small>{/if}
         {#if preparing}<small role="status">{preparing}</small>{/if}
         {#if canAttach && pending.length}
+          {#if pendingImage && pending.includes(pendingImage)}
+            <ChatImageViewer name={pendingImage.name} status="Attachment preview" close={() => pendingImage = undefined}
+              src={pendingImage.preview ? "data:image/jpeg;base64,"+pendingImage.preview : "data:image/png;base64,"+pendingImage.png}/>
+          {/if}
           <div class="pending">
             {#each pending as item,i}
-              <button disabled={busy} aria-label={"Remove "+item.name} title={"Remove "+item.name} onclick={()=>{drafts[key]=pending.filter((_,n)=>i!==n);error="";}}>
-                {#if item.preview}<img src={"data:image/jpeg;base64,"+item.preview} alt=""/>
-                {:else if item.png}<img src={"data:image/png;base64,"+item.png} alt=""/>{/if}
-                {#if !item.preview}<span>{item.name}</span>{/if} ×
-              </button>
+              <div>
+                {#if item.preview || item.png}
+                  <button title={"Preview " + item.name} aria-label={"Preview " + item.name} onclick={() => pendingImage = item}>
+                    <img src={item.preview ? "data:image/jpeg;base64,"+item.preview : "data:image/png;base64,"+item.png} alt=""/>
+                  </button>
+                {:else}
+                  <span>{item.name}</span>
+                {/if}
+                <button disabled={busy} aria-label={"Remove "+item.name} title={"Remove "+item.name} onclick={()=>{drafts[key]=pending.filter((_,n)=>i!==n);error="";}}>×</button>
+              </div>
             {/each}
           </div>
           <small aria-live="polite">{pending.length>1?pending.length+" attachments · ":""}{copying?"Saving "+copying+"…":app.browserWorkspace?"A copy stays in this browser. Keep the app open for downloads.":"A copy stays in Fleetfiles until you remove it."}</small>
@@ -750,7 +761,9 @@
   section{position:relative}
   .drop{pointer-events:none;position:absolute;inset:.65em;background:#121022ef;border:2px dashed var(--accent-ink);border-radius:1em;z-index:4;display:grid;place-content:center;font-size:1.2em;font-weight:650}
   .pending{display:flex;gap:.5em;overflow:auto}
-  .pending button:not(.btn){display:flex;gap:.5em;align-items:center;padding:.4em .75em;border-radius:.8em;background:var(--surface-2);flex:none}
+  .pending>div{display:flex;align-items:center;border-radius:.8em;background:var(--surface-2);flex:none}
+  .pending button{padding:.4em .65em;font-size:1em}
+  .pending span{padding-left:.75em}
   .pending span{max-width:16em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .pending img{width:3.2em;height:2.6em;object-fit:cover;border-radius:.4em}
   .space{border:1px solid #f4be544f;border-radius:1em;padding:.85em 1em;background:#f4be540a}
@@ -801,7 +814,7 @@
   strong,.preview,.tree span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   strong{letter-spacing:-.01em}
   .filters,.cluster,.reactions{display:flex;align-items:center;gap:.32em;max-width:100%}
-  .cluster{min-width:0}
+  .cluster,.bubble{min-width:0}
   .filters{margin:0 1.1em .4em;flex-wrap:wrap}
   .filters button,.reactions button{padding:.36em .78em;border-radius:1.5em;background:var(--surface-2);font-size:.88em;font-weight:600}
   .filters button[aria-pressed=true],.reactions button[aria-pressed=true]{color:var(--accent-ink);background:var(--accent-soft);box-shadow:inset 0 0 0 1px #f553a74a}

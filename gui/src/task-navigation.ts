@@ -31,7 +31,7 @@ export type ShortcutTarget = typeof shortcuts[number];
 export type Workspace = { mode: UiMode; task: TaskDestination; filter?: string };
 
 export const browserTaskFilters: Partial<Record<Page, string[]>> = {
-  remote: ["Computers", "KVMs"], sites: ["Available", "Fleet devices"], sharing: ["With you"],
+  remote: ["Computers", "Phones", "Browsers", "KVMs"], sites: ["Available", "Fleet devices"], sharing: ["With you"],
 };
 
 function validFilter(task: TaskDestination, filter?: string | null) {

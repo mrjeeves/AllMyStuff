@@ -111,7 +111,7 @@ Keep the PC and phone open together. The first QR code opens the web app.
 The second links your phone to your fleet and should stay private.
 
 1. **On the PC**, choose **Start a fleet** during setup. If you already have
-   a fleet, open **Overview → Add phone** on the computer that owns it.
+   a fleet, open **Overview → Add device → Phone or tablet** on the computer that owns it.
 2. **On the phone**, scan the first code with your camera or open
    [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to
    Home Screen**, then **open the new icon** and name the phone. A browser
@@ -127,7 +127,7 @@ The second links your phone to your fleet and should stay private.
    [Always On computer will send alerts](#chat-alerts-for-a-closed-browser).
 
 **No camera?** Choose **Use an ID instead** on both devices. Enter the
-phone's full private ID on the PC. If **Add phone** is missing, use
+phone's full private ID on the PC. If the phone option is missing, use
 **Settings → Fleet → Claim a remote device** on the PC and choose
 **Claim device**. A nine-digit Connect Number is for [Support](#support)
 or [Sharing](#connect-two-fleets) and cannot pair your phone.
@@ -152,7 +152,7 @@ Install and open AllMyStuff on both computers on the same trusted network.
 1. On the new computer, choose **Join my fleet → Make claimable**.
    If you skipped setup, open **Devices** and choose **Make claimable** on its own card.
 2. On the computer already in your fleet, choose the new computer under
-   **Overview → Needs attention**. You can also choose **Add device** from
+   **Overview → Needs attention**. You can also choose **Add device → Other device** from
    Overview or Remote control. If nothing is offering, this opens Fleet settings.
 3. Verify the device name and choose **Claim**. Check **Devices** to see
    it in your fleet. You can now use **Remote control** or **Terminal**.

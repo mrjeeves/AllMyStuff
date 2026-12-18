@@ -1340,7 +1340,7 @@ class AppStore {
     return owner?.label?.trim() ?? "";
   }
 
-  /** The display name for a mesh. The fleet mesh reads "<owner>'s Fleet" — the
+  /** The display name for a mesh. The fleet mesh reads "<owner>'s fleet" — the
    *  explicit fleet name if set, else the owner's name from the roster — so
    *  members and managers show the same label the owner does, sourced from the
    *  roster that always converges, not a backend network label that may not have
@@ -1349,7 +1349,7 @@ class AppStore {
     if (!net) return "";
     if (this.isFleetMesh(net)) {
       const name = this.fleetName || this.fleetOwnerName();
-      if (name) return `${name}'s Fleet`;
+      if (name) return `${name}'s fleet`;
     }
     if (this.isLocalClaimMesh(net)) return "Local";
     return networkDisplayName(net);
@@ -1606,6 +1606,7 @@ class AppStore {
   serviceInfo = $state<ServiceStatus | null>(null);
   /** A service install/start/stop/… is in flight (buttons disabled). */
   serviceBusy = $state(false);
+  serviceError = $state("");
   /** Whether closing / minimizing keeps the app in the tray. Null until read
    *  from the backend (the source of truth). */
   windowBehavior = $state<WindowBehavior | null>(null);
@@ -11184,15 +11185,18 @@ class AppStore {
     if (this.serviceBusy) return;
     this.serviceRead++;
     this.serviceBusy = true;
+    this.serviceError = "";
     try {
       const r = await action();
       if (!r.ok) {
-        this.toast("warn", r.output || `Couldn't ${label} the service`);
+        this.serviceError = r.output || "The service did not complete the request.";
+        this.toast("warn", this.serviceError);
       }
       // No toast on success — the Always On pane's status pill (Running/Stopped)
       // updates from readServiceStatus() below.
     } catch (e) {
-      this.toast("warn", `Couldn't ${label} the service: ${errMsg(e)}`);
+      this.serviceError = errMsg(e);
+      this.toast("warn", "Couldn’t " + label + " the service. " + this.serviceError);
     } finally {
       try { await this.readServiceStatus(); }
       finally { this.serviceBusy = false; }

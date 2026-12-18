@@ -60,6 +60,7 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import PublicClaimReview from "./PublicClaimReview.svelte";
   import RefreshProgress from "./RefreshProgress.svelte";
+  let navHidden = $state(false);
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import Icon from "./tasks/Icon.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
@@ -327,6 +328,7 @@
 <div class="shell" class:with-frame={frame.visible}>
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
+      {#if navHidden}<button class="btn restore-rail" title="Show navigation" aria-label="Show navigation" onclick={() => navHidden = false}>↓</button>{/if}
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
           <path d="M128 74 L77 165 M128 74 L181 160 M77 165 L181 160" />
@@ -408,7 +410,7 @@
   </header>
 
   <main class="stage">
-    <TasksWorkspace storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+    <TasksWorkspace bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor}>
       {#snippet devices()}
         <div class="workspace">
@@ -637,6 +639,11 @@
     min-width: 0;
     align-items: center;
     gap: 0.6rem;
+  }
+  .restore-rail { display:none; }
+  @media (max-width:800px) {
+    .brand .restore-rail { display:inline-flex; padding:0; width:2rem; height:2rem; justify-content:center; }
+    .restore-rail + .logo { display:none; }
   }
   .brandtext { white-space: nowrap; }
   .logo {

@@ -4,8 +4,9 @@
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
   import { humanBytes } from "../../types";
-  import { fleetfilesMaterialize, localFileOpen } from "../../tauri";
-  let { line, conversation }: {line:ChatLine;conversation:Conversation} = $props();
+  import ChatImageViewer from "./ChatImageViewer.svelte";
+  import { fleetfilesMaterialize, localFileOpen, localFilePreview } from "../../tauri";
+  let { line, conversation, large = false }: {line:ChatLine;conversation:Conversation;large?:boolean} = $props();
   const token = $derived("chat:" + line.id);
   const download = $derived(app.sharedDownloads[token]);
   const sender = $derived(app.isMe(line.author));
@@ -26,6 +27,64 @@
   let confirming = $state(false);
   let busy = $state(false);
   let error = $state("");
+
+  let expanded = $state(false);
+  let viewing = $state(false);
+  let original = $state("");
+  let previewStatus = $state("");
+  const image = $derived(original || "data:image/jpeg;base64," + line.attachment?.preview);
+
+  // Only read a full image on demand. Never turn a Chat thumbnail into
+  // an implicit download to the recipient's Downloads folder.
+  $effect(() => {
+    const file = line.attachment;
+    const browser = !!app.browserWorkspace;
+    const local = !browser && !home && download?.state === "done" ? download.note : undefined;
+    if (!viewing || !file?.preview || line.removed) return;
+    const id = line.id;
+    const peer = host;
+    let url = "";
+    const request = new AbortController();
+    const { signal } = request;
+    const mime = file.name.match(/\.(png|jpe?g|gif|webp|bmp)$/i)?.[1]?.toLowerCase();
+    previewStatus = "Thumbnail preview";
+    if (!browser && !home && !local) {
+      previewStatus = "Thumbnail preview · Download first for more detail";
+      return;
+    }
+    if (!mime || file.size > (browser ? 24 : 4) * 1024 ** 2) return;
+    previewStatus = "Loading original…";
+    void (async () => {
+      let source: string;
+      if (browser) {
+        const fetchImage = browserCommand("chat_attachment");
+        const blob = await fetchImage?.({id, peer, signal, preview:true, progress:() => {}});
+        if (signal.aborted || !(blob instanceof Blob)) return;
+        url = URL.createObjectURL(blob.slice(0, blob.size, "image/" + (mime === "jpg" ? "jpeg" : mime)));
+        source = url;
+      } else {
+        if (!local && /[\\/]/.test(id + file.name)) return;
+        const path = local ?? (await fleetfilesMaterialize("Desktop/Attachments/" + id + "--" + file.name)).path;
+        if (!path || signal.aborted) return;
+        const result = await localFilePreview(path);
+        if (signal.aborted || result.kind !== "image" || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(result.mime)) return;
+        source = "data:" + result.mime + ";base64," + result.data;
+      }
+      // A file may have been changed after it was downloaded. Keep the
+      // thumbnail visible unless the replacement can actually be decoded.
+      const probe = new Image();
+      probe.src = source;
+      await probe.decode();
+      if (!signal.aborted) original = source;
+    })().catch(() => { /* Keep the inline preview available offline. */ }).finally(() => {
+      if (!signal.aborted) previewStatus = original ? "Original image" : "Thumbnail preview";
+    });
+    return () => {
+      request.abort();
+      if (url) URL.revokeObjectURL(url);
+      original = "";
+    };
+  });
 
   async function open(){
     const file=line.attachment;
@@ -59,8 +118,22 @@
   {#if line.removed}
     <small>Attachment removed · {file.name}</small>
   {:else}
-    <div class="card">
-      {#if file.preview}<img src={"data:image/jpeg;base64,"+file.preview} alt={file.name} />{/if}
+    <div class="card" class:expanded={large || expanded}>
+      {#if file.preview}
+        <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
+          aria-expanded={large ? undefined : expanded} onclick={() => { if (large) viewing = true; else expanded = !expanded; }}>
+          <img src={"data:image/jpeg;base64,"+file.preview} alt={file.name} />
+        </button>
+        {#if large || expanded}
+          <div>
+            <button onclick={() => viewing = true}>Enlarge ↗</button>
+            {#if !large}<button onclick={() => expanded = false}>Collapse</button>{/if}
+          </div>
+        {/if}
+        {#if viewing}
+          <ChatImageViewer src={image} name={file.name} status={previewStatus} close={() => viewing = false}/>
+        {/if}
+      {/if}
       <div class="title">
         <svg width="22" height="26" viewBox="0 0 22 26" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 2h10l6 6v16H3z M13 2v6h6 M7 13h8 M7 17h6"/></svg>
         <div><strong>{file.name}</strong><small>{humanBytes(file.size)}{app.browserWorkspace?(sender?" · In browser":""):home?" · Fleetfiles":""}</small></div>
@@ -88,6 +161,12 @@
 
 <style>
   .card{display:grid;gap:.62em;width:min(17em,100%);min-width:min(12em,100%);font-size:.94em;white-space:normal;padding:.25em 0}
+  .card.expanded { width:min(32em,100%); }
+  .card .thumbnail { display:block; border:none; padding:0; border-radius:.65em; overflow:hidden; cursor:zoom-in; }
+  .thumbnail:hover { outline:2px solid var(--accent-ink); }
+  .thumbnail[aria-expanded=true] { cursor:zoom-out; }
+  .thumbnail img { display:block; }
+  .expanded img { max-height:45dvh; }
   .card>div{display:flex;gap:.55em;align-items:center;flex-wrap:wrap}
   .card .title{flex-wrap:nowrap;gap:.75em}
   .title svg{flex:none;opacity:.9}

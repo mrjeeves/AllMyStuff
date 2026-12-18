@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fleetManagement } from "../tauri";
+  import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
   import Icon from "./tasks/Icon.svelte";
   import KvmControls from "./KvmControls.svelte";
@@ -533,7 +534,7 @@
     {/if}
     {#if node.summary}
       <section class="stats">
-        <div class="stat"><span>System</span><b>{node.summary.os}</b></div>
+        <div class="stat"><span>System</span><b>{systemLabel(node.summary.os)}</b></div>
         {#if node.summary.product}
           <!-- The machine's model — what identifies a CEC customer's box; it
                rides presence from the far node's DMI product field. -->
@@ -541,7 +542,7 @@
         {/if}
         <div class="stat"><span>Chip</span><b>{node.summary.cpu}</b></div>
         <div class="stat"><span>Memory</span><b>{humanBytes(node.summary.ram_bytes)}</b></div>
-        <div class="stat"><span>Things</span><b>{node.summary.device_count}</b></div>
+        <div class="stat"><span title="Hardware reported by the last device scan">Inventory</span><b>{node.summary.device_count} {node.summary.device_count === 1 ? "item" : "items"}</b></div>
       </section>
     {/if}
 
@@ -787,7 +788,7 @@
       >
         <span class="stuff-chevron" class:open={stuffOpen} aria-hidden="true">▸</span>
         <h4 class="stuff-title">Its stuff</h4>
-        <span class="stuff-count">{caps.length} thing{caps.length === 1 ? "" : "s"}</span>
+        <span class="stuff-count">{caps.length} {caps.length === 1 ? "capability" : "capabilities"}</span>
       </button>
       {#if stuffOpen}
       {#each grouped as [media, list]}

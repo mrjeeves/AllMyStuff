@@ -26,6 +26,30 @@ export function normalizeAppearance(value: unknown): Appearance | undefined {
   return { icon, color: main, trim: main && color(item?.trim) };
 }
 
+// Advertise only the form factor, never the browser user agent or model.
+export function browserProduct(client = globalThis.navigator) {
+  if (!client) return "Browser";
+  const ua = client.userAgent;
+  if (/iPad|Tablet/i.test(ua) || (client.platform === "MacIntel" && client.maxTouchPoints > 1) ||
+      (/Android/i.test(ua) && !/Mobile/i.test(ua))) return "Tablet";
+  return /iPhone|iPod|Mobile/i.test(ua) ? "Phone" : "Browser";
+}
+
+export function deviceCategory(os = "", product = "", label = "") {
+  const browser = /^browser\b/i.test(os);
+  if (/\b(iOS|iPadOS|Android|iPhone|iPad|phone|tablet)\b/i.test(os + " " + product)
+    || (browser && !product && /phone|ipad|tablet/i.test(label))) return "Phones";
+  return browser ? "Browsers" : "Computers";
+}
+
+export function consoleChannels(access: { control:boolean; audio:boolean; clipboard:boolean }) {
+  return [access.control && "Mouse & keyboard", access.audio && "Audio", access.clipboard && "Clipboard"].filter(Boolean).join(" · ");
+}
+
+export function systemLabel(os = "") {
+  return os.replace(/^windows\b/i, "Windows");
+}
+
 export function defaultArt(description: string, kvm: boolean): Appearance {
   if (kvm) return { icon: /\bgo\b/i.test(description) ? "go" : /pro/i.test(description) ? "kvmlcd" : "kvm" };
   for (const [match, icon] of [

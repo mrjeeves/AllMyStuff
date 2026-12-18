@@ -2,12 +2,13 @@
   import type { ToolboxRun } from "../tauri";
   import { describeToolboxRun } from "../toolbox-progress";
 
-  let { run, title, waiting }: {
+  let { run, title, waiting, launcher = false }: {
+    launcher?: boolean;
     run: ToolboxRun;
     title: string;
     waiting?: { message: string; unavailable: boolean };
   } = $props();
-  const status = $derived(describeToolboxRun(run));
+  const status = $derived(describeToolboxRun(run, launcher));
   const pending = $derived(!run.result && !waiting?.unavailable);
 </script>
 

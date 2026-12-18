@@ -1,3 +1,4 @@
+import { deviceCategory, systemLabel } from "../../device-map";
 import { app, canonicalNodeId, consoleVideoLayoutKey } from "../../store.svelte";
 import { compareFleetDevices, fleetGroupForDevice, sharingConnectionGroup } from "../../fleet-groups";
 import { inFleetOrder, type FleetIdentity } from "../../fleet-order";
@@ -16,7 +17,7 @@ export type Action = keyof typeof actions;
 const actionPage: Record<Action, Page> = {
   map: "files", share: "sharing", host: "sites", use: "sites", help: "support", offer: "support",
 };
-export const kinds = ["Computers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks"] as const;
+export const kinds = ["Computers", "Phones", "Browsers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks"] as const;
 export type Kind = typeof kinds[number];
 
 export type Item = {
@@ -28,6 +29,7 @@ export type Item = {
   filter: string;
   group?: FleetIdentity;
   parent?: string;
+  subgroup?: Kind;
   node?: MeshNode;
   status?: string;
   live?: boolean;
@@ -97,17 +99,20 @@ export function catalog(locations: LocalFileLocation[]): Item[] {
   const hardware = [...app.hardwareKvms].sort(compareFleetDevices);
   const device = (node: MeshNode, parent?: Item): Item => {
     const kvm = app.isKvm(node);
-    const kind = kvm ? "KVMs" : "Computers";
+    const kind = kvm ? "KVMs" : deviceCategory(node.summary?.os, node.summary?.product, node.label);
     const target = kvm && app.kvmTargetNode(node);
     return {
       key: "remote:" + canonicalNodeId(node.id), title: displayName(node), node, kind,
-      page: "remote", filter: kind, group: parent?.group ?? fleetGroupForDevice(node), parent: parent?.key,
-      detail: kvm ? target ? "Attached to " + displayName(target) : "Hardware KVM" : node.summary?.os || "Computer",
+      page: "remote", filter: kind, subgroup: parent?.kind ?? kind, group: parent?.group ?? fleetGroupForDevice(node), parent: parent?.key,
+      detail: kvm ? target ? "Attached to " + displayName(target) : "Hardware KVM" : systemLabel(node.summary?.os) || "Computer",
       status: node.online ? "Online" : "Offline", live: node.online,
     };
   };
   const remote: Item[] = [];
   const nested = new Set<string>();
+  // Sort each fleet by form factor, keeping attached KVMs next to their host.
+  const category = (n: MeshNode) => deviceCategory(n.summary?.os, n.summary?.product, n.label);
+  computers.sort((a,b) => kinds.indexOf(category(a)) - kinds.indexOf(category(b)));
   for (const node of computers) {
     const parent = device(node);
     remote.push(parent);

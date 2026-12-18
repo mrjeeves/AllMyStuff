@@ -1,4 +1,12 @@
-import type { Capability } from "./types";
+import type { Capability, InventorySummary } from "./types";
+
+/** Browser capabilities_update can arrive after a full presence advert.
+ * Keep the latest validated readings without losing the detailed storage
+ * records that only travel in the full profile. Never mutate cached adverts. */
+export function currentInventory(advert: InventorySummary, latest?: InventorySummary): InventorySummary {
+  if (!latest) return advert;
+  return { ...advert, ...latest, product: latest.product || advert.product };
+}
 
 /** Mesh snapshots arrive as fresh JSON objects even when the records match. */
 export function sameMeshSnapshot(left: unknown, right: unknown): boolean {

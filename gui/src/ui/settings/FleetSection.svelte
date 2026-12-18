@@ -600,7 +600,7 @@
 
     {#if selfIsMember}
       <section class="block mfa-block">
-        <h4>🛡️ Fleet security · authenticator</h4>
+        <h4>🛡️ Fleet Security — Authenticator</h4>
         <p class="hint">
           Require an authenticator code when this device signs fleet changes.
         </p>
@@ -708,6 +708,7 @@
 </div>
 
 <style>
+  .mfa-block > .hint:first-of-type { margin-bottom: .85rem; }
   .fleet-venue summary { font-size:.85rem; font-weight:650; cursor:pointer; margin:.25rem 0; }
   .section {
     display: flex;

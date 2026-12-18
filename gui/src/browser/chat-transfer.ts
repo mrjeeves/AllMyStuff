@@ -20,7 +20,7 @@ export async function digest(file:Blob | ArrayBuffer) {
     hash.update(new Uint8Array(await file.slice(offset,offset+1048576).arrayBuffer()));
   return bytesToHex(hash.digest());
 }
-type Request={id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
+type Request={preview?:boolean;id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
 function save(file:Blob,name:string) {
   const a=document.createElement("a");
   a.href=URL.createObjectURL(file);
@@ -161,7 +161,7 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
       if(!send(peer,control,{t:"route",kind:"offer",route:{id:route,from,to,media:"generic"},video:[],audio:[]}))fail("The sender is offline.");
     });
   }
-  async function download({id,peer:host,signal,progress}:Request) {
+  async function download({id,peer:host,signal,progress,preview}:Request) {
     const scope=current();
     const line=await archive(scope.space,"readonly",db=>db.get(id));
     if(!line?.attachment || line.removed)throw Error("Attachment unavailable.");
@@ -177,7 +177,8 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
     if(!body || body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)throw Error("The attachment failed verification.");
     signal.throwIfAborted();
     if(scope.space!==current().space || (await archive(scope.space,"readonly",db=>db.get(id)))?.removed!==line.removed)throw Error("Attachment unavailable.");
-    save(body,line.attachment.name);
+    if (preview) return body;
+    return save(body,line.attachment.name);
   }
   return {receive,download};
 }

@@ -7,7 +7,7 @@
   import { untrack } from "svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { close, initial = "welcome" }: { close: () => void; initial?: "welcome" | "phone" } = $props();
+  let { close, initial = "welcome" }: { close: () => void; initial?: "welcome" | "phone" | "computer" } = $props();
   type Page = "welcome" | "join" | "phone" | "computer" | "solo";
   const offering = $derived(!app.inFleet && !!(app.localNode?.claimable || app.publicOffer));
   const connected = $derived(app.backendConnected && (app.browserWorkspace ? app.canClaimDevice : !!app.localNode && !!app.ownedFleet));
@@ -104,7 +104,7 @@
   <dialog use:modal aria-labelledby="fleet-heading" oncancel={e => { e.preventDefault(); void exit(); }}>
     <header>
       {#if page !== "welcome" && !app.inFleet}
-        <button class="back" disabled={busy} onclick={() => page === "join" ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
+        <button class="back" disabled={busy} onclick={() => (page === "join" || (page === "computer" && initial === "computer")) ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
           <Icon name="back" size={16}/> Back
         </button>
       {:else}
@@ -142,7 +142,7 @@
             <Icon name="remote" size={22}/>
             <span>Choose <strong>{app.localNode?.label || name}</strong> and click <strong>Claim</strong>.</span>
           </div>
-          <p>Already past setup? Open <strong>Overview → Add device</strong>.</p>
+          <p>Already past setup? Open <strong>Overview → Add device → Other device</strong>.</p>
           {#if app.publicOffer}<p>This offer ends after one claim or five minutes.</p>{/if}
           <button class="btn wide" disabled={busy} onclick={stopOffer}>Stop offering</button>
         {:else}

@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-bridge"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-inventory",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-cec-consent"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-cec-protocol",
  "serde",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-cec-protocol"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-graph"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-gui"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-inventory",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-inventory"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-node"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-bridge",
  "allmystuff-cec-consent",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-peer"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-graph",
  "base64 0.22.1",
@@ -273,7 +273,7 @@ version = "0.1.0"
 
 [[package]]
 name = "allmystuff-protocol"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-graph",
  "dirs 5.0.1",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-service"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-session"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "allmystuff-graph",
  "allmystuff-protocol",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "allmystuff-updater"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "dirs 5.0.1",
  "flate2",

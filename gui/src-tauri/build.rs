@@ -360,7 +360,7 @@ fn release_platform_name(triple: &str) -> Result<&'static str, String> {
 
 /// Download + extract `myownmesh-<platform>.{tar.gz,zip}` for `tag`,
 /// returning the path to the extracted binary. Shells out to `curl` +
-/// `tar` / `Expand-Archive` so the build needs no extra crates.
+/// `tar` so the build needs no extra crates.
 fn download_release_asset(tag: &str, staging: &Path) -> Result<PathBuf, String> {
     let triple = target_triple();
     let platform = release_platform_name(&triple)?;
@@ -384,39 +384,33 @@ fn download_release_asset(tag: &str, staging: &Path) -> Result<PathBuf, String> 
         return Err("downloaded archive is empty".into());
     }
 
-    if windows {
-        let out = Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command"])
-            .arg(format!(
-                "Expand-Archive -Force -Path '{}' -DestinationPath '{}'",
-                archive.display(),
-                staging.display()
-            ))
-            .output()
-            .map_err(|e| format!("Expand-Archive spawn failed: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "Expand-Archive failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
-    } else {
-        let out = Command::new("tar")
-            .arg("-xzf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(staging)
-            .output()
-            .map_err(|e| format!("tar spawn failed: {e}"))?;
-        if !out.status.success() {
-            return Err(format!(
-                "tar failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
-        }
+    // Windows ships bsdtar, which also reads zip. Pass paths as arguments:
+    // nested PowerShell can report success without extracting the executable.
+    // Never accept a previous build's executable from the same OUT_DIR.
+    let member = format!("myownmesh{}", exe_suffix());
+    let bin = staging.join(&member);
+    if bin.exists() {
+        fs::remove_file(&bin).map_err(|e| format!("remove stale {}: {e}", bin.display()))?;
     }
-
-    let bin = staging.join(format!("myownmesh{}", exe_suffix()));
+    // Git for Windows can put GNU tar (no zip support) first on PATH.
+    let tar = match (windows, env::var_os("SystemRoot")) {
+        (true, Some(root)) => PathBuf::from(root).join("System32").join("tar.exe"),
+        _ => PathBuf::from("tar"),
+    };
+    let out = Command::new(tar)
+        .arg(if windows { "-xf" } else { "-xzf" })
+        .arg(&archive)
+        .arg("-C")
+        .arg(staging)
+        .arg(&member)
+        .output()
+        .map_err(|e| format!("tar spawn failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tar failed extracting {member} from {asset}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
     if !bin.exists() {
         return Err(format!("extracted {asset} but myownmesh binary not found"));
     }
@@ -451,7 +445,8 @@ fn cargo_install(rev: &str, staging: &Path) -> Result<PathBuf, String> {
     } else {
         cmd.args(["--rev", rev]);
     }
-    cmd.args(["--bin", "myownmesh", "--locked", "--root"])
+    // --bin alone cannot disambiguate packages in the MyOwnMesh workspace.
+    cmd.args(["myownmesh", "--bin", "myownmesh", "--locked", "--root"])
         .arg(&root);
     let status = cmd
         .status()

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { consoleChannels } from "../device-map";
   // The remote console — a pikvm-style session for another machine,
   // shaped like a KVM's web console: the picture takes the whole pane and
   // one floating control bar rides over it, top-center. Every control
@@ -2410,7 +2411,19 @@
             <div class="screen empty">
               <div class="screen-glyph">🪟</div>
               <div class="screen-note">
-                Pick a video input from the Screens menu in the bar above.
+                {#if inputs.length}
+                  Choose a screen or camera here or in the toolbar.
+                  <div class="source-options">
+                    {#each inputs as input (input.id)}
+                      <button class="btn small" onclick={() => app.activateConsoleInput(input.id)}>{inputIcon(input)} {input.label}</button>
+                    {/each}
+                  </div>
+                {:else}
+                  No screen or camera is available.
+                {/if}
+                {#if consoleChannels(access)}
+                  <p>Available without video · {consoleChannels(access)}</p>
+                {/if}
               </div>
             </div>
           {/if}
@@ -3200,6 +3213,8 @@
     font-weight: 700;
     font-size: calc(1.05 * var(--ui-font-unit, 1rem));
   }
+  .source-options { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; margin:.7rem auto; pointer-events:auto; }
+  .screen-note p { margin:.5rem auto; color:var(--ink-soft); }
   .screen-note {
     color: #9a93b8;
     font-size: calc(0.82 * var(--ui-font-unit, 1rem));

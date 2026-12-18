@@ -17,12 +17,13 @@ function elapsedLabel(ms: number | undefined) {
   return String(Math.floor(seconds / 60)) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
-export function describeToolboxRun(run: ToolboxRun) {
+export function describeToolboxRun(run: ToolboxRun, launcher = false) {
   const lines = (run.result?.output ?? run.output ?? "").split(/[\r\n]+/)
     .map((line) => line.trim()).filter(Boolean).reverse();
   const elapsed = elapsedLabel(run.elapsed_ms);
   let detail = lines[0] ?? "";
   if (run.result) {
+    if (launcher && run.result.success) return { phase: "Opened", percent: null, detail, elapsed: "" };
     if (run.tool === "sfc") {
       detail = lines.find((line) => /^Windows Resource Protection\b/i.test(line)) ?? detail;
     }

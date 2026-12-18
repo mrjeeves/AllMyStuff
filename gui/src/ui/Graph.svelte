@@ -3,9 +3,10 @@
   import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
   import { canonicalNodeId } from "../device-presence";
-  import { SvelteMap, SvelteSet } from "svelte/reactivity";
+  import { MediaQuery, SvelteMap, SvelteSet } from "svelte/reactivity";
   import { actionBar, actionLabels, cardTargets, type DeviceAction } from "../device-map";
   import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
+  import { systemLabel } from "../device-map";
   import DeviceArt from "./DeviceArt.svelte";
   import DevicePicker from "./DevicePicker.svelte";
   import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
@@ -14,7 +15,7 @@
   import { app } from "../store.svelte";
   import { performancePreferences } from "../performance-settings.svelte";
   import { isMobile } from "../tauri";
-  import { displayName, mediaColor, isAppNode, MEDIA, type MediaKind } from "../types";
+  import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode, VirtualRoom } from "../types";
   import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
@@ -24,6 +25,8 @@
   // select (the device drawer opens from that). Everything below that touches
   // pointer behaviour is gated on this so desktop stays exactly as it was.
   const mobile = isMobile();
+  const coarsePointer = new MediaQuery("(pointer: coarse)");
+  const menuOnly = $derived(mobile || coarsePointer.current);
 
   // Viewport size tracked via ResizeObserver so the layout fits its container
   // (same approach as the MyOwnMesh NodeMap). We OBSERVE the outer canvas —
@@ -78,6 +81,7 @@
   // `standing()` as everything else, so an evicted device doesn't cling to
   // the graph on a stale advert.
   const graphNodes = $derived(graphFleetDevices());
+  const totals = $derived(deviceTotals(graphNodes, app.backendConnected));
   $effect(() => {
     if (app.deviceStyles) for (const node of graphNodes) importAppearance(node);
   });
@@ -772,7 +776,7 @@
       restartDevice: !kvm && (canConnect || app.canRestartDevice(n)),
       forget: n.kind !== "this" && !app.isMe(n.id),
     }, fallbackScreen);
-    const bar = actionBar(targets, barWidths.get(n.id) ?? 0, mobile);
+    const bar = actionBar(targets, barWidths.get(n.id) ?? 0, menuOnly);
     const hasMenu = bar.overflow.length > 0 || allowed || app.canUpdateAllMyStuff(n);
     return { ...bar, powerId: targets.power, targets, st, hasMenu };
   }
@@ -1374,7 +1378,7 @@
       <div class="node-info">
         <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
           {#if host}KVM · {displayName(host)}
-          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : n.summary?.os || "Device"}{/if}
+          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}{/if}
         </div>
         {#if st.inFleet}
           <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
@@ -1389,8 +1393,14 @@
           <span>{st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}</span>
         {/if}
       </div>
+      {#if bar.hasMenu}
+        <button class="cbtn node-gear" class:touch={menuOnly} title="Settings and more actions"
+          aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
+          onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
+      {/if}
     </div>
-    <div class="node-consoles" aria-busy={opening.has(n.id)} data-bar={n.id} use:measureBar class:touch={mobile}>
+    {#if !menuOnly}
+    <div class="node-consoles" aria-busy={opening.has(n.id)} data-bar={n.id} use:measureBar>
       {#each bar.visible as key (key)}
         {#if key === "power" && bar.powerId}
           <KvmPowerTooltip nodeId={bar.powerId} suppressed={kvmPowerMenu?.kvmId === bar.powerId}>
@@ -1409,12 +1419,8 @@
             onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
       {/each}
-      {#if bar.hasMenu}
-        <button class="cbtn node-gear" style:width="{bar.gear}px" title="Settings and more actions"
-          aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
-          onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
-      {/if}
     </div>
+    {/if}
     <!-- Grid and list rows reserve space for an open drawer. -->
     {#if st.self && st.app && !st.inFleet && !st.offering}
       <!-- Your own device, not in a fleet: offer it for adoption. -->
@@ -1477,7 +1483,7 @@
   {#if !mobile}
     <div class="map-head">
       <strong>Devices</strong>
-      <span>{graphNodes.filter(n => n.online).length} online · {graphNodes.length} total</span>
+      <span>{totals.online} of {totals.total} online</span>
       <div class="zoombar">
         <button
           class="zbtn"
@@ -1914,6 +1920,7 @@
     style:left="{nodeMenu.left}px"
     style:top={nodeMenu.above ? undefined : nodeMenu.edge + "px"}
     style:bottom={nodeMenu.above ? nodeMenu.edge + "px" : undefined}
+    class:touch={menuOnly}
     style:max-height="calc(100vh - {nodeMenu.edge + 8}px)">
     {#if mn}
       {@const bar = actionsFor(mn)}
@@ -2556,11 +2563,16 @@
     height:25px; padding:0; border:1px solid transparent; border-radius:6px;
     display:grid; place-items:center; color:#c4c2d9; background:transparent; cursor:pointer;
   }
-  .touch .cbtn,.touch :global(.trigger) { height:34px;max-width:40px; }
   .cbtn svg { width:16px; height:16px; }
   .node-consoles[aria-busy=true] .cbtn {cursor:progress;opacity:.65}
   .cbtn.power-on { color:#55e9b4; }
-  .node-gear { margin-left:auto; flex:none; color:#afaec6; background:#252436; }
+  .node-gear {
+    margin-left:auto; align-self:flex-end; flex:none; width:26px; height:26px;
+    color:#c4c2d9; background:#252436;
+  }
+  .node-gear.touch { width:42px; max-width:none; height:42px; border-radius:10px; }
+  .node-gear.touch svg { width:20px; height:20px; }
+  .node-menu.touch .nm-item { min-height:42px; flex-shrink:0; }
   .node-gear svg { width:15px;height:15px; }
   .cbtn:hover,.cbtn.active,.cbtn[aria-expanded=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
   .cbtn:disabled { opacity:.5; cursor:wait; }

@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { browseFleet, connectManagedDevice, rememberRoute, takeManagedTarget, type ManagedPage as Page } from "../../managed-controls.svelte";
   import { app } from "../../store.svelte";
-  import { fleetManagement } from "../../tauri";
+  import { fleetManagement, fleetMfaDisable, fleetMfaStatus } from "../../tauri";
 
   import Icon from "../tasks/Icon.svelte";
   import { canonicalNodeId } from "../../device-presence";
@@ -28,6 +28,9 @@
   let code = $state("");
   let include = $state(false);
   let candidate = $state<Contact | null>(null);
+  let securityCode = $state("");
+  const localBridge = $derived(app.isMe(gateway));
+  const needsCode = $derived(localBridge && app.fleetMfaEnrolled);
   let offer = $state("");
   let adding = $state(false);
   let removing = $state("");
@@ -115,7 +118,7 @@
   }
   function resetForm() {
     adding = include = false;
-    code = removing = "";
+    securityCode = code = removing = "";
     candidate = action = null;
   }
   async function browse(next: Link[]) {
@@ -149,9 +152,40 @@
   function scrollToDetails() {
     panel?.querySelector(".selected")?.scrollIntoView({ block:"nearest" });
   }
+  async function reviewGrant() {
+    const contact = await fleetManagement<Contact>({kind:"preview",code});
+    if (localBridge) {
+      const security = await fleetMfaStatus();
+      if (security.no_fleet || security.externally_managed == null) {
+        throw Error("Couldn’t check Authenticator. Check Always On and update this device before granting access.");
+      }
+      app.fleetMfaEnrolled = security.enrolled;
+      app.fleetExternallyManaged = security.externally_managed;
+    }
+    candidate = contact;
+  }
+
+  // A manager code is an invitation, never a custody credential. Keep the
+  // verified removal separate from any request that can leave this machine.
+  async function turnOffAuthenticator() {
+    if (!needsCode || !securityCode.trim() || !candidate || !owner) return;
+    try {
+      await fleetMfaDisable(securityCode.trim());
+      app.fleetMfaEnrolled = false;
+      note = "Authenticator turned off. Review the grant to finish.";
+      await app.loadFleetMfa();
+    } finally {
+      securityCode = "";
+    }
+  }
+
   function change(edit: Record<string, unknown>, host = gateway) {
     void run(async () => {
-      await fleetManagement({kind:"settings", gateway:host, edit});
+      try {
+        await fleetManagement({kind:"settings", gateway:host, edit});
+      } finally {
+        if (app.isMe(host)) await app.loadFleetMfa();
+      }
       resetForm();
       await list();
       note = edit.op === "remove" ? "Access removed. Existing membership changes remain." : "Saved.";
@@ -198,6 +232,7 @@
         note = "Bridge moved to " + hostName(target) + ". Reconnect any open sessions.";
       } finally {
         operation = "";
+        await app.loadFleetMfa();
         await list();
         void app.refreshNetworks();
       }
@@ -206,6 +241,7 @@
 </script>
 
 <details class="managers" bind:this={panel} bind:open ontoggle={(e) => {
+  if (!e.currentTarget.open) securityCode = "";
   if (e.currentTarget.open && !busy && !route.length) {
     loaded = false;
     select(mode);
@@ -341,6 +377,19 @@
               <p>Ask them to open Fleet → External managers → Fleets we manage and make a code.</p>
             {:else}
               <strong>{candidate.name || "Unnamed fleet"}</strong>
+              {#if needsCode}
+                <div class="security-warning" role="alert">
+                  <strong>Turn off Authenticator to allow external management</strong>
+                  <p>This device must sign fleet changes without a code. Authenticator will stay disabled while it hosts external access. Turning it off is a separate step, even if you cancel the grant.</p>
+                  <label>Current Authenticator or recovery code
+                    <input class="field" type="password" autocomplete="one-time-code" bind:value={securityCode} disabled={busy} />
+                  </label>
+                </div>
+              {:else if !localBridge}
+                <p class="pending">If Authenticator is on at {hostName(gateway)}, turn it off there first. Its code stays on that device.</p>
+              {:else}
+                <p>Authenticator stays off on this device while it hosts external management.</p>
+              {/if}
               <small>Confirm this identity with their owner · {fingerprint(candidate)}</small>
               <p>Trust this fleet’s owners with Remote Control, Terminal, files, Sites and device management. They can add or remove devices and managers. Only your owners can change ownership or external access.</p>
               <label class="check"><input type="checkbox" bind:checked={include} />Include their managers</label>
@@ -348,10 +397,12 @@
             {/if}
             <div class="line end">
               <button disabled={busy} onclick={resetForm}>Cancel</button>
-              {#if candidate}
+              {#if candidate && needsCode}
+                <button class="danger" disabled={busy || !securityCode.trim()} onclick={()=>run(turnOffAuthenticator)}>Turn off Authenticator</button>
+              {:else if candidate}
                 <button class="primary" disabled={busy} onclick={()=>change({op:"add",code,include,device_access:true})}>Grant manager access</button>
               {:else}
-                <button class="primary" disabled={!code.trim() || busy} onclick={()=>run(async()=>{candidate=await fleetManagement<Contact>({kind:"preview",code});})}>Review fleet</button>
+                <button class="primary" disabled={!code.trim() || busy} onclick={()=>run(reviewGrant)}>Review fleet</button>
               {/if}
             </div>
           </div>
@@ -487,7 +538,9 @@
   .on {color:var(--ok)}
   .on::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;vertical-align:2px;margin-right:6px}
   .computer {color:#ba9bff;display:flex;align-items:center;padding:7px;border-radius:10px;background:var(--violet-soft)}
-  .pending {color:var(--warn)}
+  .security-warning { display:grid; gap:8px; border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);
+    background:color-mix(in srgb,var(--warn) 7%,transparent); padding:12px; border-radius:10px; }
+  .security-warning strong,.pending {color:var(--warn)}
   .danger {color:#ff969d}
   [aria-live] {color:#66e2cf}
   [aria-live]:empty {display:none}

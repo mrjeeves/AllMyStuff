@@ -1364,6 +1364,38 @@ pub fn start_transfer_walk(
     Ok(rx)
 }
 
+/// Read a verified Chat original in the viewer's OS session. This helper
+/// isn't a remote file command. Binary IPC avoids base64 copies of photos.
+pub fn read_chat_image(path: &str, size: u64, sha256: &str) -> Result<Vec<u8>, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let path = std::path::Path::new(path);
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or_default();
+    if !matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "avif" | "heic" | "heif"
+    ) || size > 64 * 1024 * 1024
+    {
+        return Err("Unsupported photo or too large to display.".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() != size {
+        return Err("The downloaded photo has changed.".into());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(size + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 != size || format!("{:x}", Sha256::digest(&bytes)) != sha256 {
+        return Err("The downloaded photo has changed.".into());
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1384,6 +1416,24 @@ mod tests {
             out.push(ev);
         }
         out
+    }
+
+    #[test]
+    fn chat_preview_reads_full_photos_and_rejects_changed_downloads() {
+        use sha2::{Digest, Sha256};
+        let dir = tempdir("chat-image");
+        let photo = dir.join("Image.JPG");
+        let bytes = vec![1u8; 4 * 1024 * 1024 + 1];
+        let hash = format!("{:x}", Sha256::digest(&bytes));
+        std::fs::write(&photo, &bytes).unwrap();
+        let path = photo.to_str().unwrap();
+        let size = bytes.len() as u64;
+        assert_eq!(read_chat_image(path, size, &hash).unwrap(), bytes);
+        assert!(read_chat_image(path, size, &"0".repeat(64)).is_err());
+        assert!(read_chat_image(path, size + 1, &hash).is_err());
+        assert!(read_chat_image(path, 64 * 1024 * 1024 + 1, &hash).is_err());
+        std::fs::remove_file(photo).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     fn tempdir(tag: &str) -> PathBuf {

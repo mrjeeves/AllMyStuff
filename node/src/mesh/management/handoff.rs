@@ -386,6 +386,11 @@ impl Mesh {
             }
             Handoff::Check { plan } => {
                 plan.validate(home, &roles)?;
+                // Refuse before the source releases its grant. The target
+                // checks again under its edit lock just before committing.
+                if plan.grant {
+                    self.check_signer(home, &roles).await?;
+                }
                 plan.land(&mut book)?;
                 Ok(Value::Null)
             }
@@ -434,6 +439,9 @@ impl Mesh {
                 plan.validate(home, &roles)?;
                 let mut book = load(home)?;
                 if plan.land(&mut book)? {
+                    if plan.grant {
+                        self.check_signer(home, &roles).await?;
+                    }
                     save(&book)?;
                 }
                 drop(guard);

@@ -1,6 +1,6 @@
 import { CAP_TAG_ALLMYSTUFF, type Capability } from "../types";
 
-import type { Appearance } from "../device-map";
+import { browserProduct, type Appearance } from "../device-map";
 import type { RouteModule } from "./browser-route-transport";
 export const AMS_PRESENCE_CHANNEL = "allmystuff/presence/v1";
 
@@ -52,6 +52,7 @@ export function browserPresence(identity: BrowserIdentity, boot: number) {
   }));
   if (!profile) throw new Error("Could not generate the browser device profile.");
   const payload = JSON.parse(profile);
+  payload.summary.product = browserProduct();
   payload.art = appearances.get(identity.displayId);
   if (identity.chatFleet) payload.chat_fleet = identity.chatFleet;
   return { kind: "channel" as const, channel: AMS_PRESENCE_CHANNEL, payload };

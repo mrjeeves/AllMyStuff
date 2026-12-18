@@ -46,6 +46,8 @@
     eye: "M2 12q10-15 20 0-10 15-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
     copy: "M8 8h13v13H8z M5 16H3V3h13v2",
     add: "M12 4v16M4 12h16",
+    Phones: "M6 2h12v20H6z M11 19h2",
+    Browsers: "M2 4h20v16H2z M2 9h20 M5 6.5h1 M8 6.5h1",
     Tasks: "M4 12h16m-7-7 7 7-7 7",
   };
   const aliases: Record<string, string> = { device: "remote", networking: "mesh", Computers: "remote", Folders: "files", Shares: "sharing",

@@ -3,7 +3,7 @@
   import qrcode from "qrcode-generator";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
-  import { claimFor, phoneId, phoneInvite, readInvite } from "../../phone-setup";
+  import { claimFor, pairingDigits, phoneId, phoneInvite, readInvite } from "../../phone-setup";
   import Icon from "./Icon.svelte";
 
   let { close, back, otherComputer }: {
@@ -144,7 +144,7 @@
       <div class="buttons"><button class="btn primary" onclick={close}>Done</button></div>
     {:else if otherOwner}
       <h2 id="phone-title">Use your fleet’s owner PC</h2>
-      <p>Open AllMyStuff there. Choose <strong>Overview → Add phone</strong>.</p>
+      <p>Open AllMyStuff there. Choose <strong>Overview → Add device → Phone or tablet</strong>.</p>
     {:else if !available}
       <h2 id="phone-title">Waiting for this PC to connect…</h2>
     {:else if step === "install"}
@@ -195,9 +195,13 @@
               <h2 id="phone-title">{manual ? "Use a private ID" : "Scan in AllMyStuff"}</h2>
               <p>In the Home Screen app, tap <strong>{manual ? "Use an ID instead" : "Scan PC code"}</strong>.</p>
               <label for="phone-id">{manual ? "Full ID from your phone" : "6 digits from your phone"}</label>
-              <input id="phone-id" bind:value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
+              <input id="phone-id" value={text} class:digits={!manual} autocomplete="off" spellcheck="false"
                 inputmode={manual ? "text" : "numeric"} placeholder={manual ? "xxxx-xxxx-…" : "••• •••"}
-                oninput={() => error = ""} />
+                oninput={({ currentTarget }) => {
+                  if (!manual) currentTarget.value = pairingDigits(currentTarget.value);
+                  text = currentTarget.value;
+                  error = "";
+                }} />
               {#if !manual}
                 <div class="expiry" class:soon={remaining <= 30}>
                   <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
@@ -206,8 +210,8 @@
               {/if}
             </div>
           </div>
-          {#if text && !valid && (manual || /[^\d\s]/.test(text) || value.length > 6)}
-            <p role="alert">{manual ? "Check all 26 letters and numbers." : "Enter six digits."}</p>
+          {#if manual && text && !valid}
+            <p role="alert">Check all 26 letters and numbers.</p>
           {/if}
           <p class="notice">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>

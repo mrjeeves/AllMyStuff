@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
-  import { displayName } from "../../types";
+  import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
@@ -29,7 +29,12 @@
   import Icon from "./Icon.svelte";
   import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
 
-  let { storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
+  import { graphFleetDevices } from "../../fleet-groups";
+  import DeviceArt from "../DeviceArt.svelte";
+  import { deviceArt } from "../../device-appearance.svelte";
+
+  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
+    navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
@@ -38,7 +43,7 @@
   const storageNotice = $derived(storageAttention?.message);
 
   const filters: Partial<Record<Page,string[]>> = app.browserWorkspace ? browserTaskFilters : {
-    remote: ["Computers","KVMs"],
+    remote: browserTaskFilters.remote,
     sites: ["Mapped","Available","Hosted","Local ports"], sharing: ["By you","With you"],
   };
   const page = $derived(app.taskLocation.page);
@@ -71,12 +76,19 @@
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
   const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item));
-  const computers = $derived(items.filter(item => item.kind === "Computers"));
+  const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
+  const options = $derived((filters[page] ?? []).filter(option =>
+    page !== "remote" || filter === option || available.some(item => item.filter === option)));
   const filtered = $derived(available.filter(item => filter === "All" || item.filter === filter));
   const visible = $derived(filtered.slice(0, limit));
   const active = $derived(visible.find(item => item.key === selected) ?? visible[0]);
   const alerts = $derived(items.filter(item => item.warning));
+  const toolboxAlert = $derived.by(() => {
+    const [first, ...others] = toolbox.alerts;
+    if (!first) return "";
+    return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
+  });
   const alertCount = $derived(
     app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
       + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
@@ -193,12 +205,20 @@
   }
 
   let showPhone = $state(false);
-  let setupPage = $state<"welcome" | "phone" | null>(null);
+  let setupPage = $state<"computer" | "phone" | null>(null);
+
+  let picker: HTMLDialogElement;
+  const offerPhone = $derived((app.browserWorkspace || isTauri()) && !isMobile() && (!app.inFleet || app.isFleetOwner));
 
   function addDevice() {
-    if (app.browserWorkspace && !isMobile() && !app.inFleet && app.canClaimDevice && !app.claimables.length) setupPage = "welcome";
+    if (offerPhone) picker.showModal();
+    else addOtherDevice();
+  }
+
+  function addOtherDevice() {
+    if (app.browserWorkspace && !isMobile() && !app.inFleet && app.canClaimDevice && !app.claimables.length) setupPage = "computer";
     else if (!app.browserWorkspace && app.claimables.length) app.openClaim();
-    else if (isTauri() && !isMobile() && app.ownedFleet && !app.inFleet) setupPage = "welcome";
+    else if (isTauri() && !isMobile() && app.ownedFleet && !app.inFleet) setupPage = "computer";
     else app.openSettings("fleet");
   }
 
@@ -244,7 +264,7 @@
       if (dragged && e.detail) {
         e.preventDefault();
         e.stopPropagation();
-      } else {
+      } else if (!(e.target instanceof Element && e.target.closest(".rail-actions"))) {
         expanded = false;
       }
       dragged = false;
@@ -252,6 +272,7 @@
     function reset() {
       start = undefined;
       pull = null;
+      navHidden = false;
       expanded = false;
     }
     const listeners = new AbortController();
@@ -290,9 +311,14 @@
 {#if expanded}
   <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
 {/if}
-<aside>
+<aside class:hidden={navHidden}>
   <div class="task-rail" use:pullNavigation class:expanded class:dragging={pull !== null}
     style:--pull-width={pull === null ? null : pull + "px"}>
+  <div class="rail-actions">
+    <button title="Hide navigation" aria-label="Hide navigation" onclick={() => { expanded = false; navHidden = true; app.netMenuOpen = false; }}>↑</button>
+    <button title={expanded ? "Hide labels" : "Show labels"} aria-label={expanded ? "Hide labels" : "Show labels"}
+      aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? "←" : "→"}</button>
+  </div>
   <nav aria-label="Tasks">
     {#each primaryTasks as section}
       <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
@@ -327,7 +353,11 @@
     {#if health.alerts.length}
       <i class="toolbox-icon" class:issue={health.issue} aria-hidden="true">⚒︎</i>
     {:else}
-      <Icon name="device" />
+      {#if app.localNode}
+        <span class="rail-art"><DeviceArt art={deviceArt(app.localNode)} /></span>
+      {:else}
+        <Icon name="device" />
+      {/if}
     {/if}
     <span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
   </button>
@@ -353,9 +383,9 @@
         <div>
           <h1>{pages[page]}{#if page === "remote"}<RemoteHelp />{/if}</h1>
           {#if page === "home"}
-            <button class="online" onclick={() => navigate("remote","Computers")}>
-              <span class:live={computers.some(item => item.live)}>●</span>
-              {computers.filter(item => item.live).length} of {computers.length} computers online <Icon name="next" size={12} />
+            <button class="online" onclick={() => navigate("devices")}>
+              <span class:live={totals.online > 0}>●</span>
+              {totals.online} of {totals.total} Devices online <Icon name="next" size={12} />
             </button>
           {/if}
         </div>
@@ -368,9 +398,6 @@
           </label>
         {/if}
         {#if page === "home" || page === "remote"}
-          {#if page === "home" && (app.browserWorkspace || isTauri()) && !isMobile() && (!app.inFleet || app.isFleetOwner)}
-            <button class="btn" aria-haspopup="dialog" disabled={!app.canClaimDevice} onclick={() => showPhone = true}>Add phone</button>
-          {/if}
           <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sites" && !app.browserWorkspace}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
@@ -434,7 +461,8 @@
                 {#if app.browserWorkspace}
                   {@render alert("Browser checks",health.description,() => navigate("device"))}
                 {:else}
-                  {@render alert("Local Toolbox",health.description,() => { remember("toolbox"); app.openToolbox(); })}
+                  {@render alert("Local Toolbox", toolboxAlert,
+                    () => { remember("toolbox"); app.openToolbox(); }, "alert", toolbox.description)}
                 {/if}
               {/if}
               {#if !alertCount}
@@ -480,7 +508,7 @@
           <section class="index">
             {@render search("Search " + pages[page].toLowerCase())}
             <div class="task-filters">
-              {#each ["All", ...(filters[page] ?? [])] as option}
+              {#each ["All", ...options] as option}
                 <button aria-pressed={filter === option} onclick={() => chooseFilter(option)}>
                   {option} <span>{option === "All" ? available.length : available.filter(item => item.filter === option).length}</span>
                 </button>
@@ -488,11 +516,19 @@
             </div>
             <div class="rows">
               {#each visible as item, i}
-                {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
+                {@const newGroup = visible[i-1]?.group?.key !== item.group?.key}
+                {#if item.group && newGroup}<h3>{item.group.label}</h3>{/if}
+                {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
+                  <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
+                {/if}
                 <button class="row" class:selected={item === active} aria-pressed={item === active}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
                   onclick={() => { selected = item.key; remember(item.key); if (viewport && viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
-                  <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
+                  {#if page === "remote" && item.node}
+                    <span class="remote-art"><DeviceArt art={deviceArt(item.node)} /></span>
+                  {:else}
+                    <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
+                  {/if}
                   <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
                 </button>
@@ -536,12 +572,25 @@
     <kbd>/</kbd>
   </label>
 {/snippet}
-{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" | "rooms" = "alert")}
-  <button onclick={open} title={message} class:accent={icon !== "alert"}>
+{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" | "rooms" = "alert", detail = message)}
+  <button onclick={open} title={detail} class:accent={icon !== "alert"}>
     <Icon name={icon} />
     <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
   </button>
 {/snippet}
+
+<dialog class="picker" bind:this={picker} aria-labelledby="add-heading">
+  <h2 id="add-heading">Add device</h2>
+  <button class="choice" disabled={!app.canClaimDevice} onclick={() => { picker.close(); showPhone = true; }}>
+    <span><DeviceArt art={{icon:"phone"}} /></span>
+    <strong>Phone or tablet<small>Scan a code or use a private ID</small></strong><Icon name="next" />
+  </button>
+  <button class="choice" onclick={() => { picker.close(); addOtherDevice(); }}>
+    <span><DeviceArt art={{icon:"desktop"}} /></span>
+    <strong>Other device<small>Link a computer, KVM or browser</small></strong><Icon name="next" />
+  </button>
+  <button class="btn" onclick={() => picker.close()}>Cancel</button>
+</dialog>
 
 {#if setupPage}
   <FleetSetup initial={setupPage} close={() => setupPage = null} />
@@ -554,6 +603,9 @@
   .tasks { display:flex; flex:1; min-width:0; background:var(--bg); }
   .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
+  .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
+  .rail-art { width:1.45em; flex:none; }
+  .remote-art { width:2em; flex:none; }
   .row > span:first-child,.recent .symbol { color:var(--tone); }
   .tasks :global(:is([data-kind=Folders],[data-kind=Drives],[data-kind=map])) { --tone:var(--m-storage); }
   .tasks :global(:is([data-kind=Services],[data-kind=share],[data-kind=Shares])) { --tone:var(--c-share-ink); }
@@ -565,7 +617,21 @@
   .dismiss-nav { display:none; }
   aside { flex:none; width:13em; padding:1.15em .75em .6em; display:flex; flex-direction:column; gap:1em;
     background:var(--surface); border-right:1px solid var(--line); }
-  nav { display:grid; gap:.2em; overflow:auto; margin-bottom:auto; }
+  nav { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:.2em;
+    min-height:0; overflow-x:hidden; overflow-y:auto; margin-bottom:auto; }
+  .rail-actions { display:none; }
+  .picker { width:min(24rem,94vw); margin:auto; padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem;
+    background:var(--surface); color:var(--ink); }
+  .picker::backdrop { background:#0009; }
+  .picker h2 { margin:0 0 .95rem; font-size:1.3rem; }
+  .choice { display:flex; align-items:center; gap:.7rem; width:100%; margin:.8rem 0; padding:.75rem;
+    border:1px solid var(--line); border-radius:.75rem; background:var(--bg); color:var(--ink); text-align:left; }
+  .choice:disabled { opacity:.58; cursor:not-allowed; }
+  .choice:hover:enabled { border-color:var(--accent); }
+  .choice span { width:2.25rem; }
+  .choice strong { flex:1; }
+  .choice small { display:block; margin-top:.2rem; font-weight:400; }
+  .alerts .description small { white-space:normal; overflow-wrap:anywhere; }
   nav button,.local,.meshes button,.online,.row,.alerts button,.recent button,.action {
     display:flex; gap:.7em; align-items:center; text-align:left; font-size:inherit; font-weight:500;
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
@@ -583,7 +649,7 @@
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
   .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
     width:min(19rem,85vw); max-height:max(7rem,calc(100dvh - 17rem)); }
-  .local span,.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
+  .local span:not(.rail-art),.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
@@ -595,6 +661,10 @@
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }
   h3 { font-size:1em; margin:1.1em 0 .4em .45em; color:var(--ok); }
+  @media (max-height: 780px) {
+    nav button { padding-block:.55em; }
+    aside { padding-block:.6em; gap:.65em; }
+  }
   .online { font-size:.89em; padding:.48em 0 0; gap:.45em; }
   .online:hover { color:var(--ink); }
   .action { color:var(--accent-ink); border:1px solid color-mix(in srgb,var(--accent) 58%,transparent); background:var(--accent-soft); padding:.7em 1em; gap:.4em; }
@@ -650,10 +720,14 @@
     .rows { max-height:35dvh; overflow:auto; }
   }
   @media (max-width:800px) {
+    aside.hidden { display:none; }
+    .rail-actions { display:flex; margin:0 -.45em; justify-content:space-evenly; }
+    .rail-actions button { padding:0; flex:1; min-height:2.2rem; font-size:1.2rem; color:var(--ink); background:transparent; border:none; border-radius:.45rem; }
+    .rail-actions button:hover { background:var(--surface-2); }
     aside { width:4.5em; padding:0; position:relative; border:0; }
     .task-rail {
       --wide: min(15.5em, 84vw);
-      display:flex; flex-direction:column; gap:1em; padding:.6em;
+      display:flex; flex-direction:column; gap:.45em; padding:.6em;
       position:absolute; inset:0 auto 0 0; z-index:20;
       width:4.5em; background:var(--surface); border-right:1px solid var(--line);
       touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none;
@@ -669,7 +743,7 @@
     .task-rail :global(svg) { flex:none; }
     .task-rail:not(.expanded,.dragging) {
       & :is(nav button,.local,.meshes .net) { justify-content:center; }
-      & :is(nav button,.local,.meshes .net) > span, & .meshes .net :global(svg:last-child) { display:none; }
+      & :is(nav button,.local,.meshes .net) > span:not(.rail-art), & .meshes .net :global(svg:last-child) { display:none; }
       & .incoming { position:absolute; right:.25em; top:.25em; font-size:.7em; }
     }
     @media (prefers-reduced-motion:no-preference) {

@@ -399,6 +399,11 @@ export async function watchLocalDirectory(
   };
 }
 
+export async function chatImage(path: string, size: number, sha256: string, id?: string): Promise<Blob> {
+  const bytes = await requiredInvoke<ArrayBuffer>("chat_image", {path, size, sha256, id});
+  return new Blob([bytes]);
+}
+
 export function localFilePreview(path: string): Promise<LocalFilePreview> {
   return isTauri() || browserCommand("local_file_preview")
     ? requiredInvoke<LocalFilePreview>("local_file_preview", { path })
@@ -2068,14 +2073,19 @@ export async function watchFiles(
  *  Downloads folder. Returns the destination path; completion lands as
  *  `allmystuff://file-saved`. Call *before* `fileSend`-ing the read so
  *  the first chunk can't race the registration. */
+export function cachedChatPhoto(id: string, save: boolean, folder?: string): Promise<{cached: boolean; path?: string} | null> {
+  return requiredInvoke("chat_action", {payload:{action:"photo_cache", id, save, folder}});
+}
+
 export async function fileDownload(
   routeId: string,
   req: number,
   name: string,
+  folder?: string,
 ): Promise<string> {
   if (!isTauri()) throw new Error("Downloads need the desktop app");
   const { invoke } = await import("@tauri-apps/api/core");
-  return (await invoke("file_download", { routeId, req, name })) as string;
+  return (await invoke("file_download", { routeId, req, name, folder })) as string;
 }
 
 export async function fileOpenCache(
@@ -2508,6 +2518,7 @@ export async function fleetSetHubs(
  *  closed network. `no_fleet` is true when there's no fleet to enroll yet. */
 export interface FleetMfaStatus {
   enrolled: boolean;
+  externally_managed?: boolean | null;
   no_fleet?: boolean;
 }
 export async function fleetMfaStatus(): Promise<FleetMfaStatus> {

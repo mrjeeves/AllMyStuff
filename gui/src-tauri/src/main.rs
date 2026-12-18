@@ -2366,6 +2366,28 @@ async fn local_file_icon(path: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+async fn chat_image(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    path: String,
+    size: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response, String> {
+    if let Some(id) = id {
+        return state.node
+            .request_bytes("chat_preview", json!({ "id": id }))
+            .await
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn local_file_preview(path: String) -> Result<LocalPreview, String> {
     tokio::task::spawn_blocking(move || {
         use base64::Engine as _;
@@ -3290,12 +3312,13 @@ async fn file_download(
     route_id: String,
     req: u64,
     name: String,
+    folder: Option<String>,
 ) -> Result<String, String> {
     let v = state
         .node
         .request(
             "file_download",
-            json!({ "route_id": route_id, "req": req, "name": name }),
+            json!({ "route_id": route_id, "req": req, "name": name, "folder": folder }),
         )
         .await
         .map_err(|e| e.to_string())?;
@@ -5122,6 +5145,29 @@ fn service_cmd(verb: &str) -> Option<allmystuff_service::ServiceCmd> {
     })
 }
 
+// Pass only an OS error number across the elevation boundary. Never ask
+// the elevated child to write diagnostics to a client-supplied path.
+#[cfg(windows)]
+const SERVICE_OS_ERROR: u32 = 0xa115_0000;
+
+#[cfg(windows)]
+fn service_error_code(os: Option<i32>) -> i32 {
+    match os {
+        Some(code @ 1..=0xffff) => (SERVICE_OS_ERROR | code as u32) as i32,
+        _ => 1,
+    }
+}
+
+#[cfg(windows)]
+fn service_failure(verb: &str, code: u32) -> String {
+    if code & 0xffff_0000 == SERVICE_OS_ERROR {
+        let error = std::io::Error::from_raw_os_error((code & 0xffff) as i32);
+        format!("Service {verb} failed. {error}")
+    } else {
+        format!("Service {verb} failed (exit {code})")
+    }
+}
+
 /// The verb after a `--service-do` flag in this process's argv, if any (the
 /// elevated Windows self-invocation; see `main`).
 fn service_do_verb() -> Option<String> {
@@ -5201,7 +5247,7 @@ fn service_mutate_blocking(verb: &str) -> Result<Value, String> {
         "output": if code == 0 {
             format!("service {verb}: done")
         } else {
-            format!("service {verb} failed (exit {code})")
+            service_failure(verb, code)
         },
     }))
 }
@@ -6080,7 +6126,14 @@ fn main() {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("allmystuff service {verb}: {e:#}");
-                    1
+                    #[cfg(windows)]
+                    let code = service_error_code(
+                        e.downcast_ref::<std::io::Error>()
+                            .and_then(std::io::Error::raw_os_error),
+                    );
+                    #[cfg(not(windows))]
+                    let code = 1;
+                    code
                 }
             },
             None => {
@@ -6271,6 +6324,7 @@ fn main() {
             local_directory_unwatch,
             local_file_icon,
             local_file_preview,
+            chat_image,
             local_file_open,
             local_file_context_menu,
             local_file_mkdir,
@@ -6613,6 +6667,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn service_exit_preserves_win32_details_and_generic_failures() {
+        let exit = service_error_code(Some(5)) as u32;
+        let denied = std::io::Error::from_raw_os_error(5);
+        assert_eq!(
+            service_failure("install", exit),
+            format!("Service install failed. {denied}")
+        );
+        for os in [None, Some(0), Some(-1), Some(65536)] {
+            assert_eq!(service_error_code(os), 1);
+        }
+        assert_eq!(
+            service_failure("install", 1),
+            "Service install failed (exit 1)"
+        );
+    }
 
     #[test]
     fn macos_autostart_refresh_detects_stale_code_requirements() {

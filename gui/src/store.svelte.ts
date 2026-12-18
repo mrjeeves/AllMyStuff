@@ -83,6 +83,7 @@ import {
   retainRoute,
   emitRoomLocal,
   emitVideoLocal,
+  cachedChatPhoto,
   fileDownload,
   fileDownloadCancel,
   fileSend,
@@ -512,6 +513,9 @@ const ROOM_SEND_OFF: RoomSendState = {
 
 /** One Shared Files download as the room panel shows it. */
 interface SharedDownload {
+  /** Preview-only transfers never publish a path in the user’s Downloads. */
+  preview?: boolean;
+  customFolder?: boolean;
   token: string;
   name: string;
   /** Bytes written so far / the file's full size (for the progress bar). */
@@ -1340,7 +1344,7 @@ class AppStore {
     return owner?.label?.trim() ?? "";
   }
 
-  /** The display name for a mesh. The fleet mesh reads "<owner>'s Fleet" — the
+  /** The display name for a mesh. The fleet mesh reads "<owner>'s fleet" — the
    *  explicit fleet name if set, else the owner's name from the roster — so
    *  members and managers show the same label the owner does, sourced from the
    *  roster that always converges, not a backend network label that may not have
@@ -1349,7 +1353,7 @@ class AppStore {
     if (!net) return "";
     if (this.isFleetMesh(net)) {
       const name = this.fleetName || this.fleetOwnerName();
-      if (name) return `${name}'s Fleet`;
+      if (name) return `${name}'s fleet`;
     }
     if (this.isLocalClaimMesh(net)) return "Local";
     return networkDisplayName(net);
@@ -1476,6 +1480,8 @@ class AppStore {
    *  is, owner governance acts (evict, grant/withdraw role) need a fresh code,
    *  so the UI prompts for one. Refreshed on the mesh poll. */
   fleetMfaEnrolled = $state(false);
+  fleetExternallyManaged = $state<boolean | null>(null);
+  private fleetSecurityRead = 0;
 
   /** A pending owner-governance action waiting on a custody code. When set, a
    *  small modal collects the code and calls `run(code)`. Null = no prompt. */
@@ -1483,10 +1489,15 @@ class AppStore {
 
   async loadFleetMfa() {
     if (!isTauri()) return;
+    const read = ++this.fleetSecurityRead;
     try {
-      this.fleetMfaEnrolled = (await fleetMfaStatus()).enrolled;
+      const status = await fleetMfaStatus();
+      if (read !== this.fleetSecurityRead) return;
+      this.fleetMfaEnrolled = status.enrolled;
+      this.fleetExternallyManaged = status.no_fleet ? null : status.externally_managed ?? null;
     } catch {
-      this.fleetMfaEnrolled = false;
+      // An unavailable signer is not proof that its authenticator was removed.
+      if (read === this.fleetSecurityRead) this.fleetExternallyManaged = null;
     }
   }
 
@@ -1606,6 +1617,7 @@ class AppStore {
   serviceInfo = $state<ServiceStatus | null>(null);
   /** A service install/start/stop/… is in flight (buttons disabled). */
   serviceBusy = $state(false);
+  serviceError = $state("");
   /** Whether closing / minimizing keeps the app in the tray. Null until read
    *  from the backend (the source of truth). */
   windowBehavior = $state<WindowBehavior | null>(null);
@@ -8584,25 +8596,40 @@ class AppStore {
    *  Opens a `:shared` fetch route to them, registers the disk sink, and
    *  sends the fetch; progress + completion arrive on the file-progress /
    *  file-saved events, and the route is torn down once it lands. */
-  async downloadSharedFile(from: string, file: SharedFileMeta) {
+  async downloadSharedFile(from: string, file: SharedFileMeta, photo?: "preview" | "save", folder?: string) {
     if (this.isMe(from)) return; // your own file already lives here
     if (!this.backendConnected) {
       this.toast("info", "Demo mode: downloading shared files needs the desktop app");
       return;
     }
-    const existing = this.sharedDownloads[file.token];
-    if (existing && existing.state === "fetching") return; // already going
+    // A save must not reset an already decoded preview to its thumbnail.
+    const preview = photo === "preview";
+    const id = file.token.startsWith("chat:") ? file.token.slice(5) : "";
+    if (preview) file = { ...file, token: "chat:preview:" + id };
+    if (this.sharedDownloads[file.token]?.state === "fetching") return;
     const pending: SharedDownload = {
-      token: file.token, name: file.name, done: 0, total: file.size, state: "fetching", note: "",
+      preview, customFolder: !!folder, token: file.token, name: file.name, done: 0, total: file.size, state: "fetching", note: "",
     };
     this.sharedDownloads = { ...this.sharedDownloads, [file.token]: pending };
     const attempt = this.sharedDownloads[file.token];
     let routeId: string | null = null;
     const req = this.sharedReqSeq++;
     try {
+      if (photo) {
+        if (!id) throw Error("Missing Chat attachment.");
+        const hit = await cachedChatPhoto(id, !preview, folder);
+        if (this.sharedDownloads[file.token] !== attempt) return;
+        if (hit?.cached) {
+          this.sharedDownloads[file.token] = { ...pending, state:"done", done:file.size, note:hit.path ?? "" };
+          if (!preview) this.toast("ok", "Saved “" + file.name + "”" + (folder ? "" : " to Downloads"));
+          return;
+        }
+      }
       routeId = await this.sharedConnect(from);
       if (this.sharedDownloads[file.token] !== attempt) { void disconnectRoute(routeId); return; }
-      const dest = await fileDownload(routeId, req, file.name);
+      // Preview sinks are registered by the node alongside the encrypted
+      // fetch, without opening a file in Downloads.
+      const dest = preview ? "" : await fileDownload(routeId, req, file.name, folder);
       if (this.sharedDownloads[file.token] !== attempt) {
         await fileDownloadCancel(routeId, req).catch(() => {});
         void disconnectRoute(routeId);
@@ -8629,7 +8656,7 @@ class AppStore {
         ...this.sharedDownloads,
         [file.token]: { ...pending, state: "error", note: error },
       };
-      this.toast("warn", `Couldn't start the download: ${error}`);
+      if (!preview) this.toast("warn", `Couldn't start the download: ${error}`);
     }
   }
 
@@ -8694,8 +8721,9 @@ class AppStore {
         ? { ...cur, state: "error", note: e.error }
         : { ...cur, state: "done", done: cur.total, note: e.path ?? cur.note },
     };
+    if (cur.preview) return;
     if (e.error) this.toast("warn", `Download failed: ${e.error}`);
-    else this.toast("ok", `Saved “${cur.name}” to your Downloads`);
+    else this.toast("ok", "Saved “" + cur.name + "”" + (cur.customFolder ? "" : " to Downloads"));
   }
 
   /** Tear down our shared-files state for a room that's ending for us
@@ -11184,15 +11212,18 @@ class AppStore {
     if (this.serviceBusy) return;
     this.serviceRead++;
     this.serviceBusy = true;
+    this.serviceError = "";
     try {
       const r = await action();
       if (!r.ok) {
-        this.toast("warn", r.output || `Couldn't ${label} the service`);
+        this.serviceError = r.output || "The service did not complete the request.";
+        this.toast("warn", this.serviceError);
       }
       // No toast on success — the Always On pane's status pill (Running/Stopped)
       // updates from readServiceStatus() below.
     } catch (e) {
-      this.toast("warn", `Couldn't ${label} the service: ${errMsg(e)}`);
+      this.serviceError = errMsg(e);
+      this.toast("warn", "Couldn’t " + label + " the service. " + this.serviceError);
     } finally {
       try { await this.readServiceStatus(); }
       finally { this.serviceBusy = false; }

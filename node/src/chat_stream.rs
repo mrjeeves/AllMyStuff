@@ -87,6 +87,10 @@ impl Mesh {
         req: u64,
         id: &str,
     ) -> Result<String, String> {
+        // The preview flag is local. Peers still receive an ordinary encrypted
+        // Fetch for the original message ID, including on older versions.
+        let preview = id.strip_prefix("preview:");
+        let id = preview.unwrap_or(id);
         let b = self.chat_book()?;
         let peer = pubkey_part(from);
         let key = rand::random::<[u8; 32]>();
@@ -108,6 +112,15 @@ impl Mesh {
             Ok((file, format!("chat:{}", serde_json::to_string(&packet)?)))
         })?;
         let mut downloads = self.downloads.lock();
+        if preview.is_some() {
+            let dest = attachments::photo_path(&b, id, &file)?;
+            if downloads.contains_key(&(route.into(), req))
+                || downloads.values().any(|sink| sink.completed_path == dest)
+            {
+                return Err("This download is already running".into());
+            }
+            downloads.insert((route.into(), req), attachments::create_preview_sink(dest)?);
+        }
         let sink = downloads
             .get_mut(&(route.into(), req))
             .ok_or("Register the Chat download first")?;
@@ -162,6 +175,48 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_cache_only_publishes_authenticated_complete_originals() {
+        let temp = tempfile::tempdir().unwrap();
+        let mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        for valid in [false, true] {
+            let path = temp.path().join("preview/photo.png");
+            let key = [42; 32];
+            let mut sink = attachments::create_preview_sink(path.clone()).unwrap();
+            let mut sender = Stream::new(&key, None);
+            sink.chat_stream = Some(Stream::new(
+                &key,
+                Some((6, format!("{:x}", Sha256::digest(b"abcdef")))),
+            ));
+            mesh.downloads.lock().insert(("test".into(), 1), sink);
+            let mut chunk = |plaintext: &[u8], eof: bool| {
+                let mut data = plaintext.to_vec();
+                assert!(sender.seal(&mut data, 6, eof));
+                assert!(mesh.feed_download(
+                    "test",
+                    1,
+                    &FileEvent::Chunk {
+                        req: 1,
+                        data,
+                        total: 6,
+                        eof
+                    }
+                ));
+            };
+            chunk(b"abc", false);
+            assert!(!path.exists());
+            chunk(if valid { b"def" } else { b"xxx" }, true);
+            assert!(!path.with_file_name(".allmystuff.part").exists());
+            assert_eq!(path.exists(), valid);
+            if valid {
+                assert_eq!(std::fs::read(path).unwrap(), b"abcdef");
+            }
+        }
+    }
+
     #[test]
     fn chunks_bind_order_size_ending_and_digest() {
         let key = [4; 32];

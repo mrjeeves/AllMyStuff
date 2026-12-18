@@ -93,6 +93,12 @@ struct Book {
     received: HashSet<String>,
 }
 impl Book {
+    // Only grants that this device signs conflict with local custody.
+    // Pausing a bridge does not revoke the grant on other networks.
+    fn hosts_external_management(&self) -> bool {
+        !self.grants.is_empty()
+    }
+
     fn scope(&self, home: &Contact) -> bool {
         self.fleet == home.fleet && self.peer == home.peer
     }
@@ -467,6 +473,26 @@ impl Mesh {
         }
         Ok(home)
     }
+    pub(crate) fn hosts_external_management(&self) -> Result<bool, String> {
+        Ok(load(&self.manager_home()?)?.hosts_external_management())
+    }
+
+    // Serialize enrollment with grant creation and handoff on the same host.
+    // Ordinary meshes have independent authenticator settings.
+    pub(crate) async fn check_enrollment(
+        &self,
+        network: &str,
+    ) -> Result<Option<tokio::sync::MutexGuard<'_, ()>>, String> {
+        if self.fleet_network_id().as_deref() != Some(network) {
+            return Ok(None);
+        }
+        let guard = self.management.edit.lock().await;
+        if self.hosts_external_management()? {
+            return Err("Move or remove external management on this device before enrolling an Authenticator.".into());
+        }
+        Ok(Some(guard))
+    }
+
     async fn manager_roles(&self, home: &Contact) -> Result<Roles, String> {
         let roles = self.signed_roles(home).await?;
         manager(&roles, &home.peer)?;
@@ -1007,6 +1033,7 @@ impl Mesh {
                     },
                     true,
                 )?;
+                self.check_signer(home, &roles).await?;
                 let response = self
                     .call_manager(
                         &contact.peer,
@@ -1243,7 +1270,7 @@ impl Mesh {
             .ok_or(STALE)?;
         if status["enrolled"] != false {
             return Err(
-                "This signer requires a local security code. Complete the change there.".into(),
+                "Turn off Authenticator on the bridge host in Fleet settings, or choose a different host.".into(),
             );
         }
         if self.manager_roles(home).await? != *roles
@@ -1308,6 +1335,18 @@ mod tests {
             ("screen".into(), "member".into()),
         ])
     }
+    #[test]
+    fn only_hosts_of_incoming_management_block_authenticator_enrollment() {
+        let mut book = Book::default();
+        book.insert(link(1), false).unwrap();
+        assert!(!book.hosts_external_management());
+        book.insert(link(2), true).unwrap();
+        book.grants[0].bridge = Mode::Off;
+        assert!(book.hosts_external_management());
+        book.grants.clear();
+        assert!(!book.hosts_external_management());
+    }
+
     #[test]
     fn invitations_pin_contact_and_carry_no_grant() {
         let invite = Invite {

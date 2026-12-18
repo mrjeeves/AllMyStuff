@@ -1,6 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
 import { canonicalNodeId } from "./device-presence";
-import { defaultArt, normalizeAppearance, readAppearance, type Appearance } from "./device-map";
+import { browserProduct, defaultArt, normalizeAppearance, readAppearance, type Appearance } from "./device-map";
 import { app } from "./store.svelte";
 import { setDeviceStyle } from "./tauri";
 import type { MeshNode } from "./types";
@@ -12,7 +12,9 @@ const deviceId = (node: MeshNode) => canonicalNodeId(node.kind === "this" ? app.
 const key = (node: MeshNode) => "ams.device-art.v1." + canonicalNodeId(node.id);
 
 export function automatic(node: MeshNode) {
-  return defaultArt([node.summary?.product, node.label, node.summary?.os].join(" "), app.isKvm(node));
+  const browser = node.kind === "this" && app.browserWorkspace ? browserProduct()
+    : node.summary?.os === "Browser" ? node.summary.product : "";
+  return defaultArt(browser || [node.summary?.product, node.label, node.summary?.os].join(" "), app.isKvm(node));
 }
 
 export function canStyle(node: MeshNode) {

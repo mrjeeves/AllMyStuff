@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(super) use allmystuff_protocol::CHANNEL_CHAT as CHANNEL;
 #[path = "chat_attachments.rs"]
 mod attachments;
+pub(super) use attachments::prune_previews;
 #[path = "chat_groups.rs"]
 mod groups;
 #[path = "chat_library.rs"]
@@ -938,6 +939,9 @@ impl Mesh {
     }
 
     pub async fn chat_action(self: &Arc<Self>, args: &Value) -> Result<Value, String> {
+        if args["action"] == "preview_settings" {
+            return attachments::preview_settings(args).await;
+        }
         let book = self.chat_book()?;
         let action = args["action"].as_str().unwrap_or_default();
         match action {
@@ -987,6 +991,7 @@ impl Mesh {
                 }
                 return Ok(json!(true));
             }
+            "photo_cache" => return self.photo_cache(args).await,
             "attachment_space" => return self.attachment_space(args),
             "trash_path" | "removed" => return self.remove_attachment(&book, args).await,
             "compare_keys" => {

@@ -3,7 +3,7 @@
     performanceTemperature, performancePreviewMetrics, performancePercent, performancePreviewWindow,
     performanceTrendValue, performanceTrendCeiling, type PerformancePreviewReading, type PerformanceScope, type PerformanceTemperature,
   } from "../performance";
-  import { humanBytes } from "../types";
+  import { humanBytes, ramUsage } from "../types";
   import PerformanceChart from "./PerformanceChart.svelte";
   import TemperatureReadout from "./PerformanceTemperature.svelte";
 
@@ -22,13 +22,12 @@
 
   const latest = $derived(history.at(-1));
   const system = $derived(scope === "system");
-  const storageTemperature = $derived(performanceTemperature(temperatures, "storage"));
   const tiles = $derived(performancePreviewMetrics.map((key) => {
     const { label, title, color, minimum } = metrics[key];
     const value = performanceTrendValue(latest, key, scope);
     const points = history.map((reading) => ({ time: reading.time, value: performanceTrendValue(reading, key, scope) }));
     const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
-      : key === "network" ? `${humanBytes(value)}/s` : humanBytes(value);
+      : key === "network" ? `${humanBytes(value)}/s` : ramUsage(value, latest?.systemMemoryTotal);
     const sensor = key === "network" ? undefined : performanceTemperature(temperatures, key);
     const source = key === "memory" && latest?.privateResidentMemory
       ? "AllMyStuff and MyOwnMesh private resident RAM" : title;
@@ -45,15 +44,12 @@
   {#each tiles as tile (tile.key)}
     <span class="mini" title={`${tile.title} · ${tile.text}${tile.sensor ? ` · ${tile.sensor.label} ${Math.round(tile.sensor.celsius)} °C` : ""}`}
       style:--metric-ink={tile.color}>
-      <span class="readout">
+      <span class="readout" class:memory={tile.key === "memory"}>
         <span>{tile.label}</span>
         {#if tile.sensor}<span class="thermal-caption"><TemperatureReadout sensor={tile.sensor} /></span>{/if}
         <strong>{tile.text}</strong>
       </span>
-      <span class="mini-chart" class:with-storage={tile.key === "memory" && storageTemperature}>
-        {#if tile.key === "memory" && storageTemperature}
-          <span class="storage-temperature"><TemperatureReadout sensor={storageTemperature} prefix="Disk" /></span>
-        {/if}
+      <span class="mini-chart">
         <PerformanceChart series={tile.series} end={latest?.time ?? 0} ceiling={tile.ceiling}
           span={performancePreviewWindow} compact />
       </span>
@@ -100,10 +96,9 @@
     font-size: calc(0.58 * var(--performance-font-unit, 1rem));
   }
   .mini-chart { display: block; min-height: 0; padding-inline: 0.12rem; }
-  .mini-chart.with-storage { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .storage-temperature { align-self: end; padding: 0 0.2rem 0.08rem; font-size: calc(0.55 * var(--performance-font-unit, 1rem)); line-height: 1; }
+  .memory { flex-wrap:wrap; row-gap:0; }
+  .memory strong { font-size:min(calc(.65 * var(--performance-font-unit,1rem)), 8.1cqi); }
   @container (max-width: 4.3rem) {
-    .thermal-caption, .storage-temperature { display: none; }
-    .mini-chart.with-storage { grid-template-columns: minmax(0, 1fr); }
+    .thermal-caption { display:none; }
   }
 </style>

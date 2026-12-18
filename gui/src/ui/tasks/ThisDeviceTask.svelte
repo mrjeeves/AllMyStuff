@@ -3,6 +3,9 @@
   import { app } from "../../store.svelte";
   import { appVersion, isMobile, isTauri } from "../../tauri";
   import { displayName, humanBytes, MEDIA } from "../../types";
+  import DeviceArt from "../DeviceArt.svelte";
+  import { deviceArt } from "../../device-appearance.svelte";
+  import { systemLabel } from "../../device-map";
   import Icon from "./Icon.svelte";
   import LocalToolboxCard from "../LocalToolboxCard.svelte";
   import BrowserHealth from "../BrowserHealth.svelte";
@@ -23,7 +26,7 @@
   const name = $derived(app.identity?.label?.trim() || node?.label || hostname || "This device");
   const specs = $derived(node?.summary);
   const info = $derived([
-    ["Operating system", specs?.os],
+    ["Operating system", systemLabel(specs?.os)],
     ["Model", specs?.product],
     ["Processor", specs?.cpu],
     ["Memory", specs?.ram_bytes ? humanBytes(specs.ram_bytes) : ""],
@@ -103,13 +106,7 @@
 
 <div class="device">
   <section class="identity" aria-label="Device name">
-    <svg class="machine" viewBox="0 0 108 90" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round">
-      <rect x="7" y="8" width="94" height="63" rx="7" fill="var(--bg)" stroke="var(--ink-soft)"/>
-      <path d="M47 71l-3 10h20l-3-10M36 81h36" stroke="var(--ink-soft)" stroke-linecap="round"/>
-      <rect x="13" y="14" width="82" height="51" rx="3" fill="var(--accent-soft)" stroke="none"/>
-      <path d="M37 50h34L54 27z"/>
-      <g fill="currentColor"><circle cx="37" cy="50" r="3.3"/><circle cx="71" cy="50" r="3.3"/><circle cx="54" cy="27" r="3.3"/></g>
-    </svg>
+    <span class="machine"><DeviceArt art={node ? deviceArt(node) : { icon:"desktop" }} /></span>
     <div class="name">
       <span class="status" class:live={app.backendConnected}>
         <i></i>{app.backendConnected ? "Online" : isTauri() ? "Offline" : "Preview"}
@@ -144,7 +141,7 @@
 
   <div class="columns" class:paired={hasToolbox && !connections.length}>
     <section>
-      <h2><Icon name="device" size={20}/>Device details</h2>
+      <h2><span class="small-art"><DeviceArt art={node ? deviceArt(node) : { icon:"desktop" }} /></span>Device details</h2>
       <dl>
         {#each info as [label, value]}
           <div><dt>{label}</dt><dd>{value}</dd></div>
@@ -221,6 +218,7 @@
   .identity { gap:1.45em; padding:1.6em; flex-wrap:wrap;
     background:radial-gradient(ellipse 52% 190% at 8% 0%,var(--accent-soft),transparent),
       linear-gradient(110deg,var(--surface),var(--surface-2)); }
+  .small-art { width:1.45em; }
   .machine { width:7.5em; color:var(--accent-ink); }
   .name { min-width:0; flex:1 1 16em; }
   .status { color:var(--ink-soft); font-size:.9em; font-weight:600; }

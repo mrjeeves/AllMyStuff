@@ -19479,19 +19479,25 @@ impl Mesh {
     }
 
     /// Register a download sink: the `Chunk`s of `(route_id, req)` stream
-    /// into this machine's Downloads folder under `name` (unique-ified)
+    /// into a locally chosen folder (Downloads by default) under a unique name
     /// instead of the window's queue. Called *before* the Read request is
     /// sent, so the first chunk can't race the registration. Returns the
     /// destination path.
-    pub fn file_download(&self, route_id: String, req: u64, name: &str) -> Result<String, String> {
+    pub fn file_download(
+        &self,
+        route_id: String,
+        req: u64,
+        name: &str,
+        folder: Option<PathBuf>,
+    ) -> Result<String, String> {
         // The name comes from the remote listing — keep only its final
-        // component so it can't steer the write outside Downloads.
+        // component so it can't steer the write outside the chosen folder.
         let base = std::path::Path::new(name)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .filter(|n| !n.is_empty() && n != "." && n != "..")
             .unwrap_or_else(|| "download".to_string());
-        let (path, file) = open_download_destination(base)?;
+        let (path, file) = open_download_destination(base, folder)?;
         self.downloads.lock().insert(
             (route_id, req),
             DownloadSink {
@@ -19585,7 +19591,8 @@ impl Mesh {
         let Some(sink) = self.downloads.lock().remove(&key) else {
             return false;
         };
-        let _ = std::fs::remove_file(&sink.path);
+        drop(sink.file);
+        discard_download(&sink.path, sink.cache_entry.is_some());
         if let Some(entry) = sink.cache_entry {
             let _ = std::fs::remove_dir(&entry);
         }
@@ -19619,7 +19626,7 @@ impl Mesh {
             drop(map);
             if let Some(failed) = failed {
                 drop(failed.file);
-                let _ = std::fs::remove_file(&failed.path);
+                discard_download(&failed.path, failed.cache_entry.is_some());
                 if let Some(entry) = failed.cache_entry {
                     let _ = std::fs::remove_dir(&entry);
                 }
@@ -19648,13 +19655,19 @@ impl Mesh {
                     if let Some(entry) = sink.cache_entry.as_ref() {
                         let _ = touch_open_cache_entry(entry);
                         if let Some(root) = entry.parent() {
-                            prune_open_cache(root, Some(entry));
+                            if sink.chat_stream.is_some() {
+                                chat::prune_previews(root, Some(entry));
+                            } else {
+                                prune_open_cache(root, Some(entry));
+                            }
                         }
                     }
-                    (Some(path), None)
+                    // A private preview is read only via the message ID.
+                    let preview = sink.cache_entry.is_some() && sink.chat_stream.is_some();
+                    ((!preview).then_some(path), None)
                 }
                 Err(error) => {
-                    let _ = std::fs::remove_file(&sink.path);
+                    discard_download(&sink.path, sink.cache_entry.is_some());
                     (None, Some(error))
                 }
             };
@@ -19688,7 +19701,8 @@ impl Mesh {
         let Some(sink) = self.downloads.lock().remove(&key) else {
             return;
         };
-        let _ = std::fs::remove_file(&sink.path);
+        drop(sink.file);
+        discard_download(&sink.path, sink.cache_entry.is_some());
         if let Some(entry) = sink.cache_entry {
             let _ = std::fs::remove_dir(&entry);
         }
@@ -19709,7 +19723,8 @@ impl Mesh {
             .collect();
         for key in keys {
             if let Some(sink) = map.remove(&key) {
-                let _ = std::fs::remove_file(&sink.path);
+                drop(sink.file);
+                discard_download(&sink.path, sink.cache_entry.is_some());
                 if let Some(entry) = sink.cache_entry {
                     let _ = std::fs::remove_dir(&entry);
                 }
@@ -23989,8 +24004,24 @@ struct OpenCacheEntry {
 /// and the next open/launch retries pruning instead of deleting an in-use
 /// working copy.
 fn prune_open_cache(root: &Path, protected: Option<&Path>) {
+    prune_cache(
+        root,
+        protected,
+        OPEN_CACHE_MAX_ENTRIES,
+        OPEN_CACHE_MAX_BYTES,
+        OPEN_CACHE_MAX_AGE,
+    );
+}
+
+fn prune_cache(
+    root: &Path,
+    protected: Option<&Path>,
+    count: usize,
+    bytes: u64,
+    age_limit: Duration,
+) -> (usize, u64) {
     let Ok(children) = std::fs::read_dir(root) else {
-        return;
+        return (0, 0);
     };
     let mut entries = Vec::new();
     for child in children.flatten() {
@@ -24008,6 +24039,7 @@ fn prune_open_cache(root: &Path, protected: Option<&Path>) {
             .into_iter()
             .flatten()
             .flatten()
+            .filter(|item| item.file_name() != ".access")
             .filter_map(|item| item.metadata().ok())
             .filter(|metadata| metadata.is_file())
             .fold(0_u64, |total, metadata| {
@@ -24028,10 +24060,11 @@ fn prune_open_cache(root: &Path, protected: Option<&Path>) {
     for entry in entries {
         let expired = now
             .duration_since(entry.accessed)
-            .is_ok_and(|age| age > OPEN_CACHE_MAX_AGE);
-        let over_budget =
-            total_entries > OPEN_CACHE_MAX_ENTRIES || total_bytes > OPEN_CACHE_MAX_BYTES;
-        if (!expired && !over_budget) || protected.is_some_and(|protected| protected == entry.path)
+            .is_ok_and(|age| age > age_limit);
+        let over_budget = total_entries > count || total_bytes > bytes;
+        if (!expired && !over_budget)
+            || protected.is_some_and(|protected| protected == entry.path)
+            || (!expired && entry.path.join(".allmystuff.part").exists())
         {
             continue;
         }
@@ -24040,6 +24073,7 @@ fn prune_open_cache(root: &Path, protected: Option<&Path>) {
             total_bytes = total_bytes.saturating_sub(entry.bytes);
         }
     }
+    (total_entries, total_bytes)
 }
 
 /// `dir/name`, made unique the Finder way: `name (2).ext`, `name (3).ext`…
@@ -24067,8 +24101,41 @@ fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     unreachable!()
 }
 
-fn open_download_destination(name: String) -> Result<(PathBuf, std::fs::File), String> {
-    let open = move |dir: &std::path::Path| {
+// Never do a user-selected filesystem operation as the Windows service.
+fn discard_download(path: &Path, private: bool) {
+    #[cfg(windows)]
+    if !private
+        && crate::win_privilege::current_posture().integrity
+            == crate::win_privilege::Integrity::System
+    {
+        let path = path.to_owned();
+        let _ = crate::win_privilege::interactive_user_download(move |_| {
+            std::fs::remove_file(path).map_err(|e| e.to_string())
+        });
+        return;
+    }
+    let _ = private;
+    let _ = std::fs::remove_file(path);
+}
+
+fn open_download_destination(
+    name: String,
+    folder: Option<PathBuf>,
+) -> Result<(PathBuf, std::fs::File), String> {
+    if folder.as_ref().is_some_and(|path| !path.is_absolute()) {
+        return Err("Choose a full path for Chat downloads".into());
+    }
+    #[cfg(unix)]
+    if folder.is_some() && unsafe { libc::geteuid() } == 0 {
+        return Err("Choose the default Downloads folder when running as root".into());
+    }
+    let open = move |default: &std::path::Path| {
+        let dir = folder.as_deref().unwrap_or(default);
+        if !dir.is_dir() {
+            return Err(
+                "Download folder unavailable. Choose another folder in Chat settings.".into(),
+            );
+        }
         #[cfg(windows)]
         let name = name.replace(['<', '>', ':', '"', '|', '?', '*'], "_");
         let path = unique_path(dir, &name);

@@ -239,6 +239,28 @@ pub async fn kvm_mesh_remove(
 // ---- sharing with people -------------------------------------------------
 
 #[tauri::command]
+pub async fn chat_image(
+    state: tauri::State<'_, crate::engine::EngineState>,
+    id: Option<String>,
+    path: String,
+    size: u64,
+    sha256: String,
+) -> Result<tauri::ipc::Response, String> {
+    if let Some(id) = id {
+        return state.engine()?
+            .request_bytes("chat_preview", json!({ "id": id }))
+            .await
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn chat_action(
     state: tauri::State<'_, crate::engine::EngineState>,
     payload: Value,
@@ -570,12 +592,13 @@ pub async fn file_download(
     route_id: String,
     req: u64,
     name: String,
+    folder: Option<String>,
 ) -> Result<String, String> {
     let v = state
         .engine()?
         .request(
             "file_download",
-            json!({ "route_id": route_id, "req": req, "name": name }),
+            json!({ "route_id": route_id, "req": req, "name": name, "folder": folder }),
         )
         .await?;
     serde_json::from_value(v).map_err(|e| e.to_string())

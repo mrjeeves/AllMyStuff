@@ -6,6 +6,9 @@
     toolboxCachedHealth, toolboxHealth, toolboxRecentEvents, toolboxStart, toolboxStatus,
     type ToolboxCheck, type ToolboxEventHistory, type ToolboxFixAll, type ToolboxRun, type ToolboxTool,
   } from "../tauri";
+  import AlwaysOnSection from "./settings/AlwaysOnSection.svelte";
+  import { alwaysOnStatus } from "../always-on";
+  import { describeToolboxRun } from "../toolbox-progress";
   import CecChatWindow from "./CecChatWindow.svelte";
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
   import { readToolboxStatus, toolboxStatusKey } from "../toolbox-status";
@@ -62,11 +65,15 @@
   }));
   const passed = $derived(checks.filter((check) => check.state === "passed").length);
   const needsAttention = $derived(checks.filter((check) => check.state === "attention" || check.state === "issue").length);
-  const needsElevation = $derived(!canElevate && checks.some((check) =>
-    tools.some((tool) => tool.elevated && (tool.id === check.action?.tool || tool.id === check.fix?.tool))));
-  const automaticStepsAvailable = $derived(checks.some((check) => check.state !== "passed"
-    && [check.fix, check.action].some((action) => action?.automatic
-      && tools.some((tool) => tool.id === action.tool && !tool.open && !tool.remote_window && (!tool.elevated || canElevate)))));
+  const automaticTools = $derived(tools.filter(tool => !tool.open && !tool.remote_window &&
+    checks.some(check => check.state !== "passed" &&
+      [check.fix, check.action].some(action => action?.automatic && action.tool === tool.id))));
+  const needsElevation = $derived(!canElevate && automaticTools.some(tool => tool.elevated));
+  const canRunWithoutSetup = $derived(automaticTools.some(tool => !tool.elevated || canElevate));
+  const service = $derived(alwaysOnStatus(app.serviceInfo, null));
+  let setupDialog: HTMLDialogElement;
+  let setup = $state(false);
+  let checkingService = $state(false);
   let disposed = false;
   let refreshAfterHealth = false;
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -180,7 +187,7 @@
 
   const pendingRun = (run: ToolboxRun) => !run.result && !statusErrors[run.run]?.unavailable;
   const toolBusy = (id: string) => starting.includes(id) || runs.some((run) => run.tool === id && pendingRun(run));
-  const canFix = $derived(fixAllAvailable && automaticStepsAvailable && !fixing && !checkingFixAll && !healthLoading && !healthError
+  const canFix = $derived(fixAllAvailable && automaticTools.length > 0 && !checkingService && !fixing && !checkingFixAll && !healthLoading && !healthError
     && !starting.length && !runs.some(pendingRun));
 
   async function refreshFixAllStatus() {
@@ -198,6 +205,36 @@
     } finally {
       checkingFixAll = false;
     }
+  }
+
+  async function requestFixAll() {
+    if (!canFix || disposed) return;
+    // A remote session must never offer to install on the technician's PC.
+    if (!remote) {
+      checkingService = true;
+      const known = await app.loadServiceStatus();
+      checkingService = false;
+      if (disposed || !canFix) return;
+      if (known && service.running && needsElevation) await refreshHealth();
+    }
+    if (disposed || !canFix) return;
+    if (needsElevation || (!remote && service.offline)) {
+      setup = true;
+      setupDialog.showModal();
+      return;
+    }
+    await startFixAll();
+  }
+
+  async function continueFixAll() {
+    if (!canFix || disposed) return;
+    setupDialog.close();
+    if (!remote && service.running && !(await refreshHealth())) return;
+    if (needsElevation && !canRunWithoutSetup) {
+      fixStatusError = "Still waiting for repair access. Refresh status when the service is ready.";
+      return;
+    }
+    await startFixAll();
   }
 
   async function startFixAll() {
@@ -347,8 +384,8 @@
                 </button>
                 {#if fixAllAvailable}
                   <button class="btn primary fix-all" disabled={!canFix}
-                    title={automaticStepsAvailable ? "Run the available automatic checks and repairs" : "No automatic checks or repairs are available"}
-                    onclick={() => void startFixAll()}>
+                    title={automaticTools.length ? "Run the available automatic checks and repairs" : "No automatic checks or repairs are available"}
+                    onclick={() => void requestFixAll()}>
                     {fixing ? "Fixing…" : "Fix All"}
                   </button>
                 {/if}
@@ -364,9 +401,6 @@
             <p class="notice error" role="status">{healthError}{checks.length ? " Showing the last reading." : ""}</p>
           {:else if healthLoading && !checks.length}
             <p class="notice" role="status">Reading system health…</p>
-          {/if}
-          {#if needsElevation}
-            <p class="notice">Start Always On or run AMS as administrator to run system scans and repairs.</p>
           {/if}
           <ul class="checklist" aria-busy={healthLoading}>
             {#each checks as check (check.id)}
@@ -451,7 +485,7 @@
                   </ul>
                 {/if}
                 {#if run}
-                  <ToolboxRunStatus {run} title={check.title} waiting={statusErrors[run.run]} />
+                  <ToolboxRunStatus {run} title={check.title} launcher={tools.find(tool => tool.id === run.tool)?.open} waiting={statusErrors[run.run]} />
                 {/if}
               </li>
             {/each}
@@ -498,7 +532,7 @@
                   <summary>
                     <strong>{tools.find((tool) => tool.id === run.tool)?.title ?? run.tool}</strong>
                     <span class:failed={run.result?.success === false}>
-                      {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : run.result ? run.result.success ? "Complete" : "Failed" : "Running…"}
+                      {waiting ? waiting.unavailable ? "Status unavailable" : "Waiting for status" : describeToolboxRun(run, tools.find(tool => tool.id === run.tool)?.open).phase}
                     </span>
                   </summary>
                   {#if run.result?.output || run.output}
@@ -534,7 +568,7 @@
                           </span>
                         </button>
                         {#if run && !starting.includes(tool.id)}
-                          <ToolboxRunStatus {run} title={tool.title} waiting={statusErrors[run.run]} />
+                          <ToolboxRunStatus {run} title={tool.title} launcher={tool.open} waiting={statusErrors[run.run]} />
                         {/if}
                       </div>
                     {/each}
@@ -549,7 +583,31 @@
   </section>
 </main>
 
+<dialog bind:this={setupDialog} onclose={() => setup = false} aria-labelledby="repair-access">
+  {#if setup}
+    <h2 id="repair-access">Give Fix All access to system repairs</h2>
+    <p>Some scans and repairs need administrator access. Always On lets AllMyStuff run them and keep working after you close Toolbox.</p>
+    {#if remote}
+      <p>On <strong>{name}</strong>, open Settings → Always On and start the service. Then refresh Toolbox status.</p>
+    {:else}
+      <AlwaysOnSection serviceOnly />
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={() => setupDialog.close()}>Cancel</button>
+      {#if canRunWithoutSetup || (!remote && service.running)}
+        <button class="btn primary" disabled={!canFix || (!remote && app.serviceBusy)} onclick={continueFixAll}>
+          {remote || (!service.running && needsElevation) ? "Run available checks only" : "Continue with Fix All"}
+        </button>
+      {/if}
+    </div>
+  {/if}
+</dialog>
+
 <style>
+  dialog { width:min(32rem,92vw); max-height:90dvh; margin:auto; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:1rem; padding:1.2rem; }
+  dialog::backdrop { background:#0009; }
+  dialog > p { margin:.75rem 0; line-height:1.5; color:var(--ink-soft); }
+  dialog > .actions { margin-top:1rem; }
   .toolbox { height: calc(100dvh - var(--title-inset, 0px)); display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
   .with-chat { grid-template-columns: clamp(15rem, 30%, 22rem) minmax(0, 1fr); }
   aside { min-height: 0; border-inline-end: 1px solid var(--line); }
@@ -569,7 +627,7 @@
   .pane-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 0.45rem; margin-bottom: 0.8rem; }
   .wizard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .fix-all { min-height: 2.75rem; min-width: 6.5rem; justify-content: center; padding-inline: 1.2rem; font-weight: 750; }
-  .fix-all:disabled { opacity: 0.52; }
+  .fix-all:disabled { background:var(--line); color:var(--ink-soft); box-shadow:none; cursor:not-allowed; }
   .fix-summary { font-size: 0.83rem; margin-bottom: 0.65rem; }
   h2 { font-size: 1.11rem; }
   .totals { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; font-size: 0.78rem; margin-top: 0.22rem; }

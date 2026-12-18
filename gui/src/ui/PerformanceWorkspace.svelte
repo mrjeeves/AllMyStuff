@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ramUsage } from "../types";
   import BrowserHealth from "./BrowserHealth.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
@@ -249,7 +250,11 @@
                 <span>{system && id === "fleetfiles" ? "Storage" : metrics[id].name}</span>
                 {#if sensor}<TemperatureReadout {sensor} />{/if}
               </span>
-              <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
+              {#if id === "memory"}
+                <strong class="ram">{ramUsage(performanceTrendValue(latest, id, scope), latest?.systemMemoryTotal)}</strong>
+              {:else}
+                <strong>{metricValue(id, id === "fleetfiles" ? storageUsed : performanceTrendValue(latest, id, scope))}</strong>
+              {/if}
             </span>
             <span class="sparkline" class:storage-track={id === "fleetfiles"} aria-hidden="true">
               {#if spark.id === "fleetfiles"}
@@ -510,6 +515,7 @@
   .metric-copy { min-width: 0; display: grid; gap: 0.15rem; }
   .metric-copy > span { color: var(--ink-soft); font-size: calc(0.76 * var(--performance-font-unit, 1rem)); }
   .metric-copy strong { font-size: calc(1.04 * var(--performance-font-unit, 1rem)); overflow-wrap: anywhere; }
+  .metric-copy strong.ram { font-size:calc(.82 * var(--performance-font-unit, 1rem)); }
   .metric-label { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; gap: 0.12rem 0.4rem; }
   .sparkline { display: block; min-width: 0; height: 1.65rem; }
   .storage-track { display: grid; align-items: center; }

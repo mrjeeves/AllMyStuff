@@ -26,6 +26,30 @@ export function normalizeAppearance(value: unknown): Appearance | undefined {
   return { icon, color: main, trim: main && color(item?.trim) };
 }
 
+// Advertise only the form factor, never the browser user agent or model.
+export function browserProduct(client = globalThis.navigator) {
+  if (!client) return "Browser";
+  const ua = client.userAgent;
+  if (/iPad|Tablet/i.test(ua) || (client.platform === "MacIntel" && client.maxTouchPoints > 1) ||
+      (/Android/i.test(ua) && !/Mobile/i.test(ua))) return "Tablet";
+  return /iPhone|iPod|Mobile/i.test(ua) ? "Phone" : "Browser";
+}
+
+export function deviceCategory(os = "", product = "", label = "") {
+  const browser = /^browser\b/i.test(os);
+  if (/\b(iOS|iPadOS|Android|iPhone|iPad|phone|tablet)\b/i.test(os + " " + product)
+    || (browser && !product && /phone|ipad|tablet/i.test(label))) return "Phones";
+  return browser ? "Browsers" : "Computers";
+}
+
+export function consoleChannels(access: { control:boolean; audio:boolean; clipboard:boolean }) {
+  return [access.control && "Mouse & keyboard", access.audio && "Audio", access.clipboard && "Clipboard"].filter(Boolean).join(" · ");
+}
+
+export function systemLabel(os = "") {
+  return os.replace(/^windows\b/i, "Windows");
+}
+
 export function defaultArt(description: string, kvm: boolean): Appearance {
   if (kvm) return { icon: /\bgo\b/i.test(description) ? "go" : /pro/i.test(description) ? "kvmlcd" : "kvm" };
   for (const [match, icon] of [
@@ -73,8 +97,8 @@ export function cardTargets(id: string, appliance: string | null, pc: {
 // Dimensions are unzoomed CSS pixels, as are the card measurements.
 export function actionBar(available: Partial<Record<DeviceAction, string | boolean>>, width: number, touch: boolean) {
   const actions = actionOrder.filter(k => available[k]);
-  const gear = touch ? 32 : 22;
-  const cell = touch ? 36 : 24; // Includes the gap preceding the next button.
-  const count = Math.max(0, Math.floor((width - gear) / cell));
-  return { visible: actions.slice(0, count), overflow: actions.slice(count), gear };
+  // The gear lives in the identity row. The strip has its full width,
+  // with a 2px gap between adjacent 22px buttons and no trailing gap.
+  const count = touch ? 0 : Math.max(0, Math.floor((width + 2) / 24));
+  return { visible: actions.slice(0, count), overflow: actions.slice(count) };
 }

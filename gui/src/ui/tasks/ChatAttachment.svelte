@@ -3,12 +3,17 @@
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
+  import { chatDestination } from "../../chat-previews";
   import { humanBytes } from "../../types";
   import ChatImageViewer from "./ChatImageViewer.svelte";
   import { fleetfilesMaterialize, localFileOpen, chatImage } from "../../tauri";
   let { line, conversation, large = false }: {line:ChatLine;conversation:Conversation;large?:boolean} = $props();
   const token = $derived("chat:" + line.id);
-  const download = $derived(app.sharedDownloads[token]);
+  const saved = $derived(app.sharedDownloads[token]);
+  const preview = $derived(app.sharedDownloads["chat:preview:" + line.id]);
+  const download = $derived(preview?.state === "fetching" ? preview : saved ?? preview);
+  let usingPreview = $state(false);
+  const source = $derived(usingPreview ? preview : saved);
   const sender = $derived(app.isMe(line.author));
   const home = $derived(sender || inbox.ownDevices.has(line.author));
   const host = $derived.by(()=>{
@@ -32,6 +37,12 @@
   let viewing = $state(false);
   let original = $state("");
   let previewStatus = $state("");
+  let phase = $state<"download" | "decode" | null>(null);
+  let received = $state(0);
+  const bytes = $derived(app.browserWorkspace ? received : source?.done ?? 0);
+  const size = $derived(line.attachment?.size ?? 0);
+  const percent = $derived(size && bytes ? Math.min(99, Math.floor(100 * bytes / size)) : 0);
+  const finishing = $derived(phase === "decode" || (size > 0 && bytes >= size));
   const image = $derived(original || "data:image/jpeg;base64," + line.attachment?.preview);
 
   // Expanding the card starts one transfer. The overlay shares that same
@@ -39,13 +50,14 @@
   const requested = $derived(expanded || viewing);
 
   function enlarge(overlay: boolean) {
+    const alreadyOpen = requested;
     if (overlay) viewing = true;
     else expanded = !expanded;
     const file = line.attachment;
     if (!file || line.removed || !requested || app.browserWorkspace || home) return;
-    if ((!download || download.state === "error") && imageType(file.name) && file.size <= maxPhoto) {
-      void app.downloadSharedFile(host, {token, name:file.name, size:file.size});
-    }
+    if (alreadyOpen) return;
+    usingPreview = (!saved || saved.state === "error") && !!imageType(file.name) && file.size <= maxPhoto;
+    if (usingPreview) void app.downloadSharedFile(host, {token, name:file.name, size:file.size}, "preview");
   }
 
   const maxPhoto = 64 * 1024 * 1024;
@@ -56,6 +68,7 @@
 
   $effect(() => {
     const file = line.attachment;
+    phase = null;
     if (!requested || !file?.preview || line.removed) return;
     const mime = imageType(file.name);
     if (!mime || file.size > maxPhoto) {
@@ -64,25 +77,32 @@
     }
     const browser = !!app.browserWorkspace;
     const remote = !browser && !home;
-    if (remote && download?.state !== "done") {
-      previewStatus = download?.state === "fetching" ? "Downloading original…" :
-        download?.state === "error" ? "Thumbnail only · Download failed" : "Thumbnail only";
+    if (remote && source?.state !== "done") {
+      if (source?.state === "fetching") phase = "download";
+      previewStatus = source?.state === "fetching" ? "Downloading original…" :
+        source?.state === "error" ? "Thumbnail only · Download failed" : "Thumbnail only";
       return;
     }
-    const local = remote ? download?.note : undefined;
+    const cached = remote && source?.preview;
+    const local = remote ? source?.note : undefined;
     const id = line.id;
     const peer = browser ? host : "";
     let url = "";
     const request = new AbortController();
     const { signal } = request;
+    received = 0;
+    phase = browser ? "download" : "decode";
     previewStatus = browser ? "Downloading original…" : "Loading original…";
     void (async () => {
       let blob: Blob;
       if (browser) {
         const fetchImage = browserCommand("chat_attachment");
-        const body = await fetchImage?.({id, peer, signal, preview:true, progress:() => {}});
+        const body = await fetchImage?.({id, peer, signal, preview:true,
+          progress:(bytes: number) => { if (!signal.aborted) received = bytes; }});
         if (!(body instanceof Blob)) throw Error("The original isn’t available yet.");
         blob = body;
+      } else if (cached) {
+        blob = await chatImage("", file.size, file.sha256, id);
       } else {
         if (/[\\/]/.test(id + file.name)) throw Error("Invalid photo name.");
         const path = local ?? (await fleetfilesMaterialize("Desktop/Attachments/" + id + "--" + file.name)).path;
@@ -91,15 +111,19 @@
         blob = await chatImage(path, file.size, file.sha256);
       }
       if (signal.aborted) return;
+      phase = "decode";
       url = URL.createObjectURL(blob.slice(0, blob.size, mime));
       const probe = new Image();
       probe.src = url;
       await probe.decode();
       if (signal.aborted) return;
       original = url;
+      phase = null;
       previewStatus = "Original image";
     })().catch(() => {
-      if (!signal.aborted) previewStatus = "Thumbnail only · Couldn’t load the original";
+      if (signal.aborted) return;
+      phase = null;
+      previewStatus = "Thumbnail only · Couldn’t load the original";
     });
     return () => {
       request.abort();
@@ -122,11 +146,25 @@
         const result=await fleetfilesMaterialize("Desktop/Attachments/"+line.id+"--"+file.name);
         if(!result.path) throw Error("This attachment isn’t available in Fleetfiles yet.");
         await localFileOpen(result.path);
-      }else if(download?.state==="done") await localFileOpen(download.note,true);
-      else await app.downloadSharedFile(host,{token,name:file.name,size:file.size});
+      }else if(saved?.state==="done") await localFileOpen(saved.note,true);
+      else {
+        const folder = await chatDestination();
+        if (folder === null || line.removed) return;
+        if (preview?.state !== "done") usingPreview = false;
+        await app.downloadSharedFile(host,{token,name:file.name,size:file.size},
+          file.preview && imageType(file.name) && file.size <= maxPhoto ? "save" : undefined, folder);
+      }
     }catch(e){error=String(e);}
     finally{busy=false;controller=undefined;}
   }
+
+  const action = $derived.by(() => {
+    if (busy) return "Opening…";
+    if (app.browserWorkspace) return error ? "Retry" : "Download";
+    if (home) return "Open";
+    if (saved?.state === "done") return saved.customFolder ? "Show in folder" : "Show in Downloads";
+    return saved?.state === "error" ? "Retry" : "Download";
+  });
 
   async function remove(){
     busy=true;error="";
@@ -135,6 +173,18 @@
     finally{busy=confirming=false;}
   }
 </script>
+{#snippet loading()}
+  {#if phase}
+    <span class="image-progress" aria-hidden="true">
+      <svg class:spin={finishing || !percent} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke-width="2.5">
+        <circle cx="10" cy="10" r="8" stroke="#ffffff36"/>
+        <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-linecap="round" pathLength="100"
+          stroke-dasharray={(finishing || !percent ? 27 : percent) + " 100"} />
+      </svg>
+      {finishing ? "Loading original…" : percent ? "Downloading " + percent + "%" : "Downloading…"}
+    </span>
+  {/if}
+{/snippet}
 {#if line.attachment}
   {@const file=line.attachment}
   {#if line.removed}
@@ -145,16 +195,17 @@
         <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
           aria-expanded={large ? undefined : expanded} onclick={() => enlarge(large)}>
           <img src={image} alt={file.name} />
+          {#if expanded && !viewing}{@render loading()}{/if}
         </button>
         {#if large || expanded}
           <div>
             <button onclick={() => enlarge(true)}>Enlarge ↗</button>
-            {#if expanded && !original}<small role="status">{previewStatus}</small>{/if}
+            {#if expanded && !original && !viewing}<small class:sr-only={!!phase} role="status">{previewStatus}</small>{/if}
             {#if !large}<button onclick={() => expanded = false}>Collapse</button>{/if}
           </div>
         {/if}
         {#if viewing}
-          <ChatImageViewer src={image} name={file.name} status={previewStatus} close={() => viewing = false}/>
+          <ChatImageViewer {loading} src={image} name={file.name} status={previewStatus} close={() => viewing = false}/>
         {/if}
       {/if}
       <div class="title">
@@ -170,10 +221,10 @@
         <div>{humanBytes(done)} <button onclick={()=>controller?.abort()}>Cancel</button></div>
       {:else if download?.state==="fetching"}
         <progress max={file.size || 1} value={download.done}></progress>
-        <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(token)}>Cancel</button></div>
+        <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(download!.token)}>Cancel</button></div>
       {:else}
         <div>
-          <button disabled={busy} onclick={open}>{busy?"Opening…":app.browserWorkspace?(error?"Retry":"Download"):home?"Open":download?.state==="done"?"Show in Downloads":download?.state==="error"?"Retry":"Download"}</button>
+          <button disabled={busy || (!!app.browserWorkspace && !!phase)} onclick={open}>{action}</button>
           {#if sender}<button disabled={busy} onclick={()=>confirming=true}>Remove</button>{/if}
         </div>
       {/if}
@@ -185,7 +236,19 @@
 <style>
   .card{display:grid;gap:.62em;width:min(17em,100%);min-width:min(12em,100%);font-size:.94em;white-space:normal;padding:.25em 0}
   .card.expanded { width:min(32em,100%); }
-  .card .thumbnail { display:block; border:none; padding:0; border-radius:.65em; overflow:hidden; cursor:zoom-in; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .image-progress {
+    position:absolute; z-index:1; left:50%; bottom:min(.85rem,8%); transform:translateX(-50%);
+    display:flex; align-items:center; gap:.5em; width:max-content; max-width:95%; padding:.45em .85em;
+    border:1px solid #ffffff30; border-radius:2em; box-shadow:0 2px 10px #0004; background:#10101eef;
+    color:#fff; font-size:.82rem; font-weight:600; font-variant-numeric:tabular-nums; pointer-events:none;
+  }
+  .image-progress svg { color:#62e1c2; transform:rotate(-90deg); flex:none; }
+  @media (prefers-reduced-motion:no-preference) {
+    .image-progress .spin { animation:loading 1s linear infinite; }
+  }
+  @keyframes loading { to { transform:rotate(270deg); } }
+  .card .thumbnail { position:relative; display:block; border:none; padding:0; border-radius:.65em; overflow:hidden; cursor:zoom-in; }
   .thumbnail:hover { outline:2px solid var(--accent-ink); }
   .thumbnail[aria-expanded=true] { cursor:zoom-out; }
   .thumbnail img { display:block; }

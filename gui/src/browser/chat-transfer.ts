@@ -4,6 +4,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { SecureChat } from "./browser-chat-keys";
 import type { ChatBook } from "./browser-chat";
+import { browserPhoto } from "./preview-cache";
 import { archive } from "./browser-chat-db";
 import type { ChatLine } from "../chat";
 
@@ -168,16 +169,28 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
     const peer=host.split("-")[0];
     let body:Blob|undefined;
     if(line.author===scope.me)body=await archive(scope.space,"readonly",db=>db.body(id));
-    else {
+    const cacheKey = line.author!==scope.me && line.attachment.preview && line.attachment.size<=64*1024*1024
+      ? JSON.stringify([scope.space,scope.me,id,line.attachment.sha256]) : undefined;
+    if(cacheKey) {
+      body = await browserPhoto(cacheKey);
+      if(body && (body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)) body=undefined;
+    }
+    const cached = !!cacheKey && !!body;
+    if(line.author!==scope.me && !body) {
+      signal.throwIfAborted();
       const author=scope.peers[line.author];
       if(!scope.peers[peer]?.online || (peer!==line.author &&
           (line.group || !author || author.thread!==scope.peers[peer].thread)))throw Error("The sender is offline.");
       body=await fetch(peer,line,signal,progress);
     }
-    if(!body || body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)throw Error("The attachment failed verification.");
+    if(!body || body.size!==line.attachment.size || (!cached && await digest(body)!==line.attachment.sha256))throw Error("The attachment failed verification.");
     signal.throwIfAborted();
     if(scope.space!==current().space || (await archive(scope.space,"readonly",db=>db.get(id)))?.removed!==line.removed)throw Error("Attachment unavailable.");
-    if (preview) return body;
+    if (preview) {
+      if (!cached && cacheKey) await browserPhoto(cacheKey, body);
+      signal.throwIfAborted();
+      return body;
+    }
     return save(body,line.attachment.name);
   }
   return {receive,download};

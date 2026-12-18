@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
 
-  let { src, name, status, close }: {
-    src: string; name: string; status: string; close: () => void;
+  let { src, name, status, loading, close }: {
+    src: string; name: string; status: string; loading?: Snippet; close: () => void;
   } = $props();
 
   let dialog: HTMLDialogElement;
@@ -87,6 +87,7 @@
     onlostpointercapture={event => pointers.delete(event.pointerId)}>
     <img bind:this={image} {src} alt={name} draggable="false" onload={constrain}
       style:transform={"translate(" + x + "px," + y + "px) scale(" + zoom + ")"} />
+    {@render loading?.()}
   </div>
   <footer>
     <button aria-label="Zoom out" disabled={zoom <= 1} onclick={() => scaleTo(zoom / 1.3)}>−</button>
@@ -104,7 +105,7 @@
   header div { flex:1; min-width:0; }
   strong, small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   small { color:#c3bfd6; }
-  .stage { overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .stage { position:relative; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none; }
   .stage.zoomed { cursor:grab; }
   .stage.zoomed:active { cursor:grabbing; }
   img { display:block; width:100%; height:100%; object-fit:contain; pointer-events:none; }

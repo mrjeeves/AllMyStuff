@@ -90,7 +90,222 @@ fn remaining(capacity: u64, used: u64, limit: Option<u64>, attachments: u64) -> 
         .min(limit.unwrap_or(u64::MAX).saturating_sub(attachments))
 }
 
+fn preview_root() -> Result<PathBuf, String> {
+    Ok(dirs::cache_dir()
+        .ok_or("No private photo cache is available")?
+        .join("AllMyStuff")
+        .join("chat-previews-v1"))
+}
+
+fn private_dir(dir: &Path) -> Result<(), String> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize, Deserialize)]
+struct Limits {
+    count: usize,
+    mib: u64,
+    days: u64,
+}
+impl Limits {
+    fn valid(&self) -> bool {
+        (1..=1000).contains(&self.count)
+            && (64..=4096).contains(&self.mib)
+            && (1..=90).contains(&self.days)
+    }
+    fn age(&self) -> Duration {
+        Duration::from_secs(self.days * 86400)
+    }
+
+    fn load(root: &Path) -> Self {
+        fs::read(root.join("limits.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(Self::valid)
+            .unwrap_or(Self {
+                count: 100,
+                mib: 384,
+                days: 7,
+            })
+    }
+}
+
+pub(in crate::mesh) fn prune_previews(root: &Path, protected: Option<&Path>) -> (usize, u64) {
+    let limits = Limits::load(root);
+    prune_cache(
+        root,
+        protected,
+        limits.count,
+        limits.mib * 1024 * 1024,
+        limits.age(),
+    )
+}
+
+pub(super) async fn preview_settings(args: &Value) -> Result<Value, String> {
+    let input = args["limits"].clone();
+    let clear = args["clear"] == true;
+    tokio::task::spawn_blocking(move || {
+        let root = preview_root()?;
+        if !input.is_null() {
+            let limits: Limits = serde_json::from_value(input).map_err(|e| e.to_string())?;
+            if !limits.valid() {
+                return Err("Invalid preview cache limits".into());
+            }
+            private_dir(&root)?;
+            crate::persist::write_atomic(
+                &root.join("limits.json"),
+                &serde_json::to_vec(&limits).unwrap(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let (count, bytes) = if clear {
+            prune_cache(&root, None, 0, 0, Duration::MAX)
+        } else {
+            prune_previews(&root, None)
+        };
+        Ok(json!({"limits":Limits::load(&root),"count":count,"bytes":bytes}))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// Keep received previews outside both Downloads and replicated Fleetfiles.
+// Only the node reads this cache (Always On can run as another OS user).
+pub(super) fn photo_path(book: &Book, id: &str, file: &Attachment) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let ext = file
+        .name
+        .rsplit_once('.')
+        .map(|x| x.1.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !hex(id, 32)
+        || !portable(&file.name)
+        || !hex(&file.sha256, 64)
+        || file.preview.is_none()
+        || file.size > 64 * 1024 * 1024
+        || !matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "avif" | "heic" | "heif"
+        )
+    {
+        return Err("This attachment has no full-size photo preview".into());
+    }
+    let key =
+        Sha256::digest(serde_json::to_vec(&(&book.me, &book.space, id, &file.sha256)).unwrap());
+    Ok(preview_root()?
+        .join(format!("{key:x}"))
+        .join(format!("photo.{ext}")))
+}
+
+// The caller holds the node's download registry lock and has checked for
+// another writer. A .part left by a prior process is safe to replace.
+pub(super) fn create_preview_sink(completed_path: PathBuf) -> Result<DownloadSink, String> {
+    let entry = completed_path.parent().unwrap().to_owned();
+    private_dir(&entry)?;
+    let path = entry.join(".allmystuff.part");
+    touch_open_cache_entry(&entry)?;
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    let file = fs::File::create_new(&path).map_err(|e| format!("Start Chat preview: {e}"))?;
+    Ok(DownloadSink {
+        chat_stream: None,
+        file,
+        path,
+        completed_path,
+        cache_entry: Some(entry),
+        written: 0,
+        reported_total: None,
+        last_progress: std::time::Instant::now(),
+    })
+}
+
+fn cached_bytes(path: &Path, file: &Attachment) -> Result<Vec<u8>, String> {
+    let entry = path.parent().unwrap();
+    let result = crate::files::read_chat_image(&path.to_string_lossy(), file.size, &file.sha256);
+    if result.is_ok() {
+        let _ = touch_open_cache_entry(entry);
+    } else {
+        // Don't keep serving a damaged or incomplete cached copy.
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+fn save_photo(name: String, bytes: &[u8], folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    use std::io::Write;
+    let (path, mut dest) = open_download_destination(name, folder)?;
+    if let Err(e) = dest
+        .write_all(bytes)
+        .and_then(|_| crate::persist::sync_file(&dest))
+    {
+        drop(dest);
+        discard_download(&path, false);
+        return Err(format!("Save photo: {e}"));
+    }
+    Ok(path)
+}
+
 impl Mesh {
+    fn photo_info(&self, id: &str) -> Result<(PathBuf, Attachment), String> {
+        let book = self.chat_book()?;
+        let file = self
+            .chat
+            .with(|db| lookup(db, &book.space, id))?
+            .and_then(|line| line.attachment)
+            .ok_or("Attachment no longer available")?;
+        Ok((photo_path(&book, id, &file)?, file))
+    }
+
+    pub(crate) async fn chat_preview(&self, id: &str) -> Result<Vec<u8>, String> {
+        let (path, file) = self.photo_info(id)?;
+        tokio::task::spawn_blocking(move || cached_bytes(&path, &file))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    // Look here before opening any peer route. A hit can be opened or saved
+    // even if the sender has since gone offline.
+    pub(super) async fn photo_cache(&self, args: &Value) -> Result<Value, String> {
+        let (path, file) = self.photo_info(args["id"].as_str().ok_or("Missing photo ID")?)?;
+        let save = args["save"] == true;
+        let folder = args["folder"].as_str().map(PathBuf::from);
+        tokio::task::spawn_blocking(move || {
+            let entry = path.parent().unwrap();
+            let limits = Limits::load(entry.parent().unwrap());
+            if entry
+                .join(".access")
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > limits.age())
+            {
+                let _ = fs::remove_dir_all(entry);
+                return Ok(Value::Null);
+            }
+            if !path.is_file() {
+                return Ok(Value::Null);
+            }
+            if !save {
+                return Ok(json!({"cached":true}));
+            }
+            let Ok(bytes) = cached_bytes(&path, &file) else {
+                return Ok(Value::Null);
+            };
+            Ok(json!({"cached":true,"path":save_photo(file.name, &bytes, folder)?}))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     fn check_space(&self, size: u64) -> Result<u64, String> {
         let (used, attachments) = self.fleetfiles.attachment_usage()?;
         let limit = self
@@ -425,6 +640,89 @@ mod tests {
             preview: None,
         });
         item
+    }
+
+    #[test]
+    fn preview_cache_is_private_scoped_and_disposable() {
+        use sha2::{Digest, Sha256};
+        let root = tempfile::tempdir().unwrap();
+        let mut file = sample().attachment.unwrap();
+        file.name = "pic.jpg".into();
+        file.preview = Some("/9j/".into());
+        file.sha256 = format!("{:x}", Sha256::digest(b"data"));
+        let id = "b".repeat(32);
+        let book = book("me", &[]);
+        let name = photo_path(&book, &id, &file).unwrap();
+        assert_ne!(name, photo_path(&book, &"a".repeat(32), &file).unwrap());
+        let mut other = book;
+        other.space = "new-fleet".into();
+        assert_ne!(name, photo_path(&other, &id, &file).unwrap());
+        assert!(photo_path(&other, "../oops", &file).is_err());
+
+        let path = root.path().join("cached/photo.jpg");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path.with_file_name(".allmystuff.part"), b"interrupted").unwrap();
+        let mut staged = create_preview_sink(path.clone()).unwrap();
+        staged.write_chunk(b"da", 4, false).unwrap();
+        assert!(!path.exists());
+
+        prune_cache(root.path(), None, 0, 0, Duration::MAX);
+        assert!(
+            staged.path.exists(),
+            "clearing must leave active transfers alone"
+        );
+        staged.write_chunk(b"ta", 4, true).unwrap();
+        drop(staged.file);
+        fs::rename(staged.path, &path).unwrap();
+        let bytes = cached_bytes(&path, &file).unwrap();
+        assert_eq!(bytes, b"data");
+        // Simulate an explicit save with the sender offline.
+        #[cfg(unix)]
+        let can_save = unsafe { libc::geteuid() } != 0;
+        #[cfg(not(unix))]
+        let can_save = true;
+        if can_save {
+            let user = tempfile::tempdir().unwrap();
+            fs::write(user.path().join("pic.jpg"), b"mine").unwrap();
+            let saved = save_photo(file.name.clone(), &bytes, Some(user.path().into())).unwrap();
+            assert_eq!(saved, user.path().join("pic (2).jpg"));
+            assert_eq!(fs::read(saved).unwrap(), b"data");
+            assert_eq!(fs::read(user.path().join("pic.jpg")).unwrap(), b"mine");
+        }
+        fs::write(&path, b"junk").unwrap();
+        assert!(cached_bytes(&path, &file).is_err());
+        assert!(!path.exists());
+        file.name = "../bad.jpg".into();
+        assert!(photo_path(&other, &id, &file).is_err());
+    }
+
+    #[test]
+    fn preview_cache_enforces_size_count_age_and_clear_without_changing_preferences() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let defaults = Limits::load(root);
+        assert_eq!((defaults.count, defaults.mib, defaults.days), (100, 384, 7));
+        for n in 0..3 {
+            let dir = root.join(n.to_string());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("photo.jpg"), b"image").unwrap();
+            let stamp = fs::File::create(dir.join(".access")).unwrap();
+            stamp
+                .set_modified(SystemTime::now() - Duration::from_secs(60 * (3 - n)))
+                .unwrap();
+        }
+        let config = root.join("limits.json");
+        fs::write(&config, br#"{"count":2,"mib":64,"days":3}"#).unwrap();
+        assert_eq!(prune_previews(root, None), (2, 10));
+        assert!(!root.join("0").exists());
+        assert_eq!(prune_cache(root, None, 100, 5, Duration::MAX), (1, 5));
+        assert!(root.join("2").exists());
+        assert_eq!(
+            prune_cache(root, None, 100, 5, Duration::from_secs(30)),
+            (0, 0)
+        );
+        assert_eq!(Limits::load(root).days, 3);
+        assert!(open_download_destination("file.jpg".into(), Some("relative".into())).is_err());
     }
 
     #[test]

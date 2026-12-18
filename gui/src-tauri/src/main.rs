@@ -2367,10 +2367,19 @@ async fn local_file_icon(path: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 async fn chat_image(
+    state: State<'_, AppState>,
+    id: Option<String>,
     path: String,
     size: u64,
     sha256: String,
 ) -> Result<tauri::ipc::Response, String> {
+    if let Some(id) = id {
+        return state.node
+            .request_bytes("chat_preview", json!({ "id": id }))
+            .await
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string());
+    }
     tokio::task::spawn_blocking(move || {
         allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
     })
@@ -3303,12 +3312,13 @@ async fn file_download(
     route_id: String,
     req: u64,
     name: String,
+    folder: Option<String>,
 ) -> Result<String, String> {
     let v = state
         .node
         .request(
             "file_download",
-            json!({ "route_id": route_id, "req": req, "name": name }),
+            json!({ "route_id": route_id, "req": req, "name": name, "folder": folder }),
         )
         .await
         .map_err(|e| e.to_string())?;

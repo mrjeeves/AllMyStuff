@@ -83,6 +83,7 @@ import {
   retainRoute,
   emitRoomLocal,
   emitVideoLocal,
+  cachedChatPhoto,
   fileDownload,
   fileDownloadCancel,
   fileSend,
@@ -512,6 +513,9 @@ const ROOM_SEND_OFF: RoomSendState = {
 
 /** One Shared Files download as the room panel shows it. */
 interface SharedDownload {
+  /** Preview-only transfers never publish a path in the user’s Downloads. */
+  preview?: boolean;
+  customFolder?: boolean;
   token: string;
   name: string;
   /** Bytes written so far / the file's full size (for the progress bar). */
@@ -8592,25 +8596,40 @@ class AppStore {
    *  Opens a `:shared` fetch route to them, registers the disk sink, and
    *  sends the fetch; progress + completion arrive on the file-progress /
    *  file-saved events, and the route is torn down once it lands. */
-  async downloadSharedFile(from: string, file: SharedFileMeta) {
+  async downloadSharedFile(from: string, file: SharedFileMeta, photo?: "preview" | "save", folder?: string) {
     if (this.isMe(from)) return; // your own file already lives here
     if (!this.backendConnected) {
       this.toast("info", "Demo mode: downloading shared files needs the desktop app");
       return;
     }
-    const existing = this.sharedDownloads[file.token];
-    if (existing && existing.state === "fetching") return; // already going
+    // A save must not reset an already decoded preview to its thumbnail.
+    const preview = photo === "preview";
+    const id = file.token.startsWith("chat:") ? file.token.slice(5) : "";
+    if (preview) file = { ...file, token: "chat:preview:" + id };
+    if (this.sharedDownloads[file.token]?.state === "fetching") return;
     const pending: SharedDownload = {
-      token: file.token, name: file.name, done: 0, total: file.size, state: "fetching", note: "",
+      preview, customFolder: !!folder, token: file.token, name: file.name, done: 0, total: file.size, state: "fetching", note: "",
     };
     this.sharedDownloads = { ...this.sharedDownloads, [file.token]: pending };
     const attempt = this.sharedDownloads[file.token];
     let routeId: string | null = null;
     const req = this.sharedReqSeq++;
     try {
+      if (photo) {
+        if (!id) throw Error("Missing Chat attachment.");
+        const hit = await cachedChatPhoto(id, !preview, folder);
+        if (this.sharedDownloads[file.token] !== attempt) return;
+        if (hit?.cached) {
+          this.sharedDownloads[file.token] = { ...pending, state:"done", done:file.size, note:hit.path ?? "" };
+          if (!preview) this.toast("ok", "Saved “" + file.name + "”" + (folder ? "" : " to Downloads"));
+          return;
+        }
+      }
       routeId = await this.sharedConnect(from);
       if (this.sharedDownloads[file.token] !== attempt) { void disconnectRoute(routeId); return; }
-      const dest = await fileDownload(routeId, req, file.name);
+      // Preview sinks are registered by the node alongside the encrypted
+      // fetch, without opening a file in Downloads.
+      const dest = preview ? "" : await fileDownload(routeId, req, file.name, folder);
       if (this.sharedDownloads[file.token] !== attempt) {
         await fileDownloadCancel(routeId, req).catch(() => {});
         void disconnectRoute(routeId);
@@ -8637,7 +8656,7 @@ class AppStore {
         ...this.sharedDownloads,
         [file.token]: { ...pending, state: "error", note: error },
       };
-      this.toast("warn", `Couldn't start the download: ${error}`);
+      if (!preview) this.toast("warn", `Couldn't start the download: ${error}`);
     }
   }
 
@@ -8702,8 +8721,9 @@ class AppStore {
         ? { ...cur, state: "error", note: e.error }
         : { ...cur, state: "done", done: cur.total, note: e.path ?? cur.note },
     };
+    if (cur.preview) return;
     if (e.error) this.toast("warn", `Download failed: ${e.error}`);
-    else this.toast("ok", `Saved “${cur.name}” to your Downloads`);
+    else this.toast("ok", "Saved “" + cur.name + "”" + (cur.customFolder ? "" : " to Downloads"));
   }
 
   /** Tear down our shared-files state for a room that's ending for us

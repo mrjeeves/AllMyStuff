@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChatDownloads from "./ChatDownloads.svelte";
   import AttachmentStorage from "./AttachmentStorage.svelte";
   import { inbox } from "../../chat.svelte";
   import { app } from "../../store.svelte";
@@ -27,8 +28,9 @@
 
 <div class="section">
   <h3>Chat</h3>
-  <p>Choose how your fleet appears in conversations.</p>
+  <p>Manage files on this device and how your fleet appears in conversations.</p>
   <AttachmentStorage />
+  <ChatDownloads />
   <div class="block">
     <div class="option">
       <label>

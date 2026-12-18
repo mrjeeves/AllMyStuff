@@ -1,12 +1,15 @@
-import { enablePullRefresh } from "./pull-refresh.js";
-import { addToHomeScreen, canInstall } from "./home-screen.js";
+import { enablePullRefresh } from "./pull-refresh.js?build=__AMS_BUILD__";
+import { addToHomeScreen, canInstall } from "./home-screen.js?build=__AMS_BUILD__";
 
 async function start() {
-  const { mountBrowserApp } = await import("../app/runtime/ams-app.js");
+  // An installed app may still have a pre-updater HTML page cached. Match
+  // the WASM and version display to the loader that actually ran.
+  document.documentElement.dataset.amsBuild = "__AMS_BUILD__";
+  const { mountBrowserApp, reloadBrowserApp } = await import("../app/runtime/ams-app.js?build=__AMS_BUILD__");
   const nativeStyles = document.createElement("link");
   nativeStyles.rel = "stylesheet";
-  nativeStyles.href = new URL("../app/runtime/ams-app.css", import.meta.url);
-  const startupStyle = document.querySelector('link[href="assets/app-start.css"]');
+  nativeStyles.href = new URL("../app/runtime/ams-app.css?build=__AMS_BUILD__", import.meta.url);
+  const startupStyle = document.querySelector('link[href^="assets/app-start.css"]');
   const stylesReady = new Promise((resolve, reject) => {
     nativeStyles.addEventListener("load", resolve, { once: true });
     nativeStyles.addEventListener("error", reject, { once: true });
@@ -22,10 +25,10 @@ async function start() {
       downloadUrl: "https://allmystuff.works/download/",
       addToHomeScreen: canInstall ? addToHomeScreen : undefined,
     });
-    startupStyle.remove();
+    startupStyle?.remove();
     document.getElementById("startup").remove();
     root.hidden = false;
-    enablePullRefresh(root);
+    enablePullRefresh(root, reloadBrowserApp);
   } catch (error) {
     nativeStyles.remove();
     root.remove();
@@ -50,7 +53,9 @@ function showError(error) {
   retry.textContent = "Try again";
   retry.addEventListener("click", event => {
     event.preventDefault();
-    location.reload();
+    const url = new URL(location.href);
+    url.searchParams.set("ams-refresh", Date.now());
+    location.replace(url);
   });
   status.append(retry);
   console.warn("AllMyStuff browser app is unavailable", error);

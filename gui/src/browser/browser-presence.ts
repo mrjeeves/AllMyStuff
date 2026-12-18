@@ -2,6 +2,7 @@ import { CAP_TAG_ALLMYSTUFF, type Capability } from "../types";
 
 import { browserProduct, type Appearance } from "../device-map";
 import type { RouteModule } from "./browser-route-transport";
+import { loadBinding } from "./browser-updates";
 export const AMS_PRESENCE_CHANNEL = "allmystuff/presence/v1";
 
 export const browserCapabilities = {
@@ -30,9 +31,8 @@ let buildProfile: RouteModule["browser_profile"] | undefined;
 
 export function loadBrowserCore(): Promise<RouteModule> {
   if (!core) {
-    const url = new URL(/* @vite-ignore */ "./ams-browser-core.js", import.meta.url).href;
-    core = import(/* @vite-ignore */ url).then(async (module: RouteModule) => {
-      await module.default();
+    const url = new URL(/* @vite-ignore */ "./ams-browser-core.js", import.meta.url);
+    core = loadBinding<RouteModule>(url).then(module => {
       buildProfile = module.browser_profile;
       return module;
     }).catch(error => { core = undefined; throw error; });

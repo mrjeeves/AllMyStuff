@@ -78,6 +78,8 @@ export function joinBrowserMesh(
   identity: BrowserIdentity & BrowserIdentityInfo & { capabilities?: Capability[] },
   events: {
     onStatus(state: "connecting" | "joined" | "idle", detail: string): void;
+    /** Keep a saved mesh alive through signaling loss, even with no peers. */
+    onRetry?(detail: string): void;
     onDevices(devices: BrowserDevice[]): void;
     onLatency?(peer: string, ms: number): void;
     onChannel(peer: string, channel: string, message: unknown): void;

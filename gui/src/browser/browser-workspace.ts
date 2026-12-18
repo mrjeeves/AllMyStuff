@@ -19,6 +19,12 @@ export function setupFor(saved: unknown, joined: boolean, install: boolean, fres
 }
 
 export interface BrowserWorkspace {
+  readonly updates: {
+    current: string;
+    version: string;
+    check: typeof import("./browser-updates").checkBrowserBuild;
+    reload: typeof import("./browser-updates").reloadBrowserApp;
+  };
   refreshStorage(): Promise<void>;
   refreshDevice(): Promise<void>;
   refreshCatalog(): void;

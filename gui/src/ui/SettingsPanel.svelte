@@ -36,11 +36,11 @@
       ]),
     // On the phone/tablet the App Store owns updates, so the pane is a plain
     // "About" (see UpdatesSection) - the nav entry matches.
-    { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
+    { id: "updates", ...(isMobile() && !app.browserWorkspace ? { label: "About", icon: "ℹ️" } : { label: "Updates", icon: "⬆️" }) },
     ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "⚠️" }] : []),
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "🛠️" }] : []),
   ].filter((tab) => !app.browserWorkspace ||
-    ["font_size", "fleet", "files", "devices", "chat", "notifications", "agents"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
+    ["font_size", "fleet", "files", "devices", "chat", "notifications", "agents", "updates"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
 
   function close() {
     app.settingsOpen = false;

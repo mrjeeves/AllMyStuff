@@ -2,14 +2,16 @@ type State = "queued" | "running" | "done" | "failed" | "connecting";
 type Check = { label: string; detail: string; state: State };
 const check = (label: string, detail: string): Check => ({ label, detail, state: "queued" });
 
-export function newRefreshFlow(desktop: boolean) {
+export function newRefreshFlow(desktop: boolean, browser = false) {
   return {
     scan: check("Device scan", "Rescanning this device"),
     meshes: check("Meshes", "Refreshing mesh connections"),
     inventory: check("Hardware & drives", "Reading hardware and drives"),
     devices: check("Devices & fleet", "Reading the device list"),
+    ...((desktop || browser) && {
+      updates: check("App updates", browser ? "Checking for a new browser build" : "Checking for updates and installed components"),
+    }),
     ...(desktop && {
-      updates: check("App updates", "Checking for updates and installed components"),
       alwaysOn: check("Always On", "Checking the background service and startup settings"),
     }),
   };

@@ -4,6 +4,8 @@ import { refreshStorage } from "./browser/browser-health.svelte";
 import { connectChat } from "./browser/browser-direct";
 import { setupFor, type BrowserSetup } from "./browser/browser-workspace";
 import { version as webVersion } from "../package.json";
+import { checkBrowserBuild, reloadBrowserApp, runningBuild, watchBrowserBuild } from "./browser/browser-updates";
+export { reloadBrowserApp };
 import { observeTraffic, trafficCapture, onCapture } from "./browser/browser-traffic";
 import { createBrowserControls } from "./browser/browser-controls";
 import { generateNetworkPhrase } from "./network-phrase";
@@ -589,6 +591,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   }
 
   const runtime = {
+    updates: { current: runningBuild(), version: webVersion, check: checkBrowserBuild, reload: reloadBrowserApp },
     refreshStorage,
     async refreshDevice() {
       history = await loadBrowserMeshHistory();
@@ -826,6 +829,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   if (location.hash) followLink();
   const component = mount(App, { target });
   await tick();
+  watchBrowserBuild(() => void app.checkUpdates(true));
 
   let resumeSupport = false;
   window.addEventListener("hashchange", followLink);

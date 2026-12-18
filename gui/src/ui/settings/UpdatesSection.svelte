@@ -9,10 +9,11 @@
   const s = $derived(app.updateInfo);
   const pkg = $derived(s?.install_kind === "package_manager");
   const web = !isTauri();
+  const browser = app.browserWorkspace?.updates;
   // The phone/tablet shell: the App Store owns updates there, so this pane
   // renders as a plain About: no updater controls, and no updater invokes
   // (the commands aren't registered in the mobile crate).
-  const mobile = isMobile();
+  const mobile = isMobile() && !browser;
   // The running build's version, for the mobile About line. (On the phone
   // this reports the mobile crate's version.)
   let version = $state<string | null>(null);
@@ -20,7 +21,8 @@
   const checkResult = $derived(app.checkOutcomeText(app.updateOutcome));
 
   onMount(() => {
-    if (mobile) void appVersion().then((v) => (version = v));
+    if (browser) void app.checkUpdates(true);
+    else if (mobile) void appVersion().then((v) => (version = v));
     else void app.loadUpdateStatus();
   });
 
@@ -55,6 +57,33 @@
         <div class="ver">AllMyStuff {#if version}<b>{version}</b>{/if}</div>
         <div class="hint">Updates are delivered through the App Store.</div>
       </div>
+    </section>
+  {:else if browser}
+    <section class="block head">
+      <div>
+        <div class="ver">Version <b>{browser.version}</b></div>
+        <div class="hint">Browser build {browser.current.split("+")[1]?.slice(0, 8)}</div>
+      </div>
+      <button class="btn small" disabled={app.updateBusy} onclick={() => app.checkUpdates()}>
+        {app.updateBusy ? "Checking…" : "Check now"}
+      </button>
+    </section>
+    {#if !app.updateBusy && (app.browserCheckFailed || (app.browserCheckedAt && !app.browserUpdate))}
+      <p class="check-result" role="status">{app.browserCheckFailed
+        ? "Couldn’t check for updates. Try again when you’re online."
+        : "You’re on the latest browser build."}</p>
+    {/if}
+    {#if app.browserUpdate}
+      <section class="block staged browser-update">
+        <div>
+          <div class="ver"><b>{app.browserUpdate.version === browser.version ? "A browser update" : app.browserUpdate.version}</b> is available</div>
+          <div class="hint">Reloading ends active sessions. Your identity, meshes and files stay on this device.</div>
+        </div>
+        <button class="btn small primary" disabled={app.updateBusy} onclick={() => app.relaunchUpdate()}>Reload &amp; update</button>
+      </section>
+    {/if}
+    <section class="block info">
+      <div class="info-row"><span>Last checked</span><b>{fmtWhen(app.browserCheckedAt)}</b></div>
     </section>
   {:else if web}
     <p class="hint">Update controls are available in the desktop app.</p>
@@ -253,6 +282,8 @@
     justify-content: space-between;
     gap: 1rem;
   }
+  .browser-update { flex-wrap: wrap; }
+  .browser-update > div { flex: 1 1 12rem; }
   .ver {
     font-size: 0.95rem;
   }

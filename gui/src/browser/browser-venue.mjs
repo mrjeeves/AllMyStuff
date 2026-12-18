@@ -7,7 +7,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 // subscription. Repair it in place, without recreating any RTC channels.
 export async function openBrowserVenue({
   mesh, relay, relays, deviceId, signal, onMessage, onClose, discoveryOnly = false,
-  onRejoin, hasPeers = () => false,
+  onAdmitted, onRetry, hasPeers = () => false,
 }) {
   const { BrowserVenue, BrowserRelayRetry } = await loadBrowserCore();
   signal.throwIfAborted();
@@ -54,7 +54,7 @@ export async function openBrowserVenue({
     }, { once: true });
 
     for (const url of addresses) {
-      let socket, timer, admitted;
+      let socket, timer, admitted, refusal;
       let attempted = false;
       const retry = new BrowserRelayRetry(mesh, deviceId, url);
       const cancel = () => {
@@ -71,10 +71,18 @@ export async function openBrowserVenue({
         socket = undefined;
         if (!attempted) { attempted = true; initial--; }
         if (!initial && !sockets.size && !hasPeers()) {
-          stop();
-          if (!opened) reject(new Error("Couldn't open the venue. Check its address and TLS certificate."));
-          else onClose("The venue disconnected.");
-          return;
+          const reason = refusal || (opened ? "The venue disconnected." :
+            "Couldn't open the venue. Check its address and TLS certificate.");
+          // A saved mesh owns this retry state for its entire lifetime, even
+          // before its first peer arrives. One-shot lookups still fail fast.
+          if (!onRetry) {
+            stop();
+            if (!opened) reject(new Error(reason));
+            else onClose(reason);
+            return;
+          }
+          onRetry(reason);
+          if (stopped) return;
         }
         const elapsed = admitted === undefined ? 0 : performance.now() - admitted;
         timer = setTimeout(connect, retry.retry_ms(elapsed));
@@ -82,6 +90,7 @@ export async function openBrowserVenue({
       function connect() {
         if (stopped) return;
         admitted = undefined;
+        refusal = undefined;
         try { socket = new WebSocket(url); }
         catch { lost(); return; }
         const current = socket;
@@ -89,27 +98,37 @@ export async function openBrowserVenue({
         current.addEventListener("close", lost, { once: true });
         current.addEventListener("open", () => {
           if (stopped || socket !== current) return;
-          clearTimeout(timer);
           try {
             for (const sub of codec.subscriptions(seconds(), discoveryOnly)) current.send(sub);
           } catch { current.close(); return; }
           if (!attempted) { attempted = true; initial--; }
           sockets.add(current);
-          if (opened) onRejoin?.();
-          else { opened = true; resolve(channel); }
+          // Replayed presence may arrive before EOSE. Make the channel
+          // available for replies, but don't report a successful join yet.
+          if (!opened) { opened = true; resolve(channel); }
         }, { once: true });
         current.addEventListener("message", event => {
           if (stopped || socket !== current || typeof event.data !== "string" || event.data.length > 65_536) return;
-          const raw = codec.receive(event.data, seconds());
-          if (!raw) {
-            if (admitted === undefined && event.data.startsWith('["EOSE"')) {
-              try {
-                const [, sub] = JSON.parse(event.data);
-                if (sub === "presence") admitted = performance.now();
-              } catch { /* Not a subscription acknowledgement. */ }
+          if (/^\s*\[\s*"(EOSE|NOTICE|CLOSED)"/.test(event.data)) {
+            let frame;
+            try { frame = JSON.parse(event.data); } catch { return; }
+            const [kind, sub] = frame;
+            if (kind === "EOSE" && sub === "presence" && admitted === undefined) {
+              clearTimeout(timer);
+              admitted = performance.now();
+              onAdmitted?.();
+            } else if (kind === "CLOSED" && (sub === "presence" || sub === "negotiation")) {
+              refusal = "The venue refused the mesh subscription.";
+              current.close();
+            } else if (kind === "NOTICE" && sub === "too many connections from your address") {
+              refusal = "The venue reached its connection limit for this network.";
+            } else if (kind === "NOTICE" && typeof sub === "string" && sub.startsWith("rate limit exceeded")) {
+              refusal = "The venue limited signaling traffic.";
             }
             return;
           }
+          const raw = codec.receive(event.data, seconds());
+          if (!raw) return;
           const message = JSON.parse(raw);
           if (discoveryOnly && message.kind !== "announce") return;
           recordSignal(mesh, message.kind === "announce", "received");

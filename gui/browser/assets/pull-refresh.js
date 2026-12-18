@@ -1,7 +1,7 @@
 // The app scrolls inside Tasks and Devices, so the document never overscrolls.
 // A downward scroll can preview the gesture, but only a fresh pull starting
 // at the top of a workspace can reload it. Leave drags and nested lists alone.
-export function enablePullRefresh(root) {
+export function enablePullRefresh(root, reloadBrowserApp) {
   const stage = root.querySelector("main.stage");
   if (!stage || !document.documentElement.classList.contains("is-mobile")) return;
 
@@ -103,8 +103,7 @@ export function enablePullRefresh(root) {
     hint.classList.add("loading");
     const timeout = setTimeout(() => request.abort(), 15000);
     try {
-      await refreshAssets(request.signal);
-      if (refresh === request) location.reload();
+      await reloadBrowserApp(request.signal);
     } catch {
       if (refresh !== request) return;
       request.abort();
@@ -128,24 +127,4 @@ export function enablePullRefresh(root) {
     refresh = undefined;
     cancel();
   });
-}
-
-// Reload alone can reuse a cached bundle until the Pages cache lifetime expires.
-// Revalidate stable URLs first. Hashed chunks already change URL on each build.
-async function refreshAssets(signal) {
-  const files = [
-    "assets/browser-app.js", "assets/home-screen.js", "assets/pull-refresh.js",
-    "assets/home-screen.css", "assets/pull-refresh.css",
-    "app/runtime/ams-app.js", "app/runtime/ams-app.css", "app/runtime/ams-browser.js",
-    "app/runtime/ams-chat-v2.js", "app/runtime/ams-chat-v2_bg.wasm",
-    "app/runtime/ams-browser-core.js", "app/runtime/ams-browser-core_bg.wasm",
-  ];
-  await Promise.all(files.map(async file => {
-    const response = await fetch(new URL(file, document.baseURI), { cache: "no-cache", signal });
-    // An update may have removed a file. Let the new page decide what it needs.
-    if (response.status === 404) return;
-    if (!response.ok) throw new Error(file);
-    // Drain the response before navigating so a changed file reaches the HTTP cache.
-    await response.body?.pipeTo(new WritableStream());
-  }));
 }

@@ -35,6 +35,7 @@ export function scheduleApplicationResize(
   let latest: [number, number, number] | undefined;
   let sent: [number, number, number] | undefined;
   let inFlight = false;
+  let retried = false;
   let closed = false;
   let nextSend = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -53,13 +54,25 @@ export function scheduleApplicationResize(
       }, wait);
       return;
     }
+    // Keep this target until acknowledged. The initial ResizeObserver
+    // notification often repeats the synchronous first measurement.
     const size = latest;
-    latest = undefined;
     inFlight = true;
     nextSend = performance.now() + interval;
     void resize(...size).then(
       () => { sent = size; },
-      (error) => console.debug("Application window could not resize", error),
+      (error) => {
+        if (closed) return;
+        // A timeout doesn't mean the host didn't move. Even a return to the
+        // previously accepted size must be sent again in that case.
+        sent = undefined;
+        if (latest !== size) return; // The next drag position takes priority.
+        if (retried) {
+          latest = undefined;
+          console.debug("Application window could not resize", error);
+        }
+        retried = true;
+      },
     ).finally(() => {
       inFlight = false;
       flush();
@@ -71,7 +84,10 @@ export function scheduleApplicationResize(
       if (closed || width < 100 || height < 100) return;
       const backingDensity = Math.min(density, 8192 / Math.max(width, height));
       const [pixelsWide, pixelsHigh] = applicationBackingSize(width, height, backingDensity);
-      latest = [pixelsWide, pixelsHigh, Math.round(density * 1000)];
+      const scale = Math.round(density * 1000);
+      if (latest?.[0] === pixelsWide && latest[1] === pixelsHigh && latest[2] === scale) return;
+      latest = [pixelsWide, pixelsHigh, scale];
+      retried = false;
       flush();
     },
     stop() {

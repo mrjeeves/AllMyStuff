@@ -25,7 +25,7 @@
   const routeId = $derived(target.startsWith("share:") ? target.slice(6) : null);
 
   const ready = $derived.by(() => {
-    if (capId) return !!app.capability(capId) && (!appletTitle || app.canStartAppletPopout());
+    if (capId) return app.canStartVideoPopout(capId);
     if (routeId) return app.catalog.routes.some((r) => r.id === routeId);
     return false;
   });

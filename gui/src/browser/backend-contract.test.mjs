@@ -239,6 +239,27 @@ test("Toolbox replies require the original channel, request, identity and curren
   await assert.rejects(client.call({node:"host"}),/permission/);
 });
 
+test("a lost resize reply expires separately from a tool launch", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests = [];
+  const client = createToolboxClient((_, data) => data, () => "mesh",
+    (_peer, _lane, frame) => { requests.push(frame.request); return true; });
+  const call = kind => client.call({ node: "host", operation: { kind, tool: "event_viewer" } });
+  const reply = index => client.receive("host", controlChannel, {
+    t: "app", kind: "toolbox_result", request: requests[index], result: index,
+  }, false);
+  const launch = call("start");
+  const lost = assert.rejects(call("resize_window"), /did not respond/);
+  t.mock.timers.tick(1500);
+  await lost;
+  const latest = call("resize_window");
+  reply(1); // A late acknowledgement cannot complete the next resize.
+  reply(2);
+  reply(0);
+  assert.equal(await latest, 2);
+  assert.equal(await launch, 0);
+});
+
 test("clipboard copy has to be solicited on a live route", async () => {
   let saved = false;
   const clip = browserClipboard(()=>true,()=>{saved=true;});

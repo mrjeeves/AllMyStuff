@@ -1940,6 +1940,13 @@ class AppStore {
         this.toast("ok", "This device's clock is back in sync with the network");
       }
     });
+    // A popout wires display and input as soon as it sees the peer's
+    // capabilities. Subscribe before hydration can expose them. Accepts
+    // are edge-triggered and can arrive while startup is still loading sites.
+    await onSession((snap) => {
+      this.sessionRevision++;
+      this.applySessionSnapshot(snap);
+    });
     // The native event pump reconnects independently of the webview. An owner
     // handoff can therefore happen while `backendConnected` is still true;
     // rehydrate on the explicit local-backend edge so local inventory and all
@@ -1995,7 +2002,6 @@ class AppStore {
     // load-bearing ones onto the graph instead of dropping them — the
     // no-TURN verdict used to be invisible, a peer that was just… quiet.
     await onMeshEvent((e) => this.handleMeshDiag(e));
-    await onSession((snap) => this.applySessionSnapshot(snap));
     await onUpgradeStatus((status) => {
       const label = this.machineByAnyId(status.from)?.label ?? status.from;
       if (status.error) this.toast("warn", `Update failed on ${label}: ${status.error}`);
@@ -2081,12 +2087,16 @@ class AppStore {
     });
   }
 
+  // An in-flight read must not roll back a newer route activation or teardown.
+  private sessionRevision = 0;
+
   /** Fetch the live session state (peers' presence + routes) and merge it
    *  into the graph — the on-demand twin of the `allmystuff://session`
    *  event, for windows that opened after the last change was emitted. */
   private async pullSessionSnapshot() {
+    const revision = ++this.sessionRevision;
     const snap = await sessionSnapshot();
-    if (snap) this.applySessionSnapshot(snap);
+    if (snap && revision === this.sessionRevision) this.applySessionSnapshot(snap);
   }
 
   /** Pull a fresh session snapshot now. For views whose state hangs off
@@ -4929,9 +4939,14 @@ class AppStore {
     }
   }
 
-  canStartAppletPopout(): boolean {
+  canStartVideoPopout(capId: string): boolean {
+    const cap = this.capability(capId);
+    // Peer presence can arrive before our own endpoints. Wire both legs
+    // together for applications, including dynamically announced applets.
+    if (!cap || !matchEndpoint(this.catalog, this.localId, cap.media, "consume")) return false;
+    if (!isApplicationSource(cap)) return true;
     return this.backendConnected
-      && !!matchEndpoint(this.catalog, this.localId, "display", "consume")
+      && !!this.capability(capId.replace(":application:", ":app-control:"))
       && !!matchEndpoint(this.catalog, this.localId, "input", "provide");
   }
 

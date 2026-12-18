@@ -18,7 +18,7 @@
   // Closing the window — the OS ✕, or a tab's "Return video here" ask
   // arriving over the local lane — runs the same teardown, announces
   // `closed`, and the tab that popped it re-wires itself.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { rememberViewerFrame, viewerWantsFullscreen } from "../browser/browser-windows";
   import { fitApplicationFrame, scheduleApplicationResize } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
@@ -340,6 +340,9 @@
   $effect(() => {
     const stage = stageEl;
     if (!stage || !application) return;
+    // The browser can suspend animation frames in the opener while the
+    // tool is in a foreground popup. Observe and paint in the stage's window.
+    const owner = stage.ownerDocument.defaultView ?? window;
     const node = fitNode;
     const tool = fitTool;
     const precise = fitBackingPixels;
@@ -372,18 +375,19 @@
     let displayDensity: MediaQueryList | undefined;
     // The stage is the drawable area. On macOS the native resize payload
     // can include the title bar, so use that event only to wake measurement.
-    const measure = () => {
+    const sendSize = () => {
       if (resize) {
         const { width, height } = stage.getBoundingClientRect();
-        resize.update(width, height, viewerWindow.devicePixelRatio || 1);
+        resize.update(width, height, owner.devicePixelRatio || 1);
       }
-      if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
     };
     const wakeMeasure = () => {
       if (closed || pendingMeasure !== undefined) return;
-      pendingMeasure = requestAnimationFrame(() => {
+      pendingMeasure = owner.requestAnimationFrame(() => {
         pendingMeasure = undefined;
-        measure();
+        if (closed) return;
+        sendSize();
+        if (hasFrame && frameW && frameH) presentFsr(frameW, frameH);
       });
     };
     function observeDensity() {
@@ -398,12 +402,15 @@
       if (closed) dispose();
       else unlisten = dispose;
     }).catch((error) => console.debug("Could not observe native window size", error));
-    const ro = new ResizeObserver(wakeMeasure);
+    // Send the first fit as soon as the route and frame are ready. Do not
+    // wait for an observer tick or subscribe this effect to frame dimensions.
+    untrack(sendSize);
+    const ro = new owner.ResizeObserver(wakeMeasure);
     ro.observe(stage);
     observeDensity();
     return () => {
       closed = true;
-      if (pendingMeasure !== undefined) cancelAnimationFrame(pendingMeasure);
+      if (pendingMeasure !== undefined) owner.cancelAnimationFrame(pendingMeasure);
       displayDensity?.removeEventListener("change", densityChanged);
       resize?.stop();
       unlisten?.();
@@ -541,6 +548,13 @@
       draw(ctx);
       frameW = w;
       frameH = h;
+      // The media and session events travel independently. If the first
+      // picture beat either accept, read the local node once. Only confirmed
+      // routes can enable resize or input.
+      if (!hasFrame && !viewer && application && !ended &&
+          (routeState !== "active" || (controlRoute && app.routeStates[controlRoute]?.state !== "active"))) {
+        void app.refreshSession();
+      }
       hasFrame = true;
       frameCount += 1;
       presentFsr(w, h);

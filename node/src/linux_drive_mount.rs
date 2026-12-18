@@ -522,16 +522,14 @@ mod tests {
 
     impl TestDirectory {
         fn new() -> Self {
-            let suffix = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "allmystuff-linux-drive-test-{}-{suffix}",
-                std::process::id()
-            ));
-            private_directory(&path).unwrap();
-            Self(path)
+            // Parallel tests can observe the same clock tick. Reserve a unique
+            // directory atomically before sharing its path with child processes.
+            let dir = tempfile::Builder::new()
+                .prefix("allmystuff-linux-drive-test-")
+                .tempdir()
+                .unwrap();
+            private_directory(dir.path()).unwrap();
+            Self(dir.keep()) // TestDirectory owns cleanup.
         }
 
         fn script(&self, contents: &str) -> PathBuf {

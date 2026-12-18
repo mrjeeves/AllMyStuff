@@ -9,7 +9,7 @@
   import ManagerBridge from "./ManagerBridge.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
-  interface Policy { home: Contact; grants: Link[]; inactive: string[]; destinations: Link[] }
+  interface Policy { home: Contact; host_version?: string; grants: Link[]; inactive: string[]; destinations: Link[] }
   type Device = Page["devices"][number];
   type Action = "claim" | "evict" | "promote" | "demote";
   const verbs = {claim: "Claim", evict: "Remove", promote: "Make manager", demote: "Make member"};
@@ -63,6 +63,11 @@
   });
   function hostName(id: string) {
     return hosts.find(h => h.id===canonicalNodeId(id))?.label || id.slice(0,10);
+  }
+  function bridgeHost(id: string) {
+    const host = hosts.find(h => h.id === id);
+    return {id, label:host?.label ?? hostName(id), role:host?.role, online:host?.online ?? false,
+      version: policies.find(p => p.home.peer === id)?.host_version};
   }
   let policies = $state<Policy[]>([]);
   let missing = $state<string[]>([]);
@@ -328,7 +333,8 @@
                   {/if}
                 {/if}
                 <ManagerBridge {link} {busy} change={(edit)=>change(edit,host)}
-                  targets={inactive ? [] : hosts.filter(h=>h.id!==host && (h.role==="owner" || mode==="manage" || link.include))}
+                  source={bridgeHost(host)} grant={mode==="access"}
+                  targets={inactive ? [] : hosts.filter(h=>h.id!==host && (h.role==="owner" || mode==="manage" || link.include)).map(h=>bridgeHost(h.id))}
                   move={inactive ? undefined : (to)=>move(host,link,to)} />
                 <div class="line">
                   <small class="grow">Fleet · device ID &nbsp; {fingerprint(link.contact)}</small>

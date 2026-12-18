@@ -1001,10 +1001,13 @@ impl Mesh {
         };
         match edit {
             Admin::Settings => {
-                return Ok(
-                    json!({"home":home,"grants":book.grants,"destinations":book.destinations,
-                "inactive":book.grants.iter().filter(|l|role(&roles,&l.issuer)!=Some("owner")).map(|l|&l.id).collect::<Vec<_>>()}),
-                )
+                // Report the running host, even when a newer desktop is on disk.
+                return Ok(json!({
+                    "home": home, "host_version": env!("CARGO_PKG_VERSION"),
+                    "grants": book.grants, "destinations": book.destinations,
+                    "inactive": book.grants.iter().filter(|l| role(&roles, &l.issuer) != Some("owner"))
+                        .map(|l| &l.id).collect::<Vec<_>>()
+                }));
             }
             Admin::Add {
                 code,
@@ -1200,9 +1203,8 @@ impl Mesh {
                     }));
                 }
                 let destinations = book.routes(manager(roles, &home.peer)?);
-                return Ok(
-                    json!({"home":home,"devices":list,"destinations":destinations, "device_access":devices_allowed}),
-                );
+                return Ok(json!({"home":home,"host_version":env!("CARGO_PKG_VERSION"),
+                        "devices":list,"destinations":destinations, "device_access":devices_allowed}));
             }
             Task::Attach { device, target, .. } => {
                 // The signer sends the ordinary attach command. A delegated

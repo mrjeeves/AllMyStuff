@@ -10,6 +10,7 @@ import { verifiedControls, type FleetControl,
 
 export interface ManagedPage {
   home: Contact;
+  host_version?: string;
   device_access?: boolean;
   destinations: Link[];
   devices: {

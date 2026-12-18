@@ -33,8 +33,9 @@ In Devices, open the gear next to a managed fleet to jump to its roster. AMS che
 A direct owner can move their own end of a link without a new code. Keep the current host, the replacement and the other fleet’s host online with updated native AMS apps. Both sides must have the bridge switched on.
 
 1. Open **Settings → Fleet → External managers**. Under **Fleets we manage**, choose **Bridge**. Under **Who manages us**, choose **Access**. The **Via** label identifies the current host.
-2. Select **Move bridge**. Pick another owner device, or a manager device if **Include their managers** is enabled on the grant. The granting fleet verifies that choice before the move.
-3. Confirm the move. Reconnect any open sessions. The same grant ID, approving owner, manager policy and device permissions remain in effect.
+2. Select **Move bridge**. Check the current host, the linked computer and your preferred replacement. All three need AllMyStuff **0.5.9 or later**. Select **Update** beside an outdated computer if you have permission, or ask its owner. Updating restarts AllMyStuff there. Choose **Check again** when it reconnects. An unknown version means the device hasn't reported a build. The service still checks compatibility before releasing the bridge.
+3. Pick another owner device, or a manager device if **Include their managers** is enabled on the grant. The granting fleet verifies that choice before the move.
+4. Confirm the move. Reconnect any open sessions. The same grant ID, approving owner, manager policy and device permissions remain in effect.
 
 A manager hosting the helping end can only forward manager-level requests. Turning off **Include their managers** blocks that route, even for an owner using it. Move it back to a device that was already an owner when the bridge went to a manager. From there you can move it to a newer owner.
 

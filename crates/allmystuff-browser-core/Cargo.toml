@@ -24,4 +24,4 @@ wasm-bindgen = "=0.2.122"
 
 bytes = "1"
 allmystuff-peer = { path = "../allmystuff-peer" }
-myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh.git", rev = "915e5e631d30e38c0d4ff7bad575b5928fe6b604", features = ["browser-tls", "nostr"] }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh.git", rev = "a70bfc0355af8f7275756296353914a81286cc88", features = ["browser-tls", "nostr"] }

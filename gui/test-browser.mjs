@@ -102,11 +102,11 @@ async function signedFleet() {
   const secret = "ab".repeat(32);
   const network = browser_fleet_network(secret);
   let at = 100;
-  const change = async (previous, action, target = "") => {
+  const change = async (previous, action, target = "", now = at++) => {
     const payload = browser_fleet_payload(network, action, target);
     const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, payload));
     const result = browser_fleet_commit(network, alice.id, previous && JSON.stringify(previous),
-      action, target, at++, signature);
+      action, target, now, signature);
     assert.ok(result, "Could not sign " + action);
     return JSON.parse(result).proof;
   };
@@ -115,6 +115,22 @@ async function signedFleet() {
   const second = await change(first, "admit", other.id);
   return { secret, network, first, second, change };
 }
+
+test("an immediate removal and re-admission converge across stale fleet snapshots", async () => {
+  const { network, first, change } = await signedFleet();
+  const at = first.member_log[0].at;
+  const removed = await change(first, "remove", bob.id, at);
+  const rejoined = await change(removed, "admit", bob.id, at - 1);
+  const merge = (a, b) => JSON.parse(browser_verify_fleet(network, alice.id, JSON.stringify(a), JSON.stringify(b)));
+  assert.deepEqual(removed.member_log.map(t => t.at).sort((a, b) => a - b), [at, at + 1]);
+  assert.deepEqual(merge(first, removed).removed, [bob.id]);
+  assert.deepEqual(merge(removed, first).proof, removed);
+  assert.deepEqual(rejoined.member_log.map(t => t.at).sort((a, b) => a - b), [at, at + 1, at + 2]);
+  for (const stale of [removed, first]) {
+    assert.equal(merge(stale, rejoined).roles[bob.id], "member");
+    assert.deepEqual(merge(rejoined, stale).proof, rejoined);
+  }
+});
 
 function duplicateGrant(proof) {
   return { ...proof, member_log: [...proof.member_log, proof.member_log[0]] };

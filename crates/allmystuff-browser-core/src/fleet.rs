@@ -4,8 +4,8 @@ use allmystuff_protocol::{
     ControlMessage, OwnershipControl, CLAIM_CODE_BYTES,
 };
 use myownmesh_protocol::network_state::{
-    member_log_verdict, merge_member_logs, transition_payload, verify_log, NetworkKind, Role,
-    Transition, TransitionVariant,
+    member_log_verdict, merge_member_logs, proposal_timestamp, transition_payload, verify_log,
+    NetworkKind, Role, Transition, TransitionVariant,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -192,20 +192,14 @@ pub fn browser_fleet_commit(
             | ("demote", Some(Role::Controller)) => (),
             _ => return None,
         }
+        timestamp = proposal_timestamp(
+            timestamp,
+            &variant,
+            &verified.roles,
+            &verified.proof.member_log,
+        )
+        .ok()?;
         prior = verified.proof;
-        // MyOwnMesh orders a member's changes by seconds. Even immediate
-        // removal and re-admission must supersede the preceding record.
-        for entry in &prior.member_log {
-            match &entry.variant {
-                TransitionVariant::RoleGrant { target: id, .. }
-                | TransitionVariant::Evict { target: id }
-                    if id == target =>
-                {
-                    timestamp = timestamp.max(entry.at.checked_add(1)?);
-                }
-                _ => (),
-            }
-        }
     }
     let entry = Transition {
         at: timestamp,

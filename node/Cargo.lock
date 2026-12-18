@@ -155,6 +155,7 @@ dependencies = [
  "allmystuff-cec-protocol",
  "allmystuff-graph",
  "allmystuff-inventory",
+ "allmystuff-peer",
  "allmystuff-pixels",
  "allmystuff-protocol",
  "allmystuff-session",
@@ -213,6 +214,17 @@ dependencies = [
  "zbus",
  "zeroize",
  "zip",
+]
+
+[[package]]
+name = "allmystuff-peer"
+version = "0.5.8"
+dependencies = [
+ "allmystuff-graph",
+ "base64",
+ "ring",
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]

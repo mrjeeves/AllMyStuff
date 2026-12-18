@@ -47,14 +47,15 @@ export interface BrowserFleetStatus {
 function addressFor(network: string, rawVenue?: string) {
   const venue = rawVenue ? JSON.parse(rawVenue) as NetworkConfigFull : undefined;
   const servers = venue?.signaling?.servers?.filter(server => /^wss?:\/\//i.test(server));
-  const config = browserMeshConfig(network, servers?.[0] || MYOWNMESH_SIGNALING);
+  const relays = [...new Set(servers?.map(server => browserMeshConfig(network, server).relay))];
+  const config = browserMeshConfig(network, relays[0] ?? MYOWNMESH_SIGNALING);
   const ice: RTCIceServer[] = [
     ...(venue?.stun_servers ?? []),
     ...(venue?.turn_servers ?? []).map(server => ({
       urls: server.urls, username: server.username ?? undefined, credential: server.credential ?? undefined,
     })),
   ];
-  return { ...config, iceServers: venue?.stun_servers || venue?.turn_servers ? ice : config.iceServers };
+  return { ...config, relays: relays.length ? relays : [config.relay], iceServers: venue?.stun_servers || venue?.turn_servers ? ice : config.iceServers };
 }
 
 export async function createBrowserFleet(identity: Identity, protocol: FleetBindings, events: {

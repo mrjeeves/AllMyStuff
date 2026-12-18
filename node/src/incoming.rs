@@ -2,7 +2,6 @@
 //! grant so a restore cannot mint access, even after a publisher revokes it.
 use super::*;
 use crate::shares::ShareSnapshot;
-use sha2::{Digest, Sha256};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Choice {
@@ -44,17 +43,7 @@ fn source<'a>(person: &'a Person, grant: &'a Grant) -> (&'a str, Option<&'a str>
 // audio, input and clipboard parts of one Remote Control item.
 fn resource(person: &Person, grant: &Grant) -> String {
     let (node, scope) = source(person, grant);
-    let key = match (grant.media, scope) {
-        (MediaKind::Display, Some(s)) if s == "screen" || s.starts_with("screen:") => {
-            "console".into()
-        }
-        (MediaKind::Input, Some("control"))
-        | (MediaKind::Audio, Some("system-audio"))
-        | (MediaKind::Clipboard, Some("clipboard")) => "console".into(),
-        (_, Some(s)) => format!("{:?}:{:?}:{s}", grant.media, grant.role),
-        (_, None) => format!("legacy:{}", grant.id),
-    };
-    format!("{:x}", Sha256::digest(format!("{node}\0{key}")))
+    allmystuff_peer::incoming_resource(node, scope, grant)
 }
 
 fn project(rows: &mut [ShareSnapshot], prefs: &Preferences) {

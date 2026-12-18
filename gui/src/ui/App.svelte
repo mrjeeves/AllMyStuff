@@ -460,7 +460,8 @@
   {#if app.webToolbox}
     {#key app.webToolbox.peer}
       <div class="mobile-support-chat" role="dialog" aria-label="Remote Toolbox" hidden={!!app.consoleNodeId}>
-        <ToolboxWindow peer={app.webToolbox.peer} support={app.webToolbox.support}/>
+        <ToolboxWindow peer={app.webToolbox.peer} support={app.webToolbox.support}
+          onBack={isMobile() ? () => (app.webToolbox = null) : undefined} />
       </div>
     {/key}
   {/if}

@@ -4739,7 +4739,10 @@ class AppStore {
       return;
     }
     const title = cap.label + " · " + machine.label;
-    const popup = parent ? null : reserveViewer(this.localId, cap.id, title);
+    // On phones window.open can strand the user in a new tab or outside the PWA.
+    // Keep the whole chain of application windows in the current viewer stack.
+    const mobileApp = application && isMobile();
+    const popup = parent || mobileApp ? null : reserveViewer(this.localId, cap.id, title);
     const key = "cap:" + cap.id;
     if (!application) {
       this.poppedVideos = { ...this.poppedVideos, [key]: true };
@@ -4751,7 +4754,7 @@ class AppStore {
     const display = this.wirePopoutLeg(cap.id, sink.id);
     if (!display) { popup?.close(); this.videoPopoutGone(key); return; }
     const drive = input && control ? this.wirePopoutLeg(input.id, control.id) : null;
-    this.webVideos.push({ cap: cap.id, title, peer: canonicalNodeId(cap.node), parent, popup,
+    this.webVideos.push({ cap: cap.id, title, peer: canonicalNodeId(cap.node), parent, popup, mobileApp,
       route: display.id, control: drive?.id ?? null, support: this.browserSupportNode === canonicalNodeId(cap.node),
       close: (closeApp = false) => this.closeWebVideo(cap.id, closeApp) });
   }

@@ -189,9 +189,8 @@ gui-check:
 # engine), then the GUI typecheck/build.
 check: fmt-check lint test node-check gui-check
 
-# Resolve and verify every Cargo dependency represented by a suite pin. Today
-# that is the mobile workspace's embedded MyOwnMesh graph; desktop/node consume
-# MyOwnMesh as a release sidecar and therefore have no Cargo lock entry.
+# Keep the browser protocol and embedded mobile engine on the release tag
+# the desktop uses for its MyOwnMesh sidecar.
 [doc("Update Cargo locks from the suite pin files and verify they agree.")]
 pin-locks:
     @bash ./scripts/sync-pinned-locks.sh
@@ -217,7 +216,7 @@ pin-locks:
 release VERSION:
     @./scripts/bump-version.sh {{VERSION}}
     @bash ./scripts/sync-pinned-locks.sh
-    @if ! git diff --quiet .myownmesh-rev Cargo.toml Cargo.lock gui/src-tauri/Cargo.toml gui/src-tauri/Cargo.lock gui/package.json node/Cargo.toml node/Cargo.lock gui/mobile/Cargo.toml gui/mobile/Cargo.lock gui/mobile/tauri.conf.json gui/mobile/package.json skills/.claude-plugin/plugin.json skills/.codex-plugin/plugin.json; then \
+    @if ! git diff --quiet .myownmesh-rev Cargo.toml Cargo.lock crates/allmystuff-browser-core/Cargo.toml gui/src-tauri/Cargo.toml gui/src-tauri/Cargo.lock gui/package.json node/Cargo.toml node/Cargo.lock gui/mobile/Cargo.toml gui/mobile/Cargo.lock gui/mobile/tauri.conf.json gui/mobile/package.json skills/.claude-plugin/plugin.json skills/.codex-plugin/plugin.json; then \
         git add .myownmesh-rev Cargo.toml Cargo.lock crates/*/Cargo.toml gui/src-tauri/Cargo.toml gui/src-tauri/Cargo.lock gui/package.json node/Cargo.toml node/Cargo.lock gui/mobile/Cargo.toml gui/mobile/Cargo.lock gui/mobile/tauri.conf.json gui/mobile/package.json skills/.claude-plugin/plugin.json skills/.codex-plugin/plugin.json; \
         git commit -m "chore(release): {{VERSION}}"; \
     fi

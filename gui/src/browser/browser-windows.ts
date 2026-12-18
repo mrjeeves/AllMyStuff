@@ -1,7 +1,7 @@
 import { consoleVideoLayoutKey } from "../device-presence";
 
 export type WebVideo = {
-  cap: string; title: string; peer: string; popup: Window | null; parent?: string;
+  cap: string; title: string; peer: string; popup: Window | null; parent?: string; mobileApp?: boolean;
   route: string; control: string | null; support: boolean; close: (closeApp?: boolean) => void;
 };
 

@@ -1,10 +1,9 @@
+import { loadBrowserCore } from "./browser-presence";
+
 const databaseName = "allmystuff-browser";
 const storeName = "identity";
 const identityKey = "current";
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
-
-export const sha256 = async value =>
-  new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 
 export function base32(bytes) {
   let bits = 0;
@@ -52,11 +51,8 @@ export function loadBrowserIdentity() {
 export async function describeBrowserIdentity(identity) {
   const bytes = new Uint8Array(await crypto.subtle.exportKey("raw", identity.publicKey));
   const id = base32(bytes);
-  // MyOwnMesh uses the first five hex characters of SHA-256 over the base32 ID.
-  const hash = await sha256(id);
-  const suffix = Array.from(hash.subarray(0, 3), byte => byte.toString(16).padStart(2, "0"))
-    .join("").slice(0, 5).toUpperCase();
-  return { name: identity.name, id, displayId: id + "-" + suffix };
+  const core = await loadBrowserCore();
+  return { name: identity.name, id, displayId: core.mesh_display_id(id) };
 }
 
 export function renameBrowserIdentity(name, { keepSuggested = false } = {}) {

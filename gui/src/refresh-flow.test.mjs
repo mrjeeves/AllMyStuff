@@ -76,6 +76,17 @@ test("failed checks do not cancel the remaining reads or fill the ring", async (
   assert.match(result.detail, /Always On/);
 });
 
+test("browser refresh checks the deployed app without querying native services", async () => {
+  const flow = newRefreshFlow(false, true);
+  let checks = 0;
+  await runRefresh(flow, {
+    ...jobs, alwaysOn: assert.fail, updates: async () => { checks++; },
+  }, assert.fail, 0);
+  assert.equal(checks, 1);
+  assert.equal(flow.updates.state, "done");
+  assert.equal(summarizeRefresh(flow).finished, 5);
+});
+
 test("mobile skips desktop checks and distinguishes pending connections from success", async () => {
   const flow = newRefreshFlow(false);
   await runRefresh(flow, {

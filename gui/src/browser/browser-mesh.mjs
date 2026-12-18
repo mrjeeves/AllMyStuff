@@ -38,7 +38,7 @@ export function browserMeshConfig(name, venue) {
   return { mesh, relay: relay.href, iceServers };
 }
 
-export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLatency, onChannel, onMeshFrame }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
+export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLatency, onChannel, onMeshFrame, onRetry }, { targetPeer, mode, allowPeer, denial, local, directPeers } = {}) {
   const controller = new AbortController();
   const peers = new Map();
   const devices = new Map();
@@ -48,6 +48,7 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
   }, controller.signal);
   let core;
   let venue;
+  let joined = false;
   let announces;
   let reannounce;
 
@@ -108,6 +109,23 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
     for (const from of directPeers) if (!peers.has(from)) onMessage({kind: "announce", from});
   }
 
+  function admitted() {
+    if (!joined) {
+      joined = true;
+      onStatus("joined", "Joined " + config.mesh);
+      if (controller.signal.aborted) return;
+    }
+    // Silent networks dial only the approved roster. A targeted support
+    // dial listens for the customer without advertising itself.
+    if (directPeers) {
+      dialRoster();
+      if (directPeers.length) announces ??= setInterval(dialRoster, 30_000);
+    } else if (!targetPeer) {
+      void venue.announce();
+      announces ??= setInterval(() => void venue.announce(), 30_000);
+    }
+  }
+
   onStatus("connecting", "Opening the venue…");
   loadBrowserCore().then(bindings => {
     core = bindings;
@@ -119,25 +137,18 @@ export function joinBrowserMesh(config, identity, { onStatus, onDevices, onLaten
       ...config, deviceId: identity.id, signal: controller.signal, onMessage, onClose: close,
       discoveryOnly: mode === "announce",
       hasPeers: () => devices.size > 0,
-      onRejoin: () => {
-        if (directPeers) dialRoster();
-        else if (!targetPeer) void venue?.announce();
-      },
+      onAdmitted: admitted,
+      onRetry: onRetry && (detail => {
+        joined = false;
+        clearInterval(announces);
+        announces = undefined;
+        onRetry(detail);
+      }),
     });
   }).then(connection => {
     if (!connection || controller.signal.aborted) return;
     venue = connection;
-    onStatus("joined", "Joined " + config.mesh);
-    // A targeted dial only needs the customer's announcements and directed negotiation.
-    if (directPeers) {
-      // Silent networks never announce their membership. Only the original
-      // dialer initiates connections to devices in the approved roster.
-      dialRoster();
-      if (directPeers.length) announces = setInterval(dialRoster, 30_000);
-    } else if (!targetPeer) {
-      void venue.announce();
-      announces = setInterval(() => void venue.announce(), 30_000);
-    }
+    if (local) admitted();
   }).catch(error => close(error.message));
 
   return {

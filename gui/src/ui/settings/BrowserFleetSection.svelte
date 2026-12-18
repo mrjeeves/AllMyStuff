@@ -5,10 +5,6 @@
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import BrowserLan from "./BrowserLan.svelte";
   import { displayName, LOCAL_CLAIM_NETWORK_ID } from "../../types";
-  import FleetOwnerForm from "../FleetOwnerForm.svelte";
-
-  let { settings = false }: { settings?: boolean } = $props();
-  let confirm = $state("");
   let changingOffer = $state(false);
 
   const fleet = $derived(app.ownedFleet);
@@ -20,71 +16,10 @@
   }
 </script>
 
-{#if settings}
-  <h2>Fleet</h2>
-{/if}
-{#if settings && app.browserFleet && !status.joining && !status.offering}
-  {#if app.browserWorkspace}
-    <button class="btn small" disabled={!!status.progress} onclick={() => {
-      const workspace = app.browserWorkspace!;
-      if (workspace.setup.step === "done") workspace.restartSetup();
-      app.settingsOpen = false;
-      app.openTask("home");
-    }}>{app.browserWorkspace.setup.step === "done" ? app.inFleet ? "Set up notifications" : "Set up this browser" : "Continue browser setup"}</button>
-  {/if}
-  <FleetOwnerForm id="settings-fleet-owner" />
-{/if}
+<!-- The shared Fleet section owns the roster and roles. Only the browser's
+     time-limited offers and optional LAN helper need a separate view. -->
 <div class="browser-fleet">
-  {#if fleet?.in_fleet}
-    <div class="row">
-      <strong>{fleet.name ? fleet.name + "\u2019s fleet" : "Your fleet"}</strong>
-      <span class="online">Joined</span>
-    </div>
-    {#if settings}
-      <ul>
-        {#each fleet.members as member (member.device)}
-          {@const device = app.machineByAnyId(member.device)}
-          {@const local = app.isMe(member.device)}
-          <li class="row">
-            <span>{app.deviceLabel(member.device, device?.label) || member.label}</span>
-            <span class:online={local || device?.online}>{local ? "This device" : device?.online ? "Online" : "Offline"}</span>
-            <small>{member.role === "controller" ? "Manager" : member.role === "owner" ? "Owner" : "Member"}</small>
-            {#if app.isFleetOwner && !local && member.role !== "owner"}
-              <button class="btn small" disabled={!!status.progress} onclick={() => {
-                const promote = member.role !== "controller";
-                if (window.confirm(promote
-                  ? "Allow this device to manage membership and appoint other managers?"
-                  : "Remove manager privileges and keep this device as a member?")) {
-                  void app.browserFleet?.setManager(member.device, promote).catch(error => app.toast("warn", String(error)));
-                }
-              }}>{member.role === "controller" ? "Make member" : "Make manager"}</button>
-              {#if member.role === "controller"}
-                <small>Make a member before removal.</small>
-              {:else if confirm === member.device}
-                <button class="btn small danger" onclick={() => { confirm = ""; void app.kickFleetMember(member.device); }}>Confirm removal</button>
-                <button class="btn small" onclick={() => confirm = ""}>Cancel</button>
-              {:else}
-                <button class="btn small" onclick={() => confirm = member.device}>Remove</button>
-              {/if}
-            {/if}
-          </li>
-        {/each}
-      </ul>
-      {#if !app.isFleetOwner || fleet.members.length === 1}
-        {#if confirm === "leave"}
-          <p>{app.isFleetOwner ? "Dissolve this fleet?" : "Leave this fleet?"} This removes the saved membership from this browser.</p>
-          <div class="row">
-            <button class="btn small danger" onclick={() => { confirm = ""; void app.leaveFleet(); }}>Confirm</button>
-            <button class="btn small" onclick={() => confirm = ""}>Cancel</button>
-          </div>
-        {:else}
-          <button class="btn small" onclick={() => confirm = "leave"}>{app.isFleetOwner ? "Dissolve fleet" : "Leave fleet"}</button>
-        {/if}
-      {/if}
-    {:else}
-      <button class="btn small" onclick={() => app.openSettings("fleet")}>Manage fleet</button>
-    {/if}
-  {:else if status.joining}
+  {#if status.joining}
     <p>Waiting for the fleet to verify this device…</p>
     <button class="btn small" onclick={() => void app.leaveFleet()}>Cancel enrollment</button>
   {:else if status.meshOffer}
@@ -119,7 +54,8 @@
     </label>
     <p>Anyone on those meshes can claim this browser while checked. The offer expires after five minutes.</p>
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
-  {:else if app.browserFleet}
+  {:else if !fleet?.in_fleet && app.browserFleet}
+    <strong>Join an existing fleet</strong>
     {#if app.browserLan.phase === "joined"}
       <p>For five minutes, anyone on this LAN can claim this browser. Only do this on a trusted network.</p>
       <div class="row">
@@ -130,14 +66,13 @@
       <p>Make this browser claimable to join an existing fleet.</p>
       <button class="btn small primary" disabled={!!status.progress} onclick={() => app.browserFleet?.startClaim()}>Make claimable</button>
     {/if}
-  {:else}
+  {:else if !fleet?.in_fleet}
     <p>Name this browser to add it to a fleet.</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("device"); }}>Name this device</button>
   {/if}
-  {#if settings && app.browserFleet && !status.offering && !status.joining && (!fleet?.in_fleet || app.isFleetOwner)}
+  {#if app.browserFleet && !status.offering && !status.joining && (!fleet?.in_fleet || app.isFleetOwner)}
     <section class="discovery" aria-label="Fleet setup">
       <strong>Ready to claim</strong>
-      <BrowserLan />
       {#each app.claimables as device (device.id)}
         {@const name = displayName(device)}
         {@const sending = app.isSendingClaim(device.id)}
@@ -150,21 +85,32 @@
         <p>Choose Make claimable on the device you want to add.</p>
       {/each}
       <RemoteClaimForm />
+      <details open={app.browserLan.phase !== "idle"}>
+        <summary>Find devices on the local network</summary>
+        <BrowserLan />
+      </details>
     </section>
   {/if}
   {#if status.error}<p class="error" role="status">{status.error}</p>{/if}
+  {#if app.browserWorkspace && !status.joining && !status.offering}
+    <button class="btn small" disabled={!!status.progress} onclick={() => {
+      const workspace = app.browserWorkspace!;
+      if (workspace.setup.step === "done") workspace.restartSetup();
+      app.settingsOpen = false;
+      app.openTask("home");
+    }}>{app.browserWorkspace.setup.step === "done" ? app.inFleet ? "Set up notifications" : "Set up this browser" : "Continue browser setup"}</button>
+  {/if}
 </div>
 
 <style>
   .discovery { display: grid; gap: .75rem; border-top: 1px solid var(--line); padding-top: .8rem; }
-  .browser-fleet { margin-top: 0.75rem; font-size: calc(0.83 * var(--ui-font-unit, 1rem)); display: grid; gap: 0.6rem; padding: 0.7rem; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--bg); }
+  .browser-fleet { margin-top: 0.75rem; font-size: .85rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
   .public-offer { display: flex; align-items: center; gap: 0.5rem; }
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
-  .row span:last-child { color: var(--ink-soft); font-size: 0.85em; }
-  .online, .row span.online { color: var(--ok); }
-  p, ul { margin: 0; }
-  p { color: var(--ink-soft); line-height: 1.45; }
-  ul { display: grid; gap: 0.4rem; padding: 0; list-style: none; }
+  .row span { overflow-wrap: anywhere; }
+  .online { color: var(--ok); }
+  details summary { cursor:pointer; color:var(--accent-ink); padding-block:.45rem; font-weight:600; }
+  p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
   code { font-size: 0.85em; overflow-wrap: anywhere; user-select: all; }
   button { justify-self: start; }
   .error { color: var(--danger); }

@@ -1,6 +1,7 @@
 import type {ChatBook} from "./browser-chat";
 import {archive} from "./browser-chat-db";
 import type {ChatLine} from "../chat";
+import { loadBinding } from "./browser-updates";
 
 interface Device {
   hello(reply:boolean):string;
@@ -10,11 +11,11 @@ interface Device {
   open(peer:string,network:string,packet:string):string;
   line(operation:string,book:string,data:string):string;
 }
-type Bindings = {default():Promise<void>; ChatDevice:new(me:string,secret:Uint8Array)=>Device};
+type Bindings = {default(options:{module_or_path:URL}):Promise<void>; ChatDevice:new(me:string,secret:Uint8Array)=>Device};
 let loading:Promise<Bindings>|undefined;
 function load() {
-  const url = new URL(/* @vite-ignore */ "./ams-chat-v2.js", import.meta.url).href;
-  return loading??=import(/* @vite-ignore */ url).then(async (m:Bindings)=>{await m.default();return m;})
+  const url = new URL(/* @vite-ignore */ "./ams-chat-v2.js", import.meta.url);
+  return loading??=loadBinding<Bindings>(url)
     .catch(e=>{loading=undefined;throw e});
 }
 

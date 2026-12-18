@@ -40,6 +40,7 @@
     claim: "M2 4h20v13H2z M12 17v4m-5 0h10 M9 10.5h6m-3-3v6",
     alert: "M12 2L1 21h22zM12 9v4m0 4v.1",
     next: "M9 5l7 7-7 7",
+    type: "M3 7V4h13v3M9.5 4v16M6 20h7M15 13v-2h7v2M18.5 11v9M16.5 20h4",
     keypad: "M5 5h.1 M12 5h.1 M19 5h.1 M5 12h.1 M12 12h.1 M19 12h.1 M5 19h.1 M12 19h.1 M19 19h.1",
     lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3",
     close: "M5 5l14 14M19 5L5 19",

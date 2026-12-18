@@ -4,6 +4,7 @@
   import { app } from "../../store.svelte";
   import { displayName } from "../../types";
   import NetworkServers from "./NetworkServers.svelte";
+  import BrowserFleetSection from "./BrowserFleetSection.svelte";
   import FleetManagers from "./FleetManagers.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import {
@@ -12,6 +13,9 @@
     type FleetMfaEnrolled,
   } from "../../tauri";
 
+  const browser = !!app.browserWorkspace;
+  const pending = $derived(browser && !!app.browserFleetStatus.progress);
+  const linking = $derived(browser && !!(app.browserFleetStatus.joining || app.browserFleetStatus.offering));
   const fleet = $derived(app.ownedFleet);
   const fleetMesh = $derived(app.meshRows.find(row => row.fleet && row.on));
   let starting = $state(false);
@@ -135,7 +139,7 @@
 
   onMount(() => {
     void app.loadOwnedFleet();
-    void app.loadFleetMfa();
+    if (!browser) void app.loadFleetMfa();
   });
 
   function confirmThen(id: string, act: () => void) {
@@ -172,7 +176,7 @@
   function memberName(m: { device: string; label: string }): string {
     const self = app.isMe(m.device);
     const node = (self && app.localNode) || app.machineByAnyId(m.device);
-    const label = app.deviceLabel(m.device, node?.label) || node?.hostname || (self ? "This device" : m.device.slice(0, 12));
+    const label = app.deviceLabel(m.device, node?.label) || node?.hostname || m.label || (self ? "This device" : m.device.slice(0, 12));
     return displayName({label, hostname:node?.hostname});
   }
 
@@ -183,6 +187,15 @@
   // selecting the raw id highlighted nothing), then selects and centres it.
   function viewOnGraph(device: string) {
     app.focusNode(device);
+  }
+
+  function changeManager(device: string, promote: boolean) {
+    if (browser) {
+      confirmThen(device + ":role", () => {
+        void app.browserFleet?.setManager(device, promote).catch(error => app.toast("warn", String(error)));
+      });
+    } else if (promote) promoteToManager(device);
+    else demoteToMember(device);
   }
 
   // The daemon checks every role proposal against signed governance.
@@ -252,18 +265,21 @@
   }
 </script>
 
-<div class="section">
+<div class="section" class:browser>
   <h3>Fleet</h3>
   <p class="lead">
     Your claimed devices and their fleet roles.
   </p>
-  {#if app.claimables.length}
+  {#if !browser && app.claimables.length}
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openClaim(); }}>
       Ready to claim · {app.claimables.length}
     </button>
   {/if}
 
   {#snippet claimingBlock()}
+    {#if browser}
+      <BrowserFleetSection />
+    {:else}
     <!-- Sits under the device list, per the claiming model: LAN-first,
          public-mesh only by deliberate, device-local choice. -->
     <section class="block">
@@ -329,9 +345,12 @@
       {/if}
       <RemoteClaimForm />
     </section>
+    {/if}
   {/snippet}
 
-  {#if hasFleet}
+  {#if linking}
+    {@render claimingBlock()}
+  {:else if hasFleet}
     <!-- Whose fleet this is: the owning *person's* name, which leads. It's not
          the fleet's mesh id (that's the word-salad network name over in Meshes),
          and it's not a device name: the owner *machines* are marked ★ Owner in
@@ -342,7 +361,7 @@
         <label class="name-label" for="fleet-owner-name">👤 Fleet owner</label>
         {#if app.isFleetOwner}
           <input
-            id="fleet-owner-name"
+            id="fleet-owner-name" disabled={pending} maxlength={browser ? 120 : undefined}
             class="name-input"
             placeholder="The person who owns this fleet…"
             bind:value={nameDraft}
@@ -359,7 +378,7 @@
         {/if}
       </div>
       <p class="hint">
-        The owner's name appears on the graph and in new rooms.
+        The owner's name appears on the graph and in Chat.
         {#if !app.isFleetOwner} Only the fleet owner can change it.{/if}
       </p>
     </section>
@@ -370,14 +389,14 @@
       {/key}
     {/if}
 
-    {#if app.isFleetOwner && fleetMesh}
+    {#if !browser && app.isFleetOwner && fleetMesh}
       <details class="block fleet-venue" ontoggle={e => { if (e.currentTarget.open) void app.loadNetworkConfigs(); }}>
         <summary>Fleet venue and servers</summary>
         {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
       </details>
     {/if}
 
-    {#if hasKey}
+    {#if !browser && hasKey}
       <section class="block key-block">
         <div class="key-head">
           <span class="key-title">🔑 Fleet key</span>
@@ -390,7 +409,7 @@
         </div>
         <p class="hint">Every fleet device holds this key. Keep it private.</p>
       </section>
-    {:else}
+    {:else if !browser}
       <section class="block">
         <p class="hint">
           Waiting for the fleet owner to provide the shared key.
@@ -418,7 +437,9 @@
                   {:else if isManager} <span class="mgr-tag">Manager</span>{/if}
                   {#if isHubLive(m.device)} <span class="hub-tag">⬢ Hub</span>{/if}
                 </div>
-                <div class="m-sub" title={m.device}>{m.device.slice(0, 18)}…</div>
+                <div class="m-sub" title={m.device}>
+                  {#if browser}<span class:online={isSelf || memberNode?.online}>{isSelf || memberNode?.online ? "Online" : "Offline"}</span> · {/if}{m.device.slice(0, 18)}…
+                </div>
               </div>
             </div>
             <div class="m-actions">
@@ -429,7 +450,7 @@
               >
                 🔍 View
               </button>
-              {#if app.isFleetOwner}
+              {#if !browser && app.isFleetOwner}
                 <button
                   class="role-btn hub-toggle"
                   class:hub-on={isHubDraft(m.device)}
@@ -443,12 +464,12 @@
               {/if}
               <!-- Direct owners control ownership. Managers can manage their own tier. -->
               {#if !isSelf}
-                {@const iOwn = app.myFleetRole === "owner"}
-                {@const iManage = iOwn || app.myFleetRole === "manager"}
+                {@const iOwn = browser ? app.isFleetOwner : app.myFleetRole === "owner"}
+                {@const iManage = iOwn || (!browser && app.myFleetRole === "manager")}
                 {#if isKvm}
                   {#if !isOwner && iManage}
                     <button
-                      class="kick"
+                      class="kick" disabled={pending}
                       class:armed={armed === m.device}
                       title="Evict this KVM from the fleet: KVMs are fixed-role appliances and cannot be promoted or demoted"
                       onclick={() => confirmThen(m.device, () => void app.kickFleetMember(m.device))}
@@ -457,7 +478,7 @@
                     </button>
                   {/if}
                 {:else if isOwner}
-                  {#if iOwn}
+                  {#if iOwn && !browser}
                     <button
                       class="role-btn down"
                       title="Step this owner down to manager. They keep member management rights."
@@ -467,7 +488,7 @@
                     </button>
                   {/if}
                 {:else if isManager}
-                  {#if iOwn}
+                  {#if iOwn && !browser}
                     <button
                       class="role-btn up"
                       title="Promote this manager to a co-owner: full fleet authority alongside you. Only an owner can make an owner."
@@ -481,21 +502,23 @@
                     <button
                       class="role-btn down"
                       title="Withdraw this manager back to a plain member: they keep fleet membership but lose authority to admit members."
-                      onclick={() => demoteToMember(m.device)}
+                      disabled={pending} onclick={() => changeManager(m.device, false)}
                     >
-                      ⤓ Make member
+                      {browser && armed === m.device + ":role" ? "Confirm demotion?" : "⤓ Make member"}
                     </button>
+                    {#if !browser}
                     <button
-                      class="kick"
+                      class="kick" disabled={pending}
                       class:armed={armed === m.device}
                       title="Evict this device from the fleet: a signed removal that propagates to every member, so a lost or stolen device loses control everywhere"
                       onclick={() => confirmThen(m.device, () => void app.kickFleetMember(m.device))}
                     >
                       {armed === m.device ? "Evict: sure?" : "Evict"}
                     </button>
+                    {/if}
                   {/if}
                 {:else}
-                  {#if iOwn}
+                  {#if iOwn && !browser}
                     <button class="role-btn up" class:armed={armed === m.device + ":owner"}
                       onclick={() => confirmThen(m.device + ":owner", () => promoteToOwner(m.device))}>
                       {armed === m.device + ":owner" ? "Confirm owner?" : "★ Make owner"}
@@ -505,14 +528,14 @@
                     <button
                       class="role-btn up"
                       title="Managers can add or remove devices and manage other managers."
-                      onclick={() => promoteToManager(m.device)}
+                      disabled={pending} onclick={() => changeManager(m.device, true)}
                     >
-                      ★ Make manager
+                      {browser && armed === m.device + ":role" ? "Confirm manager?" : "★ Make manager"}
                     </button>
                   {/if}
                   {#if iManage}
                     <button
-                      class="kick"
+                      class="kick" disabled={pending}
                       class:armed={armed === m.device}
                       title="Evict this device from the fleet: a signed removal that propagates to every member, so a lost or stolen device loses control everywhere"
                       onclick={() => confirmThen(m.device, () => void app.kickFleetMember(m.device))}
@@ -526,7 +549,9 @@
           </li>
         {/each}
       </ul>
-      {#if app.myFleetRole === "manager"}
+      {#if browser && app.isFleetOwner && members.some(m => m.role === "controller")}
+        <p class="hint">Make a manager a member before removing it.</p>
+      {:else if !browser && app.myFleetRole === "manager"}
         <p class="hint">
           You can admit devices, change managers and remove members or managers.
           Only direct owners can change ownership or grant external access.
@@ -538,6 +563,7 @@
       {/if}
     </section>
 
+    {#if !browser}
     <section class="block">
       <h4>⬢ Connection shape</h4>
       {#if governedTopo === null}
@@ -593,10 +619,11 @@
         </div>
       {/if}
     </section>
+    {/if}
 
     {@render claimingBlock()}
 
-    {#if selfIsMember}
+    {#if selfIsMember && !browser}
       <section class="block mfa-block">
         <h4>🛡️ Fleet Security — Authenticator</h4>
         {#if app.fleetExternallyManaged}
@@ -680,35 +707,39 @@
         {/if}
       </section>
 
+    {/if}
+    {#if selfIsMember && (!browser || !app.isFleetOwner || members.length === 1)}
+      {@const dissolve = browser && app.isFleetOwner}
       <!-- The exit lives at the very bottom, away from the everyday stuff. -->
       <section class="block">
         <div class="leave-row">
           <button
-            class="btn small leave"
+            class="btn small leave" disabled={pending}
             class:armed={armed === "leave"}
             title="Remove this device from the fleet (its owner is released too)"
             onclick={() => confirmThen("leave", () => void app.leaveFleet())}
           >
-            {armed === "leave" ? "Leave the fleet: sure?" : "Leave the fleet"}
+            {dissolve ? (armed === "leave" ? "Confirm dissolution?" : "Dissolve fleet") : armed === "leave" ? "Leave the fleet: sure?" : "Leave the fleet"}
           </button>
           <span class="hint">
-            Leaving removes this device's fleet key and ownership.
+            {browser ? "Removes the saved membership from this browser." : "Leaving removes this device’s fleet key and ownership."}
           </span>
         </div>
       </section>
     {/if}
   {:else}
     <section class="block empty-block">
-      <div class="empty-orb">🔗</div>
+      {#if !browser}<div class="empty-orb">🔗</div>{/if}
       <div class="empty-title">No fleet yet</div>
       <form class="name-row" onsubmit={e => { e.preventDefault(); void startFleet(); }}>
         <label class="name-label" for="new-fleet-owner">Fleet owner</label>
         <input id="new-fleet-owner" class="name-input" placeholder="Your name" bind:value={nameDraft}
-          oninput={() => nameDirty = true} disabled={starting} />
-        <button class="btn small primary" disabled={starting || !nameDraft.trim()}>Start fleet</button>
+          oninput={() => nameDirty = true} maxlength={browser ? 120 : undefined} disabled={starting || pending} />
+        <button class="btn small primary" disabled={starting || pending || !nameDraft.trim()}>Start fleet</button>
       </form>
       <p class="hint center">
-        Select a claimable device on the graph and choose <b>Claim this device</b>.
+        {#if browser}This browser will own the fleet. Clearing site data removes its owner identity.
+        {:else}Select a claimable device on the graph and choose <b>Claim this device</b>.{/if}
       </p>
     </section>
 
@@ -1184,5 +1215,25 @@
     padding: 0.1rem 0.3rem;
     font-size: 0.74rem;
     font-family: var(--mono);
+  }
+  .browser .members li, .browser .m-actions, .browser .name-row, .browser .m-name, .browser .leave-row {
+    flex-wrap: wrap;
+  }
+  .browser .empty-block { align-items: stretch; padding: 1rem 0 .5rem; text-align: left; }
+  .browser .hint { color: var(--ink-soft); }
+  .browser .hint.center { text-align: left; }
+  .browser .m-actions { margin-left: auto; max-width: 100%; }
+  .browser .m-id-wrap { flex-basis: 13rem; }
+  .browser .m-name { overflow-wrap: anywhere; }
+  .browser .online { color: var(--ok); }
+  .browser .name-input { flex-basis: 9rem; }
+  @media (max-width: 700px) {
+    .browser .name-row { text-align: left; }
+    .browser form .name-label { width: 100%; }
+    .browser .name-input { font-size: 1rem; min-height: 2.5rem; }
+    .browser .members li { padding: .55rem; }
+    .browser .m-id-wrap { padding: .1rem; }
+    .browser .m-actions button { min-height: 2.15rem; }
+    .browser .m-sub { overflow-wrap: anywhere; }
   }
 </style>

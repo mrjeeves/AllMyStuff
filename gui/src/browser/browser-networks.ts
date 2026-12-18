@@ -120,11 +120,21 @@ export function createBrowserNetworks(options: {
     const link: Link = { config, peers: [], connected: false };
     links.set(id, link);
     const current = () => links.get(id) === link;
+    // Only initialization failures (for example an unavailable WASM
+    // module) rebuild the session. The venue owns signaling backoff.
     let delay = 2000;
+    let warned = false;
     function dial() {
       if (!current()) return;
       const address = browserMeshConfig(config.mesh, relay);
       link.session = joinBrowserMesh({ ...address, iceServers: config.iceServers ?? address.iceServers }, { ...options.identity(), ...publicProfile(config.mesh), claimable: advertised(config) }, {
+        onRetry(detail) {
+          if (!current()) return;
+          link.connected = false;
+          if (!warned) options.error(config.mesh + ": " + detail + " Retrying…");
+          warned = true;
+          options.changed();
+        },
         onStatus(phase, detail) {
           if (!current()) return;
           link.connected = phase === "joined";
@@ -142,6 +152,7 @@ export function createBrowserNetworks(options: {
         onDevices(peers) {
           if (!current()) return;
           link.peers = peers;
+          if (peers.length) warned = false;
           const changes = mergeBrowserRoster(rosters.get(browserMeshKey(config))!, peers);
           if (changes.length) void rememberBrowserPeers(config, changes).catch(options.error);
           options.changed();

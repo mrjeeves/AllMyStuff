@@ -80,7 +80,7 @@ export interface RouteModule {
   browser_fleet_payload: FleetBindings["payload"];
   browser_fleet_commit: FleetBindings["commit"];
   browser_fleet_message: FleetBindings["message"];
-  default(): Promise<unknown>;
+  default(options: { module_or_path: URL }): Promise<unknown>;
   BrowserRouteSession: new (identity: string) => RouteCore;
   browser_console_capabilities(identity: string): string;
   browser_peer_command(command: string, args: string): string | undefined;

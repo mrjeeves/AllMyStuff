@@ -3,12 +3,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { WebSocketServer } from "ws";
 
-test("losing signaling preserves authenticated WebRTC and rejoining does not redial", { timeout: 45_000 }, async t => {
+async function fixture(t) {
   const server = createServer(async (req, res) => {
     if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html>");
     const file = req.url.slice(1);
@@ -30,6 +31,122 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const host = "127.0.0.1:" + server.address().port;
+  const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome", headless: true });
+  t.after(() => browser.close());
+  return { host, relay, browser };
+}
+
+test("Home Screen refresh finds a new web build and preserves saved identity and meshes", async t => {
+  const { host, browser } = await fixture(t);
+  const origin = "http://" + host;
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+  });
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  await page.routeWebSocket("**/*", () => {});
+  const assets = new Set();
+  let next = false, offline = false;
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname === "/app/" ? "/app/index.html" : url.pathname;
+    if (offline && path === "/app/index.html") return route.fulfill({ status: 503 });
+    if (url.search.endsWith("+0123456789abcdef")) assets.add(path.split("/").pop());
+    const file = new URL("./dist-browser" + path, import.meta.url);
+    if (next && (path === "/app/index.html" || path === "/assets/browser-app.js")) {
+      const body = (await readFile(file, "utf8")).replaceAll(/\+[0-9a-f]{16}/g, "+0123456789abcdef");
+      return route.fulfill({ body, contentType: path.endsWith(".html") ? "text/html" : "text/javascript" });
+    }
+    return route.fulfill({ path: fileURLToPath(file) });
+  });
+  const button = name => page.getByRole("button", { name, exact: true }).first();
+  const saved = () => page.evaluate(async () => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    const identity = await sdk.describeBrowserIdentity(await sdk.loadBrowserIdentity());
+    return [identity.id, (await sdk.loadBrowserMeshHistory()).meshes[0].mesh];
+  });
+  await page.goto(origin + "/app/");
+  await button("Skip").click();
+  await page.evaluate(async () => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    await sdk.saveBrowserMeshSelection(sdk.browserMeshConfig("sample", "wss://example.invalid"), false);
+  });
+  const before = await saved();
+  next = true;
+  await button("Refresh").click();
+  await page.getByText("App updates", { exact: true }).waitFor();
+  await button("Update details").click();
+  await page.locator(".browser-update").waitFor();
+  offline = true;
+  await button("Reload & update").click();
+  await page.getByText(/Couldn't reload the app/).waitFor();
+  assert.deepEqual(await saved(), before);
+  offline = false;
+  await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
+  await button("Settings").click();
+  const rail = page.getByRole("navigation", { name: "Settings sections" });
+  assert.equal(await rail.getByRole("button").count(), 8);
+  assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await rail.getByRole("button", { name: "Updates" }).click();
+  await page.getByText("You’re on the latest browser build.").waitFor();
+  assert.equal(page.url(), origin + "/app/");
+  assert.deepEqual(await saved(), before);
+  for (const file of ["ams-app.js", "ams-app.css", "ams-browser-core.js", "ams-browser-core_bg.wasm",
+    "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
+
+  // Use the same settings form as desktop, with the browser's signed roster.
+  await rail.getByRole("button", { name: "Fleet" }).click();
+  await page.locator("#new-fleet-owner").fill("Sample");
+  await button("Start fleet").click();
+  await page.locator("#fleet-owner-name").waitFor();
+  await page.locator(".members .owner-tag").waitFor();
+  assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
+  await page.reload();
+  await button("Settings").click();
+  assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
+});
+
+test("an upgraded socket is not a join, and an empty mesh backs off through short connections", async t => {
+  const { host, relay, browser } = await fixture(t);
+  const page = await browser.newPage();
+  const attempts = [];
+  relay.on("connection", socket => {
+    attempts.push(Date.now());
+    socket.on("message", raw => {
+      const [kind, sub] = JSON.parse(raw);
+      if (kind !== "REQ" || sub !== "presence") return;
+      if (attempts.length === 1) {
+        socket.send('["NOTICE","too many connections from your address"]');
+        socket.close();
+      } else {
+        socket.send('[ "EOSE", "presence" ]');
+        if (attempts.length === 2) socket.close();
+      }
+    });
+  });
+  await page.goto("http://" + host);
+  await page.evaluate(async host => {
+    const sdk = await import("/ams-browser.js");
+    const key = await sdk.createBrowserIdentity("mobile");
+    window.statuses = [];
+    window.mesh = sdk.joinBrowserMesh(sdk.browserMeshConfig("saved-mesh", "ws://" + host),
+      { ...key, ...await sdk.describeBrowserIdentity(key) }, {
+        onStatus(state) { statuses.push(state); },
+        onRetry(detail) { statuses.push(detail); },
+        onDevices() {}, onChannel() {},
+      });
+  }, host);
+  await page.waitForFunction(() => statuses.length >= 5, null, { timeout: 15_000 });
+  assert.deepEqual(await page.evaluate(() => { mesh.close(); return statuses.slice(0, 5); }),
+    ["connecting", "The venue reached its connection limit for this network.", "joined", "The venue disconnected.", "joined"]);
+  // Shared MyOwnMesh 2s → 4s backoff with ±15% jitter, allowing timer rounding.
+  assert.ok(attempts[1] - attempts[0] >= 1650);
+  assert.ok(attempts[2] - attempts[1] >= 3350);
+});
+
+test("losing signaling preserves authenticated WebRTC and rejoining does not redial", { timeout: 45_000 }, async t => {
+  const { host, relay, browser } = await fixture(t);
   let outage = false;
   let subscriptions = 0;
   let offers = 0;
@@ -57,8 +174,6 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
       }
     });
   });
-  const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome", headless: true });
-  t.after(() => browser.close());
   const pages = await Promise.all(["alice", "bob"].map(async name => {
     const page = await browser.newPage();
     page.on("pageerror", error => t.diagnostic(error.message));
@@ -116,6 +231,7 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
   assert.equal(offers, initial, "no new SDP negotiation");
   for (const page of pages) {
     assert.equal(await page.evaluate(() => state.lost), 0);
+    assert.equal(await page.evaluate(() => state.status.filter(([s]) => s === "joined").length), 1);
   }
   await Promise.all(pages.map(page => page.evaluate(() => mesh.close())));
 });

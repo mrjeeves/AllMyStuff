@@ -1594,6 +1594,10 @@ class AppStore {
   // ---- self-update -------------------------------------------------
   updateInfo = $state<UpdateStatus | null>(null);
   updateBusy = $state(false);
+  browserUpdate = $state<{ id: string; version: string } | null>(null);
+  browserCheckedAt = $state<number | null>(null);
+  browserCheckFailed = $state(false);
+  private browserCheck?: Promise<boolean>;
   /** Result of the last manual "check now", for the Updates pane. */
   updateOutcome = $state<CheckOutcome | null>(null);
   /** Version just applied to disk this session (via "Apply now") and now
@@ -9677,7 +9681,7 @@ class AppStore {
     }
     clearTimeout(this.refreshDismiss);
     const browser = this.browserWorkspace;
-    this.restartFlow = newRefreshFlow(!isMobile() && !browser);
+    this.restartFlow = newRefreshFlow(!isMobile() && !browser, !!browser);
     if (browser) {
       Object.assign(this.restartFlow.scan, {label:"Browser",detail:"Checking this browser’s connection"});
       Object.assign(this.restartFlow.inventory, {label:"Site storage",detail:"Checking storage for this browser"});
@@ -11117,8 +11121,45 @@ class AppStore {
     return false;
   }
 
-  /** Check the release feed now and stage anything permitted. */
-  async checkUpdates() {
+  private async checkBrowserUpdates(updates: import("./browser/browser-workspace").BrowserWorkspace["updates"], quiet: boolean) {
+    this.updateBusy = true;
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), 10_000);
+    try {
+      const latest = await updates.check(abort.signal);
+      const changed = latest.id !== this.browserUpdate?.id;
+      this.browserCheckedAt = Date.now() / 1000;
+      this.browserCheckFailed = false;
+      this.browserUpdate = latest.id === updates.current ? null : latest;
+      if (!this.browserUpdate) {
+        this.toasts = this.toasts.filter(t => t.tag !== "update");
+      } else if (changed || !quiet) {
+        const label = latest.version === updates.version ? "A browser update" : "AllMyStuff " + latest.version;
+        this.toast("info", label + " is available.", {
+          persistent: true, tag: "update",
+          actions: [
+            { label: "Update details", action: "open_updates" },
+            { label: "Reload & update", action: "relaunch_update", primary: true },
+          ],
+        });
+      }
+      return true;
+    } catch (error) {
+      this.browserCheckFailed = true;
+      if (!quiet) this.toast("warn", `Update check failed: ${errMsg(error)}`);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      this.browserCheck = undefined;
+      this.updateBusy = false;
+    }
+  }
+
+  /** Check the current platform's release feed. */
+  async checkUpdates(quiet = false) {
+    if (this.browserWorkspace) {
+      return this.browserCheck ??= this.checkBrowserUpdates(this.browserWorkspace.updates, quiet);
+    }
     if (!isTauri()) {
       this.toast("info", "Updates need the desktop app");
       return;
@@ -11160,6 +11201,21 @@ class AppStore {
    *  finish for both the "Relaunch & update" and "Relaunch now" buttons. The
    *  app restarts on success, so control only returns here on failure. */
   async relaunchUpdate() {
+    if (this.browserWorkspace) {
+      if (this.updateBusy) return;
+      this.updateBusy = true;
+      const abort = new AbortController();
+      const timeout = setTimeout(() => abort.abort(), 15_000);
+      try {
+        await this.browserWorkspace.updates.reload(abort.signal);
+      } catch (error) {
+        this.toast("warn", `Couldn't reload the app: ${errMsg(error)}`);
+      } finally {
+        clearTimeout(timeout);
+        this.updateBusy = false;
+      }
+      return;
+    }
     if (!isTauri()) {
       this.toast("info", "Updates need the desktop app");
       return;
@@ -11387,6 +11443,7 @@ class AppStore {
   canUpdateAllMyStuff(node: MeshNode | null | undefined): boolean {
     if (!node || !isAppNode(node) || this.isKvm(node)) return false;
     const standing = this.standingOf(node);
+    if (this.browserWorkspace && standing.self) return !!this.browserUpdate;
     if (!standing.self && !standing.mine) return false;
     const current = standing.self
       ? this.updateInfo?.current_version ?? node.version

@@ -8,7 +8,7 @@
 <div class="toasts" class:refreshing={!!app.refreshProgress}
   class:graph={app.taskLocation.page === "devices"} aria-live="polite">
   {#each app.toasts as t (t.id)}
-    <div class="toast {t.kind}">
+    <div class="toast {t.kind}" class:actionable={!!t.actions?.length}>
       <span class="ic">{t.kind === "ok" ? "✓" : t.kind === "warn" ? "!" : "›"}</span>
       <span class="copy">{t.text}</span>
       {#if t.actions?.length}
@@ -115,5 +115,22 @@
     border: 0;
     padding: 0.15rem 0.3rem;
     color: var(--ink-faint);
+  }
+  @media (max-width: 36rem) {
+    .toast.actionable {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      width: calc(100vw - 2rem);
+      border-radius: var(--r-lg);
+      padding: 0.75rem;
+    }
+    .actionable .dismiss { grid-area: 1 / 3; }
+    .actionable .toast-actions {
+      grid-column: 1 / -1;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      margin: 0;
+    }
+    .actionable button { min-height: 2.25rem; }
   }
 </style>

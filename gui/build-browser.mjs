@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { build } from "vite";
 
 const gui = dirname(fileURLToPath(import.meta.url));
@@ -39,3 +40,17 @@ execFileSync(cargo, ["build", "--locked", "--release", "--target", target, "--ta
 execFileSync(bindgen, [join(chat, "target", target, "release", "browser_chat_v2.wasm"),
   "--target", "web", "--no-typescript", "--out-dir", output, "--out-name", "ams-chat-v2"],
   { cwd: gui, stdio: "inherit" });
+
+// A web-only fix can ship under the same desktop version. Stamp the small
+// launch page itself so the updater checks the build that will actually load.
+const digest = createHash("sha256");
+for (const file of readdirSync(dist, { recursive: true }).sort()) {
+  if (!/\.(html|js|css|wasm|webmanifest)$/.test(file)) continue;
+  digest.update(file.replaceAll("\\", "/")).update("\0").update(readFileSync(join(dist, file)));
+}
+const { version } = JSON.parse(readFileSync(join(gui, "package.json"), "utf8"));
+const id = version + "+" + digest.digest("hex").slice(0, 16);
+for (const path of ["app/index.html", "assets/browser-app.js"]) {
+  const file = join(dist, path);
+  writeFileSync(file, readFileSync(file, "utf8").replaceAll("__AMS_BUILD__", id));
+}

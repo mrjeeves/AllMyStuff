@@ -32,6 +32,7 @@ import {
   type BrowserDevice, type BrowserIdentity, type BrowserIdentityInfo, type BrowserMeshAddress, type BrowserMeshSession,
 } from "./browser/index.mjs";
 import type { Capability, MeshNode, NetworkConfigFull } from "./types";
+import { currentInventory } from "./mesh-catalog";
 import { LOCAL_CLAIM_NETWORK_ID } from "./types";
 import "./app.css";
 
@@ -249,8 +250,11 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
           // Saved roster adverts can outlive the display cache. Never renew
           // old membership data by replaying them, or from a Support route.
           const live = connected.has(peer.id);
-          app.applyPeerDetails(node, cached.profile, live);
-          if (live) freshProfiles.push(cached.profile);
+          const profile = live && peer.summary
+            ? { ...cached.profile, summary: currentInventory(cached.profile.summary, peer.summary) }
+            : cached.profile;
+          app.applyPeerDetails(node, profile, live);
+          if (live) freshProfiles.push(profile);
         }
       }
       node.claimable = !member && !node.owner && !!networks.claimTarget(peer.id);

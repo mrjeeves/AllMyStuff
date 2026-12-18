@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { systemLabel } from "../../device-map";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { shortId } from "../../device-presence";
   import { directoryNodes } from "../../device-directory";
@@ -30,7 +31,7 @@
     const hostname = node.hostname || saved?.hostname;
     const name = displayName({ label, hostname });
     const nets = node.networks?.length ? node.networks : saved?.networks ?? [];
-    const os = node.summary?.os || saved?.os;
+    const os = systemLabel(node.summary?.os || saved?.os);
     const model = node.summary?.product || saved?.model;
     const version = node.version || saved?.version;
     const kvm = app.isKvm(node);

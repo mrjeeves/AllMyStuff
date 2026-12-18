@@ -7,7 +7,6 @@
   import FleetManagers from "./FleetManagers.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import {
-    fleetMfaStatus,
     fleetMfaEnroll,
     fleetMfaDisable,
     type FleetMfaEnrolled,
@@ -136,7 +135,7 @@
 
   onMount(() => {
     void app.loadOwnedFleet();
-    void loadMfaStatus();
+    void app.loadFleetMfa();
   });
 
   function confirmThen(id: string, act: () => void) {
@@ -207,29 +206,27 @@
   // this device tells the daemon to refuse a fleet governance change (kind
   // flip, owner grant/revoke) without a fresh code. It guards *this device's*
   // signing key for the fleet: it doesn't replace the shared fleet key.
-  let mfaEnrolled = $state(false);
   let mfaBusy = $state(false);
   let mfaError = $state<string | null>(null);
   let mfaEnrollResult = $state<FleetMfaEnrolled | null>(null);
   let mfaDisableCode = $state("");
   let mfaDisableOpen = $state(false);
 
-  async function loadMfaStatus() {
-    try {
-      const s = await fleetMfaStatus();
-      mfaEnrolled = s.enrolled;
-    } catch {
-      // status is best-effort; a missing fleet just reads as not-enrolled.
-      mfaEnrolled = false;
+  $effect(() => {
+    if (!app.fleetMfaEnrolled) {
+      mfaEnrollResult = null;
+      mfaDisableOpen = false;
+      mfaDisableCode = "";
     }
-  }
+  });
 
   async function enrollMfa() {
     mfaBusy = true;
     mfaError = null;
     try {
       mfaEnrollResult = await fleetMfaEnroll();
-      mfaEnrolled = true;
+      app.fleetMfaEnrolled = true;
+      await app.loadFleetMfa();
     } catch (e) {
       mfaError = e instanceof Error ? e.message : String(e);
     }
@@ -243,7 +240,8 @@
     mfaError = null;
     try {
       await fleetMfaDisable(code);
-      mfaEnrolled = false;
+      app.fleetMfaEnrolled = false;
+      await app.loadFleetMfa();
       mfaEnrollResult = null;
       mfaDisableCode = "";
       mfaDisableOpen = false;
@@ -600,12 +598,22 @@
 
     {#if selfIsMember}
       <section class="block mfa-block">
-        <h4>🛡️ Fleet security · authenticator</h4>
-        <p class="hint">
-          Require an authenticator code when this device signs fleet changes.
-        </p>
+        <h4>🛡️ Fleet Security — Authenticator</h4>
+        {#if app.fleetExternallyManaged}
+          <p class="hint" class:conflict={app.fleetMfaEnrolled}>
+            {#if app.fleetMfaEnrolled}
+              External management needs this device to sign changes without a code.
+              Remove Authenticator here, or move or revoke external management.
+            {:else}
+              Authenticator is off while this device hosts external management.
+              Move or remove that access to enroll again.
+            {/if}
+          </p>
+        {:else}
+          <p class="hint">Require an authenticator code when this device signs fleet changes.</p>
+        {/if}
 
-        {#if mfaEnrolled}
+        {#if app.fleetMfaEnrolled}
           <div class="mfa-status on">✓ An authenticator is enrolled on this device for the fleet.</div>
 
           <div class="mfa-disable">
@@ -637,9 +645,12 @@
             {/if}
           </div>
         {:else}
-          <button class="btn small primary" disabled={mfaBusy} onclick={enrollMfa}>
+          <button class="btn small primary" disabled={mfaBusy || app.fleetExternallyManaged !== false} onclick={enrollMfa}>
             Enroll an authenticator
           </button>
+          {#if app.fleetExternallyManaged === null}
+            <button class="btn small" onclick={() => app.loadFleetMfa()}>Check security status</button>
+          {/if}
         {/if}
 
         {#if mfaEnrollResult}
@@ -708,6 +719,8 @@
 </div>
 
 <style>
+  .mfa-block .conflict { color:var(--warn); }
+  .mfa-block > .hint:first-of-type { margin-bottom: .85rem; }
   .fleet-venue summary { font-size:.85rem; font-weight:650; cursor:pointer; margin:.25rem 0; }
   .section {
     display: flex;

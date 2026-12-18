@@ -83,7 +83,7 @@ another folder in the native installer for a separate installation.
 ## Connect your browser
 
 1. **On your PC**, choose **Start a fleet**. If you're past setup, choose
-   **Overview → Add phone** on the computer that owns your fleet.
+   **Overview → Add device → Phone or tablet** on the computer that owns your fleet.
 2. **On your phone**, scan the first square with Camera or open
    [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
    Open the new icon and name your phone. A browser tab can have a separate
@@ -99,7 +99,7 @@ another folder in the native installer for a separate installation.
    for Chat alerts and call invitations while the phone app is closed.
 
 No camera? Choose **Use an ID instead** on both devices and enter the full
-private ID on your PC. If **Add phone** is missing, enter the ID under
+private ID on your PC. If the phone option is missing, enter the ID under
 **Settings → Fleet → Claim a remote device**, choose **Claim device**, and
 approve once if asked. Never share the codes with anyone.
 

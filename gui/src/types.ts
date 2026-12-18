@@ -415,6 +415,16 @@ export function isAppNode(n: { kind?: NodeKind; app?: boolean }): boolean {
   return n.kind === "this" || n.app === true;
 }
 
+/** Count the unfiltered Devices cards. The live AMS capability marker can
+ * disappear while a roster member is offline and is not a membership test. */
+export function deviceTotals(nodes: readonly MeshNode[], connected: boolean) {
+  let online = 0;
+  for (const node of nodes) {
+    if (node.kind === "this" ? connected : node.online) online++;
+  }
+  return { online, total: nodes.length };
+}
+
 export interface Route {
   id: string;
   from: string;
@@ -1007,6 +1017,18 @@ export function compareVersions(a: string, b: string): number {
 export function isOlderVersion(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
   return compareVersions(a, b) < 0;
+}
+
+/** Physical memory is the denominator in both System and app-only views. */
+export function ramUsage(used: number | null, total?: number) {
+  if (used === null) return "—";
+  if (!total || total < 0) return humanBytes(used);
+  const amount = humanBytes(used);
+  const capacity = humanBytes(total);
+  const unit = capacity.slice(capacity.indexOf(" "));
+  const ratio = used / total * 100;
+  const percent = ratio > 0 && ratio < 1 ? "<1" : String(Math.round(ratio));
+  return (amount.endsWith(unit) ? amount.slice(0, -unit.length) : amount) + "/" + capacity + " · " + percent + "%";
 }
 
 export function humanBytes(bytes: number): string {

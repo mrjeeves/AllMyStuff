@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
+import { pairingDigits, phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
 
 const now = 1800000000000;
 const owner = "a".repeat(52);
@@ -33,4 +33,11 @@ test("accept pasted and typed private IDs, with or without visual groups", () =>
   for (const bad of [id.slice(0,-1), id+"a", id+"!", "123456", id.replace("l","1"), id.slice(0,-1)+"z"]) {
     assert.equal(phoneId(bad), "");
   }
+});
+
+test("pairing entry strips separators before enforcing six digits and preserves zeros", () => {
+  assert.equal(pairingDigits("012 345"), "012345");
+  assert.equal(pairingDigits("0a9-1!2"), "0912");
+  assert.equal(pairingDigits("1234567890123"), "123456");
+  assert.equal(pairingDigits("words"), "");
 });

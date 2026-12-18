@@ -7,7 +7,15 @@
   import AlwaysOnIllustration from "./AlwaysOnIllustration.svelte";
   import Icon from "../tasks/Icon.svelte";
 
+  let { serviceOnly = false }: { serviceOnly?: boolean } = $props();
   const desktop = isTauri();
+  let copyStatus = $state("");
+  async function copyFailure() {
+    try {
+      await navigator.clipboard.writeText(app.serviceError);
+      copyStatus = "Copied";
+    } catch { copyStatus = "Select the error text to copy it."; }
+  }
   const svc = $derived(app.serviceInfo);
   const startup = $derived(app.autostartEnabled);
   const wb = $derived(app.windowBehavior);
@@ -26,7 +34,10 @@
   async function refresh() {
     if (!desktop || reading) return;
     reading = true;
-    try { await Promise.all([app.loadAlwaysOn(), app.loadWindowBehavior()]); }
+    try {
+      if (serviceOnly) await app.loadServiceStatus();
+      else await Promise.all([app.loadAlwaysOn(), app.loadWindowBehavior()]);
+    }
     finally { reading = false; }
   }
 
@@ -38,6 +49,7 @@
   async function run(label: string, action: () => Promise<void>) {
     clearTimeout(confirmTimer);
     armed = false;
+    copyStatus = "";
     operation = label;
     try { await action(); }
     finally { operation = ""; }
@@ -62,7 +74,7 @@
 
 <div class="section">
   <header>
-    <h3>Always On</h3>
+    <h3>{serviceOnly ? "Always On service" : "Always On"}</h3>
     {#if desktop}
       <button class="btn small" disabled={reading || busy || app.autostartBusy} onclick={refresh}>
         <Icon name="refresh" size={14}/>{reading ? "Checking…" : "Refresh"}
@@ -72,6 +84,7 @@
   {#if !desktop}
     <p>Open Settings → Always On in the desktop app to manage startup and the background service.</p>
   {:else}
+    {#if !serviceOnly}
     <div class="summary" data-always-on={status.severity} aria-live="polite">
       <div class="art"><AlwaysOnIllustration severity={status.severity}/></div>
       <div>
@@ -88,6 +101,7 @@
       </div>
     </div>
 
+    {/if}
     <section class="settings">
       <div class="setting">
         <div class="row">
@@ -118,7 +132,7 @@
               </button>
               {#if svc?.needs_privilege}<small>Requires administrator approval</small>{/if}
             {/if}
-            {#if svc?.installed}
+            {#if svc?.installed && (!serviceOnly || !status.running)}
               {#if status.running}
                 <button class="btn small" disabled={busy || reading} onclick={() => run("Stopping…", () => app.stopService())}>Stop</button>
                 <button class="btn small" disabled={busy || reading} onclick={() => run("Restarting…", () => app.restartService())}>Restart</button>
@@ -126,14 +140,25 @@
                 <button class="btn small" class:primary={!status.manual} disabled={busy || reading}
                   onclick={() => run("Starting…", () => app.startService())}>{status.manual ? "Start once" : "Start service"}</button>
               {/if}
-              <button class="btn small remove" class:armed disabled={busy || reading} onclick={uninstall}>
+              {#if !serviceOnly}<button class="btn small remove" class:armed disabled={busy || reading} onclick={uninstall}>
                 {armed ? "Confirm uninstall" : "Uninstall"}
-              </button>
+              </button>{/if}
             {/if}
+          </div>
+        {/if}
+        {#if app.serviceError}
+          <div class="failure" role="alert">
+            <strong>Always On needs attention</strong>
+            <p>{app.serviceError}</p>
+            <p>Refresh the status first. If the service is installed but stopped, try Start service.
+              {#if svc?.needs_privilege}Approve the administrator prompt when you retry.{/if}
+              If it fails again, copy the error for Support.</p>
+            <button class="btn small" onclick={copyFailure}>Copy error</button> {copyStatus}
           </div>
         {/if}
       </div>
 
+      {#if !serviceOnly}
       <label class="setting row">
         <span>
           <b>Start with computer</b>
@@ -148,8 +173,10 @@
             onchange={e => toggleStartup(e.currentTarget)} />
         </span>
       </label>
+      {/if}
     </section>
 
+    {#if !serviceOnly}
     <p class="security">Remote screen access still requires signing in to the OS.</p>
 
     <section class="window">
@@ -177,6 +204,7 @@
         </label>
       {/if}
     </section>
+    {/if}
   {/if}
 </div>
 
@@ -209,6 +237,9 @@
   .status::before { content:""; width:.52em; height:.52em; border-radius:50%; background:currentColor; }
   .on { color:var(--ok); }
   .warn { color:var(--warn); }
+  .failure { margin-top:.75em; padding:.75em; border:1px solid var(--warn); border-radius:var(--r-sm); overflow-wrap:anywhere; user-select:text; }
+  .failure strong { color:var(--warn); }
+  .failure button { margin-top:.5em; }
   .security { margin:0 .2em; font-size:.82em; }
   .window { margin-top:.2em; }
   .window h4 { margin-bottom:.2em; }

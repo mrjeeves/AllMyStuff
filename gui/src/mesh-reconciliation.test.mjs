@@ -4,7 +4,7 @@ import { createServer } from "vite";
 
 import { PRESENCE_GRACE_MS } from "./device-presence.ts";
 import { directoryNodes } from "./device-directory.ts";
-import { reconcileMeshCapabilities } from "./mesh-catalog.ts";
+import { currentInventory, reconcileMeshCapabilities } from "./mesh-catalog.ts";
 
 function endpoint(node, name) {
   return { id: `${node}:display:${name}`, node, label: name, media: "display", flow: "source", origin: "screen" };
@@ -313,4 +313,13 @@ test("mesh polling reuses unchanged catalog state and applies real changes on th
     if (originalStorage) Object.defineProperty(globalThis, "localStorage", originalStorage);
     else delete globalThis.localStorage;
   }
+});
+
+test("a newer inventory count survives replay of the browser's cached presence", () => {
+  const advert = {os:"windows 11", product:"Studio", cpu:"test", ram_bytes:1024, device_count:21, storage:[{name:"C"}]};
+  const update = {os:"windows 11", product:"", cpu:"test", ram_bytes:1024, device_count:19};
+  assert.deepEqual(currentInventory(advert, update), {...advert, device_count:19});
+  assert.equal(advert.device_count, 21);
+  assert.equal(currentInventory(advert), advert);
+  assert.equal(currentInventory(advert, {...update, device_count:0}).device_count, 0);
 });

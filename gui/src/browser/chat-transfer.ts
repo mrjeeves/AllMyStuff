@@ -4,6 +4,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { SecureChat } from "./browser-chat-keys";
 import type { ChatBook } from "./browser-chat";
+import { browserPhoto } from "./preview-cache";
 import { archive } from "./browser-chat-db";
 import type { ChatLine } from "../chat";
 
@@ -20,7 +21,7 @@ export async function digest(file:Blob | ArrayBuffer) {
     hash.update(new Uint8Array(await file.slice(offset,offset+1048576).arrayBuffer()));
   return bytesToHex(hash.digest());
 }
-type Request={id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
+type Request={preview?:boolean;id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
 function save(file:Blob,name:string) {
   const a=document.createElement("a");
   a.href=URL.createObjectURL(file);
@@ -161,23 +162,36 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
       if(!send(peer,control,{t:"route",kind:"offer",route:{id:route,from,to,media:"generic"},video:[],audio:[]}))fail("The sender is offline.");
     });
   }
-  async function download({id,peer:host,signal,progress}:Request) {
+  async function download({id,peer:host,signal,progress,preview}:Request) {
     const scope=current();
     const line=await archive(scope.space,"readonly",db=>db.get(id));
     if(!line?.attachment || line.removed)throw Error("Attachment unavailable.");
     const peer=host.split("-")[0];
     let body:Blob|undefined;
     if(line.author===scope.me)body=await archive(scope.space,"readonly",db=>db.body(id));
-    else {
+    const cacheKey = line.author!==scope.me && line.attachment.preview && line.attachment.size<=64*1024*1024
+      ? JSON.stringify([scope.space,scope.me,id,line.attachment.sha256]) : undefined;
+    if(cacheKey) {
+      body = await browserPhoto(cacheKey);
+      if(body && (body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)) body=undefined;
+    }
+    const cached = !!cacheKey && !!body;
+    if(line.author!==scope.me && !body) {
+      signal.throwIfAborted();
       const author=scope.peers[line.author];
       if(!scope.peers[peer]?.online || (peer!==line.author &&
           (line.group || !author || author.thread!==scope.peers[peer].thread)))throw Error("The sender is offline.");
       body=await fetch(peer,line,signal,progress);
     }
-    if(!body || body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)throw Error("The attachment failed verification.");
+    if(!body || body.size!==line.attachment.size || (!cached && await digest(body)!==line.attachment.sha256))throw Error("The attachment failed verification.");
     signal.throwIfAborted();
     if(scope.space!==current().space || (await archive(scope.space,"readonly",db=>db.get(id)))?.removed!==line.removed)throw Error("Attachment unavailable.");
-    save(body,line.attachment.name);
+    if (preview) {
+      if (!cached && cacheKey) await browserPhoto(cacheKey, body);
+      signal.throwIfAborted();
+      return body;
+    }
+    return save(body,line.attachment.name);
   }
   return {receive,download};
 }

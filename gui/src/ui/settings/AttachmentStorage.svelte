@@ -55,7 +55,7 @@
     <strong>Attachment storage</strong>
     {#if status}<span>{humanBytes(used)} used · {humanBytes(available)} available</span>{/if}
   </div>
-  <p>{app.browserWorkspace?"Sent files use this browser’s storage. Clearing site data removes those copies.":"Files you send in Chat use your fleet’s existing Fleetfiles space."} Lowering the limit keeps files you’ve already sent.</p>
+  <p>{app.browserWorkspace?"Sent files use this browser’s storage. Clearing site data removes those copies.":"Files you send are stored in Fleetfiles → Attachments."} Lowering the limit keeps files you’ve already sent.</p>
   {#if status}
     <div class="line">
       <select aria-label="Attachment storage" disabled={!editable || busy} value={editing || limit != null ? "limit":"all"}

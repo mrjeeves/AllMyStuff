@@ -29,3 +29,12 @@ test("reports plain tool output without inferring progress from incidental perce
     phase: "Running", percent: null, detail: "Swap 12%", elapsed: "2:03",
   });
 });
+
+test("opening a utility doesn't claim a repair completed", () => {
+  const action = run("disk_cleanup", "", { success:true, output:"Disk Cleanup opened." });
+  const status = describeToolboxRun(action, true);
+  assert.equal(status.phase, "Opened");
+  assert.equal(status.elapsed, "");
+  assert.equal(describeToolboxRun({ ...action, result:{ success:false, output:"Denied" } }, true).phase, "Failed");
+  assert.equal(describeToolboxRun(action).phase, "Complete");
+});

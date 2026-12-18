@@ -19,6 +19,11 @@ export function readInvite(text: string, now = Date.now()) {
   return { owner: match[1], until: Math.min(until, now + lifetime) };
 }
 
+// Normalize before limiting so pasting "012 345" keeps the last digit.
+export function pairingDigits(text: string) {
+  return text.replace(/\D/g, "").slice(0, 6);
+}
+
 export function phonePin() {
   const word = new Uint32Array(1);
   do { crypto.getRandomValues(word); } while (word[0] >= 4_294_000_000);

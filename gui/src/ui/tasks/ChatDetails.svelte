@@ -84,7 +84,7 @@
     else close();
   }
 </script>
-<svelte:window onkeydown={e=>{if(e.key==="Escape")escape();}} />
+<svelte:window onkeydown={e=>{if(e.key==="Escape" && !document.querySelector("dialog[open]"))escape();}} />
 <aside aria-label="Conversation details">
   <header>
     <div><small>Conversation details</small><h3>{conversation.title}</h3></div>
@@ -164,14 +164,13 @@
     {:else}
       {#if preview?.attachment}
         <div class="viewer">
-          <img src={"data:image/jpeg;base64,"+preview.attachment.preview} alt={preview.attachment.name}/>
           <div class="tools">
             <button class="btn small" disabled={!selected} onclick={()=>selected--}>←</button>
             <small>{selected+1} / {previewable.length}</small>
             <button class="btn small" disabled={selected===previewable.length-1} onclick={()=>selected++}>→</button>
             <button class="btn small" onclick={()=>selected=-1}>Close</button>
           </div>
-          <ChatAttachment line={preview} {conversation}/>
+          {#key preview.id}<ChatAttachment line={preview} {conversation} large/>{/key}
         </div>
       {/if}
       <div class:media={tab==="Media"}>
@@ -221,7 +220,6 @@
   .confirm input{margin:.55em 0;width:100%;box-sizing:border-box}
   .media{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10em,100%),1fr));gap:.65em}
   .viewer{position:sticky;top:0;background:var(--surface);padding:.6em 0;z-index:1}
-  .viewer img{width:100%;max-height:35vh;object-fit:contain}
   .thumb,.thumb img{width:100%;display:block;border-radius:.85em;aspect-ratio:1;object-fit:cover}
   article{min-width:0;padding:.8em 0;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
   .jump{margin-top:.65em;text-align:left;font-size:.82em}

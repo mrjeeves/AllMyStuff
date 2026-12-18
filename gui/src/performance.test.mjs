@@ -1,3 +1,4 @@
+import { ramUsage } from "./types.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -209,4 +210,12 @@ test("system and app modes read distinct measurements from the same sample", () 
   assert.equal(performanceTrendCeiling(point, "cpu", "system", [], 1), 100);
   assert.equal(performanceTrendCeiling(point, "memory", "system", [], 1), 2000);
   assert.deepEqual(fleetfilesBarPercentages(point.fleetfiles, "system"), { allocated: null, used: 60 });
+});
+
+test("RAM readout includes physical capacity without inventing unknown totals", () => {
+  const gib = 1024 ** 3;
+  assert.equal(ramUsage(12.5*gib, 50*gib), "12.5/50.0 GB · 25%");
+  assert.equal(ramUsage(gib/2, 64*gib), "512 MB/64.0 GB · <1%");
+  assert.equal(ramUsage(null, 8*gib), "—");
+  assert.equal(ramUsage(gib, 0), "1.0 GB");
 });

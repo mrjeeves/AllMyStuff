@@ -4,7 +4,7 @@
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
-  import BrowserFleetSection from "./settings/BrowserFleetSection.svelte";
+  import Icon from "./tasks/Icon.svelte";
   import FilesSection from "./settings/FilesSection.svelte";
   import NotificationsSection from "./settings/NotificationsSection.svelte";
   import ChatSection from "./settings/ChatSection.svelte";
@@ -15,10 +15,22 @@
   import DangerSection from "./settings/DangerSection.svelte";
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
-  const tabs = $derived<{ id: SettingsTab; label: string; icon: string }[]>([
+  const browser = !!app.browserWorkspace;
+  type Tab = { id: SettingsTab; label: string; icon: string };
+  const webTabs: Tab[] = [
+    { id: "fleet", label: "Fleet", icon: "mesh" },
+    { id: "devices", label: "Devices", icon: "devices" },
+    { id: "files", label: "Files", icon: "files" },
+    { id: "chat", label: "Chat", icon: "rooms" },
+    { id: "notifications", label: "Notifications", icon: "bell" },
+    { id: "agents", label: "Agents", icon: "agents" },
+    { id: "font_size", label: "Font Size", icon: "type" },
+    { id: "updates", label: "Updates", icon: "refresh" },
+  ];
+  const tabs = $derived<Tab[]>(browser ? webTabs : [
     { id: "fleet", label: "Fleet", icon: "🔗" },
     { id: "font_size", label: "Font Size", icon: "Aa" },
-    ...(!isMobile() || app.browserWorkspace ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
+    ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "📁" }] : []),
     { id: "devices", label: "Devices", icon: "🖥" },
     { id: "chat", label: "Chat", icon: "💬" },
     { id: "notifications", label: "Notifications", icon: "🔔" },
@@ -36,11 +48,10 @@
       ]),
     // On the phone/tablet the App Store owns updates, so the pane is a plain
     // "About" (see UpdatesSection) - the nav entry matches.
-    { id: "updates", ...(isMobile() && !app.browserWorkspace ? { label: "About", icon: "ℹ️" } : { label: "Updates", icon: "⬆️" }) },
+    { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "ℹ️" : "⬆️" },
     ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "⚠️" }] : []),
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "🛠️" }] : []),
-  ].filter((tab) => !app.browserWorkspace ||
-    ["font_size", "fleet", "files", "devices", "chat", "notifications", "agents", "updates"].includes(tab.id)) as { id: SettingsTab; label: string; icon: string }[]);
+  ]);
 
   function close() {
     app.settingsOpen = false;
@@ -55,15 +66,21 @@
 
 <div class="scrim">
   <button class="backdrop" onclick={close} aria-label="Close"></button>
-  <div class="panel" role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">
+  <div class="panel" class:browser role="dialog" aria-modal="true" aria-label="Settings" tabindex="-1">
     <button class="x" onclick={close} aria-label="Close">✕</button>
 
     <nav class="rail" aria-label="Settings sections">
-      <div class="rail-title">Settings</div>
+      <div class="rail-title">{#if browser}<Icon name="settings" size={18} />{/if}Settings</div>
       {#each tabs as t (t.id)}
-        <button class="tab" class:active={app.settingsTab === t.id} onclick={() => select(t.id)}>
-          <span class="tab-icon" aria-hidden="true">{t.icon}</span>
-          <span>{t.label}</span>
+        <button class="tab" class:active={app.settingsTab === t.id} aria-current={app.settingsTab === t.id ? "page" : undefined}
+          class:available={browser && t.id === "updates" && !!app.browserUpdate} aria-label={t.label} onclick={() => select(t.id)}>
+          {#if browser}
+            <Icon name={t.icon} size={19} />
+          {:else}
+            <span class="tab-icon" aria-hidden="true">{t.icon}</span>
+          {/if}
+          <span class:notifications={browser && t.id === "notifications"}>{t.label}</span>
+          {#if browser && t.id === "notifications"}<span class="short">Alerts</span>{/if}
         </button>
       {/each}
     </nav>
@@ -75,11 +92,7 @@
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}
-        {#if app.browserWorkspace}
-          <BrowserFleetSection settings />
-        {:else}
-          <FleetSection />
-        {/if}
+        <FleetSection />
       {:else if app.settingsTab === "files" && (!isMobile() || app.browserWorkspace)}
         <FilesSection />
       {:else if app.settingsTab === "devices"}
@@ -235,5 +248,75 @@
     .content {
       padding: 1rem 1rem 1.25rem;
     }
+  }
+
+  .browser {
+    border: 1px solid var(--line-strong);
+    --selected: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  .browser .rail-title {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    font-size: 1rem;
+    color: var(--ink);
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  .browser .tab {
+    position: relative;
+    border: 1px solid transparent;
+    min-height: 2.75rem;
+    gap: .75rem;
+  }
+  .browser .tab.active {
+    background: var(--selected);
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    color: var(--accent-ink);
+  }
+  .available::after {
+    content: "";
+    position: absolute;
+    top: .45rem;
+    right: .5rem;
+    width: .45rem;
+    height: .45rem;
+    background: var(--accent);
+    border-radius: 50%;
+  }
+  .short { display: none; }
+  .browser .content { overscroll-behavior: contain; }
+  @media (max-width: 700px) {
+    .browser { height: min(54rem, 94dvh); max-height: 96%; }
+    .browser .x { top: .35rem; right: .55rem; height: 2.25rem; width: 2.25rem; }
+    .browser .rail {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      padding: .5rem .55rem .65rem;
+      gap: .25rem;
+      overflow: visible;
+    }
+    .browser .rail-title { grid-column: 1 / -1; min-height: 2rem; padding: 0 .4rem; margin-bottom: .25rem; }
+    .browser .tab {
+      flex-direction: column;
+      justify-content: center;
+      padding: .45rem 0;
+      gap: .25rem;
+      min-height: 3.45rem;
+      font-size: .76rem;
+      background: var(--surface);
+    }
+    .browser .tab.active { background: var(--selected); }
+    .browser .content { padding: 1rem .9rem; }
+  }
+  @media (max-width: 425px), (max-width: 700px) and (max-height: 500px) {
+    .browser .notifications { display: none; }
+    .short { display: inline; }
+  }
+  @media (max-width: 700px) and (max-height: 500px) {
+    .browser .rail { padding-right: 3rem; }
+    .browser .rail-title { display: none; }
+    .browser .tab { flex-direction: row; min-height: 2.25rem; }
   }
 </style>

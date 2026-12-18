@@ -85,12 +85,26 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   offline = false;
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
-  await button("Updates").click();
+  const rail = page.getByRole("navigation", { name: "Settings sections" });
+  assert.equal(await rail.getByRole("button").count(), 8);
+  assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await rail.getByRole("button", { name: "Updates" }).click();
   await page.getByText("You’re on the latest browser build.").waitFor();
   assert.equal(page.url(), origin + "/app/");
   assert.deepEqual(await saved(), before);
   for (const file of ["ams-app.js", "ams-app.css", "ams-browser-core.js", "ams-browser-core_bg.wasm",
     "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
+
+  // Use the same settings form as desktop, with the browser's signed roster.
+  await rail.getByRole("button", { name: "Fleet" }).click();
+  await page.locator("#new-fleet-owner").fill("Sample");
+  await button("Start fleet").click();
+  await page.locator("#fleet-owner-name").waitFor();
+  await page.locator(".members .owner-tag").waitFor();
+  assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
+  await page.reload();
+  await button("Settings").click();
+  assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
 test("an upgraded socket is not a join, and an empty mesh backs off through short connections", async t => {

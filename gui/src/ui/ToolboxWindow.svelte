@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import Icon from "./tasks/Icon.svelte";
   import { app } from "../store.svelte";
   import {
     onToolboxOpened, setWindowTitle, toolboxCatalog, toolboxFixAll, toolboxFixAllStatus,
@@ -13,7 +14,19 @@
   import ToolboxRunStatus from "./ToolboxRunStatus.svelte";
   import { readToolboxStatus, toolboxStatusKey } from "../toolbox-status";
 
-  let { peer, support }: { peer: string; support: boolean } = $props();
+  let { peer, support, onBack }: { peer: string; support: boolean; onBack?: () => void } = $props();
+  // Keep both panes mounted across phone rotations and chat switches.
+  const compactChat = $derived(!!onBack && support);
+  let showChat = $state(false);
+  let chatOpened = $state(false);
+  function switchPane() {
+    showChat = !showChat;
+    if (showChat) {
+      chatOpened = true;
+      app.markChatRead(peer);
+    }
+  }
+  const chatOnly = $derived(compactChat && showChat);
   const remote = $derived(peer !== "local");
   const device = $derived(remote ? app.machineByAnyId(peer) : app.localNode);
   const name = $derived(device?.label ?? (remote ? "This remote device" : "This device"));
@@ -158,7 +171,8 @@
   }
 
   onMount(() => {
-    void app.init();
+    // The inline viewer shares the running app and its support session.
+    if (!app.browserWorkspace) void app.init();
     let stopWatching = () => {};
     if (!remote) {
       const sync = (event: StorageEvent) => {
@@ -334,13 +348,23 @@
   }
 </script>
 
-<main class="toolbox" class:with-chat={support}>
-  {#if support}
+<main class="toolbox" class:embedded={!!onBack} class:with-chat={support && !compactChat}>
+  {#if support && !compactChat}
     <aside aria-label="Support chat"><CecChatWindow {peer} embedded /></aside>
   {/if}
-  <section class="content" aria-label="Device Toolbox">
+  <section class="content" aria-label="Device Toolbox" class:chat-only={chatOnly}>
     <header>
-      <div><h1>Toolbox</h1><p>{name}</p></div>
+      {#if onBack}
+        <button class="btn small back" onclick={onBack} aria-label="Back to AllMyStuff">
+          <Icon name="back" size={17}/> Back
+        </button>
+      {/if}
+      <div class="heading"><h1>{chatOnly ? "Chat" : "Toolbox"}</h1><p title={name}>{name}</p></div>
+      {#if compactChat}
+        <button class="btn small switch" onclick={switchPane}>
+          {chatOnly ? "Toolbox" : "Chat"}{#if !chatOnly && app.supportChatUnread(peer)} ({app.supportChatUnread(peer)}){/if}
+        </button>
+      {/if}
       <div class="actions">
         {#if !support && remote && device}
           <button class="btn small" onclick={() => app.openConsole(device.id)}>Remote Control</button>
@@ -353,6 +377,9 @@
         {/if}
       </div>
     </header>
+    {#if compactChat && chatOpened}
+      <aside aria-label="Support chat" hidden={!showChat}><CecChatWindow {peer} embedded /></aside>
+    {/if}
     {#if error}
       <div class="error" role="status">{error} <button class="btn small" onclick={() => { void loadCatalog().then(scheduleStatus); }}>Retry</button></div>
     {/if}
@@ -609,11 +636,25 @@
   dialog > p { margin:.75rem 0; line-height:1.5; color:var(--ink-soft); }
   dialog > .actions { margin-top:1rem; }
   .toolbox { height: calc(100dvh - var(--title-inset, 0px)); display: grid; grid-template-columns: minmax(0, 1fr); background: var(--bg); }
+  .embedded { padding: var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .with-chat { grid-template-columns: clamp(15rem, 30%, 22rem) minmax(0, 1fr); }
   aside { min-height: 0; border-inline-end: 1px solid var(--line); }
+  .embedded aside :global(.chat-window) { height: 100%; }
+  .content > aside { flex: 1; border: 0; }
+  .content.chat-only > :not(header, aside), .chat-only header .actions { display: none; }
   .content { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
   header, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; }
   header { padding: 0.82rem 1.1rem; border-bottom: 1px solid var(--line); }
+  .embedded .heading { flex: 1 1 6rem; min-width: 0; }
+  .embedded .heading p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .back, .switch { min-height: 44px; }
+  .back { color: var(--accent-ink); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  @media (max-width: 48rem) {
+    .embedded header { padding: 0.5rem 0.7rem; gap: 0.45rem; }
+    .embedded h1 { font-size: 1.15rem; }
+    .embedded .heading p { font-size: 0.82rem; }
+    .embedded header > .actions { margin-inline-start: auto; }
+  }
   h1, h2, h3, p { margin: 0; }
   h1 { font-size: 1.55rem; }
   p, small { color: var(--ink-soft); }

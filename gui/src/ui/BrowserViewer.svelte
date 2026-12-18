@@ -25,9 +25,12 @@
   import { reserveViewer } from "../browser/browser-windows";
 </script>
 {#if !viewer.popup}
-  <section class="overlay" aria-label={viewer.title}>
-    <header><strong>{viewer.title}</strong>
-      <button class="btn small" onclick={detach}>Pop out</button>
+  <section class="overlay" class:mobile-app={viewer.mobileApp} aria-label={viewer.title}
+    inert={viewer.mobileApp && app.webVideos.filter(v => !v.popup).at(-1)?.cap !== viewer.cap}>
+    <header><strong title={viewer.title}>{viewer.title}</strong>
+      {#if !viewer.mobileApp}
+        <button class="btn small" onclick={detach}>Pop out</button>
+      {/if}
       <button class="btn small" onclick={() => viewer.close(true)}>Close</button>
     </header>
     <VideoPopout {viewer} />
@@ -39,4 +42,14 @@
   header { display:flex; gap:8px; align-items:center; padding:8px; background:var(--surface); }
   strong { flex:1; }
   .overlay :global(.popout) { height:100%; }
+  .mobile-app {
+    inset: 0; border: 0; border-radius: 0; background: var(--bg);
+    padding: var(--safe-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mobile-app :global(.popout) { touch-action: none; }
+  .mobile-app :global(.popout canvas) { transform: var(--app-touch-view, none); }
+  .mobile-app header { padding: 4px 10px; }
+  .mobile-app strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-app button { min-height: 44px; padding-inline: 1rem; color: var(--accent-ink); }
 </style>

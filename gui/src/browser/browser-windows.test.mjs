@@ -72,3 +72,40 @@ test("popout placement follows the source, preserving the frame under fullscreen
   await Promise.resolve();
   assert.equal(fallback.screenX, 0, "never move a popup onto a missing display");
 });
+
+test("mobile Toolbox pinch zoom stays inside the picture and touch input follows the zoom", async t => {
+  const server = await createServer({ optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, hmr: false, watch: null } });
+  t.after(() => server.close());
+  const { mobileApplicationTouch } = await server.ssrLoadModule("/src/browser/mobile-application-touch.ts");
+  const sent = [];
+  let transform;
+  const stage = {
+    clientWidth: 400, clientHeight: 600,
+    getBoundingClientRect: () => ({ left: 0, top: 52, width: 400, height: 600 }),
+    style: { setProperty: (_, value) => { transform = value; } },
+  };
+  const canvas = {
+    clientWidth: 400, clientHeight: 300,
+    getBoundingClientRect: () => ({ width: 800, height: 600 }),
+  };
+  const pad = mobileApplicationTouch(stage, canvas, () => true, () => true, action => sent.push(action));
+  t.after(() => pad.reset());
+  const finger = (pointerId, clientX) => ({ pointerId, clientX, clientY: 352 });
+  pad.down(finger(1, 150));
+  pad.down(finger(2, 250));
+  pad.move(finger(1, 100));
+  pad.move(finger(2, 300));
+  pad.up(finger(2, 300));
+  pad.up(finger(1, 100));
+  assert.match(transform, /scale\(2\)/);
+  assert.deepEqual(sent, [], "pinching never clicks the remote window");
+  pad.down(finger(3, 100));
+  pad.move(finger(3, 180));
+  pad.up(finger(3, 180));
+  assert.deepEqual(sent, [{ kind: "mouse_move", x: 0.6, y: 0.5 }]);
+  pad.down(finger(4, 180));
+  pad.up(finger(4, 180));
+  assert.deepEqual(sent.slice(1), [true, false].map(down =>
+    ({ kind: "mouse_button", button: 0, down, position: [0.6, 0.5] })));
+});

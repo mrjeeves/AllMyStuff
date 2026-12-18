@@ -23,6 +23,7 @@
   import { fitApplicationFrame, scheduleApplicationResize } from "../application-frame";
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
+  import { mobileApplicationTouch } from "../browser/mobile-application-touch";
   import ModePill from "./ModePill.svelte";
   import { ActiveStreamTune } from "../stream-tune";
   import EffectiveReadout from "./EffectiveReadout.svelte";
@@ -791,7 +792,19 @@
     if ((!pointerLocked && !nativePointerLocked) || !controlActive || kvmSource) return;
     lockedMotion.forward(e, "mouse");
   }
+  const touch = $derived(viewer?.mobileApp && stageEl && canvasEl
+    ? mobileApplicationTouch(stageEl, canvasEl, () => controlActive,
+        () => !!sourceMachine?.features?.includes("toolbox-positioned-input-v1"), send)
+    : null);
+  $effect(() => {
+    const pad = touch;
+    if (!pad) return;
+    if (!controlActive) pad.reset();
+    return () => pad.reset();
+  });
+
   function onPointerMove(e: PointerEvent) {
+    if (e.pointerType === "touch" && touch) return touch.move(e);
     if (!controlActive) return;
     const buttonDown = chordedMouseButtonDown(e);
     if (buttonDown !== null) onPointerButton(e, buttonDown);
@@ -812,6 +825,10 @@
     send({ kind: "mouse_move", ...p, screen: controlScreen });
   }
   function onPointerButton(e: PointerEvent, down: boolean) {
+    if (e.pointerType === "touch" && touch) {
+      if (down) stageEl?.focus({ preventScroll: true });
+      return down ? touch.down(e) : touch.up(e);
+    }
     // A chord transition can bubble as pointermove even when an overlay's
     // pointerdown handler stopped propagation. Its controls own presses,
     // but releases must still be able to lift a remote button.
@@ -911,6 +928,7 @@
   onpointermove={onPointerMove}
   onpointerdown={(e) => onPointerButton(e, true)}
   onpointerup={(e) => onPointerButton(e, false)}
+  onpointercancel={(e) => { if (e.pointerType === "touch") touch?.cancel(e); }}
   onwheel={onWheel}
   onkeydown={(e) => onControlKey(e, true)}
   onkeyup={(e) => onControlKey(e, false)}

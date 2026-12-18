@@ -14,10 +14,10 @@
 # mDNS retry and repair fixes, and share its TURN crate with WebRTC.
 # Keep these on the suite pin through scripts/sync-pinned-locks.sh.
 [patch.crates-io]
-interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3" }
-turn = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3" }
-webrtc-mdns = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3" }
-webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3" }
+interceptor = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4" }
+turn = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4" }
+webrtc-mdns = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4" }
+webrtc-util = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4" }
 
 [package]
 name = "allmystuff-mobile"
@@ -96,8 +96,8 @@ allmystuff-protocol = { path = "../../crates/allmystuff-protocol", optional = tr
 # spawning it as the child process every other platform uses. Same control
 # socket, same wire protocol, inside the app sandbox. These tags follow
 # the desktop sidecar version in .myownmesh-rev.
-myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3", optional = true }
-myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.3", optional = true }
+myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4", optional = true }
+myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.4", optional = true }
 # One-time identity migration: derive the public key from the adapter-era
 # `device-seed.bin` and write it as the daemon's anchor file, so the phone
 # keeps its device id across the engine swap.

@@ -7499,10 +7499,32 @@ class AppStore {
     return false;
   }
 
-  /** A browser has one outstanding claim or offer at a time. */
+  // A first claim founds a fleet. After that, admission follows the signed
+  // role, including managers and owners who didn't found the fleet.
+  get canAddToFleet() {
+    return !this.inFleet || this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager";
+  }
+
+  get addDeviceBlockReason(): string | null {
+    if (!this.backendConnected) return "Waiting for this device to reconnect.";
+    if (this.browserWorkspace) {
+      if (!this.browserFleet) return "Waiting for this browser to finish connecting.";
+      const status = this.browserFleetStatus;
+      if (status.joining) return "Finish joining your fleet before adding another device.";
+      if (status.offering) return "Stop offering this browser for claiming in Fleet settings first.";
+      if (status.progress) return "Finish the current claim before adding another device.";
+    } else if (!this.ownedFleet) {
+      return "Waiting for this device’s fleet information.";
+    }
+    if (!this.canAddToFleet) {
+      if (!this.myFleetRole) return "Waiting for your fleet role to be confirmed.";
+      return "This device is a member. Use an owner or manager device, or ask an owner to make this device a manager.";
+    }
+    return null;
+  }
+
   get canClaimDevice() {
-    return !this.browserWorkspace || (!!this.browserFleet && !this.browserFleetStatus.offering &&
-      !this.browserFleetStatus.joining && !this.browserFleetStatus.progress && (!this.inFleet || this.isFleetOwner));
+    return !this.addDeviceBlockReason;
   }
 
   /** Claim a remote device by the claim code shown on it. Slow by nature

@@ -116,6 +116,25 @@ async function signedFleet() {
   return { secret, network, first, second, change };
 }
 
+test("a signed manager can admit members, without gaining owner operations", async () => {
+  const { network, first, change } = await signedFleet();
+  const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
+  async function asBob(proof, action, target = other.id) {
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", key, browser_fleet_payload(network, action, target)));
+    return browser_fleet_commit(network, bob.id, JSON.stringify(proof), action, target, 200, signature);
+  }
+  assert.equal(await asBob(first, "admit"), undefined);
+  const promoted = await change(first, "promote", bob.id);
+  const added = JSON.parse(await asBob(promoted, "admit"));
+  assert.equal(added.roles[other.id], "member");
+  assert.equal(added.roles[bob.id], "controller");
+  const verified = browser_verify_fleet(network, bob.id, undefined, JSON.stringify(added.proof));
+  assert.equal(JSON.parse(verified).roles[other.id], "member");
+  assert.equal(await asBob(added.proof, "promote"), undefined);
+  assert.equal(await asBob(added.proof, "remove"), undefined);
+  assert.equal(await asBob(await change(promoted, "demote", bob.id), "admit"), undefined);
+});
+
 test("an immediate removal and re-admission converge across stale fleet snapshots", async () => {
   const { network, first, change } = await signedFleet();
   const at = first.member_log[0].at;

@@ -36,7 +36,7 @@ async function fixture(t) {
   return { host, relay, browser };
 }
 
-test("Home Screen refresh finds a new web build and preserves saved identity and meshes", async t => {
+async function homeScreen(t) {
   const { host, browser } = await fixture(t);
   const origin = "http://" + host;
   const page = await browser.newPage({
@@ -46,43 +46,48 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   await page.routeWebSocket("**/*", () => {});
   const assets = new Set();
-  let next = false, offline = false;
+  const server = { next: false, offline: false };
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
     const path = url.pathname === "/app/" ? "/app/index.html" : url.pathname;
-    if (offline && path === "/app/index.html") return route.fulfill({ status: 503 });
+    if (server.offline && path === "/app/index.html") return route.fulfill({ status: 503 });
     if (url.search.endsWith("+0123456789abcdef")) assets.add(path.split("/").pop());
     const file = new URL("./dist-browser" + path, import.meta.url);
-    if (next && (path === "/app/index.html" || path === "/assets/browser-app.js")) {
+    if (server.next && (path === "/app/index.html" || path === "/assets/browser-app.js")) {
       const body = (await readFile(file, "utf8")).replaceAll(/\+[0-9a-f]{16}/g, "+0123456789abcdef");
       return route.fulfill({ body, contentType: path.endsWith(".html") ? "text/html" : "text/javascript" });
     }
     return route.fulfill({ path: fileURLToPath(file) });
   });
   const button = name => page.getByRole("button", { name, exact: true }).first();
+  await page.goto(origin + "/app/");
+  await button("Skip").click();
+  return { page, origin, assets, server, button };
+}
+
+test("Home Screen refresh finds a new web build and preserves saved identity and meshes", async t => {
+  const { page, origin, assets, server, button } = await homeScreen(t);
   const saved = () => page.evaluate(async () => {
     const sdk = await import("/app/runtime/ams-browser.js");
     const identity = await sdk.describeBrowserIdentity(await sdk.loadBrowserIdentity());
     return [identity.id, (await sdk.loadBrowserMeshHistory()).meshes[0].mesh];
   });
-  await page.goto(origin + "/app/");
-  await button("Skip").click();
   await page.evaluate(async () => {
     const sdk = await import("/app/runtime/ams-browser.js");
     await sdk.saveBrowserMeshSelection(sdk.browserMeshConfig("sample", "wss://example.invalid"), false);
   });
   const before = await saved();
-  next = true;
+  server.next = true;
   await button("Refresh").click();
   await page.getByText("App updates", { exact: true }).waitFor();
   await button("Update details").click();
   await page.locator(".browser-update").waitFor();
-  offline = true;
+  server.offline = true;
   await button("Reload & update").click();
   await page.getByText(/Couldn't reload the app/).waitFor();
   assert.deepEqual(await saved(), before);
-  offline = false;
+  server.offline = false;
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
@@ -105,6 +110,63 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await page.reload();
   await button("Settings").click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
+});
+
+test("Add device shows both options on mobile and honors signed fleet roles", async t => {
+  const { page, button } = await homeScreen(t);
+  const picker = page.getByRole("dialog", { name: "Add device" });
+  const phone = picker.getByRole("button", { name: /Phone or tablet/ });
+  const other = picker.getByRole("button", { name: /Other device/ });
+  await button("Add device").click();
+  await other.click();
+  await page.getByRole("heading", { name: "Link another computer" }).waitFor();
+  await button("Close setup").click();
+
+  // Seed a fresh, signed roster in this isolated browser. Reload through
+  // the real verification path, without connecting to any external venue.
+  for (const manager of [false, true]) {
+    await page.evaluate(async manager => {
+      const sdk = await import("/app/runtime/ams-browser.js");
+      const core = await import("/app/runtime/ams-browser-core.js");
+      await core.default();
+      const me = await sdk.describeBrowserIdentity(await sdk.loadBrowserIdentity());
+      const signer = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const owner = (await sdk.describeBrowserIdentity(signer)).id;
+      const key = "bc".repeat(32);
+      const network = core.browser_fleet_network(key);
+      let proof;
+      for (const action of manager ? ["found", "admit", "promote"] : ["found", "admit"]) {
+        const target = action === "found" ? "" : me.id;
+        const data = core.browser_fleet_payload(network, action, target);
+        const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
+        proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
+      }
+      await new Promise((resolve, reject) => {
+        const db = indexedDB.open("allmystuff-browser");
+        db.onsuccess = () => {
+          const tx = db.result.transaction("identity", "readwrite");
+          tx.objectStore("identity").put({ owner, key, proof }, ["browser-fleet", me.id]);
+          tx.oncomplete = () => { db.result.close(); resolve(); };
+          tx.onabort = () => reject(tx.error);
+        };
+        db.onerror = () => reject(db.error);
+      });
+    }, manager);
+    await page.reload();
+    await button("Add device").click();
+    await picker.waitFor();
+    if (!manager) {
+      await picker.getByText(/Use an owner or manager/).waitFor();
+      assert.ok(await phone.isDisabled() && await other.isDisabled());
+      await button("Cancel").click();
+    }
+  }
+  await phone.click();
+  await page.getByRole("heading", { name: "Add your phone" }).waitFor();
+  await button("Close").click();
+  await button("Add device").click();
+  await other.click();
+  await page.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
 });
 
 test("an upgraded socket is not a join, and an empty mesh backs off through short connections", async t => {

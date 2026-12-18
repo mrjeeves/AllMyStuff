@@ -210,7 +210,11 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
 
   function checkCanClaim() {
     if (claimLink || localOffer || meshOffer) throw new Error("Stop offering this device before claiming another device.");
-    if (credential && !isOwner()) throw new Error("Only this fleet's owner can claim devices here.");
+    // Before the signed roster arrives, the saved claimer is only a bootstrap
+    // peer. It cannot give this browser authority to admit a new device.
+    if (credential && (!inFleet() || !isAuthority(identity.id))) {
+      throw new Error("Use an owner or manager device to add devices to this fleet.");
+    }
   }
 
   function memberLabel(peer: string, label?: string) {
@@ -242,7 +246,9 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   }
 
   async function memberChange(peer: string, action: "admit" | "remove" | "promote" | "demote" | "depart", label?: string) {
-    if (!isOwner() || !credential?.key || !proof || peer === identity.id) throw new Error("Only the owner can change this fleet.");
+    if (action === "admit") checkCanClaim();
+    else if (!isOwner()) throw new Error("Only the owner can change this fleet.");
+    if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;
     const change = action === "depart" ? "remove" : action;
@@ -468,10 +474,10 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
         if (generation !== round) return;
         const known = new Set(peers.map(peer => peer.id));
         peers = devices;
-        if (isOwner()) {
+        if (inFleet() && isAuthority(identity.id)) {
           for (const peer of devices) if (!known.has(peer.id) && allowed(peer.id)) {
             sendRoster(peer.id);
-            fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
+            if (isOwner()) fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
           }
         }
         if (!proof) for (const peer of devices) requestRoster(peer.id);

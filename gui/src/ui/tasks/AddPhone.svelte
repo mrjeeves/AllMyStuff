@@ -33,7 +33,6 @@
   const website = "https://allmystuff.works/app/";
   const owner = $derived(canonicalNodeId(app.localId));
   const available = $derived(app.backendConnected && /^[a-z2-7]{52}$/.test(owner));
-  const otherOwner = $derived(app.inFleet && !app.isFleetOwner);
   const service = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
   let dialog: HTMLDialogElement;
   let step = $state<"install" | "link" | "done">("install");
@@ -79,12 +78,12 @@
 
   async function approve(event: SubmitEvent) {
     event.preventDefault();
-    if (!valid || busy || !available || otherOwner || !app.canClaimDevice) return;
+    if (!valid || busy || !available || !app.canClaimDevice) return;
     busy = true;
     error = "";
     try {
       const id = manual ? value : await claimFor(invite, value);
-      if (!app.backendConnected || !app.canClaimDevice || otherOwner || (!manual && readInvite(invite).owner !== owner)) {
+      if (!available || !app.canClaimDevice || (!manual && readInvite(invite).owner !== owner)) {
         throw new Error("This PC changed. Start again.");
       }
       // Explicit one-time consent, using the normal owner-side claim command.
@@ -142,9 +141,9 @@
         </div>
       {/if}
       <div class="buttons"><button class="btn primary" onclick={close}>Done</button></div>
-    {:else if otherOwner}
-      <h2 id="phone-title">Use your fleet’s owner PC</h2>
-      <p>Open AllMyStuff there. Choose <strong>Overview → Add device → Phone or tablet</strong>.</p>
+    {:else if !busy && app.addDeviceBlockReason}
+      <h2 id="phone-title">Adding devices is unavailable</h2>
+      <p role="status">{app.addDeviceBlockReason}</p>
     {:else if !available}
       <h2 id="phone-title">Waiting for this PC to connect…</h2>
     {:else if step === "install"}

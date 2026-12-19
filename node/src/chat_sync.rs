@@ -796,7 +796,7 @@ mod tests {
         reply.reply = Some(first.id);
         store(&mut p, &phone, &reply, "phone")?;
         let handoff = pending(&p, &phone, "desk")?;
-        assert_eq!(handoff[0].handoff, [thread.clone()]);
+        assert_eq!(handoff[0].handoff, std::slice::from_ref(&thread));
         assert!(secure::valid_author(&d, &desk, "phone", &handoff[0], "")?);
         let route = desk.peers.remove("remote").unwrap();
         let receipt = receive_lines(&mut d, &desk, "phone", &desk.peers["phone"], handoff)?;

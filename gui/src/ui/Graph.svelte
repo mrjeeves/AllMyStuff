@@ -95,6 +95,7 @@
     app.isKvm(n) && n.kvm?.attachedTo ? [canonicalNodeId(n.kvm.attachedTo)] : [])));
   const hasKvm = (n: MeshNode) => kvmHosts.has(canonicalNodeId(app.isMe(n.id) ? app.localId : n.id));
   const isOnline = (n: MeshNode) => n.online;
+  const attachedTo = (n: MeshNode) => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined;
 
   // Remote roles label the roster. They never grant local fleet membership.
   const controls = createControls(() => fleetGroups.map(g => ({
@@ -199,7 +200,7 @@
     width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
     top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
     isOwner: n => roleFor(n) === "owner",
-    attachedTo: n => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined,
+    attachedTo,
     collapsed: folded, online: isOnline, hasKvm, expandedOffline, statusHeight,
   }));
 
@@ -1428,12 +1429,13 @@
                 <span class="lg-count">{g.rows.length}</span>
               </header>
               <div class="list-rows">
-                {#each deviceBands(g.rows, isOnline, hasKvm, expandedOffline.has(g.key), !!listQueryNorm) as band (band.label)}
+                {#each deviceBands(g.rows, { online: isOnline, hasKvm, attachedTo,
+                  expanded: expandedOffline.has(g.key), searching: !!listQueryNorm }) as band (band.label)}
                   {#if g.key !== CLAIMABLE_KEY}
                     <div class="status-band">{@render bandLabel(band, g.key)}</div>
                   {/if}
                   {#if !band.collapsed || g.key === CLAIMABLE_KEY}
-                    {#each band.rows as n (n.id)}
+                    {#each band.hosts.flat() as n (n.id)}
                       {@render deviceCard(n, null)}
                     {/each}
                   {/if}

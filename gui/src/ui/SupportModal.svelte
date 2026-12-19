@@ -1,5 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import DeviceArt from "./DeviceArt.svelte";
+  import Icon from "./tasks/Icon.svelte";
+  import { deviceArt } from "../device-appearance.svelte";
+  import { clipboardWrite } from "../tauri";
+  import { shortId } from "../device-presence";
   import { app } from "../store.svelte";
   import { displayName, type DeviceSupportStatus } from "../types";
   let { node }: { node: string } = $props();
@@ -12,9 +17,19 @@
   let inFlight = false;
   let revision = 0;
   const target = $derived(app.machineByAnyId(node));
+  const name = $derived((target && displayName(target)) || app.deviceLabel(node) || shortId(node));
   const seconds = $derived(Math.max(0, Math.ceil((status?.approvalRemainingSeconds ?? 0) - (now - observedAt) / 1000)));
   const countdown = $derived(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-  const number = $derived(status?.supportId.replace(/(\d{3})(?=\d)/g, "$1 "));
+  const number = $derived(status?.supportId?.replace(/(\d{3})(?=\d)/g, "$1 "));
+  async function copyNumber() {
+    if (!status?.supportId) return;
+    try {
+      await clipboardWrite(status.supportId);
+      app.toast("ok", "Support number copied");
+    } catch {
+      app.toast("warn", "Couldn’t copy the support number");
+    }
+  }
   function update(value: DeviceSupportStatus | null, reason = "") {
     status = value;
     error = reason;
@@ -48,44 +63,73 @@
 <svelte:window onkeydown={(event) => { if (event.key === "Escape") app.supportFor = null; }} />
 <div class="scrim">
   <div class="card modal support" role="dialog" aria-modal="true" aria-labelledby="support-title">
-    <header><h2 id="support-title">Support · {target ? displayName(target) : "Device"}</h2><button class="btn ghost small" onclick={() => app.supportFor = null}>Close</button></header>
+    <header>
+      {#if target}<span class="device"><DeviceArt art={deviceArt(target)} /></span>{/if}
+      <h2 id="support-title"><span>Support for</span>{name}</h2>
+      <button class="btn ghost close" aria-label="Close" onclick={() => app.supportFor = null}><Icon name="close" /></button>
+    </header>
     {#if loading}
-      <p>Reading support status…</p>
+      <p>Checking support…</p>
     {:else if !status?.enabled}
-      <p class="err">{error || "Couldn't read support status. Check that this device is online."}</p>
+      <p class="err">{error || "Support unavailable. Check that the device is online."}</p>
       <button class="btn" disabled={busy} onclick={() => void refresh(false)}>Try again</button>
     {:else}
-      <div><p>Connect Number</p><strong class="number">{number || "Starting…"}</strong></div>
-      <p>Share this number with the person helping you, then approve their request below.</p>
-      {#if status.approvalRemainingSeconds !== undefined}
-        <p>{seconds > 0 ? `Waiting for one request · ${countdown} left` : "Approval window closed"}</p>
-        <button class="btn primary" disabled={busy} onclick={() => void decide("arm")}>
-          {seconds > 0 ? "Refresh 5-minute window" : "Approve current or next request"}
-        </button>
-        <p>Wait up to 5 minutes for one support request, then grant 3 hours of access. Press again to refresh the wait.</p>
-      {:else}
-        <p>Update this device to enable support-request approvals here.</p>
-      {/if}
-      {#if status.authorised}<p>Someone currently has approved support access.</p>{/if}
+      <button class="number" disabled={!number} onclick={copyNumber} aria-label={`Copy support number for ${name}, ${number || "Starting…"}`}>
+        <span>Support number</span>
+        <strong>{number || "Starting…"}</strong>
+        <Icon name="copy" size={17} />
+      </button>
+      {#if status.authorised}<p class="active">Support access active</p>{/if}
       {#each status.pending ?? [] as request (request.technician + request.sessionId)}
         <div class="request">
-          <p><strong>{request.agentName || "Someone"}</strong> wants to connect. Confirm code <strong>{request.verificationCode}</strong> with them.</p>
+          <p><strong>{request.agentName || "Technician"}</strong> · Verify code <strong>{request.verificationCode}</strong></p>
           <div class="actions">
             <button class="btn primary" disabled={busy} onclick={() => void decide("approve", request.technician, request.sessionId)}>Approve for 3 hours</button>
             <button class="btn" disabled={busy} onclick={() => void decide("deny", request.technician, request.sessionId)}>Decline</button>
           </div>
         </div>
+      {:else}
+        {#if status.approvalRemainingSeconds !== undefined}
+          <div class="approval">
+            <button class="btn primary" disabled={busy || !number} aria-describedby="approval-info" onclick={() => void decide("arm")}>
+              {seconds > 0 ? "Renew pre-approval" : "Pre-approve"}
+            </button>
+            <p id="approval-info">{seconds > 0 ? `Waiting for one request · ${countdown} left` : "One request within 5 minutes"} · 3 hours of access</p>
+          </div>
+        {:else}
+          <p>Update {name} to pre-approve requests.</p>
+        {/if}
       {/each}
     {/if}
   </div>
 </div>
 
 <style>
-  .support { width: min(30rem, 100%); padding: 1.4rem; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 1rem; max-height: 90vh; overflow-y: auto; }
-  header, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
-  h2 { flex: 1; margin: 0; font-size: 1.2rem; }
-  p { margin: 0; color: var(--ink-soft); line-height: 1.5; }
-  .number { font-size: 2rem; font-variant-numeric: tabular-nums; color: var(--ink); }
-  .request { padding-top: 1rem; border-top: 1px solid var(--line-strong); display: grid; gap: 0.75rem; }
+  .support {
+    width: min(25rem, 100% - 1.5rem); padding: 1.15rem; background: var(--surface);
+    border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-lg);
+    display: flex; flex-direction: column; gap: 1rem; max-height: 90dvh; overflow-y: auto; overflow-wrap: anywhere;
+  }
+  header, .actions { display: flex; align-items: center; gap: .7rem; }
+  .device { width: 3rem; flex: none; display: grid; }
+  .support .btn { justify-content: center; }
+  .close { width: 2.2rem; height: 2.2rem; flex: none; padding: 0; }
+  h2 { flex: 1; margin: 0; font-size: 1.18rem; line-height: 1.25; }
+  h2 span, .number span { display: block; font-size: .85rem; font-weight: 550; color: var(--ink-soft); }
+  h2 span { margin-bottom: .18rem; }
+  p { margin: 0; color: var(--ink-soft); line-height: 1.4; text-align: center; }
+  .number {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; text-align: left;
+    gap: .22rem .65rem; padding: .85rem 1rem; font: inherit; color: var(--accent-ink);
+    background: linear-gradient(120deg, var(--accent-soft), transparent), var(--bg);
+    border: 1px solid var(--line-strong); border-radius: var(--r-md); cursor: pointer;
+  }
+  .number:hover { border-color: var(--accent); }
+  .number span { grid-column: 1 / -1; }
+  .number strong { font-size: clamp(1.25rem, 7vw, 1.85rem); color: var(--ink); font-variant-numeric: tabular-nums; }
+  .approval, .request { display: grid; gap: .55rem; }
+  .approval p { font-size: .83rem; font-variant-numeric: tabular-nums; }
+  .actions { flex-wrap: wrap; justify-content: center; }
+  .active { color: var(--ok); }
   .err { color: var(--danger); }
 </style>

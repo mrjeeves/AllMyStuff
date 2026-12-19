@@ -6412,7 +6412,13 @@ class AppStore {
 
   openSupport(nodeId: string) {
     const node = this.machineByAnyId(nodeId);
-    if (this.supportAllowed(node)) this.supportFor = node!.id;
+    if (!node || !this.supportAllowed(node)) return;
+    if (this.isMe(node.id)) {
+      this.supportFor = null;
+      this.openTask("support");
+    } else {
+      this.supportFor = node.id;
+    }
   }
 
   private supportTarget(nodeId: string): MeshNode {

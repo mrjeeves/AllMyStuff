@@ -86,6 +86,7 @@ export interface RouteModule {
   browser_console_capabilities(identity: string): string;
   browser_peer_command(command: string, args: string): string | undefined;
   browser_site_reply(payload: string): string | undefined;
+  browser_device_support_reply(payload: string): string | undefined;
   browser_terminal_sessions_request(): string;
   browser_terminal_sessions_reply(payload: string): string | undefined;
   browser_support_directory(): string;
@@ -126,6 +127,7 @@ export async function loadBrowserRoutes(identity: string) {
     roomMessage: bindings.browser_room_message,
     peerCommand: bindings.browser_peer_command,
     siteReply: bindings.browser_site_reply,
+    supportReply: bindings.browser_device_support_reply,
     createCore: () => new bindings.BrowserRouteSession(identity),
     terminalSessionsRequest: bindings.browser_terminal_sessions_request,
     terminalSessionsReply: bindings.browser_terminal_sessions_reply,

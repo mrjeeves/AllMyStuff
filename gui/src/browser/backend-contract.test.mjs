@@ -66,6 +66,40 @@ test("a site response must match a current request and a still-authorized peer",
   assert.deepEqual(replies, [{ from: "host", services: [], exposed: { "443": "Website" } }]);
 });
 
+test("device support binds status and pre-approval to the selected fleet peer", async () => {
+  const fleet = new Set(["pc","laptop"]);
+  const sent = [];
+  const controls = createBrowserControls({
+    peerCommand: (name,args) => JSON.stringify({name,...JSON.parse(args)}),
+    supportReply: wire => wire,
+  }, {
+    owns: peer=>fleet.has(peer), send: (...args)=>!!sent.push(args), notice:assert.fail,
+    sites:assert.fail, label:String,
+  });
+  const call = controls.commands.device_support;
+  const reply = (peer, request, number) => controls.receive(peer, "allmystuff/control/v1", {
+    t:"app",kind:"device_support_result",request,status:{supportId:number},
+  });
+  await assert.rejects(call({node:"guest",action:"arm"}), /verified fleet/);
+  const status = call({node:"laptop-ABCDE",action:"status"});
+  const arm = call({node:"pc",action:"arm"});
+  assert.deepEqual(sent.map(([peer,,frame])=>[peer,frame.action]),[["laptop","status"],["pc","arm"]]);
+  const first = sent[0][2].request, second = sent[1][2].request;
+  reply("pc",first,"wrong");
+  reply("laptop",second,"wrong");
+  reply("pc",second,"123456789");
+  reply("laptop",first,"987654321");
+  assert.equal((await status).supportId,"987654321");
+  assert.equal((await arm).supportId,"123456789");
+  const revoked = call({node:"pc",action:"approve",technician:"tech",sessionId:"s"});
+  fleet.delete("pc");
+  reply("pc",sent.at(-1)[2].request,"denied");
+  await assert.rejects(revoked,/access ended/);
+  const disconnected = call({node:"laptop",action:"status"});
+  controls.reconcile(new Set());
+  await assert.rejects(disconnected,/disconnected/);
+});
+
 test("capture counts encoded frames, hides codes and stops at the deadline", t => {
   let now = 0;
   t.mock.method(Date, "now", () => now);

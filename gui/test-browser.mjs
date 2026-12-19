@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof, browser_chat_relay,
   browser_fleet_commit, browser_fleet_network, browser_fleet_payload, browser_verify_fleet,
+  browser_peer_command, browser_device_support_reply,
   browser_chat_thread, browser_incoming_key, browser_profile, initSync, mesh_display_id,
 } from "./dist-browser/app/runtime/ams-browser-core.js";
 
@@ -17,6 +18,18 @@ import { ChatDevice, initSync as initChat } from "./dist-browser/app/runtime/ams
 initChat({module:await readFile(new URL("./dist-browser/app/runtime/ams-chat-v2_bg.wasm",import.meta.url))});
 const module = await readFile(new URL("./dist-browser/app/runtime/ams-browser-core_bg.wasm", import.meta.url));
 initSync({ module });
+
+test("Support exchanges desktop request and status frames through the shipped browser core", () => {
+  const request = browser_peer_command("device_support", JSON.stringify({ request: "r", action: "arm" }));
+  assert.deepEqual(JSON.parse(request), { t: "app", kind: "device_support", request: "r", action: "arm" });
+  assert.equal(browser_device_support_reply(request), undefined);
+  const status = {
+    enabled: true, supportId: "123456789", approvalRemainingSeconds: 300,
+    authorised: false, grantSeconds: 10800, pending: [],
+  };
+  const result = { t: "app", kind: "device_support_result", request: "r", status };
+  assert.deepEqual(JSON.parse(browser_device_support_reply(JSON.stringify(result))), result);
+});
 
 test("desktop download cards have their screenshots in the standalone build", async () => {
   const offers = await readFile(new URL("./src/ui/DesktopDownload.svelte", import.meta.url), "utf8");

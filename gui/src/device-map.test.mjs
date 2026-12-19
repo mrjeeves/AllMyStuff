@@ -33,6 +33,7 @@ test("computer and KVM keep separate destinations across the card and its gear",
   const targets = cardTargets("pc","kvm",pc,false);
   assert.equal(targets.remote,"pc");
   assert.equal(targets.drives,"pc");
+  assert.equal(targets.support,"pc");
   assert.equal(targets.files,"pc");
   assert.equal(targets.media,"kvm");
   assert.equal(targets.power,"kvm");
@@ -49,6 +50,7 @@ test("computer and KVM keep separate destinations across the card and its gear",
   const offline = cardTargets("pc","kvm",pc,true);
   assert.equal(offline.remote,"kvm");
   assert.equal(offline.drives,"pc");
+  assert.equal(offline.support,"pc");
   const none = cardTargets("pc",null,pc,false);
   assert.ok(!none.media && !none.power);
   const kvm = cardTargets("kvm","kvm",{palette:true,remote:true,wifi:true,sites:true,link:true,forget:true},false);

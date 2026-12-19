@@ -161,7 +161,7 @@
       case "power": openKvmPowerMenu(rect, target); break;
       case "wifi": void app.openKvmWifi(target); break;
       case "link": toggleKvmAttach?.(target); break;
-      case "support": app.openTask("support"); break;
+      case "support": app.openSupport(target); break;
       case "refresh": void app.refreshNode(target); break;
       case "restartApp": void app.restartNodeApp(target); break;
       case "restartDevice": void app.restartNodeDevice(target); break;

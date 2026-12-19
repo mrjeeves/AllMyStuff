@@ -16,7 +16,7 @@
 <div class="cec-host">
   <SupportWorkspace />
   {#if app.supportFor}
-    <SupportModal node={app.supportFor} />
+    {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
   <Toasts />
 </div>

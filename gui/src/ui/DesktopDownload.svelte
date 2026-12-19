@@ -30,7 +30,7 @@
       image: "rooms", left: 0.203, top: 0.13,
       title: "Turn chat",
       highlight: "into a call.",
-      detail: "Bring your camera and microphone into the room. Share your screen or offer files for others to download.",
+      detail: "Share your screen, camera and audio in a call. Offer files for others to download while you’re there.",
     },
     support: {
       image: "support", left: 0.16, top: 0.097,

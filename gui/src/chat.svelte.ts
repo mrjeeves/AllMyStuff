@@ -82,7 +82,7 @@ class Inbox {
         if (app.isKvm(n) || app.isCecCustomer(id) || (n && app.isCecOnlyNode(n))) return null;
         return {id,label:n?.label || label || id.slice(0,9),online:!!n?.online};
       },
-    },app.rooms,this.latest);
+    },this.latest);
     const hints=sharingFleetHints(rows.filter(r=>r.kind==="fleet").map(r=>({
       key:r.key,name:r.title,labels:r.peers.map(p=>p.label)
     })));
@@ -94,7 +94,7 @@ class Inbox {
     return rows;
   });
   active = $derived(this.threads.find(t=>t.key===this.selected));
-  attention = $derived(unreadSummary(this.threads, this.latest, this.unread, app.roomUnread, app.roomChat));
+  attention = $derived(unreadSummary(this.threads, this.latest, this.unread));
   total = $derived(this.attention.messages);
 
   connect() {
@@ -156,7 +156,7 @@ class Inbox {
       }
       for(const id of arrivals)this.arrivals.delete(id);
       const incoming = incomingLines(result.lines, this.latest, new Set(changed.keys()), this.me, this.ownDevices, Date.now(),result.arrivals);
-      this.loading=!!this.selected && !this.selected.startsWith("room:") && !this.selected.startsWith("upgrade:");
+      this.loading=!!this.selected && !this.selected.startsWith("upgrade:");
       this.supportsChanges=!!result.preferences;
       this.readWindow=!!result.readWindow;
       this.prefs=result.preferences??{};
@@ -181,7 +181,7 @@ class Inbox {
         notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
-      if(this.selected && !this.selected.startsWith("room:")) await this.load();
+      if(this.selected) await this.load();
     }catch(e){if(n===this.version)this.error=String(e);}
   }
 
@@ -214,7 +214,7 @@ class Inbox {
   // Save only settled text. Paths and clipboard bytes stay on the composing device.
   draft(key:string,text:string,now=false) {
     this.drafts[key]=text;
-    if(!this.supportsChanges || !key || key==="new" || key.startsWith("room:"))return;
+    if(!this.supportsChanges || !key || key==="new")return;
     clearTimeout(this.timers.get(key));
     const account=this.account;
     this.editing.add(key);
@@ -298,7 +298,7 @@ class Inbox {
   async select(row:Conversation){
     if(row.key===this.selected)return;
     this.earlier++;this.loading=false;this.around="";this.selected=row.key;this.messages=[];this.hasOlder=false;this.view++;
-    if(!row.room && row.unavailable!=="upgrade")await this.load();
+    if(row.unavailable!=="upgrade")await this.load();
   }
 
   async jump(id=""){

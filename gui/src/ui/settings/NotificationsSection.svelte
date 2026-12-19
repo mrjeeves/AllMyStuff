@@ -28,7 +28,7 @@
     ["silent", "Silent notifications", "Ask the system to skip sound and vibration."],
   ] as const;
   const options = [
-    ["chat", "Chat", "New messages from fleets, groups and rooms."],
+    ["chat", "Chat", "New messages from fleets and groups."],
     ["supportChat", "Support messages", "Messages from a technician or someone you’re helping."],
     ["approvals", "Support requests and decisions", "Someone asks to connect, accepts your request or declines it."],
   ] as const;

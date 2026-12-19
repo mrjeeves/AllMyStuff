@@ -19,7 +19,7 @@ The app is **in the repo and runnable**:
   the MyOwnMesh daemon (in-process, v0.3.0's `myownmesh::embedded`), the same
   `allmystuff-node` engine the desktop's serve binary runs (built
   capture-less), and the desktop's full node-backed command surface —
-  presence, routing, remote desktop, terminal, files, sites, rooms, fleet
+  presence, routing, remote desktop, terminal, files, sites, Chat calls, fleet
   admin, CEC support. §11 has the one-command build.
 - [`crates/allmystuff-mobile-core`](../crates/allmystuff-mobile-core) — the
   pure, transport-agnostic model of *what a phone is on the graph* (its
@@ -263,7 +263,7 @@ landed here in the same commit that added it to the protocol).
 - **`commands.rs`** — the desktop GUI's node-backed command surface,
   verbatim: same names, same argument shapes, same JSON. Routing, claims,
   KVM, shares, input, clipboard, video (watch/poll/unwatch/refresh/
-  feedback/tune), terminal, files, sites, rooms + shared files, fleet
+  feedback/tune), terminal, files, sites, calls + shared files, fleet
   (including hubs), CEC (status/dial/queue/approve/deny/revoke/grants/
   chat), forget-node, and the full mesh_* config surface. What is *not*
   mirrored, deliberately: secondary windows, the self-updater, the
@@ -307,7 +307,7 @@ The desktop frontend ships on the phone unmodified — same bundle, same
 components. Mobile is a **runtime posture**, decided by `isMobile()` (UA +
 `maxTouchPoints`) and CSS:
 
-**Structure.** Desktop opens consoles/terminals/files/rooms/chat as
+**Structure.** Desktop opens consoles/terminals/files/calls/chat as
 secondary OS windows (`open_*_window`); a phone has one window, so the
 store keeps every surface **in-app** (`isTauri() && !isMobile()` gates each
 `open…` call), and `html.is-mobile` + `@media` compact the chrome: the
@@ -415,7 +415,7 @@ and release plumbing, not feature work.
   MediaProjection) stays out unless a real need appears.
 - ⬜ Background presence investigation (push-wake vs foreground-only —
   §9.4).
-- ⬜ Rooms polish on small screens.
+- ⬜ Call controls on small screens.
 
 **Phase 4 — Launch plumbing (the actual gate now).**
 - ⬜ Android: NDK + `cargo-ndk` in a release pipeline; signed `.aab`; Play

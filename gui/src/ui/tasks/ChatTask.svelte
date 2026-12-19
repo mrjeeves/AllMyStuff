@@ -1,11 +1,10 @@
 <script lang="ts">
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
-  import { callInvite, callPreview, invitedRoom, shouldInvite } from "../../chat-call";
+  import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
-  import { app, canonicalNodeId } from "../../store.svelte";
-  import { notifications } from "../../notifications.svelte";
+  import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import { address, reactionCounts, type ChatHit, type ChatLine, type Conversation, type PendingAttachment } from "../../chat";
   import { isMobile, isTauri, localFilePreview, onNativeFileDrag, pickFilesToShare } from "../../tauri";
@@ -46,8 +45,8 @@
   const date = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric"});
   const stamp = (at:number) => new Date(at).toDateString() === new Date().toDateString() ? clock.format(at) : date.format(at);
   const initials = (s:string) => s.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
-  const label = (t:Conversation) => t.kind==="room" ? "Room" : t.kind==="group" ? "Group" : t.key==="own" ? "Your fleet" : "Fleet";
-  const last = (t:Conversation) => t.room ? app.roomChat[t.room.id]?.at(-1) : latest.get(t.key);
+  const label = (t:Conversation) => t.kind==="group" ? "Group" : t.key==="own" ? "Your fleet" : "Fleet";
+  const last = (t:Conversation) => latest.get(t.key);
   const newMeshChat = (t:Conversation) => !last(t) && (t.key.startsWith("fleet:mesh:") || t.unavailable==="upgrade");
   let filter=$state<"All"|"Unread"|"Saved"|"Archived">("All");
   let searchBox=$state<HTMLInputElement>();
@@ -66,9 +65,9 @@
   let highlighted=$state("");
   let firstUnread=$state("");
   let holding:ReturnType<typeof setTimeout>|undefined;
-  const full=$derived(inbox.supportsChanges && !!current && !current.room && current.unavailable!=="upgrade" && !group);
+  const full=$derived(inbox.supportsChanges && !!current && current.unavailable!=="upgrade" && !group);
   const prefs=$derived(inbox.prefs[key]??{});
-  const unreadFor=(t:Conversation)=>t.room?app.roomUnread[t.room.id]:inbox.unread[t.key];
+  const unreadFor=(t:Conversation)=>inbox.unread[t.key];
   const pin=(t:Conversation)=>Number(inbox.prefs[t.key]?.pin)||0;
   const rows = $derived.by(()=>{
     const term=query.trim().toLowerCase();
@@ -141,20 +140,14 @@
     if(!log || fetching)return;
     follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;
     showLatest=!follow;
-    if(log.scrollTop<80 && !follow && inbox.hasOlder && !detailsOpen && !current?.room)void older();
+    if(log.scrollTop<80 && !follow && inbox.hasOlder && !detailsOpen)void older();
   }
   $effect(()=>{
     void key;
     resetComposer();popup=undefined;highlighted="";showLatest=false;offering=detailsOpen=false;
   });
-  const lines = $derived.by((): ChatLine[] => {
-    if(!current?.room) return inbox.messages;
-    return (app.roomChat[current.room.id] ?? []).map((line,i)=>{
-      const who=app.roomChatWho(line);
-      return {thread:key,seq:i,id:String(i),author:line.from,name:who.who,device:who.machine,text:line.text,at:line.at};
-    });
-  });
-  const isMine=(m:ChatLine)=>app.isMe(m.author) || (!current?.room && current?.key!=="own" && inbox.ownDevices.has(m.author));
+  const lines = $derived(inbox.messages);
+  const isMine=(m:ChatLine)=>app.isMe(m.author) || (current?.key!=="own" && inbox.ownDevices.has(m.author));
   const selectedGroup = $derived(latest.get(key)?.group);
   const canConnectByNumber = $derived(current?.unavailable!=="upgrade" ||
     current.peers.some(p => app.machineByAnyId(p.id)?.features?.includes(FEATURE_CHAT)));
@@ -164,11 +157,7 @@
         return p.online && ((features?.length && !features.includes(FEATURE_CHAT)) || (inbox.encryptedChat && !inbox.securePeers.includes(p.id)));
       })
     : []);
-  const call = $derived.by(()=>{
-    if (!current || current.room) return current?.room;
-    return app.rooms.find(r=>r.name===(inbox.prefs[current.key]?.alias?current.hint:current.title) && r.members.length===current.peers.length+1 &&
-      current.peers.every(p=>r.members.some(m=>canonicalNodeId(m)===p.id)));
-  });
+  const call = $derived(app.calls.find(c => c.thread === key));
 
   $effect(()=>{
     if(!inbox.jumpTo && !group && !current && rows.length && !query && !within && filter==="All") {
@@ -182,10 +171,7 @@
     void logHeight;
     if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
-    if(t.room) {
-      untrack(()=>void notifications.change({action:"thread",thread:t.key}));
-      if(app.roomUnread[t.room.id])app.roomUnread[t.room.id]=0;
-    } else if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
+    if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
@@ -217,7 +203,7 @@
   }
   async function choose(t:Conversation){
     inbox.jumpTo="";
-    firstUnread=t.room?"":(inbox.unread[t.key]?String(inbox.unread[t.key]):"");
+    firstUnread=inbox.unread[t.key]?String(inbox.unread[t.key]):"";
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
     if(t.key===inbox.selected && inbox.around)await inbox.jump();
     showLatest=false;offering=detailsOpen=menu=group=false; expanded=true;error="";follow=true;
@@ -236,7 +222,7 @@
   const drafts = $derived(inbox.attachments);
   let pendingImage = $state.raw<PendingAttachment>();
   const pending = $derived(drafts[key] ?? []);
-  const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || (isTauri() && !isMobile())) && !!key && (group || (!current?.room && !current?.unavailable)));
+  const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || (isTauri() && !isMobile())) && !!key && (group || (!current?.unavailable)));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
   const shown = $derived(lines.filter(m=>!m.withdrawn));
 
@@ -347,7 +333,7 @@
     }catch{/* File cards also work without a thumbnail. */}
   }
   async function send(){
-    if(isTauri() && !inbox.encryptedChat && !current?.room){error="Update the Always On node to enable encrypted Chat.";return;}
+    if(isTauri() && !inbox.encryptedChat){error="Update the Always On node to enable encrypted Chat.";return;}
     const text=draft.trim();
     if((!text && (!pending.length||editing))||busy||preparing)return;
     if(editing){
@@ -363,11 +349,6 @@
     const creating=group;
     try {
       if(creating && (!name.trim() || !chosen.length))throw Error("Give your group a name and choose a fleet.");
-      if(!creating && current?.room){
-        app.sendRoomChat(text,current.room);
-        inbox.drafts[sending]="";
-        return;
-      }
       if(!creating && !current)return;
       const destination=creating ? {title:name.trim(),fleets:[...chosen]} : address(current!);
       let created:string|undefined;
@@ -405,53 +386,34 @@
     try{await inbox.load(true);await tick();if(log===target && key===previous)log.scrollTop+=log.scrollHeight-before;}
     finally{fetching=false;}
   }
-  const browserOnly = $derived(!!app.browserWorkspace);
   let inviting = $state(false);
-  const canInvite = $derived(!current?.room && shouldInvite(call,
-    canonicalNodeId(app.localId), call ? app.roomPresence[call.id] ?? [] : [], !!call && app.isJoined(call.id)));
-
-  const callLabel = $derived(browserOnly ? (canInvite || !call ? "Start Call" : "Open Call")
-    : canInvite ? "Start call" : call ? "Open room" : "Create room");
+  const callLabel = $derived(call ? "Open Call" : "Start Call");
 
   async function startCall() {
     const thread = current;
     if (!thread || inviting || thread.inactive || thread.unavailable || prefs.block === "1") return;
-    const notify = canInvite;
-    const id = call?.id ?? app.createRoom(inbox.prefs[thread.key]?.alias ? thread.hint ?? "Call" : thread.title,
-      thread.peers.map(p => p.id));
-    app.joinRoom(id);
-    if (!notify) return;
+    if (call) {
+      app.joinRoom(call.id);
+      return;
+    }
     inviting = true;
+    const id = app.createCall(thread.key, inbox.prefs[thread.key]?.alias ? thread.hint ?? "Call" : thread.title,
+      thread.peers.map(p => p.id));
     try {
       await inbox.send(address(thread), callInvite(id));
+      app.joinRoom(id);
     } catch {
-      app.toast("warn", "The room opened, but the Chat invitation couldn’t be sent.");
+      app.forgetCall(id);
+      app.toast("warn", "Couldn’t send the call invitation. Try again when connected.");
     } finally {
       inviting = false;
-    }
-  }
-
-  async function joinInvitation(id: string) {
-    if (app.pendingKnocks.includes(id)) return;
-    const origin = inbox.selected;
-    try {
-      // The chat message can arrive before the live roster, especially after sleep.
-      // Asking the host preserves the existing invitation and approval checks.
-      if (!await app.knockRoom(id)) return;
-      if (browserOnly && origin === inbox.selected) {
-        const row = inbox.threads.find(t => t.room?.id === id);
-        if (row) await choose(row);
-        else app.toast("info", "After approval, open the room in Chat.");
-      }
-    } catch {
-      app.toast("warn", "Couldn’t reach the host. Try again when they’re online.");
     }
   }
 </script>
 
 {#snippet avatar(t:Conversation)}
-  <span class="avatar" class:group={t.kind==="group"} class:room={!!t.room}>
-    {#if t.room}<Icon name="rooms"/>{:else if t.kind==="group"}<Icon name="sharing"/>{:else}{initials(t.title)}{/if}
+  <span class="avatar" class:group={t.kind==="group"}>
+    {#if t.kind==="group"}<Icon name="sharing"/>{:else}{initials(t.title)}{/if}
     {#if (t.key==="own" && app.backendConnected) || t.peers.some(p=>p.online)}<i></i>{/if}
   </span>
 {/snippet}
@@ -479,13 +441,10 @@
     <div class="tools">
       <h1>Chat</h1>
       <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
-      <button class="icon more" title="Chat and room options" aria-label="Chat and room options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
+      <button class="icon more" title="Chat options" aria-label="Chat options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
         <div class="options">
           {#if inbox.supportsChanges}<button onclick={()=>{filter="Archived";menu=false;query=within="";expanded=false;}}>Archived chats</button>{/if}
-          <button onclick={()=>{menu=false;app.roomsDialog="create";}}>{browserOnly ? "Start Call" : "Create room"}</button>
-          <button onclick={()=>{menu=false;app.roomsDialog="join";}}>Join with an ID</button>
-          <button onclick={()=>{menu=false;app.roomsDialog="directory";}}>Manage rooms</button>
           <button onclick={()=>{menu=false;connecting="number";}}>Connect a fleet</button>
           <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
         </div>
@@ -510,7 +469,7 @@
       {#each rows as t,j (t.key)}
         {@const line=last(t)}
         {#if !query && (!j||mark(rows[j-1])!==mark(t))}<h3 class="visible">{mark(t)}</h3>{/if}
-        {@const unread=t.room ? app.roomUnread[t.room.id] : inbox.unread[t.key]}
+        {@const unread=inbox.unread[t.key]}
         <div class="row" class:active={key===t.key}>
           <button class="person" aria-pressed={key===t.key} onclick={()=>choose(t)}>
             {@render avatar(t)}
@@ -562,14 +521,14 @@
         {:else if current}
           {@render avatar(current)}
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
-            <small><span>{key==="own" ? current.hint : label(current)}</span> · {current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online{current.room?" · Session chat":""}</small>
+            <small><span>{key==="own" ? current.hint : label(current)}</span> · {current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online</small>
           </div>
-          {#if !current.room && current.unavailable!=="upgrade" && (isTauri() || app.browserWorkspace) && inbox.encryptedChat}
+          {#if current.unavailable!=="upgrade" && (isTauri() || app.browserWorkspace) && inbox.encryptedChat}
             <button class="btn small" aria-expanded={detailsOpen} title="People, shared media, files and saved messages" onclick={()=>detailsOpen=!detailsOpen}>Details</button>
           {/if}
           {#if full}<button class="icon more" title="Conversation options" aria-label="Conversation options" onclick={e=>options(e.currentTarget)}>•••</button>{/if}
           {#if !current.inactive && !current.unavailable && prefs.block!=="1"}
-          <button class="btn small" title={app.browserWorkspace ? "Start or join a call with your microphone and camera off." : "Start or join a room for video, audio, screen sharing and files"} disabled={inviting} onclick={startCall}>
+          <button class="btn small" title="Start or return to a call. Your microphone and camera start off." disabled={inviting} onclick={startCall}>
             <Icon name="call" size={16}/>{callLabel}
           </button>
           {/if}
@@ -588,11 +547,11 @@
         </div>
       {:else if current}
         <div class="log" bind:this={log} bind:clientHeight={logHeight} role="log" aria-label="Messages" onscroll={scrolled}>
-          {#if inbox.hasOlder && !current.room}<button class="btn small" disabled={fetching} onclick={older}>{fetching?"Loading…":"Load earlier messages"}</button>{/if}
+          {#if inbox.hasOlder}<button class="btn small" disabled={fetching} onclick={older}>{fetching?"Loading…":"Load earlier messages"}</button>{/if}
           {#each shown as m,i (m.id)}
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
-            {@const invite = !current.room && invitedRoom(m)}
+            {@const invite = invitedRoom(m)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
               <div class="day">{new Date(m.at).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</div>
@@ -615,18 +574,18 @@
                     </button>
                   {/if}
                   {#if invite}
-                    {@const known = app.rooms.some(room => room.id === invite)}
-                    {@const waiting = !known && app.pendingKnocks.includes(invite)}
+                    {@const known = app.calls.some(c => c.id === invite)}
+                    {@const waiting = !!app.pendingCalls[invite]}
+                    {@const ended = !known && app.isMe(m.author)}
                     <div class="invitation">
                       <Icon name="remote" size={20}/>
                       <div>
-                        <strong>Call invitation</strong>
-                        {#if browserOnly}<small>Join with your microphone and camera off.</small>
-                        {:else if !known}<small>The host may need to let you in.</small>{/if}
+                        <strong>{ended ? "Call ended" : "Call invitation"}</strong>
+                        {#if !ended}<small>Join with your microphone and camera off.</small>{/if}
                       </div>
-                      {#if !current.inactive && prefs.block !== "1"}
-                        <button class="btn small" disabled={waiting} onclick={() => joinInvitation(invite)}>
-                          {waiting ? "Requested" : app.isJoined(invite) ? "Open" : "Join"}
+                      {#if !ended && !current.inactive && prefs.block !== "1"}
+                        <button class="btn small" disabled={waiting} onclick={() => app.joinChatCall(invite, key)}>
+                          {waiting ? "Joining…" : known ? "Open" : "Join"}
                         </button>
                       {/if}
                     </div>
@@ -646,7 +605,7 @@
                   {/each}
                 </div>
               {/if}
-              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if !current.room && app.isMe(m.author) && (isTauri() || app.browserWorkspace)}{" · "}{m.saved ? (m.group ? "Reached a member" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
+              <time>{m.bookmarked?"★ · ":""}{clock.format(m.at)}{m.edited?" · Edited":""}{#if app.isMe(m.author) && (isTauri() || app.browserWorkspace)}{" · "}{m.saved ? (m.group ? "Reached a member" : "Delivered") : key==="own" && !current.peers.length ? "Saved" : m.replicated?"Queued on fleet":"Queued"}
               {/if}</time>
             </div>
           {:else}
@@ -657,7 +616,7 @@
                 <p>{current.peers.map(p=>p.label).join(" · ")}</p>
                 {#if canConnectByNumber}<p>You can also connect by number with a device that supports Chat.</p>{/if}
               {:else}
-                <p>{current.room?(app.browserWorkspace?"Messages here last for this session. Open the call for audio, video and screen sharing.":"Messages here last for this session. Open the room for calls, screens and shared files."):"Start the conversation. Messages sync across your fleet."}</p>
+                <p>Start the conversation. Messages sync across your fleet.</p>
               {/if}
             </div>
           {/each}
@@ -687,7 +646,7 @@
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
           {#if canConnectByNumber}<button class="btn" onclick={()=>connecting="number"}>Connect by number</button>{/if}
         {:else}
-        {#if isTauri() && !inbox.encryptedChat && !current?.room}
+        {#if isTauri() && !inbox.encryptedChat}
           <small class="update">Update the Always On node to enable encrypted Chat.</small>
         {/if}
         {#if !group && needsUpdate.length}
@@ -729,7 +688,7 @@
             oninput={e=>write(e.currentTarget.value)}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
           {#key key}<EmojiPicker {input} disabled={busy}/>{/key}
-          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat&&!current?.room)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
+          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
@@ -747,7 +706,6 @@
       <div class="empty"><Icon name="rooms" size={42}/><h2>Start a conversation</h2>
         <p>Choose a fleet on your mesh to start chatting. If you don’t share a mesh, ask for their Connect Number.</p>
         <button class="btn primary" onclick={()=>{menu=false;connecting="number";}}>Connect a fleet</button>
-        <button class="btn" onclick={()=>app.roomsDialog="join"}>Join with an ID</button>
       </div>
     {/if}
   </section>
@@ -806,7 +764,6 @@
   button.person,button.person:hover{color:inherit;background:none;text-align:left;flex:1;min-width:0;padding:.86em .6em;border-radius:1em}
   .avatar{width:2.85em;height:2.85em;font-weight:750;background:linear-gradient(125deg,#64c4ff36,#9c7af52b);color:#95ccff;position:relative}
   .active .avatar,.group{background:linear-gradient(125deg,#fd4eab4d,#a563d833);color:#ff94d0}
-  .avatar.room{color:#79e4ca;background:#2dc49723}
   .avatar i,i{border-radius:50%;width:.58em;height:.58em;background:var(--line-strong);flex:none}
   .avatar i{position:absolute;bottom:0;right:0;border:2px solid var(--surface);box-sizing:content-box}
   i.live,.avatar i{background:var(--good,#5ce999)}

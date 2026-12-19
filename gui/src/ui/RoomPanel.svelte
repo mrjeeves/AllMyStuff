@@ -1,7 +1,7 @@
 <script lang="ts">
   import EmojiPicker from "./EmojiPicker.svelte";
   import ChatText from "./ChatText.svelte";
-  // The call panel of a virtual room — what "joining" opens. It reads
+  // The call panel of a Chat conversation — what "joining" opens. It reads
   // like any call app you've used: a dark stage with a tile per person
   // present (screen shares take the stage, people ride a filmstrip), a
   // centred control strip at the bottom where **everything starts off**,
@@ -12,12 +12,12 @@
   // authorization applies the same as wiring on the graph.
   //
   // The strip keeps two audio ideas deliberately apart:
-  //   🎙 Mic — your voice to the room (the call itself);
+  //   🎙 Mic — your voice to the call (the call itself);
   //   🔊 Share sound — what this *machine* is playing (its loopback),
   //      never your microphone.
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { clipboardWrite, toggleWindowFullscreen } from "../tauri";
+  import { toggleWindowFullscreen } from "../tauri";
   import { humanBytes, type MeshNode } from "../types";
   import RoomTile from "./RoomTile.svelte";
 
@@ -36,42 +36,16 @@
   // The screen-selection popover (like Zoom's): shown when there's more
   // than one monitor to choose between.
   let screenPickerOpen = $state(false);
-  // The owner's inline rename: the title flips to an input in place.
-  let renaming = $state(false);
-  let renameDraft = $state("");
-  // "Copy invite" flips its label for a beat after copying.
-  let copied = $state(false);
   // OS-window fullscreen (room windows only — the web overlay has no
   // window of its own to fill).
   let fullscreen = $state(false);
 
-  function startRename() {
-    if (!room || !app.canRenameRoom(room)) return;
-    renameDraft = room.name;
-    renaming = true;
-  }
-
-  function commitRename() {
-    if (!renaming) return;
-    renaming = false;
-    if (room) app.renameRoom(room.id, renameDraft);
-  }
-
   const chat = $derived(room ? app.roomChat[room.id] ?? [] : []);
   const unread = $derived(room ? app.roomUnread[room.id] ?? 0 : 0);
-  const knocks = $derived(room && app.isRoomHost(room) ? app.roomKnocks[room.id] ?? [] : []);
   // The room's Shared Files — yours (with a ✕ to stop sharing) and other
   // members' (with a Download). The host hosts this list; bytes come
   // straight from each uploader.
   const sharedFiles = $derived(app.roomSharedFiles);
-
-  const inviteCandidates = $derived(
-    room
-      ? app.roomCandidateNodes.filter(
-          (n) => !room.members.some((m) => app.machineByAnyId(m)?.id === n.id),
-        )
-      : [],
-  );
 
   function inRoom(memberId: string): boolean {
     if (!room) return false;
@@ -237,7 +211,7 @@
     app.toggleRoomScreen(id);
   }
 
-  // "Share files": add files to the room's Shared Files area, then open it
+  // "Share files": add files to the call's Shared Files area, then open it
   // so you see them land. (A call shares files for download — it's not the
   // file manager: no browsing or editing anyone's disk.)
   async function shareFiles() {
@@ -245,17 +219,6 @@
     app.roomChatOpen = false;
     app.roomPeopleOpen = false;
     await app.shareRoomFiles();
-  }
-
-  async function copyInvite() {
-    if (!room) return;
-    try {
-      await clipboardWrite(room.id);
-      copied = true;
-      setTimeout(() => (copied = false), 1600);
-    } catch {
-      /* clipboard unavailable — the id is visible in the tooltip */
-    }
   }
 
   async function flipFullscreen() {
@@ -267,7 +230,7 @@
   }
 
   // The call-app staples: M mutes/unmutes, V flips the camera — unless
-  // you're typing (chat, rename) or driving a shared screen (the tile
+  // you're typing (chat) or driving a shared screen (the tile
   // owns every key while control is granted).
   function onShortcut(e: KeyboardEvent) {
     if (!room || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -312,60 +275,20 @@
 
 {#if room}
   <div class="room-wrap" class:windowed class:web={!!app.browserWorkspace}>
-    <section class="room" aria-label="Room {room.name}">
+    <section class="room" aria-label="Call with {room.name}">
       <header class="head">
-        {#if renaming}
-          <!-- svelte-ignore a11y_autofocus — the input replaces the title
-               the user just clicked; focusing it is the whole point. -->
-          <input
-            class="title-input"
-            autofocus
-            bind:value={renameDraft}
-            onkeydown={(e) => {
-              if (e.key === "Enter") commitRename();
-              if (e.key === "Escape") renaming = false;
-            }}
-            onblur={commitRename}
-          />
-        {:else if app.canRenameRoom(room)}
-          <button class="title title-btn" title="Rename this room (you made it)" onclick={startRename}>
-            🪩 {room.name} <span class="pencil" aria-hidden="true">✎</span>
-          </button>
-        {:else}
-          <div class="title">🪩 {room.name}</div>
-        {/if}
+        <div class="title">{room.name}</div>
         <span
           class="host-chip"
           class:mine={app.isRoomHost(room)}
-          title="The room's identity, roster and name live with its host. Rooms are stream-only: nothing is stored, here or anywhere: and sharing in one is scoped to the room: it never adds standing permissions."
+          title="The host controls participation. Sharing stops when you leave the call."
         >
           🏠 {app.isRoomHost(room) ? "you host" : app.roomHostLabel(room)}
         </span>
-        {#if app.isRoomHost(room)}
-          <button
-            class="access-chip"
-            class:open={app.roomAccess(room) === "open"}
-            title={app.roomAccess(room) === "open"
-              ? "Open room: anyone you give its id can join straight in. Click to make it invite-only."
-              : "Invite-only: a pasted id knocks, and you admit each ask. Click to open the room up."}
-            onclick={() => app.setRoomAccess(room.id, app.roomAccess(room) === "open" ? "invite" : "open")}
-          >
-            {app.roomAccess(room) === "open" ? "🔓 open" : "🔒 invite-only"}
-          </button>
-        {:else if app.roomAccess(room) === "open"}
-          <span class="access-chip open" title="Anyone with this room's id can join: copy the invite to pass it on">🔓 open</span>
-        {/if}
         {#if callFor}
           <span class="timer" title="How long you've been in this call">{callFor}</span>
         {/if}
         <div class="head-spacer"></div>
-        <button
-          class="btn small"
-          title="Copy this room's id: anyone on a shared network pastes it under Chat → Join with an ID ({room.id})"
-          onclick={copyInvite}
-        >
-          {copied ? "✓ Copied" : "🔗 Copy invite"}
-        </button>
         {#if windowed}
           <button
             class="btn small ghost"
@@ -376,8 +299,8 @@
         {:else}
           <button
             class="btn small ghost mini"
-            title="Back to the graph: you stay in the room (everything keeps streaming)"
-            aria-label="Minimize the room"
+            title="Minimize the call. Your microphone and shares stay active."
+            aria-label="Minimize the call"
             onclick={() => app.closeRoomPanel()}>−</button
           >
         {/if}
@@ -386,7 +309,7 @@
       {#if app.roomScreen}
         <div class="share-banner">
           <span class="share-dot" aria-hidden="true"></span>
-          You're sharing your screen with the room
+          You're sharing your screen with the call
           <button class="stop-share" onclick={() => app.toggleRoomScreen()}>Stop share</button>
         </div>
       {/if}
@@ -438,7 +361,7 @@
             <div class="chat-send">
               <input
                 bind:this={composer}
-                placeholder="Message the room…"
+                placeholder="Message participants…"
                 bind:value={chatInput}
                 onkeydown={(e) => e.key === "Enter" && !e.isComposing && sendChat()}
               />
@@ -455,18 +378,6 @@
               <button class="side-x" aria-label="Close people" onclick={togglePeople}>✕</button>
             </header>
             <div class="people-scroll">
-              {#if knocks.length > 0}
-                <div class="knocks">
-                  <h5>Asking to join</h5>
-                  {#each knocks as k (k.from)}
-                    <div class="knock-row">
-                      <span class="knock-who">{app.roomWho(k.from).who}</span>
-                      <button class="btn small primary" onclick={() => app.admitKnock(room.id, k.from)}>Admit</button>
-                      <button class="btn small" onclick={() => app.denyKnock(room.id, k.from)}>Deny</button>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
               <ul class="roster">
                 {#each presentPeople as p (p.id)}
                   <li>
@@ -480,7 +391,7 @@
                     {#if !p.me && app.isRoomHost(room)}
                       <button
                         class="m-remove"
-                        title="Remove this machine from the room"
+                        title="Remove this machine from the call"
                         aria-label="Remove member"
                         onclick={() => app.removeRoomMember(room.id, p.id)}>✕</button
                       >
@@ -500,7 +411,7 @@
                     {#if app.isRoomHost(room)}
                       <button
                         class="m-remove"
-                        title="Remove this machine from the room"
+                        title="Remove this machine from the call"
                         aria-label="Remove member"
                         onclick={() => app.removeRoomMember(room.id, m.id)}>✕</button
                       >
@@ -508,20 +419,6 @@
                   </li>
                 {/each}
               </ul>
-              {#if app.isRoomHost(room)}
-                <div class="invite-block">
-                  <h5>Invite a machine</h5>
-                  {#each inviteCandidates as n (n.id)}
-                    {@const w = app.roomWho(n.id)}
-                    <button class="invite-row" onclick={() => app.addRoomMembers(room.id, [n.id])}>
-                      <span class="m-dot" class:on={n.online}></span>
-                      {w.who}{#if w.machine}&nbsp;<span class="r-machine">· {w.machine}</span>{/if}
-                    </button>
-                  {:else}
-                    <p class="fine">Every machine on the graph is already in this room.</p>
-                  {/each}
-                </div>
-              {/if}
             </div>
           </aside>
         {/if}
@@ -533,7 +430,7 @@
               <button class="side-x" aria-label="Close shared files" onclick={toggleFiles}>✕</button>
             </header>
             <div class="files-scroll">
-              <button class="share-add" onclick={shareFiles}>＋ Share a file with the room</button>
+              <button class="share-add" onclick={shareFiles}>＋ Share a file with the call</button>
               {#each sharedFiles as s (s.from + s.file.token)}
                 {@const dl = app.sharedDownloads[s.file.token]}
                 <div class="shared-row" class:mine={s.me}>
@@ -587,7 +484,7 @@
             aria-pressed={app.roomMic}
             class:on={app.roomMic}
             onclick={() => app.toggleRoomMic()}
-            title="Talk to the room: your microphone to the members' speakers (m)"
+            title="Talk to the call: your microphone to the members' speakers (m)"
           >
             <span class="ctl-icon" class:slashed={!app.roomMic}>🎙</span>
             <span class="ctl-label">{app.roomMic ? "Mute" : "Unmute"}</span>
@@ -597,7 +494,7 @@
             aria-pressed={app.roomCam}
             class:on={app.roomCam}
             onclick={() => app.toggleRoomCam()}
-            title="Send your camera to the room: members see it as a live tile (v)"
+            title="Send your camera to the call: members see it as a live tile (v)"
           >
             <span class="ctl-icon" class:slashed={!app.roomCam}>📷</span>
             <span class="ctl-label">Camera</span>
@@ -613,8 +510,8 @@
               class:on={app.roomScreen}
               onclick={shareScreen}
               title={app.roomScreenSources.length > 1
-                ? "Share a screen with the room: pick which monitor"
-                : "Share this machine's screen with the room"}
+                ? "Share a screen with the call: pick which monitor"
+                : "Share this machine's screen with the call"}
             >
               <span class="ctl-icon">🖥</span>
               <span class="ctl-label">{app.roomScreen ? "Stop share" : "Share screen"}</span>
@@ -653,7 +550,7 @@
           <button
             class="ctl"
             onclick={shareFiles}
-            title="Add files to the room's Shared Files: members can download them while you're here (it's not a file browser)"
+            title="Add files to the call's Shared Files: members can download them while you're here (it's not a file browser)"
           >
             <span class="ctl-icon">🗂</span>
             <span class="ctl-label">Share files</span>
@@ -662,7 +559,7 @@
         </div>
         <div class="bar-spacer"></div>
         <div class="bar-group">
-          <button class="ctl" class:lit={app.roomChatOpen} onclick={toggleChat} title="Room chat">
+          <button class="ctl" class:lit={app.roomChatOpen} onclick={toggleChat} title="In-call chat">
             <span class="ctl-icon">💬</span>
             <span class="ctl-label">Chat</span>
             {#if unread > 0}<span class="ctl-badge">{unread}</span>{/if}
@@ -674,22 +571,50 @@
             {#if sharedFiles.length > 0}<span class="ctl-badge">{sharedFiles.length}</span>{/if}
           </button>
           {/if}
-          <button class="ctl" class:lit={app.roomPeopleOpen} onclick={togglePeople} title="Who's here, invites, and asks to join">
+          <button class="ctl" class:lit={app.roomPeopleOpen} onclick={togglePeople} title="See who’s on the call">
             <span class="ctl-icon">👥</span>
             <span class="ctl-label">People</span>
-            {#if knocks.length > 0}<span class="ctl-badge warn">{knocks.length}</span>{/if}
           </button>
         </div>
         <div class="bar-sep"></div>
-        <button class="leave" onclick={() => app.leaveRoom(room.id)} title="Hang up: your shares stop and members see you go">
-          Leave
+        <button class="leave" onclick={() => app.leaveRoom(room.id)} title={app.isRoomHost(room) ? "End the call for everyone" : "Leave the call and stop sharing"}>
+          {app.isRoomHost(room) ? "End call" : "Leave"}
         </button>
       </footer>
     </section>
   </div>
+{:else if !windowed && app.joinedRoomIds.length}
+  <nav class="active-calls" aria-label="Active calls">
+    {#each app.calls.filter(c => app.isJoined(c.id)) as call (call.id)}
+      {@const sending = app.roomSendState(call.id)}
+      <button class="btn small" onclick={() => app.joinRoom(call.id)}>
+        <span>Return to call · {call.name}</span>
+        {#if sending.screen}<strong>Sharing screen</strong>{/if}
+        {#if sending.mic}<strong>Mic on</strong>{/if}
+      </button>
+    {/each}
+  </nav>
 {/if}
 
 <style>
+  .active-calls {
+    position: fixed;
+    z-index: 24;
+    top: calc(env(safe-area-inset-top, 0px) + 4rem);
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    max-width: 94vw;
+    gap: .3rem;
+  }
+  .active-calls button {
+    min-width: 0;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    border-color: var(--accent);
+  }
+  .active-calls span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .active-calls strong { color: var(--accent); }
   .room-wrap {
     position: absolute;
     inset: 0;
@@ -748,39 +673,7 @@
     font-size: 1rem;
     white-space: nowrap;
   }
-  .title-btn {
-    border: none;
-    background: transparent;
-    color: var(--ink);
-    padding: 0.1rem 0.3rem;
-    border-radius: var(--r-sm);
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-  }
-  .title-btn:hover {
-    background: var(--surface-2);
-  }
-  .pencil {
-    font-size: 0.78rem;
-    color: var(--ink-faint);
-  }
-  .title-btn:hover .pencil {
-    color: var(--ink);
-  }
-  .title-input {
-    font-weight: 750;
-    font-size: 1rem;
-    font-family: inherit;
-    color: var(--ink);
-    background: var(--surface-2);
-    border: 1px solid var(--accent);
-    border-radius: var(--r-sm);
-    padding: 0.15rem 0.45rem;
-    min-width: 12rem;
-  }
-  .host-chip,
-  .access-chip {
+  .host-chip {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
@@ -797,18 +690,6 @@
     color: var(--accent-ink);
     background: var(--accent-soft);
     border-color: oklch(0.64 0.255 350 / 0.35);
-  }
-  button.access-chip {
-    cursor: pointer;
-  }
-  button.access-chip:hover {
-    border-color: var(--line-strong);
-    color: var(--ink-soft);
-  }
-  .access-chip.open {
-    color: var(--ok);
-    background: var(--ok-soft);
-    border-color: oklch(0.8 0.17 150 / 0.3);
   }
   .timer {
     font-size: 0.74rem;
@@ -1152,35 +1033,6 @@
     flex-direction: column;
     gap: 0.7rem;
   }
-  .knocks {
-    border: 1px solid oklch(0.79 0.14 75 / 0.4);
-    background: var(--warn-soft);
-    border-radius: var(--r-md);
-    padding: 0.5rem;
-  }
-  .knocks h5,
-  .invite-block h5 {
-    margin: 0 0 0.4rem;
-    font-size: 0.68rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--ink-faint);
-  }
-  .knock-row {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.2rem 0;
-  }
-  .knock-who {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.78rem;
-    font-weight: 650;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .roster {
     list-style: none;
     margin: 0;
@@ -1241,28 +1093,6 @@
   }
   .m-remove:hover {
     color: var(--danger);
-  }
-  .invite-row {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    width: 100%;
-    border: none;
-    background: transparent;
-    color: var(--ink);
-    text-align: left;
-    font-size: 0.78rem;
-    padding: 0.3rem 0.3rem;
-    border-radius: var(--r-sm);
-  }
-  .invite-row:hover {
-    background: var(--surface);
-  }
-  .fine {
-    margin: 0;
-    font-size: 0.68rem;
-    color: var(--ink-faint);
-    line-height: 1.45;
   }
   /* ---- the bottom control bar ---- */
   .bar {
@@ -1356,10 +1186,6 @@
     border-radius: var(--r-pill);
     padding: 0.02rem 0.32rem;
     line-height: 1.3;
-  }
-  .ctl-badge.warn {
-    background: var(--warn);
-    color: var(--bg);
   }
   .leave {
     align-self: center;

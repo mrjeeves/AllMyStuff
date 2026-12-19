@@ -21,7 +21,7 @@ export const shortcuts = [
   { id: "files", title: pages.files, detail: "Browse folders and drives", task: "files" },
   { id: "terminal", title: pages.terminal, detail: "Open or join a shell", task: "terminal" },
   { id: "sharing", title: pages.sharing, detail: "Review access and grants", task: "sharing" },
-  { id: "rooms", title: pages.rooms, detail: "Message fleets and groups, or join a room", task: "rooms" },
+  { id: "rooms", title: pages.rooms, detail: "Message fleets and groups, or start a call", task: "rooms" },
   { id: "performance", title: pages.performance, detail: "Inspect resource usage", task: "performance" },
   { id: "agents", title: "Agents", detail: "Set up the AllMyStuff skill", settings: "agents" },
   { id: "this-device", title: pages.device, detail: "Device name, hardware and connections", task: "device" },

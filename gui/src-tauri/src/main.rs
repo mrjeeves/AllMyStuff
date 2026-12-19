@@ -3666,7 +3666,7 @@ fn record_console_window(window: tauri::Window) {
         .capture(&window);
 }
 
-/// Open (or focus) the dedicated window for one virtual room — the call
+/// Open (or focus) the dedicated window for a Chat call, presenting the call
 /// itself, in its own OS window like the console / terminal / files
 /// sessions, so it can be moved, resized and full-screened. The window
 /// loads the same app with `?room=<room id>`.
@@ -3676,7 +3676,7 @@ async fn open_room_window(app: tauri::AppHandle, room: String) -> Result<(), Str
         &app,
         &format!("room-{}", window_slug(&room)),
         format!("index.html?room={room}"),
-        "AllMyStuff room",
+        "AllMyStuff call",
         (1180.0, 760.0),
         (640.0, 440.0),
         AUMID_ROOM,

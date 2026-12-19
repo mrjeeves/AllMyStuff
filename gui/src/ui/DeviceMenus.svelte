@@ -94,6 +94,7 @@
   import { displayName, type MeshNode } from "../types";
   import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
+  import { inbox } from "../chat.svelte";
   import DrivePanel from "./DrivePanel.svelte";
 
   let { actionsFor = deviceActions, menuOnly = true, connect, toggleKvmAttach }: {
@@ -143,7 +144,17 @@
     }
     switch (key) {
       case "palette": appearance.editing = n; break;
-      case "chat": app.openDirectRoom(target); break;
+      case "chat": {
+        const chat = inbox.threads.find(t => t.kind === "fleet" &&
+          t.peers.some(p => app.isSameMachine(p.id, target)));
+        if (!chat) {
+          app.toast("info", "Connect this fleet in Chat to start a conversation.");
+          break;
+        }
+        inbox.jumpTo = chat.key;
+        app.openTask("rooms");
+        break;
+      }
       case "share": app.openShareFlow(app.localId, target, app.existingShareCaps(app.localId, target)); break;
       case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(target, key); break;
       case "drives": case "media": openDriveMenu(rect, n.id, target); break;

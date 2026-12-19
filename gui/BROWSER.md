@@ -81,8 +81,8 @@ against both Tauri and the node dispatcher.
 | Adapted | Fleetfiles changes | Create a folder, upload a new file or restore a recoverable version via an authorized host. No destructive edits or namespace migration. | `files_namespace_mutate`, `fleetfiles_restore_version` |
 | Adapted | Share from this browser | Offer a read-only selection of files to a connected peer, browse incoming grants, stop offers and close active routes. No background folder service. | `share_grant`, `share_revoke`, `folder_share`, `folder_unshare`, `folders` |
 | Adapted | Browse a drive | Open a granted folder, save a shortcut and reopen or refresh the view without an OS mount. | `drive_map_from`, `drive_refresh` |
-| Connected | Room messages | Use the Rust wire codec, host-owned room roster and existing Rooms UI for invites, chat, knocks and join or leave messages. | `room_send` |
-| Adapted | Room views | Open the shared room panel and chat in the tab. | `open_room_window`, `open_chat_window` |
+| Connected | Call messages | Use the shared Rust wire codec for temporary call rosters, in-call chat and presence. | `room_send` |
+| Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |
 | Adapted | Toolbox workspace | Open the shared Toolbox in the tab, including approved Support sessions with control access. | `open_toolbox_window` |
 | Adapted | Service checks | Read-only HTTP preview over a Sites route for an advertised service. Includes KVM version and host power where the API allows it. No TLS, credentials or local listener. | `kvm_api` |
@@ -96,7 +96,7 @@ against both Tauri and the node dispatcher.
 | Adapted | Forget shares | Removes received grants on this browser. The owner can offer them again. | `share_stop` |
 | Gap | Sharing | Requesting a new share from a different source device still requires the desktop workflow. | `folder_share_from` |
 | Connected | Call scope | Limit media to confirmed members. | `room_scope_leave`, `room_scope_set` |
-| Gap | Call files | Native room file offers. | `room_set_share_peers`, `room_share_files`, `room_unshare` |
+| Gap | Call files | Native in-call file offers. | `room_set_share_peers`, `room_share_files`, `room_unshare` |
 | Gap | Toolbox and hardware | USB reassignment and remote removable media require a dedicated adapter. | `kvm_media_stage`, `kvm_media_unmount`, `kvm_usb_reassign_here`, `kvm_usb_reassignments` |
 | Native | Services, hardware and updates | The browser cannot manage its own native installation or inspect local machine state. | `agent_skill_install`, `agent_skill_integrations`, `autostart_get`, `autostart_set`, `component_repair`, `component_status`, `host_wifi_scan`, `machine_disks`, `machine_specs`, `machine_temps`, `node_version`, `request_update`, `restart_app`, `restart_self`, `scan_full`, `scan_self`, `service_install`, `service_restart`, `service_start`, `service_status`, `service_stop`, `service_uninstall`, `update_apply`, `update_check`, `update_latest_version`, `update_relaunch`, `update_set_prefs`, `update_status`, `performance_pawnio`, `performance_temperatures` |
 | Native | Host mounts and listeners | Peer Sites can be managed. Binding a local TCP port, exposing a process or mounting a system drive requires a host. | `native_drives`, `local_file_mapped_drives`, `site_exposed`, `site_map`, `site_mappings`, `site_scan`, `site_set_exposed`, `site_unmap` |

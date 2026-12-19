@@ -18,6 +18,8 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   const page = await browser.newPage({ viewport: { width: 1320, height: 825 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
+  await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
+    JSON.stringify([{id:"room:this:legacy", name:"Legacy room", owner:"this", members:["this"]}])));
   await page.goto(server.resolvedUrls.local[0]);
   await page.locator('button[title="Devices"]').click();
 
@@ -90,6 +92,29 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await touch.getByRole("menuitem", { name: "Support", exact: true }).click();
     await touch.locator(".support-workspace").waitFor();
     await touch.close();
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("a returning user has Chat and groups without a saved Rooms directory", async () => {
+    assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
+    assert.equal(await graph.getByText("Legacy room").count(), 0);
+    await page.locator('button[title="Chat"]').first().click();
+    await page.getByRole("button", { name: "New group", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Chat options" }).click();
+    await page.getByRole("button", { name: "Connect a fleet" }).waitFor();
+    assert.equal(await page.getByText(/Create room|Join with an ID|Manage rooms/i).count(), 0);
+    await page.getByRole("button", { name: "Chat options" }).click();
+    await page.evaluate(async () => {
+      const { app } = await import("/src/store.svelte.ts");
+      await app.startFleet("Test fleet");
+    });
+    await page.getByRole("button", { name: "Start Call", exact: true }).click();
+    await page.getByRole("button", { name: "Minimize the call" }).click();
+    await page.getByRole("button", { name: /Return to call · My devices/ }).click();
+    await page.getByRole("button", { name: "End call", exact: true }).click();
+    await page.locator(".room-wrap").waitFor({state:"detached"});
+    assert.equal(await page.locator(".active-calls").count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
     assert.deepEqual(errors, []);
   });
 });

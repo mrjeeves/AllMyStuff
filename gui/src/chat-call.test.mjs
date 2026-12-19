@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { callInvite, invitedRoom, callPreview, shouldInvite } from "./chat-call.ts";
+import { callInvite, invitedRoom, callPreview, retireSavedRooms } from "./chat-call.ts";
 
 const author = "a".repeat(52);
 const id = "room:" + author + ":d9e68ty1";
@@ -15,12 +15,23 @@ test("an invitation is a readable message with an author-bound Join action", () 
     assert.equal(invitedRoom({...line,...patch}), undefined);
   }
 });
-test("invite for a new or restarted hosted call, never on joining or refocusing", () => {
-  const room = { id, owner:author, access:"invite" };
-  assert.ok(shouldInvite(undefined, author, [], false));
-  assert.ok(shouldInvite(room, author, [], false));
-  assert.ok(!shouldInvite(room, author, [], true));
-  assert.ok(!shouldInvite(room, author, ["other"], false));
-  assert.ok(!shouldInvite({...room,access:"open"}, author, [], false));
-  assert.ok(!shouldInvite({...room,owner:"other"}, author, [], false));
+
+test("an upgrade retires every old room directory and leaves Chat and identity data alone", () => {
+  const values = new Map([
+    ["allmystuff.rooms.v1", '[{"id":"room:host:old"}]'],
+    ["allmystuff.rooms.v1.phone", "corrupt"],
+    ["allmystuff.rooms.v1.laptop", "[]"],
+    ["allmystuff.rooms.v10", "unrelated"],
+    ["allmystuff.chat", "keep messages"],
+    ["allmystuff.identity", "keep identity"],
+  ]);
+  const storage = {
+    get length() { return values.size; },
+    key(index) { return Array.from(values.keys())[index]; },
+    removeItem(key) { values.delete(key); },
+  };
+  retireSavedRooms(storage);
+  retireSavedRooms(storage);
+  assert.deepEqual([...values.values()], ["unrelated", "keep messages", "keep identity"]);
+  assert.doesNotThrow(() => retireSavedRooms({get length() { throw new Error("storage unavailable"); }}));
 });

@@ -1,3 +1,4 @@
+import { retireSavedRooms } from "./chat-call";
 import { reserveViewer, type WebVideo } from "./browser/browser-windows";
 import type { DeviceSupportStatus, KvmSupportStatus } from "./types";
 // The single source of UI truth. Holds the graph catalog plus the
@@ -299,7 +300,6 @@ import {
   type PeerInfo,
   type Person,
   type Relationship,
-  type RoomAccess,
   type RoomChatLine,
   type RoomWireMessage,
   type RosterPeer,
@@ -309,7 +309,7 @@ import {
   type SharedFileMeta,
   type TerminalSessionInfo,
   type RouteLiveState,
-  type VirtualRoom,
+  type CallSession,
   type TurnEntry,
   type UpdatePrefs,
   type UpdateStatus,
@@ -430,8 +430,6 @@ function sameMachine(a: string, b: string): boolean {
 
 let seq = 0;
 
-/** localStorage key for this device's rooms list. */
-const ROOMS_STORE_KEY = "allmystuff.rooms.v1";
 
 /** Daemon peer statuses that mean "reachable right now". `active` is the
  *  obvious one; `shelved` is the topology selector parking a healthy link
@@ -532,9 +530,7 @@ function newRoomId(host: string): string {
   return `room:${host}:${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** The host a room id is anchored under (`room:{host}:{nonce}`), if it
- *  parses. A fallback only — a room's recorded `owner` always wins (older
- *  ids carry a timestamp where the host now goes). */
+/** A signed call invitation names its host in the wire ID. */
 function roomHostFromId(id: string): string | null {
   const m = /^room:([^:]+):[^:]+$/.exec(id);
   return m ? m[1] : null;
@@ -746,7 +742,6 @@ class AppStore {
 
   // ---- interaction state ------------------------------------------
   taskLocation = $state<TaskLocation>({ page: "home" });
-  roomsDialog = $state<"join" | "create" | "directory" | null>(null);
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
   filesSettings = $state<FilesSettings>(loadFilesSettings());
@@ -1075,15 +1070,14 @@ class AppStore {
    *  endpoint (`{me}:files-view:…`) — unique endpoint, unique route id. */
   private filesViewSeq = 0;
 
-  // ---- virtual rooms ------------------------------------------------
-  /** Every room this device knows — created here or invited into. Members
-   *  are canonical node ids (this machine included). Persisted locally. */
-  rooms = $state<VirtualRoom[]>([]);
+  // Calls exist only between explicit Start/Join and hangup. The legacy
+  // room channel still carries the live media, roster and file messages.
+  calls = $state<CallSession[]>([]);
   /** The room whose call panel is open (you've "joined"), if any. */
   roomOpenId = $state<string | null>(null);
   /** Chat lines per room id (session memory — history isn't synced). */
   roomChat = $state<Record<string, RoomChatLine[]>>({});
-  /** Unread chat per room id, for the rooms bar badge. */
+  /** Unread lines in each open call panel. */
   roomUnread = $state<Record<string, number>>({});
   /** Canonical ids currently *in* each room (they broadcast a join). */
   roomPresence = $state<Record<string, string[]>>({});
@@ -1093,24 +1087,17 @@ class AppStore {
   roomPeopleOpen = $state(false);
   /** Whether the open room's Shared Files sidebar is showing. */
   roomFilesOpen = $state(false);
-  /** The "make a room" composer in the rooms bar. */
-  roomDraftOpen = $state(false);
   /** Rooms this device is currently *in* — being in several at once is
    *  fine; the panel (`roomOpenId`) just shows one at a time, and closing
    *  the panel doesn't hang up. */
   joinedRoomIds = $state<string[]>([]);
-  /** Rooms joined by *another window* of this app (the dedicated room
-   *  windows announce join/leave on the local bus) — so the rooms bar
-   *  reads "you're in" no matter which window holds the call. */
+  /** Calls currently held by another window on this machine. */
   roomsJoinedElsewhere = $state<string[]>([]);
   /** When each joined room was joined (ms epoch) — the call timer. */
   roomJoinedAt = $state<Record<string, number>>({});
-  /** Pending knocks per room this device hosts: machines asking to join
-   *  an invite-only room, waiting for admit/deny in the room panel. */
-  roomKnocks = $state<Record<string, { from: string; label: string; at: number }[]>>({});
-  /** Room ids this device knocked on (join-by-id), awaiting the host's
-   *  answer — an arriving invite for one of these auto-joins. */
-  pendingKnocks = $state<string[]>([]);
+  /** Join requests sent by clicking an authenticated invitation in Chat. */
+  pendingCalls = $state<Record<string, string>>({});
+  private callTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
   /** Per-joined-room send toggles. A room joins like a muted call:
    *  nothing is wired until a toggle is deliberately turned on — and each
    *  room's toggles are its own (mic live in one room stays live while
@@ -1165,13 +1152,12 @@ class AppStore {
   /** This window's id on the same-device room bus — local events echo to
    *  every window (the sender included), and this is how we drop ours. */
   private readonly windowToken = `w_${Math.random().toString(36).slice(2, 10)}`;
-  /** Whether this store runs in the app's main window. Every window's
-   *  store hears every mesh event, so host-side *decisions* that answer
-   *  one (admitting a knock) run only here — once, not once per window. */
+  /** The main window hands off call state when a dedicated window opens. */
   private readonly isMainWindow =
     !consoleWindowTarget() && !terminalWindowTarget() && !filesWindowTarget() &&
     !filesWorkspaceWindowTarget() && !roomWindowTarget() && !videoWindowTarget() &&
-    !isCecWindow() && !chatWindowTarget();
+    !isCecWindow() && !chatWindowTarget() &&
+    !(isTauri() && new URLSearchParams(window.location.search).has("toolbox"));
 
   /** The local machine's node id. `"this"` in demo/web mode; the real mesh
    *  device id once the backend session is up. The graph centres on it. */
@@ -1850,11 +1836,10 @@ class AppStore {
     });
     await onCecSession((event) => this.applyCecSession(event));
     await onCecChat((event) => this.applyCecChat(event));
-    this.loadRooms();
+    if (this.isMainWindow) retireSavedRooms();
     if (!isTauri()) {
       this.seedDemoFleet();
       this.seedDemoNetworks();
-      this.seedDemoRoom();
     }
     // The CEC dialed directory, FIRST — everything below is a prerequisite for
     // nothing here, and a dedicated console window cannot open its target
@@ -1885,6 +1870,8 @@ class AppStore {
     // the race; the same-device sibling bus rides along for symmetry.
     await onRoom(({ from, message }) => this.handleRoomMessage(from, message));
     await onRoomLocal((e) => this.handleRoomLocal(e));
+    const callTarget = roomWindowTarget();
+    if (callTarget) await emitRoomLocal({ token: this.windowToken, kind: "request", room: callTarget });
     // Shared-file downloads stream straight to disk backend-side; these are
     // how the room panel learns how far each got and where it landed. Both
     // name the route + req, which we map back to the fetch token. (A files
@@ -7401,19 +7388,6 @@ class AppStore {
     };
   }
 
-  /** Demo/web only: a starter room so the rooms bar isn't empty in the
-   *  preview (a stored rooms list wins — this never overwrites yours). */
-  private seedDemoRoom() {
-    if (this.rooms.length > 0) return;
-    this.rooms.push({
-      id: "room:this:demo",
-      name: "Movie night",
-      members: ["this", "desk", "tv"],
-      owner: "this",
-    });
-    this.roomPresence = { ...this.roomPresence, "room:this:demo": ["desk", "tv"] };
-  }
-
   /** Demo/web only: stand in two networks with their server configs and spread
    *  the demo devices across them, so the multi-network UI (the Servers +
    *  Devices panes, the per-node network chips) is alive in the preview. */
@@ -7603,14 +7577,8 @@ class AppStore {
     }
   }
 
-  // ---- virtual rooms ------------------------------------------------
-  //
-  // A room is a zoom-like call between machines you pick. Joining wires
-  // *nothing*: mic, camera and screen share all start off, and each
-  // toggle fans ordinary routes out to the members (so authorization,
-  // share prompts, and the live backend offer all apply unchanged).
-  // Membership + chat ride the lightweight rooms channel; deleting a
-  // room only forgets it on this device.
+  // Chat calls use the existing room wire format. Nothing is sent from
+  // a microphone, camera or screen until the participant switches it on.
 
   /** Whether `node` speaks the rooms plane (invites, chat). An older
    *  build simply doesn't — the panel badges it. */
@@ -7618,25 +7586,15 @@ class AppStore {
     return !!node && isAppNode(node) && (node.features ?? []).includes(FEATURE_ROOMS);
   }
 
-  /** The canonical id of a room's **host** — the device the room's
-   *  identity, ownership and control plane belong to. The recorded owner
-   *  wins; the id's anchor segment is the fallback for stubs. */
-  roomHost(room: VirtualRoom): string | null {
-    return room.owner ?? roomHostFromId(room.id);
-  }
-
-  /** Whether this device hosts `room`. A room with no traceable host (a
-   *  pre-hosting save) answers to whoever holds the copy. */
-  isRoomHost(room: VirtualRoom): boolean {
-    const host = this.roomHost(room);
-    return !host || this.isMe(host);
+  isRoomHost(room: CallSession): boolean {
+    return this.isMe(room.owner);
   }
 
   /** A room host's display label, for "hosted by …" lines — the person
    *  when one is known (the fleet's owner name, a share's person), the
    *  machine otherwise. */
-  roomHostLabel(room: VirtualRoom): string {
-    const host = this.roomHost(room);
+  roomHostLabel(room: CallSession): string {
+    const host = room.owner;
     if (!host || this.isMe(host)) return "you";
     const node = this.machineByAnyId(host);
     return this.personNameFor(node) ?? node?.label ?? shortId(host);
@@ -7710,7 +7668,7 @@ class AppStore {
     const channel = id.endsWith(":call-mic") ? "mic" : id.endsWith(":call-camera") ? "cam" : "screen";
     this.setRoomSend(room, channel, on);
     if (!on) { this.dropRoomLegs(room, channel); return; }
-    const call = this.rooms.find(r => r.id === room);
+    const call = this.calls.find(r => r.id === room);
     for (const member of this.roomPresence[room] ?? []) {
       if (!this.isMe(member) && call?.members.some(m => sameMachine(m, member))) {
         this.wireActiveRoomLegsToMember(room, member);
@@ -7750,7 +7708,7 @@ class AppStore {
 
   /** The room whose panel is open, if any. */
   openRoom = $derived.by(() =>
-    this.roomOpenId ? this.rooms.find((r) => r.id === this.roomOpenId) ?? null : null,
+    this.roomOpenId ? this.calls.find((r) => r.id === this.roomOpenId) ?? null : null,
   );
 
   /** The open room's members other than this machine, resolved to graph
@@ -7801,181 +7759,70 @@ class AppStore {
     return { mic, sound };
   }
 
-  /** Nodes you can put in a room: machines on the graph running
-   *  AllMyStuff, other than this one. A joined room carries its own transient
-   *  media/control consent, independent of a durable share relationship. */
-  roomCandidateNodes = $derived.by(() =>
-    this.catalog.nodes.filter((n) => !this.isMe(n.id) && isAppNode(n)),
-  );
-
-  /** What a fresh room is called when its maker doesn't say: named after
-   *  the fleet's owner ("Casey's room"), falling back to this machine's
-   *  label while the fleet is unnamed. */
-  defaultRoomName(): string {
-    const base = this.fleetName || this.node(this.localId)?.label || "My";
-    return `${base}'s room`;
+  createCall(thread: string, name: string, peerIds: string[]): string {
+    const owner = canonicalNodeId(this.localId);
+    const members = [...new Set([owner, ...peerIds.map(canonicalNodeId)])];
+    const id = newRoomId(owner);
+    this.calls.push({ id, thread, name: name.trim() || "Call", owner, members });
+    return id;
   }
 
-  /** How `room` admits a knock. Absent (an old save, an older host's
-   *  invite) reads invite-only — never more open than the host meant. */
-  roomAccess(room: VirtualRoom): RoomAccess {
-    return room.access ?? "invite";
-  }
-
-  /** Whether `room` is exactly a private two-device room between this
-   *  machine and `peer` — no third member can ever be folded into a DM. */
-  private isDirectRoomWith(room: VirtualRoom, peer: string): boolean {
-    const members = [...new Set(room.members.map(canonicalNodeId))];
-    return (
-      members.length === 2 &&
-      members.some((m) => this.isMe(m)) &&
-      members.some((m) => sameMachine(m, peer))
-    );
-  }
-
-  /** Drop a duplicate DM locally without sending `close`: either participant
-   *  may discover the duplicate, while Close remains the host's authority. */
-  private removeMergedRoom(roomId: string) {
-    if (this.isJoined(roomId)) this.unjoinRoom(roomId);
-    else this.clearRoomShares(roomId);
-    this.rooms = this.rooms.filter((r) => r.id !== roomId);
-    const { [roomId]: _chat, ...chat } = this.roomChat;
-    const { [roomId]: _unread, ...unread } = this.roomUnread;
-    const { [roomId]: _presence, ...presence } = this.roomPresence;
-    const { [roomId]: _knocks, ...knocks } = this.roomKnocks;
-    this.roomChat = chat;
-    this.roomUnread = unread;
-    this.roomPresence = presence;
-    this.roomKnocks = knocks;
-  }
-
-  /** Open the DM-like room for one external machine. Concurrent creation can
-   *  leave each side hosting a copy; choose the same lowest room id on both
-   *  ends, remove every duplicate locally, and send a merge statement so the
-   *  peer repairs its own saved list too. */
-  openDirectRoom(peerId: string) {
-    const node = this.machineByAnyId(peerId);
-    if (!node || !isAppNode(node) || this.isKvm(node) || this.isMe(node.id)) return;
-    if (this.isCecCustomer(node.id)) {
-      this.toast("warn", "Support sessions stay separate from your personal rooms");
+  /** Only a Join click in Chat can request a roster. Never materialize
+   *  conversations from unsolicited invites, late chat, or old room IDs. */
+  async joinChatCall(id: string, thread: string) {
+    if (this.calls.some(c => c.id === id)) return this.joinRoom(id);
+    const host = roomHostFromId(id);
+    if (!host || this.isMe(host) || this.pendingCalls[id]) return;
+    if (!this.backendConnected) {
+      this.toast("info", "Connect to the host to join this call.");
       return;
     }
-    if (!this.roomsSupported(node)) {
-      this.toast("warn", `${node.label} needs a newer AllMyStuff before it can join a call`);
-      return;
+    this.pendingCalls[id] = thread;
+    const timer = setTimeout(() => {
+      this.clearCallRequest(id);
+      this.toast("info", "The host didn’t respond. The call may have ended.");
+    }, 12_000);
+    this.callTimeouts.set(id, timer);
+    const sent = await roomSend([host], { room: id, kind: "knock" }).catch(() => 0);
+    if (!sent && this.callTimeouts.get(id) === timer) {
+      this.clearCallRequest(id);
+      this.toast("info", "The call host is unavailable.");
     }
-
-    const me = canonicalNodeId(this.localId);
-    const peer = canonicalNodeId(node.id);
-    let direct = this.rooms.filter((room) => this.isDirectRoomWith(room, peer));
-    if (direct.length === 0) {
-      const mine = this.node(this.localId)?.label?.trim() || "This device";
-      const theirs = node.label.trim() || node.hostname?.trim() || shortId(peer);
-      const room: VirtualRoom = {
-        id: newRoomId(me),
-        name: [mine, theirs].sort((a, b) => a.localeCompare(b)).join(" + "),
-        members: [me, peer],
-        owner: me,
-        access: "invite",
-      };
-      this.rooms.push(room);
-      this.saveRooms();
-      this.broadcastRoom(room, this.inviteMessage(room));
-      direct = [room];
-    }
-
-    direct.sort((a, b) => a.id.localeCompare(b.id));
-    const keep = direct[0];
-    const duplicates = direct.slice(1);
-    if (duplicates.length > 0) {
-      for (const duplicate of duplicates) this.removeMergedRoom(duplicate.id);
-      this.saveRooms();
-      if (this.backendConnected) {
-        for (const duplicate of duplicates) {
-          void roomSend([peer], {
-            room: duplicate.id,
-            name: keep.name,
-            kind: "merge",
-            into: keep.id,
-            members: keep.members,
-            access: this.roomAccess(keep),
-          });
-        }
-      }
-      // If we host the winner, re-state it too; this heals an invite the peer
-      // missed while asleep before the merge arrived.
-      if (this.isRoomHost(keep)) this.broadcastRoom(keep, this.inviteMessage(keep));
-      this.toast("info", `Merged ${duplicates.length + 1} private rooms with ${node.label}`);
-    }
-    this.joinRoom(keep.id);
   }
 
-  /** Make a room — you're its **host**: the id is minted under this
-   *  device, the roster and name answer to it, and closing it ends the
-   *  room for everyone. A room of just this node is fine; invite
-   *  machines later from its panel. `access` is the knock policy: an
-   *  `open` room admits anyone who pastes its id; an `invite` room asks
-   *  you first. */
-  createRoom(name: string, memberIds: string[], access: RoomAccess = "invite") {
-    const clean = name.trim() || this.defaultRoomName();
-    const me = canonicalNodeId(this.localId);
-    const members = [me, ...memberIds.map(canonicalNodeId).filter((m) => !this.isMe(m))];
-    const room: VirtualRoom = { id: newRoomId(me), name: clean, members, owner: me, access };
-    this.rooms.push(room);
-    this.saveRooms();
-    this.roomDraftOpen = false;
-    this.toast(
-      "ok",
-      access === "open"
-        ? `Made the open room “${clean}”: anyone you give its id can join`
-        : `Made the room “${clean}”: you host it`,
-    );
-    this.broadcastRoom(room, this.inviteMessage(room));
-    return room.id;
+  private clearCallRequest(id: string) {
+    clearTimeout(this.callTimeouts.get(id));
+    this.callTimeouts.delete(id);
+    delete this.pendingCalls[id];
   }
 
-  /** The host's roster/name/access re-statement — every invite broadcast
-   *  goes through here so no path forgets a field. */
-  private inviteMessage(room: VirtualRoom): RoomWireMessage {
+  forgetCall(id: string) {
+    this.clearCallRequest(id);
+    if (this.isJoined(id)) this.unjoinRoom(id);
+    else this.clearRoomShares(id);
+    this.calls = this.calls.filter(c => c.id !== id);
+    this.roomsJoinedElsewhere = this.roomsJoinedElsewhere.filter(other => other !== id);
+    delete this.roomChat[id];
+    delete this.roomUnread[id];
+    delete this.roomPresence[id];
+  }
+
+  private inviteMessage(room: CallSession): RoomWireMessage {
     return {
       room: room.id,
       name: room.name,
       kind: "invite",
       members: room.members,
-      access: this.roomAccess(room),
     };
   }
 
-  /** Add members to a room you host. Everyone (the new members included)
-   *  converges on the re-stated roster. */
-  addRoomMembers(roomId: string, memberIds: string[]) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    if (!room) return;
-    if (!this.isRoomHost(room)) {
-      this.toast("warn", "Only the room's host can invite members");
-      return;
-    }
-    const add = memberIds
-      .map(canonicalNodeId)
-      .filter((m) => !this.isMe(m) && !room.members.some((x) => sameMachine(x, m)));
-    if (add.length === 0) return;
-    room.members = [...room.members, ...add];
-    this.saveRooms();
-    this.refreshRoomScope(roomId);
-    // No toast — the invited machines appear in the room's roster immediately.
-    this.broadcastRoom(room, this.inviteMessage(room));
-    // The new members may now fetch what we're offering — widen the gate.
-    this.refreshSharePeers(roomId);
-  }
-
-  /** Remove a member from a room you host. The replacement roster goes to
-   *  the *old* member set, so the removed machine hears the roster it's
-   *  absent from and drops the room. */
+  /** Restate the roster to the old audience so a removed participant
+   *  also tears down their call and file access. */
   removeRoomMember(roomId: string, memberId: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
+    const room = this.calls.find((r) => r.id === roomId);
     if (!room) return;
     if (!this.isRoomHost(room)) {
-      this.toast("warn", "Only the room's host can remove members");
+      this.toast("warn", "Only the call host can remove participants");
       return;
     }
     const target = canonicalNodeId(memberId);
@@ -7983,7 +7830,7 @@ class AppStore {
     const before = room.members;
     room.members = room.members.filter((m) => !sameMachine(m, target));
     if (room.members.length === before.length) return;
-    this.saveRooms();
+    void emitRoomLocal({ token: this.windowToken, kind: "members", room: roomId, members: room.members });
     this.refreshRoomScope(roomId);
     this.presenceDrop(room.id, target);
     // No toast — the member disappears from the room's People panel.
@@ -7998,94 +7845,14 @@ class AppStore {
     this.rebroadcastHostShares(roomId);
   }
 
-  /** Whether this device may rename `room` — the host's privilege. */
-  canRenameRoom(room: VirtualRoom): boolean {
-    return this.isRoomHost(room);
-  }
-
-  /** Flip a room you host between open and invite-only. Members converge
-   *  on the re-stated invite; opening up also admits everyone already
-   *  knocking (they asked, the door's now open). */
-  setRoomAccess(roomId: string, access: RoomAccess) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    if (!room || !this.isRoomHost(room) || this.roomAccess(room) === access) return;
-    room.access = access;
-    this.saveRooms();
-    this.toast(
-      "ok",
-      access === "open"
-        ? `“${room.name}” is now open: its id is the invite`
-        : `“${room.name}” is invite-only again`,
-    );
-    this.broadcastRoom(room, this.inviteMessage(room));
-    if (access === "open") {
-      for (const k of this.roomKnocks[roomId] ?? []) this.admitKnock(roomId, k.from);
-    }
-  }
-
-  /** Rename a room (host only). Members converge via the re-stated
-   *  invite, which carries the room's name and roster. */
-  renameRoom(roomId: string, name: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    const clean = name.trim();
-    if (!room || !clean || room.name === clean) return;
-    if (!this.canRenameRoom(room)) {
-      this.toast("warn", "Only the room's host can rename it");
-      return;
-    }
-    room.name = clean;
-    this.saveRooms();
-    // No toast — the new name shows in the room tile and panel header.
-    this.broadcastRoom(room, this.inviteMessage(room));
-  }
-
-  /** Delete a room. From its **host** this closes the room for everyone
-   *  (the room *is* the host's); from anyone else it only forgets the
-   *  room on this device — you can't delete someone else's room. */
-  deleteRoom(roomId: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    if (!room) return;
-    const hosted = this.isRoomHost(room);
-    const members = [...room.members];
-    if (this.isJoined(roomId)) {
-      this.unjoinRoom(roomId);
-      if (!hosted) this.broadcastTo(members, room, { room: room.id, name: room.name, kind: "leave" });
-    }
-    if (hosted) {
-      this.broadcastTo(members, room, { room: room.id, name: room.name, kind: "close" });
-    }
-    this.rooms = this.rooms.filter((r) => r.id !== roomId);
-    const { [roomId]: _knocks, ...restKnocks } = this.roomKnocks;
-    this.roomKnocks = restKnocks;
-    this.saveRooms();
-    this.toast(
-      "info",
-      hosted ? `Closed “${room.name}” for everyone` : `Removed “${room.name}” from this device`,
-    );
-  }
-
-  /** Copy a room's join id — the `room:…` handle others paste into "Join
-   *  with an id" to knock — to the clipboard. Resolves true on success so the
-   *  caller can flash an inline "Copied ✓" on the button; only a failure toasts. */
-  async copyRoomId(roomId: string): Promise<boolean> {
-    try {
-      await navigator.clipboard.writeText(roomId);
-      return true;
-    } catch {
-      this.toast("warn", "Couldn't copy the join ID");
-      return false;
-    }
-  }
-
-  /** Join a room (or bring an already-joined one back on screen). On the
-   *  desktop this opens the room's *dedicated OS window* — the call lives
-   *  there, movable and full-screenable like a console window; re-joining
-   *  focuses it. The web preview (and the room windows themselves, via
-   *  [`AppStore.joinRoomHere`]) keep the call in-page. */
+  /** Focus a dedicated call window on desktop, or use the in-page panel. */
   joinRoom(roomId: string) {
-    if (!this.rooms.some((r) => r.id === roomId)) return;
+    if (!this.calls.some((r) => r.id === roomId)) return;
     if (isTauri() && !isMobile() && !roomWindowTarget()) {
-      void openRoomWindow(roomId);
+      void openRoomWindow(roomId).catch(() => {
+        this.forgetCall(roomId);
+        this.toast("warn", "Couldn’t open the call window.");
+      });
       return;
     }
     this.joinRoomHere(roomId);
@@ -8097,7 +7864,7 @@ class AppStore {
    *  the panel just shows one; use [`AppStore.closeRoomPanel`] to look
    *  away without hanging up. */
   async joinRoomHere(roomId: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
+    const room = this.calls.find((r) => r.id === roomId);
     if (!room) return;
     if (!this.isJoined(roomId)) {
       this.joinedRoomIds = [...this.joinedRoomIds, roomId];
@@ -8106,19 +7873,24 @@ class AppStore {
       // Let the main window hand the catalog to the room window before the
       // mesh announcement can trigger more catalog updates.
       await emitRoomLocal({ token: this.windowToken, kind: "join", room: roomId }).catch(() => {});
+      if (!this.isJoined(roomId)) return;
       await this.startRoomScope(room);
+      if (!this.isJoined(roomId)) return;
       this.roomJoinedAt = { ...this.roomJoinedAt, [roomId]: Date.now() };
       this.presenceAdd(roomId, canonicalNodeId(this.localId));
       this.callLog(`join ${roomId}: announcing presence to ${room.members.length - 1} member(s)`);
       this.broadcastRoom(room, { room: room.id, name: room.name, kind: "join" });
-      // Re-announce any files we were already offering here (a rejoin), so
-      // the host folds them back into the room's Shared Files list.
-      if ((this.roomMyShares[roomId]?.length ?? 0) > 0) this.publishMyShares(roomId);
     }
     this.roomOpenId = roomId;
     this.roomChatOpen = false;
     this.roomPeopleOpen = false;
     this.roomUnread = { ...this.roomUnread, [roomId]: 0 };
+  }
+
+  /** A call window can close before the session or identity arrives. */
+  cancelCallWindow(id: string) {
+    if (roomWindowTarget() !== id || this.isJoined(id)) return;
+    void emitRoomLocal({ token: this.windowToken, kind: "leave", room: id });
   }
 
   /** Put the panel away without leaving — every joined room (and whatever
@@ -8131,39 +7903,11 @@ class AppStore {
    *  routes that room wired — no other room's), and members see us go. */
   leaveRoom(roomId: string | null = this.roomOpenId) {
     if (!roomId || !this.isJoined(roomId)) return;
-    const room = this.rooms.find((r) => r.id === roomId);
-    this.unjoinRoom(roomId);
-    if (room) this.broadcastRoom(room, { room: room.id, name: room.name, kind: "leave" });
-  }
-
-  /** Whether this device is in `roomId` in *any* of this app's windows. */
-  isJoinedAnywhere(roomId: string): boolean {
-    return this.isJoined(roomId) || this.roomsJoinedElsewhere.includes(roomId);
-  }
-
-  /** Resolve present, authorized room members to the devices displayed on
-   * the graph. An invite alone never counts as presence. */
-  roomPresentDevices(room: VirtualRoom): MeshNode[] {
-    const present = this.roomPresence[room.id] ?? [];
-    const devices = new Map<string, MeshNode>();
-    for (const id of present) {
-      if (this.isMe(id) || !room.members.some((member) => sameMachine(member, id))) continue;
-      const device = this.machineByAnyId(id);
-      if (device?.online && !this.isCecOnlyNode(device)) devices.set(device.id, device);
-    }
-    const local = this.localNode;
-    if (local && this.isJoinedAnywhere(room.id)) devices.set(local.id, local);
-    return [...devices.values()];
-  }
-
-  /** Hang up no matter which window holds the call: this window leaves
-   *  directly; a room window is asked over the local bus (it leaves and
-   *  closes itself). The rooms bar's "Leave". */
-  leaveRoomEverywhere(roomId: string) {
-    if (this.isJoined(roomId)) this.leaveRoom(roomId);
-    if (this.roomsJoinedElsewhere.includes(roomId)) {
-      void emitRoomLocal({ token: this.windowToken, kind: "leave-ask", room: roomId });
-    }
+    const room = this.calls.find((r) => r.id === roomId);
+    if (room) this.broadcastRoom(room, {
+      room: room.id, name: room.name, kind: this.isRoomHost(room) ? "close" : "leave",
+    });
+    this.forgetCall(roomId);
   }
 
   /** The silent half of leaving (also the close / removed-by-host path):
@@ -8188,14 +7932,14 @@ class AppStore {
   /** Start/refresh the backend's short room-membership lease. This permits
    *  only live call routes between roster members and never creates a durable
    *  person-to-person share. */
-  private async startRoomScope(room: VirtualRoom) {
+  private async startRoomScope(room: CallSession) {
     await this.refreshRoomScope(room.id);
-    if (this.roomScopeTimers[room.id]) return;
+    if (!this.isJoined(room.id) || this.roomScopeTimers[room.id]) return;
     this.roomScopeTimers[room.id] = setInterval(() => void this.refreshRoomScope(room.id), 10_000);
   }
 
   private async refreshRoomScope(roomId: string): Promise<void> {
-    const room = this.rooms.find((candidate) => candidate.id === roomId);
+    const room = this.calls.find((candidate) => candidate.id === roomId);
     if (!room || !this.isJoined(roomId) || !this.backendConnected) return;
     const present = this.roomPresence[roomId] ?? [];
     const active = [canonicalNodeId(this.localId)];
@@ -8218,19 +7962,29 @@ class AppStore {
    *  talking; our own echoes are dropped by token). */
   private handleRoomLocal(e: RoomLocalEvent) {
     if (e.token === this.windowToken) return;
+    if (e.kind !== "session" && !this.calls.some(c => c.id === e.room)) return;
     switch (e.kind) {
-      case "chat":
-        if (this.rooms.some((r) => r.id === e.room)) this.appendRoomChat(e.room, e.line);
+      case "request": {
+        if (!this.isMainWindow) break;
+        const call = this.calls.find(c => c.id === e.room);
+        if (call) void emitRoomLocal({ token: this.windowToken, kind: "session", target: e.token, call });
         break;
-      case "knock-done": {
-        if (e.room && e.from) this.dropKnock(e.room, e.from, false);
+      }
+      case "session": {
+        if (e.target === this.windowToken && roomWindowTarget() === e.call.id &&
+            !this.calls.some(c => c.id === e.call.id)) this.calls.push(e.call);
+        break;
+      }
+      case "members": {
+        const call = this.calls.find(c => c.id === e.room);
+        if (call && this.isMainWindow && this.isRoomHost(call)) call.members = e.members;
         break;
       }
       case "join": {
         if (e.room && !this.roomsJoinedElsewhere.includes(e.room)) {
           this.roomsJoinedElsewhere = [...this.roomsJoinedElsewhere, e.room];
         }
-        const room = this.rooms.find((r) => r.id === e.room);
+        const room = this.calls.find((r) => r.id === e.room);
         if (this.isMainWindow && room && this.isRoomHost(room)) {
           void emitRoomLocal({
             token: this.windowToken, kind: "share-catalog", room: e.room,
@@ -8240,17 +7994,11 @@ class AppStore {
         break;
       }
       case "leave": {
-        if (e.room) {
-          this.roomsJoinedElsewhere = this.roomsJoinedElsewhere.filter((id) => id !== e.room);
-        }
-        if (this.isMainWindow && this.roomHostShares[e.room]) {
-          this.setHostShare(e.room, this.localId, []);
-          this.rebroadcastHostShares(e.room);
-        }
+        if (this.isMainWindow) this.forgetCall(e.room);
         break;
       }
       case "share-list": {
-        const room = this.rooms.find((r) => r.id === e.room);
+        const room = this.calls.find((r) => r.id === e.room);
         if (room && this.tracksRoomShareCatalog(room)) {
           this.setHostShare(e.room, this.localId, e.files);
         }
@@ -8279,37 +8027,6 @@ class AppStore {
         }
         break;
       }
-      case "leave-ask": {
-        // Whichever window holds the call joined hangs up; everyone else
-        // has nothing joined and no-ops.
-        if (e.room && this.isJoined(e.room)) this.leaveRoom(e.room);
-        break;
-      }
-      case "sync": {
-        // The saved rooms list changed in another window (a rename, a
-        // delete, a fresh invite). Reload it; a joined room that vanished
-        // (the host here closed it from the main window) unjoins quietly —
-        // its room window notices and closes itself.
-        const previous = this.rooms;
-        this.loadRooms();
-        for (const id of [...this.joinedRoomIds]) {
-          if (!this.rooms.some((r) => r.id === id)) this.unjoinRoom(id);
-        }
-        for (const room of this.rooms) {
-          const before = previous.find((r) => r.id === room.id)?.members;
-          if (!before) continue;
-          const removed = before.filter((member) => !room.members.some((current) => sameMachine(member, current)));
-          for (const member of removed) {
-            this.presenceDrop(room.id, member);
-            if (this.tracksRoomShareCatalog(room)) this.setHostShare(room.id, member, []);
-          }
-          if (removed.length || before.length !== room.members.length) {
-            this.refreshSharePeers(room.id);
-            this.rebroadcastHostShares(room.id);
-          }
-        }
-        break;
-      }
     }
   }
 
@@ -8334,7 +8051,7 @@ class AppStore {
     this.setRoomSend(roomId, "mic", wired > 0);
     // Success shows inline (the self tile's live-mic badge); only warn if nobody
     // could receive it.
-    if (wired === 0) this.toast("warn", "Nobody in the room can receive audio right now");
+    if (wired === 0) this.toast("warn", "Nobody on the call can receive audio right now");
   }
 
   /** Share this machine's **sound** — what it's playing, captured off the
@@ -8356,7 +8073,7 @@ class AppStore {
     const wired = this.wireRoomLegs(roomId, "sound", from, "audio");
     this.setRoomSend(roomId, "sound", wired > 0);
     // Success shows inline (the self tile's "sharing sound" badge).
-    if (wired === 0) this.toast("warn", "Nobody in the room can receive audio right now");
+    if (wired === 0) this.toast("warn", "Nobody on the call can receive audio right now");
   }
 
   /** This machine's shareable screens — the display sources behind the
@@ -8394,7 +8111,7 @@ class AppStore {
     const wired = this.wireRoomLegs(roomId, "screen", from, "display");
     this.setRoomSend(roomId, "screen", wired > 0);
     // Success shows inline (the self tile's "sharing screen" badge + banner).
-    if (wired === 0) this.toast("warn", "Nobody in the room can receive a screen right now");
+    if (wired === 0) this.toast("warn", "Nobody on the call can receive a screen right now");
   }
 
   /** Send your camera to the room: this machine's default camera to every
@@ -8420,7 +8137,7 @@ class AppStore {
     const wired = this.wireRoomLegs(roomId, "cam", from, "video");
     this.setRoomSend(roomId, "cam", wired > 0);
     // Success shows inline (the self tile's "camera live" badge).
-    if (wired === 0) this.toast("warn", "Nobody in the room can receive camera video right now");
+    if (wired === 0) this.toast("warn", "Nobody on the call can receive camera video right now");
   }
 
   /** Let the room drive this machine: each member's keyboard & mouse is
@@ -8467,7 +8184,6 @@ class AppStore {
       at: Date.now(),
     };
     this.appendRoomChat(room.id, message);
-    void emitRoomLocal({ token: this.windowToken, kind: "chat", room: room.id, line: message });
     this.broadcastRoom(room, { room: room.id, name: room.name, kind: "chat", text: line });
   }
 
@@ -8518,7 +8234,7 @@ class AppStore {
   /** The host's aggregated Shared Files list for `roomId`, flattened to
    *  entries and pruned to uploaders that are still present *and* online —
    *  the "available as long as the uploader is online" rule. */
-  private hostSharedEntries(room: VirtualRoom): SharedEntry[] {
+  private hostSharedEntries(room: CallSession): SharedEntry[] {
     const byUploader = this.roomHostShares[room.id] ?? {};
     const present = this.roomPresence[room.id] ?? [];
     const out: SharedEntry[] = [];
@@ -8582,7 +8298,7 @@ class AppStore {
    *  fold it into the aggregate and restate the whole list to members; if
    *  we're a member, tell the host (it's the catalog). */
   private publishMyShares(roomId: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
+    const room = this.calls.find((r) => r.id === roomId);
     if (!room) return;
     const mine = this.roomMyShares[roomId] ?? [];
     if (this.isRoomHost(room)) {
@@ -8590,7 +8306,7 @@ class AppStore {
       this.rebroadcastHostShares(roomId);
       if (this.backendConnected) void emitRoomLocal({ token: this.windowToken, kind: "share-list", room: roomId, files: mine });
     } else {
-      const host = this.roomHost(room);
+      const host = room.owner;
       if (host && this.backendConnected) {
         void roomSend([host], { room: roomId, name: room.name, kind: "share_list", files: mine });
       }
@@ -8609,7 +8325,7 @@ class AppStore {
     this.roomSharesFromHost = { ...this.roomSharesFromHost, [roomId]: files };
   }
 
-  private tracksRoomShareCatalog(room: VirtualRoom): boolean {
+  private tracksRoomShareCatalog(room: CallSession): boolean {
     return this.isRoomHost(room) && (this.isMainWindow || roomWindowTarget() === room.id);
   }
 
@@ -8618,7 +8334,7 @@ class AppStore {
    *  online uploaders, so a file drops off the moment its uploader leaves. */
   private rebroadcastHostShares(roomId: string) {
     if (!this.backendConnected) return;
-    const room = this.rooms.find((r) => r.id === roomId);
+    const room = this.calls.find((r) => r.id === roomId);
     if (!room || !this.tracksRoomShareCatalog(room)) return;
     // A joined call window owns publication. The main window takes over when
     // the call window leaves, and neither blocks the other from closing.
@@ -8796,7 +8512,7 @@ class AppStore {
    *  allowed to fetch what we're sharing. */
   private refreshSharePeers(roomId: string) {
     const mine = this.roomMyShares[roomId] ?? [];
-    const room = this.rooms.find((r) => r.id === roomId);
+    const room = this.calls.find((r) => r.id === roomId);
     if (mine.length && room && this.backendConnected) {
       void roomSetSharePeers(mine.map((f) => f.token), room.members);
     }
@@ -8806,115 +8522,104 @@ class AppStore {
   handleRoomMessage(from: string, msg: RoomWireMessage) {
     const sender = canonicalNodeId(from);
     if (this.isMe(sender)) return;
-    const senderLabel = this.machineByAnyId(sender)?.label ?? shortId(sender);
-    const existing = this.rooms.find((r) => r.id === msg.room);
-    switch (msg.kind) {
-      case "invite": {
-        // The roster as the host states it — replacement semantics, so a
-        // member that's no longer listed is *out*. Never force-add anyone.
-        const members = [...new Set(msg.members.map(canonicalNodeId))];
-        if (!members.some((m) => sameMachine(m, sender))) members.push(sender);
-        const listsMe = members.some((m) => this.isMe(m));
-        if (existing) {
-          // The room is its host's: roster, name and access answer to the
-          // host alone (the mesh authenticates `from`, so this is real).
-          const host = this.roomHost(existing);
-          if (host && !sameMachine(host, sender)) return;
-          if (!listsMe) {
-            // The host's new roster no longer lists us — we're out.
-            if (this.isJoined(existing.id)) this.unjoinRoom(existing.id);
-            this.clearRoomShares(existing.id);
-            this.rooms = this.rooms.filter((r) => r.id !== existing.id);
-            this.saveRooms();
-            this.toast("info", `${senderLabel} removed this device from “${existing.name}”`);
-            return;
-          }
-          existing.name = msg.name?.trim() || existing.name;
-          existing.members = members;
-          existing.access = msg.access ?? existing.access;
-          // Adopt the inviter as host on a copy that predates the field
-          // (a chat-minted stub, an old save).
-          existing.owner ??= sender;
-        } else {
-          if (!listsMe) return; // someone else's room — not ours to keep
-          this.rooms.push({
-            id: msg.room,
-            name: msg.name?.trim() || "Room",
-            members,
-            owner: sender,
-            access: msg.access,
-          });
-          this.toast("info", `${senderLabel} added you to “${msg.name?.trim() || "a room"}”`);
+    const existing = this.calls.find(c => c.id === msg.room);
+    // No traffic can create a session except a response from the requested
+    // host. A knock is a request for the existing roster, never admission.
+    if (msg.kind === "knock") {
+      if (!this.backendConnected || roomHostFromId(msg.room) !== canonicalNodeId(this.localId)) return;
+      if (!this.isMainWindow && !this.isJoined(msg.room)) return;
+      if (this.isMainWindow && this.roomsJoinedElsewhere.includes(msg.room)) return;
+      const allowed = existing && this.isRoomHost(existing) &&
+        existing.members.some(m => sameMachine(m, sender));
+      void roomSend([sender], allowed ? this.inviteMessage(existing) : { kind: "deny", room: msg.room });
+      return;
+    }
+    if (msg.kind === "close" && !existing && this.pendingCalls[msg.room] && roomHostFromId(msg.room) === sender) {
+      this.clearCallRequest(msg.room);
+      this.toast("info", "This call has ended.");
+      return;
+    }
+    if (msg.kind === "invite" || msg.kind === "deny") {
+      if (roomHostFromId(msg.room) !== sender) return;
+      const thread = this.pendingCalls[msg.room];
+      if (!existing && !thread) return;
+      if (msg.kind === "deny") {
+        if (thread) {
+          this.clearCallRequest(msg.room);
+          this.toast("info", "This call has ended or is no longer available to you.");
         }
-        this.saveRooms();
-        this.refreshRoomScope(msg.room);
-        // The roster the host just restated may add or drop members the
-        // files we're offering are allowed to reach — refresh that gate.
-        this.refreshSharePeers(msg.room);
-        // A knock answered: the roster now lists us — walk right in.
-        if (this.pendingKnocks.includes(msg.room)) {
-          this.pendingKnocks = this.pendingKnocks.filter((id) => id !== msg.room);
-          this.toast("ok", `You're in “${msg.name?.trim() || existing?.name || "the room"}”`);
-          this.joinRoom(msg.room);
-        }
-        break;
+        return;
       }
-      case "join": {
-        this.callLog(
-          `recv join from ${senderLabel} for ${msg.room}${existing ? "" : ": unknown room, ignored"}`,
-        );
-        if (existing) {
-          const knewThem = (this.roomPresence[existing.id] ?? []).includes(sender);
-          this.presenceAdd(msg.room, sender);
-          const scopeReady = this.isJoined(existing.id)
-            ? this.refreshRoomScope(existing.id)
-            : Promise.resolve();
-          // Presence echo: a newcomer can't know who was already in the
-          // call (joins are only broadcast as they happen) — so if *we're*
-          // in, say so straight back to them. Echoes terminate because
-          // only a first appearance triggers one.
-          if (!knewThem && this.isJoined(existing.id) && this.backendConnected) {
-            this.callLog(`  echoing our presence back to ${senderLabel}`);
-            void roomSend([sender], { room: existing.id, name: existing.name, kind: "join" });
-            void scopeReady.then(() => this.wireActiveRoomLegsToMember(existing.id, sender));
-          }
-          // We host the list: a newcomer can't know what's already shared,
-          // so restate the room's Shared Files list now they're present.
-          if (this.isRoomHost(existing)) this.rebroadcastHostShares(existing.id);
+      const members = [...new Set(msg.members.map(canonicalNodeId))];
+      if (!members.includes(sender) || !members.some(m => this.isMe(m))) {
+        this.forgetCall(msg.room);
+        this.toast("info", "You’re no longer in this call.");
+        return;
+      }
+      if (!existing) {
+        this.clearCallRequest(msg.room);
+        this.calls.push({ id: msg.room, thread, name: msg.name?.trim() || "Call", owner: sender, members });
+        this.joinRoom(msg.room);
+      } else {
+        for (const peer of existing.members) {
+          if (!members.includes(peer)) this.presenceDrop(msg.room, peer);
         }
+        existing.members = members;
+        void this.refreshRoomScope(msg.room);
+        this.refreshSharePeers(msg.room);
+      }
+      return;
+    }
+    if (!existing || !existing.members.some(m => sameMachine(m, sender))) return;
+    const senderLabel = this.machineByAnyId(sender)?.label ?? shortId(sender);
+    switch (msg.kind) {
+      case "join": {
+        this.callLog(`recv join from ${senderLabel} for ${msg.room}`);
+        const knewThem = (this.roomPresence[existing.id] ?? []).includes(sender);
+        this.presenceAdd(msg.room, sender);
+        const scopeReady = this.isJoined(existing.id)
+          ? this.refreshRoomScope(existing.id)
+          : Promise.resolve();
+        // Presence echo: a newcomer can't know who was already in the
+        // call (joins are only broadcast as they happen) — so if *we're*
+        // in, say so straight back to them. Echoes terminate because
+        // only a first appearance triggers one.
+        if (!knewThem && this.isJoined(existing.id) && this.backendConnected) {
+          this.callLog(`  echoing our presence back to ${senderLabel}`);
+          void roomSend([sender], { room: existing.id, name: existing.name, kind: "join" });
+          void scopeReady.then(() => this.wireActiveRoomLegsToMember(existing.id, sender));
+        }
+        // We host the list: a newcomer can't know what's already shared,
+        // so restate the room's Shared Files list now they're present.
+        if (this.isRoomHost(existing)) this.rebroadcastHostShares(existing.id);
         break;
       }
       case "leave": {
+        if (existing.owner === sender) {
+          this.forgetCall(msg.room);
+          return;
+        }
         this.callLog(`recv leave from ${senderLabel} for ${msg.room}`);
         this.presenceDrop(msg.room, sender);
-        if (existing && this.isJoined(existing.id)) void this.refreshRoomScope(existing.id);
+        if (this.isJoined(existing.id)) void this.refreshRoomScope(existing.id);
         // The list lives with the host: when an uploader leaves, their
         // files come off it (the bytes were only theirs to serve).
-        if (existing && this.tracksRoomShareCatalog(existing) &&
-            existing.members.some((member) => sameMachine(member, sender))) {
+        if (this.tracksRoomShareCatalog(existing)) {
           this.setHostShare(existing.id, sender, []);
           this.rebroadcastHostShares(existing.id);
         }
         break;
       }
       case "close": {
-        // The host ended the room for everyone. From anyone else it's
-        // noise (the authenticated sender must be the host).
-        if (!existing) return;
-        const host = this.roomHost(existing);
-        if (host && !sameMachine(host, sender)) return;
-        if (this.isJoined(existing.id)) this.unjoinRoom(existing.id);
-        this.clearRoomShares(existing.id);
-        this.rooms = this.rooms.filter((r) => r.id !== existing.id);
-        this.saveRooms();
-        this.toast("info", `${senderLabel} closed “${existing.name}”`);
+        if (existing.owner !== sender) return;
+        this.forgetCall(existing.id);
+        this.toast("info", `${senderLabel} ended the call`);
         break;
       }
       case "share_list": {
         // A member tells us (the host) what it's offering. Only the host
         // aggregates; from anyone to a non-host it's noise.
-        if (!existing || !this.tracksRoomShareCatalog(existing)) return;
-        if (!existing.members.some((member) => sameMachine(member, sender))) return;
+        if (!this.tracksRoomShareCatalog(existing)) return;
         this.setHostShare(existing.id, sender, msg.files);
         this.rebroadcastHostShares(existing.id);
         break;
@@ -8922,23 +8627,12 @@ class AppStore {
       case "shares": {
         // The host's authoritative Shared Files list — believed only from
         // the host (the mesh authenticates `from`).
-        if (!existing) return;
-        const host = this.roomHost(existing);
-        if (host && !sameMachine(host, sender)) return;
+        if (existing.owner !== sender) return;
         this.setRoomShareCatalog(existing.id, msg.files);
         break;
       }
       case "chat": {
-        // A chat for a room we don't know yet still lands — mint a stub
-        // (the proper roster arrives with the next invite).
-        if (!existing) {
-          this.rooms.push({
-            id: msg.room,
-            name: msg.name?.trim() || "Room",
-            members: [canonicalNodeId(this.localId), sender],
-          });
-          this.saveRooms();
-        }
+        if (!this.isJoined(msg.room)) return;
         this.appendRoomChat(msg.room, {
           from: sender,
           fromLabel: senderLabel,
@@ -8947,188 +8641,10 @@ class AppStore {
         });
         break;
       }
-      case "knock": {
-        // Someone holding the room's id (no invite) asks to join. Only
-        // the room's host answers; a knock on a room we don't host (or
-        // don't know) is noise. Every window of the host queues the ask
-        // (the room window's People panel is where it's admitted), but
-        // anything *sent* in reply happens in the main window alone — a
-        // host with the room's window open mustn't answer twice.
-        if (!existing || !this.isRoomHost(existing)) return;
-        if (existing.members.some((m) => sameMachine(m, sender))) {
-          // Already on the roster — their invite must have gone missing
-          // (a reinstall, an offline gap). Re-state it just to them.
-          if (this.isMainWindow && this.backendConnected) {
-            void roomSend([sender], this.inviteMessage(existing));
-          }
-          return;
-        }
-        if (this.roomAccess(existing) === "open") {
-          if (this.isMainWindow) {
-            existing.members = [...existing.members, sender];
-            this.saveRooms();
-            this.refreshRoomScope(existing.id);
-            this.toast("ok", `${senderLabel} joined the open room “${existing.name}”`);
-            this.broadcastRoom(existing, this.inviteMessage(existing));
-          }
-          return;
-        }
-        // Invite-only: queue the ask for the panel's admit/deny.
-        const cur = this.roomKnocks[existing.id] ?? [];
-        if (!cur.some((k) => sameMachine(k.from, sender))) {
-          this.roomKnocks = {
-            ...this.roomKnocks,
-            [existing.id]: [...cur, { from: sender, label: senderLabel, at: Date.now() }],
-          };
-          this.toast("info", `${senderLabel} asks to join “${existing.name}”: admit them from the room`);
-        }
-        break;
-      }
-      case "deny": {
-        // The host's "no" to our knock — only believable from the host.
-        if (!this.pendingKnocks.includes(msg.room)) return;
-        const host = existing ? this.roomHost(existing) : roomHostFromId(msg.room);
-        if (host && !sameMachine(host, sender)) return;
-        this.pendingKnocks = this.pendingKnocks.filter((id) => id !== msg.room);
-        this.toast("warn", `The host declined your ask to join${existing ? ` “${existing.name}”` : ""}`);
-        break;
-      }
-      case "merge": {
-        // A DM merge is deliberately symmetric: either authenticated member
-        // may converge duplicates, but only for the exact two-device pair and
-        // only onto the deterministic lowest id. It cannot rewrite a group.
-        const members = [...new Set(msg.members.map(canonicalNodeId))];
-        const validPair =
-          members.length === 2 &&
-          members.some((m) => this.isMe(m)) &&
-          members.some((m) => sameMachine(m, sender));
-        if (!validPair || msg.into === msg.room) return;
-        const candidates = this.rooms.filter((room) => this.isDirectRoomWith(room, sender));
-        const sourceKnown = candidates.some((room) => room.id === msg.room);
-        const targetKnown = candidates.some((room) => room.id === msg.into);
-        if (!sourceKnown && !targetKnown) return;
-        const ids = [...new Set([...candidates.map((room) => room.id), msg.into])].sort();
-        if (ids[0] !== msg.into) return;
-
-        let target = this.rooms.find((room) => room.id === msg.into);
-        // Never let a peer repurpose an unrelated room whose id it happens to
-        // know. A pre-existing target must already be this exact DM pair.
-        if (target && !this.isDirectRoomWith(target, sender)) return;
-        if (!target) {
-          const owner = roomHostFromId(msg.into);
-          if (!owner || (!this.isMe(owner) && !sameMachine(owner, sender))) return;
-          target = {
-            id: msg.into,
-            name: msg.name?.trim() || "Private room",
-            members,
-            owner,
-            access: msg.access,
-          };
-          this.rooms.push(target);
-        }
-        for (const room of [...this.rooms]) {
-          if (room.id !== target.id && this.isDirectRoomWith(room, sender)) {
-            this.removeMergedRoom(room.id);
-          }
-        }
-        target.name = msg.name?.trim() || target.name;
-        target.members = members;
-        target.access = msg.access ?? target.access;
-        this.saveRooms();
-        if (this.isRoomHost(target)) this.broadcastRoom(target, this.inviteMessage(target));
-        break;
-      }
     }
   }
-
-  /** Ask to join a room this device wasn't invited to, by its pasted id
-   *  (`room:<host>:<nonce>` — the host's device id is the anchor). An
-   *  open room admits you on the spot; an invite-only host is asked and
-   *  can admit or deny. A room already on the list just joins. */
-  async knockRoom(code: string): Promise<boolean> {
-    const id = code.trim();
-    if (!id) return false;
-    const known = this.rooms.find((r) => r.id === id);
-    if (known) {
-      this.joinRoom(known.id);
-      return true;
-    }
-    const host = roomHostFromId(id);
-    if (!host) {
-      this.toast("warn", "That doesn't look like a room id (room:<host>:<code>)");
-      return false;
-    }
-    if (this.isMe(host)) {
-      this.toast("warn", "That's one of this device's own rooms: but not on its list anymore");
-      return false;
-    }
-    if (!this.backendConnected) {
-      this.toast("info", "Demo mode: knocking needs the desktop app on a live mesh");
-      return false;
-    }
-    if (!this.pendingKnocks.includes(id)) {
-      this.pendingKnocks = [...this.pendingKnocks, id];
-    }
-    const sent = await roomSend([host], { room: id, kind: "knock" });
-    if (sent === 0) {
-      this.pendingKnocks = this.pendingKnocks.filter((r) => r !== id);
-      this.toast("warn", "Couldn't reach the room's host: are you on a shared network?");
-      return false;
-    }
-    this.toast("ok", "Asked to join: if the room is open you'll be let straight in");
-    return true;
-  }
-
-  /** Admit one knock on a room you host: onto the roster, roster restated
-   *  to everyone (the knocker included — that invite is their way in).
-   *  The answered ask is cleared in every window of this app. */
-  admitKnock(roomId: string, from: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    if (!room || !this.isRoomHost(room)) return;
-    this.dropKnock(roomId, from);
-    if (!room.members.some((m) => sameMachine(m, from))) {
-      room.members = [...room.members, canonicalNodeId(from)];
-      this.saveRooms();
-      this.refreshRoomScope(roomId);
-      this.broadcastRoom(room, this.inviteMessage(room));
-      // The admitted machine may now fetch what we're offering.
-      this.refreshSharePeers(roomId);
-    }
-    // No toast — the admitted machine moves from "Asking to join" into the
-    // room's roster in the People panel.
-  }
-
-  /** Turn one knock away (the asker hears a `deny`, not silence). */
-  denyKnock(roomId: string, from: string) {
-    const room = this.rooms.find((r) => r.id === roomId);
-    if (!room || !this.isRoomHost(room)) return;
-    this.dropKnock(roomId, from);
-    if (this.backendConnected) {
-      void roomSend([from], { room: room.id, name: room.name, kind: "deny" });
-    }
-  }
-
-  private dropKnock(roomId: string, from: string, announce = true) {
-    const cur = this.roomKnocks[roomId] ?? [];
-    this.roomKnocks = {
-      ...this.roomKnocks,
-      [roomId]: cur.filter((k) => !sameMachine(k.from, from)),
-    };
-    // Every window queued the ask; the one that answered clears the rest.
-    if (announce) {
-      void emitRoomLocal({ token: this.windowToken, kind: "knock-done", room: roomId, from });
-    }
-  }
-
-  // The rooms plane's local helpers.
 
   private appendRoomChat(roomId: string, line: RoomChatLine) {
-    if (line.from && !this.isMe(line.from)) {
-      const { who, machine } = this.roomChatWho(line);
-      notify({kind: "chat", id: line.from + ":" + line.at, thread: "room:" + roomId,
-        sender: who + (machine ? " · " + machine : ""), text: line.text,
-        context: this.rooms.find(r => r.id === roomId)?.name});
-    }
     this.roomChat = {
       ...this.roomChat,
       [roomId]: [...(this.roomChat[roomId] ?? []), line].slice(-200),
@@ -9172,23 +8688,16 @@ class AppStore {
 
   /** Fan one room-plane message at every member but us. Fire-and-forget:
    *  the plane has no acks, and presence heals gaps. */
-  private broadcastRoom(room: VirtualRoom, msg: RoomWireMessage) {
-    this.broadcastTo(room.members, room, msg);
-  }
-
-  /** Like [`AppStore.broadcastRoom`] but to an explicit member list — the
-   *  close and removal paths, where the audience is the roster *before*
-   *  the change. */
-  private broadcastTo(members: string[], _room: VirtualRoom, msg: RoomWireMessage) {
+  private broadcastRoom(room: CallSession, msg: RoomWireMessage) {
     if (!this.backendConnected) return;
-    const others = members.filter((m) => !this.isMe(m));
+    const others = room.members.filter((m) => !this.isMe(m));
     if (!others.length) return;
     void roomSend(others, msg).then((n) => {
       // The fan-out's reach, for the kinds presence rides on: a join
       // delivered to 0 peers is a roster that will never fill — and unlike
       // chat (sent later, once links are warm) a join fires at the instant
       // of joining, when a link may still be mid-handshake.
-      if (msg.kind === "join" || msg.kind === "leave" || msg.kind === "invite") {
+      if (msg.kind === "join" || msg.kind === "leave" || msg.kind === "close") {
         this.callLog(`sent "${msg.kind}" → ${n}/${others.length} member(s) of ${msg.room}`);
       }
     });
@@ -9293,7 +8802,7 @@ class AppStore {
    *  Add only their missing legs so screen/camera/mic/control follows room
    *  presence instead of requiring the sharer to toggle everything off/on. */
   private wireActiveRoomLegsToMember(roomId: string, memberId: string) {
-    const room = this.rooms.find(r => r.id === roomId);
+    const room = this.calls.find(r => r.id === roomId);
     if (!this.isJoined(roomId) || !room?.members.some(m => sameMachine(m, memberId)) ||
         !this.roomPresence[roomId]?.some(m => sameMachine(m, memberId))) return;
     const state = this.roomSendState(roomId);
@@ -9349,32 +8858,6 @@ class AppStore {
     legs[channel] = [];
     for (const id of pending) void this.disconnect(id);
     if (n) this.callLog(`drop "${channel}": tore down ${n} leg(s) in ${roomId}`);
-  }
-
-  /** Rooms persist on this device (like the graph's relationships, the
-   *  mesh holds no central copy — every member keeps their own). Every
-   *  save is announced on the local bus so this app's other windows (the
-   *  main graph, an open room window) reload the same list. */
-  private saveRooms() {
-    try {
-      localStorage.setItem(this.browserWorkspace ? ROOMS_STORE_KEY + "." + this.localId : ROOMS_STORE_KEY, JSON.stringify(this.rooms));
-    } catch {
-      /* storage unavailable (private mode) — rooms last the session */
-    }
-    void emitRoomLocal({ token: this.windowToken, kind: "sync" });
-  }
-
-  loadRooms() {
-    try {
-      const raw = localStorage.getItem(this.browserWorkspace ? ROOMS_STORE_KEY + "." + this.localId : ROOMS_STORE_KEY);
-      if (!raw) return;
-      const rooms = JSON.parse(raw) as VirtualRoom[];
-      if (Array.isArray(rooms)) {
-        this.rooms = rooms.filter((r) => r && r.id && Array.isArray(r.members));
-      }
-    } catch {
-      /* a corrupt store just means no rooms */
-    }
   }
 
   // ---- networks / identity / roster -------------------------------
@@ -10667,13 +10150,7 @@ class AppStore {
     if (this.isCecCustomer(node.id) || this.cecGrantList.some(g => sameMachine(g.technician, node.id))) return "Support connection";
     if (node.claimable) return "Ready to claim";
     if (this.rememberedDevices.some((id) => sameMachine(id, node.id))) return "Saved by you";
-    if (
-      this.rooms.some(
-        (room) =>
-          (!!room.owner && sameMachine(room.owner, node.id)) ||
-          room.members.some((member) => sameMachine(member, node.id)),
-      )
-    ) return "Chat member";
+    if (this.calls.some(c => c.members.some(id => sameMachine(id, node.id)))) return "Active call";
     if (
       this.catalog.nodes.some(
         (candidate) =>

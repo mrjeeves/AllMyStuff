@@ -39,7 +39,7 @@ test("popouts see both accepts during startup and an older snapshot cannot undo 
   };
   server = await createServer({ optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, watch: null } });
   const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
-  for (const method of ["loadRooms", "loadCec", "checkUpdates", "loadIdentity", "refreshNetworks", "syncMeshGraph"]) {
+  for (const method of ["loadCec", "checkUpdates", "loadIdentity", "refreshNetworks", "syncMeshGraph"]) {
     app[method] = () => {};
   }
   app.hydrateFromBackend = () => {

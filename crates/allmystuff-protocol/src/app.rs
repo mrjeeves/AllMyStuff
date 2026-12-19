@@ -43,10 +43,8 @@ pub const CHANNEL_MEDIA: &str = "allmystuff/media/v1";
 /// presence, and converges by version the same way a mesh roster does.
 pub const CHANNEL_OWNED: &str = "allmystuff/owned/v1";
 
-/// Typed-channel name for **virtual rooms** — the lightweight membership +
-/// chat plane of a room (the media itself rides ordinary routes). Only
-/// peers that advertise [`FEATURE_ROOMS`] subscribe; an older peer never
-/// sees the channel, so the whole plane is additive.
+/// Signaling, presence, in-call chat and file offers for Chat calls.
+/// Keep the original channel name for peers advertising [`FEATURE_ROOMS`].
 pub const CHANNEL_ROOMS: &str = "allmystuff/rooms/v1";
 /// Hybrid-encrypted persistent Chat. Keep plaintext v1 traffic on a
 /// different channel so an older peer cannot silently downgrade a chat.
@@ -159,10 +157,8 @@ pub const FEATURE_TERMINAL: &str = "terminal";
 /// a files route to nodes that advertise this.
 pub const FEATURE_FILES: &str = "files";
 
-/// Feature tag a node advertises in [`NodeProfile::features`] when it
-/// speaks the virtual-rooms plane ([`CHANNEL_ROOMS`]): room invites, join /
-/// leave presence, and chat. The room UI badges members without it (an
-/// older build) so nobody wonders why a message went unanswered.
+/// Feature advertised for Chat call signaling over [`CHANNEL_ROOMS`].
+/// Older peers without this feature cannot join the call.
 pub const FEATURE_ROOMS: &str = "rooms";
 
 /// The peer accepts Opus on the audio track for source-initiated room
@@ -581,23 +577,9 @@ pub struct SharedEntry {
     pub size: u64,
 }
 
-/// One message of the virtual-rooms plane, carried on [`CHANNEL_ROOMS`].
-/// A room itself is a lightweight, user-minted thing — a stable id, a
-/// cosmetic name, and a member list — and every message restates the id
-/// and name so a receiver can render a room it has never heard of (an
-/// invite that raced a chat line, a member that reinstalled). The media
-/// of a room (mic, screen share, …) is **not** here: those are ordinary
-/// routes, proposed and authorized exactly like any other connection.
-///
-/// A room is **hosted by its maker**: the id is minted under the maker's
-/// canonical device id (`room:{owner}:{nonce}`), and the room's control
-/// plane — its roster and name (the [`RoomEvent::Invite`] replacement) and
-/// its end of life ([`RoomEvent::Close`]) — is honoured only from that
-/// host (the mesh authenticates senders, so this is a real check, not a
-/// label). Members talk to each other directly for everything streamed
-/// (join/leave presence, chat, the media routes) — nothing flows *through*
-/// the host — and a room is stream-only: nothing is stored, and any future
-/// history would live with the host.
+/// Call signaling over the existing [`CHANNEL_ROOMS`] channel. The signed
+/// Chat invitation carries the session ID. Only the authenticated host
+/// may restate the roster or end the call. Media uses live routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomMessage {
     /// The room's stable id (minted by its creator).
@@ -610,86 +592,25 @@ pub struct RoomMessage {
     pub event: RoomEvent,
 }
 
-/// How a room admits a machine that asks to join ([`RoomEvent::Knock`])
-/// without holding an invite. The host states it on every
-/// [`RoomEvent::Invite`]; only the host ever enforces it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum RoomAccess {
-    /// Anyone on a shared mesh who knocks with the room's id is admitted
-    /// automatically — the id *is* the invite.
-    Open,
-    /// The host admits each knock by hand. The default, and what an older
-    /// host's invites (no field on the wire) read as.
-    #[default]
-    Invite,
-}
-
-// Lenient decode: an access mode a newer host introduced that this build
-// doesn't recognise reads as the *safe* default (invite-only) rather than
-// failing the whole `Invite` message — so a future access policy can never
-// stop an older member from learning about (and being listed in) the room.
-// `#[serde(other)]` isn't available on a string-valued enum, so this is the
-// hand-rolled equivalent.
-impl<'de> Deserialize<'de> for RoomAccess {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Ok(match String::deserialize(d)?.as_str() {
-            "open" => RoomAccess::Open,
-            _ => RoomAccess::Invite,
-        })
-    }
-}
-
-/// The events of a room's membership + chat plane.
+/// Events for the lifetime of a Chat call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RoomEvent {
-    /// "You're in this room." Sent by the **host** on creation and on
-    /// every roster or name change, carrying the full member list —
-    /// replacement semantics, so removals propagate (a member that's no
-    /// longer listed drops the room). Receivers ignore invites for a
-    /// known room from anyone but its host. Once received, the room stays
-    /// on the member's device like a roster slot — it's listed (and can be
-    /// rejoined) until the host removes them or closes the room.
-    Invite {
-        members: Vec<NodeId>,
-        /// How the room treats knocks. Absent on an older host's invites
-        /// (`default`), which reads as invite-only — never more open.
-        #[serde(default)]
-        access: RoomAccess,
-    },
+    /// The host responds to a participant or removes one by replacing
+    /// the roster. Older clients default missing access to invite-only.
+    Invite { members: Vec<NodeId> },
     /// The sender opened the room — they're present in the call now.
     Join,
     /// The sender left the room (hung up).
     Leave,
     /// A chat line from the sender.
     Chat { text: String },
-    /// The **host** closed the room for everyone — members drop it.
-    /// (From anyone else it's ignored. An older build doesn't know the
-    /// kind and drops the whole message: it just keeps a dead room
-    /// listed until the user forgets it locally.)
+    /// The host ended this call.
     Close,
-    /// "May I join?" — sent **to the host** by a machine holding the
-    /// room's id but no invite (the id was shared out-of-band and pasted
-    /// into the rooms UI). An [`RoomAccess::Open`] host admits at once by
-    /// re-stating the roster (an [`RoomEvent::Invite`] listing the
-    /// knocker); an invite-only host surfaces it for a human to admit or
-    /// deny. An older host drops the whole message — the knock simply
-    /// goes unanswered, like knocking on a door nobody's behind.
+    /// Request a roster from the host after selecting Join in Chat.
     Knock,
     /// The host's "no" to a knock, so the asker isn't left waiting.
     Deny,
-    /// Converge duplicate two-person rooms onto `into`. Either participant may
-    /// send this, but receivers accept it only when both the old and replacement
-    /// rosters are exactly that authenticated pair and `into` is the
-    /// deterministic lowest room id. Carrying the replacement roster lets an
-    /// offline peer repair a missed invite and still converge on reconnect.
-    Merge {
-        into: String,
-        members: Vec<NodeId>,
-        #[serde(default)]
-        access: RoomAccess,
-    },
     /// A member tells the **host** the files it's currently offering into
     /// the room's Shared Files area — replacement semantics (the member's
     /// full current list each time). The host aggregates every member's
@@ -2524,19 +2445,16 @@ mod tests {
             name: "Movie night".into(),
             event: RoomEvent::Invite {
                 members: vec!["a".into(), "b".into()],
-                access: RoomAccess::Open,
             },
         };
         let j = serde_json::to_value(&m).unwrap();
-        assert_eq!(j["access"], "open");
+        assert!(j.get("access").is_none());
         let back: RoomMessage = serde_json::from_str(&j.to_string()).unwrap();
         assert_eq!(m, back);
     }
 
     #[test]
-    fn room_invite_without_access_reads_invite_only() {
-        // An older host's invite carries no `access` — it must never read
-        // as more open than the host meant.
+    fn call_roster_without_access_still_decodes() {
         let json = r#"{ "room": "room:abc", "name": "Movie night",
                         "kind": "invite", "members": ["a"] }"#;
         let m: RoomMessage = serde_json::from_str(json).unwrap();
@@ -2544,7 +2462,6 @@ mod tests {
             m.event,
             RoomEvent::Invite {
                 members: vec!["a".into()],
-                access: RoomAccess::Invite,
             }
         );
     }
@@ -2565,21 +2482,12 @@ mod tests {
     }
 
     #[test]
-    fn room_merge_round_trips_the_canonical_room() {
-        let m = RoomMessage {
-            room: "room:b:duplicate".into(),
-            name: "Alex + Casey".into(),
-            event: RoomEvent::Merge {
-                into: "room:a:canonical".into(),
-                members: vec!["a".into(), "b".into()],
-                access: RoomAccess::Invite,
-            },
-        };
-        let j = serde_json::to_value(&m).unwrap();
-        assert_eq!(j["kind"], "merge");
-        assert_eq!(j["into"], "room:a:canonical");
-        let back: RoomMessage = serde_json::from_value(j).unwrap();
-        assert_eq!(back, m);
+    fn retired_room_merge_is_ignored() {
+        let event: RoomEvent = serde_json::from_value(serde_json::json!({
+            "kind": "merge", "into": "room:host:old", "members": ["host", "guest"]
+        }))
+        .unwrap();
+        assert_eq!(event, RoomEvent::Unknown);
     }
 
     #[test]
@@ -2778,20 +2686,19 @@ mod tests {
     }
 
     #[test]
-    fn unknown_room_access_reads_as_invite_only() {
-        // A future access policy must never stop an older member learning of
-        // the room: it falls back to the safe (most restrictive) default.
-        let v = serde_json::json!({
-            "kind": "invite", "members": [], "access": "knock_with_password"
-        });
-        let m: RoomEvent = serde_json::from_value(v).expect("unknown access must not error");
-        assert!(matches!(
-            m,
-            RoomEvent::Invite {
-                access: RoomAccess::Invite,
-                ..
-            }
-        ));
+    fn old_open_room_access_cannot_reenable_open_admission() {
+        for access in ["open", "invite", "knock_with_password"] {
+            let event: RoomEvent = serde_json::from_value(serde_json::json!({
+                "kind": "invite", "members": ["host"], "access": access
+            }))
+            .unwrap();
+            assert_eq!(
+                event,
+                RoomEvent::Invite {
+                    members: vec!["host".into()]
+                }
+            );
+        }
     }
 
     #[test]

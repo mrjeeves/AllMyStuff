@@ -95,6 +95,7 @@
     app.isKvm(n) && n.kvm?.attachedTo ? [canonicalNodeId(n.kvm.attachedTo)] : [])));
   const hasKvm = (n: MeshNode) => kvmHosts.has(canonicalNodeId(app.isMe(n.id) ? app.localId : n.id));
   const isOnline = (n: MeshNode) => n.online;
+  const attachedTo = (n: MeshNode) => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined;
 
   // Remote roles label the roster. They never grant local fleet membership.
   const controls = createControls(() => fleetGroups.map(g => ({
@@ -195,16 +196,24 @@
   });
   const roomBandHeight = $derived(roomGrid.height);
 
-  const gridLayout = $derived(fleetGrid(fleetGroups, {
-    width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
-    top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
-    isOwner: n => roleFor(n) === "owner",
-    attachedTo: n => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined,
-    collapsed: folded, online: isOnline, hasKvm, expandedOffline, statusHeight,
-  }));
+  // Fold through the same grid as a manual collapse. Keep the measured cards
+  // mounted under the headers so the source retains pointer capture and the
+  // original layout is ready when the drag ends.
+  let nodeDrag = $state<{ id: string; pointer: number; sx: number; sy: number; moved: boolean } | null>(null);
+  const sharing = $derived(!!nodeDrag?.moved);
+  function gridFor(collapsed: ReadonlySet<string>) {
+    return fleetGrid(fleetGroups, {
+      width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
+      top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
+      isOwner: n => roleFor(n) === "owner",
+      attachedTo, collapsed, online: isOnline, hasKvm, expandedOffline, statusHeight,
+    });
+  }
 
+  const gridLayout = $derived(gridFor(folded));
+  const visibleGrid = $derived(sharing ? gridFor(new Set(fleetGroups.map(g => g.key))) : gridLayout);
   const layout = $derived(isList ? [] : gridLayout.placed);
-  const sections = $derived(isList ? [] : gridLayout.sections);
+  const sections = $derived(isList ? [] : visibleGrid.sections);
 
   // ---- list view --------------------------------------------------------
   //
@@ -379,7 +388,7 @@
   // ---- pan / zoom / select ------------------------------------------
   //
   // Matching every graph and design tool: right-drag pans, left-drag on empty
-  // space marquee-selects, and a left-drag from one device onto another opens
+  // space marquee-selects, and a left-drag from a device onto a fleet opens
   // the share builder. A plain left-click still selects a single device.
   let zoom = $state(1);
 
@@ -398,12 +407,13 @@
     if (!scroller) return;
     scrollLeft = scroller.scrollLeft;
     scrollTop = scroller.scrollTop;
+    if (sharing) updateDropTarget();
   }
 
   // Scroll the scaled grid and keep it centred at low zoom.
   const centreX = $derived(Math.max(0, (width - width * zoom) / 2));
   const stageW = $derived(Math.max(width, width * zoom));
-  const stageH = $derived(isList ? 0 : gridLayout.height * zoom);
+  const stageH = $derived(isList ? 0 : visibleGrid.height * zoom);
   const offX = $derived(centreX - scrollLeft);
   const offY = $derived(-scrollTop);
   const layerTransformCss = $derived('translate(' + centreX + 'px, 0px) scale(' + zoom + ')');
@@ -495,7 +505,7 @@
     function onKey(e: KeyboardEvent) {
       // The list scrolls, it doesn't scale — leave the zoom shortcut to the
       // graph views (mirrors the `isList` bail-out in `onWheel`).
-      if (!hovering || isList || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (!hovering || isList || sharing || !(e.ctrlKey || e.metaKey) || e.altKey) return;
       if (e.key === "-" || e.key === "_") {
         e.preventDefault();
         void applyZoom(width / 2, height / 2, zoom / 1.2);
@@ -545,30 +555,35 @@
     return app.selectedNodeId === id || selectedIds.has(id) || marqueeHits.has(id);
   }
 
-  // Keep the original layer mounted for pointer capture and exact scroll
-  // restoration. A compact fleet list replaces it for the duration of a drag.
-  let nodeDrag = $state<{ id: string; pointer: number; sx: number; sy: number; moved: boolean } | null>(null);
   let dragOverSection = $state<string | null>(null);
   let dragLabel = $state("");
   let dragPos = $state<{ x: number; y: number } | null>(null);
-  const dropTargets = $derived.by(() => {
-    if (!nodeDrag?.moved) return [];
-    const recipients = new Map(app.shareFleetOptions().map(r => [r.key, r.nodeId]));
-    return fleetGroups.map(group => {
-      return { ...group, receiver: recipients.get(group.key) };
-    });
-  });
-  const dropTargetLabel = $derived(dropTargets.find(g => g.key === dragOverSection)?.label);
+  let dragScrollTop = 0;
+  const dropTarget = $derived(sharing && sections.find(s => s.key === dragOverSection));
+  const recipients = $derived(sharing ? app.shareFleetOptions() : []);
+  const hasRecipient = $derived(recipients.some(r => r.key === dragOverSection));
 
   function cancelDrag() {
+    const sc = scroller;
+    if (sharing && sc) {
+      // Folding can clamp the scroll offset. Restore it after the full stage
+      // height is back, including on Escape, blur and lost capture.
+      const top = dragScrollTop;
+      void tick().then(() => { if (sc === scroller && !sharing) sc.scrollTop = top; });
+    }
     nodeDrag = null;
     dragOverSection = null;
     dragPos = null;
   }
-  function fleetUnder(e: PointerEvent) {
-    return document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-drop-fleet]")?.dataset.dropFleet ?? null;
+  function fleetUnder(x: number, y: number) {
+    const section = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-section-key]");
+    return section && scroller?.contains(section) ? section.dataset.sectionKey ?? null : null;
   }
-
+  function updateDropTarget() {
+    if (!sharing || !canvas || !dragPos) return;
+    const rect = canvas.getBoundingClientRect();
+    dragOverSection = fleetUnder(rect.left + dragPos.x, rect.top + dragPos.y);
+  }
 
   function canvasPoint(e: PointerEvent): { x: number; y: number } {
     const r = canvas?.getBoundingClientRect();
@@ -577,7 +592,7 @@
 
   function onWheel(e: WheelEvent) {
     // The list owns its own native scroll — the canvas never zooms there.
-    if (isList || nodeDrag?.moved) return;
+    if (isList || sharing) return;
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const rect = canvas?.getBoundingClientRect();
@@ -657,7 +672,7 @@
     e.preventDefault();
   }
 
-  // ---- drag one device onto another → open the share builder ----------
+  // ---- drag an owned device onto a fleet → open the share builder -----
   function onNodePointerDown(e: PointerEvent, n: MeshNode) {
     // A list row selects on click. Leave scrolling to the browser.
     if (mobile || isList) return;
@@ -679,11 +694,12 @@
     if (!app.isMyDevice(n.id) || app.isKvm(n)) return;
     if (!nodeDrag.moved) {
       if (Math.hypot(e.clientX - nodeDrag.sx, e.clientY - nodeDrag.sy) < 6) return;
+      dragScrollTop = scroller?.scrollTop ?? 0;
       nodeDrag.moved = true;
-      void tick().then(() => { if (nodeDrag?.moved) dragOverSection = fleetUnder(e); });
+      void tick().then(updateDropTarget);
     }
     dragPos = canvasPoint(e);
-    dragOverSection = fleetUnder(e);
+    dragOverSection = fleetUnder(e.clientX, e.clientY);
   }
   function onNodePointerUp(e: PointerEvent, n: MeshNode) {
     // Phone and list: the tap's click event selects / completes connect —
@@ -698,11 +714,15 @@
     }
     if (!nodeDrag || nodeDrag.id !== n.id || nodeDrag.pointer !== e.pointerId) return;
     const moved = nodeDrag.moved;
-    const key = moved && fleetUnder(e);
-    const group = dropTargets.find(g => g.key === key);
+    const key = moved && fleetUnder(e.clientX, e.clientY);
+    const group = sections.find(s => s.key === key);
     cancelDrag();
     if (moved) {
       if (!group || !app.isMyDevice(n.id)) return;
+      if (group.key === "mine") {
+        app.toast("info", "This device is already in your fleet. Choose another fleet to share with.");
+        return;
+      }
       // Resolve the destination again at release. Unknown or unconnected
       // fleets must never silently pick one of their devices.
       const receiver = app.shareFleetOptions().find(r => r.key === group.key);
@@ -910,21 +930,33 @@
   // Delegate once so the graph never needs a listener or timer per icon.
   let tip = $state<{ label: string; left: number; top: number; above: boolean } | null>(null);
   function instantTips(root: HTMLElement) {
-    function hide() { tip = null; }
+    // Removing a focused button fires focusout synchronously during Svelte's
+    // render. Commit tooltip changes after that render, before the next paint.
+    let active: HTMLElement | null = null;
+    function hide() {
+      if (!active) return;
+      active = null;
+      queueMicrotask(() => { if (!active && root.isConnected) tip = null; });
+    }
     function show(event: Event) {
       if (event instanceof PointerEvent && event.pointerType === "touch") return;
       const button = (event.target as Element).closest<HTMLElement>("[data-tip]");
       if (!button?.dataset.tip || (event.type === "focusin" && !button.matches(":focus-visible"))) return;
-      const rect = button.getBoundingClientRect();
-      const above = rect.top > 64;
-      tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
-        top: above ? rect.top - 6 : rect.bottom + 6, above };
+      active = button;
+      queueMicrotask(() => {
+        if (active !== button || !root.contains(button) || !button.dataset.tip) return;
+        const rect = button.getBoundingClientRect();
+        const above = rect.top > 64;
+        tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
+          top: above ? rect.top - 6 : rect.bottom + 6, above };
+      });
     }
     root.addEventListener("pointerover", show);
     root.addEventListener("focusin", show);
     const dismiss = ["pointerout", "focusout", "pointerdown", "keydown", "scroll"];
     for (const name of dismiss) window.addEventListener(name, hide, true);
     return { destroy() {
+      active = null;
       root.removeEventListener("pointerover", show);
       root.removeEventListener("focusin", show);
       for (const name of dismiss) window.removeEventListener(name, hide, true);
@@ -1002,7 +1034,6 @@
     class:selected={isSelected(n.id)}
     class:armed={armed && targetable(n)}
     class:tinted={!!art.color}
-    class:dragging-node={nodeDrag?.id === n.id && nodeDrag.moved}
     class:grabbable={app.isMyDevice(n.id) && !app.isKvm(n) && !isList}
     class:offline={!n.online}
     data-node-id={n.id}
@@ -1263,7 +1294,7 @@
   <div
     class="scroller"
     class:hidden={isList}
-    class:sharing={nodeDrag?.moved}
+    class:sharing
     bind:this={scroller}
     onscroll={onScroll}
   >
@@ -1337,6 +1368,7 @@
         class="section"
         class:mine={s.key === "mine"}
         class:unknown={s.key === "unknown"}
+        class:dragover={s.key !== "mine" && dragOverSection === s.key}
         data-section-key={s.key}
         data-section-label={s.label}
         style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
@@ -1344,7 +1376,7 @@
       >
         <div class="section-header" style:height="{Math.ceil(42 * cardScale)-2}px">
           <button class="section-head"
-          aria-expanded={!folded.has(s.key)}
+          aria-expanded={!sharing && !folded.has(s.key)}
           onclick={() => folded.has(s.key) ? folded.delete(s.key) : folded.add(s.key)}>
           <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
             <path d="m2 4 4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none"/>
@@ -1428,12 +1460,13 @@
                 <span class="lg-count">{g.rows.length}</span>
               </header>
               <div class="list-rows">
-                {#each deviceBands(g.rows, isOnline, hasKvm, expandedOffline.has(g.key), !!listQueryNorm) as band (band.label)}
+                {#each deviceBands(g.rows, { online: isOnline, hasKvm, attachedTo,
+                  expanded: expandedOffline.has(g.key), searching: !!listQueryNorm }) as band (band.label)}
                   {#if g.key !== CLAIMABLE_KEY}
                     <div class="status-band">{@render bandLabel(band, g.key)}</div>
                   {/if}
                   {#if !band.collapsed || g.key === CLAIMABLE_KEY}
-                    {#each band.rows as n (n.id)}
+                    {#each band.hosts.flat() as n (n.id)}
                       {@render deviceCard(n, null)}
                     {/each}
                   {/if}
@@ -1453,23 +1486,13 @@
     ></div>
   {/if}
 
-  {#if nodeDrag?.moved && dragPos}
-    <div class="share-targets">
-      <strong>Share from {dragLabel}</strong>
-      {#each dropTargets as group (group.key)}
-        <div class="drop-row" class:dragover={dragOverSection === group.key}
-          data-drop-fleet={group.key} data-section-key={group.key}>
-          <span aria-hidden="true">▸</span>
-          <b>{group.label}</b>
-          <small>{group.rows.length} {group.rows.length === 1 ? "device" : "devices"}</small>
-          <span>{group.receiver ? "Share →" : "Choose recipient →"}</span>
-        </div>
-      {/each}
-    </div>
-    <div class="ghost" class:ready={!!dropTargetLabel} style="left: {dragPos.x}px; top: {dragPos.y}px;">
+  {#if sharing && dragPos}
+    <div class="ghost" class:ready={!!dropTarget && dropTarget.key !== "mine"} style="left: {dragPos.x}px; top: {dragPos.y}px;">
       <span class="ghost-card">🔗 {dragLabel}</span>
       <span class="ghost-tip">
-        {dropTargetLabel ? `New share → ${dropTargetLabel}` : "Drop on a fleet to share"}
+        {!dropTarget ? "Drop on another fleet to share"
+          : dropTarget.key === "mine" ? "Already in your fleet"
+          : hasRecipient ? `New share → ${dropTarget.label}` : "Choose recipient…"}
       </span>
     </div>
   {/if}
@@ -1727,15 +1750,15 @@
   .status-band::after { content:""; height:1px; flex:1; background:var(--line); }
   .band-toggle { pointer-events:auto; padding:0 .5em 0 0; min-height:28px; background:none; border:none; color:inherit; font:inherit; }
   .band-toggle:hover { color:var(--accent-ink); }
-  .scroller.sharing { opacity:0; pointer-events:none; }
-  .share-targets { position:absolute; inset:0; z-index:7; overflow:auto; display:flex; flex-direction:column;
-    padding:1rem; gap:.55em; cursor:grabbing; }
-  .drop-row { display:flex; align-items:center; gap:.75em; padding:.9em 1em; background:var(--surface);
-    border:1px solid var(--line-strong); border-radius:var(--r-md); }
-  .drop-row b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-  .drop-row small { color:var(--ink-soft); }
-  .drop-row span:last-child { color:var(--accent-ink); margin-left:auto; font-size:.85em; }
-  .drop-row.dragover { border-color:var(--accent); background:var(--accent-soft); }
+  /* Hidden cards must not extend the folded stage's scroll range. */
+  .scroller.sharing .stage { overflow: clip; }
+  .scroller.sharing .node, .scroller.sharing .edges { visibility: hidden; }
+  .scroller.sharing .section { pointer-events: auto; }
+  .section.dragover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+    background-color: var(--accent-soft);
+  }
   .section-header {
     position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
     font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
@@ -1920,18 +1943,8 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
   }
-  /* The device being dragged (the original stays in place; a ghost rides the
-     cursor), and the one it's hovering over — the share-drop target in the
-     sharing concept's violet. */
-  /* Your own devices are draggable (to start a share) — show the grab hand,
-     except in connect mode (tap to connect) or while already dragging. */
-  .node.grabbable:not(.armed):not(.dragging-node) {
-    cursor: grab;
-  }
-  .node.dragging-node {
-    opacity: 0.8;
-    cursor: grabbing;
-  }
+  .node.grabbable:not(.armed) { cursor: grab; }
+  .scroller.sharing, .scroller.sharing .node { cursor: grabbing; }
   .node.offline { background:#141321; }
   .node.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
   .node.tinted:not(.selected,.claimable,.armed) { border-color:var(--trim); }

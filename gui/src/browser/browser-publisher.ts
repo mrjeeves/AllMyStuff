@@ -31,7 +31,8 @@ function snapshot(files: File[]) {
 
 /** Only serve selected immutable File handles. No host paths, mutable directory
  * handles, inherited shares, or implicit grant to other members of a fleet. */
-export function createPublisher(id: string, name: () => string, send: Send, changed: (rows: PublishedFolder[]) => void) {
+export function createPublisher(id: string, name: () => string, send: Send,
+  changed: (rows: PublishedFolder[]) => void, inFleet: (peer: string) => boolean) {
   const publications = new Map<string, Publication>();
   const sessions = new Map<string, Session>();
   const local = id.split("-")[0];
@@ -100,12 +101,14 @@ export function createPublisher(id: string, name: () => string, send: Send, chan
     peers(next: Set<string>) {
       const prior = online;
       online = next;
+      for (const [key, pub] of publications) if (inFleet(pub.peer)) revoke(key);
       for (const [route,s] of sessions) if (!next.has(s.pub.peer)) sessions.delete(route);
       for (const peer of next) if (!prior.has(peer) && [...publications.values()].some(p=>p.peer===peer)) invite(peer);
     },
     publish(peer: string, label: string, files: File[]) {
+      if (!online.has(peer) || peer.split("-")[0] === local || inFleet(peer))
+        throw new Error("Choose a connected device outside your fleet.");
       const index = snapshot(files);
-      if (!online.has(peer) || peer === local) throw new Error("Choose a connected mesh device.");
       if (publications.size >= 16) throw new Error("Stop a share before adding another.");
       const key = "webro" + crypto.randomUUID().replaceAll("-", "");
       const capability = local + ":folder:" + key;

@@ -164,7 +164,7 @@ export function createBrowserRoutes(
   send: (peer: string, channel: string, payload: unknown) => boolean,
   state: (route: string, state: RouteLiveState, session?: string) => void,
   sharesChanged: () => void,
-  canBrowse: (peer: string) => boolean,
+  inFleet: (peer: string) => boolean,
   saveClipboard: (files: File[]) => void,
   callEvents: {
     link(peer: string): BrowserMeshSession | undefined;
@@ -252,6 +252,7 @@ export function createBrowserRoutes(
   }
 
   function handleShare(peer: string, message: WireControl, link?:string) {
+    if (canonical(peer) === canonical(identity) || inFleet(canonical(peer))) return;
     if (message.kind === "invite" && Array.isArray(message.grants)) {
       const grants = message.grants.filter(grant =>
         typeof grant?.id === "string" && typeof grant.label === "string" &&
@@ -505,7 +506,7 @@ export function createBrowserRoutes(
       if (room) return offerCall(room, from, to);
       if (routes.get("route:" + from + "→" + to)?.call) return null;
       const peer = canonical((media === "input" || media === "clipboard" ? to : from).split(":")[0]);
-      if (from.endsWith(":files") && !canBrowse(peer)) return null;
+      if (from.endsWith(":files") && !inFleet(peer)) return null;
       const kind = media === "audio" ? "audio"
         : (media === "display" || media === "video") &&
           typeof globalThis.HTMLVideoElement?.prototype?.requestVideoFrameCallback === "function" ? "video" : undefined;
@@ -620,10 +621,11 @@ export function createBrowserRoutes(
     directShares(link:string,peer:string,name:string,grants:Grant[]) {
       handleShare(peer,{kind:"invite",from:{name},grants},link);
     },
-    pruneDirectShares(links:import("../tauri").ConnectionState["links"]) {
+    pruneShares(links:import("../tauri").ConnectionState["links"], members: ReadonlySet<string>) {
       let dirty=false;
       for (const [peer,row] of Object.entries(shares)) {
-        if (row.link && !links.some(l=>l.id===row.link && l.remote.devices.some(d=>d.key===peer))) {
+        if (canonical(peer) === canonical(identity) || members.has(canonical(peer))
+          || (row.link && !links.some(l=>l.id===row.link && l.remote.devices.some(d=>d.key===peer)))) {
           delete shares[peer];
           dirty=true;
         }

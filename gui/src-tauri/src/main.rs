@@ -2434,23 +2434,78 @@ async fn local_file_preview(path: String) -> Result<LocalPreview, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(windows)]
+fn open_shell_item(path: &Path, reveal: bool) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            System::Com::{
+                CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED,
+            },
+            UI::{
+                Shell::{
+                    SHOpenFolderAndSelectItems, SHParseDisplayName, ShellExecuteExW,
+                    SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+                },
+                WindowsAndMessaging::SW_SHOWNORMAL,
+            },
+        },
+    };
+
+    // Explorer can hand off to an existing window and exit with code 1 on
+    // success. Ask the shell to open the item and use its actual result.
+    let select = if path == Path::new(RECYCLE_BIN_PARSE_NAME) {
+        false
+    } else {
+        std::fs::metadata(path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+            && reveal
+    };
+    let wide: Vec<u16> = shell_icon::shell_compatible_path(path)
+        .as_os_str()
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let mut item = std::ptr::null_mut();
+    // Keep the item ID list alive through the synchronous shell handoff.
+    let result = unsafe {
+        SHParseDisplayName(PCWSTR(wide.as_ptr()), None::<&IBindCtx>, &mut item, 0, None).and_then(
+            |()| {
+                if select {
+                    SHOpenFolderAndSelectItems(item, None, 0)
+                } else {
+                    ShellExecuteExW(&mut SHELLEXECUTEINFOW {
+                        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+                        fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+                        lpIDList: item.cast(),
+                        nShow: SW_SHOWNORMAL.0,
+                        ..Default::default()
+                    })
+                }
+            },
+        )
+    };
+    unsafe {
+        CoTaskMemFree(Some(item.cast()));
+        if initialized {
+            CoUninitialize();
+        }
+    }
+    result.map_err(|e| e.to_string())
+}
+
 fn launch_native(path: &Path, reveal: bool, application: Option<&Path>) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     if application.is_some() {
         return Err("Choosing an application is only available on macOS".into());
     }
     #[cfg(windows)]
-    let status = {
-        let mut command = std::process::Command::new("explorer.exe");
-        if path == Path::new(RECYCLE_BIN_PARSE_NAME) {
-            command.arg("shell:RecycleBinFolder");
-        } else if reveal && path.is_file() {
-            command.arg(format!("/select,{}", path.to_string_lossy()));
-        } else {
-            command.arg(path);
-        }
-        command.status()
-    };
+    {
+        open_shell_item(path, reveal)
+    }
     #[cfg(target_os = "macos")]
     {
         let mut command = std::process::Command::new("/usr/bin/open");
@@ -2491,7 +2546,7 @@ fn launch_native(path: &Path, reveal: bool, application: Option<&Path>) -> Resul
         };
         std::process::Command::new("xdg-open").arg(target).status()
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     status.map_err(|e| e.to_string()).and_then(|status| {
         if status.success() {
             Ok(())
@@ -6654,6 +6709,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn native_open_reports_missing_paths_without_opening_explorer() {
+        let path = std::env::current_exe().unwrap().join("missing-folder");
+        for reveal in [false, true] {
+            assert!(launch_native(&path, reveal, None).is_err());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens File Explorer in the interactive Windows session"]
+    fn native_open_accepts_explorer_folder_handoff() {
+        let folder = std::env::temp_dir();
+        launch_native(&folder, false, None).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]

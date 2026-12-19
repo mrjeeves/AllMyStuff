@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { browserProduct, consoleChannels, deviceCategory, systemLabel, actionBar, actionLabels, cardTargets, defaultArt, iconGroups, readAppearance } from "./device-map.ts";
 import { controlForDevice, verifiedControls } from "./fleet-controls.ts";
-import { fleetGrid } from "./fleet-grid.ts";
+import { deviceBands, fleetGrid } from "./fleet-grid.ts";
 
 test("the action strip is a prefix of permitted actions, regardless of width", () => {
   const order = ["palette", "chat", "share", "remote", "power", "wifi", "sites", "link", "terminal",
@@ -111,15 +111,68 @@ test("fleet status rows keep offline KVM hosts visible and fold only the fourth 
   });
   const folded = grid(rows);
   assert.deepEqual(folded.sections[0].bands.map(b => [b.label,b.count,b.collapsed]), [
-    ["Online",2,false], ["Offline · KVM attached",1,false], ["Offline",4,true],
+    ["Online",1,false], ["Offline · KVM attached",2,false], ["Offline",4,true],
   ]);
-  assert.deepEqual(folded.placed.map(p => p.node.id), ["self","kvm","box"]);
+  assert.deepEqual(folded.placed.map(p => p.node.id), ["self","box","kvm"]);
+  assert.equal(folded.sections[0].online, 2); // KVM is still online.
+  assert.equal(folded.placed[1].top, folded.placed[2].top);
+  assert.ok(folded.placed[2].x > folded.placed[1].x);
   assert.equal(grid(rows.slice(0,-1)).placed.length, 6);
   assert.equal(grid(rows.slice(0,1)).sections[0].bands.length, 1);
   const open = grid(rows, ["home"]);
   assert.equal(open.placed.length, rows.length);
   assert.ok(open.height > folded.height);
   assert.ok(open.placed.every(p => p.top + 110 <= open.sections[0].h));
+});
+
+test("offline KVM pairs wrap together and use the right column whenever two cards fit", () => {
+  const rows = ["k2", "k1", "pc1", "pc2", "backup"].map(id => ({ id }));
+  const links = { k1: "pc1", k2: "pc2", backup: "pc1" };
+  const options = {
+    online: n => n.id === "k1", attachedTo: n => links[n.id],
+    cardWidth: 160, minHeight: 100, heights: new Map([["k1", 130], ["pc2", 260]]),
+    headerHeight: 40, top: 0, statusHeight: 30,
+  };
+  const groups = [{ key: "mine", label: "Home", rows }];
+  const list = deviceBands(rows, options);
+  assert.deepEqual(list[0].hosts.flat().map(n => n.id), ["pc1", "k1", "backup", "pc2", "k2"]);
+  // The first two-column layout starts at 2 * 160 + 12 gap + 56 margins.
+  for (const width of [280, 387, 388, 560, 732, 1110]) {
+    const { placed, sections } = fleetGrid(groups, { ...options, width });
+    assert.equal(placed.length, rows.length);
+    assert.equal(sections[0].bands.length, 1);
+    assert.equal(sections[0].online, 1);
+    const find = id => placed.find(p => p.node.id === id);
+    for (const [kvm, pc] of [["k1", "pc1"], ["k2", "pc2"]]) {
+      const host = find(pc), control = find(kvm);
+      if (width >= 388) {
+        assert.equal(host.top, control.top);
+        assert.ok(Math.abs(control.x - host.x - host.width - 12) < 1e-6);
+      } else {
+        assert.equal(host.x, control.x);
+        assert.equal(control.top, host.top + (options.heights.get(pc) ?? 100) + 12);
+      }
+    }
+    assert.equal(find("backup").x, find("k1").x);
+    assert.equal(find("backup").top, find("k1").top + 130 + 12);
+    if (width < 732) assert.ok(find("pc2").top > find("backup").top + 100);
+    else assert.equal(find("pc2").top, find("pc1").top);
+    assert.ok(find("pc2").top + 260 < sections[0].h);
+  }
+});
+
+test("KVMs stay in their own fleet and return to normal bands when a host reconnects", () => {
+  const host = { id: "pc", online: false }, kvm = { id: "kvm", online: true };
+  const options = { online: n => n.online, hasKvm: n => n === host,
+    attachedTo: n => n === kvm ? host.id : undefined };
+  const bands = rows => deviceBands(rows, options).map(b => [b.label, b.hosts.flat().map(n => n.id)]);
+  assert.deepEqual(bands([kvm]), [["Online", ["kvm"]]]);
+  assert.deepEqual(bands([host]), [["Offline · KVM attached", ["pc"]]]);
+  assert.deepEqual(bands([kvm, host]), [["Offline · KVM attached", ["pc", "kvm"]]]);
+  host.online = true;
+  assert.deepEqual(bands([host, kvm]), [["Online", ["pc", "kvm"]]]);
+  kvm.online = false;
+  assert.deepEqual(bands([host, kvm]), [["Online", ["pc"]], ["Offline", ["kvm"]]]);
 });
 
 test("owners lead the fleet and its hosts keep their KVMs across resizes", () => {

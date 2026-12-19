@@ -397,7 +397,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       state(value,peers) {
         app.direct = value;
         directPeers = peers;
-        remote?.pruneDirectShares(value.links);
+        remote?.pruneShares(value.links, app.fleetMemberIds);
         updateCatalog();
         reconcileSessionAccess();
       },
@@ -459,7 +459,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         site.scheme === "http" && site.port === port && site.id === "tcp:" + port &&
         (target === "home" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
     });
-    app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer, rows => app.webShares = rows);
+    app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer,
+      rows => app.webShares = rows, peer => app.isFleetMember(peer));
     app.webPublisher.peers(new Set(app.webPeers));
     const ledger = createLedger((peer, channel, data) => app.browserFleet?.send(peer, channel, data) ?? false);
     app.webLedger = ledger;

@@ -12,6 +12,7 @@
   }
   let selected = $state.raw<File[]>([]);
   let recipient = $state("");
+  const recipients = $derived(app.webPeers.filter(peer => !app.isMe(peer) && !app.isFleetMember(peer)));
   let error = $state("");
   let picking = $state(false);
   const label = $derived(selected[0]?.webkitRelativePath.split("/")[0] || (selected.length === 1 ? selected[0].name : selected.length + " files"));
@@ -38,14 +39,14 @@
     <div>
       <select aria-label="Share with device" bind:value={recipient}>
         <option value="">Choose a connected device</option>
-        {#each app.webPeers as peer}
+        {#each recipients as peer}
           <option value={peer}>{recipientName(peer)} · {peer.slice(0,8)}</option>
         {/each}
       </select>
       <label class="btn">Choose files<input type="file" multiple onchange={e=>pick(e.currentTarget)} /></label>
       <label class="btn">Choose folder<input type="file" multiple webkitdirectory onchange={e=>pick(e.currentTarget)} /></label>
       {#if selected.length}<span>{label} · {selected.length} selected</span>{/if}
-      <button class="btn" disabled={!selected.length || !app.webPeers.includes(recipient)} onclick={share}>Share read-only</button>
+      <button class="btn" disabled={!selected.length || !recipients.includes(recipient)} onclick={share}>Share read-only</button>
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
   {/if}

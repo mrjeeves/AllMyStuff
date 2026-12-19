@@ -1,0 +1,95 @@
+// Run against the desktop UI's built-in demo fleet, without a live node.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+
+test("drag-to-share folds the existing graph, restores it and targets the selected fleet", async t => {
+  const server = await createServer({
+    root: fileURLToPath(new URL(".", import.meta.url)),
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+    optimizeDeps: { entries: ["index.html"] },
+  });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.AMS_TEST_BROWSER || "chrome" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1320, height: 825 } });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(server.resolvedUrls.local[0]);
+  await page.locator('button[title="Devices"]').click();
+
+  const graph = page.locator(".device-map .scroller");
+  const source = graph.locator('.node[data-node-id="this"]');
+  const target = graph.locator('.section[data-section-key="fleet:person:alex"]');
+  const unknown = graph.locator('.section.unknown .section-head');
+  await unknown.click();
+  await graph.evaluate(el => el.scrollTop = 100);
+  const header = await target.locator(".section-head").elementHandle();
+  async function drag(destination = header) {
+    const box = await source.boundingBox();
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, box.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(x + 15, box.y + 5);
+    await source.waitFor({ state: "hidden" });
+    assert.equal(await graph.locator('.section-head[aria-expanded="true"]').count(), 0);
+    assert(await header.isVisible());
+    const dest = await destination.boundingBox();
+    await page.mouse.move(dest.x + dest.width / 2, dest.y + dest.height / 2);
+    if (destination === header) await graph.locator('.section.dragover[data-section-key="fleet:person:alex"]').waitFor();
+  }
+  await drag();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await source.waitFor();
+  assert.equal(await unknown.getAttribute("aria-expanded"), "false");
+  assert.equal(await graph.evaluate(el => el.scrollTop), 100);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+
+  await drag(graph.locator(".section.mine .section-head"));
+  assert.equal(await graph.locator(".section.dragover").count(), 0);
+  assert.match(await page.locator(".ghost-tip").innerText(), /already in your fleet/i);
+  await page.mouse.up();
+  await source.waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+
+  await drag();
+  await page.mouse.up();
+  const share = page.getByRole("dialog");
+  assert.equal(await share.getByLabel("Share from").inputValue(), "this");
+  assert.equal(await share.getByLabel("Share with").inputValue(), "alex");
+  // Removing a focused control during the dialog teardown must not cause
+  // the graph's delegated tooltip listener to mutate state mid-render.
+  await share.getByRole("button", { name: "Close", exact: true }).click();
+  await share.waitFor({ state: "hidden" });
+  assert.deepEqual(errors, []);
+  assert.equal(await page.locator("#fatal-overlay").count(), 0);
+  await source.waitFor();
+  assert.equal(await unknown.getAttribute("aria-expanded"), "false");
+  assert.equal(await graph.evaluate(el => el.scrollTop), 100);
+
+  await t.test("Support shortcuts go straight to the Support page", async () => {
+    page.setDefaultTimeout(6000);
+    await source.locator('[data-tip="Support"]').click();
+    await page.locator(".support-workspace").waitFor();
+    await page.getByRole("button", { name: "This Device", exact: true }).click();
+    await page.getByRole("button", { name: "Device settings" }).click();
+    await page.getByRole("menuitem", { name: "Support", exact: true }).click();
+    await page.locator(".support-workspace").waitFor();
+
+    // The same graph action moves into the gear menu on touch screens.
+    const touch = await browser.newPage({ hasTouch: true });
+    touch.setDefaultTimeout(6000);
+    touch.on("pageerror", error => errors.push(error.message));
+    await touch.goto(server.resolvedUrls.local[0]);
+    await touch.locator('button[title="Devices"]').click();
+    await touch.locator('.node[data-node-id="this"] .node-gear').click();
+    await touch.getByRole("menuitem", { name: "Support", exact: true }).click();
+    await touch.locator(".support-workspace").waitFor();
+    await touch.close();
+    assert.deepEqual(errors, []);
+  });
+});

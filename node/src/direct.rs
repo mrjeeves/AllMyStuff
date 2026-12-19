@@ -449,6 +449,36 @@ impl Connections {
         Ok(Some(Installed::Routes(updated)))
     }
 
+    // A newly claimed sibling can still be in an older external roster.
+    // Preserve the external anchor and its other members. Anchor changes
+    // retire the route through direct_remove, never by promoting a sibling.
+    fn prune_members(&self, own: &HashSet<String>) -> Result<bool, String> {
+        let mut st = self.inner.lock();
+        let mut changed = false;
+        for entries in st.mesh_sources.values_mut() {
+            entries.retain_mut(|entry| {
+                let n = entry.nodes.len();
+                let kept = crate::shares::external_audience(&entry.person, &mut entry.nodes, own);
+                changed |= !kept || n != entry.nodes.len();
+                kept
+            });
+        }
+        let mut next = st.saved.clone();
+        let mut edited = false;
+        for link in &mut next.links {
+            if !own.contains(&link.remote.anchor) {
+                let n = link.remote.devices.len();
+                link.remote.devices.retain(|d| !own.contains(&d.key));
+                edited |= n != link.remote.devices.len();
+            }
+        }
+        if edited {
+            self.save(&next)?;
+            st.saved = next;
+        }
+        Ok(changed || edited)
+    }
+
     fn remove(&self, id: &str) -> Result<Option<Link>, String> {
         let mut st = self.inner.lock();
         let mut next = st.saved.clone();
@@ -1037,6 +1067,14 @@ impl Mesh {
         if link.local.key != fleet_key(self.fleet_network_id().as_deref(), &me) {
             return Err("The local fleet changed. Connect again.".into());
         }
+        if link
+            .remote
+            .devices
+            .iter()
+            .any(|d| self.sender_may_control(&d.key))
+        {
+            return Err("That device is already in your fleet".into());
+        }
         if let Some(change) = self.direct.add(&link, &me, Some(&self.shares))? {
             self.emit_snapshot();
             match change {
@@ -1100,7 +1138,42 @@ impl Mesh {
         });
     }
 
+    // Same trust inputs as sender_may_control. Never prune based on an
+    // advertised owner, a display label, or an external management grant.
+    fn share_members(&self) -> HashSet<String> {
+        let mut own: HashSet<_> = self
+            .fleet_siblings()
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+        for id in [self.local_node_id(), self.ownership.owner()]
+            .into_iter()
+            .flatten()
+        {
+            own.insert(pubkey_part(&id).to_owned());
+        }
+        own
+    }
+
+    pub(super) fn reconcile_share_membership(&self) {
+        let own = self.share_members();
+        let mut changed = false;
+        for result in [
+            self.shares.remove_self_shares(&own),
+            self.direct.prune_members(&own),
+        ] {
+            match result {
+                Ok(edited) => changed |= edited,
+                Err(err) => tracing::warn!("Cannot reconcile fleet shares: {err}"),
+            }
+        }
+        if changed {
+            self.emit_snapshot();
+        }
+    }
+
     async fn direct_refresh(self: &Arc<Self>) {
+        self.reconcile_share_membership();
         let Ok(me) = self.direct_me() else { return };
         let links = self.direct.links();
         if links.is_empty() {
@@ -1119,7 +1192,9 @@ impl Mesh {
         };
         for mut link in links {
             let manager = link.local.anchor == me;
-            if link.local.key != fleet_key(network.as_deref(), &link.local.anchor)
+            if self.sender_may_control(&link.remote.anchor)
+                || signed.contains(&link.remote.anchor)
+                || link.local.key != fleet_key(network.as_deref(), &link.local.anchor)
                 || (!signed.is_empty()
                     && (!signed.contains(&me) || !signed.contains(&link.local.anchor)))
             {
@@ -1156,7 +1231,13 @@ impl Mesh {
         self.direct_refresh().await;
         let Ok(me) = self.direct_me() else { return };
         for l in self.direct.links() {
-            if l.valid(&me) {
+            if l.valid(&me)
+                && !l
+                    .remote
+                    .devices
+                    .iter()
+                    .any(|d| self.sender_may_control(&d.key))
+            {
                 if let Err(e) =
                     self.shares
                         .bind_fleet(&l.remote.recipient(), &l.remote.audience(), &[])
@@ -1443,6 +1524,14 @@ impl Mesh {
         grants: Vec<Grant>,
     ) -> Result<(), String> {
         let me = self.direct_me()?;
+        if link
+            .remote
+            .devices
+            .iter()
+            .any(|d| self.sender_may_control(&d.key))
+        {
+            return Err("That device is already in your fleet".into());
+        }
         {
             let state = self.direct.inner.lock();
             if !state.saved.links.contains(link) {
@@ -1641,7 +1730,7 @@ impl Mesh {
             Wire::Incoming { changes, request } => {
                 self.receive_incoming(network, peer, changes, request)?;
             }
-            Wire::MeshInventory { entries, reply }
+            Wire::MeshInventory { mut entries, reply }
                 if self.is_fleet_network(network)
                     && self.sender_may_control(peer)
                     && self.fleet_peer_may_manage(network, me).await
@@ -1651,6 +1740,10 @@ impl Mesh {
                             && source_inventory(&r.grants, peer)
                     }) =>
             {
+                let own = self.share_members();
+                entries.retain_mut(|entry| {
+                    crate::shares::external_audience(&entry.person, &mut entry.nodes, &own)
+                });
                 {
                     let mut st = self.direct.inner.lock();
                     if let Some((id, ticket, error)) = reply {
@@ -1739,7 +1832,9 @@ impl Mesh {
                 }
             }
             Wire::Grants { grants }
-                if managed(network) && grants.iter().all(|g| grant_from(g, peer)) =>
+                if managed(network)
+                    && !self.sender_may_control(peer)
+                    && grants.iter().all(|g| grant_from(g, peer)) =>
             {
                 let changed = {
                     let st = self.direct.inner.lock();
@@ -1995,6 +2090,102 @@ mod tests {
         for s in [sender, receiver] {
             std::fs::remove_file(s.path.unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn claimed_sibling_leaves_external_anchor_and_other_shares_intact() {
+        let state = store();
+        let link = Link {
+            id: token().unwrap(),
+            local: side("a", false),
+            remote: side("b", true),
+            dial: true,
+        };
+        state.add(&link, &link.local.anchor, None).unwrap();
+        let sibling = link.remote.devices[1].key.clone();
+        let entry = |nodes| MeshSelection {
+            person: link.remote.recipient(),
+            nodes,
+            grants: vec![],
+        };
+        state.inner.lock().mesh_sources.insert(
+            "source".into(),
+            vec![
+                entry(link.remote.audience()),
+                entry(vec![NodeId::from(sibling.as_str())]),
+            ],
+        );
+        let own = HashSet::from([sibling.clone()]);
+        assert!(state.prune_members(&own).unwrap());
+        assert!(!state.prune_members(&own).unwrap());
+        assert!(!state.connected_peer(&sibling));
+        assert!(state.connected_peer(&link.remote.anchor));
+        let sources = state.inner.lock().mesh_sources["source"].clone();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(
+            sources[0].nodes,
+            [NodeId::from(link.remote.anchor.as_str())]
+        );
+        std::fs::remove_file(state.path.unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn claim_blocks_self_share_replays_but_allows_relays_from_external_peers() {
+        let mut mesh = Mesh::new(
+            Arc::new(ControlClient::new().unwrap()),
+            Arc::new(crate::mesh::tests::NoopSink),
+        );
+        let m = Arc::get_mut(&mut mesh).unwrap();
+        m.ownership = Arc::new(Ownership::memory());
+        m.shares = Arc::new(Shares::load_at(None));
+        m.direct = store();
+        let member = side("b", false);
+        let person = member.recipient();
+        let device = NodeId::from(format!("{}-ABCDE", member.anchor));
+        let grant = Grant::scoped(
+            &person.id,
+            MediaKind::Display,
+            allmystuff_graph::GrantRole::Provide,
+            None,
+            "Screen",
+        );
+        mesh.shares.grant(&person, &device, grant.clone());
+        mesh.fleet_authorized.lock().insert(member.anchor.clone());
+        mesh.reconcile_share_membership();
+        assert!(mesh.shares.snapshots().is_empty());
+        assert!(mesh
+            .share_grant(person.clone(), device.clone(), grant.clone())
+            .await
+            .is_err());
+        for message in [
+            ShareControl::Invite {
+                from: person,
+                grants: vec![grant.clone()],
+            },
+            ShareControl::Accept {
+                fleet: vec![],
+                grants: vec![grant.clone()],
+            },
+            ShareControl::FleetShare {
+                source: device.clone(),
+                name: "Me".into(),
+                grants: vec![grant.clone()],
+            },
+        ] {
+            mesh.handle_share(device.clone(), message).await;
+        }
+        assert!(mesh.shares.snapshots().is_empty());
+        let outside = NodeId::from("d".repeat(52));
+        mesh.handle_share(
+            device,
+            ShareControl::FleetShare {
+                source: outside.clone(),
+                name: "Other".into(),
+                grants: vec![grant],
+            },
+        )
+        .await;
+        assert_eq!(mesh.shares.snapshots()[0].nodes, [outside]);
     }
 
     #[test]

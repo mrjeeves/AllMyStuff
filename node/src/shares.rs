@@ -27,6 +27,7 @@
 //! (an inbound offer must never mint an outbound grant) and the UI's two
 //! sides; it is invisible to the route check.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use allmystuff_graph::{Grant, NodeId, Person, PersonId, Share};
@@ -196,6 +197,21 @@ impl Shares {
                 || r.person.id.as_str().starts_with("direct:")
         });
         self.commit(&mut state, rows)
+    }
+
+    /// A share belongs to its invited device, not to its display name. Once
+    /// that anchor joins us, retire the entire selection in both directions.
+    /// Never promote a vouched sibling to be the new owner of the grant.
+    /// If only a sibling joined, preserve the original external selection.
+    pub(crate) fn remove_self_shares(&self, own: &HashSet<String>) -> Result<bool, String> {
+        let mut current = self.inner.lock();
+        let mut rows = current.shares.clone();
+        rows.retain_mut(|row| external_audience(&row.person, &mut row.nodes, own));
+        if rows == current.shares {
+            return Ok(false);
+        }
+        self.commit(&mut current, rows)?;
+        Ok(true)
     }
 
     /// Every share, projected to the graph's [`Share`] shape (grants unioned
@@ -556,6 +572,26 @@ impl Shares {
     }
 }
 
+/// Also applied to the read-only inventories reported by older fleet members.
+/// Legacy records can have a bare key, a display suffix or no bound node.
+pub(crate) fn external_audience(
+    person: &Person,
+    nodes: &mut Vec<NodeId>,
+    own: &HashSet<String>,
+) -> bool {
+    let id = person.id.as_str();
+    let anchor = nodes.first().map(|n| n.as_str()).unwrap_or_else(|| {
+        id.strip_prefix("person:")
+            .or_else(|| id.strip_prefix("direct:"))
+            .unwrap_or(id)
+    });
+    if own.contains(pubkey_part(anchor)) {
+        return false;
+    }
+    nodes.retain(|n| !own.contains(pubkey_part(n.as_str())));
+    true
+}
+
 fn snapshot(row: &PersistedShare) -> ShareSnapshot {
     ShareSnapshot {
         person: row.person.clone(),
@@ -815,6 +851,60 @@ mod tests {
         assert_eq!(sh.out_grants_for(&b.id).len(), 1);
         assert!(sh.vouch_siblings("b", &["alex".into()]));
         assert!(!sh.any_out_grant_for_node("phone", |_| true));
+    }
+
+    #[test]
+    fn claiming_an_anchor_retires_legacy_and_incoming_shares_without_transferring_access() {
+        let path = std::env::temp_dir().join(format!("ams-self-share-{}.json", unique()));
+        let store = Shares::load_at(Some(path.clone()));
+        let member = "m".repeat(52);
+        let device = NodeId::from(format!("{member}-ABCDE"));
+        let legacy = Person {
+            id: member.clone().into(),
+            name: "Alex".into(),
+        };
+        store.grant(&legacy, &device, screen_to_alex());
+        assert!(store.vouch_siblings(&member, &["prior-sibling".into()]));
+        let incoming = Person {
+            id: format!("person:{member}").into(),
+            name: "Alex".into(),
+        };
+        store.record_inbound(&incoming, &device, vec![screen_to_alex()]);
+        store.grant(&alex(), &"external".into(), screen_to_alex());
+        store.record_inbound(&alex(), &"external".into(), vec![screen_to_alex()]);
+        assert!(store.vouch_siblings("external", &[device, "other".into()]));
+        let own = HashSet::from([member]);
+        assert!(store.remove_self_shares(&own).unwrap());
+        assert!(!store.remove_self_shares(&own).unwrap());
+        let restored = Shares::load_at(Some(path.clone()));
+        let rows = restored.snapshots();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].person.id, alex().id);
+        assert_eq!(
+            rows[0].nodes,
+            [NodeId::from("external"), NodeId::from("other")]
+        );
+        assert_eq!(rows[0].out_grants.len(), 1);
+        assert_eq!(rows[0].in_grants.len(), 1);
+        assert!(restored.selection_for("prior-sibling").is_none());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn own_key_without_a_binding_is_retired_but_display_names_cannot_remove_shares() {
+        let own = HashSet::from(["alex".to_string()]);
+        for key in ["person:alex", "direct:alex-12345", "alex"] {
+            let person = Person {
+                id: key.into(),
+                name: "Same name".into(),
+            };
+            assert!(!external_audience(&person, &mut vec![], &own));
+            assert!(external_audience(
+                &person,
+                &mut vec!["external".into()],
+                &own
+            ));
+        }
     }
 
     fn old_screen(id: &str, capability: &str) -> Grant {

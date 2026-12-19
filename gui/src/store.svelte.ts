@@ -3132,6 +3132,7 @@ class AppStore {
    *  sending side of a share. You can't share someone else's stuff. */
   isMyDevice(id: string | null): boolean {
     if (!id) return false;
+    if (this.isMe(id) || this.isFleetMember(id)) return true;
     // Persisted grants intentionally scope capabilities to canonical bare
     // pubkeys, while graph nodes normally use MyOwnMesh's display suffix.
     // Ownership is machine identity, not exact presentation spelling.
@@ -3143,7 +3144,7 @@ class AppStore {
 
   /** KVM appliances are headless passthroughs, never share recipients. */
   canReceiveShare(id: string | null): boolean {
-    if (!id) return false;
+    if (!id || this.isMyDevice(id)) return false;
     const node = this.node(id);
     return !!node && isAppNode(node) && !this.isKvm(node);
   }
@@ -3156,6 +3157,10 @@ class AppStore {
    *  switches are live the moment the builder opens — otherwise they'd all be
    *  greyed and there'd be nothing to add. */
   openShareFlow(sender?: string | null, receiver?: string | null, caps?: ShareCap[]) {
+    if (receiver && this.isMyDevice(receiver)) {
+      this.toast("info", "This device is already in your fleet. Choose another fleet to share with.");
+      return;
+    }
     if (this.browserWorkspace) {
       this.openTask("sharing");
       return;
@@ -3259,6 +3264,7 @@ class AppStore {
   shareSourceReady(senderId: string | null, receiverId: string | null) {
     if (!senderId || !this.isMyDevice(senderId)) return false;
     if (!receiverId) return true;
+    if (this.isMyDevice(receiverId)) return false;
     if (this.isMe(senderId)) return true;
     const link = this.directConnection(receiverId);
     const key = canonicalNodeId(senderId);
@@ -11944,6 +11950,7 @@ class AppStore {
   }
 
   grant(nodeId: string, grant: Grant) {
+    if (this.isMyDevice(nodeId)) return;
     const capability = durableGrantCapability(grant.media, grant.role, grant.capability ?? null);
     if (capability !== grant.capability) grant = { ...grant, capability };
     const n = this.node(nodeId);

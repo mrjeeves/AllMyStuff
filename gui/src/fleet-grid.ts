@@ -26,18 +26,50 @@ function columns(width: number, minimum: number) {
 
 export type StatusBand = { label: string; count: number; collapsible: boolean; collapsed: boolean };
 
-export function deviceBands<T>(rows: T[], online: (n: T) => boolean, hasKvm: (n: T) => boolean,
-  expanded: boolean, searching = false) {
+// Resolve attachments within the visible fleet. A KVM follows an offline
+// computer even when the KVM is online. An offline KVM on a live computer
+// stays in Offline. Dangling or cyclic links always leave both cards visible.
+function hostGroups<T extends { id: string }>(rows: T[], attachedTo?: (n: T) => string | undefined,
+  online?: (n: T) => boolean): T[][] {
+  const byId = new Map(rows.map(n => [n.id, n]));
+  const parents = new Map(rows.map(n => [n, attachedTo?.(n)]));
+  const children = new Map<T, T[]>();
+  const hosts = rows.filter(n => {
+    const id = parents.get(n);
+    const host = id && byId.get(id);
+    if (!host || parents.get(host) || (online?.(host) && !online(n))) return true;
+    if (!children.has(host)) children.set(host, []);
+    children.get(host)!.push(n);
+    return false;
+  });
+  return hosts.map(host => [host, ...(children.get(host) ?? [])]);
+}
+
+type BandOptions<T> = {
+  online: (node: T) => boolean;
+  hasKvm?: (node: T) => boolean;
+  attachedTo?: (node: T) => string | undefined;
+  expanded?: boolean;
+  searching?: boolean;
+};
+
+export function deviceBands<T extends { id: string }>(rows: T[], options: BandOptions<T>) {
+  const { online, hasKvm, attachedTo, expanded, searching } = options;
   const groups = [
-    { label: "Online", rows: [] as T[] },
-    { label: "Offline · KVM attached", rows: [] as T[] },
-    { label: "Offline", rows: [] as T[] },
+    { label: "Online", hosts: [] as T[][] },
+    { label: "Offline · KVM attached", hosts: [] as T[][] },
+    { label: "Offline", hosts: [] as T[][] },
   ];
-  for (const row of rows) groups[online(row) ? 0 : hasKvm(row) ? 1 : 2].rows.push(row);
-  return groups.flatMap(({ label, rows }, index) => {
-    if (!rows.length) return [];
-    const collapsible = index === 2 && rows.length > 3 && !searching;
-    return [{ label, rows, count: rows.length, collapsible, collapsed: collapsible && !expanded }];
+  for (const cards of hostGroups(rows, attachedTo, online)) {
+    const host = cards[0];
+    const band = online(host) ? 0 : (cards.length > 1 || hasKvm?.(host)) ? 1 : 2;
+    groups[band].hosts.push(cards);
+  }
+  return groups.flatMap(({ label, hosts }, index) => {
+    if (!hosts.length) return [];
+    const count = hosts.reduce((sum, cards) => sum + cards.length, 0);
+    const collapsible = index === 2 && count > 3 && !searching;
+    return [{ label, hosts, pairAcross: index === 1, count, collapsible, collapsed: collapsible && !expanded }];
   });
 }
 
@@ -59,32 +91,21 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
     sections.push(section);
     if (options.collapsed?.has(key)) return y;
 
-    // A control appliance and its host can have different reachability.
-    // Stack them only when both are in the same visible band.
     const bands = options.statusHeight && options.online
-      ? deviceBands(rows, options.online, options.hasKvm ?? (() => false), !!options.expandedOffline?.has(key))
-      : [{ rows, label: "", count: rows.length, collapsed: false, collapsible: false }];
-    for (const { rows: members, ...band } of bands) {
+      ? deviceBands(rows, { online: options.online, hasKvm: options.hasKvm,
+          attachedTo: options.attachedTo, expanded: options.expandedOffline?.has(key) })
+      : [{ hosts: hostGroups(rows, options.attachedTo), pairAcross: false, label: "",
+          count: rows.length, collapsed: false, collapsible: false }];
+    for (const { hosts, pairAcross, ...band } of bands) {
       if (band.label) {
         if (section.bands.length) y += gap;
         section.bands.push({ ...band, top: y - start });
         y += options.statusHeight!;
         if (band.collapsed) continue;
       }
-      // Only stack a KVM with an actual host in this group. Dangling,
-      // cyclic or cross-fleet links must never hide a machine.
-      const hosts = new Map<string, T[]>();
-      const parents = new Map(members.map(n => [n.id, options.attachedTo?.(n)]));
-      const peers = members.filter(n => {
-        const parent = parents.get(n.id);
-        if (!parent || !parents.has(parent) || parents.get(parent)) return true;
-        if (!hosts.has(parent)) hosts.set(parent, []);
-        hosts.get(parent)!.push(n);
-        return false;
-      });
-      function stack(n: T, cx: number, size: number) {
+      function stack(cards: T[], cx: number, size: number) {
         let edge = y;
-        for (const node of [n, ...(hosts.get(n.id) ?? [])]) {
+        for (const node of cards) {
           const h = heightOf(node);
           placed.push({ node, x: cx, y: edge + h/2, top: edge, width: size });
           edge += h + gap;
@@ -93,20 +114,28 @@ export function fleetGrid<T extends { id: string }>(groups: FleetGroup<T>[], opt
       }
       // Ownership can be shared. A manager has the same place on the map
       // as a member, even when this computer happens to be the manager.
-      const owners = peers.filter(n => options.isOwner?.(n));
-      const others = peers.filter(n => !options.isOwner?.(n));
+      const owners = hosts.filter(([host]) => options.isOwner?.(host));
+      const others = hosts.filter(([host]) => !options.isOwner?.(host));
       const maxCols = columns(w, cardWidth);
       for (const tier of [owners, others]) {
         if (!tier.length) continue;
-        const cols = Math.min(maxCols, tier.length);
+        // Reserve the pair together before wrapping, even at odd column counts.
+        // Multiple KVMs on one host share its right-hand column.
+        const paired = pairAcross && maxCols >= 2 && tier.some(cards => cards.length > 1);
+        const span = paired ? 2 : 1;
+        const perRow = Math.min(Math.floor(maxCols / span), tier.length);
+        const cols = perRow * span;
         const cell = Math.min(cardWidth * 1.42, (w - 2 * padding - gap * (cols - 1)) / cols);
-        for (let i = 0; i < tier.length; i += cols) {
+        for (let i = 0; i < tier.length; i += perRow) {
           if (i || (tier === others && owners.length)) y += gap;
-          const count = Math.min(cols, tier.length - i);
+          const row = tier.slice(i, i + perRow);
+          const stacks = paired
+            ? row.flatMap(([host, ...kvms]) => kvms.length ? [[host], kvms] : [[host]])
+            : row;
           let bottom = y;
-          for (let c = 0; c < count; c++) {
-            const cx = x + w/2 + (c - (count - 1)/2) * (cell + gap);
-            bottom = Math.max(bottom, stack(tier[i+c], cx, cell));
+          for (const [c, cards] of stacks.entries()) {
+            const cx = x + w/2 + (c - (stacks.length - 1)/2) * (cell + gap);
+            bottom = Math.max(bottom, stack(cards, cx, cell));
           }
           y = bottom;
         }

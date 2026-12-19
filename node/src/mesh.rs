@@ -10297,6 +10297,9 @@ impl Mesh {
         node: NodeId,
         grant: Grant,
     ) -> Result<(), String> {
+        if self.sender_may_control(node.as_str()) {
+            return Err("That device is already in your fleet".into());
+        }
         if person.id.as_str().starts_with("direct:") || self.direct.connected_peer(node.as_str()) {
             return self.direct_grant(&person, &node, Some(grant), None).await;
         }
@@ -10509,6 +10512,15 @@ impl Mesh {
     /// *I* may pull from *them*, never what they may do to me (that direction is
     /// my own outbound grant, minted only by my explicit action).
     async fn handle_share(&self, from: NodeId, message: ShareControl) {
+        // Old clients can replay an invite after a claim. Fleet relays are
+        // different: check the original source, not the trusted messenger.
+        let source = match &message {
+            ShareControl::FleetShare { source, .. } => source,
+            _ => &from,
+        };
+        if self.sender_may_control(source.as_str()) {
+            return;
+        }
         match message {
             ShareControl::Invite { from: body, grants } => {
                 let person = self.peer_person(&from, Some(&body.name));
@@ -10548,6 +10560,8 @@ impl Mesh {
                 // Their fleet, vouched for by a device already inside this
                 // share — so a console we shared with *them* opens from any of
                 // their machines, not just the one we happened to invite.
+                let mut fleet = fleet;
+                fleet.retain(|n| !self.sender_may_control(n.as_str()));
                 let membership_changed = !self.direct.connected_peer(from.as_str())
                     && fleet.len() < 128
                     && fleet.iter().all(|n| {
@@ -11641,6 +11655,9 @@ impl Mesh {
                     key_tail(&key),
                     self.ownership.fleet_member_ids().len(),
                 );
+                // The local admit is authoritative even before the daemon
+                // has converged on the new roster.
+                self.reconcile_share_membership();
                 // Found the closed network (if new) and admit every member —
                 // including the one just claimed — into its signed roster.
                 self.ensure_fleet_network().await;

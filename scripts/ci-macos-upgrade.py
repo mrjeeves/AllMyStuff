@@ -108,7 +108,7 @@ def test_upgrade(directory, previous, candidate, server):
     LOGIN.parent.mkdir(parents=True, exist_ok=True)
     LOGIN.write_bytes(plistlib.dumps({
         "Label": "AllMyStuff", "ProgramArguments": [str(gui), "--minimized"],
-        "RunAtLoad": True,
+        "RunAtLoad": True, "StandardErrorPath": str(directory / "gui.stderr"),
     }))
     launchctl("bootstrap", DOMAIN, LOGIN)
     assert server.ready.wait(35), jobs().get("AllMyStuff")
@@ -122,7 +122,18 @@ def test_upgrade(directory, previous, candidate, server):
         stage(version, candidate, "gui", "cli")
         server.ready.clear()
         server.apply.set()
-        assert server.ready.wait(40), launchctl("list", "AllMyStuff", check=False).stdout
+        if not server.ready.wait(40):
+            print(f"Pending={PENDING.exists()}, active jobs={[(k,v) for k,v in jobs().items() if k == 'AllMyStuff' or k.startswith(HELPER)]}")
+            print(LOGIN.read_text() if LOGIN.exists() else "Login plist missing")
+            for label in ["AllMyStuff", HELPER + pid]:
+                result = launchctl("print", DOMAIN + "/" + label, check=False)
+                for line in result.stdout.splitlines():
+                    if any(field in line for field in ("program =", "runs =", "state =", "exit", "reason", "pid =", "properties =")):
+                        print(line)
+            err = directory / "gui.stderr"
+            if err.exists():
+                print(err.read_text(errors="replace")[-2000:])
+            raise AssertionError(f"Missing GUI after {mode}")
         assert not PENDING.exists()
         assert filecmp.cmp(gui, candidate / GUI, shallow=False)
         assert filecmp.cmp(cli, candidate / CLI, shallow=False)
@@ -144,7 +155,10 @@ if __name__ == "__main__":
             or "AllMyStuff" in jobs() or any(k.startswith(HELPER) for k in jobs())):
         sys.exit("Requires a clean GitHub-hosted macOS runner")
     launchctl("print", DOMAIN)
-    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 1430), Page) as server:
+    # Avoid /var/folders (a symlink on macOS). Tauri refuses to relaunch
+    # from a symlinked path. Use the same home volume as a portable install.
+    with (tempfile.TemporaryDirectory(dir=Path.home().resolve()) as tmp,
+          ThreadingHTTPServer(("127.0.0.1", 1430), Page) as server):
         server.test_helpers = {HELPER + str(os.getpid())}
         server.ready = threading.Event()
         server.apply = threading.Event()

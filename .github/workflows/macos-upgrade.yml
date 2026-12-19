@@ -38,6 +38,7 @@ jobs:
         with:
           workspaces: gui/src-tauri
           key: macos-upgrade
+          cache-on-failure: true
       - name: Build the unmodified 0.5.13 and PR binaries with Tauri's dev URL
         shell: bash
         run: |

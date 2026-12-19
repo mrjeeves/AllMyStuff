@@ -11,11 +11,12 @@ import { verifiedControls, type FleetControl,
 export interface ManagedPage {
   home: Contact;
   host_version?: string;
+  validator?: string;
   device_access?: boolean;
   destinations: Link[];
   devices: {
     id: string; label: string; role: "owner" | "controller" | "member" | "available";
-    fixed: boolean; signer: boolean; device_access?: boolean; kvm_host?: string | null;
+    fixed: boolean; signer: boolean; bridge_target?: boolean; device_access?: boolean; kvm_host?: string | null;
   }[];
 }
 
@@ -151,7 +152,7 @@ export function createControls(visible: () => VisibleFleet[]) {
         if (device.fixed) kvmHosts.set(id,device.kvm_host ? canonicalNodeId(device.kvm_host) : "");
         roles.set(id, device.role === "controller" ? "manager" : device.role);
       }
-      const connect = page.device_access && d.route.every(l => l.device_access !== false)
+      const connect = !page.validator && page.device_access && d.route.every(l => l.device_access !== false)
         ? (id:string) => connectManagedDevice(d,id,kvmHosts.has(id)) : undefined;
       const attach = connect && (async (device:string, target:string) => {
         if (!active || !kvmHosts.has(device) || !devices.has(device) ||

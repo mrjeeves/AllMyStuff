@@ -78,6 +78,31 @@ fn owner_tag(id: &str, peer: &str) -> String {
 }
 
 impl Link {
+    pub(super) fn check_remote_move(
+        &self,
+        home: &Contact,
+        roles: &Roles,
+        fleet: &str,
+        source: &str,
+        target: &str,
+        direct: bool,
+    ) -> Result<(), String> {
+        if !direct
+            || self.bridge != Mode::On
+            || self.moving.is_some()
+            || source != home.peer
+            || fleet != home.fleet
+            || source == target
+            || target == self.contact.peer
+            || role(roles, &self.issuer) != Some("owner")
+            || roles.get(source).map(String::as_str) != Some("owner")
+            || !roster::eligible(roles, target, self.include)
+        {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn routable(&self, hosting_manager: bool) -> bool {
         self.moving.is_none() && (!hosting_manager || self.pin.manager)
     }
@@ -120,6 +145,9 @@ impl Book {
             || update.fleet == self.fleet
         {
             return Err(DENIED.into());
+        }
+        if self.roster.configured(&update.id) {
+            return Err(roster::SINGLE.into());
         }
         let link = self.entry(!update.grant, &update.id)?;
         if link.contact.fleet != update.fleet {
@@ -285,6 +313,18 @@ impl Mesh {
         grant: bool,
         target: &str,
     ) -> Answer {
+        self.run_move(home, source, id, grant, target, None).await
+    }
+
+    pub(super) async fn run_move(
+        self: &Arc<Self>,
+        home: &Contact,
+        source: &str,
+        id: String,
+        grant: bool,
+        target: &str,
+        authorized: Option<&Link>,
+    ) -> Answer {
         let roles = self.manager_roles(home).await?;
         if manager(&roles, &home.peer)? || source == target || !valid_id(&id) {
             return Err(DENIED.into());
@@ -307,6 +347,7 @@ impl Mesh {
             || plan.next.target != target
             || plan.grant != grant
             || plan.link.id != id
+            || authorized.is_some_and(|expected| &plan.link != expected)
         {
             return Err(STALE.into());
         }
@@ -364,6 +405,9 @@ impl Mesh {
         }
         match step {
             Handoff::Inspect { id, grant, target } => {
+                if book.roster.configured(&id) {
+                    return Err(roster::SINGLE.into());
+                }
                 let mut link = book.entry(grant, &id)?.clone();
                 let next = match link.moving.take() {
                     Some(m) if m.target == target => m,
@@ -452,6 +496,7 @@ impl Mesh {
             }
             Handoff::Finish { plan } => {
                 plan.released(&mut book)?;
+                book.roster.forget(&plan.link.id);
                 book.entries(plan.grant).retain(|l| l.id != plan.link.id);
                 save(&book)?;
                 drop(guard);
@@ -511,6 +556,9 @@ impl Mesh {
             }
             plan.validate(home, &roles)?;
             let mut book = load(home)?;
+            if book.roster.configured(&plan.link.id) {
+                return Err(roster::SINGLE.into());
+            }
             let old = plan.current(&mut book)?;
             if old.moving.is_some() {
                 return Err(IN_PROGRESS.into());
@@ -800,6 +848,38 @@ mod tests {
         assert!(far.repin(&r, &old.peer, &before).is_err());
         assert!(!far.grants[0].pin.manager);
     }
+    #[test]
+    fn remote_move_is_one_direct_active_grant_with_exact_pins() {
+        let (_, _, _, mut plan, _) = scenario(true, false);
+        let host = contact("a", "1");
+        let mut r = roles(&host);
+        let to = "c".repeat(52);
+        let check = |link: &Link, r: &Roles, source: &str, to: &str, direct| {
+            link.check_remote_move(&host, r, &host.fleet, source, to, direct)
+                .is_ok()
+        };
+        assert!(check(&plan.link, &r, &host.peer, &to, true));
+        assert!(!check(&plan.link, &r, &host.peer, &to, false));
+        assert!(!check(&plan.link, &r, &to, &to, true));
+        assert!(!check(&plan.link, &r, &host.peer, &host.peer, true));
+        assert!(!check(&plan.link, &r, &host.peer, &"e".repeat(52), true));
+        assert!(!check(
+            &plan.link,
+            &r,
+            &host.peer,
+            &format!("{to}-suffix"),
+            true
+        ));
+        assert!(check(&plan.link, &r, &host.peer, &"d".repeat(52), true));
+        plan.link.include = false;
+        assert!(!check(&plan.link, &r, &host.peer, &"d".repeat(52), true));
+        plan.link.bridge = Mode::Off;
+        assert!(!check(&plan.link, &r, &host.peer, &to, true));
+        plan.link.bridge = Mode::On;
+        r.insert(host.peer.clone(), "controller".into());
+        assert!(!check(&plan.link, &r, &host.peer, &to, true));
+    }
+
     #[test]
     fn wire_and_legacy_settings_roundtrip() {
         let (old, _, _, plan, _) = scenario(true, false);

@@ -5181,6 +5181,9 @@ impl Mesh {
                             .await;
                     }
                     if new_boot || !known {
+                        if self.is_fleet_network(&network) && same_node(node_id.as_str(), &from) {
+                            self.retry_roster_withdrawals(&from);
+                        }
                         let prefix = format!("{}:", pubkey_part(node_id.as_str()));
                         self.site_remap_refused
                             .lock()

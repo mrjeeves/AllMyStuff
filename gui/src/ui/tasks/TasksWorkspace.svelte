@@ -208,17 +208,15 @@
   let setupPage = $state<"computer" | "phone" | null>(null);
 
   let picker: HTMLDialogElement;
-  const offerPhone = $derived((app.browserWorkspace || isTauri()) && !isMobile() && (!app.inFleet || app.isFleetOwner));
+  const addBlocked = $derived(app.addDeviceBlockReason);
 
   function addDevice() {
-    if (offerPhone) picker.showModal();
-    else addOtherDevice();
+    picker.showModal();
   }
 
   function addOtherDevice() {
-    if (app.browserWorkspace && !isMobile() && !app.inFleet && app.canClaimDevice && !app.claimables.length) setupPage = "computer";
-    else if (!app.browserWorkspace && app.claimables.length) app.openClaim();
-    else if (isTauri() && !isMobile() && app.ownedFleet && !app.inFleet) setupPage = "computer";
+    if (!app.browserWorkspace && app.claimables.length) app.openClaim();
+    else if (!app.inFleet && !app.claimables.length) setupPage = "computer";
     else app.openSettings("fleet");
   }
 
@@ -579,13 +577,19 @@
   </button>
 {/snippet}
 
-<dialog class="picker" bind:this={picker} aria-labelledby="add-heading">
+<dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
-  <button class="choice" disabled={!app.canClaimDevice} onclick={() => { picker.close(); showPhone = true; }}>
+  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); showPhone = true; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
     <strong>Phone or tablet<small>Scan a code or use a private ID</small></strong><Icon name="next" />
   </button>
-  <button class="choice" onclick={() => { picker.close(); addOtherDevice(); }}>
+  {#if addBlocked}
+    <div class="add-blocked" id="add-blocked" role="status">
+      <Icon name="lock" size={18} />
+      <span><strong>Adding devices is unavailable</strong>{addBlocked}</span>
+    </div>
+  {/if}
+  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); addOtherDevice(); }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
     <strong>Other device<small>Link a computer, KVM or browser</small></strong><Icon name="next" />
   </button>
@@ -620,13 +624,18 @@
   nav { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:.2em;
     min-height:0; overflow-x:hidden; overflow-y:auto; margin-bottom:auto; }
   .rail-actions { display:none; }
-  .picker { width:min(24rem,94vw); margin:auto; padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem;
+  .picker { box-sizing:border-box; width:min(24rem,94vw); max-height:94dvh; overflow:auto; margin:auto; padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem;
     background:var(--surface); color:var(--ink); }
   .picker::backdrop { background:#0009; }
   .picker h2 { margin:0 0 .95rem; font-size:1.3rem; }
   .choice { display:flex; align-items:center; gap:.7rem; width:100%; margin:.8rem 0; padding:.75rem;
     border:1px solid var(--line); border-radius:.75rem; background:var(--bg); color:var(--ink); text-align:left; }
   .choice:disabled { opacity:.58; cursor:not-allowed; }
+  .add-blocked { position:relative; z-index:1; display:flex; align-items:flex-start; gap:.65rem;
+    margin:-1.1rem -.35rem; padding:.8rem; border-radius:.75rem; border:1px solid var(--line-strong);
+    background:var(--surface-2); box-shadow:0 .2rem 1rem #0004; font-size:.87rem; line-height:1.4; }
+  .add-blocked :global(svg) { flex:none; color:var(--accent-ink); }
+  .add-blocked strong { display:block; margin-bottom:.2rem; }
   .choice:hover:enabled { border-color:var(--accent); }
   .choice span { width:2.25rem; }
   .choice strong { flex:1; }

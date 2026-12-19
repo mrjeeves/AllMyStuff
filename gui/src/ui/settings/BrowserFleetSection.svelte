@@ -70,7 +70,7 @@
     <p>Name this browser to add it to a fleet.</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("device"); }}>Name this device</button>
   {/if}
-  {#if app.browserFleet && !status.offering && !status.joining && (!fleet?.in_fleet || app.isFleetOwner)}
+  {#if app.browserFleet && !status.offering && !status.joining && app.canAddToFleet}
     <section class="discovery" aria-label="Fleet setup">
       <strong>Ready to claim</strong>
       {#each app.claimables as device (device.id)}

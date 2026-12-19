@@ -183,7 +183,14 @@ pub fn browser_fleet_commit(
             Proof::default(),
             serde_json::from_str(&previous?).ok()?,
         )?;
-        if verified.roles.get(signer) != Some(&Role::Owner) || target == signer {
+        // A signed manager can enroll ordinary members. This does not extend
+        // the browser's owner-only role changes or removal operations.
+        let authorized = match verified.roles.get(signer) {
+            Some(Role::Owner) => true,
+            Some(Role::Controller) => action == "admit",
+            _ => false,
+        };
+        if !authorized || target == signer {
             return None;
         }
         match (action, verified.roles.get(target)) {

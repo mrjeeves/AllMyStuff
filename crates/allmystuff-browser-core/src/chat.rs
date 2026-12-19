@@ -41,18 +41,14 @@ impl Book {
         thread == OWN || self.peers.values().any(|r| r.thread == thread)
     }
 
-    // Signed siblings can sync the archive even if this computer doesn't
-    // share the other fleet's mesh. Sending still requires a current route.
-    fn archive_allowed(&self, thread: &str) -> bool {
+    // An archived mesh conversation belongs to this exact pair. A sibling
+    // may accept a queued reply, but only its verified route can send it.
+    pub(super) fn archive_allowed(&self, thread: &str) -> bool {
         self.allowed(thread)
-            || self.mesh_id.as_ref().is_some_and(|mine| {
-                thread
-                    .strip_prefix(crate::chat_visible::PREFIX)
-                    .and_then(|s| s.split_once('.'))
-                    .is_some_and(|(a, b)| {
-                        a.len() == 43 && b.len() == 43 && a < b && (mine == a || mine == b)
-                    })
-            })
+            || self
+                .mesh_id
+                .as_deref()
+                .is_some_and(|mine| allmystuff_peer::chat::counterpart(mine, thread).is_some())
     }
 
     fn validate(&self, from: &str, route: &Route, line: &mut Line, known: Option<&Group>) -> bool {
@@ -132,13 +128,18 @@ impl Book {
                         .get(&line.author)
                         .is_some_and(|r| r.thread == OWN));
         } else if line.thread != route.thread
-            // A helper can speak only for a device independently verified
-            // in that same remote fleet. Names and display IDs never qualify.
-            || (line.author != from && line.withdrawn.is_some())
-            || (line.author != from && self.peers.get(&line.author).is_none_or(|r|r.thread!=route.thread))
+            // A mesh helper can vouch for an otherwise unseen device on
+            // this one signed message. Never install a peer or override a route.
+            || (line.author != from && (line.withdrawn.is_some() || line.author == self.me
+                || match self.peers.get(&line.author) {
+                    Some(r) => r.thread != route.thread,
+                    None => !self.mesh_id.as_deref().is_some_and(|mine|
+                        allmystuff_peer::chat::verified_relay(mine, &line.thread, from, &line.signature, &line.relay)),
+                }))
         {
             return false;
         }
+        line.relay.clear();
         if line.signature.is_empty() {
             line.name.clone_from(&route.name);
         }
@@ -401,7 +402,11 @@ fn compose(book: &Book, args: &Value, known: Option<Group>) -> Result<Line, Stri
         }
         Some(g)
     } else {
-        if !book.allowed(&thread) {
+        let via_fleet = args["archived"] == true
+            && thread.starts_with(crate::chat_visible::PREFIX)
+            && book.archive_allowed(&thread)
+            && siblings(book).next().is_some();
+        if !book.allowed(&thread) && !via_fleet {
             return Err("This fleet is no longer connected".into());
         }
         None
@@ -426,6 +431,7 @@ fn compose(book: &Book, args: &Value, known: Option<Group>) -> Result<Line, Stri
             .map_err(|_| "Invalid attachment")?,
         reply: args["reply"].as_str().map(str::to_owned),
         withdrawn: args["withdrawn"].as_str().map(str::to_owned),
+        relay: String::new(),
         handoff: Vec::new(),
     };
 
@@ -498,6 +504,9 @@ fn process(book: &Book, args: &Value) -> Result<Value, String> {
                 .into_iter()
                 .take(128)
                 .filter(|id| {
+                    if id.starts_with(crate::chat_visible::PREFIX) {
+                        return *id == line.thread && !line.signature.is_empty();
+                    }
                     id.len() <= 256
                         && id != &book.me
                         && book.peers.get(id).is_none_or(|r| r.thread == line.thread)

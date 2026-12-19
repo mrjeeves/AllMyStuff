@@ -343,6 +343,7 @@ impl Mesh {
                 reply: None,
                 card: None,
                 signature: String::new(),
+                relay: String::new(),
                 handoff: vec![],
                 leave: command == "leave",
             };

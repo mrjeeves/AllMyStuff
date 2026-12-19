@@ -108,6 +108,8 @@ function records(tx: IDBTransaction, space: string) {
   const slot=(c:Change)=>[space,c.line.thread,c.kind,c.target,isPublic(c.kind)?c.line.author:""];
   async function update(row:Row) {
     if(row.seen||row.deleted)state.put(row.author,[space,"hidden",row.thread,row.seq]);
+    if((row.delivered || row.deleted) && row.thread.startsWith("fleet:mesh:"))
+      pending.delete([space,row.thread,row.id]);
     lines.put(searchable(row));
     const p=await preview(row.thread);
     if(p?.line.id===row.id){
@@ -179,6 +181,10 @@ function records(tx: IDBTransaction, space: string) {
       const prior:Change|undefined=await read(changes.get(slot(c)));
       return Math.max(Date.now(),(prior?.line.at??0)+1);
     },
+    async blocked(thread:string) {
+      const setting:Change|undefined=await read(changes.get([space,thread,"block","",""]));
+      return setting?.line.text==="1";
+    },
     async preferences() {
       const prefs:Record<string,Record<string,string>>=Object.create(null);
       const rows:Change[]=await read(changes.index("target").getAll([space,""]));
@@ -211,8 +217,17 @@ function records(tx: IDBTransaction, space: string) {
       }
       return any;
     },
+    async archived(thread:string) {
+      return !!await preview(thread);
+    },
+    // Pair keys are outbox addresses only. On a verified route becoming
+    // available, materialize normal device deliveries without scanning history.
+    async resolvePair(peer:string,thread:string) {
+      const requests:Delivery[]=await read(pending.index("byPeer").getAll(range([space,thread])));
+      for(const {id,seq} of requests)pending.put({space,peer,id,seq});
+    },
     async assist(row:Row,peers:string[]){
-      for(const peer of peers)if(!row.receipts.includes(peer) && !row.delivered)
+      for(const peer of peers)if(!row.receipts.includes(peer) && !row.delivered && !row.deleted)
         pending.put({space,peer,id:row.id,seq:row.seq});
     },
     async targets(row:Row):Promise<string[]> {

@@ -16,6 +16,7 @@ export const resourceKinds = {
 export type ResourceKind = keyof typeof resourceKinds;
 export type ResourceCard = {kind:ResourceKind;device:string;item:string;title:string};
 export type ChatLine = {
+  viaFleet?:boolean;
   signature?:string;leave?:boolean;
   inactive?:boolean; card?:ResourceCard;
   attachment?: {name:string; size:number; sha256:string; preview?:string};
@@ -37,6 +38,7 @@ export type Conversation = {
   signature?:string;leave?:boolean;
   inactive?:boolean;
   unavailable?: "offline" | "upgrade";
+  viaFleet?:boolean;
 };
 export type Directory = {
   me: string;
@@ -108,7 +110,7 @@ export function chatDirectory(book: Directory, latest: ChatLine[]) {
   for (const line of latest) {
     if (!line.group && line.thread.startsWith("fleet:mesh:") && !meshThreads.has(line.thread)) {
       threads.push({key:line.thread, title:own.has(line.author) ? "Fleet conversation" : line.name,
-        kind:"fleet", peers:[], unavailable:"offline"});
+        kind:"fleet", peers:[], unavailable:"offline", viaFleet:line.viaFleet && mine && own.size>1});
     }
     if (!line.group) continue;
     threads.push({key:line.thread,title:line.group.title,kind:"group",inactive:line.inactive,
@@ -145,7 +147,7 @@ export function unreadSummary(
 
 export function address(conversation: Conversation) {
   if (conversation.inactive) throw Error("You are no longer in this group.");
-  if (conversation.unavailable) throw Error("No shared mesh available for this conversation.");
+  if (conversation.unavailable && !conversation.viaFleet) throw Error("No shared mesh available for this conversation.");
   return {thread:conversation.key};
 }
 

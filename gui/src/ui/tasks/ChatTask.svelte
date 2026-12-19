@@ -480,7 +480,7 @@
             {@render avatar(t)}
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
-              <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
+              <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
               {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
@@ -526,7 +526,7 @@
         {:else if current}
           {@render avatar(current)}
           <div class="name"><h2>{current.title}{#if current.hint && key!=="own"} · {current.hint}{/if}</h2>
-            <small><span>{key==="own" ? current.hint : label(current)}</span> · {current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online</small>
+            <small><span>{key==="own" ? current.hint : label(current)}</span> · {#if current.viaFleet}Via your fleet{:else}{current.peers.filter(p=>p.online).length + Number(key==="own" && app.backendConnected)}{#if key==="own"} of {current.peers.length+1}{/if} online{/if}</small>
           </div>
           {#if current.unavailable!=="upgrade" && (isTauri() || app.browserWorkspace) && inbox.encryptedChat}
             <button class="btn small" aria-expanded={detailsOpen} title="People, shared media, files and saved messages" onclick={()=>detailsOpen=!detailsOpen}>Details</button>
@@ -647,12 +647,15 @@
           <button class="btn" onclick={()=>inbox.change(key,"block","0").catch(e=>error=String(e))}>Unblock this chat</button>
         {:else if !group && current?.inactive}
           <small>You’re no longer in this group. Your history is still available.</small>
-        {:else if !group && current?.unavailable}
+        {:else if !group && current?.unavailable && !current.viaFleet}
           {#if current.unavailable==="offline"}<small>Rejoin a shared mesh to continue this conversation.</small>{/if}
           {#if canConnectByNumber}<button class="btn" onclick={()=>connecting="number"}>Connect by number</button>{/if}
         {:else}
         {#if isTauri() && !inbox.encryptedChat}
           <small class="update">Update the Always On node to enable encrypted Chat.</small>
+        {/if}
+        {#if !group && current?.viaFleet}
+          <small>Replies queue until one of your devices can reach this fleet.</small>
         {/if}
         {#if !group && needsUpdate.length}
           <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Waiting for a secure connection. Update AMS on both devices if this continues.</small>
@@ -681,7 +684,7 @@
           <small aria-live="polite">{pending.length>1?pending.length+" attachments · ":""}{copying?"Saving "+copying+"…":app.browserWorkspace?"A copy stays in this browser. Keep the app open for downloads.":"A copy stays in Fleetfiles until you remove it."}</small>
         {/if}
         <div class="compose">
-          {#if full && current && inbox.encryptedChat && !editing}
+          {#if full && current && !current.viaFleet && inbox.encryptedChat && !editing}
             <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send a device, drive, Site or other resource" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if canAttach}

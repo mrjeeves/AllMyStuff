@@ -20,6 +20,7 @@ type RosterFrame = { kind: string; transitions?: unknown[]; member_log?: unknown
 
 export interface FleetBindings {
   chatProof(peer:string, key?:string): string;
+  chatRelay(key:string, helper:string, signature:string): string;
   claimCode(bytes: Uint8Array): string | undefined;
   claimNetwork(code: string): string;
   network(key: string): string;
@@ -614,6 +615,11 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
   publish();
 
   return {
+    attestChat(author:string,signature:string) {
+      if(inFleet() && proof?.roles[author] && credential?.key && signature)
+        return protocol.chatRelay(credential.key,identity.id,signature);
+      return undefined;
+    },
     start: (name: string) => command(() => found(cleanName(name))),
     rename: (name: string) => command(() => rename(name)),
     setManager: (peer: string, enabled: boolean) => command(() => memberChange(peer, enabled ? "promote" : "demote")),

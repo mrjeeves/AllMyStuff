@@ -63,6 +63,9 @@ pub(crate) struct Line {
     // Only populated in flight to a signed sibling. Never archive a delivery instruction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     handoff: Vec<String>,
+    // Hop-scoped fleet attestation, stripped before archiving.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    relay: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

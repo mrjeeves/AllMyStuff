@@ -251,6 +251,12 @@ fn apply(db: &Connection, b: &Book, change: &Change, from: &str) -> anyhow::Resu
     }
     db.execute("INSERT OR REPLACE INTO chat_changes(space,thread,kind,target,actor,stamp,id,body) VALUES(?,?,?,?,?,?,?,?)",
         params![b.space,l.thread,kind.key(),target,actor,l.at,l.id,serde_json::to_string(change)?])?;
+    if matches!(kind, Delivered | Delete) && l.thread.starts_with(allmystuff_peer::chat::PREFIX) {
+        db.execute(
+            "DELETE FROM delivery WHERE space=? AND peer=? AND id=?",
+            params![b.space, l.thread, target],
+        )?;
+    }
     for peer in change.peers(b) {
         if peer != from && peer != l.author {
             db.execute(
@@ -296,6 +302,7 @@ fn local(
             attachment: None,
             withdrawn: None,
             reply: None,
+            relay: String::new(),
             handoff: vec![],
         },
     };
@@ -742,6 +749,96 @@ mod tests {
         assert_eq!(resources[0]["card"], card["card"]);
         assert!(resources[0].get("signature").is_none());
     }
+    #[test]
+    fn mesh_reply_survives_missing_route_reconnect_and_lost_receipt() -> anyhow::Result<()> {
+        use allmystuff_peer::chat::{attest_relay, pair, proof};
+        let ours = proof("home", "phone").key;
+        let theirs = proof("away", "remote").key;
+        let thread = pair(&ours, &theirs);
+        let mut phone = book("phone", &[("desk", OWN)]);
+        phone.mesh_id = Some(ours.clone());
+        let mut desk = book(
+            "desk",
+            &[("phone", OWN), ("remote", &thread), ("other", "fleet:x")],
+        );
+        desk.mesh_id = Some(ours);
+        let mut remote = book("remote", &[("desk", &thread)]);
+        remote.mesh_id = Some(theirs);
+        let (mut p, mut d, mut r) = (database(), database(), database());
+        // Introduce keys only across actual links. Neither endpoint knows
+        // the other's device ID, route or signing key.
+        for (db, b, dst, receiver) in [
+            (&p, &phone, &d, &desk),
+            (&d, &desk, &p, &phone),
+            (&r, &remote, &d, &desk),
+            (&d, &desk, &r, &remote),
+        ] {
+            let super::super::secure::Packet::ChatKeyV2 { public, proof, .. } =
+                secure::hello(db, b, false)?
+            else {
+                unreachable!()
+            };
+            secure::accept(dst, receiver, &b.me, public, &proof)?;
+        }
+        assert!(!can_relay_reply(&p, &phone, &thread)?);
+        let mut first = line(1, "remote");
+        first.thread = thread.clone();
+        store(&mut r, &remote, &first, "remote")?;
+        let incoming = pending(&r, &remote, "desk")?;
+        assert!(secure::valid_author(&d, &desk, "remote", &incoming[0], "")?);
+        receive_lines(&mut d, &desk, "remote", &desk.peers["remote"], incoming)?;
+        let copy = pending(&d, &desk, "phone")?;
+        assert!(secure::valid_author(&p, &phone, "desk", &copy[0], "")?);
+        receive_lines(&mut p, &phone, "desk", &phone.peers["desk"], copy)?;
+        assert!(can_relay_reply(&p, &phone, &thread)?);
+        let mut reply = line(2, "phone");
+        reply.thread = thread.clone();
+        reply.reply = Some(first.id);
+        store(&mut p, &phone, &reply, "phone")?;
+        let handoff = pending(&p, &phone, "desk")?;
+        assert_eq!(handoff[0].handoff, [thread.clone()]);
+        assert!(secure::valid_author(&d, &desk, "phone", &handoff[0], "")?);
+        let route = desk.peers.remove("remote").unwrap();
+        let receipt = receive_lines(&mut d, &desk, "phone", &desk.peers["phone"], handoff)?;
+        assert!(receipt.helpers.is_empty());
+        acknowledge_delivery(&mut p, &phone, "desk", &receipt.saved)?;
+        assert!(!has(&p, &phone.space, &thread, "delivered", &reply.id)?);
+        assert!(pending(&d, &desk, "other")?.is_empty());
+        desk.peers.insert("remote".into(), route);
+        let mut msg = pending(&d, &desk, "remote")?.remove(0);
+        assert_eq!(msg.author, "phone");
+        assert!(!secure::valid_author(&r, &remote, "desk", &msg, "")?);
+        msg.relay = attest_relay("different fleet", "desk", &msg.signature);
+        assert!(!secure::valid_author(&r, &remote, "desk", &msg, "")?);
+        msg.relay = attest_relay("home", "desk", &msg.signature);
+        assert!(secure::valid_author(&r, &remote, "desk", &msg, "")?);
+        let mut altered = msg.clone();
+        altered.text.push('!');
+        assert!(!secure::valid_author(&r, &remote, "desk", &altered, "")?);
+        for duplicate in [false, true] {
+            let receipt = receive_lines(
+                &mut r,
+                &remote,
+                "desk",
+                &remote.peers["desk"],
+                vec![msg.clone()],
+            )?;
+            assert_eq!(receipt.threads.is_empty(), duplicate);
+            if duplicate {
+                acknowledge_delivery(&mut d, &desk, "remote", &receipt.saved)?;
+            }
+        }
+        assert!(visible_line(&r, &remote.space, &reply.id)?
+            .unwrap()
+            .relay
+            .is_empty());
+        let updates = page(&d, &desk, "phone")?;
+        receive(&mut p, &phone, "desk", &phone.peers["desk"], updates)?;
+        assert!(has(&p, &phone.space, &thread, "delivered", &reply.id)?);
+        assert!(pending(&d, &desk, "remote")?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn laptop_can_close_after_sync_and_receive_the_real_receipt_later() {
         let laptop = book("lap", &[("server", OWN), ("bob", PAIR)]);

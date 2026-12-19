@@ -9,6 +9,11 @@ pub fn browser_chat_proof(peer: &str, key: Option<String>) -> String {
 }
 
 #[wasm_bindgen]
+pub fn browser_chat_relay(key: &str, helper: &str, original: &str) -> String {
+    allmystuff_peer::chat::attest_relay(key, helper, original)
+}
+
+#[wasm_bindgen]
 pub fn browser_chat_thread(mine: &str, peer: &str, json: &str) -> Option<String> {
     let cert: Proof = serde_json::from_str(json).ok()?;
     (cert.key != mine && cert.verified(peer)).then(|| pair(mine, &cert.key))

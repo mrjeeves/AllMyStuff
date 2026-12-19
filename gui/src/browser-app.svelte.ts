@@ -394,6 +394,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         reconcileSessionAccess();
       },
       fleet: (peer,channel,payload) => !!app.browserFleet?.send(peer,channel,payload),
+      attestChat: (author,signature) => app.browserFleet?.attestChat(author,signature),
       styles(value) { app.deviceStyles = value; },
       state(value,peers) {
         app.direct = value;

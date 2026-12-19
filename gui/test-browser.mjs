@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
 import { test } from "node:test";
 import {
-  BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof,
+  BrowserHandshake, BrowserRouteSession, BrowserTls, browser_chat, browser_chat_channel, browser_chat_proof, browser_chat_relay,
   browser_fleet_commit, browser_fleet_network, browser_fleet_payload, browser_verify_fleet,
   browser_chat_thread, browser_incoming_key, browser_profile, initSync, mesh_display_id,
 } from "./dist-browser/app/runtime/ams-browser-core.js";
@@ -593,4 +593,56 @@ test("camera and screen offers use different routes and reassemble channel frame
     assert.equal(f.width(), 640);
     assert.deepEqual(f.jpeg(), bytes);
   }
+});
+
+test("a phone can reply through its fleet without the destination ever seeing the phone", t => {
+  const a = JSON.parse(browser_chat_proof(alice.id, "home")).key;
+  const b = JSON.parse(browser_chat_proof(bob.id, "away")).key;
+  const thread = "fleet:mesh:"+[a,b].sort().join(".");
+  const pc = alice.id, phone = other.id, dest = bob.id;
+  const devices = Object.fromEntries([pc,phone,dest].map(id=>{
+    const dev=new ChatDevice(id,crypto.getRandomValues(new Uint8Array(64)));
+    t.after(()=>dev.free());
+    return [id,dev];
+  }));
+  for(const [from,to] of [[pc,phone],[phone,pc],[pc,dest],[dest,pc]]) {
+    devices[to].pin(from,devices[to].authenticate(from,devices[from].hello(false)));
+  }
+  const book=(me,peers)=>JSON.stringify({me,mesh_id:me===dest?b:a,now:80,name:"Fleet",
+    peers:Object.fromEntries(Object.entries(peers).map(([id,thread])=>[id,{thread,name:"Peer"}]))});
+  const p=book(phone,{[pc]:"own"}), d=book(pc,{[phone]:"own",[dest]:thread}), r=book(dest,{[pc]:thread});
+  const run=(book,args)=>JSON.parse(browser_chat(book,JSON.stringify(args)));
+  const sign=(id,book,line)=>JSON.parse(devices[id].line("sign",book,JSON.stringify({line})));
+  const verify=(id,book,peer,line)=>devices[id].line("verify",book,JSON.stringify({peer,line}))==="true";
+  const first=sign(dest,r,run(r,{action:"send",thread,text:"Hi",nonce:"1".repeat(32)}).line);
+  assert.ok(verify(phone,p,pc,first));
+  assert.ok(run(p,{action:"receive",peer:pc,line:first}).allowed);
+  const send={action:"send",thread,text:"Reply",reply:first.id,nonce:"2".repeat(32)};
+  assert.ok(run(p,send).error);
+  const reply=run(p,{...send,archived:true});
+  assert.deepEqual(reply.recipients,[pc]);
+  const line={...sign(phone,p,reply.line),handoff:[thread]};
+  assert.ok(verify(pc,d,phone,line));
+  const request=run(d,{action:"receive",peer:phone,line});
+  assert.deepEqual(request.helpers,[thread]);
+  assert.equal(request.line.handoff,undefined);
+  assert.equal(run(p,{action:"history",line,receipts:[pc]}).saved,false);
+  assert.equal(verify(dest,r,pc,request.line),false);
+  const relay=browser_chat_relay("home",pc,line.signature);
+  const forwarded={...request.line,relay};
+  assert.ok(verify(dest,r,pc,forwarded));
+  const received=run(r,{action:"receive",peer:pc,line:forwarded});
+  assert.equal(received.line.relay,undefined);
+  assert.equal(received.line.author,phone);
+  assert.equal(received.line.reply,first.id);
+  assert.equal(received.line.text,"Reply");
+  assert.equal(verify(dest,r,pc,{...forwarded,text:"Changed"}),false);
+  for(const proof of [browser_chat_relay("elsewhere",pc,line.signature),browser_chat_relay("home",dest,line.signature)]){
+    const wrong={...forwarded,relay:proof};
+    assert.equal(verify(dest,r,pc,wrong),false);
+    assert.equal(run(r,{action:"receive",peer:pc,line:wrong}),null);
+  }
+  const wrong=book(dest,{[pc]:thread,[phone]:"own"});
+  assert.equal(verify(dest,wrong,pc,forwarded),false);
+  assert.equal(run(r,{action:"receive",peer:pc,line:{...forwarded,handoff:[thread]}}).helpers.length,0);
 });

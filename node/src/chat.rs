@@ -90,6 +90,9 @@ struct Line {
     // Only populated in flight to a signed sibling. Never archive a delivery instruction.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     handoff: Vec<String>,
+    // Hop-scoped fleet attestation, stripped before archiving.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    relay: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -224,13 +227,18 @@ impl Book {
                         .get(&line.author)
                         .is_some_and(|r| r.thread == OWN));
         } else if line.thread != route.thread
-            // A helper can speak only for a device independently verified
-            // in that same remote fleet. Names and display IDs never qualify.
-            || (line.author != from && line.withdrawn.is_some())
-            || (line.author != from && self.peers.get(&line.author).is_none_or(|r|r.thread!=route.thread))
+            // A mesh helper can vouch for an otherwise unseen device on
+            // this one signed message. Never install a peer or override a route.
+            || (line.author != from && (line.withdrawn.is_some() || line.author == self.me
+                || match self.peers.get(&line.author) {
+                    Some(r) => r.thread != route.thread,
+                    None => !self.mesh_id.as_deref().is_some_and(|mine|
+                        allmystuff_peer::chat::verified_relay(mine, &line.thread, from, &line.signature, &line.relay)),
+                }))
         {
             return false;
         }
+        line.relay.clear();
         if line.signature.is_empty() {
             line.name.clone_from(&route.name);
         }
@@ -352,6 +360,18 @@ fn visible_line(db: &Connection, space: &str, id: &str) -> anyhow::Result<Option
     Ok(Some(line))
 }
 
+fn can_relay_reply(db: &Connection, book: &Book, thread: &str) -> anyhow::Result<bool> {
+    Ok(thread.starts_with(allmystuff_peer::chat::PREFIX)
+        && book.archive_allowed(thread)
+        && book.peers.values().any(|r| r.thread == OWN)
+        && sync::setting(db, &book.space, thread, "block")? != "1"
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM lines WHERE space=? AND thread=?)",
+            params![book.space, thread],
+            |r| r.get::<_, bool>(0),
+        )?)
+}
+
 fn store(db: &mut Connection, book: &Book, line: &Line, from: &str) -> anyhow::Result<bool> {
     let tx = db.transaction()?;
     let mut line = line.clone();
@@ -413,6 +433,19 @@ fn insert_line(
                 params![book.space, line.thread, line.author, policy.rev],
             )?;
         }
+    }
+    // Reserve the pair key in the normal outbox for a new route-less reply.
+    // It cannot collide with a device key. History alone never queues a send.
+    if from == book.me
+        && line.author == book.me
+        && line.group.is_none()
+        && !book.allowed(&line.thread)
+        && book.archive_allowed(&line.thread)
+    {
+        tx.execute(
+            "INSERT OR IGNORE INTO delivery VALUES(?,?,?,0)",
+            params![book.space, line.thread, line.id],
+        )?;
     }
     for peer in book.recipients(line) {
         tx.execute(
@@ -491,6 +524,25 @@ fn receive_lines(
             && !sync::has(&tx, &book.space, &line.thread, "delivered", &line.id)?
         {
             for to in handoff.into_iter().take(128) {
+                if to.starts_with(allmystuff_peer::chat::PREFIX) {
+                    if to != line.thread
+                        || line.signature.is_empty()
+                        || sync::setting(&tx, &book.space, &line.thread, "block")? == "1"
+                    {
+                        continue;
+                    }
+                    tx.execute(
+                        "INSERT OR IGNORE INTO delivery VALUES(?,?,?,0)",
+                        params![book.space, to, line.id],
+                    )?;
+                    receipt.helpers.extend(
+                        book.peers
+                            .iter()
+                            .filter(|(_, r)| r.thread == to)
+                            .map(|(id, _)| id.clone()),
+                    );
+                    continue;
+                }
                 if to.len() > 256
                     || to == book.me
                     || book.peers.get(&to).is_some_and(|r| r.thread != line.thread)
@@ -528,6 +580,18 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
     let Some(route) = book.peers.get(peer) else {
         return Ok(result);
     };
+    // Resolve durable pair requests on demand, including after reconnect or
+    // restart. Keep per-device receipts and normal retries. No archive scan.
+    if route.thread.starts_with(allmystuff_peer::chat::PREFIX) {
+        if sync::setting(db, &book.space, &route.thread, "block")? == "1" {
+            return Ok(result);
+        }
+        db.execute(
+            "INSERT OR IGNORE INTO delivery(space,peer,id)
+            SELECT space,?1,id FROM delivery WHERE space=?2 AND peer=?3 AND done=0",
+            params![peer, book.space, route.thread],
+        )?;
+    }
     for s in q.query_map(params![book.space, peer], |r| r.get::<_, String>(0))? {
         let mut line: Line = serde_json::from_str(&s?)?;
         if !groups::active(db, book, peer, &line)? {
@@ -564,7 +628,9 @@ fn pending(db: &Connection, book: &Book, peer: &str) -> anyhow::Result<Vec<Line>
                         .query_map(params![book.space, line.id], |r| r.get::<_, String>(0))?
                     {
                         let id = dest?;
-                        if book.peers.get(&id).is_some_and(|r| r.thread == line.thread) {
+                        if id == line.thread
+                            || book.peers.get(&id).is_some_and(|r| r.thread == line.thread)
+                        {
                             line.handoff.push(id);
                         }
                     }
@@ -824,6 +890,10 @@ impl Chat {
                 }
                 let mut value = serde_json::to_value(&line)?;
                 value["seq"] = json!(seq);
+                if thread.is_none() && line.group.is_none() && !book.allowed(&line.thread)
+                    && book.peers.values().any(|r| r.thread == OWN) {
+                    value["viaFleet"] = json!(true);
+                }
                 if line.attachment.is_some() {
                     value["removed"] = json!(attachments::removed(db, &book.space, &line)?);
                 }
@@ -1064,7 +1134,9 @@ impl Mesh {
             }
             Some(g)
         } else {
-            if !book.allowed(&thread) {
+            if !book.allowed(&thread)
+                && !self.chat.with(|db| can_relay_reply(db, &book, &thread))?
+            {
                 return Err(
                     "This fleet is no longer visible. Rejoin a shared mesh or connect by number."
                         .into(),
@@ -1088,6 +1160,7 @@ impl Mesh {
             attachment: None,
             withdrawn: None,
             reply: None,
+            relay: String::new(),
             handoff: vec![],
             thread,
             at: now_ms(),
@@ -1283,7 +1356,19 @@ impl Mesh {
         let Some(r) = book.peers.get(peer) else {
             return Ok(false);
         };
-        let lines = self.chat.with(|db| pending(db, &book, peer))?;
+        let mut lines = self.chat.with(|db| pending(db, &book, peer))?;
+        if r.thread.starts_with(allmystuff_peer::chat::PREFIX) {
+            for line in &mut lines {
+                if line.author != book.me && line.group.is_none() {
+                    let key = self
+                        .ownership
+                        .fleet_key()
+                        .ok_or("Fleet membership changed")?;
+                    line.relay =
+                        allmystuff_peer::chat::attest_relay(&key, &book.me, &line.signature);
+                }
+            }
+        }
         let changes = self.chat.with(|db| sync::page(db, &book, peer))?;
         let pending = !lines.is_empty() || !changes.is_empty();
         if !lines.is_empty() {
@@ -1506,6 +1591,7 @@ mod tests {
             attachment: None,
             withdrawn: None,
             reply: None,
+            relay: String::new(),
             handoff: vec![],
         }
     }

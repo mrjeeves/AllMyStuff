@@ -216,6 +216,7 @@ fn canonical(line: &Line, context: &str) -> anyhow::Result<Vec<u8>> {
     let mut copy = line.clone();
     copy.signature.clear();
     copy.handoff.clear();
+    copy.relay.clear();
 
     Ok(serde_json::to_vec(&("ams-chat-author-v2", context, copy))?)
 }
@@ -243,6 +244,31 @@ pub(super) fn valid_author(
     context: &str,
 ) -> anyhow::Result<bool> {
     let sibling = b.peers.get(peer).is_some_and(|r| r.thread == OWN);
+    // Only the authenticated mesh peer for this pair can attest an unknown
+    // author. Keep checking the original signature and any existing pin.
+    let attested = !line.relay.is_empty();
+    if attested
+        && (!context.is_empty()
+            || line.group.is_some()
+            || line.withdrawn.is_some()
+            || peer == line.author
+            || line.author == b.me
+            || b.peers.get(peer).is_none_or(|r| r.thread != line.thread)
+            || b.peers
+                .get(&line.author)
+                .is_some_and(|r| r.thread != line.thread)
+            || !b.mesh_id.as_deref().is_some_and(|mine| {
+                allmystuff_peer::chat::verified_relay(
+                    mine,
+                    &line.thread,
+                    peer,
+                    &line.signature,
+                    &line.relay,
+                )
+            }))
+    {
+        return Ok(false);
+    }
     // Pre-upgrade archive imports stay private to the signed home roster.
     if line.signature.is_empty() {
         return Ok(sibling && line.group.is_none());
@@ -264,6 +290,7 @@ pub(super) fn valid_author(
         return Ok(false);
     }
     if pinned.is_none()
+        && !attested
         && enrolled.is_none()
         && !(sibling
             && peer != line.author

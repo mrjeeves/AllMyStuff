@@ -235,7 +235,7 @@ done
 # broken. Cargo keeps unrelated dependency selections, including independently
 # versioned local crates. Any resolution failure must stop `just release` before
 # it commits or pushes a tag.
-for manifest in "$WORKSPACE_TOML" "$NODE_TOML" "$GUI_TAURI_TOML" "$MOBILE_TOML"; do
+for manifest in "$WORKSPACE_TOML" "$NODE_TOML" "$GUI_TAURI_TOML" "$MOBILE_TOML" "$ROOT/crates/browser-chat-v2/Cargo.toml"; do
     if [ -f "$manifest" ]; then
         cargo update --workspace --manifest-path "$manifest" --quiet
     fi

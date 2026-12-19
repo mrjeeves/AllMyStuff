@@ -109,6 +109,7 @@ export function connectChat(
   protocol: SupportProtocol,
   events: {
     meshes: () => ChatLink[];
+    attestChat: (author:string,signature:string) => string | undefined;
     latency: (peer: string, ms: number) => void;
     grants: () => Record<string,Share>;
     fromLink: (id:string, peer:string, name:string, grants:Grant[]) => void;
@@ -161,6 +162,7 @@ export function connectChat(
       return !!c && has(c.link.remote, peer) && c.session.sendChannel(peer, channel, wrap("ams-direct-"+c.link.id));
     },
     events.report,
+    events.attestChat,
   );
   function refreshSide(link: Link) {
     const local = localSide();

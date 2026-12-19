@@ -65,6 +65,7 @@ export interface RouteModule {
   mesh_display_id(id: string): string;
   browser_chat(book:string, args:string): string;
   browser_chat_channel(): string;
+  browser_chat_relay: FleetBindings["chatRelay"];
   browser_chat_proof(peer:string, key?:string): string;
   browser_chat_thread(mine:string, peer:string, proof:string): string | undefined;
   browser_incoming_key(grant:string): string | undefined;
@@ -134,6 +135,7 @@ export async function loadBrowserRoutes(identity: string) {
       network: bindings.browser_fleet_network,
       displayId: bindings.browser_fleet_display_id,
       chatProof: bindings.browser_chat_proof,
+      chatRelay: bindings.browser_chat_relay,
       verify: bindings.browser_verify_fleet,
       payload: bindings.browser_fleet_payload,
       commit: bindings.browser_fleet_commit,

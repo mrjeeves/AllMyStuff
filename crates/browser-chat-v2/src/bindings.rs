@@ -12,6 +12,7 @@ struct Route {
 }
 #[derive(Deserialize)]
 pub(super) struct Book {
+    mesh_id: Option<String>,
     me: String,
     peers: HashMap<String, Route>,
 }
@@ -228,6 +229,7 @@ fn js(e: impl std::fmt::Display) -> JsError {
 impl ChatDevice {
     fn book(&self) -> Book {
         Book {
+            mesh_id: None,
             me: self.me.clone(),
             peers: HashMap::new(),
         }
@@ -329,6 +331,7 @@ impl ChatDevice {
                 reply: None,
                 card: None,
                 signature: String::new(),
+                relay: String::new(),
                 handoff: vec![],
                 leave: command == "leave",
             };

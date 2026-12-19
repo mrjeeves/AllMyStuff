@@ -104,18 +104,14 @@ impl Visible {
 }
 
 impl Book {
-    // Signed siblings can sync the archive even if this computer doesn't
-    // share the other fleet's mesh. Sending still requires a current route.
+    // An archived mesh conversation belongs to this exact pair. A sibling
+    // may accept a queued reply, but only its verified route can send it.
     pub(super) fn archive_allowed(&self, thread: &str) -> bool {
         self.allowed(thread)
-            || self.mesh_id.as_ref().is_some_and(|mine| {
-                thread
-                    .strip_prefix(PREFIX)
-                    .and_then(|s| s.split_once('.'))
-                    .is_some_and(|(a, b)| {
-                        a.len() == 43 && b.len() == 43 && a < b && (mine == a || mine == b)
-                    })
-            })
+            || self
+                .mesh_id
+                .as_deref()
+                .is_some_and(|mine| allmystuff_peer::chat::counterpart(mine, thread).is_some())
     }
 
     pub(super) fn mesh_contacts(&self) -> Vec<Value> {

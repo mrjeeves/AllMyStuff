@@ -23,6 +23,25 @@ Those helpers are participants and can read the content. Intermediate network
 relays outside the conversation get encrypted Chat payloads. Timing, volume
 and routing information may still be visible.
 
+### Replying through your fleet
+
+**Via your fleet** means this device has a synced mesh conversation and
+another device in your fleet can carry a text reply. The reply stays queued
+until a device has a verified route to the same fleet. **Queued on fleet**
+means a sibling saved a copy. **Delivered** requires a receipt from the other
+fleet. The two endpoints do not need to join another mesh or exchange numbers.
+
+Only a signed message handed off by its author gets a forwarding request.
+The helper checks its home roster and the destination route, then signs a
+one-message attestation with the sending fleet’s existing Chat identity.
+The receiver checks the helper’s authenticated route, that fleet signature,
+the original device signature and any previously pinned key. This trusts the
+sending fleet to identify its own previously unseen devices. It does not
+enroll the author, replace a pin or authorize access to resources. The proof
+is stripped before storage. Groups, attachments, calls and later edits
+do not acquire new relay capabilities. Update the sender, helper and
+receiving node before testing this path.
+
 A resource card identifies something on the sending device. It cannot grant
 access. **Review sharing** opens the usual permission flow. A recipient
 uses the current catalog and existing authorization checks to open a resource.

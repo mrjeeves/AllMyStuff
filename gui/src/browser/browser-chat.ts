@@ -18,7 +18,7 @@ export function nonce() {
 }
 
 export function createChat(core: RouteModule, deliver:(peer:string, thread:string, channel:string, payload:unknown)=>boolean,
-  report:(error:unknown)=>void) {
+  report:(error:unknown)=>void, attestChat:(author:string,signature:string)=>string|undefined) {
   const channel = core.browser_chat_channel();
   const changed = (thread?:string,arrivals?:string[]) =>
     window.dispatchEvent(new CustomEvent("allmystuff://chat-update", { detail:{thread,arrivals} }));
@@ -120,6 +120,11 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       job.busy=true;
       let more=true;
       try {
+        const route=scope.peers[peer].thread;
+        if(route.startsWith("fleet:mesh:") && await archive(scope.space,"readonly",db=>db.blocked(route))){
+          more=false;
+          return;
+        }
         const [page,changes] = await archive(scope.space,"readonly",db=>Promise.all([
           db.page(peer,async row=>{
             if(row.group && !await db.active(peer,scope.me,row,home(scope,peer)))return;
@@ -131,10 +136,15 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
               // Only a signed origin can have queued an assisted delivery.
               if(dest==="own" || row.thread!==dest || row.group || row.withdrawn || row.deleted ||
                 row.removed || row.delivered || !home(scope,row.author))return;
+              if(dest.startsWith("fleet:mesh:")){
+                const relay=row.signature && attestChat(row.author,row.signature);
+                if(!relay)return;
+                return {...result.line,relay};
+              }
             }
             if(!row.group && row.author===scope.me && dest==="own" && !row.delivered &&
               !row.withdrawn && row.thread!=="own" && !row.deleted && !row.removed){
-              const handoff=(await db.targets(row)).filter(id=>scope.peers[id]?.thread===row.thread).slice(0,128);
+              const handoff=(await db.targets(row)).filter(id=>id===row.thread || scope.peers[id]?.thread===row.thread).slice(0,128);
               if(handoff.length)return {...result.line,handoff};
             }
             return result.line;
@@ -178,7 +188,9 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       });
     }
     if(!crypto.pins.has(peer))return;
-    if (scope.peers[peer].thread==="own") {
+    const thread=scope.peers[peer].thread;
+    if(thread.startsWith("fleet:mesh:"))await archive(scope.space,"readwrite",db=>db.resolvePair(peer,thread));
+    if (thread==="own") {
       browserPush.ready(peer);
       const identity=await archive(scope.space,"readwrite",async db=>{
         await db.catchUp(peer);
@@ -313,8 +325,13 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
           if(result.helpers.length){
             const saved=await db.get(line.id);
             if(saved && saved.author===peer && saved.thread===line.thread && !saved.group && !saved.withdrawn){
-              await db.assist(saved,result.helpers);
-              for(const id of result.helpers)forward.add(id);
+              const targets=new Set(result.helpers);
+              if(targets.has(line.thread)){
+                if(prefs[line.thread]?.block==="1"){ids.push(line.id);continue;}
+                for(const [id,r] of Object.entries(scope.peers))if(r.thread===line.thread)targets.add(id);
+              }
+              await db.assist(saved,[...targets]);
+              for(const id of targets)if(id!==line.thread)forward.add(id);
             }
           }
           ids.push(line.id);
@@ -412,7 +429,10 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       }:undefined;
       const result=await archive(scope.space,"readwrite",async db=>{
         const known=input.thread?.startsWith("group:") ? await db.group(input.thread) : undefined;
-        const r=call(scope,{...args,attachment,nonce:nonce(),known,device:scope.device,reveal:(await db.setting()).reveal});
+        const pair=input.thread?.startsWith("fleet:mesh:") ? input.thread : undefined;
+        const archived=!!pair && await db.archived(pair);
+        if(pair && await db.blocked(pair))throw Error("Unblock this chat first.");
+        const r=call(scope,{...args,archived,attachment,nonce:nonce(),known,device:scope.device,reveal:(await db.setting()).reveal});
         if(scope.space!==book.space)throw Error("Your connections changed. Try again.");
         if(input.reply){
           const original=await db.get(input.reply);
@@ -422,7 +442,8 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
         if(known && !known.policy && known.host!==scope.me)throw Error("Ask the group owner to update this group.");
         r.line=secure(scope).sign(scope,r.line,"",!!r.line.group && !known?.policy,known);
         if(body)await db.saveBody(r.line.id,body,file?.photo?.type);
-        await db.add(r.line,r.recipients,scope.me);
+        const viaFleet=pair && !r.line.group && !r.recipients.some(id=>scope.peers[id]?.thread===pair);
+        await db.add(r.line,viaFleet ? [...r.recipients,pair] : r.recipients,scope.me);
         return r;
       });
       changed();
@@ -450,7 +471,12 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
             group:group?{title:group.title,host:group.host,members:[]}:undefined});
         }
         return {readWindow:true,reveal,visible,arrivals,securePeers:Object.keys(scope.peers).filter(peer=>keys?.pins.has(peer)),preferences:await db.preferences(),lines:list.filter(l=>l.group || threads.has(l.thread) ||
-          (l.thread.startsWith("fleet:mesh:") && call(scope,{action:"history",line:l}).allowed)).map(present)};
+          (l.thread.startsWith("fleet:mesh:") && call(scope,{action:"history",line:l}).allowed)).map(l=>{
+            const row=present(l);
+            if(!l.group && !threads.has(l.thread) && Object.values(scope.peers).some(p=>p.thread==="own"))
+              return {...row,viaFleet:true};
+            return row;
+          })};
       }
       if(input.action!=="history" || !input.thread) throw Error("Unknown chat operation");
       const rows=await db.history(input.thread,input.before,input.around);

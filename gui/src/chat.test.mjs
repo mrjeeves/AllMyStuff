@@ -116,3 +116,15 @@ test("reaction pills retain the local selection and aggregate across devices",()
   assert.deepEqual(reactionCounts(m,"c"),[{emoji:"❤️",count:2,mine:true},{emoji:"👍",count:1,mine:false}]);
   assert.deepEqual(reactionCounts({},"a"),[]);
 });
+
+test("a verified archive reply keeps its thread without inventing a direct contact", () => {
+  const latest=[{thread:"fleet:mesh:pair",author:"alice",name:"Studio",viaFleet:true}];
+  const reply=chatDirectory(book,latest).at(-1);
+  assert.deepEqual(address(reply),{thread:latest[0].thread});
+  assert.deepEqual(reply.peers,[]);
+  assert.throws(()=>address(chatDirectory({...book,members:[]},latest).at(-1)));
+  const visible=[{key:"alice",name:"Studio",thread:reply.key}];
+  const restored=chatDirectory({...book,visible},latest).filter(t=>t.key===reply.key);
+  assert.equal(restored.length,1);
+  assert.ok(!restored[0].viaFleet);
+});

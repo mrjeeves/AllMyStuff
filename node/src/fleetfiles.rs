@@ -644,23 +644,28 @@ impl FleetfilesReplica {
             .watch(&self.root, RecursiveMode::Recursive)
             .map_err(|error| format!("watch Fleetfiles root: {error}"))?;
         *self.watcher.lock() = Some(watcher);
-        self.rescan();
+        let _ = self.rescan();
         Ok(rx)
     }
 
     pub(crate) fn request_scan(&self) {
         self.overflowed.store(true, Ordering::Relaxed);
     }
-    pub(crate) fn rescan(&self) {
+    pub(crate) fn rescan(&self) -> Result<(), String> {
         let Some(scan_tx) = self.recovery.scan.lock().clone() else {
-            return;
+            return Err(
+                "File watching is unavailable. Reopen Fleetfiles after restarting AllMyStuff."
+                    .into(),
+            );
         };
         let scan_root = self.root.clone();
         let scanning = self.recovery.scanning.clone();
         if scanning.swap(true, Ordering::AcqRel) {
             self.request_scan();
-            return;
+            return Ok(());
         }
+        let scanned = self.recovery.scanned.clone();
+        scanned.store(0, Ordering::Relaxed);
         if std::thread::Builder::new()
             .name("fleetfiles-reconcile".into())
             .spawn(move || {
@@ -691,8 +696,10 @@ impl FleetfilesReplica {
                             })
                             .is_err()
                         {
+                            scanning.store(false, Ordering::Release);
                             return;
                         }
+                        scanned.fetch_add(1, Ordering::Relaxed);
                         if metadata.is_dir() {
                             directories.push(path);
                         }
@@ -703,8 +710,10 @@ impl FleetfilesReplica {
             .is_err()
         {
             self.recovery.scanning.store(false, Ordering::Release);
-            self.request_scan()
+            self.request_scan();
+            return Err("Unable to start the Fleetfiles scan. A retry is queued.".into());
         }
+        Ok(())
     }
 
     pub fn take_overflow(&self) -> bool {
@@ -1784,6 +1793,37 @@ impl FleetfilesReplica {
         targets: &[String],
     ) -> Result<(), String> {
         let _guard = self.recovery.writes.lock();
+        self.commit_namespace_change(from, to, actor, Some(targets))
+    }
+
+    /// Called after OS trash succeeds. A folder move to Trash need not
+    /// generate watcher events for its contents, including online-only files.
+    pub(crate) fn record_trashed(&self, path: &str, actor: &str) -> Result<(), String> {
+        let _guard = self.recovery.writes.lock();
+        let target = resolve_portable(&self.root, path)?;
+        if !path.starts_with("Desktop/") || !self.root.join("Desktop").is_dir() {
+            return Err("Fleetfiles desktop is unavailable".into());
+        }
+        match std::fs::symlink_metadata(target) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => {
+                return Err(format!(
+                    "{path} is present again. Refresh before deleting it."
+                ))
+            }
+        }
+        self.commit_namespace_change(path, None, actor, None)
+    }
+
+    fn commit_namespace_change(
+        &self,
+        from: &str,
+        to: Option<&str>,
+        actor: &str,
+        direct_targets: Option<&[String]>,
+    ) -> Result<(), String> {
+        let targets = direct_targets.unwrap_or_default();
         validate_portable_path(from)?;
         if from.eq_ignore_ascii_case("Desktop/Attachments") {
             return Err("The Attachments folder stays on your Fleetfiles desktop".into());
@@ -1877,6 +1917,16 @@ impl FleetfilesReplica {
                     tombstone: true,
                 };
                 put_metadata_version(&transaction, &metadata)?;
+                // Desktop confirmations use the same durable outbox as watcher
+                // events. A prior provider callback leaves no live rows to queue.
+                if direct_targets.is_none() {
+                    transaction
+                        .execute(
+                            "INSERT INTO local_outbox VALUES(?1,?2,?3)",
+                            params![metadata.path, counter, actor],
+                        )
+                        .map_err(|e| e.to_string())?;
+                }
                 for target in targets {
                     queue_metadata_on(&transaction, target, &metadata)?;
                 }
@@ -2202,6 +2252,11 @@ impl FleetfilesReplica {
             )
             .optional()
             .map_err(|error| format!("read Fleetfiles version: {error}"))?;
+        // A passive rescan of an old working directory must not undo a remote
+        // deletion. A real creation event (including a restore) still wins.
+        if reconcile_only && kind == "directory" && existing.as_ref().is_some_and(|row| row.5) {
+            return Ok(None);
+        }
         if existing
             .as_ref()
             .is_some_and(|(_, _, old_kind, old_size, old_hash, old_tombstone)| {

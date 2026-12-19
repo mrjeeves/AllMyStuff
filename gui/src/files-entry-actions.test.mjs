@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { createFileOpener, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "./files-entry-actions.ts";
+import { createFileOpener, fileSelection, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "./files-entry-actions.ts";
 
 const entry = { id: "fleet-file", path: "C:\\Fleetfiles\\Desktop\\file.txt", binding: { kind: "local" }, logicalPath: "Desktop/file.txt", logicalMaterialized: false, virtualItem: true };
 
@@ -63,6 +63,22 @@ test("native open failures are reported and allow a later retry", async () => {
   await open(entry, async () => { retried = true; });
   assert.equal(retried, true);
   assert.deepEqual(busy, [true, false, true, false]);
+});
+
+test("keyboard and menu commands include the same local and online-only items", () => {
+  const binding = { kind: "local", deviceId: "pc", nativeId: "file" };
+  const a = { ...entry, namespaceVersion: 4, binding };
+  const b = { ...a, id: "b", path: "other", logicalPath: "Desktop/other", virtualItem: false };
+  const c = { ...b, id: "c", path: "third" };
+  const ids = new Set([a.id, b.id]);
+  const rows = [a,b,c];
+  assert.deepEqual(fileSelection(rows, ids), [a,b]);
+  assert.deepEqual(fileSelection(rows, ids, b), [a,b]);
+  assert.deepEqual(fileSelection(rows, ids, c), [c]);
+  const plan = planRemoval(fileSelection(rows, ids, a));
+  assert.equal(plan.targets.length, 2);
+  assert.ok(plan.isCurrent(rows));
+  assert.ok(!plan.isCurrent([{...a,logicalPath:"Desktop/new"},b]));
 });
 
 test("the removal menu pins the original items through a refresh and refuses stale targets", () => {

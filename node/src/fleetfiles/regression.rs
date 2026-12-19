@@ -62,6 +62,123 @@ fn deliver(r: &FleetfilesReplica, n: u64, data: &[u8]) {
     r.commit_file("laptop", &m.operation).unwrap();
 }
 #[test]
+fn retry_reports_when_no_scanner_is_available() {
+    let (_tmp, r) = new_replica(false);
+    assert!(r.rescan().is_err());
+    assert!(!r.recovery.scanning.load(Ordering::Acquire));
+}
+
+#[test]
+fn three_trashed_folders_stay_deleted_after_offline_peer_catches_up() {
+    let (_a, pc) = new_replica(false);
+    let (_b, laptop) = new_replica(false);
+    let folders = ["Desktop/Amber", "Desktop/Green", "Desktop/Violet"];
+    for folder in folders {
+        let path = pc.root().join(folder);
+        fs::create_dir(&path).unwrap();
+        pc.capture(&path, "pc").unwrap();
+        fs::create_dir(laptop.root().join(folder)).unwrap();
+    }
+    let old = pc.ledger_page(None, 32).unwrap().entries;
+    for entry in &old {
+        laptop.apply_metadata(entry).unwrap();
+    }
+    for folder in folders {
+        fs::remove_dir(pc.root().join(folder)).unwrap();
+        pc.record_trashed(folder, "pc").unwrap();
+    }
+    // A reconnect can deliver the new ledger before the old listings,
+    // while the other desktop still has the previous physical directories.
+    for entry in pc
+        .ledger_page(None, 32)
+        .unwrap()
+        .entries
+        .iter()
+        .rev()
+        .chain(&old)
+    {
+        laptop.apply_metadata(entry).unwrap();
+    }
+    for folder in folders {
+        let path = laptop.root().join(folder);
+        assert!(path.is_dir());
+        assert!(laptop
+            .reconcile_local_path(&path, "laptop")
+            .unwrap()
+            .is_none());
+    }
+    assert!(laptop.pending_local().unwrap().is_empty());
+    assert!(laptop
+        .list_directory("Desktop", None, 32)
+        .unwrap()
+        .entries
+        .is_empty());
+    assert_eq!(pc.ledger_digest().unwrap(), laptop.ledger_digest().unwrap());
+}
+
+#[test]
+fn trash_commits_descendants_even_if_watcher_only_saw_the_parent() {
+    let (_tmp, r) = new_replica(false);
+    let folder = "Desktop/To remove";
+    let path = r.root().join(folder);
+    fs::create_dir(&path).unwrap();
+    r.capture(&path, "pc").unwrap();
+    let mut child = metadata(12, b"online");
+    child.path = format!("{folder}/child");
+    r.apply_metadata(&child).unwrap();
+    assert!(r.record_trashed(folder, "pc").is_err());
+    assert!(r.record_trashed("Desktop/Attachments", "pc").is_err());
+    fs::remove_dir(&path).unwrap();
+    r.capture(&path, "pc").unwrap();
+    r.record_trashed(folder, "pc").unwrap();
+    r.record_trashed(folder, "pc").unwrap();
+    assert!(r
+        .list_directory("Desktop", None, 10)
+        .unwrap()
+        .entries
+        .is_empty());
+    assert!(r
+        .list_directory(folder, None, 10)
+        .unwrap()
+        .entries
+        .is_empty());
+    let removed = r
+        .pending_local()
+        .unwrap()
+        .into_iter()
+        .filter(|m| matches!(m, LocalMutation::Delete { .. }))
+        .count();
+    assert_eq!(removed, 2);
+}
+
+#[test]
+fn stale_directory_does_not_undo_peer_deletion_on_scan() {
+    let (_tmp, r) = new_replica(false);
+    let folder = "Desktop/Deleted";
+    let path = r.root().join(folder);
+    fs::create_dir(&path).unwrap();
+    r.capture(&path, "pc").unwrap();
+    r.apply_metadata(&FleetfilesMetadata {
+        kind: "delete".into(),
+        path: folder.into(),
+        size: 0,
+        sha256: None,
+        tombstone: true,
+        ..metadata(10, b"")
+    })
+    .unwrap();
+    assert!(r.reconcile_local_path(&path, "pc").unwrap().is_none());
+    assert!(r
+        .list_directory("Desktop", None, 10)
+        .unwrap()
+        .entries
+        .is_empty());
+    fs::remove_dir(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(r.capture(&path, "pc").unwrap().is_some());
+}
+
+#[test]
 fn old_working_copy_is_not_marked_materialized_after_remote_update() {
     let (_t, r) = new_replica(false);
     save(&r, b"old");

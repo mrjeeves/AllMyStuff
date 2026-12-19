@@ -34,7 +34,7 @@ impl Mesh {
                         }
                     }
                     if mesh.fleetfiles.take_overflow() {
-                        mesh.fleetfiles.rescan();
+                        let _ = mesh.fleetfiles.rescan();
                     }
                     let online = mesh.service_profiles.snapshot();
                     for peer in mesh.fleetfiles.queued_targets().unwrap_or_default() {
@@ -148,15 +148,43 @@ impl Mesh {
             self.fleetfiles_retry.notify_one();
             self.fleetfiles_repair.notify_one();
             self.fleetfiles.pins_changed().notify_one();
-            self.fleetfiles.rescan();
+            let scan = self.fleetfiles.rescan();
             for peer in self.fleetfiles.queued_targets()? {
                 self.schedule_fleetfiles_drain(&peer);
             }
             self.repair_placements().await?;
+            scan?;
             return Ok(json!({}));
         }
         if paths.is_empty() || paths.len() > 1024 {
             return Err("Select up to 1024 items".into());
+        }
+        if action == "dismissIssue" {
+            // Acknowledge only this local warning. Never change a file,
+            // cancel a transfer or discard a pending update on dismissal.
+            if paths.len() != 1 {
+                return Err("Choose one warning to dismiss".into());
+            }
+            self.fleetfiles.issue(&paths[0], "");
+            return Ok(json!({}));
+        }
+        if action == "trashed" {
+            let local = self
+                .resolve_local_id()
+                .await
+                .ok_or("Fleetfiles identity is not ready")?;
+            let replica = self.fleetfiles.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                for path in paths {
+                    replica.record_trashed(&path, pubkey_part(&local))?;
+                }
+                Ok::<_, String>(())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            self.fleetfiles_repair.notify_one();
+            result?;
+            return Ok(json!({}));
         }
         if action == "pin" || action == "unpin" {
             let replica = self.fleetfiles.clone();
@@ -182,7 +210,10 @@ impl Mesh {
                 self.fleetfiles_materialize(path.clone()).await.map(|_| ())
             };
             match result {
-                Ok(()) => done += 1,
+                Ok(()) => {
+                    self.fleetfiles.clear_transient(&path);
+                    done += 1;
+                }
                 Err(e) => {
                     self.fleetfiles.issue(&path, &e);
                     failed.push(format!("{path}: {e}"));

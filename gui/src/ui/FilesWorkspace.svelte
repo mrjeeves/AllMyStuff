@@ -1,9 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { app, type SharePartner } from "../store.svelte";
+  import { app } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { webFleetFiles } from "../browser/browser-fleetfiles";
-  import { createFileOpener, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "../files-entry-actions";
+  import { createFileOpener, fileSelection, nativeAction, nativeEntryPath, planRemoval, prepareFleetfile } from "../files-entry-actions";
   import type { FilesMappedDrive } from "../files-mapped-drives";
   import { useFilesDriveList, type FilesDriveList } from "../files-drive-list.svelte";
   import Icon from "./tasks/Icon.svelte";
@@ -27,7 +27,6 @@
     fileSend,
     watchFiles,
     filesCanvasSnapshot,
-    shareFolderFrom,
     localFileContextMenu,
     localFileIcon,
     localFileList,
@@ -46,7 +45,6 @@
     localFileTransferStart,
     localFileTransferCancel,
     localFileOperationDismiss,
-    openFilesWorkspaceWindow,
     localFileMkdir,
     localFileOpen,
     localFilePreview,
@@ -92,13 +90,10 @@
     framesInPaintOrder,
     mergeCanvasRecords,
     planFleetfilesPlacementMigration,
-    sharedFilesystemObject,
     type CanvasFrame,
     type CanvasPlacement,
     type CanvasRecord,
-    type FilesMap,
     type FilesView,
-    type SharedFilesystemKind,
   } from "../files-canvas";
   import type { FilesStorageAttention } from "../files-storage-attention";
   import FilesStorageNotice from "./FilesStorageNotice.svelte";
@@ -181,7 +176,6 @@
   let pendingItemRenameTimer: number | null = null;
   let marquee = $state<{ x: number; y: number; width: number; height: number } | null>(null);
   let preview = $state<LocalFilePreview | null>(null);
-  let map = $state<FilesMap>("files");
   let view = $state<FilesView>(app.filesSettings.defaultView);
   let tileSize = $state(app.filesSettings.thumbnailSize);
   let pan = $state({ x: 24, y: 24 });
@@ -207,7 +201,7 @@
   let workspaceContext = $state<{ x: number; y: number; anchorX: number | null; anchorY: number | null } | null>(null);
   let suppressContextMenuUntil = 0;
   let clipboardIntent: { paths: string[]; kind: "copy" | "move" } | null = null;
-  let clipboardWrite = Promise.resolve();
+  let clipboardWrite: Promise<boolean> | null = null;
   let canUndoFileOperation = $state(false);
   let canRedoFileOperation = $state(false);
   let fileOperationBusy = $state(false);
@@ -434,7 +428,7 @@
   }
 
   const searchingFleet = $derived(
-    map === "files" && searchScope === "fleetfiles" && query.trim().length > 0,
+    searchScope === "fleetfiles" && query.trim().length > 0,
   );
   const layoutEntries = $derived(
     (searchingFleet ? fleetSearchEntries : entries)
@@ -502,7 +496,7 @@
 
   $effect(() => {
     const term = query.trim();
-    const enabled = map === "files" && searchScope === "fleetfiles" && term.length > 0;
+    const enabled = searchScope === "fleetfiles" && term.length > 0;
     const generation = ++fleetSearchGeneration;
     fleetSearchEntries = [];
     fleetSearchNextCursor = null;
@@ -560,7 +554,7 @@
         ? "computer:" + canonicalDeviceId(currentComputer?.deviceId ?? app.localId)
         : `fleet-directory:${directoryId || path}`,
   );
-  const framePrefix = $derived(map === "files" ? `frame:${map}:${scope}:` : `frame:${map}:`);
+  const framePrefix = $derived(`frame:files:${scope}:`);
   const frames = $derived(
     framesInPaintOrder(
       records
@@ -568,8 +562,8 @@
         .map((record) => record.value as CanvasFrame),
     ),
   );
-  const itemPrefix = $derived(`item:${map}:${scope}:`);
-  const layoutPreferenceId = $derived(`preference:layout-v2:${map}:${scope}`);
+  const itemPrefix = $derived(`item:files:${scope}:`);
+  const layoutPreferenceId = $derived(`preference:layout-v2:files:${scope}`);
   const layoutVersioned = $derived(records.some((record) =>
     !record.deleted &&
     record.kind === "preference" &&
@@ -577,7 +571,7 @@
     Number((record.value as { version?: number } | null)?.version) >= 2
   ));
   const legacyPlacementRecordIds = $derived.by(() => {
-    if (layoutVersioned || map !== "files") return [];
+    if (layoutVersioned) return [];
     const matches = records.filter((record) =>
       !record.deleted &&
       record.kind === "item" &&
@@ -619,17 +613,6 @@
     const resolved = resolveDesktopTileCollisions(desired, grid, priorities);
     return new Map(resolved.map((placement) => [placement.id, placement]));
   });
-  const filesystemPartners = $derived.by(() => app.sharePartners.flatMap((partner) => {
-    const sharedByYou = partner.sharedByYou.flatMap(({ node, grant }) => {
-      const object = sharedFilesystemObject(grant);
-      return object ? [{ node, grant, object }] : [];
-    });
-    const sharedWithYou = partner.sharedWithYou.flatMap(({ node, grant }) => {
-      const object = sharedFilesystemObject(grant);
-      return object ? [{ node, grant, object }] : [];
-    });
-    return sharedByYou.length || sharedWithYou.length ? [{ partner, sharedByYou, sharedWithYou }] : [];
-  }));
 
   function absorb(incoming: CanvasRecord[]) {
     records = mergeCanvasRecords(records, incoming).records;
@@ -1648,6 +1631,16 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
+  async function downloadSelection(files: WorkspaceEntry[]) {
+    context = null;
+    let failed = 0;
+    for (const item of files) {
+      try { await downloadFleetItem(item); }
+      catch { failed++; }
+    }
+    if (failed) app.toast("warn", `Couldn’t download ${failed} of ${files.length} files. Check Activity and try again.`);
+  }
+
   async function addToFleet(files: File[] | "directory") {
     if (!web || !logicalDirectory || fleetBusy) return;
     const parent = logicalDirectory;
@@ -1732,7 +1725,6 @@
       directoryId = "fleet:home";
       fleetHome = true;
       logicalDirectory = "Desktop";
-      map = "files";
       path = "fleet://home";
       address = "Fleetfiles";
       platform = physicalDesktop.platform;
@@ -1775,7 +1767,6 @@
       currentRemoteDirectory = null;
       localCopiesSource = null;
       directoryId = fleetHome ? "fleet:home" : "fleet:logical:" + stableTextId(logicalPath);
-      map = "files";
       path = fleetHome
         ? "fleet://home"
         : "fleet://logical/" + encodeURIComponent(logicalPath);
@@ -1879,55 +1870,25 @@
     | { kind: "local-directory"; path: string }
     | { kind: "remote-directory"; deviceId: string; deviceLabel: string; path: string; nativeId: string };
 
-  function currentWorkspaceWindowLocation(includeSelection = true): WorkspaceWindowLocation {
-    const item = includeSelection && selected?.dir ? selected : null;
-    if (item?.computerNode) {
-      return {
-        kind: "computer",
-        deviceId: item.binding.deviceId,
-        deviceLabel: item.binding.deviceLabel,
-      };
-    }
-    if (item?.binding.kind === "remote") {
-      return {
-        kind: "remote-directory",
-        deviceId: item.binding.deviceId,
-        deviceLabel: item.binding.deviceLabel,
-        path: item.path,
-        nativeId: item.binding.nativeId,
-      };
-    }
-    if (item?.binding.kind === "local") return { kind: "local-directory", path: item.path };
-    if (fleetHome) return { kind: "fleet-home" };
-    if (computerHome && currentComputer) {
-      return {
-        kind: "computer",
-        deviceId: currentComputer.deviceId,
-        deviceLabel: currentComputer.deviceLabel,
-      };
-    }
-    if (currentRemoteDirectory) {
-      return {
-        kind: "remote-directory",
-        deviceId: currentRemoteDirectory.deviceId,
-        deviceLabel: currentRemoteDirectory.deviceLabel,
-        path: currentRemoteDirectory.path,
-        nativeId: currentRemoteDirectory.nativeId,
-      };
-    }
-    return { kind: "local-directory", path };
+  function nativeFolder(includeSelection: boolean) {
+    if (app.browserWorkspace || currentRemoteDirectory || computerHome) return null;
+    const item = includeSelection && selectedIds.size === 1 && selected?.dir ? selected : null;
+    if (item) return item.binding.kind === "local" && !item.computerNode ? { path:item.path, logical:item.logicalPath } : null;
+    const folder = localOperationDestination();
+    return folder ? { path:folder, logical:logicalDirectory } : null;
   }
 
-  function openWorkspaceInNewWindow(includeSelection = true) {
-    const location = currentWorkspaceWindowLocation(includeSelection);
-    const item = includeSelection && selected?.dir ? selected : null;
-    const title = item
-      ? displayName(item)
-      : fleetHome
-        ? "Fleetfiles"
-        : currentComputer?.deviceLabel || currentRemoteDirectory?.deviceLabel || address;
-    void openFilesWorkspaceWindow("workspace:" + JSON.stringify(location), title)
-      .catch((error) => app.toast("warn", "Couldn't open a new Files window: " + String(error)));
+  async function openNativeFolder(includeSelection: boolean) {
+    const folder = nativeFolder(includeSelection);
+    if (!folder) return;
+    try {
+      const target = folder.logical && folder.logical !== "Desktop"
+        ? (await fleetfilesMaterialize(folder.logical)).path : folder.path;
+      if (!target) throw new Error("This folder isn’t available on this computer.");
+      await localFileOpen(target);
+    } catch (error) {
+      app.toast("warn", `Couldn’t open in ${nativeBrowserName()}. ${error}`);
+    }
   }
 
   async function navigateInitialWorkspaceLocation(target: string) {
@@ -2187,7 +2148,6 @@
       const listing = await localFileList(next);
       if (generation !== navigationGeneration) return;
       directoryId = listing.id;
-      map = "files";
       computerHome = false;
       currentComputer = null;
       currentRemoteDirectory = null;
@@ -2255,7 +2215,6 @@
         nativeId,
       };
       directoryId = `remote:${session.deviceId}:${nativeId}`;
-      map = "files";
       path = `fleet://directory/${encodeURIComponent(session.deviceId)}/${encodeURIComponent(nativeId)}`;
       address = listing.path;
       entries = await adoptWorkspaceEntries(
@@ -2316,8 +2275,8 @@
     if (!current) return;
     const session = remoteSession(current.deviceId);
     if (!session) return;
-    const lensRoot = localCopiesSource?.rootPath || logicalRemoteRootPath;
-    if (lensRoot && sameNativePath(current.path, lensRoot)) {
+    const remoteRoot = localCopiesSource?.rootPath || logicalRemoteRootPath;
+    if (remoteRoot && sameNativePath(current.path, remoteRoot)) {
       await navigateFleetHome();
       return;
     }
@@ -2956,7 +2915,7 @@
     selectedId = next.has(item.id) ? item.id : next.values().next().value ?? null;
     preview = null;
     const primary = entries.find((entry) => entry.id === selectedId);
-    if (!primary || primary.dir) return;
+    if (!primary || primary.dir || next.size > 1) return;
     if (primary.binding.kind === "remote") {
       preview = { kind: "unsupported" };
       return;
@@ -3175,7 +3134,7 @@
   }
 
   function mappedDriveCurrent(drive: FilesMappedDrive): boolean {
-    return drive.available && !fleetHome && !logicalDirectory && !currentRemoteDirectory && map === "files"
+    return drive.available && !fleetHome && !logicalDirectory && !currentRemoteDirectory
       && (sameOrDescendantNativePath(path, drive.path)
         || sameOrDescendantNativePath(path, resolvedDriveRoots[drive.path] ?? ""));
   }
@@ -3229,8 +3188,7 @@
 
   // local operation commands
   function selectedFileItems(seed?: WorkspaceEntry): WorkspaceEntry[] {
-    const ids = seed && !selectedIds.has(seed.id) ? new Set([seed.id]) : selectedIds;
-    return visible.filter((entry) => ids.has(entry.id) && !entry.computerNode && !entry.virtualItem);
+    return fileSelection(visible, selectedIds, seed);
   }
 
   function sameClipboardPaths(left: string[], right: string[]): boolean {
@@ -3311,21 +3269,35 @@
     if (kind === "move" && items.some(attachmentFolder)) return app.toast("info", "Attachments stays on your Fleetfiles desktop.");
     if (!items.length) return;
     if (!items.every((item) => item.binding.kind === "local")) {
-      app.toast("warn", "Copy and cut currently require files materialized on this computer");
+      app.toast("warn", "Copy and cut require items from this computer");
       return;
     }
     const paths = items.map((item) => item.path);
-    clipboardWrite = clipboardWrite.then(async () => {
+    context = null;
+    workspaceContext = null;
+    const pending = (clipboardWrite ?? Promise.resolve(true)).then(async () => {
       try {
+        // A directory can be present locally with online-only descendants.
+        // Resolve the full selection before replacing the system clipboard.
+        const folders = items.flatMap(i => i.dir && i.logicalPath ? [i.logicalPath] : []);
+        if (folders.length) {
+          const batch = await fleetfilesStorageAction(folders, "download");
+          if (batch.failed?.length) throw new Error(batch.failed[0]);
+        }
+        for (const [index, item] of items.entries()) {
+          if (item.logicalPath && !nativeEntryPath(item)) paths[index] = await prepareFleetfile(item, fleetfilesMaterialize);
+        }
         await localFileClipboardSet(paths);
         clipboardIntent = { paths, kind };
-        context = null;
-        workspaceContext = null;
         app.toast("ok", `${kind === "move" ? "Cut" : "Copied"} ${items.length} item${items.length === 1 ? "" : "s"} to the ${app.browserWorkspace ? "Files" : "system"} clipboard`);
+        return true;
       } catch (error) {
         app.toast("warn", "Couldn't update the clipboard: " + String(error));
+        return false;
       }
     });
+    clipboardWrite = pending;
+    void pending.then(() => { if (clipboardWrite === pending) clipboardWrite = null; });
   }
 
   async function pasteFiles(target?: WorkspaceEntry) {
@@ -3335,7 +3307,8 @@
       return;
     }
     try {
-      await clipboardWrite;
+      if (clipboardWrite && !await clipboardWrite) return;
+      if (target?.logicalPath && !nativeEntryPath(target)) await prepareFleetfile(target, fleetfilesMaterialize);
       const clipboard = await localFileClipboardGet();
       if (!clipboard.paths.length) throw new Error("the clipboard does not contain files or folders");
       const internalMove = clipboardIntent?.kind === "move"
@@ -3393,7 +3366,7 @@
       return;
     }
     if (!active || event.defaultPrevented || event.isComposing || event.altKey || event.repeat ||
-      map !== "files" || displayLoading || fileOperationBusy ||
+      displayLoading || fileOperationBusy ||
       document.querySelector('dialog[open], [aria-modal="true"]')) return;
     const target = event.target;
     if (target instanceof HTMLElement && (target.closest("input, textarea, select") || target.isContentEditable)) return;
@@ -3402,6 +3375,14 @@
     if (task && !command && event.key === "/") {
       event.preventDefault();
       searchInput?.focus();
+      return;
+    }
+    if (command && event.key.toLowerCase() === "a" && visible.length) {
+      event.preventDefault();
+      const items = visible.filter(e => !e.computerNode && (!e.virtualItem || e.logicalPath));
+      selectedIds = new Set(items.map(e => e.id));
+      selectedId = selectionAnchorId = items[0]?.id ?? null;
+      preview = null;
       return;
     }
     if (inWebFleet) return;
@@ -3451,7 +3432,6 @@
     if (consumeRightDragContextMenu(event)) return;
     const target = event.target;
     if (!(target instanceof Element) || !target.closest(".browser")) return;
-    if (map !== "files") return;
     event.preventDefault();
     event.stopPropagation();
     context = null;
@@ -3479,7 +3459,7 @@
     };
   }
 
-  const onFleetfiles = $derived(map === "files" && !!(logicalDirectory || searchingFleet));
+  const onFleetfiles = $derived(!!(logicalDirectory || searchingFleet));
   const deviceName = $derived(app.browserWorkspace ? "this browser" : app.localNode?.label || "this device");
   let sync = $state.raw<FleetfilesActivity | null>(null);
   const activity = $derived(fileActivity(transferOperations, sync));
@@ -3487,6 +3467,15 @@
   let storageBusy = $state(false);
   let syncEpoch = $state(0);
   const storageSelection = $derived(context ? storagePaths(context.item) : []);
+  let syncFeedback = $state("");
+  let retryAt = $state("");
+  let retrying = $state(false);
+  function showIssue(path: string) {
+    if (!path.startsWith("Desktop/")) return;
+    activityOpen = false;
+    query = "";
+    void navigateLogicalDirectory(path.slice(0,path.lastIndexOf("/")));
+  }
   function itemStatus(item: WorkspaceEntry): Availability | undefined {
     const path = item.logicalPath;
     if (!web || !path) return sync?.items[path || ""];
@@ -3501,7 +3490,7 @@
   function storagePaths(item: WorkspaceEntry) {
     if (!item.logicalPath) return [];
     if (!selectedIds.has(item.id) || selectedIds.size < 2) return [item.logicalPath];
-    return visible.filter(e => e.logicalPath && selectedIds.has(e.id)).map(e => e.logicalPath!);
+    return selectedFileItems(item).flatMap(e => e.logicalPath ? [e.logicalPath] : []);
   }
 
   $effect(() => {
@@ -3539,16 +3528,31 @@
     if (app.browserWorkspace || storageBusy) return;
     context = null;
     storageBusy = true;
+    retrying = action === "retry";
+    syncFeedback = "";
+    if (retrying) retryAt = "";
     try {
       const result = await fleetfilesStorageAction(paths, action);
       if (result.failed?.length) {
-        app.toast("warn", (result.completed ? result.completed + " completed. " : "") + result.failed[0]);
+        syncFeedback = `${result.completed ?? 0} completed · ${result.failed.length} failed. ${result.failed[0]}`;
+        app.toast("warn", syncFeedback);
         activityOpen = true;
+      } else if (action === "retry") {
+        retryAt = new Date().toLocaleTimeString();
+        refreshLogicalView();
+      } else if (action === "dismissIssue") {
+        syncFeedback = "Warning dismissed. Pending transfers will still retry.";
+      } else {
+        syncFeedback = action === "download" ? `${result.completed ?? 0} downloaded`
+          : action === "free" ? `${result.completed ?? 0} freed` : `Updated ${paths.length} items`;
+        app.toast("ok", syncFeedback);
       }
       if (action === "retry") activityOpen = true;
     } catch (e) {
-      app.toast("warn", String(e));
+      syncFeedback = String(e);
+      app.toast("warn", syncFeedback);
     } finally {
+      retrying = false;
       storageBusy = false;
       syncEpoch++;
     }
@@ -3809,7 +3813,6 @@
   async function save(mutations: Array<{ id: string; kind: "frame" | "item" | "preference"; value: unknown; deleted?: boolean }>) {
     const queued = [...mutations];
     if (
-      map === "files" &&
       !layoutVersioned &&
       queued.some((mutation) => mutation.kind === "item") &&
       !queued.some((mutation) => mutation.id === layoutPreferenceId)
@@ -4023,7 +4026,6 @@ function newTransferId(): string {
   }
 
   function nativeDropTargetAt(clientX: number, clientY: number): WorkspaceEntry | null {
-    if (map !== "files") return null;
     const surface = document.elementFromPoint(clientX, clientY);
     if (task && !surface?.closest(".task-browser .browser, .task-browser .navigator-content")) return null;
     const explicit = transferTargetAt(clientX, clientY, new Set());
@@ -4187,14 +4189,13 @@ function newTransferId(): string {
         (placement.parentId && enclosedIds.has(placement.parentId))
       ) return [];
       const value = { ...placement, id: item.id, parentId: frame.id };
-      return [{ id: `item:${map}:${scope}:${item.id}`, kind: "item" as const, value }];
+      return [{ id: `item:files:${scope}:${item.id}`, kind: "item" as const, value }];
     });
     editingFrameId = frame.id;
     void save([frameRecord(frame), ...capturedFrames.map(frameRecord), ...capturedItems]);
   }
 
   function createFrame() {
-    if (map !== "files") return;
     const menu = workspaceContext;
     const point = menu?.anchorX != null && menu.anchorY != null
       ? { x: menu.anchorX, y: menu.anchorY }
@@ -4321,7 +4322,7 @@ function newTransferId(): string {
       placement.parentId === frame.id || (placement.parentId ? children.has(placement.parentId) : false),
     );
     const itemStarts = new Map(movedItems.map(([id, placement]) => [id, { x: placement.x, y: placement.y }]));
-    const canvasZoom = map === "files" ? zoom : 1;
+    const canvasZoom = zoom;
     const pointerId = event.pointerId;
     const previewGeneration = beginGeometryPreview();
     const move = (next: PointerEvent) => {
@@ -4382,7 +4383,7 @@ function newTransferId(): string {
     event.stopPropagation();
     const origin = { x: event.clientX, y: event.clientY };
     const start = frameGeometry(frame);
-    const canvasZoom = map === "files" ? zoom : 1;
+    const canvasZoom = zoom;
     const pointerId = event.pointerId;
     const previewGeneration = beginGeometryPreview();
     const geometry = (next: PointerEvent): FrameGeometry => ({
@@ -4420,7 +4421,7 @@ function newTransferId(): string {
 
   function panCanvas(event: PointerEvent) {
     const target = event.target as Element;
-    if (map !== "files" || target.closest(".file-tile, .frame-titlebar, .resize-handle, .zoom-control, .share-frame")) return;
+    if (target.closest(".file-tile, .frame-titlebar, .resize-handle, .zoom-control")) return;
     if (event.button === 2 || (app.browserWorkspace && event.pointerType === "touch")) {
       event.preventDefault();
       const start = { ...pan };
@@ -4492,10 +4493,6 @@ function newTransferId(): string {
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
-  }
-
-  function changeMap(next: FilesMap) {
-    map = next;
   }
 
   function changeView(next: FilesView) {
@@ -4636,7 +4633,18 @@ function newTransferId(): string {
           if (generation === navigationGeneration) entries = entries.filter((entry) => entry.id !== item.id);
         }
       } else {
-        await localFileTrash(plan.targets.map((item) => item.path));
+        if (plan.targets.some(t => t.logicalPath)) {
+          // Never report an unsuccessful or cancelled OS trash operation as
+          // a fleet deletion. Commit each success even if a later item fails.
+          for (const item of plan.targets) {
+            if (item.virtualItem && item.logicalPath) {
+              const local = await fleetfilesMaterialize(item.logicalPath);
+              if (!local.path || !sameNativePath(local.path,item.path)) throw new Error("File changed. Refresh and try again.");
+            }
+            await localFileTrash([item.path]);
+            if (item.logicalPath) await fleetfilesStorageAction([item.logicalPath], "trashed");
+          }
+        } else await localFileTrash(plan.targets.map((item) => item.path));
         if (app.browserWorkspace) {
           const history = await localFileOperationState();
           canUndoFileOperation = history.canUndo;
@@ -4660,76 +4668,13 @@ function newTransferId(): string {
       { id: frame.id, kind: "frame", value: null, deleted: true },
       ...childFrames.map(frameRecord),
       ...childItems.map(([id, placement]) => ({
-        id: `item:${map}:${scope}:${id}`,
+        id: `item:files:${scope}:${id}`,
         kind: "item" as const,
         value: placement,
       })),
     ]);
   }
 
-  const LOCAL_DRAG = "application/x-allmystuff-local-file";
-  const GRANT_DRAG = "application/x-allmystuff-share-grant";
-
-  function dragLocalFile(event: DragEvent, item: WorkspaceEntry) {
-    event.dataTransfer?.setData(LOCAL_DRAG, JSON.stringify({
-      path: item.path,
-      sourceDevice: item.binding.deviceId,
-      name: item.name,
-      dir: item.dir,
-    }));
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
-  }
-
-  function sharedIcon(kind: SharedFilesystemKind): string {
-    return kind === "folder" ? "📁" : kind === "drive" ? "💽" : "📄";
-  }
-
-  function dragShareGrant(event: DragEvent, nodeId: string, grantId: string) {
-    event.dataTransfer?.setData(GRANT_DRAG, JSON.stringify({ nodeId, grantId }));
-    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-  }
-
-  async function shareDrop(event: DragEvent, partner: SharePartner) {
-    event.preventDefault();
-    event.stopPropagation();
-    const raw = event.dataTransfer?.getData(LOCAL_DRAG);
-    if (!raw) return;
-    try {
-      const item = JSON.parse(raw) as { path?: string; name?: string; dir?: boolean; sourceDevice?: string };
-      if (!item.path || !item.name) return;
-      const sourceDevice = item.sourceDevice || app.localId;
-      if (!item.dir) {
-        app.toast("warn", "Single-file grants need their own registry; this build will not widen a file into a parent-folder share.");
-        return;
-      }
-      const target = partner.nodes[0];
-      if (!target) throw new Error("that fleet has no available device");
-      const minted = await shareFolderFrom(sourceDevice, item.path, item.name);
-      if (!minted?.id) throw new Error("the source device did not mint a folder id");
-      app.grant(target.id, {
-        id: crypto.randomUUID(),
-        media: "storage",
-        role: "provide",
-        capability: `${sourceDevice}:folder:${minted.id}`,
-        label: `${app.node(sourceDevice)?.label ?? "Fleet device"}: share ${minted.label || item.name}`,
-      });
-    } catch (error) {
-      app.toast("warn", `Couldn't share that folder: ${String(error)}`);
-    }
-  }
-
-  function retractDrop(event: DragEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const raw = event.dataTransfer?.getData(GRANT_DRAG);
-    if (!raw) return;
-    try {
-      const grant = JSON.parse(raw) as { nodeId?: string; grantId?: string };
-      if (grant.nodeId && grant.grantId) app.revokeGrant(grant.nodeId, grant.grantId);
-    } catch {
-      app.toast("warn", "That share could not be identified, so nothing was retracted.");
-    }
-  }
 </script>
 
 {#snippet mappedDriveGroup(label: string, drives: FilesMappedDrive[])}
@@ -4773,13 +4718,13 @@ function newTransferId(): string {
       >{fleetTreeOpen ? "⌄" : "›"}</button>
       <button
         class="tree-root"
-        class:current={!localCopiesView && fleetHome && map === "files"}
+        class:current={!localCopiesView && fleetHome}
         class:transfer-target={transferDropTargetId === navigatorDirectoryEntryId(app.localId, fleetfilesRootPath)}
         data-files-navigator-path={fleetfilesRootPath || undefined}
         data-files-navigator-device-id={app.localId}
         data-files-navigator-device-label={app.localNode?.label || "This device"}
         data-files-navigator-label="Fleetfiles"
-        aria-current={!localCopiesView && fleetHome && map === "files" ? "location" : undefined}
+        aria-current={!localCopiesView && fleetHome ? "location" : undefined}
         onclick={() => { task?.remember("files"); void navigateFleetHome(); }}
       >{#if task}<Icon name="files"/>{:else}<span aria-hidden="true">▱</span>{/if}Fleetfiles</button>
     </div>
@@ -4923,7 +4868,7 @@ function newTransferId(): string {
       <section class="local-places">
         <h3>This Device</h3>
         {#each localDrives as place (place.id)}
-          {@const here = !fleetHome && !logicalDirectory && !currentRemoteDirectory && map === "files" && sameNativePath(place.path, path)}
+          {@const here = !fleetHome && !logicalDirectory && !currentRemoteDirectory && sameNativePath(place.path, path)}
           <button class:current={here} class="volume" aria-current={here ? "location" : undefined}
             data-files-navigator-path={place.path} data-files-navigator-device-id={app.localId}
             data-files-navigator-device-label={app.localNode?.label || "This device"} data-files-navigator-label={place.label}
@@ -4983,7 +4928,13 @@ function newTransferId(): string {
       </div>
       {#if status?.issue}<small class="ff-warning">{status.issue}</small>{/if}
     {/if}
-    {#if !app.browserWorkspace}
+    {#if web && many}
+      {@const files = selectedFileItems(item).filter(i => !!i.logicalPath && !i.dir)}
+      <button disabled={!onlineHosts || !!downloads || !files.length} onclick={() => void downloadSelection(files)}>
+        Download {files.length} {files.length === 1 ? "file" : "files"}
+      </button>
+      {#if files.length < paths.length}<small>Open a folder to download files inside it.</small>{/if}
+    {:else if !app.browserWorkspace}
     <button class="pin-command" disabled={storageBusy || !status} onclick={()=>void storageAction(kept?"unpin":"pin",paths)}>
       <svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m8 2 8 8m-2-2-4 4v3L3 8h3l4-4M7 11l-5 5"/></svg>
       {kept ? "Stop keeping offline" : "Keep available offline"}
@@ -5025,10 +4976,10 @@ function newTransferId(): string {
     {#if task}
       <button title="Locations" aria-label="Show or hide Navigator" aria-pressed={showPlaces} onclick={togglePlaces}><Icon name="leftPanel"/></button>
     {/if}
+    <button onclick={refreshWorkspace} title="Refresh" aria-label="Refresh"><Icon name="refresh" size={17}/></button>
     <button title="Back" aria-label="Back" disabled={!currentRemoteDirectory && historyIndex <= 0} onclick={goBack}><Icon name="back"/></button>
     <button title="Forward" aria-label="Forward" disabled={currentRemoteDirectory !== null || historyIndex < 0 || historyIndex >= history.length - 1} onclick={() => browseHistory(1)}><Icon name="next"/></button>
     <button title="Up one folder" aria-label="Up one folder" disabled={fleetHome || (!!app.browserWorkspace && path === "/")} onclick={goUp}><Icon name="up" size={17}/></button>
-    <button onclick={refreshWorkspace} title="Refresh" aria-label="Refresh"><Icon name="refresh" size={17}/></button>
     {#if openingEntryIds.size > 0 || fleetBusy}
       <span class="opening-status" class:sr-only={!!app.browserWorkspace} role="status">{fleetBusy ? "Saving…" : "Opening…"}</span>
     {/if}
@@ -5039,14 +4990,12 @@ function newTransferId(): string {
         class="search"
         bind:this={searchInput}
         bind:value={query}
-        disabled={map !== "files"}
         placeholder={app.browserWorkspace && task?.compact ? "Search" : searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this folder"}
         aria-label={searchScope === "fleetfiles" ? "Search Fleetfiles" : "Search this folder"}
       />
       <button
         hidden={!!app.browserWorkspace && !logicalDirectory}
         class="search-scope-toggle"
-        disabled={map !== "files"}
         aria-label="Choose search scope"
         aria-haspopup="menu"
         aria-expanded={searchScopeMenu}
@@ -5082,7 +5031,8 @@ function newTransferId(): string {
         aria-label={inWebFleet ? "Upload to Fleetfiles" : "Import to Browser files"}
         disabled={loading || fleetBusy || (inWebFleet && !onlineHosts)}><Icon name="upload" size={17}/></button>
     {:else}
-    <button onclick={() => openWorkspaceInNewWindow(true)} disabled={map !== "files"} aria-label="Open in a new AllMyStuff window" title={selected?.dir ? `Open ${displayName(selected)} in a new AllMyStuff window` : "Open this location in a new AllMyStuff window"}><Icon name="popout" size={17}/></button>
+    <button onclick={() => void openNativeFolder(true)} disabled={!nativeFolder(true)}
+      aria-label={`Open in ${nativeBrowserName()}`} title={nativeFolder(true) ? `Open in ${nativeBrowserName()}` : "Mount this location to open it on this computer"}><Icon name="popout" size={17}/></button>
     {/if}
     <button class="ff-sync" class:active={activityOpen} aria-expanded={activityOpen} aria-label="Activity"
       title="File transfers and Fleetfiles sync" onclick={() => activityOpen = !activityOpen}>
@@ -5092,11 +5042,6 @@ function newTransferId(): string {
       {:else if inWebFleet && (!onlineHosts || fleetCheck?.responded === 0)}<b class="ff-warning" title="Showing the saved list">!</b>
       {:else if activity.active.length || sync?.queued}<b>{activity.active.length || sync?.queued}</b>{/if}
     </button>
-    {#if !app.browserWorkspace}
-    <button class:active={map === "sharing"} aria-pressed={map === "sharing"} aria-label="Sharing lens" title="Sharing lens"
-      onclick={() => changeMap(map === "sharing" ? "files" : "sharing")}><Icon name="sharing" size={17}/></button>
-    {/if}
-    {#if map === "files"}
       <div class="switch" role="group" aria-label="View">
         <button class:active={view === "canvas"} onclick={() => changeView("canvas")} aria-pressed={view === "canvas"} aria-label="Thumbnails" title="Thumbnails"><Icon name="home" size={16}/></button>
         <button class:active={view === "details"} onclick={() => changeView("details")} aria-pressed={view === "details"} aria-label="Details" title="Details"><Icon name="list" size={16}/></button>
@@ -5111,7 +5056,6 @@ function newTransferId(): string {
           onclick={() => void createFolder()}><Icon name="newFolder" size={18}/></button>
       {/if}
       <button class="workspace-menu-button" class:active={workspaceContext !== null} aria-haspopup="menu" aria-expanded={workspaceContext !== null} onclick={showWorkspaceMenuFromToolbar} aria-label="More file commands" title="More file commands">···</button>
-    {/if}
     {#if task}
       <button title="Preview" aria-label="Show or hide Preview" aria-pressed={showPreview} onclick={togglePreview}><Icon name="rightPanel"/></button>
     {/if}
@@ -5151,61 +5095,7 @@ function newTransferId(): string {
         <button onclick={navigateFleetHome}>Back to Fleetfiles</button>
       </div>
     {/if}
-    {#if map === "sharing"}
-      <div class="sharing-canvas" role="presentation" onpointerdown={panCanvas} ondragover={(event) => event.preventDefault()} ondrop={retractDrop}>
-        <p class="share-map-help">Drag files into a person’s frame to share. Drag them out to stop sharing.</p>
-        {#if visible.length}
-          <section class="share-frame" aria-label="Current folder">
-            <h2>Current folder</h2>
-            <div class="share-items">
-              {#each visible.slice(0, 64) as item (item.id)}
-                <button class="share-file" draggable={true} ondragstart={(event) => dragLocalFile(event, item)} title={item.path}>
-                  <i aria-hidden="true">{icon(item)}</i><span>{displayName(item)}</span>
-                </button>
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#each filesystemPartners as relation (relation.partner.person.id)}
-          <section class="share-frame partner" role="group" aria-label={`Files shared with ${relation.partner.person.name}`} ondragover={(event) => event.preventDefault()} ondrop={(event) => shareDrop(event, relation.partner)}>
-            <h2>{relation.partner.person.name}</h2>
-            <p>Drop files or folders here to share them. Shared folders include everything inside.</p>
-            {#if relation.sharedByYou.length}
-              <h3>Shared out</h3>
-              <div class="share-items">
-                {#each relation.sharedByYou as { node, grant, object } (grant.id)}
-                  <button class="share-file outbound" draggable={true} ondragstart={(event) => dragShareGrant(event, node.id, grant.id)} title={`Drag onto empty canvas to retract ${object.label}`}><i>{sharedIcon(object.kind)}</i><span>{object.label}</span></button>
-                {/each}
-              </div>
-            {/if}
-            {#if relation.sharedWithYou.length}
-              <h3>Shared with me</h3>
-              <div class="share-items">
-                {#each relation.sharedWithYou as { grant, object } (grant.id)}
-                  <div class="share-file inbound" title={object.label}><i>{sharedIcon(object.kind)}</i><span>{object.label}</span></div>
-                {/each}
-              </div>
-            {/if}
-          </section>
-        {:else}
-          <section class="share-frame empty-share"><h2>Nothing shared yet</h2><p>Drag a file or folder here to begin.</p></section>
-        {/each}
-        {#each frames as frame (frame.id)}
-          {@const geometry = frameGeometry(frame)}
-          <article class="canvas-frame user" style={`left:${geometry.x}px;top:${geometry.y}px;width:${geometry.width}px;height:${geometry.height}px`}>
-            <div class="frame-titlebar" role="group" aria-label={`Move and edit ${frame.title}`} title="Drag frame" onpointerdown={(event) => dragFrame(event, frame)}>
-              {#if editingFrameId === frame.id}
-                <input class="frame-title-input" use:focusFrameTitle value={frame.title} aria-label="Frame title" onblur={(event) => commitFrameTitle(frame, event.currentTarget.value)} onkeydown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } else if (event.key === "Escape") { event.preventDefault(); event.currentTarget.value = frame.title; event.currentTarget.blur(); } }} onpointerdown={(event) => event.stopPropagation()} />
-              {:else}
-                <button class="frame-title-label" title="Rename frame" onpointerdown={(event) => event.stopPropagation()} onclick={(event) => { event.stopPropagation(); editingFrameId = frame.id; }}>{frame.title}</button>
-              {/if}
-              <button class="frame-delete" title="Delete frame, keep its contents" onpointerdown={(event) => event.stopPropagation()} onclick={(event) => { event.stopPropagation(); deleteFrame(frame); }}>×</button>
-            </div>
-            <button class="resize-handle" aria-label="Resize frame" title="Resize frame" onpointerdown={(event) => resizeFrame(event, frame)}></button>
-          </article>
-        {/each}
-      </div>
-    {:else if view === "details"}
+    {#if view === "details"}
       <div class="details" use:measureDetails onscroll={(event) => { detailsScrollTop = event.currentTarget.scrollTop; }}>
         <div class="detail-head" class:ff-list={onFleetfiles}><span>Name</span>
           {#if onFleetfiles}<b title={deviceName}>{web && task?.compact ? "Status" : "On " + deviceName}</b><b>Fleet sync</b><b class="ff-date">{web ? "Type" : "Modified"}</b><b class="ff-size">Size</b>
@@ -5376,7 +5266,7 @@ function newTransferId(): string {
         </div>
       </div>
     {/if}
-    {#if map === "files" && (displayLoading || (!visible.length && (query || view === "details" || !frames.length)))}
+    {#if (displayLoading || (!visible.length && (query || view === "details" || !frames.length)))}
       <div class="empty" role="status">
         {#if displayLoading}{searchingFleet ? "Searching Fleetfiles…" : "Reading folder…"}
         {:else if query}No matching items
@@ -5407,7 +5297,19 @@ function newTransferId(): string {
     </div>
     {#if showPreview}
       <div class="sidebar-body">
-        {#if selected}
+        {#if selected && selectedIds.size > 1}
+          {@const group = selectedFileItems(selected)}
+          <h2>{group.length} items selected</h2>
+          <p>{humanBytes(group.reduce((total, item) => total + (item.dir ? 0 : item.size), 0))} in selected files</p>
+          {#if selected.logicalPath}{@render storageTools(selected, storagePaths(selected))}{/if}
+          {#if !inWebFleet}
+            {#if group.every(i => i.binding.kind === "local")}
+              <button class="native-open" disabled={group.some(attachmentFolder)} onclick={() => copyOrCutSelection("move")}>Cut</button>
+              <button class="native-open" onclick={() => copyOrCutSelection("copy")}>Copy</button>
+            {/if}
+            <button class="native-open" disabled={group.some(attachmentFolder)} onclick={() => requestRemoval(group)}>Delete…</button>
+          {/if}
+        {:else if selected}
           <div class="preview-art" use:loadNativeIcon={selected}>
             {#if preview?.kind === "image"}<img src={`data:${preview.mime};base64,${preview.data}`} alt="" />
             {:else if nativeIconFor(selected)}<img src={`data:image/png;base64,${nativeIconFor(selected)}`} alt="" />
@@ -5415,7 +5317,7 @@ function newTransferId(): string {
           </div>
           <h2>{displayName(selected)}</h2>
           <p>{selected.dir ? fileType(selected) : humanBytes(selected.size)}</p>
-          {#if selected.logicalPath}{@render storageTools(selected,[selected.logicalPath])}{/if}
+          {#if selected.logicalPath}{@render storageTools(selected,storagePaths(selected))}{/if}
           {#if preview?.kind === "text"}<pre>{preview.text}</pre>{/if}
           <dl>
             <dt>Location</dt><dd>{address}</dd>
@@ -5509,15 +5411,15 @@ function newTransferId(): string {
 
   {#if workspaceContext}
     <div class="context-menu" style={`left:${workspaceContext.x}px;top:${workspaceContext.y}px`} role="menu">
-      <button disabled={map !== "files" || computerHome || (inWebFleet && (!onlineHosts || fleetBusy))} onclick={() => { workspaceContext = null; void createFolder(); }}>New folder</button>
-      <button disabled={map !== "files"} onclick={createFrame}>New frame</button>
+      <button disabled={computerHome || (inWebFleet && (!onlineHosts || fleetBusy))} onclick={() => { workspaceContext = null; void createFolder(); }}>New folder</button>
+      <button onclick={createFrame}>New frame</button>
       {#if app.browserWorkspace && task?.compact && view === "canvas"}
         <select class="icon-size" value={tileSize} onchange={(e) => { app.updateFilesSettings({ thumbnailSize: Number(e.currentTarget.value) }); workspaceContext = null; }} aria-label="Icon size">
           {#each FILE_TILE_SIZES as size}<option value={size}>{fileTileSizeLabel(size)} icons</option>{/each}
         </select>
       {/if}
       {#if !app.browserWorkspace}
-        <button disabled={map !== "files"} onclick={() => { workspaceContext = null; openWorkspaceInNewWindow(false); }}>Open in new window</button>
+        <button disabled={!nativeFolder(false)} onclick={() => { workspaceContext = null; void openNativeFolder(false); }}>Open in {nativeBrowserName()}</button>
       {/if}
       <hr />
       {#if !inWebFleet}
@@ -5539,7 +5441,7 @@ function newTransferId(): string {
         {#if web}
           <button disabled={!onlineHosts || fleetCheck === null} onclick={() => void web?.refresh()}>Refresh Fleetfiles</button>
         {:else if sync || syncError}
-          <button disabled={storageBusy} onclick={() => void storageAction("retry", [])}>Retry sync</button>
+          <button disabled={storageBusy || sync?.scanning} onclick={() => void storageAction("retry", [])}>{retrying || sync?.scanning ? "Scanning…" : "Retry sync"}</button>
         {/if}
         <button aria-label="Close activity" onclick={() => activityOpen = false}>×</button>
       </div>
@@ -5560,10 +5462,18 @@ function newTransferId(): string {
             </div>
           </article>
         {/if}
+        <div role="status" aria-live="polite">
+          {#if retrying || sync?.scanning}
+            <progress aria-label="Rescanning Fleetfiles"></progress> Scanning… {sync?.scanned ?? 0} entries
+          {:else if retryAt && sync}
+            <p class="ff-note">Sync requested at {retryAt} · {sync.scanned ?? 0} scanned · {sync.queued + sync.metadata} queued · {activity.issues.length} {activity.issues.length === 1 ? "needs" : "need"} attention</p>
+          {/if}
+          {#if syncFeedback}<p>{syncFeedback}</p>{/if}
+        </div>
         {#if syncError}<p class="ff-warning">{syncError}</p>{/if}
         {#if sync?.mountError}<p class="ff-warning">Waiting for native access · {sync.mountError}</p>{/if}
         {#if !sync && !syncError && isTauri()}<small>Checking Fleetfiles…</small>{/if}
-        {#if !fleetBusy && !downloads && !activity.active.length && !activity.issues.length && !sync?.queued && !syncError && !sync?.mountError}
+        {#if !retrying && !sync?.scanning && !sync?.metadata && !fleetBusy && !downloads && !activity.active.length && !activity.issues.length && !sync?.queued && !syncError && !sync?.mountError}
           <p class="ff-note">No active transfers</p>
         {/if}
         {#each [activity.active, activity.issues, activity.waiting, activity.recent] as rows, i}
@@ -5612,6 +5522,14 @@ function newTransferId(): string {
                   <div>
                     <b title={row.record.path}>{row.record.path.split("/").pop()}</b>
                     <span class:ff-warning={i === 1}>{row.record.detail}{row.time ? " · " + new Date(row.time).toLocaleString() : ""}</span>
+                    {#if i === 1}
+                      <div class="issue-actions">
+                        {#if row.record.path.startsWith("Desktop/")}
+                          <button onclick={() => showIssue(row.record.path)}>Show folder</button>
+                        {/if}
+                        <button disabled={storageBusy} onclick={() => void storageAction("dismissIssue", [row.record.path])}>Dismiss</button>
+                      </div>
+                    {/if}
                   </div>
                 </article>
               {/if}
@@ -5648,6 +5566,9 @@ function newTransferId(): string {
     </div>
   {:else if context}
     {@const target = context.item}
+    {@const group = selectedFileItems(target)}
+    {@const many = group.length > 1}
+    {@const protectedFolder = group.some(attachmentFolder)}
     {@const native = nativeAction(target, selectedIds.size)}
     <div class="context-menu item-menu" use:fitMenu style={`left:${context.x}px;top:${context.y}px`} role="menu">
       {#if context.item.logicalPath}
@@ -5661,6 +5582,7 @@ function newTransferId(): string {
           </button>
         {/if}
       {/if}
+      {#if !many}
       <button disabled={!!web && !!context.item.logicalPath && !context.item.dir && !onlineHosts} onclick={() => { void open(context!.item); context = null; }}>{app.browserWorkspace && !context.item.dir ? "Download" : "Open"}</button>
       {#if !app.browserWorkspace && platform === "macos" && !context.item.dir && context.item.binding.kind === "local" && (context.item.logicalPath || nativeEntryPath(context.item))}
         <button onclick={() => { void openWithApplication(context!.item); }}>Open With…</button>
@@ -5675,14 +5597,18 @@ function newTransferId(): string {
       {:else if !app.browserWorkspace}
         <button disabled>Available through {context.item.binding.deviceLabel}</button>
       {/if}
-      {#if !context.item.virtualItem}
+      {/if}
+      {#if !inWebFleet && group.length}
+        {#if many && !target.logicalPath}<strong>{group.length} selected</strong>{/if}
         <hr />
         <div class="menu-row">
-          <button disabled={attachmentFolder(target)} onclick={() => { beginItemRename(target); context = null; }}>Rename</button>
-          <button disabled={attachmentFolder(target)} onclick={() => { void copyOrCutSelection("move", target); }}>Cut</button>
+          {#if !many && !target.virtualItem}<button disabled={protectedFolder} onclick={() => { beginItemRename(target); context = null; }}>Rename</button>{/if}
+          {#if group.every(i => i.binding.kind === "local")}
+          <button disabled={protectedFolder} onclick={() => { void copyOrCutSelection("move", target); }}>Cut</button>
           <button onclick={() => { void copyOrCutSelection("copy", target); }}>Copy</button>
+          {/if}
         </div>
-        {#if context.item.dir && context.item.binding.kind === "local"}
+        {#if !many && context.item.dir && context.item.binding.kind === "local"}
           <button onclick={() => { void pasteFiles(context!.item); }}>Paste into folder</button>
         {/if}
         {#if canUndoFileOperation || canRedoFileOperation}
@@ -5691,10 +5617,10 @@ function newTransferId(): string {
             <button disabled={!canRedoFileOperation || fileOperationBusy} onclick={() => { void redoFileOperation(); }}>Redo</button>
           </div>
         {/if}
-        <button onclick={() => { void navigator.clipboard.writeText(context!.item.path); context = null; }}>Copy path</button>
+        <button onclick={() => { void navigator.clipboard.writeText(group.map(i => i.path).join("\n")); context = null; }}>{many ? "Copy paths" : "Copy path"}</button>
         <hr />
-        <button class="danger" disabled={fileOperationBusy || attachmentFolder(target)}
-          onclick={(event) => requestRemoval([target], event.currentTarget.closest(".item-menu"))}>
+        <button class="danger" disabled={fileOperationBusy || protectedFolder}
+          onclick={(event) => requestRemoval(group, event.currentTarget.closest(".item-menu"))}>
           {target.binding.kind === "remote" ? "Delete from device" : app.browserWorkspace ? "Delete from browser" : `Move to ${trashName}`}
         </button>
       {/if}
@@ -5924,9 +5850,8 @@ function newTransferId(): string {
   .version-history-dialog ol { list-style: none; margin: 0; padding: .4rem 1rem; overflow: auto; }.version-history-dialog li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem .1rem; border-bottom: 1px solid var(--line); }.version-history-dialog li > div { display: grid; gap: .18rem; }.version-history-dialog li span { color: var(--muted); font-size: calc(.8 * var(--ui-font-unit, 1rem)); }.version-history-meta { text-align: right; }.version-history-meta .available { color: var(--ok); }
   .version-history-meta button { margin-top: .25rem; border: 1px solid var(--line); border-radius: 6px; padding: .25rem .45rem; background: var(--surface-2); color: var(--ink); font-size: calc(.78 * var(--ui-font-unit, 1rem)); }
   .version-history-empty { padding: 2rem; color: var(--muted); text-align: center; }.version-history-dialog footer { padding: .8rem 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: calc(.78 * var(--ui-font-unit, 1rem)); }
-  .sharing-canvas { position: absolute; inset: 0; overflow: auto; padding: 2rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.2rem; align-items: start; touch-action: none; }.share-map-help { grid-column: 1 / -1; margin: 0; color: var(--ink-faint); font-size: calc(.74 * var(--ui-font-unit, 1rem)); }.share-frame { position: relative; z-index: 2; min-width: 0; min-height: 12rem; overflow: hidden; padding: 1rem; border: 1px solid var(--line-strong); border-radius: 16px; background: oklch(0.18 .025 285 / .92); }.share-frame h2 { margin: 0 0 .35rem; overflow-wrap: anywhere; font-size: calc(1 * var(--ui-font-unit, 1rem)); }.share-frame > p { color: var(--ink-faint); overflow-wrap: anywhere; font-size: calc(.75 * var(--ui-font-unit, 1rem)); line-height: 1.45; }.canvas-frame.user { pointer-events: auto; z-index: 1; }
   @container (max-width: 65rem) { .search-control { display: none; } }
-  @container (max-width: 47rem) { .filebar { overflow-x: auto; }.sharing-canvas { grid-template-columns: 1fr; }.switch:first-of-type { display: none; } }
+  @container (max-width: 47rem) { .filebar { overflow-x: auto; }.switch:first-of-type { display: none; } }
   .empty div { display:grid; justify-items:center; gap:.6em; text-align:center; color:var(--ink-soft); font-size:.8em; padding:1em; }
   .empty strong { color:var(--ink); font-size:1.15em; }
   .empty :global(svg) { color:var(--m-storage); }
@@ -6033,7 +5958,6 @@ function newTransferId(): string {
     .task-browser .icon-size { max-width:6rem; }
     .task-browser .search-control { min-width:9rem; }
   }
-  .share-frame.partner { border-color: var(--c-share); }.share-frame h3 { margin: 1rem 0 .45rem; color: var(--ink-faint); font-size: calc(.68 * var(--ui-font-unit, 1rem)); text-transform: uppercase; letter-spacing: .08em; }.share-items { min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: .5rem; }.share-file { min-width: 0; min-height: 5.75rem; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: .45rem; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--ink); text-align: center; }.share-file:hover { border-color: var(--line-strong); background: var(--surface-2); }.share-file i { font-style: normal; font-size: calc(2 * var(--ui-font-unit, 1rem)); }.share-file span { max-width: 100%; min-height: 2.4em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(.68 * var(--ui-font-unit, 1rem)); line-height: 1.2; }
   .file-tile.transfer-target { border-color: var(--accent); background: color-mix(in oklab, var(--accent-soft) 82%, transparent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 28%, transparent); }
   .transfer-shade { position: fixed; inset: 0; z-index: 160; display: grid; place-items: center; padding: 1rem; background: oklch(0 0 0 / .48); backdrop-filter: blur(2px); }
   .transfer-dialog { box-sizing: border-box; width: min(34rem, 100%); padding: 1.1rem; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
@@ -6112,7 +6036,8 @@ function newTransferId(): string {
   .ff-task {display:flex;align-items:center;gap:.5rem;padding:.5em 0;font-size:.92em}
   .ff-task + .ff-task {border-top:1px solid var(--line)}
   .ff-task > div {flex:1;min-width:0;display:grid;gap:.2rem}
-  .ff-task progress {width:100%;accent-color:var(--m-storage)}
+  .issue-actions { display:flex; gap:.45em; margin-top:.3em; flex-wrap:wrap; }
+  .ff-activity progress {width:100%;accent-color:var(--m-storage)}
   .ff-activity h4 {color:var(--m-storage);margin:.75rem 0 .1rem}
   .ff-activity h4.ff-warning {color:#ffc265}
   .ff-activity h4:first-child {margin-top:0}

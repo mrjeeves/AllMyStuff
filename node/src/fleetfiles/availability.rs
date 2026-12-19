@@ -445,7 +445,9 @@ impl FleetfilesReplica {
         let recent=rows("SELECT path,CASE WHEN tombstone THEN 'Removed' ELSE 'Version recorded' END,recorded_at FROM version_history ORDER BY recorded_at DESC LIMIT 10")?;
         let waiting=rows("SELECT path,'Waiting for storage',queued_at FROM content_version_queue UNION ALL SELECT path,'Preparing copy',0 FROM local_outbox LIMIT 20")?;
         Ok(
-            json!({"items":items,"goal":copies,"active":active,"queued":counts.0,"metadata":counts.1,"issues":issues,"recent":recent,"waiting":waiting,"mountError":self.mount_error()}),
+            json!({"items":items,"goal":copies,"active":active,"queued":counts.0,"metadata":counts.1,"issues":issues,"recent":recent,"waiting":waiting,"mountError":self.mount_error(),
+            "scanning":self.recovery.scanning.load(Ordering::Acquire),
+            "scanned":self.recovery.scanned.load(Ordering::Relaxed)}),
         )
     }
 }

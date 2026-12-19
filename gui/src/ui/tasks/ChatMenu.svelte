@@ -53,7 +53,7 @@
       <button class="danger" onclick={()=>set("block","1")}>Block messages</button>
     {:else if mode==="forward" && message}
       <strong>Forward text to</strong>
-      {#each inbox.threads.filter(t=>t.key!==key && !t.room && !t.inactive && !t.unavailable && inbox.prefs[t.key]?.block!=="1") as t (t.key)}
+      {#each inbox.threads.filter(t=>t.key!==key && !t.inactive && !t.unavailable && inbox.prefs[t.key]?.block!=="1") as t (t.key)}
         <button onclick={()=>message && forward(message,t)}>{t.title}{t.hint?" · "+t.hint:""}</button>
       {:else}<p>No other conversations available.</p>{/each}
     {:else if mode==="alias"}

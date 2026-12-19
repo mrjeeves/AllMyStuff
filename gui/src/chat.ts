@@ -1,6 +1,6 @@
 import type { FleetIdentity } from "./fleet-order";
 import type { DirectConnection } from "./tauri";
-import type { OwnedMember, VirtualRoom } from "./types";
+import type { OwnedMember } from "./types";
 
 export type PendingAttachment = {name:string; blob?:File; photo?:{bytes:ArrayBuffer;type:string}; path?:string; png?:string; preview?:string};
 export const resourceKinds = {
@@ -32,8 +32,8 @@ export type ChatLine = {
 export type Contact = { id: string; label: string; online: boolean };
 export type MeshContact = { key: string; thread: string; name: string };
 export type Conversation = {
-  key: string; title: string; kind: "fleet" | "group" | "room";
-  peers: Contact[]; room?: VirtualRoom; hint?: string;
+  key: string; title: string; kind: "fleet" | "group";
+  peers: Contact[]; hint?: string;
   signature?:string;leave?:boolean;
   inactive?:boolean;
   unavailable?: "offline" | "upgrade";
@@ -67,7 +67,7 @@ export function upgradeContacts(
 }
 
 // Keep the device list for presence and search. A fleet has one conversation.
-export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: ChatLine[]) {
+export function chatDirectory(book: Directory, latest: ChatLine[]) {
   const threads: Conversation[] = [];
   const { me, mine, name, members, links, contact, canonical } = book;
   function contacts(devices: { key: string; label?: string }[]) {
@@ -114,31 +114,24 @@ export function chatDirectory(book: Directory, rooms: VirtualRoom[], latest: Cha
     threads.push({key:line.thread,title:line.group.title,kind:"group",inactive:line.inactive,
       peers:contacts(line.group.members.map(key => ({key})))});
   }
-  for (const room of rooms) {
-    if (!room.members.some(m => canonical(m) === me)) continue;
-    threads.push({key:"room:" + room.id,title:room.name,kind:"room",
-      peers:contacts(room.members.map(key => ({key}))),room});
-  }
   return threads;
 }
 
-// Count only conversations Chat can open. A room has its own session
-// counter, while fleet and group messages use the local history cursor.
+// Count only fleet and group conversations Chat can open.
 export function unreadSummary(
   threads: Conversation[], latest: ChatLine[], unread: Record<string, number>,
-  roomUnread: Record<string, number>, roomChat: Record<string, { at: number }[]>,
 ) {
   const previews = new Map(latest.map(m => [m.thread, m]));
   const seen = new Set<string>();
   let messages = 0, newest = "", time = -1, exact = true;
-  for (const { key, room } of threads) {
-    const count = room ? roomUnread[room.id] : unread[key];
+  for (const { key } of threads) {
+    const count = unread[key];
     if (!count || seen.has(key)) continue;
     seen.add(key);
     messages += count;
     const preview = previews.get(key);
-    if (!room && preview?.unread == null) exact = false;
-    const at = (room ? roomChat[room.id]?.at(-1)?.at : preview?.at) ?? 0;
+    if (preview?.unread == null) exact = false;
+    const at = preview?.at ?? 0;
     if (at > time) { newest = key; time = at; }
   }
   const chats = seen.size;

@@ -6,7 +6,7 @@ Use two updated nodes with disposable profiles first. The desktop window and the
 Always On service need to run compatible builds. Update every participating
 device before relying on delivery. A v1 client, including a browser that only
 speaks the older protocol, cannot exchange persistent messages with v2. Calls,
-room chat and Support sessions use separate protocols.
+in-call chat and Support sessions use separate protocols.
 
 On first use the node upgrades its local Chat database. **Back up the closed
 profile first** if you need to revert to an older binary. Older builds cannot

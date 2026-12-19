@@ -38,7 +38,6 @@
   import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
-  import RoomsTab from "./RoomsTab.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ClaimSheet from "./ClaimSheet.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
@@ -178,13 +177,6 @@
     catch { /* setup can still be dismissed for this session */ }
   }
 
-  function closeRoomManager() {
-    app.roomsDialog = null;
-    app.roomDraftOpen = false;
-  }
-
-
-  const roomsDialogTitle = $derived(app.roomsDialog === "join" ? "Join with an ID" : app.roomsDialog === "directory" ? "Manage rooms" : app.browserWorkspace ? "Start Call" : "Create room");
   const filesStorageScope = $derived.by(() => {
     if (app.fleetNetworkId) return `fleet:${app.fleetNetworkId}`;
     // Wait for ownership/identity before associating a dismissal with a fleet.
@@ -295,7 +287,6 @@
     event.preventDefault();
     app.openTask("support");
   }
-  if (event.key === "Escape" && app.roomsDialog) closeRoomManager();
 }} />
 
 {#if standaloneBar}
@@ -421,18 +412,6 @@
     </TasksWorkspace>
     <RoomPanel />
   </main>
-
-  {#if app.roomsDialog}
-    <div class="scrim room-manager">
-      <button class="room-backdrop" aria-label="Close room dialog" onclick={closeRoomManager}></button>
-      <div class="room-manager-panel" role="dialog" aria-modal="true" aria-label={roomsDialogTitle}>
-        <header><strong>{roomsDialogTitle}</strong><button class="btn small" onclick={closeRoomManager}>Close</button></header>
-        {#key app.roomsDialog}
-          <RoomsTab mode={app.roomsDialog} onRoomOpen={closeRoomManager} />
-        {/key}
-      </div>
-    </div>
-  {/if}
 
   {#if setupOpen}
     <FleetSetup close={closeSetup} />
@@ -793,14 +772,6 @@
     display: flex;
   }
   .workspace { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
-  .room-backdrop { position: absolute; inset: 0; background: transparent; border: none; }
-  .room-manager { z-index: 76; }
-  .room-manager-panel {
-    position: relative; width: min(560px, 92vw); max-height: 84vh; overflow: auto;
-    border: 1px solid var(--line); border-radius: var(--r-lg); padding: 1rem;
-    background: var(--surface); box-shadow: var(--shadow-lg);
-  }
-  .room-manager-panel header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.65rem; }
   .update-curtain {
     position: fixed;
     inset: 0;

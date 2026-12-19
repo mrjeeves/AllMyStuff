@@ -15,7 +15,7 @@ const book = {
 };
 
 test("same-name fleets stay separate and offline devices stay visible", () => {
-  const rows = chatDirectory(book,[],[]);
+  const rows = chatDirectory(book,[]);
   assert.deepEqual(rows.map(r=>r.key),["own","fleet:a","fleet:b"]);
   assert.equal(rows[0].title,"My devices");
   assert.equal(rows[0].hint,book.name);
@@ -24,14 +24,12 @@ test("same-name fleets stay separate and offline devices stay visible", () => {
   assert.deepEqual(address(rows[1]),{thread:"fleet:a"});
 });
 
-test("groups and existing room sessions stay distinct, even for matching names", () => {
-  const rooms = [{id:"abc",name:"Studio",members:["me","other"]},{id:"def",name:"Former room",members:["other"]}];
+test("groups stay separate from fleet chats even for matching names", () => {
   const latest = [{thread:"group:a:key",group:{title:"Studio", host:"a-pc", members:["me","a-pc","b-pc"]}}];
-  const rows = chatDirectory(book,rooms,latest);
-  assert.deepEqual(rows.slice(-2).map(r=>r.key),["group:a:key","room:abc"]);
-  assert.equal(rows.at(-1).room,rooms[0]);
-  assert.deepEqual(address(rows.at(-2)),{thread:"group:a:key"});
-  const left=chatDirectory(book,[],[{...latest[0],inactive:true}]).at(-1);
+  const rows = chatDirectory(book,latest);
+  assert.deepEqual(rows.map(r=>r.key),["own","fleet:a","fleet:b","group:a:key"]);
+  assert.deepEqual(address(rows.at(-1)),{thread:"group:a:key"});
+  const left=chatDirectory(book,[{...latest[0],inactive:true}]).at(-1);
   assert.throws(()=>address(left),/no longer/);
 });
 
@@ -49,7 +47,7 @@ test("shared meshes surface fleets without invitation, even with identical names
     {key:"studio",thread:"fleet:mesh:myself",name:"Home"},
     {key:"a-pc",thread:"fleet:mesh:direct",name:"Studio"},
   ];
-  const rows = chatDirectory({...book,visible},[],[]);
+  const rows = chatDirectory({...book,visible},[]);
   assert.deepEqual(rows.map(t=>t.key),["own","fleet:a","fleet:b","fleet:mesh:one","fleet:mesh:two"]);
   assert.deepEqual(rows[3].peers.map(p=>p.id),["alex","alice"]);
   assert.deepEqual(address(rows[3]),{thread:"fleet:mesh:one"});
@@ -66,7 +64,7 @@ test("Chat uses the Devices claimant chain for pre-ID fleets without granting a 
     local:"me", mine:new Set(["studio"])},book.canonical);
   const ids = [...nodes.map(n=>n.id),"a-pc","me"];
   const legacy = upgradeContacts(ids,fleets,[],book.canonical);
-  const rows = chatDirectory({...book,legacy},[],[]).filter(t=>t.unavailable);
+  const rows = chatDirectory({...book,legacy},[]).filter(t=>t.unavailable);
   assert.equal(rows.length,2);
   const older = rows.find(t=>t.peers.length===2);
   assert.equal(older.title,fleets.get("old").label);
@@ -79,22 +77,21 @@ test("Chat uses the Devices claimant chain for pre-ID fleets without granting a 
 test("legacy visibility and archived chats never manufacture a route", () => {
   const legacy = [{key:"old",thread:"upgrade:old",name:"Older device"}];
   const latest = [{thread:"fleet:mesh:one",author:"alice",name:"Studio"}];
-  const rows = chatDirectory({...book,legacy},[],latest);
+  const rows = chatDirectory({...book,legacy},latest);
   assert.equal(rows.at(-1).unavailable,"offline");
   assert.equal(rows.at(-2).unavailable,"upgrade");
   for (const row of rows.slice(-2)) assert.throws(()=>address(row));
 });
 
 test("one attention summary counts unread messages and distinct chats and opens the newest", () => {
-  const threads = [{key:"own"}, {key:"group:a"}, {key:"room:b",room:{id:"b"}}, {key:"own"}];
+  const threads = [{key:"own"}, {key:"group:a"}, {key:"own"}];
   const latest = [{thread:"own",at:300,unread:3}, {thread:"group:a",at:500,unread:2}];
-  const rooms = {b:[{at:600}]};
-  const summary = unreadSummary(threads,latest,{"own":3,"group:a":2,hidden:12},{b:4},rooms);
-  assert.equal(summary.label,"9 unread messages in 3 chats");
-  assert.equal(summary.newest,"room:b");
-  assert.equal(unreadSummary(threads,latest,{"group:a":1},{},rooms).label,"1 unread message in 1 chat");
-  assert.equal(unreadSummary(threads,latest,{},{},rooms).chats,0);
-  assert.equal(unreadSummary(threads,[],{own:1},{},rooms).label,"1 unread chat");
+  const summary = unreadSummary(threads,latest,{"own":3,"group:a":2,hidden:12,"room:b":4});
+  assert.equal(summary.label,"5 unread messages in 2 chats");
+  assert.equal(summary.newest,"group:a");
+  assert.equal(unreadSummary(threads,latest,{"group:a":1}).label,"1 unread message in 1 chat");
+  assert.equal(unreadSummary(threads,latest,{}).chats,0);
+  assert.equal(unreadSummary(threads,[],{own:1}).label,"1 unread chat");
 });
 
 test("Chat removal survives pagination and only affects the matching author and thread", () => {

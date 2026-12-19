@@ -815,35 +815,16 @@ export type VideoFrameMsg = {
   data: Uint8Array<ArrayBuffer>;
 }
 
-// ---- virtual rooms ----------------------------------------------------
-//
-// A room is a lightweight, user-minted gathering of machines — a zoom-like
-// call you join with everything off. Its membership + chat plane rides the
-// `allmystuff/rooms/v1` channel (mirrors the Rust `RoomMessage`); the media
-// itself (mic, screen, sound, control) is ordinary routes, proposed and
-// authorized exactly like any other connection.
+// ---- Chat calls on the existing allmystuff/rooms/v1 channel ----
 
-/** How a room admits a machine that knocks (asks to join with the room's
- *  id but no invite). Absent — an older host, an old save — reads as
- *  `invite`: never more open than the host meant. */
-export type RoomAccess = "open" | "invite";
-
-/** A room as the rooms bar lists it. `members` are canonical (bare-pubkey)
- *  node ids and include this machine. Once a room lands here — made here,
- *  or invited into — it stays like a roster slot: listed and rejoinable
- *  until the host removes this device or closes the room. */
-export interface VirtualRoom {
+/** A live Chat call. Only the host can replace its roster. The thread
+ *  key is local to this window's Chat directory and never sent to peers. */
+export interface CallSession {
   id: string;
   name: string;
   members: string[];
-  /** Canonical id of the room's **host** — its maker. The room's
-   *  identity is minted under this device (`room:{host}:{nonce}`), and
-   *  its control plane (roster, name, closing it) answers to it alone.
-   *  Absent on rooms minted before the field (or stubbed from a stray
-   *  chat), which leaves those controls open to whoever holds the copy. */
-  owner?: string;
-  /** The host's knock policy, restated on every invite. */
-  access?: RoomAccess;
+  owner: string;
+  thread: string;
 }
 
 /** One line of a room's chat (kept in memory for the session). */
@@ -881,19 +862,18 @@ export interface SharedEntry {
 
 /** A wire message of the rooms plane (mirrors the Rust `RoomMessage` —
  *  tagged on `kind`, with the room id + name restated on every message).
- *  `invite` (the roster/name/access replacement), `close`, `deny` and
+ *  `invite` (a roster replacement), `close`, `deny` and
  *  `shares` (the host's authoritative Shared Files list) are the **host's**
  *  alone; receivers ignore them from anyone else. `knock` and `share_list`
  *  (a member telling the host what it's offering) travel the other way. */
 export type RoomWireMessage = { room: string; name?: string } & (
-  | { kind: "invite"; members: string[]; access?: RoomAccess }
+  | { kind: "invite"; members: string[] }
   | { kind: "join" }
   | { kind: "leave" }
   | { kind: "chat"; text: string }
   | { kind: "close" }
   | { kind: "knock" }
   | { kind: "deny" }
-  | { kind: "merge"; into: string; members: string[]; access?: RoomAccess }
   | { kind: "share_list"; files: SharedFileMeta[] }
   | { kind: "shares"; files: SharedEntry[] }
 );

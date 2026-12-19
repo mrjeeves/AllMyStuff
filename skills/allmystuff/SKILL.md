@@ -67,7 +67,7 @@ amst "studio-pc" --run "whoami"
 
 Choose **Chat → My devices**, a fleet or a group. Fleet conversations reach both fleets. Confirm the audience before sending messages, attachments or resource cards. A resource card grants no access. For sensitive conversations use **Details → People → Compare keys** over a separate trusted channel. Stop if codes differ.
 
-Start a call or join a room for temporary screen, camera, microphone or file sharing. Offer only the requested capabilities. For closed-browser Chat alerts, check **Settings → Notifications**, browser permission and a paired online **Always On** sender. Web Push uses the browser provider.
+Start or join a call in Chat for temporary screen, camera, microphone or file sharing. Offer only the requested capabilities. For closed-browser Chat alerts, check **Settings → Notifications**, browser permission and a paired online **Always On** sender. Web Push uses the browser provider.
 
 ## Private networking and link checks
 

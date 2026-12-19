@@ -2308,7 +2308,7 @@ export function roomScopeLeave(room: string): Promise<null> {
 /** Pick local files to share, via the OS open dialog (multi-select).
  *  Returns the chosen absolute paths (empty if cancelled, or in web mode
  *  where there's no native picker). */
-export async function pickFilesToShare(title = "Share files with the room"): Promise<string[]> {
+export async function pickFilesToShare(title = "Share files with the call"): Promise<string[]> {
   if (!isTauri()) return [];
   try {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -2839,7 +2839,7 @@ export async function onCecChat(
   );
 }
 
-// ---- virtual rooms (the rooms plane) ------------------------------------
+// ---- Chat call signaling ------------------------------------
 
 /** Fan one room-plane message out to `members` (canonical or display node
  *  ids; self is skipped backend-side). Resolves to how many members the
@@ -2871,7 +2871,7 @@ export async function onRoom(
  *  preview keeps the in-page panel. */
 export async function openRoomWindow(roomId: string): Promise<void> {
   if (!isTauri()) return;
-  await tryInvoke("open_room_window", { room: roomId });
+  await requiredInvoke("open_room_window", { room: roomId });
 }
 
 /** Which room this window is the call for, when the window was opened by
@@ -2881,18 +2881,12 @@ export function roomWindowTarget(): string | null {
   return new URLSearchParams(window.location.search).get("room");
 }
 
-/** The same-device chatter between this app's windows about rooms — a
- *  room window telling the main window "I joined / left", the main window
- *  asking a room window to hang up, any window announcing the saved rooms
- *  list changed. Mesh room messages never echo back to their sender, so
- *  windows of one device need this local lane to stay in step. Carried on
- *  the Tauri event bus (which reaches every window, the sender included —
- *  receivers drop their own `token`). No-op in web mode: one window. */
+/** The main window hands a live call to its dedicated window over the
+ *  local event bus. No roster is written to disk or shared between profiles. */
 export type RoomLocalEvent = { token: string } & (
-  | { kind: "join" | "leave" | "leave-ask"; room: string }
-  | { kind: "sync" }
-  | { kind: "chat"; room: string; line: import("./types").RoomChatLine }
-  | { kind: "knock-done"; room: string; from: string }
+  | { kind: "request" | "join" | "leave"; room: string }
+  | { kind: "session"; call: import("./types").CallSession; target: string }
+  | { kind: "members"; room: string; members: string[] }
   | { kind: "share-list"; room: string; files: SharedFileMeta[] }
   | { kind: "share-catalog"; room: string; files: SharedEntry[]; handoff?: boolean }
 );

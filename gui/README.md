@@ -1,7 +1,7 @@
 # AllMyStuff GUI
 
 Tauri 2 + Svelte 5. The Tasks sidebar includes **Devices**, the graph of
-computers, rooms and connections. The desktop connects to the per-machine
+computers and connections. The desktop connects to the per-machine
 node (`allmystuff-serve`) over its control socket.
 The mobile shell embeds the same engine in-process. See
 [docs/MOBILE.md](../docs/MOBILE.md) for the mobile constraints.
@@ -18,14 +18,14 @@ gui/
 │   │   ├── tasks/            # Tasks sidebar, Quick access, Recent and task pages
 │   │   ├── tasks/FleetSetup.svelte     # join or start a fleet on first run
 │   │   ├── tasks/AddPhone.svelte       # phone pairing for setup and Overview
-│   │   ├── Graph.svelte      # the device and room graph (radial/grid/list)
+│   │   ├── Graph.svelte      # the device graph grouped by fleet
 │   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
 │   │   ├── Console.svelte    # remote screen (+ console-touch.ts trackpad model,
 │   │   │                     #   ConsoleKeys.svelte soft keyboard on mobile)
 │   │   ├── Terminal.svelte   # xterm.js shells (+ TerminalKeys.svelte strip on mobile)
 │   │   ├── FilesWorkspace.svelte     # Fleetfiles desktop and navigator
 │   │   ├── Files.svelte              # direct remote file browser
-│   │   ├── RoomsTab/RoomPanel/RoomTile/RoomHost   # virtual rooms
+│   │   ├── RoomPanel/RoomTile/RoomHost   # live Chat calls
 │   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support number, requests and saved devices
 │   │   ├── tasks/NetworkingTask.svelte           # venues and meshes
 │   │   ├── tasks/ThisDeviceTask.svelte           # local identity and controls
@@ -40,7 +40,7 @@ gui/
 │   ├── device-shares.ts      # per-source cards and original grant recipients
 │   ├── types.ts              # TS mirror of the graph model + visual helpers
 │   ├── catalog.ts            # routing + authorization rules (port of allmystuff-graph)
-│   ├── store.svelte.ts       # app state (runes) + the connect/share/room/fleet/cec verbs
+│   ├── store.svelte.ts       # app state (runes) + the connect/share/call/fleet/cec verbs
 │   ├── console-touch.ts      # the console's touch pointer model (trackpad, not tap-the-pixel)
 │   ├── swipe.ts              # swipe-to-close for the docked panels
 │   ├── mock.ts               # demo graph so the app is alive with no backend
@@ -99,10 +99,10 @@ To build the live standalone web app from this checkout, see the [browser build 
 replaces the demo "this device" with a real scan and the mesh commands light
 up. Without one (a plain `pnpm dev` in a browser, or this repo's CI build),
 the demo graph stands in so the whole experience, including clicking nodes,
-drawing connections, the share sheet, and rooms, works offline.
+drawing connections, and the share sheet, works offline.
 
 Mobile is a *runtime posture* of the same bundle, not a fork: `isMobile()`
-keeps every surface in-app (desktop pops consoles/terminals/files/rooms out
+keeps every surface in-app (desktop pops consoles/terminals/files/calls out
 into OS windows), the touch modules take over the pointer work, and
 `html.is-mobile` + media queries compact the chrome. Desktop-only affordances
 (the updater tab, the Always-On service, network export's save dialog) hide

@@ -51,7 +51,7 @@ Tap a task to open it and close the sidebar.
 
 ### Devices and fleet grouping
 
-Open **Devices** in the sidebar to inspect computers, KVMs, rooms, and
+Open **Devices** in the sidebar to inspect computers, KVMs, and
 connections. Select a card for details. On eligible computers, the card's
 gear menu includes **Files**. Look there for **Support** on computers and
 KVMs you manage.
@@ -205,8 +205,8 @@ The **Remote Control** option in Sharing covers all current and future
 monitors on that computer, plus sound, keyboard, mouse, and clipboard.
 Choosing **View only** for one session leaves the saved grant in place.
 
-Use a room in **Chat** when sharing an individual monitor or app for a session. A room's
-selected source does not create a durable grant.
+Use a [Chat call](#start-or-join-a-call) to share a monitor or app for one
+session. Access ends when you leave.
 
 On desktop, selecting the same computer again brings its console forward.
 If the computer goes offline, leave the console open. It will try to
@@ -621,7 +621,7 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.
 - **Mesh** is a signal name that devices gather under at a venue. Mesh peers
-  can find one another. Access comes from fleet membership, a share, a room,
+  can find one another. Access comes from fleet membership, a share, a call,
   or support consent.
 - **Fleet** is the private mesh for your personal devices to find each other
   across venues. Use **Overview → Add device** to claim another computer.
@@ -685,19 +685,29 @@ version again. Read [Chat security and compatibility](CHAT.md) for the
 migration, key storage and limits. Leave Always On running to receive
 messages when the desktop app is closed.
 
+<a id="rooms"></a>
+
 ### Start or join a call
 
-1. Open a conversation and choose **Start call**. AllMyStuff opens a
-   [room](#rooms) and posts an invitation in the conversation.
-2. On the receiving device, choose **Join** on the invitation. If you
-   missed the live invite, the host may need to approve you.
+1. Open a fleet or group conversation and choose **Start Call**. AllMyStuff
+   posts an invitation in that conversation. Your mic and camera start off.
+2. Choose **Join** on the invitation while the host is still in the call.
+   Use **Open Call** to return to a call you already joined.
 3. Turn on the microphone or camera you want to use. **Voice and video
    work in the web app** as well as on desktop. Allow access when the
    browser asks. If **Share screen** is available, select what to share
    in the browser picker.
-4. Hang up to leave. The invitation stays in Chat. Use the original
-   conversation for [files](#chat-attachments) and messages people will
-   need after the call.
+4. Choose **Leave** to disconnect or **End call** as host to end it for everyone.
+   To call again, start a new call in the same conversation.
+
+With the call in focus, **M** toggles your microphone and **V** your camera.
+Desktop also offers system audio and a separate control option for eligible
+fleet members. In-call chat is temporary. **Shared Files** on desktop lets
+others download files while you’re present. Send messages and
+[attachments](#chat-attachments) in the original conversation to keep them.
+
+Groups and calls replace the old Rooms list. Updating removes saved rooms
+on that device. It leaves Chat history, groups and downloaded files intact.
 
 ### Messages and conversation controls
 
@@ -731,7 +741,7 @@ preferences for a conversation sync within your own fleet. The other
 fleet receives delivery acknowledgements only. Drafts are saved after
 a short pause. If two devices change the same preference or draft while
 offline, the newest revision wins when they reconnect. Unsent files,
-pasted screenshots and live room messages stay in the current session.
+pasted screenshots and in-call messages stay in the current session.
 
 ### How delivery works
 
@@ -861,7 +871,7 @@ the same wake-up. The browser groups these alerts where supported.
 An open web app requests pending deliveries when it receives a wake-up,
 regains connectivity or comes back into view. You can open the app to catch
 up without sending a message. A closed app syncs through your fleet when
-you reopen it. Old history, live Support sessions and room activity outside
+you reopen it. Old history, live Support sessions and call activity outside
 this queue do not trigger a wake.
 
 Turn off **Chat when the app is closed** to revoke subscriptions.
@@ -869,24 +879,6 @@ Pairing stores a signing key and the subscription endpoint in each
 computer’s local Chat database. Protect that file like your Chat history.
 If you remove the browser from the signed roster, the computer stops
 sending to it. No AMS notification server or incoming port is required.
-
-## Rooms
-
-A room is the live part of a [Chat call](#start-or-join-a-call).
-For a separate session, open **Tasks → Chat → •••**. Choose **Create room**
-on desktop or **Start Call** in the web app. Use **Join with an ID** if
-someone gave you a room ID, or **Manage rooms** to reopen one you know.
-
-- Use the microphone and camera buttons to choose what you send.
-  With the call in focus, **M** toggles your microphone and **V** your camera.
-- **Room chat** is for the current session. On desktop, **Shared Files**
-  offers files for download while you’re present. Desktop also offers
-  system audio and a separate control option for eligible fleet members.
-  Leaving the room ends your participation and its temporary access.
-- In **Devices**, lines connect the room to participating devices.
-  Select the room to join or reopen it. Use **Private room** on a device
-  card to talk with that device. AllMyStuff reuses the private room for
-  that pair when possible.
 
 ## KVMs
 
@@ -1193,5 +1185,5 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 | Components have different versions | Open **Settings → Updates** and compare installed and pinned versions. Repair only the component that is out of sync. |
 
 If a device is visible but a control is missing, check what access you have
-through fleet membership, a share, a room, or a support session. Joining
+through fleet membership, a share, a call, or a support session. Joining
 another mesh does not grant more permissions.

@@ -139,14 +139,16 @@ See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
 | [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
 | [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
 | [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Choose which resources each of your devices shares with another fleet. |
-| [Chat](docs/USING-ALLMYSTUFF.md#chat) | Send messages and [Fleetfiles attachments](docs/USING-ALLMYSTUFF.md#chat-attachments) to a fleet or group. Open a [room](docs/USING-ALLMYSTUFF.md#rooms) for screens, cameras, audio, and files. |
+| [Chat](docs/USING-ALLMYSTUFF.md#chat) | Send messages and [Fleetfiles attachments](docs/USING-ALLMYSTUFF.md#chat-attachments) to a fleet or group. Start a [call](docs/USING-ALLMYSTUFF.md#start-or-join-a-call) for screens, cameras, audio, and files. |
 | [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
 | [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage, check available temperature sensors, and capture traffic by mesh. |
 
 The detailed native-drive and KVM media behavior is documented in
 [Native drive mapping over the mesh](docs/DRIVE-MAPPING.md).
 
-## Fleets, meshes, shares, and rooms
+<a id="fleets-meshes-shares-and-rooms"></a>
+
+## Fleets, meshes, shares, and calls
 
 | Concept | What it means |
 |---|---|
@@ -154,9 +156,9 @@ The detailed native-drive and KVM media behavior is documented in
 | **Mesh** | Signal names that devices gather under at venues. |
 | **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. Owners can also [delegate management and on-demand device access to another fleet](docs/external-managers.md). |
 | **Share** | Access to selected resources from one device, granted to another fleet. Each direction is managed separately. |
-| **Room** | A shared session where invited members can use only the capabilities offered to that room. |
+| **Call** | A temporary session started in a fleet or group conversation. Participants choose what to share. |
 
-Fleet membership, sharing, room permissions, and support consent determine
+Fleet membership, sharing, call permissions, and support consent determine
 what you can do with the devices you discover.
 
 ## AMSTerm

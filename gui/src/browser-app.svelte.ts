@@ -1,3 +1,4 @@
+import { retireSavedRooms } from "./chat-call";
 import { listenForChatResume } from "./browser/chat-readiness";
 import { browserPush } from "./browser/browser-push.svelte";
 import { refreshStorage } from "./browser/browser-health.svelte";
@@ -150,7 +151,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       const wire = roomCodec?.(JSON.stringify(payload));
       if (!wire) return;
       const message = JSON.parse(wire);
-      if (message.kind === "invite" && !app.rooms.some(r => r.id === message.room) &&
+      if (message.kind === "invite" && !app.calls.some(r => r.id === message.room) &&
         message.room.split(":")[1] !== peer) return;
       app.handleRoomMessage(peer, message);
       return;
@@ -311,7 +312,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       registerBrowserBackend({ ...meshCommands, ...disk.commands });
     }
     app.localId = identity.id;
-    app.loadRooms();
+    retireSavedRooms();
     try {
       const pins = JSON.parse(localStorage.getItem("ams.drivePins." + identity.id) ?? "[]");
       if (Array.isArray(pins)) app.browserDrivePins = pins.filter(pin =>

@@ -218,17 +218,11 @@ Everything AllMyStuff puts on a wire, with no dependency heavier than
 - **`app`** — AllMyStuff's own peer-to-peer messages that ride *inside* the
   daemon's typed channels: a `NodeProfile` presence advert,
   `ControlMessage`s for route setup and share negotiation, the
-  `OwnedRoster` fleet gossip (`CHANNEL_OWNED`), and the **virtual-rooms
-  plane** (`CHANNEL_ROOMS`): `RoomMessage`s carrying a room's invites,
-  join/leave presence, chat, and the knock pair (`knock` — a machine
-  holding the room's id but no invite asking the host in; `deny` — the
-  host's no), with each invite restating the host's `RoomAccess` knock
-  policy (`open` admits a knock on the spot, `invite` — the default, and
-  what an older host's field-less invites read as — queues it for a
-  human). Only the membership + chat plane; a room's media is ordinary
-  routes. Peers advertise the `rooms` feature tag, so an older build
-  simply never sees the channel (and one that predates a message kind
-  drops just that message). Authorization is never on the wire — a node
+  `OwnedRoster` fleet gossip (`CHANNEL_OWNED`), and Chat call signaling
+  (`CHANNEL_ROOMS`). The channel name and `rooms` feature tag remain for
+  wire compatibility. The signed invitation travels through Chat. A
+  `RoomMessage` carries the roster request, host response, presence, in-call
+  text, file offers or hangup. Media travels over live routes. A node
   only advertises or accepts what its local `Catalog` already permits.
 - **The owned fleet** — claiming a device doesn't just flip a flag: the two
   machines start sharing an `OwnedRoster` on `CHANNEL_OWNED` — the set of
@@ -239,7 +233,7 @@ Everything AllMyStuff puts on a wire, with no dependency heavier than
   ("Casey") — set from the Fleet pane by any member, replacing with the
   version like membership does (an empty name is skipped on the wire, so
   older peers see the exact roster shape they always did). The name labels
-  the graph's fleet section and is what new rooms are titled after. For now the key only groups devices internally
+  the graph's fleet section. For now the key only groups devices internally
   (a later edition links it to other things). It's persisted next to the
   ownership record.
 - **The fleet's signed membership** — under the app-level `OwnedRoster`
@@ -435,63 +429,22 @@ Tauri 2 + Svelte 5, a client of the daemon.
   code grid (each side's suffix + verification code) with Approve and Decline
   (a cancel, not a deny).
 
-  **Virtual rooms** (`RoomsBar.svelte` + `RoomPanel.svelte`, bottom-left)
-  are the multi-machine layer over the same plumbing: a room is a named,
-  locally-persisted member list (invites ride `CHANNEL_ROOMS`), and joining
-  opens a zoom-like call where **everything starts off** — mic, camera,
-  screen share. On the desktop the call gets its **own OS window** per
-  room (`open_room_window` → `?room=<id>` → `RoomHost.svelte`), movable
-  and full-screenable exactly like the console / terminal / files
-  windows — closing the window hangs up, and stopping being in the room
-  closes the window; the web preview keeps the in-page overlay. The
-  panel itself follows the conventions every call app trains people on:
-  a dark stage with a tile per person present (a presence *echo* — a
-  member already in the call answers a newcomer's `join` straight back —
-  keeps late joiners' galleries truthful), screen shares letterboxed
-  with the people on a filmstrip, a red-slashed mic/camera for the muted
-  state, a green **"You're sharing your screen"** banner with the red
-  stop right on it, a centred bottom control bar with Leave in red at
-  the far right, chat and People panels on the right, a call timer, and
-  `m` / `v` mute/camera keys. Room mechanics lean on the **person, not
-  the machine**, wherever the thing isn't machine-specific: chat
-  bylines, host labels, rosters and tiles lead with the fleet's owner
-  name or a share's person ("Casey · desk"), with the machine dimmed
-  alongside where it matters (whose *screen*, whose *sound*). A fresh
-  room defaults to being named after the fleet's owner ("Casey's room");
-  its maker is its owner and renames it inline from the panel title
-  (members converge via the re-stated invite).
+  **Chat calls** start in an existing fleet or group conversation. The
+  host snapshots the conversation's device IDs for that call. The Join
+  button accepts an invitation only when the message author matches the
+  host encoded in the call ID. The host answers a roster request (`knock`)
+  only for a listed device. A recipient accepts a new roster (`invite`)
+  only while waiting for that host. Late traffic cannot create a call.
+  Only the host can change the roster or end the call for everyone.
 
-  Every room is **hosted by its maker** — a room of just your own node is
-  fine (invite machines later from the panel). Hosting means the room's
-  *identity and control plane* are the host's, not that anything flows
-  through it: the id is minted under the host's canonical device id
-  (`room:{host}:{nonce}`); the roster and name answer to the host alone
-  (invites from anyone else are ignored — the mesh authenticates senders,
-  so that's a real check); replacement rosters propagate removals (a
-  member no longer listed drops the room, the fleet pattern); and the
-  host deleting the room **closes it for everyone** (`close`), where a
-  guest deleting merely forgets a local copy. An invite, once received,
-  sits like a **roster slot**: the room stays listed and rejoinable on
-  that device until the host removes it or closes the room. Rooms also
-  admit from *outside* the roster: the maker picks **open or
-  invite-only** at creation (flippable later from the panel), the room's
-  id is the pasteable invite (Copy invite in the panel, "Join with an
-  id" in the bar), and a pasted id **knocks** — an open room's host
-  admits it automatically, an invite-only host gets an Admit / Deny ask
-  in the People panel (`deny` so the asker isn't left waiting; a knock
-  from a machine already on the roster just gets the invite re-stated,
-  healing a lost one). Members still talk directly
-  to each other for everything streamed — join/leave presence, chat, and
-  the media routes — and rooms are **stream-only**: nothing is stored, and
-  any future history/storage would live with the host. Being in several
-  rooms at once is fine: join state, send toggles and the routes they own
-  are all per-room, the panel just shows one room at a time, and
-  minimizing it (as opposed to leaving) keeps everything live. The app's
-  windows stay in step over a small local Tauri-event lane
-  (`allmystuff://room-local`): a room window announces join/leave so the
-  bar reads "you're in", the bar's Leave reaches whichever window holds
-  the call, saved-list changes are reloaded everywhere, and an answered
-  knock clears in every window.
+  The desktop opens a dedicated `RoomHost.svelte` window per call.
+  After subscribing to events, it requests the live session from the main
+  window over `allmystuff://room-local`. The response targets that window.
+  Browser and mobile use the same `RoomPanel.svelte` in the app. Audio,
+  camera and screen sharing start off. Joined participants echo presence to
+  newcomers. Leaving releases media and file access for that call. The call
+  roster and in-call messages live in memory. On startup each profile
+  discards the old saved Rooms directory without changing persistent Chat.
   Each toggle fans ordinary routes out to the members — but **room sharing
   is scoped to the room**: membership is the consent, so room legs validate
   structurally via `propose_room_route` / `proposeRoomRoute` without the
@@ -506,11 +459,11 @@ Tauri 2 + Svelte 5, a client of the daemon.
   (`RoomTile.svelte`, the console pipeline's native-decode rung); **Share
   control** wires each member's keyboard & mouse to this machine so they
   can drive it over your tile — injection still gated by the far side's
-  owner/fleet rule; file sending opens the existing files session
-  (owner/fleet gated); chat is a `RoomMessage` to every member. The graph
-  itself has two layouts switched from the zoom controls: the radial
-  default and a **grouped grid** — one labelled section per fleet (yours,
-  each owner's, "unknown fleet" for devices advertising no owner). The
+  owner/fleet rule. Shared Files uses temporary per-file tokens. The host
+  distributes the catalog and downloaders fetch from the offering device.
+
+  The graph groups devices by fleet, including devices advertising no
+  owner under Unknown Fleet. The
   top bar's **network pill** opens a menu listing every network with an
   on/off switch — disable parks the network's full config in
   `allmystuff-networks.json` (under `~/.myownmesh`) and leaves it
@@ -813,12 +766,10 @@ plane.
 ## Persistent state
 
 AllMyStuff rides on MyOwnMesh's identity + roster (under `~/.myownmesh/`,
-overridable via `MYOWNMESH_HOME`). Its own additions — relationships, grants,
-rooms, and saved routes — are app state layered on top; the mesh provides
-the cryptographic identity that those grants attach to. Two of them are
-durable today: rooms (each device keeps its own list, localStorage-side)
-and **disabled networks** (`allmystuff-networks.json` — the parked configs
-the network pill's off-switch holds). **Device ownership**
+overridable via `MYOWNMESH_HOME`). The mesh provides the cryptographic identity
+that AllMyStuff uses for relationships and grants. Call rosters last only
+for the session. Disabled networks persist in `allmystuff-networks.json`.
+**Device ownership**
 is already persisted there (`allmystuff-ownership.json`): the recorded owner
 survives restarts, while claim mode is deliberately transient (re-asserted
 each start by the flag) so a box never sits silently adoptable across reboots.

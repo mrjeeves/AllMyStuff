@@ -20,9 +20,17 @@ export function callPreview(text: string) {
   return invitation.test(text) ? "Call invitation" : text;
 }
 
-export function shouldInvite(room: { id: string; owner?: string; access?: string } | undefined,
-  me: string, present: string[], joined: boolean) {
-  if (!room) return true;
-  return !joined && !present.length && room.owner === me &&
-    room.access === "invite" && room.id.startsWith("room:" + me + ":");
+// The old directory was local to each webview profile. Clear only its
+// keys, including browser identities that aren't currently selected.
+export function retireSavedRooms(storage?: Storage) {
+  const legacy = "allmystuff.rooms.v1";
+  try {
+    const store = storage ?? localStorage;
+    for (let i = store.length - 1; i >= 0; i--) {
+      const key = store.key(i);
+      if (key && (key === legacy || key.startsWith(legacy + "."))) store.removeItem(key);
+    }
+  } catch {
+    // Storage may be disabled. Calls never read or recreate this directory.
+  }
 }

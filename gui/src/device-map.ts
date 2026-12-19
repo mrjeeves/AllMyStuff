@@ -63,7 +63,7 @@ export function defaultArt(description: string, kvm: boolean): Appearance {
 
 // One ordered definition for the card and the beginning of its gear menu.
 const actions = [
-  ["palette", "Icon and colors"], ["chat", "Private Chat"], ["share", "Manage Sharing"],
+  ["palette", "Icon and colors"], ["chat", "Fleet Chat"], ["share", "Manage Sharing"],
   ["remote", "Remote control"], ["power", "Power"], ["wifi", "Wi-Fi"], ["sites", "Sites"],
   ["link", "Attach"], ["terminal", "Terminal"], ["support", "Support"], ["drives", "Drives"],
   ["media", "Insert Media via KVM"], ["files", "Files"],

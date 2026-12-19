@@ -17,7 +17,7 @@
   import { performancePreferences } from "../performance-settings.svelte";
   import { isMobile } from "../tauri";
   import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
-  import type { MeshNode, VirtualRoom } from "../types";
+  import type { MeshNode } from "../types";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
@@ -158,7 +158,7 @@
     for (const entry of entries) {
       const card = entry.target as HTMLElement;
       const h = Math.ceil(entry.borderBoxSize?.[0]?.blockSize ?? card.offsetHeight);
-      const key = card.dataset.nodeId ?? card.dataset.roomKey;
+      const key = card.dataset.nodeId;
       if (key && h > 0) cardHeights.set(key, h);
     }
   });
@@ -174,28 +174,6 @@
     });
   }
 
-  const roomCardWidth = $derived(Math.min(202 * cardScale, width - 2 * GRID_MARGIN));
-  const roomGrid = $derived.by(() => {
-    const step = roomCardWidth + 14;
-    const cols = Math.max(1, Math.floor((width - 2 * GRID_MARGIN + 14) / step));
-    const placed: { room: VirtualRoom; x: number; y: number; top: number }[] = [];
-    let top = GRID_MARGIN;
-    for (let i = 0; i < app.rooms.length; i += cols) {
-      const count = Math.min(cols, app.rooms.length - i);
-      let rowHeight = 70;
-      for (let col = 0; col < count; col++) {
-        const room = app.rooms[i + col];
-        const height = cardHeights.get("room:" + room.id) ?? 70;
-        rowHeight = Math.max(rowHeight, height);
-        const x = (width - count * step) / 2 + step * (col + 0.5);
-        placed.push({ room, x, y: top + height / 2, top });
-      }
-      top += rowHeight + 28;
-    }
-    return { placed, height: top - GRID_MARGIN };
-  });
-  const roomBandHeight = $derived(roomGrid.height);
-
   // Fold through the same grid as a manual collapse. Keep the measured cards
   // mounted under the headers so the source retains pointer capture and the
   // original layout is ready when the drag ends.
@@ -204,7 +182,7 @@
   function gridFor(collapsed: ReadonlySet<string>) {
     return fleetGrid(fleetGroups, {
       width, cardWidth: nodeW, minHeight: nodeH, heights: cardHeights,
-      top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
+      top: GRID_MARGIN, headerHeight: Math.ceil(42 * cardScale),
       isOwner: n => roleFor(n) === "owner",
       attachedTo, collapsed, online: isOnline, hasKvm, expandedOffline, statusHeight,
     });
@@ -332,14 +310,6 @@
   // there's nothing flowing to color or animate — just the physical wiring
   // made visible, so the graph reads "this KVM is plugged into that box".
   type Tether = { id: string; x1: number; y1: number; x2: number; y2: number };
-  const roomEdges = $derived.by((): Tether[] =>
-    roomGrid.placed.flatMap(({ room, x, y }) =>
-      app.roomPresentDevices(room).flatMap((device) => {
-        const placed = posOf.get(device.id);
-        return placed ? [{ id: `${room.id}:${device.id}`, x1: x, y1: y, x2: placed.x, y2: placed.y }] : [];
-      }),
-    ),
-  );
   const kvmTethers = $derived.by((): Tether[] => {
     const out: Tether[] = [];
     for (const n of graphNodes) {
@@ -964,20 +934,6 @@
   }
 </script>
 
-{#snippet roomCard(room: VirtualRoom)}
-  {@const joined = app.isJoinedAnywhere(room.id)}
-  {@const present = app.roomPresentDevices(room)}
-  <button class="room-node" class:joined data-room-node={room.id}
-    onclick={() => app.joinRoom(room.id)} onpointerdown={(event) => event.stopPropagation()}>
-    <span class="room-icon" aria-hidden="true">◉</span>
-    <span class="room-copy">
-      <strong>{room.name}</strong>
-      <small>{joined ? "You're in this room" : "Not joined"} · {present.length} present</small>
-    </span>
-    {#if (app.roomKnocks[room.id]?.length ?? 0) > 0}<span class="room-knocks">Requests</span>{/if}
-  </button>
-{/snippet}
-
 <!-- The device card, shared by the graph (placed on the canvas) and the list
      (a flowing row). `placed` carries the graph coordinates; a null `placed`
      renders the same card as a full-width list row instead. Declared at the
@@ -1302,11 +1258,6 @@
       <!-- edge layer -->
       <svg class="edges" width={stageW} height={stageH} aria-hidden="true">
         <g transform={layerTransformSvg}>
-      {#each roomEdges as tth (tth.id)}
-        <path class="wire-room" data-room-edge
-          d="M {tth.x1} {tth.y1} C {tth.x1} {(tth.y1 + tth.y2) / 2} {tth.x2} {(tth.y1 + tth.y2) / 2} {tth.x2} {tth.y2}"
-          fill="none" />
-      {/each}
       {#each kvmTethers as tth (tth.id)}
         <!-- The physical KVM↔machine wiring: a quiet dashed tether under the
              live media wires, with a plug dot at the KVM end. -->
@@ -1356,12 +1307,6 @@
 
   <!-- node layer (HTML, shares the same transform) -->
   <div class="nodes" style="transform: {layerTransformCss};">
-    {#each roomGrid.placed as placed (placed.room.id)}
-      <div class="placed-room" data-room-key={"room:" + placed.room.id} use:measureCard={"room:" + placed.room.id}
-        style="width: {roomCardWidth}px; left: {placed.x - roomCardWidth / 2}px; top: {placed.top}px;">
-        {@render roomCard(placed.room)}
-      </div>
-    {/each}
     {#each sections as s, i (s.key)}
       <!-- grid view only: one labelled band per fleet -->
       <div
@@ -1426,13 +1371,6 @@
         </div>
       </div>
       <div class="list-scroll" bind:this={listScroll}>
-        {#if app.rooms.length}
-          <section class="room-list" aria-label="Rooms">
-            {#each app.rooms as room (room.id)}
-              {@render roomCard(room)}
-            {/each}
-          </section>
-        {/if}
         {#if filteredListGroups.length === 0}
           <div class="list-noresults" aria-live="polite">
             {#if graphNodes.length === 0}
@@ -1526,22 +1464,6 @@
     border:1px solid var(--line-strong); border-radius:7px; padding:.4em .7em; box-shadow:var(--shadow-md);
     max-width:min(240px,calc(100vw - 16px)); font-size:.82rem; }
   .graph-tip.above { transform:translateY(-100%); }
-  .placed-room { position: absolute; pointer-events: auto; }
-  .room-node {
-    display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 70px;
-    text-align: left; color: var(--ink); padding: 0.63rem 0.72rem;
-    background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md);
-  }
-  .room-node:hover { border-color: var(--accent); }
-  .room-node.joined { border-color: var(--ok); }
-  .room-node.joined small { color: var(--ok); }
-  .room-icon { color: var(--accent); font-size: calc(1.35 * var(--ui-font-unit, 1rem)); }
-  .room-copy { min-width: 0; }
-  .room-node strong { display: block; font-size: calc(0.88 * var(--ui-font-unit, 1rem)); overflow-wrap: anywhere; }
-  .room-node small { display: block; color: var(--ink-soft); font-size: calc(0.72 * var(--ui-font-unit, 1rem)); margin-top: 0.16rem; }
-  .room-knocks { color: var(--accent); font-size: calc(0.68 * var(--ui-font-unit, 1rem)); white-space: nowrap; margin-left: auto; }
-  .wire-room { stroke: oklch(0.76 0.15 320 / 0.64); stroke-width: 2; stroke-dasharray: 5 5; pointer-events: none; }
-  .room-list { display: grid; gap: 0.55rem; padding: 0.7rem; }
   .canvas {
     --ui-font-unit: var(--graph-font-unit, 1rem);
     font-size: var(--ui-font-unit);

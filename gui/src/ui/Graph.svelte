@@ -995,7 +995,6 @@
     class:offline={!n.online}
     data-node-id={n.id}
     style:--tint={art.color}
-    style:--trim={art.trim || art.color}
     style={placed
       ? `left: ${placed.x - (placed.width ?? nodeW) / 2}px; top: ${placed.top ?? placed.y - nodeH / 2}px; width: ${placed.width ?? nodeW}px; min-height: ${nodeH}px;`
       : null}
@@ -1871,7 +1870,6 @@
   .scroller.sharing, .scroller.sharing .node { cursor: grabbing; }
   .node.offline { background:#141321; }
   .node.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
-  .node.tinted:not(.selected,.claimable,.armed) { border-color:var(--trim); }
   .offline .avatar { filter:grayscale(.86);opacity:.65; }
   .node.armed {
     cursor: pointer;

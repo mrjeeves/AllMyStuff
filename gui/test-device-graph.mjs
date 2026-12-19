@@ -136,12 +136,15 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     const stored = () => view.evaluate(() => JSON.parse(localStorage.getItem("ams.device-art.v1.this")));
     const machine = card.locator("button.machine");
     const original = await machine.innerHTML();
+    const border = locator => locator.evaluate(el => getComputedStyle(el).borderTopColor);
+    const identityBorder = await border(card);
     await machine.click();
     await picker.getByRole("button", { name: "Phone", exact: true }).click();
     assert.notEqual(await machine.innerHTML(), original);
     await picker.getByLabel("Color #26bde5", { exact: true }).click();
     await picker.getByLabel("Trim #ed569e", { exact: true }).click();
     await card.locator('.machine svg[stroke="#ed569e"] stop[stop-color="#26bde5"]').first().waitFor({ state: "attached" });
+    assert.equal(await border(card), identityBorder);
     assert.equal(await stored(), null);
     await view.keyboard.press("Escape");
     await view.locator('dialog[aria-label="Device appearance"]').waitFor({ state: "detached" });
@@ -150,14 +153,27 @@ test("drag-to-share folds the existing graph, restores it and targets the select
 
     await view.locator('button[title="Devices"]').click();
     const node = view.locator('.node[data-node-id="this"]');
+    await view.addStyleTag({ content: ".node { transition: none !important; }" });
+    await view.mouse.move(0, 0);
+    await view.evaluate(async () => (await import("/src/store.svelte.ts")).app.selectNode(null));
+    const normalBorder = await border(node);
     await node.locator("button.avatar").click();
     await picker.getByLabel("Color #26bde5", { exact: true }).click();
+    assert.equal(await border(node), normalBorder);
+    await picker.getByLabel("Trim #ed569e", { exact: true }).click();
+    await node.locator('.avatar svg[stroke="#ed569e"]').waitFor({ state: "attached" });
+    assert.equal(await border(node), normalBorder);
     assert.equal(await node.evaluate(el => el.style.getPropertyValue("--tint")), "#26bde5");
     assert.equal(await view.locator('.node:not([data-node-id="this"])[style*="#26bde5"]').count(), 0);
     await picker.getByRole("button", { name: "Done" }).click();
     await picker.waitFor({ state: "hidden" });
     assert.equal((await stored()).color, "#26bde5");
     assert.equal(await node.evaluate(el => el.style.getPropertyValue("--tint")), "#26bde5");
+    await view.mouse.move(0, 0);
+    assert.equal(await border(node), normalBorder);
+    await node.press("Enter");
+    await view.locator('.node.selected[data-node-id="this"]').waitFor();
+    assert.notEqual(await border(node), normalBorder);
     assert.deepEqual(errors, []);
   });
 

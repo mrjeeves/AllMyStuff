@@ -104,7 +104,7 @@
 <DeviceMenus bind:this={menus} />
 {#if appearance.editing}<DevicePicker node={appearance.editing} />{/if}
 <div class="device">
-  <section class="identity" aria-label="Device name" class:tinted={!!art?.color} style:--tint={art?.color} style:--trim={art?.trim || art?.color}>
+  <section class="identity" aria-label="Device name" class:tinted={!!art?.color} style:--tint={art?.color}>
     <button class="machine" title="Customize icon and colors" aria-label="Customize icon and colors"
       disabled={!node || !canStyle(node)} onclick={() => appearance.editing = node ?? null}>
       <DeviceArt art={art ?? { icon:"desktop" }} />
@@ -215,7 +215,6 @@
   .paired .connections { margin-top:.85em; padding-top:.8em; }
   .identity,.actions,.rename,.status,form,.id,h2,h3,.link,.route { display:flex; align-items:center; gap:.65em; }
   .identity { gap:1.45em; padding:1.6em; flex-wrap:wrap;
-    border-color:var(--trim,var(--line-strong));
     background:radial-gradient(ellipse 68% 190% at 8% 0%,color-mix(in srgb,var(--tint,var(--accent)) 18%, transparent),transparent),
       linear-gradient(110deg,var(--surface),var(--surface-2)); }
   .identity.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }

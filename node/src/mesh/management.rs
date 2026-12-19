@@ -1056,7 +1056,7 @@ impl Mesh {
         }
         if via.is_empty() && route.is_empty() && matches!(task, Task::Probe | Task::Browse) {
             let mut page = self
-                .direct_roster(&home, &link, as_manager, matches!(task, Task::Browse))
+                .direct_roster(&home, &link, from, as_manager, matches!(task, Task::Browse))
                 .await?;
             if !link.device_access {
                 page["device_access"] = json!(false);

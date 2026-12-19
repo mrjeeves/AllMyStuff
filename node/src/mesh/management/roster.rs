@@ -64,6 +64,13 @@ impl Group {
             && role(roles, &self.host) == Some("owner")
             && role(roles, &self.issuer) == Some("owner")
     }
+    fn listed(&self, rows: &[Value], peer: &str) -> bool {
+        rows.iter().any(|row| {
+            row["id"] == peer
+                && row["fixed"] == false
+                && (row["role"] == "owner" || self.managers && row["role"] == "controller")
+        })
+    }
     fn room(&self, id: &str) -> String {
         bridge::room("ams-mgr-", &format!("roster/{}/{id}", self.token))
     }
@@ -177,6 +184,23 @@ impl State {
         self.replicas.insert(g.token.clone(), g);
         Ok(())
     }
+    fn confirms(
+        &self,
+        home: &Contact,
+        roles: &Roles,
+        from: &str,
+        token: &str,
+        expected: &str,
+        manager: bool,
+    ) -> bool {
+        self.replicas.get(token).is_some_and(|g| {
+            from != home.peer
+                && g.allows(home, roles, manager)
+                && g.peers.iter().any(|p| p == from)
+                && eligible(roles, from, g.managers)
+                && digest(g, roles).is_ok_and(|actual| actual == expected)
+        })
+    }
     fn withdraw(&mut self, from: &str, token: &str) -> Result<(), String> {
         if !valid_id(token) || self.replicas.get(token).is_some_and(|g| g.host != from) {
             return Err(DENIED.into());
@@ -234,11 +258,9 @@ impl Mesh {
                 digest: expected,
                 manager,
             } => {
-                let g = book.roster.replicas.get(&token).ok_or(DENIED)?;
-                if !g.allows(home, &roles, manager)
-                    || !g.peers.iter().any(|p| p == from)
-                    || !eligible(&roles, from, g.managers)
-                    || digest(g, &roles)? != expected
+                if !book
+                    .roster
+                    .confirms(home, &roles, from, &token, &expected, manager)
                 {
                     return Err(DENIED.into());
                 }
@@ -498,6 +520,9 @@ impl Mesh {
                     && g.matches_route(link, &home.peer)
                     && page["home"]["fleet"] == g.fleet
                     && page["home"]["peer"] == g.host
+                    && page["devices"]
+                        .as_array()
+                        .is_some_and(|rows| g.peers.iter().all(|peer| g.listed(rows, peer)))
             });
         let guard = self.management.edit.lock().await;
         let mut book = load(home)?;
@@ -527,14 +552,15 @@ impl Mesh {
         self: &Arc<Self>,
         home: &Contact,
         link: &Link,
-        manager: bool,
+        actor: &str,
+        as_manager: bool,
         browse: bool,
     ) -> Answer {
         let request = |task| RequestBody::Forward {
             fleet: link.contact.fleet.clone(),
             via: vec![home.fleet.clone()],
             id: link.id.clone(),
-            manager,
+            manager: as_manager,
             route: vec![],
             task,
         };
@@ -542,7 +568,7 @@ impl Mesh {
             .roster
             .routes
             .remove(&link.id)
-            .filter(|g| g.matches_route(link, &home.peer) && (!manager || g.managers));
+            .filter(|g| g.matches_route(link, &home.peer) && (!as_manager || g.managers));
         let first = if browse && group.is_none() {
             Task::Browse
         } else {
@@ -560,21 +586,28 @@ impl Mesh {
         let g = group.ok_or(STALE)?;
         // One responder collects the live confirmations on its closed fleet.
         // Skip unreachable routes without dialing or walking the user's meshes.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         for peer in &g.peers {
-            let reply = self
-                .call_manager(
-                    peer,
-                    RequestBody::ReadRoster {
-                        token: g.token.clone(),
-                        manager,
-                    },
-                )
-                .await;
+            let read = self.call_manager(
+                peer,
+                RequestBody::ReadRoster {
+                    token: g.token.clone(),
+                    manager: as_manager,
+                },
+            );
+            let Ok(reply) = tokio::time::timeout_at(deadline, read).await else {
+                break;
+            };
             match reply {
-                Err(e) if e == NO_LIVE => continue,
+                // A reachable backup can still be partitioned from its own
+                // peers. A different one may see a matching live majority.
+                Err(e) if e == NO_LIVE || e == NO_QUORUM => continue,
                 Ok(Value::Array(rows)) => {
+                    let roles = self.manager_roles(home).await?;
                     let book = load(home)?;
-                    if book.roster.routes.get(&link.id) != Some(&g)
+                    if (manager(&roles, actor)? || manager(&roles, &home.peer)?) && !g.managers
+                        || !g.listed(&rows, peer)
+                        || book.roster.routes.get(&link.id) != Some(&g)
                         || !book.destinations.contains(link)
                     {
                         return Err(STALE.into());
@@ -719,6 +752,31 @@ mod tests {
             s.acknowledged(&g.token, peer);
         }
         assert!(s.outbox.is_empty());
+    }
+
+    #[test]
+    fn three_computers_need_two_live_matching_votes_after_a_restart() {
+        let (b, g, roles) = fixture();
+        let c = Contact {
+            peer: g.peers[1].clone(),
+            ..b.clone()
+        };
+        let mut b_state = State::default();
+        let mut c_state = State::default();
+        b_state.enroll(&b, &roles, &g.host, g.clone()).unwrap();
+        c_state.enroll(&c, &roles, &g.host, g.clone()).unwrap();
+        let mut c_state: State = serde_json::from_value(json!(c_state)).unwrap();
+        let expected = digest(&b_state.replicas[&g.token], &roles).unwrap();
+        // A is offline. B can count itself once. Only C can give the
+        // second vote, for this generation and exactly this signed roster.
+        assert!(!b_state.confirms(&b, &roles, &b.peer, &g.token, &expected, false));
+        assert!(!c_state.confirms(&c, &roles, &g.gateway, &g.token, &expected, false));
+        assert!(c_state.confirms(&c, &roles, &b.peer, &g.token, &expected, false));
+        let mut changed = roles.clone();
+        changed.insert("d".repeat(52), "member".into());
+        assert!(!c_state.confirms(&c, &changed, &b.peer, &g.token, &expected, false));
+        c_state.withdraw(&g.host, &g.token).unwrap();
+        assert!(!c_state.confirms(&c, &roles, &b.peer, &g.token, &expected, false));
     }
 
     #[test]

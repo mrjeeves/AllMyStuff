@@ -4,20 +4,20 @@
   import { createControls } from "../managed-controls.svelte";
   import { canonicalNodeId } from "../device-presence";
   import { MediaQuery, SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { actionBar, actionLabels, cardTargets, type DeviceAction } from "../device-map";
-  import { appearance, deviceArt, canStyle, importAppearance } from "../device-appearance.svelte";
+  import { actionLabels } from "../device-map";
+  import { deviceActions } from "../device-actions";
+  import DeviceMenus, { cicon } from "./DeviceMenus.svelte";
+  import { appearance, deviceArt, importAppearance } from "../device-appearance.svelte";
   import { systemLabel } from "../device-map";
-  import DeviceArt from "./DeviceArt.svelte";
+  import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN, type StatusBand } from "../fleet-grid";
   import DevicePicker from "./DevicePicker.svelte";
-  import { fleetGrid, gridMargin as GRID_MARGIN } from "../fleet-grid";
+  import DeviceArt from "./DeviceArt.svelte";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
-  import { kvmPowerActions } from "../kvm-power-actions";
   import { app } from "../store.svelte";
   import { performancePreferences } from "../performance-settings.svelte";
   import { isMobile } from "../tauri";
   import { displayName, mediaColor, deviceTotals, isAppNode, MEDIA, type MediaKind } from "../types";
   import type { MeshNode, VirtualRoom } from "../types";
-  import DrivePanel from "./DrivePanel.svelte";
   import KvmPowerTooltip from "./KvmPowerTooltip.svelte";
 
   // Phone/tablet shell: a finger drag only ever pans/scrolls the view — it
@@ -70,6 +70,8 @@
     settings.overallFontScale * settings.graphFontScale / 10_000));
   type Placed = { node: MeshNode; x: number; y: number; top?: number; width?: number };
   const folded = new SvelteSet<string>();
+  const expandedOffline = new SvelteSet<string>();
+  const statusHeight = $derived(Math.ceil(30 * cardScale));
 
   // ---- what the graph draws ---------------------------------------------
   //
@@ -89,6 +91,10 @@
   type DeviceFleet = FleetGroup<MeshNode>;
   const orderedDevices = $derived([...graphNodes].sort(compareFleetDevices));
   const fleetGroups = $derived(groupFleetRows(orderedDevices, (node) => fleetGroupForDevice(node, graphNodes)));
+  const kvmHosts = $derived(new Set(graphNodes.flatMap(n =>
+    app.isKvm(n) && n.kvm?.attachedTo ? [canonicalNodeId(n.kvm.attachedTo)] : [])));
+  const hasKvm = (n: MeshNode) => kvmHosts.has(canonicalNodeId(app.isMe(n.id) ? app.localId : n.id));
+  const isOnline = (n: MeshNode) => n.online;
 
   // Remote roles label the roster. They never grant local fleet membership.
   const controls = createControls(() => fleetGroups.map(g => ({
@@ -194,7 +200,7 @@
     top: GRID_MARGIN + roomBandHeight, headerHeight: Math.ceil(42 * cardScale),
     isOwner: n => roleFor(n) === "owner",
     attachedTo: n => app.isKvm(n) ? app.kvmTargetNode(n)?.id : undefined,
-    collapsed: folded, online: n => n.online,
+    collapsed: folded, online: isOnline, hasKvm, expandedOffline, statusHeight,
   }));
 
   const layout = $derived(isList ? [] : gridLayout.placed);
@@ -448,6 +454,9 @@
     const req = app.focusRequest;
     if (!req || req.seq === lastFocusSeq) return;
     lastFocusSeq = req.seq;
+    const targetGroup = (isList ? listGroups : fleetGroups).find(g => g.rows.some(n => n.id === req.id));
+    const target = targetGroup?.rows.find(n => n.id === req.id);
+    if (target && targetGroup && !isOnline(target) && !hasKvm(target)) expandedOffline.add(targetGroup.key);
     if (isList) {
       // The list has no camera — scroll the device's row into view instead.
       // A cleared search could be hiding it, so drop the filter first, then
@@ -462,8 +471,7 @@
       });
       return;
     }
-    const group = fleetGroups.find(g => g.rows.some(n => n.id === req.id));
-    if (group) folded.delete(group.key);
+    if (targetGroup) folded.delete(targetGroup.key);
     const p = layout.find((pl) => pl.node.id === req.id);
     if (!p) return;
     if (scroller) {
@@ -537,22 +545,30 @@
     return app.selectedNodeId === id || selectedIds.has(id) || marqueeHits.has(id);
   }
 
-  // A left-drag that started on a device — used for drag-onto-another-device (or
-  // fleet) to open the share builder. `moved` tells a real drag from a plain
-  // click. A ghost chip follows the cursor while it's in flight.
-  let nodeDrag = $state<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
-  let dragOverId = $state<string | null>(null);
+  // Keep the original layer mounted for pointer capture and exact scroll
+  // restoration. A compact fleet list replaces it for the duration of a drag.
+  let nodeDrag = $state<{ id: string; pointer: number; sx: number; sy: number; moved: boolean } | null>(null);
   let dragOverSection = $state<string | null>(null);
   let dragLabel = $state("");
   let dragPos = $state<{ x: number; y: number } | null>(null);
-
-  const dropTargetLabel = $derived.by(() => {
-    if (dragOverId) {
-      const t = app.node(dragOverId);
-      return t ? displayName(t) : "";
-    }
-    return sections.find(section => section.key === dragOverSection)?.label ?? "";
+  const dropTargets = $derived.by(() => {
+    if (!nodeDrag?.moved) return [];
+    const recipients = new Map(app.shareFleetOptions().map(r => [r.key, r.nodeId]));
+    return fleetGroups.map(group => {
+      return { ...group, receiver: recipients.get(group.key) };
+    });
   });
+  const dropTargetLabel = $derived(dropTargets.find(g => g.key === dragOverSection)?.label);
+
+  function cancelDrag() {
+    nodeDrag = null;
+    dragOverSection = null;
+    dragPos = null;
+  }
+  function fleetUnder(e: PointerEvent) {
+    return document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-drop-fleet]")?.dataset.dropFleet ?? null;
+  }
+
 
   function canvasPoint(e: PointerEvent): { x: number; y: number } {
     const r = canvas?.getBoundingClientRect();
@@ -561,7 +577,7 @@
 
   function onWheel(e: WheelEvent) {
     // The list owns its own native scroll — the canvas never zooms there.
-    if (isList) return;
+    if (isList || nodeDrag?.moved) return;
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const rect = canvas?.getBoundingClientRect();
@@ -577,7 +593,7 @@
     // rows select on click; empty space does nothing.
     if (isList) return;
     const target = e.target as Element | null;
-    if (target?.closest(".section-header, .arm-banner, .node")) return;
+    if (target?.closest(".band-toggle, .section-header, .arm-banner, .node")) return;
     if (app.dragFrom) {
       app.cancelConnect();
       return;
@@ -651,29 +667,23 @@
     if ((e.target as Element | null)?.closest?.("button, a, input, select, textarea")) return;
     e.stopPropagation();
     e.preventDefault(); // don't let the drag select the node's text
-    nodeDrag = { id: n.id, sx: e.clientX, sy: e.clientY, moved: false };
+    nodeDrag = { id: n.id, pointer: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
     dragLabel = displayName(n);
     dragPos = canvasPoint(e);
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
   }
   function onNodePointerMove(e: PointerEvent, n: MeshNode) {
-    if (!nodeDrag || nodeDrag.id !== n.id) return;
+    if (!nodeDrag || nodeDrag.id !== n.id || nodeDrag.pointer !== e.pointerId) return;
     // Only your own devices are draggable share sources — a foreign device
     // stays a plain click (select), never a drag.
-    if (!app.isMyDevice(n.id)) return;
-    if (!nodeDrag.moved && Math.hypot(e.clientX - nodeDrag.sx, e.clientY - nodeDrag.sy) < 6) return;
-    nodeDrag = { ...nodeDrag, moved: true };
-    dragPos = canvasPoint(e);
-    // Hit-test what's under the cursor: another device, or a fleet band.
-    const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const overNode = hit?.closest?.(".node")?.getAttribute("data-node-id") ?? null;
-    if (overNode && overNode !== n.id && app.canReceiveShare(overNode)) {
-      dragOverId = overNode;
-      dragOverSection = null;
-    } else {
-      dragOverId = null;
-      dragOverSection = hit?.closest?.(".section")?.getAttribute("data-section-key") ?? null;
+    if (!app.isMyDevice(n.id) || app.isKvm(n)) return;
+    if (!nodeDrag.moved) {
+      if (Math.hypot(e.clientX - nodeDrag.sx, e.clientY - nodeDrag.sy) < 6) return;
+      nodeDrag.moved = true;
+      void tick().then(() => { if (nodeDrag?.moved) dragOverSection = fleetUnder(e); });
     }
+    dragPos = canvasPoint(e);
+    dragOverSection = fleetUnder(e);
   }
   function onNodePointerUp(e: PointerEvent, n: MeshNode) {
     // Phone and list: the tap's click event selects / completes connect —
@@ -686,21 +696,18 @@
       onNodeClick(n);
       return;
     }
-    if (!nodeDrag || nodeDrag.id !== n.id) return;
+    if (!nodeDrag || nodeDrag.id !== n.id || nodeDrag.pointer !== e.pointerId) return;
     const moved = nodeDrag.moved;
-    const overNode = dragOverId;
-    const overSection = dragOverSection;
-    (e.currentTarget as Element).releasePointerCapture?.(e.pointerId);
-    nodeDrag = null;
-    dragOverId = null;
-    dragOverSection = null;
-    dragPos = null;
+    const key = moved && fleetUnder(e);
+    const group = dropTargets.find(g => g.key === key);
+    cancelDrag();
     if (moved) {
-      // Dropped on another device → sender = dragged, receiver = target. Dropped
-      // on a fleet band → open the builder with the dragged device as sender and
-      // let you pick the receiver in that fleet.
-      if (overNode) app.openShareFlow(n.id, overNode);
-      else if (overSection) app.openShareFlow(n.id, null);
+      if (!group || !app.isMyDevice(n.id)) return;
+      // Resolve the destination again at release. Unknown or unconnected
+      // fleets must never silently pick one of their devices.
+      const receiver = app.shareFleetOptions().find(r => r.key === group.key);
+      if (app.browserWorkspace && receiver) app.openTask("sharing", "By you", "share-fleet:" + receiver.key);
+      else app.openShareFlow(n.id, receiver?.nodeId ?? null);
     } else {
       // Didn't move — it's a plain click: select (the old behaviour).
       onNodeClick(n);
@@ -746,91 +753,17 @@
     return route?.attach && route.kvmHosts?.has(id) && route.roles.get(id) === "member" ? route : undefined;
   }
 
+  let menus = $state<DeviceMenus>();
   function actionsFor(n: MeshNode, preview = true) {
-    const cons = app.consoleAccess(n);
-    const kvm = app.isKvm(n);
-    const st = app.standingOf(n);
-    const contact = st.app && !st.self && !st.mine && !st.inFleet && !kvm &&
-      !app.isCecCustomer(n.id) && !app.browserWorkspace;
-    const canConnect = preview && isAppNode(n) && !!managerFor(n);
-    const allowed = app.kvmAllowed(n);
-    const attached = kvm ? n : app.kvmAttachedTo(n.id, candidate =>
-      app.kvmPassthroughDoors(candidate, n) || (preview && !!managerFor(candidate,true)));
-    const viaKvm = attached && (kvm ? app.kvmDoors(attached) :
-      app.kvmPassthroughDoors(attached, n));
-    const appliance = attached && (viaKvm || (preview && !!managerFor(attached,!kvm))) ? attached : undefined;
-    const remote = !!cons.remote || (canConnect && (!kvm || app.kvmHasNativeScreen(n)));
-    const fallbackScreen = !kvm && !!appliance?.online && app.kvmHasNativeScreen(appliance)
-      && (!n.online || !remote) && (preview || app.consoleAccess(appliance).remote);
-    const targets = cardTargets(n.id, appliance?.id ?? null, {
-      palette: canStyle(n), chat: contact, share: contact,
-      remote, wifi: allowed,
-      sites: !!cons.sites || (canConnect && (app.sitesSupported(n) || kvm) && !!n.sites?.length),
-      link: allowed || !!attachmentRoute(n),
-      drives: !kvm && isAppNode(n) && (app.isMe(n.id) || app.isFleetMember(n.id) ||
-        app.filesAllowed(n) || app.sharedFoldersFrom(n).length > 0 || (canConnect && app.filesSupported(n))),
-      support: app.supportAllowed(n),
-      terminal: !!cons.terminal || (canConnect && app.terminalSupported(n)),
-      files: !!cons.files || (canConnect && app.filesSupported(n)),
-      restartApp: !kvm && (canConnect || app.canRestartApp(n)),
-      restartDevice: !kvm && (canConnect || app.canRestartDevice(n)),
-      forget: n.kind !== "this" && !app.isMe(n.id),
-    }, fallbackScreen);
-    const bar = actionBar(targets, barWidths.get(n.id) ?? 0, menuOnly);
-    const hasMenu = bar.overflow.length > 0 || allowed || app.canUpdateAllMyStuff(n);
-    return { ...bar, powerId: targets.power, targets, st, hasMenu };
+    return deviceActions(n, preview, barWidths.get(n.id) ?? 0, menuOnly, managerFor, attachmentRoute);
   }
 
-  const opening = new SvelteSet<string>();
-  async function runAction(e: MouseEvent, n: MeshNode, key: DeviceAction) {
-    e.stopPropagation();
-    const target = actionsFor(n).targets[key];
-    if (!target || opening.has(n.id)) return;
-    if ((key === "restartDevice" || key === "restartApp" || key === "forget") &&
-        !(nodeMenu?.id === n.id && nodeMenu.confirm === key)) {
-      nodeMenu = null;
-      openNodeMenu(e, n.id, key);
-      return;
-    }
-    // A gear item disappears as soon as the menu closes. Save its anchor
-    // before opening the lease, then re-check both permission and binding.
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    nodeMenu = null;
-    if (actionsFor(n,false).targets[key] !== target) {
-      const peer = app.machineByAnyId(target);
-      const access = peer && managerFor(peer);
-      if (!access?.connect) return;
-      opening.add(n.id);
-      try {
-        await access.connect(canonicalNodeId(target));
-        const current = app.machineByAnyId(n.id);
-        if (!current || !barWidths.has(n.id)) return;
-        if (actionsFor(current,false).targets[key] !== target) {
-          app.toast("warn", "Device access or the KVM attachment changed. Refresh and try again.");
-          return;
-        }
-      } catch (error) {
-        app.toast("warn", String(error));
-        return;
-      } finally {
-        opening.delete(n.id);
-      }
-    }
-    switch (key) {
-      case "palette": appearance.editing = n; break;
-      case "chat": app.openDirectRoom(target); break;
-      case "share": app.openShareFlow(app.localId, target, app.existingShareCaps(app.localId, target)); break;
-      case "remote": case "terminal": case "sites": case "files": app.openConsoleKind(target, key); break;
-      case "drives": case "media": openDriveMenu(rect, n.id, target); break;
-      case "power": openKvmPowerMenu(rect, target); break;
-      case "wifi": void app.openKvmWifi(target); break;
-      case "link": toggleKvmAttach(target); break;
-      case "support": app.openSupport(target); break;
-      case "refresh": void app.refreshNode(target); break;
-      case "restartApp": void app.restartNodeApp(target); break;
-      case "restartDevice": void app.restartNodeDevice(target); break;
-      case "forget": void app.forgetNode(target); break;
-    }
+  async function connect(id: string, target: string) {
+    const peer = app.machineByAnyId(target);
+    const access = peer && managerFor(peer);
+    if (!access?.connect) return false;
+    await access.connect(canonicalNodeId(target));
+    return menuOnly || barWidths.has(id);
   }
 
   // Whether a node is a valid connect-drop target right now — drives the
@@ -974,176 +907,29 @@
     }
   }
 
-  // ---- per-node actions menu (the gear) -----------------------------
-  //
-  // Opened from a card's gear and positioned in viewport coordinates so it
-  // can flip up / left to stay on screen — the cards live in a panned + zoomed
-  // layer, so the menu is rendered OUTSIDE that layer (a top-level sibling) and
-  // anchored with `position: fixed` from the gear's on-screen rect.
-  let nodeMenu = $state<{ id: string; left: number; edge: number; above: boolean; confirm?: DeviceAction } | null>(null);
-  let kvmPowerMenu = $state<{ kvmId: string; left: number; top: number } | null>(null);
-  let fleetMenu = $state<{ id: string; left: number; top: number } | null>(null);
-  let driveMenu = $state<{ anchorId: string; target: string; left: number; top: number } | null>(null);
-  const MENU_W = 216;
-  // Per-item height + container padding for the flip math below — the menu's
-  // real height depends on which items this node offers.
-  const MENU_ITEM_H = 56;
-  const MENU_PAD = 12;
-
-  /** Fleet eviction is deliberately two-step: the chip is an everyday status
-   *  surface, so an exploratory click must never remove a device. */
-  let fleetEvictArmed = $state<string | null>(null);
-
-  function fleetMenuHeight(nodeId: string): number {
-    const mn = app.node(nodeId);
-    if (!mn || app.isMe(nodeId) || mn.kind === "this") return MENU_PAD + MENU_ITEM_H;
-    const role = app.standingOf(mn).role;
-    const iOwn = app.myFleetRole === "owner";
-    const iManage = iOwn || app.myFleetRole === "manager";
-    let items = 1; // Fleet settings is always available.
-    if (app.isKvm(mn)) {
-      // KVMs are fixed-role fleet appliances: eviction is their only member
-      // action. Respect the same role authority as every other eviction.
-      if ((role === "manager" && iOwn) || (role !== "owner" && role !== "manager" && iManage)) items += 1;
-      return MENU_PAD + items * MENU_ITEM_H;
+  // Delegate once so the graph never needs a listener or timer per icon.
+  let tip = $state<{ label: string; left: number; top: number; above: boolean } | null>(null);
+  function instantTips(root: HTMLElement) {
+    function hide() { tip = null; }
+    function show(event: Event) {
+      if (event instanceof PointerEvent && event.pointerType === "touch") return;
+      const button = (event.target as Element).closest<HTMLElement>("[data-tip]");
+      if (!button?.dataset.tip || (event.type === "focusin" && !button.matches(":focus-visible"))) return;
+      const rect = button.getBoundingClientRect();
+      const above = rect.top > 64;
+      tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
+        top: above ? rect.top - 6 : rect.bottom + 6, above };
     }
-    if (role === "owner") {
-      if (iOwn) items += 1; // Demote to manager.
-    } else if (role === "manager") {
-      if (iOwn) items += 3; // Promote, demote, evict.
-    } else {
-      if (iOwn) items += 1; // Promote to manager.
-      if (iManage) items += 1; // Evict a plain member.
-    }
-    return MENU_PAD + items * MENU_ITEM_H;
+    root.addEventListener("pointerover", show);
+    root.addEventListener("focusin", show);
+    const dismiss = ["pointerout", "focusout", "pointerdown", "keydown", "scroll"];
+    for (const name of dismiss) window.addEventListener(name, hide, true);
+    return { destroy() {
+      root.removeEventListener("pointerover", show);
+      root.removeEventListener("focusin", show);
+      for (const name of dismiss) window.removeEventListener(name, hide, true);
+    }};
   }
-
-  // Resolve the target before closing the menu. Template constants derived
-  // from nodeMenu are re-evaluated as soon as we clear it.
-  function updateFromMenu(node: MeshNode) {
-    nodeMenu = null;
-    if (app.kvmAllowed(node)) void app.updateKvm(node.id);
-    else if (app.canUpdateAllMyStuff(node)) app.updateAllMyStuff(node.id);
-  }
-
-  function openNodeMenu(e: MouseEvent, nodeId: string, confirm?: DeviceAction) {
-    e.stopPropagation();
-    fleetMenu = null;
-    driveMenu = null;
-    fleetEvictArmed = null;
-    kvmPowerMenu = null;
-    if (nodeMenu?.id === nodeId) {
-      nodeMenu = null; // toggle closed
-      return;
-    }
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    // Anchor the menu on the roomier side of the gear. Let its actual
-    // contents determine the height, including wrapped labels at large fonts.
-    const above = r.top > vh - r.bottom;
-    const edge = Math.max(8, (above ? vh - r.top : r.bottom) + 6);
-    const left = Math.max(8, Math.min(r.left, vw - MENU_W - 8));
-    nodeMenu = { id: nodeId, left, edge, above, confirm };
-  }
-
-  function openKvmPowerMenu(rect: DOMRect, kvmId: string) {
-    nodeMenu = null;
-    fleetMenu = null;
-    fleetEvictArmed = null;
-    if (kvmPowerMenu?.kvmId === kvmId) {
-      kvmPowerMenu = null;
-      return;
-    }
-    const menuHeight = MENU_PAD + 4 * MENU_ITEM_H;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - MENU_W - 8));
-    const top = rect.bottom + menuHeight + 8 > window.innerHeight
-      ? Math.max(8, rect.top - menuHeight - 6)
-      : rect.bottom + 6;
-    kvmPowerMenu = { kvmId, left, top };
-  }
-
-  function openFleetMenu(e: MouseEvent, nodeId: string) {
-    e.stopPropagation();
-    nodeMenu = null;
-    driveMenu = null;
-    kvmPowerMenu = null;
-    fleetEvictArmed = null;
-    if (fleetMenu?.id === nodeId) {
-      fleetMenu = null;
-      return;
-    }
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const menuHeight = fleetMenuHeight(nodeId);
-    const left = rect.left + MENU_W + 8 > window.innerWidth
-      ? Math.max(8, rect.right - MENU_W)
-      : Math.min(rect.left, window.innerWidth - MENU_W - 8);
-    const top = rect.bottom + menuHeight + 8 > window.innerHeight
-      ? Math.max(8, rect.top - menuHeight - 6)
-      : rect.bottom + 6;
-    fleetMenu = { id: nodeId, left, top };
-  }
-
-  function openDriveMenu(rect: DOMRect, nodeId: string, target: string) {
-    nodeMenu = null;
-    fleetMenu = null;
-    kvmPowerMenu = null;
-    if (app.browserWorkspace) {
-      app.openTask("drives");
-      return;
-    }
-    if (driveMenu?.anchorId === nodeId) {
-      driveMenu = null;
-      return;
-    }
-    const menuW = 346;
-    const menuH = 430;
-    const left = rect.left + menuW + 8 > window.innerWidth
-      ? Math.max(8, rect.right - menuW)
-      : Math.min(rect.left, window.innerWidth - menuW - 8);
-    const top = rect.bottom + menuH + 8 > window.innerHeight
-      ? Math.max(8, rect.top - menuH - 6)
-      : rect.bottom + 6;
-    driveMenu = { anchorId: nodeId, target, left, top };
-  }
-
-  // A resize or permission change can move the last menu item onto the card.
-  $effect(() => {
-    if (!nodeMenu || nodeMenu.confirm) return;
-    const node = app.node(nodeMenu.id);
-    if (!node || !actionsFor(node).hasMenu) nodeMenu = null;
-  });
-
-  // Close the menu on any outside pointer-down (the gear + the menu are exempt
-  // so they can toggle / be clicked), and on Escape.
-  $effect(() => {
-    if (!nodeMenu && !kvmPowerMenu && !fleetMenu && !driveMenu) return;
-    function onDown(e: PointerEvent) {
-      const t = e.target as Element | null;
-      if (!t?.closest?.(".node-menu, .node-gear, .kvm-power-trigger, .fleet-trigger, .drive-trigger, .drive-menu")) {
-        nodeMenu = null;
-        kvmPowerMenu = null;
-        fleetMenu = null;
-        driveMenu = null;
-        fleetEvictArmed = null;
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        nodeMenu = null;
-        kvmPowerMenu = null;
-        fleetMenu = null;
-        driveMenu = null;
-        fleetEvictArmed = null;
-      }
-    }
-    window.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  });
 </script>
 
 {#snippet roomCard(room: VirtualRoom)}
@@ -1160,89 +946,6 @@
   </button>
 {/snippet}
 
-{#snippet cicon(kind: DeviceAction | "kvm" | "update" | "reset" | "gear")}
-  {#if kind === "media" || kind === "support" || kind === "refresh" || kind === "restartApp" || kind === "restartDevice" || kind === "forget" || kind === "gear" || kind === "palette"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      {#if kind === "media"}
-        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M6 11a6 6 0 0 1 5-5m2 12a6 6 0 0 0 5-5"/>
-      {:else if kind === "support"}
-        <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m6 6 3 3m6 6 3 3M6 18l3-3m6-6 3-3"/>
-      {:else if kind === "gear"}
-        <path d="m9.5 3 .6-1h3.8l.7 2.6 2.2 1.3 2.6-.7 2 3.5-1.9 2v2.6l1.9 2-2 3.5-2.6-.7-2.2 1.3-.7 2.6h-3.8l-.7-2.6-2.2-1.3-2.6.7-2-3.5 1.9-2v-2.6l-1.9-2 2-3.5 2.6.7 2.2-1.3Z"/><circle cx="12" cy="12" r="3.4"/>
-      {:else if kind === "palette"}
-        <path d="M12 3a9 9 0 1 0 0 18c5 0-2-7 5-7 7 0 4-11-5-11Z"/><path d="M7 13h.2M9 8h.2M14 7h.2M17 10h.2" stroke-width="3"/>
-      {:else if kind === "forget"}
-        <path d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15m-8 5v6m4-6v6"/>
-      {:else if kind === "restartDevice"}
-        <path d="M12 2v9m-5-6a9 9 0 1 0 10 0M3 4l4 1-1 4"/>
-      {:else if kind === "restartApp"}
-        <path d="M3 9a9 9 0 1 1 1 8M3 4v5h5M11 9l4 3-4 3Z"/>
-      {:else}
-        <path d="M4 10a8 8 0 0 1 14-4l2 3m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-3m0 5v-5h5"/>
-      {/if}
-    </svg>
-  {:else if kind === "remote"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 20h8M12 17v3" />
-    </svg>
-  {:else if kind === "files"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5H4.5A1.5 1.5 0 0 1 3 18Z" />
-    </svg>
-  {:else if kind === "drives"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M5 5.5h14l2 5.5H3z" /><rect x="3" y="11" width="18" height="7.5" rx="2" /><circle cx="17.5" cy="14.8" r=".8" fill="currentColor" stroke="none" />
-    </svg>
-  {:else if kind === "terminal"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="4.5" width="18" height="15" rx="2" /><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4" />
-    </svg>
-  {:else if kind === "kvm"}
-    <!-- The KVM's own web console: a monitor with the keyboard bar below —
-         distinct from "remote" (no stand), since this opens the appliance's
-         integrated UI, not an AllMyStuff console. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="4" width="18" height="11" rx="2" /><rect x="5" y="18" width="14" height="3" rx="1" />
-    </svg>
-  {:else if kind === "update"}
-    <!-- Update the app/firmware: download arrow inside a restart loop. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M20 12a8 8 0 1 1-3-6.2" /><polyline points="17 3 17 6.5 20.5 6.5" /><path d="M12 7v7m0 0-3-3m3 3 3-3" />
-    </svg>
-  {:else if kind === "link"}
-    <!-- Attach: the chain link that drops the target picker out. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M10 13.5a4 4 0 0 0 6 .5l2.5-2.5a4 4 0 0 0-5.7-5.7L11.5 7" /><path d="M14 10.5a4 4 0 0 0-6-.5L5.5 12.5a4 4 0 0 0 5.7 5.7L12.5 17" />
-    </svg>
-  {:else if kind === "wifi"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-      <path d="M4 9.5a12 12 0 0 1 16 0M7 13a7.5 7.5 0 0 1 10 0M10 16.5a3 3 0 0 1 4 0" /><circle cx="12" cy="20" r=".8" fill="currentColor" stroke="none" />
-    </svg>
-  {:else if kind === "share"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="6" r="2.5" /><circle cx="18" cy="18" r="2.5" /><path d="m8.2 10.8 7.6-3.6M8.2 13.2l7.6 3.6" />
-    </svg>
-  {:else if kind === "chat"}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M4 5.5h16v11H9l-5 3.5z" /><circle cx="9" cy="11" r=".7" fill="currentColor" stroke="none" /><circle cx="12" cy="11" r=".7" fill="currentColor" stroke="none" /><circle cx="15" cy="11" r=".7" fill="currentColor" stroke="none" />
-    </svg>
-  {:else if kind === "power"}
-    <!-- The attached machine's power button, driven through the KVM's GPIO. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M12 3v8" /><path d="M6.6 6.6a8 8 0 1 0 10.8 0" />
-    </svg>
-  {:else if kind === "reset"}
-    <!-- The attached machine's reset line: a hard loop-around. -->
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <polyline points="3 5 3 10 8 10" /><path d="M4.6 14a8 8 0 1 0 1.6-7.4L3 10" />
-    </svg>
-  {:else}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.5 2.4 2.5 14.6 0 17M12 3.5c-2.5 2.4-2.5 14.6 0 17" />
-    </svg>
-  {/if}
-{/snippet}
-
 <!-- The device card, shared by the graph (placed on the canvas) and the list
      (a flowing row). `placed` carries the graph coordinates; a null `placed`
      renders the same card as a full-width list row instead. Declared at the
@@ -1252,7 +955,7 @@
   {@const external = managed.get(key)}
   {#if key === "mine" || external}
     {@const label = external ? "Manage " + name + " · " + external.fleet.slice(0, 8) : "Fleet settings"}
-    <button class="fleet-gear" title={label} aria-label={label}
+    <button class="fleet-gear" data-tip={label} aria-label={label}
       onclick={() => external ? external.open() : app.openSettings("fleet")}>
       {@render cicon("gear")}
     </button>
@@ -1279,6 +982,7 @@
        fleet badge). It recomputes live from the fleet roster + the device's
        advert, so claiming or fleet changes reflect immediately. -->
   {@const bar = actionsFor(n)}
+  {@const art = deviceArt(n)}
   {@const st = bar.st}
   {@const role = roleFor(n)}
   {@const status = n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
@@ -1297,18 +1001,21 @@
     class:meshonly={!st.app}
     class:selected={isSelected(n.id)}
     class:armed={armed && targetable(n)}
-    class:dragover={dragOverId === n.id}
+    class:tinted={!!art.color}
     class:dragging-node={nodeDrag?.id === n.id && nodeDrag.moved}
-    class:grabbable={app.isMyDevice(n.id) && !isList}
+    class:grabbable={app.isMyDevice(n.id) && !app.isKvm(n) && !isList}
     class:offline={!n.online}
     data-node-id={n.id}
+    style:--tint={art.color}
+    style:--trim={art.trim || art.color}
     style={placed
       ? `left: ${placed.x - (placed.width ?? nodeW) / 2}px; top: ${placed.top ?? placed.y - nodeH / 2}px; width: ${placed.width ?? nodeW}px; min-height: ${nodeH}px;`
       : null}
     onpointerdown={(e) => onNodePointerDown(e, n)}
     onpointermove={(e) => onNodePointerMove(e, n)}
     onpointerup={(e) => onNodePointerUp(e, n)}
-    onpointercancel={(e) => onNodePointerUp(e, n)}
+    onpointercancel={cancelDrag}
+    onlostpointercapture={(e) => { if (nodeDrag?.pointer === e.pointerId) cancelDrag(); }}
     onclick={(e) => {
       // Phone + list: select on the tap's click — a drag that scrolled
       // never fires one, so scrolling can't select. Desktop graph views
@@ -1352,7 +1059,7 @@
         {:else if st.self}
           <button
             class="node-label node-label-edit"
-            title={"Rename " + displayName(n)}
+            data-tip={"Rename " + displayName(n)}
             onclick={(e) => {
               e.stopPropagation();
               beginSelfRename(n);
@@ -1368,12 +1075,12 @@
     </div>
     <div class="node-meta">
       {#if bar.targets.palette}
-        <button class="avatar" title="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
+        <button class="avatar" data-tip="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
           onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
-          <DeviceArt art={deviceArt(n)}/>
+          <DeviceArt {art}/>
         </button>
       {:else}
-        <span class="avatar"><DeviceArt art={deviceArt(n)}/></span>
+        <span class="avatar"><DeviceArt {art}/></span>
       {/if}
       <div class="node-info">
         <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
@@ -1381,8 +1088,8 @@
           {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}{/if}
         </div>
         {#if st.inFleet}
-          <button class="fleet-trigger" title="Manage fleet" aria-label="{displayName(n)} fleet options"
-            aria-haspopup="menu" aria-expanded={fleetMenu?.id === n.id} onclick={e => openFleetMenu(e, n.id)}>
+          <button class="fleet-trigger" data-tip="Manage fleet" aria-label="{displayName(n)} fleet options"
+            aria-haspopup="menu" aria-expanded={menus?.active().fleet === n.id} onclick={e => menus?.openFleetMenu(e, n.id)}>
             {@render roleBadge(role ?? "member")}
           </button>
         {:else if role}
@@ -1394,29 +1101,29 @@
         {/if}
       </div>
       {#if bar.hasMenu}
-        <button class="cbtn node-gear" class:touch={menuOnly} title="Settings and more actions"
-          aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={nodeMenu?.id === n.id}
-          onclick={e => openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
+        <button class="cbtn node-gear" class:touch={menuOnly} data-tip="Settings and more actions"
+          aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={menus?.active().node === n.id}
+          onclick={e => menus?.openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
       {/if}
     </div>
     {#if !menuOnly}
-    <div class="node-consoles" aria-busy={opening.has(n.id)} data-bar={n.id} use:measureBar>
+    <div class="node-consoles" aria-busy={menus?.busy(n.id)} data-bar={n.id} use:measureBar>
       {#each bar.visible as key (key)}
         {#if key === "power" && bar.powerId}
-          <KvmPowerTooltip nodeId={bar.powerId} suppressed={kvmPowerMenu?.kvmId === bar.powerId}>
+          <KvmPowerTooltip nodeId={bar.powerId} suppressed={menus?.active().power === bar.powerId}>
             {#snippet children(description)}
               <button class="cbtn kvm-power-trigger" class:power-on={bar.powerId && app.kvmPowerIndicatorOn(bar.powerId)}
                 aria-label="Power for {displayName(n)}" aria-describedby={description}
-                aria-haspopup="menu" aria-expanded={kvmPowerMenu?.kvmId === bar.powerId}
-                onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
+                aria-haspopup="menu" aria-expanded={menus?.active().power === bar.powerId}
+                onclick={e => menus?.runAction(e, n, key)}>{@render cicon(key)}</button>
             {/snippet}
           </KvmPowerTooltip>
         {:else}
           <button class="cbtn" class:drive-trigger={key === "media" || key === "drives"}
             class:active={key === "link" && app.kvmRevealed === n.id}
             disabled={key === "refresh" && app.isRefreshing(n.id)}
-            title={actionLabels[key]} aria-label="{actionLabels[key]} · {displayName(n)}"
-            onclick={e => runAction(e, n, key)}>{@render cicon(key)}</button>
+            data-tip={actionLabels[key]} aria-label="{actionLabels[key]} · {displayName(n)}"
+            onclick={e => menus?.runAction(e, n, key)}>{@render cicon(key)}</button>
         {/if}
       {/each}
     </div>
@@ -1426,7 +1133,7 @@
       <!-- Your own device, not in a fleet: offer it for adoption. -->
       <button
         class="node-drawer make-claimable"
-        title="Offer this device so another of your machines can adopt it into a fleet"
+        data-tip="Offer this device so another of your machines can adopt it into a fleet"
         onclick={(e) => { e.stopPropagation(); void app.setLocalClaimable(true); }}
       >🔒 Make claimable</button>
     {:else if st.claimable && app.canClaimDevice && claimRevealed === n.id}
@@ -1476,10 +1183,26 @@
   </div>
 {/snippet}
 
+{#snippet bandLabel(band: StatusBand, key: string)}
+  {#if band.collapsible}
+    <button class="band-toggle" aria-expanded={!band.collapsed}
+      onclick={() => band.collapsed ? expandedOffline.add(key) : expandedOffline.delete(key)}>
+      <span aria-hidden="true">{band.collapsed ? "▸" : "▾"}</span> {band.label} · {band.count}
+    </button>
+  {:else}
+    <span>{band.label} · {band.count}</span>
+  {/if}
+{/snippet}
+
+<svelte:window onblur={cancelDrag} onkeydown={e => { if (e.key === "Escape") cancelDrag(); }} />
+
 {#if appearance.editing}
   <DevicePicker node={appearance.editing}/>
 {/if}
-<div class="device-map">
+{#if tip}
+  <div class="graph-tip" role="tooltip" class:above={tip.above} style:left="{tip.left}px" style:top="{tip.top}px">{tip.label}</div>
+{/if}
+<div class="device-map" use:instantTips>
   {#if !mobile}
     <div class="map-head">
       <strong>Devices</strong>
@@ -1540,6 +1263,7 @@
   <div
     class="scroller"
     class:hidden={isList}
+    class:sharing={nodeDrag?.moved}
     bind:this={scroller}
     onscroll={onScroll}
   >
@@ -1613,7 +1337,6 @@
         class="section"
         class:mine={s.key === "mine"}
         class:unknown={s.key === "unknown"}
-        class:dragover={dragOverSection === s.key}
         data-section-key={s.key}
         data-section-label={s.label}
         style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
@@ -1631,6 +1354,11 @@
           {@render fleetGear(s.key, s.label)}
           <span class="section-count">{s.online} / {s.count} online</span>
         </div>
+        {#each s.bands as band (band.label)}
+          <div class="status-band placed" style:top="{band.top}px" style:height="{statusHeight}px">
+            {@render bandLabel(band, s.key)}
+          </div>
+        {/each}
       </div>
     {/each}
     {#each layout as p (p.node.id)}
@@ -1700,8 +1428,15 @@
                 <span class="lg-count">{g.rows.length}</span>
               </header>
               <div class="list-rows">
-                {#each g.rows as n (n.id)}
-                  {@render deviceCard(n, null)}
+                {#each deviceBands(g.rows, isOnline, hasKvm, expandedOffline.has(g.key), !!listQueryNorm) as band (band.label)}
+                  {#if g.key !== CLAIMABLE_KEY}
+                    <div class="status-band">{@render bandLabel(band, g.key)}</div>
+                  {/if}
+                  {#if !band.collapsed || g.key === CLAIMABLE_KEY}
+                    {#each band.rows as n (n.id)}
+                      {@render deviceCard(n, null)}
+                    {/each}
+                  {/if}
                 {/each}
               </div>
             </section>
@@ -1719,12 +1454,22 @@
   {/if}
 
   {#if nodeDrag?.moved && dragPos}
-    <!-- The ghost that follows the cursor while a device is being dragged onto
-         another device or fleet to start a share. -->
+    <div class="share-targets">
+      <strong>Share from {dragLabel}</strong>
+      {#each dropTargets as group (group.key)}
+        <div class="drop-row" class:dragover={dragOverSection === group.key}
+          data-drop-fleet={group.key} data-section-key={group.key}>
+          <span aria-hidden="true">▸</span>
+          <b>{group.label}</b>
+          <small>{group.rows.length} {group.rows.length === 1 ? "device" : "devices"}</small>
+          <span>{group.receiver ? "Share →" : "Choose recipient →"}</span>
+        </div>
+      {/each}
+    </div>
     <div class="ghost" class:ready={!!dropTargetLabel} style="left: {dragPos.x}px; top: {dragPos.y}px;">
       <span class="ghost-card">🔗 {dragLabel}</span>
       <span class="ghost-tip">
-        {dropTargetLabel ? `New share → ${dropTargetLabel}` : "Drop on a device or fleet to share"}
+        {dropTargetLabel ? `New share → ${dropTargetLabel}` : "Drop on a fleet to share"}
       </span>
     </div>
   {/if}
@@ -1751,214 +1496,13 @@
   </div>
 </div>
 
-{#if driveMenu}
-  <div
-    class="node-menu drive-menu"
-    role="menu"
-    aria-label="Mapped drives"
-    style="left: {driveMenu.left}px; top: {driveMenu.top}px;"
-  >
-    <DrivePanel target={driveMenu.target} />
-  </div>
-{/if}
-
-<!-- Fleet actions live on the badge itself. Like the gear menu, this is a
-     viewport-fixed sibling of the transformed graph so it never scales,
-     clips, or wanders away from its trigger while near an edge. -->
-{#if fleetMenu}
-  {@const fleetId = fleetMenu.id}
-  {@const fleetNode = app.node(fleetId)}
-  {@const fleetSt = fleetNode ? app.standingOf(fleetNode) : null}
-  {@const fleetSelf = app.isMe(fleetId) || fleetNode?.kind === "this"}
-  {@const fleetKvm = app.isKvm(fleetNode)}
-  {@const iOwn = app.myFleetRole === "owner"}
-  {@const iManage = iOwn || app.myFleetRole === "manager"}
-  <div
-    class="node-menu fleet-menu"
-    role="menu"
-    aria-label={`${fleetNode ? displayName(fleetNode) : "Device"} fleet options`}
-    style="left: {fleetMenu.left}px; top: {fleetMenu.top}px;"
-  >
-    {#if !fleetSelf && !fleetKvm && fleetSt?.role === "owner" && iOwn}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          void app.grantFleetRole(fleetId, "manager");
-          fleetMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">↓</span>
-        <span class="nm-text">
-          <span class="nm-label">Demote to manager</span>
-          <span class="nm-sub">remove owner authority</span>
-        </span>
-      </button>
-    {:else if !fleetSelf && !fleetKvm && fleetSt?.role === "manager" && iOwn}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          void app.grantFleetRole(fleetId, "owner");
-          fleetMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">★</span>
-        <span class="nm-text">
-          <span class="nm-label">Promote to owner</span>
-          <span class="nm-sub">grant full fleet authority</span>
-        </span>
-      </button>
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          void app.withdrawFleetRole(fleetId);
-          fleetMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">↓</span>
-        <span class="nm-text">
-          <span class="nm-label">Demote to member</span>
-          <span class="nm-sub">remove management authority</span>
-        </span>
-      </button>
-    {:else if !fleetSelf && !fleetKvm && fleetSt?.role !== "owner" && fleetSt?.role !== "manager" && iOwn}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          void app.grantFleetRole(fleetId, "manager");
-          fleetMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">↑</span>
-        <span class="nm-text">
-          <span class="nm-label">Promote to manager</span>
-          <span class="nm-sub">grant device-management authority</span>
-        </span>
-      </button>
-    {/if}
-
-    {#if !fleetSelf && ((fleetSt?.role === "manager" && iOwn) || (fleetSt?.role !== "owner" && fleetSt?.role !== "manager" && iManage))}
-      <button
-        class="nm-item evict"
-        class:armed={fleetEvictArmed === fleetId}
-        role="menuitem"
-        onclick={() => {
-          if (fleetEvictArmed === fleetId) {
-            fleetEvictArmed = null;
-            void app.kickFleetMember(fleetId);
-            fleetMenu = null;
-          } else {
-            fleetEvictArmed = fleetId;
-            setTimeout(() => {
-              if (fleetEvictArmed === fleetId) fleetEvictArmed = null;
-            }, 3500);
-          }
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">✕</span>
-        <span class="nm-text">
-          <span class="nm-label">Evict from fleet</span>
-          <span class="nm-sub">{fleetEvictArmed === fleetId ? "click again to confirm" : "remove this device from your fleet"}</span>
-        </span>
-      </button>
-    {/if}
-
-    <button
-      class="nm-item fleet-settings-item"
-      role="menuitem"
-      onclick={() => {
-        fleetMenu = null;
-        app.openSettings("fleet");
-      }}
-    >
-      <span class="nm-icon" aria-hidden="true">⚙</span>
-      <span class="nm-text">
-        <span class="nm-label">Fleet settings</span>
-        <span class="nm-sub">name, members, roles &amp; fleet key</span>
-      </span>
-    </button>
-  </div>
-{/if}
-
-{#if kvmPowerMenu}
-  {@const kvmId = kvmPowerMenu.kvmId}
-  <div
-    class="node-menu kvm-power-menu"
-    role="menu"
-    aria-label="Power (via KVM)"
-    style="left: {kvmPowerMenu.left}px; top: {kvmPowerMenu.top}px;"
-  >
-    {#each kvmPowerActions(app.node(kvmId)?.kvm?.powerControl) as item (item.action)}
-      <button
-        class="nm-item"
-        role="menuitem"
-        onclick={() => {
-          void app.kvmFeature(kvmId, item.action);
-          kvmPowerMenu = null;
-        }}
-      >
-        <span class="nm-icon" aria-hidden="true">{item.icon}</span>
-        <span class="nm-text">
-          <span class="nm-label">{item.label}</span>
-          <span class="nm-sub">{item.detail}</span>
-        </span>
-      </button>
-    {/each}
-  </div>
-{/if}
-
-<!-- The per-node actions menu, rendered at the component root (outside the
-     panned/zoomed `.nodes` layer) so its `position: fixed` anchors to the
-     viewport, and flipped up/left by `openNodeMenu` to stay on screen. -->
-{#if nodeMenu}
-  {@const menuId = nodeMenu.id}
-  {@const mn = app.node(menuId)}
-  <div class="node-menu" role="menu"
-    style:left="{nodeMenu.left}px"
-    style:top={nodeMenu.above ? undefined : nodeMenu.edge + "px"}
-    style:bottom={nodeMenu.above ? nodeMenu.edge + "px" : undefined}
-    class:touch={menuOnly}
-    style:max-height="calc(100vh - {nodeMenu.edge + 8}px)">
-    {#if mn}
-      {@const bar = actionsFor(mn)}
-      {#if nodeMenu.confirm}
-        {@const key = nodeMenu.confirm}
-        <strong class="confirm-device">{displayName(mn)}</strong>
-        <button class="nm-item armed" role="menuitem" disabled={!bar.targets[key]}
-          onclick={e => runAction(e, mn, key)}>
-          <span class="nm-icon">{@render cicon(key)}</span>
-          <span class="nm-text"><span class="nm-label">{actionLabels[key]}?</span>
-            <span class="nm-sub">{key === "forget" ? "End session and remove this device" : "Disconnect active sessions"}</span>
-          </span>
-        </button>
-        <button class="nm-item" role="menuitem" onclick={() => nodeMenu = null}>Cancel</button>
-      {:else}
-        {#each bar.overflow as key (key)}
-          <button class="nm-item" role="menuitem" disabled={key === "refresh" && app.isRefreshing(mn.id)}
-            onclick={e => runAction(e, mn, key)}>
-            <span class="nm-icon">{@render cicon(key)}</span>
-            <span class="nm-label">{actionLabels[key]}</span>
-          </button>
-        {/each}
-        {#if app.kvmAllowed(mn)}
-          <button class="nm-item" role="menuitem" disabled={app.isKvmUpdating(menuId)}
-            onclick={() => updateFromMenu(mn)}>
-            <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update KVM</span>
-          </button>
-        {:else if app.canUpdateAllMyStuff(mn)}
-          <button class="nm-item" role="menuitem" onclick={() => updateFromMenu(mn)}>
-            <span class="nm-icon">{@render cicon("update")}</span><span class="nm-label">Update AllMyStuff</span>
-          </button>
-        {/if}
-      {/if}
-    {/if}
-  </div>
-{/if}
+<DeviceMenus bind:this={menus} {actionsFor} {menuOnly} {connect} {toggleKvmAttach} />
 
 <style>
+  .graph-tip { position:fixed; z-index:100; pointer-events:none; color:var(--ink); background:var(--surface-2);
+    border:1px solid var(--line-strong); border-radius:7px; padding:.4em .7em; box-shadow:var(--shadow-md);
+    max-width:min(240px,calc(100vw - 16px)); font-size:.82rem; }
+  .graph-tip.above { transform:translateY(-100%); }
   .placed-room { position: absolute; pointer-events: auto; }
   .room-node {
     display: flex; align-items: center; gap: 0.65rem; width: 100%; min-height: 70px;
@@ -2178,7 +1722,20 @@
     border-radius: 16px;
   }
   .section.unknown { border-style:dashed; }
-  .section.dragover { border-color:var(--c-share); background:var(--c-share-soft); }
+  .status-band { display:flex; align-items:center; gap:.6em; color:var(--ink-soft); font-size:.8em; font-weight:600; }
+  .status-band.placed { position:absolute; inset-inline:12px; }
+  .status-band::after { content:""; height:1px; flex:1; background:var(--line); }
+  .band-toggle { pointer-events:auto; padding:0 .5em 0 0; min-height:28px; background:none; border:none; color:inherit; font:inherit; }
+  .band-toggle:hover { color:var(--accent-ink); }
+  .scroller.sharing { opacity:0; pointer-events:none; }
+  .share-targets { position:absolute; inset:0; z-index:7; overflow:auto; display:flex; flex-direction:column;
+    padding:1rem; gap:.55em; cursor:grabbing; }
+  .drop-row { display:flex; align-items:center; gap:.75em; padding:.9em 1em; background:var(--surface);
+    border:1px solid var(--line-strong); border-radius:var(--r-md); }
+  .drop-row b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .drop-row small { color:var(--ink-soft); }
+  .drop-row span:last-child { color:var(--accent-ink); margin-left:auto; font-size:.85em; }
+  .drop-row.dragover { border-color:var(--accent); background:var(--accent-soft); }
   .section-header {
     position:relative; display:flex; align-items:center; gap:5px; padding:0 11px; color:var(--group);
     font-size:calc(.88 * var(--ui-font-unit)); pointer-events:auto;
@@ -2194,7 +1751,7 @@
     background:color-mix(in srgb,currentColor 7%,transparent); color:inherit; padding:0; cursor:pointer;
     font:inherit;
   }
-  .fleet-gear svg { width:1.1em; height:1.1em; }
+  .fleet-gear :global(svg) { width:1.1em; height:1.1em; }
   .fleet-gear:hover, .fleet-gear:focus-visible { background:var(--accent-soft); color:var(--accent); border-color:currentColor; }
   .list-group-head .fleet-gear { width:30px; height:30px; }
   .section-head svg { flex:none; }
@@ -2375,11 +1932,9 @@
     opacity: 0.8;
     cursor: grabbing;
   }
-  .node.dragover {
-    border-color: var(--c-share);
-    box-shadow: 0 0 0 3px var(--c-share-soft), var(--shadow-lg);
-  }
   .node.offline { background:#141321; }
+  .node.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
+  .node.tinted:not(.selected,.claimable,.armed) { border-color:var(--trim); }
   .offline .avatar { filter:grayscale(.86);opacity:.65; }
   .node.armed {
     cursor: pointer;
@@ -2450,93 +2005,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* The gear's actions menu — fixed-positioned, flipped on screen by JS. */
-  .node-menu {
-    position: fixed;
-    z-index: 70;
-    width: min(216px, calc(100vw - 16px));
-    background: var(--surface);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
-    box-shadow: var(--shadow-lg);
-    padding: 0.3rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.12rem;
-    animation: nmenu 0.12s ease;
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
-  }
-  .node-menu.drive-menu {
-    width: min(346px, calc(100vw - 16px));
-    padding: 0.3rem;
-    overflow-x: hidden;
-    overscroll-behavior: contain;
-  }
-  @keyframes nmenu {
-    from {
-      opacity: 0;
-      transform: translateY(-3px);
-    }
-  }
-  .nm-item {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    text-align: left;
-    border: none;
-    background: transparent;
-    padding: 0.4rem 0.5rem;
-    border-radius: var(--r-sm);
-    cursor: pointer;
-    color: var(--ink);
-  }
-  .nm-item:hover {
-    background: var(--accent-soft);
-  }
-  /* The armed half of the reboot's two-step confirm reads as the warning
-     it is. */
-  .nm-item.armed {
-    background: var(--danger-soft);
-  }
-  .nm-item.armed .nm-label {
-    color: var(--danger);
-  }
-  .fleet-menu .nm-item.evict:not(.armed) .nm-icon,
-  .fleet-menu .nm-item.evict:not(.armed) .nm-label {
-    color: var(--danger);
-  }
-  .fleet-menu .nm-item.evict:hover {
-    background: var(--danger-soft);
-  }
-  .fleet-menu .fleet-settings-item {
-    margin-top: 0.12rem;
-    border-top: 1px solid var(--line);
-    border-radius: 0 0 var(--r-sm) var(--r-sm);
-  }
-  .nm-icon {
-    font-size: calc(0.95 * var(--ui-font-unit, 1rem));
-    width: 1.1rem;
-    text-align: center;
-    flex-shrink: 0;
-  }
-  .nm-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .nm-label {
-    font-weight: 600;
-    font-size: calc(0.85 * var(--ui-font-unit, 1rem));
-  }
-  .nm-sub {
-    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
-    color: var(--ink-faint);
-  }
-  .confirm-device { overflow-wrap:anywhere; padding:6px; }
-  .nm-icon svg { display:block; width:17px; height:17px; }
   .node-meta {
     display:flex; gap:8px; align-items:center; color:var(--ink-soft);
     font-size:calc(.73 * var(--ui-font-unit)); line-height:1.4;
@@ -2563,7 +2031,7 @@
     height:25px; padding:0; border:1px solid transparent; border-radius:6px;
     display:grid; place-items:center; color:#c4c2d9; background:transparent; cursor:pointer;
   }
-  .cbtn svg { width:16px; height:16px; }
+  .cbtn :global(svg) { width:16px; height:16px; }
   .node-consoles[aria-busy=true] .cbtn {cursor:progress;opacity:.65}
   .cbtn.power-on { color:#55e9b4; }
   .node-gear {
@@ -2571,12 +2039,11 @@
     color:#c4c2d9; background:#252436;
   }
   .node-gear.touch { width:42px; max-width:none; height:42px; border-radius:10px; }
-  .node-gear.touch svg { width:20px; height:20px; }
-  .node-menu.touch .nm-item { min-height:42px; flex-shrink:0; }
-  .node-gear svg { width:15px;height:15px; }
+  .node-gear.touch :global(svg) { width:20px; height:20px; }
+  .node-gear :global(svg) { width:15px;height:15px; }
   .cbtn:hover,.cbtn.active,.cbtn[aria-expanded=true] { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
   .cbtn:disabled { opacity:.5; cursor:wait; }
-  .cbtn:disabled svg { animation:scanning 1s linear infinite; }
+  .cbtn:disabled :global(svg) { animation:scanning 1s linear infinite; }
   @keyframes scanning { to { transform:rotate(360deg) } }
   .empty {
     position: absolute;

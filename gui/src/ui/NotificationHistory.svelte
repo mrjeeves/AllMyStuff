@@ -45,12 +45,9 @@
       {#if log.unread}<span class="badge">{log.unread.toLocaleString()} unread</span>{/if}
     </h2>
     <div class="actions">
-      {#if log.unread}
-        <button class="link" onclick={() => alerts.change({action:"readAll"})}>Mark all read</button>
-      {/if}
-      {#if !compact && log.total}
-        <button class="link" aria-expanded={clearing} onclick={() => clearing = !clearing}>Clear…</button>
-      {/if}
+      <button class="btn small" disabled={!log.unread} title="Mark all notifications as read"
+        onclick={() => { clearing = false; void alerts.change({action:"readAll"}); }}>All Read</button>
+      <button class="btn small" disabled={!log.total} aria-expanded={clearing} onclick={() => clearing = !clearing}>Clear…</button>
       <button class="icon" title="Notification settings" aria-label="Notification settings"
         onclick={() => { close(); app.openSettings("notifications"); }}><Icon name="settings" size={17}/></button>
     </div>
@@ -131,9 +128,9 @@
   .badge { color:var(--accent-ink); background:var(--accent-soft); font-size:.72em; border-radius:1em;
     padding:.25em .6em; letter-spacing:0; font-weight:650; }
   button { cursor:pointer; color:inherit; }
-  .link,.icon,.open,.all { background:none; border:0; padding:0; font:inherit; }
-  .link,.all { color:var(--accent-ink); font-size:.91em; font-weight:600; }
-  .link:hover,.all:hover { text-decoration:underline; }
+  .icon,.open,.all { background:none; border:0; padding:0; font:inherit; }
+  .all { color:var(--accent-ink); font-size:.91em; font-weight:600; }
+  .all:hover { text-decoration:underline; }
   .icon { flex:none; width:1.85em; height:1.85em; display:grid; place-items:center; color:var(--ink-soft); border-radius:50%; }
   .dismiss { font-size:1.22em; }
   .icon:hover { background:var(--surface-2); color:var(--ink); }

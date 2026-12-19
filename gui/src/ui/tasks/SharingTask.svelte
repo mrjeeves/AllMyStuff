@@ -18,6 +18,8 @@
   let connecting = $state(false);
   let { initial }: { initial?: Item } = $props();
   const number = useSupportNumber();
+  const fleetRequest = $derived(app.taskLocation.selected?.startsWith("share-fleet:")
+    ? app.taskLocation.selected.slice("share-fleet:".length) : undefined);
   let selected = $state("");
   let searching = $state("");
   let opened = $state(false);
@@ -88,7 +90,7 @@
   function inDirectory(c: Connection) {
     if (dismissed) return c.dismissed.length > 0;
     if (c.link || c.incoming.length || c.outgoing.length) return true;
-    if (c.partners.some(p => p.id === initial?.partner)) return true;
+    if (c.id === fleetRequest || c.partners.some(p => p.id === initial?.partner)) return true;
     return c.targets.length > 0 && (!c.dismissed.length || !!searching.trim());
   }
   const filtered = $derived(connections.filter(inDirectory).filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
@@ -96,14 +98,16 @@
     ...[...(dismissed ? [] : c.outgoing),...received(c)].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])]
     .join(" ").toLowerCase().includes(searching.trim().toLowerCase())));
   const current = $derived(filtered.find(c => c.id === selected)
+    ?? filtered.find(c => c.id === fleetRequest)
     ?? filtered.find(c => initial?.grant && initial.filter === "With you"
       && c.received.some(row => row.grant.id === initial?.grant))
     ?? filtered.find(c => initial?.partner && c.partners.some(p => p.id === initial?.partner)) ?? filtered[0]);
   let lastInitial = $state<string>();
   let lastFleet = $state("");
   $effect(() => {
-    if (initial?.key !== lastInitial) {
-      lastInitial = initial?.key;
+    const request = fleetRequest ?? initial?.key;
+    if (request !== lastInitial) {
+      lastInitial = request;
       selected = searching = "";
       archive=false;
     }

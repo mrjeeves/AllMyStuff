@@ -15,6 +15,7 @@ pub(super) struct Recovery {
     pub repair_cursor: Mutex<String>,
     pub scan: Mutex<Option<mpsc::SyncSender<LocalChange>>>,
     pub scanning: Arc<AtomicBool>,
+    pub scanned: Arc<AtomicU64>,
     pub notice: Mutex<Option<String>>,
 }
 

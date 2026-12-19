@@ -1,4 +1,4 @@
-export type StorageAction = "pin" | "unpin" | "download" | "free" | "retry";
+export type StorageAction = "pin" | "unpin" | "download" | "free" | "retry" | "trashed" | "dismissIssue";
 export interface FileProgress { path:string; direction:"Download"|"Upload"; peer:string; sent:number; total:number }
 export interface Availability {
   state: "online" | "local" | "pinned" | "stored" | "waiting" | "downloading" | "unavailable" | "changed" | "folder" | "unknown";
@@ -18,6 +18,8 @@ type SyncRecord = {path:string; detail:string; time:number};
 export interface FleetfilesActivity {
   items: Record<string, Availability>;
   goal:number;
+  scanning?:boolean;
+  scanned?:number;
   queued:number;
   metadata:number;
   active: FileProgress[];

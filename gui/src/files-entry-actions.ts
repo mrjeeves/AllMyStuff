@@ -31,23 +31,31 @@ type RemovalEntry = Entry & {
   modified?: number | null;
 };
 
+// Resolve right-clicks and keyboard commands against the same visible set.
+// Keep online-only items in the plan. Native operations resolve them first.
+export function fileSelection<T extends Entry>(entries: T[], ids: ReadonlySet<string>, seed?: T): T[] {
+  const chosen = seed && !ids.has(seed.id) ? new Set([seed.id]) : ids;
+  return entries.filter(e => chosen.has(e.id) && !e.computerNode && (!e.virtualItem || !!e.logicalPath));
+}
+
 // The directory can refresh under an open menu. Pin the identities, paths and
 // remote route we showed, and reject the entire request if any have changed.
 export function planRemoval(items: RemovalEntry[]) {
   const source = items[0]?.binding;
-  if (!source || items.some(item => item.computerNode || item.virtualItem || !item.path ||
+  if (!source || items.some(item => item.computerNode || (item.virtualItem && !(item.logicalPath && item.binding.kind === "local" && item.namespaceVersion != null)) || !item.path ||
     item.binding.kind !== source.kind || item.binding.deviceId !== source.deviceId ||
     item.binding.routeId !== source.routeId)) return null;
   const { kind, deviceId, routeId } = source;
-  const targets = items.map(({ id, path, binding, namespaceVersion, modified }) =>
-    ({ id, path, nativeId: binding.nativeId, namespaceVersion, modified }));
+  const targets = items.map(({ id, path, binding, namespaceVersion, modified, logicalPath, virtualItem }) =>
+    ({ id, path, nativeId: binding.nativeId, namespaceVersion, modified, logicalPath, virtualItem }));
   return {
     kind, deviceId, routeId, targets,
     isCurrent(visible: RemovalEntry[]) {
       const byId = new Map(visible.map(entry => [entry.id, entry]));
       return targets.every(target => {
         const entry = byId.get(target.id);
-        return entry && !entry.virtualItem && !entry.computerNode && entry.path === target.path &&
+        return entry && entry.virtualItem === target.virtualItem && entry.logicalPath === target.logicalPath &&
+          !entry.computerNode && entry.path === target.path &&
           entry.binding.kind === kind && entry.binding.deviceId === deviceId && entry.binding.routeId === routeId &&
           entry.binding.nativeId === target.nativeId && entry.namespaceVersion === target.namespaceVersion &&
           entry.modified === target.modified;

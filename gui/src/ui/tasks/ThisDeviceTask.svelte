@@ -2,10 +2,12 @@
   import { onMount, tick } from "svelte";
   import { app } from "../../store.svelte";
   import { appVersion, isMobile, isTauri } from "../../tauri";
-  import { displayName, humanBytes, MEDIA } from "../../types";
+  import { displayName, MEDIA } from "../../types";
   import DeviceArt from "../DeviceArt.svelte";
-  import { deviceArt } from "../../device-appearance.svelte";
-  import { systemLabel } from "../../device-map";
+  import { appearance, canStyle, deviceArt } from "../../device-appearance.svelte";
+  import DeviceDetails from "../DeviceDetails.svelte";
+  import DevicePicker from "../DevicePicker.svelte";
+  import DeviceMenus, { cicon } from "../DeviceMenus.svelte";
   import Icon from "./Icon.svelte";
   import LocalToolboxCard from "../LocalToolboxCard.svelte";
   import BrowserHealth from "../BrowserHealth.svelte";
@@ -25,13 +27,8 @@
   const hostname = $derived(node?.hostname?.trim());
   const name = $derived(app.identity?.label?.trim() || node?.label || hostname || "This device");
   const specs = $derived(node?.summary);
-  const info = $derived([
-    ["Operating system", systemLabel(specs?.os)],
-    ["Model", specs?.product],
-    ["Processor", specs?.cpu],
-    ["Memory", specs?.ram_bytes ? humanBytes(specs.ram_bytes) : ""],
-    ["AllMyStuff", version || node?.version],
-  ].filter(([, value]) => !!value));
+  const art = $derived(node ? deviceArt(node) : undefined);
+  let menus = $state<DeviceMenus>();
   const deviceId = $derived(app.identity?.device_id);
   const onlinePeers = $derived(
     app.catalog.nodes.filter(
@@ -104,9 +101,14 @@
   }
 </script>
 
+<DeviceMenus bind:this={menus} />
+{#if appearance.editing}<DevicePicker node={appearance.editing} />{/if}
 <div class="device">
-  <section class="identity" aria-label="Device name">
-    <span class="machine"><DeviceArt art={node ? deviceArt(node) : { icon:"desktop" }} /></span>
+  <section class="identity" aria-label="Device name" class:tinted={!!art?.color} style:--tint={art?.color} style:--trim={art?.trim || art?.color}>
+    <button class="machine" title="Customize icon and colors" aria-label="Customize icon and colors"
+      disabled={!node || !canStyle(node)} onclick={() => appearance.editing = node ?? null}>
+      <DeviceArt art={art ?? { icon:"desktop" }} />
+    </button>
     <div class="name">
       <span class="status" class:live={app.backendConnected}>
         <i></i>{app.backendConnected ? "Online" : isTauri() ? "Offline" : "Preview"}
@@ -127,38 +129,35 @@
         <p>{[hostname && hostname !== name ? hostname : "", specs?.os].filter(Boolean).join(" · ")}</p>
       {/if}
     </div>
-    {#if node && !app.browserWorkspace && draft === null}
+    {#if node && draft === null}
       <div class="actions">
-        <button class="btn" disabled={!app.backendConnected || app.isRefreshing(node.id)} onclick={() => void app.refreshNode(node.id)}>
-          <Icon name="refresh" size={16}/>{app.isRefreshing(node.id) ? "Rescanning…" : "Rescan"}
-        </button>
-        <button class="btn" disabled={!app.localTerminalAllowed} onclick={() => app.openTerminal(node.id)}>
-          <Icon name="terminal" size={16}/>Open Terminal
+        {#if !app.browserWorkspace}
+          <button class="btn" disabled={!app.backendConnected || app.isRefreshing(node.id)} onclick={() => void app.refreshNode(node.id)}>
+            <Icon name="refresh" size={16}/>{app.isRefreshing(node.id) ? "Rescanning…" : "Rescan"}
+          </button>
+        {/if}
+        <button class="btn node-gear" title="Settings and more actions" aria-label="Device settings" aria-haspopup="menu"
+          aria-expanded={menus?.active().node === node.id} onclick={e => menus?.openNodeMenu(e, node.id)}>
+          {@render cicon("gear")}
         </button>
       </div>
     {/if}
   </section>
 
   <div class="columns" class:paired={hasToolbox && !connections.length}>
-    <section>
-      <h2><span class="small-art"><DeviceArt art={node ? deviceArt(node) : { icon:"desktop" }} /></span>Device details</h2>
-      <dl>
-        {#each info as [label, value]}
-          <div><dt>{label}</dt><dd>{value}</dd></div>
-        {/each}
-        {#if deviceId}
-          <div><dt>Device ID</dt><dd class="id">
-            <code title={deviceId}>{deviceId}</code>
-            <button class="btn small" aria-label="Copy device ID" onclick={copyId}>{copied ? "Copied ✓" : "Copy"}</button>
-          </dd></div>
-        {/if}
-      </dl>
+    <DeviceDetails {version}>
+      {#if deviceId}
+        <div class="id"><span>Device ID</span>
+        <code title={deviceId}>{deviceId}</code>
+        <button class="btn small" aria-label="Copy device ID" onclick={copyId}>{copied ? "Copied ✓" : "Copy"}</button>
+        </div>
+      {/if}
       {#if app.browserWorkspace}
         <p class="empty">This browser keeps its own device identity. Clearing site data removes it.</p>
       {:else if !specs}
         <p class="empty">Hardware details will appear after a device scan.</p>
       {/if}
-    </section>
+    </DeviceDetails>
 
     <div class="device-side">
       <section class="network">
@@ -216,10 +215,13 @@
   .paired .connections { margin-top:.85em; padding-top:.8em; }
   .identity,.actions,.rename,.status,form,.id,h2,h3,.link,.route { display:flex; align-items:center; gap:.65em; }
   .identity { gap:1.45em; padding:1.6em; flex-wrap:wrap;
-    background:radial-gradient(ellipse 52% 190% at 8% 0%,var(--accent-soft),transparent),
+    border-color:var(--trim,var(--line-strong));
+    background:radial-gradient(ellipse 68% 190% at 8% 0%,color-mix(in srgb,var(--tint,var(--accent)) 18%, transparent),transparent),
       linear-gradient(110deg,var(--surface),var(--surface-2)); }
-  .small-art { width:1.45em; }
-  .machine { width:7.5em; color:var(--accent-ink); }
+  .identity.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
+  .machine { padding:0; background:none; border:0; width:7.5em; color:var(--accent-ink); border-radius:.7em; }
+  .machine:enabled:hover { background:var(--accent-soft); }
+  .node-gear :global(svg) { width:1.2em; height:1.2em; }
   .name { min-width:0; flex:1 1 16em; }
   .status { color:var(--ink-soft); font-size:.9em; font-weight:600; }
   .status i { width:.52em; height:.52em; background:currentColor; border-radius:50%; }
@@ -234,18 +236,16 @@
   input { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line-strong); border-radius:.6em;
     padding:.58em .75em; flex:1 1 14em; min-width:0; }
   input:focus { outline:1px solid var(--accent-ink); }
-  p,h3,dl,dd { margin:0; }
-  p,dt,.counts,.link span,.route span,summary { color:var(--ink-soft); }
-  .name,dd,strong { overflow-wrap:anywhere; }
+  p,h3 { margin:0; }
+  p,.counts,.link span,.route span,summary { color:var(--ink-soft); }
+  .name,strong { overflow-wrap:anywhere; }
   h2 :global(svg) { color:var(--accent-ink); }
   .network h2 :global(svg) { color:var(--m-storage); }
-  dl { margin-top:.6em; }
-  dl div,.link,.route { padding:.96em 0; }
-  dl div { display:grid; grid-template-columns:32% minmax(0,1fr); gap:1em; align-items:baseline; }
-  dl div+div,.connections,.route+.route { border-top:1px solid var(--line); }
-  dl div:last-child { padding-bottom:0; }
-  dd { min-width:0; font-weight:550; user-select:text; }
-  .id { justify-content:space-between; }
+  .link,.route { padding:.96em 0; }
+  .id,.connections,.route+.route { border-top:1px solid var(--line); }
+  .id { padding-top:.7em; min-width:0; font-size:.9em; }
+  .id span { flex:none; color:var(--ink-soft); }
+  .id button { margin-left:auto; }
   .id button { flex:none; white-space:nowrap; }
   code { min-width:0; font:.88em var(--mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .link { width:100%; font:inherit; margin:.55em 0 .15em; }
@@ -268,6 +268,5 @@
     .name { flex-basis:9em; }
     .rename { font-size:1.3em; }
     .actions .btn { flex:auto; justify-content:center; }
-    dl div { grid-template-columns:minmax(0,1fr); gap:.3em; }
   }
 </style>

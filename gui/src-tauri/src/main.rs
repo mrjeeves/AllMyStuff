@@ -5571,7 +5571,10 @@ fn launchctl_status_for(label: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// Submit a one-shot helper as its own launchd job. A process cannot unload
+#[cfg(target_os = "macos")]
+mod autostart_refresh;
+
+/// Bootstrap a one-shot helper as its own launchd job. A process cannot unload
 /// the job that owns it and then continue to reload that job: launchd kills
 /// the process tree during `unload`. The separate helper waits for this GUI to
 /// exit, refreshes the registration, and RunAtLoad starts the updated GUI.
@@ -5587,27 +5590,12 @@ fn schedule_macos_autostart_refresh(app: &tauri::AppHandle) -> Result<bool, Stri
     mgr.enable().map_err(|e| e.to_string())?;
     let exe = tauri::process::current_binary(&app.env())
         .map_err(|e| format!("locating AllMyStuff: {e}"))?;
-    let pid = std::process::id().to_string();
-    let label = format!("com.allmystuff.autostart-refresh-{pid}");
-    let submitted = std::process::Command::new("launchctl")
-        .args(["submit", "-l", &label, "--"])
-        .arg(exe)
-        .args(["--macos-autostart-refresh", &pid])
-        .status()
-        .map_err(|e| format!("submitting the macOS login-item refresh helper: {e}"))?;
-    if !submitted.success() {
-        return Err(format!(
-            "launchctl could not submit the refresh helper ({submitted})"
-        ));
-    }
+    autostart_refresh::schedule(&exe)?;
     Ok(true)
 }
 
 #[cfg(target_os = "macos")]
-fn run_macos_autostart_refresh(parent_pid: &str) -> Result<(), String> {
-    let parent_pid: libc::pid_t = parent_pid
-        .parse()
-        .map_err(|_| "the login-item refresh received an invalid parent process id".to_string())?;
+fn run_macos_autostart_refresh(parent_pid: libc::pid_t) -> Result<(), String> {
     let parent_is_alive = || {
         if unsafe { libc::kill(parent_pid, 0) } == 0 {
             return true;
@@ -5615,46 +5603,47 @@ fn run_macos_autostart_refresh(parent_pid: &str) -> Result<(), String> {
         std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     };
 
-    for _ in 0..200 {
-        if !parent_is_alive() {
-            break;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while parent_is_alive() {
+        if std::time::Instant::now() >= deadline {
+            return Err("the previous AllMyStuff process did not exit within 10 seconds".into());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    if parent_is_alive() {
-        return Err("the previous AllMyStuff process did not exit within 10 seconds".into());
-    }
 
     let plist = macos_autostart_plist()?;
-    let unload = std::process::Command::new("launchctl")
-        .args(["unload", "-w"])
-        .arg(&plist)
-        .status()
-        .map_err(|e| format!("unloading {}: {e}", plist.display()))?;
-    if !unload.success() {
-        return Err(format!(
-            "launchctl could not unload {} ({unload})",
-            plist.display()
-        ));
+    // Validate the plugin's plist before touching the in-memory registration.
+    // The user may have turned startup off while the update was finishing.
+    let item =
+        plist::Value::from_file(&plist).map_err(|e| format!("reading {}: {e}", plist.display()))?;
+    if item
+        .as_dictionary()
+        .and_then(|d| d.get("Label"))
+        .and_then(plist::Value::as_string)
+        != Some(MACOS_AUTOSTART_LABEL)
+    {
+        return Err("unexpected login item label".into());
     }
-
     let marker = macos_update_relaunch_marker()?;
     if let Some(parent) = marker.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("creating {}: {e}", parent.display()))?;
     }
     std::fs::write(&marker, []).map_err(|e| format!("writing {}: {e}", marker.display()))?;
-    let load = std::process::Command::new("launchctl")
-        .args(["load", "-w"])
-        .arg(&plist)
-        .status()
-        .map_err(|e| format!("loading {}: {e}", plist.display()))?;
-    if !load.success() {
-        let _ = std::fs::remove_file(marker);
-        return Err(format!(
-            "launchctl could not load {} ({load})",
-            plist.display()
-        ));
+    // Never use -w here. A failure between unload and load would otherwise
+    // permanently disable Start with computer across logins.
+    for action in ["unload", "load"] {
+        let status = std::process::Command::new("/bin/launchctl")
+            .arg(action)
+            .arg(&plist)
+            .status();
+        if !matches!(&status, Ok(s) if s.success()) {
+            let _ = std::fs::remove_file(&marker);
+            return Err(format!(
+                "launchctl {action} {}: {status:?}",
+                plist.display()
+            ));
+        }
     }
     Ok(())
 }
@@ -6099,10 +6088,8 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     if let Some(parent_pid) = process_arg_value("--macos-autostart-refresh") {
-        // Always exit successfully: `launchctl submit` restarts this helper on
-        // failure, which would turn a one-shot repair error into a tight loop.
-        if let Err(e) = run_macos_autostart_refresh(&parent_pid) {
-            eprintln!("AllMyStuff login-item refresh failed: {e}");
+        if let Err(e) = autostart_refresh::run(&parent_pid) {
+            eprintln!("AllMyStuff login helper: {e}");
         }
         std::process::exit(0);
     }

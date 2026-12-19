@@ -1,0 +1,58 @@
+name: macOS updater
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-upgrade.yml
+      - scripts/ci-macos-upgrade.py
+      - gui/src-tauri/src/autostart_refresh.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    # This exercises the real AllMyStuff login agent. Never use a developer Mac.
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      ALLMYSTUFF_SKIP_SIDECAR: "1"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 20364c7c8a093a8c8f48a8a7480e82d902e67f38 # unpatched v0.5.13
+          path: previous
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui/src-tauri
+          key: macos-upgrade
+          cache-on-failure: true
+      - name: Build the unmodified 0.5.13 and PR binaries with Tauri's dev URL
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$PWD/gui/src-tauri/target"
+          for tree in previous .; do
+            cargo build --locked --profile test --manifest-path "$tree/Cargo.toml" -p allmystuff-cli
+            cargo build --locked --profile test --manifest-path "$tree/gui/src-tauri/Cargo.toml" --bins
+            if [[ "$tree" == previous ]]; then
+              cp "$CARGO_TARGET_DIR"/debug/{allmystuff,allmystuff-gui} previous/
+              # Both checkouts can have the same package version.
+              cargo clean --manifest-path previous/gui/src-tauri/Cargo.toml -p allmystuff-gui -p allmystuff-updater
+              cargo clean --manifest-path previous/Cargo.toml -p allmystuff-cli
+            fi
+          done
+      - name: Exercise legacy submit and new bootstrap through update_relaunch
+        timeout-minutes: 4
+        run: python3 scripts/ci-macos-upgrade.py previous gui/src-tauri/target/debug

@@ -102,6 +102,26 @@ test("appearance presets, trim, and safe fallback for stale or invalid preferenc
   assert.equal(defaultArt("MacBook Air", false).icon, "laptop");
 });
 
+test("fleet status rows keep offline KVM hosts visible and fold only the fourth plain offline device", () => {
+  const rows = ["self", "box", "kvm", "one", "two", "three", "four"].map(id => ({id}));
+  const grid = (items, expanded = []) => fleetGrid([{ key:"home", label:"Home", rows:items }], {
+    width: 540, cardWidth: 160, minHeight: 110, heights:new Map(), top: 0, headerHeight: 40, statusHeight: 30,
+    online: n => ["self", "kvm"].includes(n.id), attachedTo: n => n.id === "kvm" ? "box" : undefined,
+    hasKvm: n => n.id === "box", expandedOffline:new Set(expanded),
+  });
+  const folded = grid(rows);
+  assert.deepEqual(folded.sections[0].bands.map(b => [b.label,b.count,b.collapsed]), [
+    ["Online",2,false], ["Offline · KVM attached",1,false], ["Offline",4,true],
+  ]);
+  assert.deepEqual(folded.placed.map(p => p.node.id), ["self","kvm","box"]);
+  assert.equal(grid(rows.slice(0,-1)).placed.length, 6);
+  assert.equal(grid(rows.slice(0,1)).sections[0].bands.length, 1);
+  const open = grid(rows, ["home"]);
+  assert.equal(open.placed.length, rows.length);
+  assert.ok(open.height > folded.height);
+  assert.ok(open.placed.every(p => p.top + 110 <= open.sections[0].h));
+});
+
 test("owners lead the fleet and its hosts keep their KVMs across resizes", () => {
   const groups = [
     { key:"mine", label:"Home", rows:["kvm","pc","self","second","third","second-kvm","tablet"].map(id=>({id})) },

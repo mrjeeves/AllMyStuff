@@ -719,6 +719,10 @@
     cancelDrag();
     if (moved) {
       if (!group || !app.isMyDevice(n.id)) return;
+      if (group.key === "mine") {
+        app.toast("info", "This device is already in your fleet. Choose another fleet to share with.");
+        return;
+      }
       // Resolve the destination again at release. Unknown or unconnected
       // fleets must never silently pick one of their devices.
       const receiver = app.shareFleetOptions().find(r => r.key === group.key);
@@ -926,21 +930,33 @@
   // Delegate once so the graph never needs a listener or timer per icon.
   let tip = $state<{ label: string; left: number; top: number; above: boolean } | null>(null);
   function instantTips(root: HTMLElement) {
-    function hide() { tip = null; }
+    // Removing a focused button fires focusout synchronously during Svelte's
+    // render. Commit tooltip changes after that render, before the next paint.
+    let active: HTMLElement | null = null;
+    function hide() {
+      if (!active) return;
+      active = null;
+      queueMicrotask(() => { if (!active && root.isConnected) tip = null; });
+    }
     function show(event: Event) {
       if (event instanceof PointerEvent && event.pointerType === "touch") return;
       const button = (event.target as Element).closest<HTMLElement>("[data-tip]");
       if (!button?.dataset.tip || (event.type === "focusin" && !button.matches(":focus-visible"))) return;
-      const rect = button.getBoundingClientRect();
-      const above = rect.top > 64;
-      tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
-        top: above ? rect.top - 6 : rect.bottom + 6, above };
+      active = button;
+      queueMicrotask(() => {
+        if (active !== button || !root.contains(button) || !button.dataset.tip) return;
+        const rect = button.getBoundingClientRect();
+        const above = rect.top > 64;
+        tip = { label: button.dataset.tip, left: Math.max(8, Math.min(window.innerWidth - 248, rect.left)),
+          top: above ? rect.top - 6 : rect.bottom + 6, above };
+      });
     }
     root.addEventListener("pointerover", show);
     root.addEventListener("focusin", show);
     const dismiss = ["pointerout", "focusout", "pointerdown", "keydown", "scroll"];
     for (const name of dismiss) window.addEventListener(name, hide, true);
     return { destroy() {
+      active = null;
       root.removeEventListener("pointerover", show);
       root.removeEventListener("focusin", show);
       for (const name of dismiss) window.removeEventListener(name, hide, true);
@@ -1352,7 +1368,7 @@
         class="section"
         class:mine={s.key === "mine"}
         class:unknown={s.key === "unknown"}
-        class:dragover={dragOverSection === s.key}
+        class:dragover={s.key !== "mine" && dragOverSection === s.key}
         data-section-key={s.key}
         data-section-label={s.label}
         style:--group={s.key === "mine" ? "#51e4c0" : s.key === "unknown" ? "#9498ab" : ["#8bc0fa","#bd99ff","#f2a0c0","#f4bc7d"][i%4]}
@@ -1471,10 +1487,12 @@
   {/if}
 
   {#if sharing && dragPos}
-    <div class="ghost" class:ready={!!dropTarget} style="left: {dragPos.x}px; top: {dragPos.y}px;">
+    <div class="ghost" class:ready={!!dropTarget && dropTarget.key !== "mine"} style="left: {dragPos.x}px; top: {dragPos.y}px;">
       <span class="ghost-card">🔗 {dragLabel}</span>
       <span class="ghost-tip">
-        {!dropTarget ? "Drop on a fleet to share" : hasRecipient ? `New share → ${dropTarget.label}` : "Choose recipient…"}
+        {!dropTarget ? "Drop on another fleet to share"
+          : dropTarget.key === "mine" ? "Already in your fleet"
+          : hasRecipient ? `New share → ${dropTarget.label}` : "Choose recipient…"}
       </span>
     </div>
   {/if}

@@ -1159,8 +1159,8 @@ dependencies = [
 
 [[package]]
 name = "myownmesh-protocol"
-version = "0.4.5"
-source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.5#b84cbe3d6e343993df84e36d94e3ddb49e47207e"
+version = "0.4.6"
+source = "git+https://github.com/mrjeeves/MyOwnMesh?tag=v0.4.6#68307c3e46fb41685a62346525139b8cf882731a"
 dependencies = [
  "bytes",
  "data-encoding",

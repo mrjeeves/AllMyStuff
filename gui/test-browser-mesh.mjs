@@ -115,12 +115,12 @@ test("an upgraded socket is not a join, and an empty mesh backs off through shor
     attempts.push(Date.now());
     socket.on("message", raw => {
       const [kind, sub] = JSON.parse(raw);
-      if (kind !== "REQ" || sub !== "presence") return;
+      if (kind !== "REQ" || !sub.endsWith("/presence")) return;
       if (attempts.length === 1) {
         socket.send('["NOTICE","too many connections from your address"]');
         socket.close();
       } else {
-        socket.send('[ "EOSE", "presence" ]');
+        socket.send(JSON.stringify(["EOSE", sub]));
         if (attempts.length === 2) socket.close();
       }
     });
@@ -234,4 +234,93 @@ test("losing signaling preserves authenticated WebRTC and rejoining does not red
     assert.equal(await page.evaluate(() => state.status.filter(([s]) => s === "joined").length), 1);
   }
   await Promise.all(pages.map(page => page.evaluate(() => mesh.close())));
+});
+
+test("two saved rooms share only a capable relay and resume without redialing", { timeout: 30_000 }, async t => {
+  const { host, relay, browser } = await fixture(t);
+  const page = await browser.newPage();
+  const requests = new Set();
+  const closes = new Set();
+  let connections = 0, refreshes = 0;
+  relay.on("connection", socket => {
+    connections++;
+    socket.on("message", raw => {
+      const [kind, id] = JSON.parse(raw);
+      if (kind === "REQ") {
+        if (requests.has(id)) refreshes++;
+        requests.add(id);
+        socket.send(JSON.stringify(["EOSE", id, "mom-room-v1"]));
+      }
+      if (kind === "CLOSE") closes.add(id);
+    });
+  });
+  await page.goto("http://" + host);
+  await page.evaluate(async host => {
+    const sdk = await import("/ams-browser.js");
+    const key = await sdk.createBrowserIdentity("phone");
+    const device = { ...key, ...await sdk.describeBrowserIdentity(key) };
+    window.joined = [];
+    window.sessions = ["one", "two"].map(name => sdk.joinBrowserMesh(
+      sdk.browserMeshConfig(name, "ws://" + host), device, {
+        onStatus(phase) { if (phase === "joined") joined.push(name); },
+        onRetry() {}, onDevices() {}, onChannel() {},
+      }));
+  }, host);
+  await page.waitForFunction(() => joined.length === 2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const wait = async condition => {
+    for (let i = 0; i < 100 && !condition(); i++) await new Promise(r => setTimeout(r, 20));
+    assert.ok(condition());
+  };
+  await wait(() => refreshes === 2);
+  assert.equal(requests.size, 4);
+  assert.equal(connections, 1);
+  await page.evaluate(() => sessions[0].close());
+  await wait(() => closes.size === 2);
+  assert.equal(relay.clients.size, 1);
+  await page.evaluate(() => sessions[1].close());
+  await wait(() => relay.clients.size === 0);
+});
+
+test("a saved fleet keeps its retry history through short-lived admissions", { timeout: 35_000 }, async t => {
+  const { host, browser } = await fixture(t);
+  const page = await browser.newPage();
+  const origin = "http://" + host;
+  // Create the signed roster through the real Home Screen setup flow.
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname === "/app/" ? "/app/index.html" : url.pathname;
+    return route.fulfill({ path: fileURLToPath(new URL("./dist-browser" + path, import.meta.url)) });
+  });
+  let starting = false, room;
+  const attempts = [];
+  await page.routeWebSocket("**/*", socket => {
+    socket.onMessage(raw => {
+      const [verb, sub, filter] = JSON.parse(raw);
+      if (verb !== "REQ") return;
+      socket.send(JSON.stringify(["EOSE", sub]));
+      if (!starting || !sub.endsWith("presence")) return;
+      room ??= filter["#r"][0];
+      if (filter["#r"][0] !== room) return;
+      attempts.push(Date.now());
+      if (attempts.length <= 2) void socket.close();
+    });
+  });
+  const button = name => page.getByRole("button", { name, exact: true }).first();
+  await page.goto(origin + "/app/");
+  await button("Skip").click();
+  await button("Settings").click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Fleet" }).click();
+  await page.locator("#new-fleet-owner").fill("Sample");
+  starting = true;
+  await button("Start fleet").click();
+  await page.locator("#fleet-owner-name").waitFor();
+  for (let i = 0; i < 150 && attempts.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(attempts.length, 3);
+  assert.ok(attempts[1] - attempts[0] >= 1650);
+  assert.ok(attempts[2] - attempts[1] >= 3350, "the second retry should keep the 4s backoff");
 });

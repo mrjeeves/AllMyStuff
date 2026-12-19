@@ -446,12 +446,21 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     const generation = round;
     currentAddress = address;
     const local = { ...identity, ...fleetProfile() };
+    // Keep the mesh and its WASM retry state alive across venue loss.
+    // Only initialization failures should fall through to the outer retry.
+    let retrying = false;
     fleetLink = joinBrowserMesh(address, local, {
+      onRetry(detail) {
+        if (generation !== round || retrying) return;
+        retrying = true;
+        events.status({ ...status(), error: detail + " Retrying…" });
+      },
       onLatency: events.latency,
       onStatus(phase, detail) {
         if (generation !== round) return;
         if (phase === "joined") {
           reconnectDelay = 2000;
+          if (retrying) { retrying = false; events.status(status()); }
           return;
         }
         if (phase !== "idle") return;

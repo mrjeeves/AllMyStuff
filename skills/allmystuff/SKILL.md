@@ -19,6 +19,8 @@ Identify the **host**, the **client** and how to verify success. Use the OS acco
 - **Just a browser?** Open [AllMyStuff on the web](https://allmystuff.works/app/) for remote control, terminal, files, Chat and Support. On a phone, add it to the Home Screen and launch there **before pairing**. A browser profile has its own identity. Use **Overview → Add phone** on the PC. Use the installed app for OS mounts, local port listeners, unattended access or controlling the browser host's desktop.
 - **Installing for the first time?** Check the current PATH, `%LOCALAPPDATA%\AllMyStuff` on Windows and `~/.local/bin` or `/usr/local/bin` on Unix first. Confirm the target and obtain authorization before installing software, enabling persistent access or changing permissions. Use the [official download](https://allmystuff.works/download/) or the terminal options below. The installer includes MyOwnMesh. Keep the OS security checks in place.
 
+Before running the installer, check whether its destination is on PATH. If installation could edit a shell startup file or the user PATH, explain that change and obtain explicit approval for it. If approval is missing, stop before installation.
+
 | Target | Official script to download and inspect | Preview in a fresh directory | Install |
 | --- | --- | --- | --- |
 | Windows PowerShell | [install.ps1](https://raw.githubusercontent.com/mrjeeves/AllMyStuff/main/scripts/install.ps1) | `.\install.ps1 -DryRun` | `.\install.ps1` |

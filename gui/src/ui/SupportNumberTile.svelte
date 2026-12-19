@@ -2,7 +2,7 @@
   import Icon from "./tasks/Icon.svelte";
 
   let { number, onclick, big = false, copy = false, ready = false,
-    pending = "Connecting…", hint = "Share this number with someone you trust." }: {
+    pending = "Connecting…", hint = "" }: {
     number: string; onclick: () => void; big?: boolean; copy?: boolean;
     ready?: boolean; pending?: string; hint?: string;
   } = $props();
@@ -22,6 +22,9 @@
     <small>Your Connect Number</small>
     {#if number}<strong>{number}</strong>{:else}<span>{pending}</span>{/if}
   </span>
+  {#if number}
+    <small class="permissions">People can request support or a fleet connection for Sharing and Chat. You choose what to approve.</small>
+  {/if}
   {#if copy}
     <span class="copy">
       <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -29,7 +32,7 @@
       </svg>
       Copy number
     </span>
-  {:else if big}
+  {:else if big && hint}
     <small>{hint}</small>
   {/if}
 </button>
@@ -51,6 +54,7 @@
   .heading :global(svg:last-child:not(:first-child)) { margin-left:auto; color:var(--ink-soft); }
   .big .heading { font-size:1.18em; }
   small { font-size:.91em; color:var(--ink-soft); }
+  .permissions { line-height:1.4; text-wrap:pretty; }
   .number-block { display:grid; gap:.22em; margin-block:auto; }
   .number-block small { color:var(--accent-ink); font-weight:600; }
   .number-block strong { font-size:min(14.3cqi,2.1em); font-variant-numeric:tabular-nums; letter-spacing:-.025em; line-height:1.1; white-space:nowrap; }

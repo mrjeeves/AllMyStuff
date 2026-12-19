@@ -24,6 +24,7 @@
   import { autoHideMouse } from "../auto-hide-mouse";
   import { Fsr1 } from "../fsr1";
   import { mobileApplicationTouch } from "../browser/mobile-application-touch";
+  import TouchControls from "./TouchControls.svelte";
   import ModePill from "./ModePill.svelte";
   import { ActiveStreamTune } from "../stream-tune";
   import EffectiveReadout from "./EffectiveReadout.svelte";
@@ -1119,6 +1120,10 @@
   </footer>
   {/if}
 </div>
+
+{#if touch && hasFrame && controlActive && !ended && !waiting}
+  {#key touch}<TouchControls pad={touch} />{/key}
+{/if}
 
 <style>
   .popout {

@@ -36,7 +36,7 @@ async function fixture(t) {
   return { host, relay, browser };
 }
 
-async function homeScreen(t) {
+async function homeScreen(t, { skipSetup = true } = {}) {
   const { host, browser } = await fixture(t);
   const origin = "http://" + host;
   const page = await browser.newPage({
@@ -62,9 +62,33 @@ async function homeScreen(t) {
   });
   const button = name => page.getByRole("button", { name, exact: true }).first();
   await page.goto(origin + "/app/");
-  await button("Skip").click();
+  if (skipSetup) await button("Skip").click();
   return { page, origin, assets, server, button };
 }
+
+test("phone naming fits above the keyboard and resumes at Link after leaving Overview", async t => {
+  const { page, button } = await homeScreen(t, { skipSetup: false });
+  page.setDefaultTimeout(8000);
+  const setup = page.getByRole("region", { name: "Set up AllMyStuff" });
+  const name = setup.getByRole("textbox");
+  await name.fill("Kitchen phone");
+  await page.setViewportSize({ width: 360, height: 400 });
+  const next = button("Next · Link to PC");
+  const box = await next.boundingBox();
+  assert.ok((await name.boundingBox()).y >= 0 && box.y + box.height <= 400);
+  await next.tap();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup.getByRole("button", { name: "Kitchen phone" }).waitFor();
+  await button("Chat").tap();
+  await setup.waitFor({ state: "hidden" });
+  await page.reload();
+  await setup.getByRole("heading", { name: "Link to your PC" }).waitFor();
+  await setup.getByRole("button", { name: "Kitchen phone" }).tap();
+  assert.equal(await name.inputValue(), "Kitchen phone");
+  await button("Skip").tap();
+  await button("Add your first computer").tap();
+  await setup.getByRole("heading", { name: "Name this phone" }).waitFor();
+});
 
 test("Home Screen refresh finds a new web build and preserves saved identity and meshes", async t => {
   const { page, origin, assets, server, button } = await homeScreen(t);

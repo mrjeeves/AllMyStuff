@@ -337,14 +337,14 @@
     </div>
 
     {#if mobileInstall}
-      {#if !app.browserWorkspace?.installed}
-        <button class="btn primary desktop-download" title="Add to Home Screen"
+      {#if !app.browserWorkspace?.installed && !(taskPage === "home" && app.browserWorkspace?.setup.step === "install")}
+        <button class="btn desktop-download" title="Add to Home Screen"
           aria-label="Add to Home Screen" aria-haspopup="dialog" onclick={mobileInstall}>
           <Icon name="download" size={17} /><span>Add to Home Screen</span>
         </button>
       {/if}
     {:else if app.browserWorkspace}
-      <a class="btn primary desktop-download" href={app.browserWorkspace.downloadUrl}
+      <a class="btn desktop-download" href={app.browserWorkspace.downloadUrl}
         target="_blank" rel="noopener noreferrer" title="Get Desktop App" aria-label="Get Desktop App (opens in a new tab)">
         <Icon name="download" size={17} /><span>Get Desktop App</span>
       </a>
@@ -385,8 +385,8 @@
       </div>
       <div class="tools" data-tauri-drag-region={frame.drag}>
         <NotificationBell />
-        <button class="btn help" onclick={() => (infoOpen = true)} title="How your devices connect"
-          aria-label="How it works" aria-haspopup="dialog">
+        <button class="btn help" onclick={() => (infoOpen = true)} title="Help & tips"
+          aria-label="Help & tips" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
         <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"} aria-label="Refresh">↻</button>
@@ -711,30 +711,18 @@
       box-shadow: 0 0 0 0 oklch(0.79 0.14 75 / 0);
     }
   }
-  /* The claim nudge — same shape as the join nudge, in the brand accent, so
-     "a device is ready to claim" is its own distinct, welcoming call. */
   .nudge.claim {
-    border-color: var(--accent);
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-    animation: claim-pulse 1.8s ease-out infinite;
+    border-color: var(--line-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+    animation: none;
   }
   .nudge.claim:hover {
     background: oklch(0.64 0.255 350 / 0.26);
   }
   .nudge-mark.claim-mark {
-    background: var(--accent);
-  }
-  @keyframes claim-pulse {
-    0% {
-      box-shadow: 0 0 0 0 oklch(0.64 0.255 350 / 0.45);
-    }
-    70% {
-      box-shadow: 0 0 0 8px oklch(0.64 0.255 350 / 0);
-    }
-    100% {
-      box-shadow: 0 0 0 0 oklch(0.64 0.255 350 / 0);
-    }
+    background: var(--accent-soft);
+    color: var(--accent-ink);
   }
   .help {
     gap: 0.4rem;

@@ -34,6 +34,7 @@
   import { DecodeProgress } from "../decode-progress";
   import { makeRelativeMotionForwarder } from "../relative-motion";
   import { makeTouchMouse, type ViewTransform } from "../console-touch";
+  import TouchControls from "./TouchControls.svelte";
   import { app } from "../store.svelte";
   import { isApplicationCapability } from "../catalog";
   import { kvmPowerActions } from "../kvm-power-actions";
@@ -2429,6 +2430,12 @@
           {/if}
         {/if}
       </div>
+
+      {#if mobileShell && hasFrame && stagePointerActive && access.control && !selectedPopped && !switching && !app.consoleWaiting && !keysOpen}
+        {#key selected?.id}
+          <TouchControls pad={touchMouse} />
+        {/key}
+      {/if}
 
       <!-- The control bar — a horizontal bar across the top on desktop, a
            vertical rail on the right on the phone. The handle tab on its

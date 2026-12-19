@@ -827,7 +827,10 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
 
   // Resolve navigation before rendering. A temporary Overview during startup
   // would unnecessarily subscribe a browser that opened a different task.
-  app.restoreWorkspace();
+  // A guide can outlive a visit to another task. Resume the unfinished
+  // step on a normal launch, while allowing notification links to win.
+  if (setup.step === "done") app.restoreWorkspace();
+  else app.openTask("home");
   if (location.hash) followLink();
   const component = mount(App, { target });
   await tick();

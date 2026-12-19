@@ -11,6 +11,17 @@ const attempted = new Set<string>();
 const deviceId = (node: MeshNode) => canonicalNodeId(node.kind === "this" ? app.localId : node.id);
 const key = (node: MeshNode) => "ams.device-art.v1." + canonicalNodeId(node.id);
 
+// Read the picker's reactive draft only while it is mounted. Keep it out of
+// the saved styles and the fleet sync path until the user chooses Done.
+let preview = $state.raw<{ id: string; scope?: string; read: () => Appearance }>();
+export function previewAppearance(node: MeshNode, read: () => Appearance) {
+  const current = { id: deviceId(node), scope: app.deviceStyles?.scope, read };
+  preview = current;
+  return () => {
+    if (preview === current) preview = undefined;
+  };
+}
+
 export function automatic(node: MeshNode) {
   const browser = node.kind === "this" && app.browserWorkspace ? browserProduct()
     : node.summary?.os === "Browser" ? node.summary.product : "";
@@ -33,6 +44,7 @@ function legacy(node: MeshNode) {
 export function deviceArt(node: MeshNode): Appearance {
   const id = deviceId(node);
   const styles = app.deviceStyles;
+  if (preview?.id === id && preview.scope === styles?.scope && canStyle(node)) return preview.read();
   if (styles && canStyle(node) && Object.hasOwn(styles.items, id)) {
     // A versioned reset takes precedence over a stale peer advert.
     return normalizeAppearance(styles.items[id]) ?? automatic(node);

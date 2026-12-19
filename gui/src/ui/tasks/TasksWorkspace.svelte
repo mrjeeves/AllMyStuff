@@ -77,6 +77,10 @@
   let recent = $state.raw<string[]>(readRecent());
   const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item));
   const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
+  // An offline device still belongs to the fleet. Don't depend on the
+  // online count to decide whether to offer first-time setup.
+  const firstDevice = $derived(page === "home" && totals.total === 1 && !!app.localNode &&
+    !app.ownedFleet?.members.some(member => !app.isMe(member.device)));
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
   const options = $derived((filters[page] ?? []).filter(option =>
     page !== "remote" || filter === option || available.some(item => item.filter === option)));
@@ -212,6 +216,15 @@
 
   function addDevice() {
     picker.showModal();
+  }
+
+  function firstComputer() {
+    if (addBlocked) return addDevice();
+    if (app.browserWorkspace && isMobile() && !app.inFleet) {
+      app.browserWorkspace.restartSetup();
+      return;
+    }
+    addOtherDevice();
   }
 
   function addOtherDevice() {
@@ -383,7 +396,7 @@
           {#if page === "home"}
             <button class="online" onclick={() => navigate("devices")}>
               <span class:live={totals.online > 0}>●</span>
-              {totals.online} of {totals.total} Devices online <Icon name="next" size={12} />
+              {totals.online} of {totals.total} {totals.total === 1 ? "device" : "devices"} online <Icon name="next" size={12} />
             </button>
           {/if}
         </div>
@@ -396,7 +409,7 @@
           </label>
         {/if}
         {#if page === "home" || page === "remote"}
-          <button class="action" onclick={addDevice}><Icon name="add" />Add device</button>
+          <button class="btn" class:primary={page === "home" && !firstDevice && !addBlocked} onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sites" && !app.browserWorkspace}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
@@ -411,6 +424,18 @@
       {/if}
 
       {#if page === "home"}
+        {#if firstDevice}
+          <section class="first-device" aria-labelledby="first-heading">
+            <div class="pair" aria-hidden="true">
+              <Icon name="remote" size={32} /><span></span><Icon name="Phones" size={24} />
+            </div>
+            <div class="welcome">
+              <h2 id="first-heading">Let’s connect your devices</h2>
+              <p>Link a computer to share files, control it remotely and use its services from here.</p>
+            </div>
+            <button class="btn primary" onclick={firstComputer}>Add your first computer <Icon name="next" size={15} /></button>
+          </section>
+        {/if}
         <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query />
         <div class="below">
           <section aria-label="Recent">
@@ -646,7 +671,8 @@
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
   nav button,.online,.local { color:var(--ink-soft); }
   nav button:hover,.row:hover,.local:hover,.alerts button:hover { background:var(--surface-2); color:var(--ink); }
-  aside button[aria-current],.meshes .net[aria-current] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 2px 0 var(--accent); }
+  aside button[aria-current],.meshes .net[aria-current] { background:var(--surface-2); color:var(--ink); box-shadow:inset 2px 0 var(--accent-ink); }
+  aside button[aria-current] :global(svg) { color:var(--accent-ink); }
   aside button[aria-current] > span { color:inherit; }
   .incoming { margin-left:auto; color:var(--accent-ink); }
   .local { font-size:.96em; }
@@ -663,6 +689,20 @@
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .body.guide { max-width:46em; font-size:max(15px,1.05em); padding:clamp(.65em,3cqw,2em); }
+  .first-device { display:flex; flex-wrap:wrap; align-items:center; gap:1em; margin-bottom:1.6em;
+    padding:clamp(1em,3cqw,1.6em); border:1px solid var(--line-strong); border-radius:1em;
+    background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 8%,var(--surface)),var(--surface) 68%); }
+  .pair { display:flex; align-items:center; color:var(--accent-ink); }
+  .pair span { width:1.3em; margin:0 .25em; border-top:2px dotted var(--ink-soft); }
+  .pair :global(svg:last-child) { color:var(--ok); }
+  .welcome { flex:1 1 21em; min-width:0; }
+  .first-device p { color:var(--ink-soft); max-width:49ch; margin-top:.3em; line-height:1.45; }
+  .first-device button { justify-content:center; white-space:normal; min-height:44px; }
+  @container tasks (max-width:36em) {
+    .first-device { gap:.75em; }
+    .first-device button { width:100%; }
+    .pair { display:none; }
+  }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div:first-child { margin-right:auto; }

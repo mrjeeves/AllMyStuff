@@ -5603,14 +5603,12 @@ fn run_macos_autostart_refresh(parent_pid: libc::pid_t) -> Result<(), String> {
         std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     };
 
-    for _ in 0..200 {
-        if !parent_is_alive() {
-            break;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while parent_is_alive() {
+        if std::time::Instant::now() >= deadline {
+            return Err("the previous AllMyStuff process did not exit within 10 seconds".into());
         }
         std::thread::sleep(Duration::from_millis(50));
-    }
-    if parent_is_alive() {
-        return Err("the previous AllMyStuff process did not exit within 10 seconds".into());
     }
 
     let plist = macos_autostart_plist()?;

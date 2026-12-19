@@ -143,9 +143,27 @@ def test_upgrade(directory, previous, candidate, server):
 
     # Force an error by naming a parent that stays alive past the timeout.
     label = HELPER + str(os.getpid())
-    launchctl("submit", "-l", label, "--", gui, "--macos-autostart-refresh", str(os.getpid()))
+    errors = directory / "helper.stderr"
+    launchctl("submit", "-l", label, "-e", errors, "--", gui,
+              "--macos-autostart-refresh", str(os.getpid()))
     assert label in jobs()
-    time.sleep(12)
+    # launchd may defer starting the job. Observe the actual run, including
+    # the timeout path, and fail if a second process ever replaces it.
+    deadline = time.monotonic() + 40
+    seen = set()
+    while label in (current := jobs()):
+        assert current.get("AllMyStuff") == new_pid
+        if current[label].isdigit() and current[label] not in seen:
+            seen.add(current[label])
+            print(f"Refresh helper started as {current[label]}", flush=True)
+        if len(seen) > 1 or time.monotonic() >= deadline:
+            if errors.exists():
+                print(errors.read_text(errors="replace")[-1000:])
+            raise AssertionError(launchctl("list", label, check=False).stdout)
+        time.sleep(0.25)
+    assert len(seen) == 1
+    assert "did not exit within 10 seconds" in errors.read_text()
+    print("Timed-out refresh retired itself after one run", flush=True)
     assert_stable(new_pid)
 
 

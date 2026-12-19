@@ -35,14 +35,20 @@ impl Link {
 
 impl Book {
     fn bridges(&self) -> HashMap<String, String> {
-        self.grants
-            .iter()
-            .chain(&self.destinations)
-            .filter(|l| {
-                l.moving.is_none() && l.bridge == Mode::On && valid_id(&l.id) && l.contact.valid()
-            })
-            .map(|l| (l.network(), l.contact.peer.clone()))
-            .collect()
+        let mut active = self.roster.routes(self);
+        active.extend(
+            self.grants
+                .iter()
+                .chain(&self.destinations)
+                .filter(|l| {
+                    l.moving.is_none()
+                        && l.bridge == Mode::On
+                        && valid_id(&l.id)
+                        && l.contact.valid()
+                })
+                .map(|l| (l.network(), l.contact.peer.clone())),
+        );
+        active
     }
 
     pub(super) fn set_bridge(
@@ -151,6 +157,7 @@ impl Mesh {
             .manager_home()
             .and_then(|home| load(&home))
             .unwrap_or_default();
+        *self.management.withdrawals.lock() = book.roster.pending_peers();
         let active = book.bridges();
         *self.management.bridges.lock() = active.clone();
         let current = self.state.lock().networks.clone();
@@ -178,7 +185,9 @@ impl Mesh {
                 .await
             {
                 failure = Some(e);
-            } else if book.destinations.iter().any(|l| l.network() == network) {
+            } else if book.destinations.iter().any(|l| l.network() == network)
+                || book.roster.dial(&network, &peer)
+            {
                 if let Err(e) = self.dial_manager(&network, &peer, true).await {
                     failure = Some(e);
                 }
@@ -213,8 +222,12 @@ impl Mesh {
         // Host invitations and local handoff steps require the closed fleet.
         // If that peer is sighted but has no active channel yet, let the
         // same-fleet reliable path below establish it before giving up.
-        let mut networks = if matches!(body, RequestBody::Host { .. } | RequestBody::Handoff { .. })
-        {
+        let mut networks = if matches!(
+            body,
+            RequestBody::Host { .. }
+                | RequestBody::Handoff { .. }
+                | RequestBody::RosterLocal { .. }
+        ) {
             vec![self.fleet_network_id().ok_or(STALE)?]
         } else {
             let mut candidates = self.peer_network_candidates(peer);
@@ -222,6 +235,13 @@ impl Mesh {
             candidates
         };
         let bridge = match body {
+            // The handoff retires the old bridge *before* the completion
+            // reply. Use a shared route or the pinned peer's normal numbered
+            // rendezvous for the outer RPC so that its reply survives repin.
+            RequestBody::Forward {
+                task: Task::Relocate { .. },
+                ..
+            } => None,
             RequestBody::Forward { id, .. } => Some(id),
             RequestBody::Rebind {
                 update,
@@ -239,6 +259,12 @@ impl Mesh {
                 .find(|l| l.id == *id && l.contact.peer == peer)
                 .ok_or(STALE)?
                 .network();
+            if self.manager_mesh_peer(&net, peer) {
+                networks.insert(0, net);
+            }
+        }
+        if let RequestBody::ReadRoster { token, .. } = body {
+            let net = room(BRIDGE, &format!("roster/{token}/{peer}"));
             if self.manager_mesh_peer(&net, peer) {
                 networks.insert(0, net);
             }
@@ -273,6 +299,15 @@ impl Mesh {
             // on our closed fleet network.
             return Err(STALE.into());
         }
+        if matches!(
+            body,
+            RequestBody::ReadRoster { .. }
+                | RequestBody::RosterLocal {
+                    op: roster::Local::Confirm { .. }
+                }
+        ) {
+            return Err(NO_LIVE.into());
+        }
         if !external {
             let network = self.fleet_network_id().ok_or(STALE)?;
             return self
@@ -281,7 +316,7 @@ impl Mesh {
         }
         if let RequestBody::Forward { id, task, .. } = body {
             if matches!(task, Task::Probe) {
-                return Err("No live route".into());
+                return Err(NO_LIVE.into());
             }
             let link = load(&self.manager_home()?)?
                 .destinations

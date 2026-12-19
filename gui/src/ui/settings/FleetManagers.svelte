@@ -9,7 +9,7 @@
   import ManagerBridge from "./ManagerBridge.svelte";
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
   import { fleetLabel, managedRequest, routeKey, type Contact, type Link } from "../../claim-destinations";
-  interface Policy { home: Contact; host_version?: string; grants: Link[]; inactive: string[]; destinations: Link[] }
+  interface Policy { roster?: {groups:Record<string,string[]>;pending:string[]}; home: Contact; host_version?: string; grants: Link[]; inactive: string[]; destinations: Link[] }
   type Device = Page["devices"][number];
   type Action = "claim" | "evict" | "promote" | "demote";
   const verbs = {claim: "Claim", evict: "Remove", promote: "Make manager", demote: "Make member"};
@@ -25,6 +25,9 @@
   let page = $state<Page | null>(null);
   let route = $state<Link[]>([]);
   let action = $state<{op:Action; device:Device} | null>(null);
+  let backups = $state<string[]>([]);
+  let remoteTarget = $state("");
+  const remoteHosts = $derived(page?.devices.filter(d => d.bridge_target && !d.fixed && !d.signer) ?? []);
   let code = $state("");
   let include = $state(false);
   let candidate = $state<Contact | null>(null);
@@ -125,8 +128,11 @@
     adding = include = false;
     securityCode = code = removing = "";
     candidate = action = null;
+    remoteTarget = "";
+    backups = [];
   }
   async function browse(next: Link[]) {
+    page = null;
     const result = await browseFleet({gateway, route:next});
     rememberRoute({gateway, route:next});
     page = result;
@@ -190,9 +196,9 @@
         await fleetManagement({kind:"settings", gateway:host, edit});
       } finally {
         if (app.isMe(host)) await app.loadFleetMfa();
+        await list();
       }
       resetForm();
-      await list();
       note = edit.op === "remove" ? "Access removed. Existing membership changes remain." : "Saved.";
     });
   }
@@ -226,6 +232,24 @@
       action = null;
       await browse(route);
       note = chosen.op === "claim" ? "Claim sent. Refresh after the device accepts." : "Change submitted. Refresh to check the signed roster.";
+    });
+  }
+  function moveRemote() {
+    const target = remoteHosts.find(d=>d.id === remoteTarget);
+    if (!page || route.length !== 1 || !target) return;
+    const { fleet: destination, peer: source } = page.home;
+    void run(async()=>{
+      operation = "Moving the remote bridge…";
+      try {
+        await fleetManagement({kind:"manage",gateway,route:[route[0].id],
+          task:{op:"relocate",destination,source,target:target.id}});
+        page = null;
+        route = [];
+        resetForm();
+        note = "Remote bridge moved to " + (target.label || target.id.slice(0,10)) + ". Reconnect any open sessions.";
+        await list();
+        void app.refreshNetworks();
+      } finally { operation = ""; }
     });
   }
   function move(host:string,link:Link,target:string) {
@@ -288,8 +312,21 @@
           <button class="refresh" disabled={busy || checking} title="Refresh" aria-label="Refresh" onclick={()=>{note=error=""; void list();}}><Icon name="refresh" size={16}/></button>
         </div>
         {#if error}<p class="danger" role="alert">{error}</p>{/if}
+        {#if owner && mode==="access"}
+          {#each policies as policy}
+            {#each policy.roster?.pending ?? [] as id}
+              <div class="line callout">
+                <p class="grow">Roster withdrawal pending on {hostName(policy.home.peer)}. Offline backups may still agree on the previous roster grant. Reconnect them to finish.</p>
+                <button disabled={busy} onclick={()=>change({op:"roster",id,peers:[]},policy.home.peer)}>Retry withdrawal</button>
+              </div>
+            {/each}
+          {/each}
+        {/if}
         {#each rows as {link,host,inactive} (host + ":" + link.id)}
           {@const key = host + ":" + link.id}
+          {@const roster = policies.find(p=>p.home.peer===host)?.roster}
+          {@const group = mode==="access" ? roster?.groups[link.id] : undefined}
+          {@const eligible = hosts.filter(h=>h.id!==host && (h.role==="owner" || link.include))}
           {@const canBrowse = mode==="manage" && !link.moving}
           <div class="entry" class:selected={details===key}>
             <div class="line">
@@ -324,7 +361,7 @@
               <div class="sub">
                 {#if mode==="access"}
                   {#if inactive}<p class="pending">The owner who granted access has changed. Review this grant.</p>{/if}
-                  <label class="check"><input type="checkbox" checked={link.include} disabled={busy || inactive}
+                  <label class="check"><input type="checkbox" checked={link.include} disabled={busy || inactive || !!group}
                     onchange={(e)=>{e.currentTarget.checked=link.include; change({op:"include",id:link.id,include:!link.include},host);}} />
                     Include their managers</label>
                   <p>This includes managers they trust through other fleets.{link.pin?.manager ? " Turning it off blocks their manager-hosted bridge until it returns to an owner." : ""}</p>
@@ -332,7 +369,34 @@
                     <p>This older grant covers the roster only. Pair again to grant device access.</p>
                   {/if}
                 {/if}
-                <ManagerBridge {link} {busy} change={(edit)=>change(edit,host)}
+                {#if mode==="access" && roster && !roster.pending.includes(link.id)}
+                  {#if group}
+                    <div class="line">
+                      <div class="grow"><strong>Roster failover · {Math.floor((group.length+1)/2)+1} of {group.length+1}</strong>
+                        <small>{[host,...group].map(hostName).join(" · ")}</small>
+                        <p>Turn off failover before changing permissions or moving either end.</p>
+                      </div>
+                      <button disabled={busy} onclick={()=>change({op:"roster",id:link.id,peers:[]},host)}>Turn off failover</button>
+                    </div>
+                  {:else if !inactive && (link.bridge ?? "on")==="on" && bridgeHost(host).role==="owner"}
+                    <details>
+                      <summary>Roster failover · Off</summary>
+                      <p>Choose two to six other computers that stay online. A majority must agree on each backup read. Changes and device access still require {hostName(host)}.</p>
+                      {#each eligible as candidate (candidate.id)}
+                        <label class="check"><input type="checkbox" bind:group={backups} value={candidate.id}
+                          disabled={busy || !candidate.online || (backups.length>=6 && !backups.includes(candidate.id))} />
+                          {candidate.label} · {candidate.role}{candidate.online?"":" · offline"}</label>
+                      {/each}
+                      {#if eligible.length<2}
+                        <small>This fleet needs three eligible computers, including the bridge host.</small>
+                      {:else}
+                        <button disabled={busy || backups.length<2 || backups.some(id=>!eligible.some(h=>h.id===id && h.online))}
+                          onclick={()=>change({op:"roster",id:link.id,peers:backups},host)}>Enable roster failover</button>
+                      {/if}
+                    </details>
+                  {/if}
+                {/if}
+                <ManagerBridge {link} busy={busy || !!group} change={(edit)=>change(edit,host)}
                   source={bridgeHost(host)} grant={mode==="access"}
                   targets={inactive ? [] : hosts.filter(h=>h.id!==host && (h.role==="owner" || mode==="manage" || link.include)).map(h=>bridgeHost(h.id))}
                   move={inactive ? undefined : (to)=>move(host,link,to)} />
@@ -439,9 +503,39 @@
           </div>
         {/if}
         {#if page && route.length}
-            {#key routeKey({ gateway, route })}
-              <RemoteClaimForm fixed={{ gateway, route }} />
-            {/key}
+            {#if page.validator}
+              <div class="line callout">
+                <div class="grow"><strong>Read-only roster</strong>
+                  <p>Confirmed live through {page.devices.find(d=>d.id===page?.validator)?.label || page.validator.slice(0,10)}. Reconnect the bridge host for changes or device access.</p>
+                </div>
+              </div>
+            {:else if route.length===1 && remoteHosts.length}
+              <div class="callout">
+                <div class="line">
+                  <div class="grow"><strong>Remote bridge</strong>
+                    <small>Hosted by {page.devices.find(d=>d.signer)?.label || page.home.peer.slice(0,10)}</small>
+                  </div>
+                  <select class="field" aria-label="New remote bridge host" disabled={busy} bind:value={remoteTarget}>
+                    <option value="">Choose a new host…</option>
+                    {#each remoteHosts as host (host.id)}
+                      <option value={host.id}>{host.label || host.id.slice(0,10)} · {host.role==="controller"?"Manager":"Owner"} · {host.id.slice(0,8)}</option>
+                    {/each}
+                  </select>
+                </div>
+                {#if remoteTarget}
+                  <div class="line">
+                    <small class="grow">Both hosts must be online. This closes active sessions and keeps the same grant and permissions.</small>
+                    <button disabled={busy} onclick={()=>remoteTarget=""}>Cancel</button>
+                    <button class="primary" disabled={busy} onclick={moveRemote}>Move remote bridge</button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+            {#if !page.validator}
+              {#key routeKey({ gateway, route })}
+                <RemoteClaimForm fixed={{ gateway, route }} />
+              {/key}
+            {/if}
             {#each page.devices as device (device.id)}
               <div class="entry">
                 <div class="line">
@@ -450,14 +544,14 @@
                     <small>{device.role==="controller" ? "Manager" : device.role==="available" ? "Ready to claim" : device.role}
                       {device.fixed ? " · Hardware KVM" : ""}{device.signer ? " · Signing device" : ""} · {device.id.slice(0,8)}</small>
                   </div>
-                  {#if device.role!=="available" && (app.managedAccess(device.id) || (page.device_access!==false &&
+                  {#if !page.validator && device.role!=="available" && (app.managedAccess(device.id) || (page.device_access!==false &&
                     device.device_access!==false && (!device.fixed || device.device_access===true)))}
                     <button disabled={busy} class="primary" onclick={()=>openDevice(device)}>{app.managedAccess(device.id)?"Show device":"Connect"}</button>
                     {#if app.managedAccess(device.id)}
                       <button disabled={busy} onclick={()=>run(async()=>{await fleetManagement({kind:"disconnect",device:device.id});})}>Disconnect</button>
                     {/if}
                   {/if}
-                  {#if device.role!=="owner" && !device.signer && action?.device.id!==device.id}
+                  {#if !page.validator && device.role!=="owner" && !device.signer && action?.device.id!==device.id}
                     {#if device.role==="available"}
                       <button disabled={busy} onclick={()=>action={op:"claim",device}}>Claim</button>
                     {:else}
@@ -469,7 +563,7 @@
                     {/if}
                   {/if}
                 </div>
-                {#if action?.device.id===device.id}
+                {#if !page.validator && action?.device.id===device.id}
                   <div class="line">
                     <span class="grow">Confirm in {fleetLabel(page.home.name)} · {page.home.fleet.slice(0,8)}?</span>
                     <button disabled={busy} onclick={()=>action=null}>Cancel</button>

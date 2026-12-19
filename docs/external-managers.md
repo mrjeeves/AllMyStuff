@@ -41,6 +41,18 @@ A manager hosting the helping end can only forward manager-level requests. Turni
 
 A failed initial check leaves the current host in place. If confirmation is lost during the switch, refresh and choose **Finish move** on the original host’s entry. AMS keeps that copy inactive until the move finishes. Bring the same devices back online to resume. An offline host does not automatically fail over to another computer.
 
+### Move the other end
+
+From **Fleets we manage**, choose **Devices** beside a directly linked fleet. Under **Remote bridge**, select the new host, check its device ID and confirm **Move remote bridge**. This requires an active direct grant. An inherited manager cannot move a bridge through an intermediate fleet. The current signing computer must be an owner and must be online. If it is a manager, a local owner in that fleet can move the bridge using **Who manages us**. The original approving owner, roles and device permissions stay the same.
+
+## Keep a roster available during an outage
+
+In the fleet receiving help, open **Who manages us → Access → Roster failover** on an owner-hosted grant. Select two to six more stable, online computers and enable failover. Owners qualify. Managers qualify only when **Include their managers** is on. Keep the usual single host for smaller fleets. Open **Devices** in the helping fleet once while both hosts are online so the helping bridge can learn the backup routes.
+
+If the signing computer disconnects, the helping bridge can request a read-only roster. The responding computer must get live agreement from a majority of the enrolled computers, including itself. That means two of three, three of five or four of six, even during an outage. They must agree on the grant and roles. A refusal from the signer stops the request. Claims, changes and device sessions still need the signer. The helping bridge must stay online.
+
+Turn off failover before moving either end or changing the grant. **Remove access** immediately stops the signer from accepting requests on that grant. If **Roster withdrawal pending** appears, a disconnected majority may still answer read requests. Bring the computers online and choose **Retry withdrawal** if needed. AMS also retries outstanding withdrawals when a peer returns.
+
 ## Manage devices
 
 On the helping side, open **Fleets we manage**. Select **Devices** beside a fleet. The list checks online owners and managers in your fleet when you open or refresh it. You can claim an offered device under the signer’s existing claim rules, promote a member to manager, step a manager down or remove a member or manager. You can connect to an owner or signing device. Their roles are protected. An MFA-protected signer requires a local change. No security code is sent to another fleet.
@@ -68,7 +80,8 @@ Each link after the first treats the request as manager access, even if an owner
 ## Test with disposable fleets
 
 - Create two fleets and link them as above. Check that a second owner can view the managed roster and a member cannot. Promote a spare member and verify the change on another device in the receiving fleet.
-- Verify the helping manager is denied. Enable **Include their managers** and repeat. Check that neither the signing device nor owners can be changed remotely.
+- Verify the helping manager is denied. Enable **Include their managers** and repeat. Check that owner roles cannot be changed remotely. Move the remote end directly, then confirm that an inherited manager cannot repeat the move.
+- Enroll two backups and visit the roster from the helping bridge. Stop the signer. Verify both backups together allow a fresh read-only roster, then isolate either backup and confirm refresh fails. Restore the signer, remove access and verify the returning backup cannot revive the old generation.
 - Stop a designated device and verify a new action fails. Start it, refresh, unlink and retry from a still-open roster. The next action should be denied. Earlier changes should remain.
 - With two destinations sharing a name, confirm the fleet ID in the picker. Try both a visible offer and a remote ID. Change the destination during ID review and verify that the confirmation changes. Check the new device appears only in the selected roster.
 - Remove a link while a remote ID is waiting for its device. When the device comes online, verify the signer refuses the claim. Check that public claiming settings did not change.

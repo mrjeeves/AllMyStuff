@@ -228,6 +228,28 @@ fn render_update_now(outcome: &allmystuff_updater::UpdateNowOutcome) -> String {
     }
 }
 
+/// Updating a binary does not rewrite a previously installed launchd plist.
+/// Raise only our own soft limit, leaving higher limits and the hard cap alone.
+#[cfg(target_os = "macos")]
+fn ensure_launchd_file_limit() -> std::io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls use a valid rlimit structure for this process.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let target = limit.rlim_max.min(1024);
+    if limit.rlim_cur < target {
+        limit.rlim_cur = target;
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     if let Some(code) = allmystuff_node::native_helper_if_requested() {
         return code;
@@ -254,6 +276,13 @@ fn main() -> ExitCode {
     // desktop app during a service handoff), stay alive and claim it later
     // instead of exiting successfully and leaving launchd stopped forever.
     let supervised = std::env::args().skip(1).any(|a| a == "--supervised");
+
+    #[cfg(target_os = "macos")]
+    if supervised {
+        if let Err(error) = ensure_launchd_file_limit() {
+            eprintln!("AllMyStuff could not raise its open file limit: {error}");
+        }
+    }
 
     configure_service_environment();
 

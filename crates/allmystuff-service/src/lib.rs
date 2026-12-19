@@ -738,6 +738,12 @@ fn render_launchd_plist(exec: &Path, env: &[(String, String)], log_path: &Path) 
     s.push_str("        <key>SuccessfulExit</key>\n        <false/>\n");
     s.push_str("    </dict>\n");
 
+    // The mesh worker inherits launchd's file limit. ICE sockets across
+    // multiple networks can exhaust the macOS default of 256 at startup.
+    s.push_str("    <key>SoftResourceLimits</key>\n    <dict>\n");
+    s.push_str("        <key>NumberOfFiles</key>\n        <integer>1024</integer>\n");
+    s.push_str("    </dict>\n");
+
     let log = xml_escape(&log_path.to_string_lossy());
     s.push_str("    <key>StandardOutPath</key>\n");
     s.push_str(&format!("    <string>{log}</string>\n"));
@@ -2155,6 +2161,8 @@ mod tests {
             &[],
             Path::new("/Users/u/Library/Logs/allmystuff.log"),
         );
+        assert!(plist.contains("<key>SoftResourceLimits</key>"));
+        assert!(plist.contains("<key>NumberOfFiles</key>\n        <integer>1024</integer>"));
         assert!(plist.contains("<string>com.allmystuff.daemon</string>"));
         assert!(plist.contains("<string>/Users/u/.local/bin/allmystuff-serve</string>"));
         assert!(plist.contains("<string>--supervised</string>"));

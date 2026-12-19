@@ -1045,10 +1045,17 @@ fn reported_artifact_version(kind: ArtifactKind) -> Option<String> {
     if kind == ArtifactKind::Gui {
         return None;
     }
+    probe_binary_version(&installed)
+}
 
+fn probe_binary_version(installed: &Path) -> Option<String> {
+    // Older CLIs apply pending updates even for --version. Keep the probe
+    // away from the live manifest and the lock held by its parent.
+    let probe_home = tempfile::tempdir().ok()?;
     let mut command = std::process::Command::new(installed);
     command
         .arg("--version")
+        .env("ALLMYSTUFF_HOME", probe_home.path())
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -1073,17 +1080,16 @@ fn reported_artifact_version(kind: ArtifactKind) -> Option<String> {
 /// while preventing a missing marker on an already-current running binary from
 /// manufacturing another same-version restart cycle.
 fn effective_artifact_version(kind: ArtifactKind) -> Option<String> {
-    reconcile_artifact_version(
-        installed_artifact_version(kind),
-        reported_artifact_version(kind),
-    )
+    reconcile_artifact_version(installed_artifact_version(kind), || {
+        reported_artifact_version(kind)
+    })
 }
 
 fn reconcile_artifact_version(
     verified_marker: Option<String>,
-    reported_binary: Option<String>,
+    reported_binary: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    verified_marker.or(reported_binary)
+    verified_marker.or_else(reported_binary)
 }
 
 /// A locally installed release binary and its reconciled version. A valid
@@ -2284,6 +2290,35 @@ mod tests {
     /// it so cargo's parallel runner can't cross their temp dirs.
     static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    #[cfg(unix)]
+    #[test]
+    fn legacy_probe_uses_a_disposable_update_home_even_on_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("legacy-cli");
+        // Stand in for a CLI that touches the updater home before parsing argv.
+        for code in [0, 1] {
+            std::fs::write(
+                &exe,
+                format!(
+                    r#"#!/bin/sh
+test "$1" = --version || exit 2
+printf %s "$ALLMYSTUFF_HOME" > "$0.home"
+test -d "$ALLMYSTUFF_HOME" || exit 3
+echo "allmystuff 0.5.13"
+exit {code}
+"#
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let version = probe_binary_version(&exe);
+            assert_eq!(version.as_deref(), (code == 0).then_some("0.5.13"));
+            let home = std::fs::read_to_string(exe.with_extension("home")).unwrap();
+            assert!(!home.is_empty() && !Path::new(&home).exists());
+        }
+    }
+
     #[test]
     fn desktop_update_handoff_survives_restarts_and_does_not_acknowledge_a_newer_request() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -2542,14 +2577,15 @@ mod tests {
         // may have the right executable but no updater-owned hash marker. The
         // executable's own version is authoritative enough to stop the same
         // release from being staged and restarted again.
-        let installed = reconcile_artifact_version(None, Some("0.2.67".into()));
+        let installed = reconcile_artifact_version(None, || Some("0.2.67".into()));
         assert_eq!(installed.as_deref(), Some("0.2.67"));
         assert!(!version_is_newer("0.2.67", installed.as_deref()));
         assert!(version_is_newer("0.2.68", installed.as_deref()));
 
         // A verified marker remains preferred if the two sources ever differ.
         assert_eq!(
-            reconcile_artifact_version(Some("0.2.67".into()), Some("0.2.66".into())).as_deref(),
+            reconcile_artifact_version(Some("0.2.67".into()), || panic!("unnecessary probe"))
+                .as_deref(),
             Some("0.2.67")
         );
     }

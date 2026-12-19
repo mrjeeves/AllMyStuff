@@ -22,11 +22,17 @@ use std::process::ExitCode;
 use allmystuff_graph::{Catalog, MeshNode, NodeId, Relationship};
 
 fn main() -> ExitCode {
-    // Apply any update staged on the previous run before doing anything
-    // else — same "stage now, apply on next launch" model as MyOwnMesh.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // A sibling updater may hold pending.lock while asking for our version.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("-V" | "--version" | "version")
+    ) {
+        println!("allmystuff {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     allmystuff_updater::apply_pending_if_any();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
         // No subcommand → open the desktop app.
         return gui_launch::launch();
@@ -35,10 +41,6 @@ fn main() -> ExitCode {
     match cmd {
         "-h" | "--help" | "help" => {
             print_help();
-            ExitCode::SUCCESS
-        }
-        "-V" | "--version" | "version" => {
-            println!("allmystuff {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         "serve" => serve::run(&args[1..]),

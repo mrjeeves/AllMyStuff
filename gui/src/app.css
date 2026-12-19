@@ -222,6 +222,13 @@ button {
   filter: none;
   transform: none;
 }
+.btn.primary:disabled {
+  background:var(--surface-2);
+  color:var(--ink-soft);
+  border-color:var(--line-strong);
+  box-shadow:none;
+  opacity:.8;
+}
 
 .chip {
   display: inline-flex;

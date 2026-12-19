@@ -14,8 +14,8 @@
   <b>{justInstalled ? "✓" : "+"}</b>
 </div>
 <h2>{justInstalled ? "Open AllMyStuff" : "Install AllMyStuff"}</h2>
-<p>{mobile ? "Open the new Home Screen icon" : "Open the installed app"} to link your PC.</p>
-<p>Get Chat alerts and call invites from your online PC, even with the app closed.</p>
+<p>{mobile ? "Tap the new icon on your Home Screen." : "Open the installed app."} Name this device, then link it to your PC.</p>
+<p>An online PC can send Chat alerts and call invites even when the app is closed.</p>
 
 <style>
   h2 { margin:0; font-size:1.5em; line-height:1.2; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./tasks/Icon.svelte";
   import { tick } from "svelte";
   import { controlForDevice, type FleetRole } from "../fleet-controls";
   import { createControls } from "../managed-controls.svelte";
@@ -1045,13 +1046,14 @@
           />
         {:else if st.self}
           <button
-            class="node-label node-label-edit"
+            class="node-label-edit"
+            aria-label={"Rename " + displayName(n)}
             data-tip={"Rename " + displayName(n)}
             onclick={(e) => {
               e.stopPropagation();
               beginSelfRename(n);
             }}
-          >{displayName(n)}<span aria-hidden="true">✎</span></button>
+          ><span class="node-label">{displayName(n)}</span><Icon name="edit" size={14} /></button>
         {:else}
           <div class="node-label" title={displayName(n)}>{displayName(n)}</div>
         {/if}
@@ -1899,6 +1901,8 @@
     overflow-wrap:anywhere; overflow:hidden; text-overflow:ellipsis;
   }
   .node-label-edit {
+    display: flex;
+    min-width: 0;
     align-items: center;
     gap: 0.35rem;
     max-width: 100%;
@@ -1909,17 +1913,11 @@
     cursor: text;
     text-align: left;
   }
-  .node-label-edit span {
-    margin-left:4px;
-    flex: none;
-    font-size: calc(0.7 * var(--ui-font-unit, 1rem));
-    color: var(--ink-faint);
-    opacity: 0.55;
-  }
-  .node-label-edit:hover span,
-  .node-label-edit:focus-visible span {
+  .node-label-edit .node-label { min-width:0; }
+  .node-label-edit :global(svg) { color:var(--ink-soft); }
+  .node-label-edit:hover :global(svg),
+  .node-label-edit:focus-visible :global(svg) {
     color: var(--accent-ink);
-    opacity: 1;
   }
   .node-label-input {
     width: 100%;

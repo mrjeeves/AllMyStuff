@@ -48,7 +48,32 @@ const SCROLL_PX = 28; // finger px per wheel line
 const SCALE_MIN = 1;
 const SCALE_MAX = 8;
 
+// Shared by the main console and mobile application windows on this device.
+const scrollKey = "allmystuff.reverseTouchScroll";
+let sessionReverse: boolean | undefined;
+export function reverseTouchScroll() {
+  if (sessionReverse !== undefined) return sessionReverse;
+  try { return localStorage.getItem(scrollKey) === "true"; }
+  catch { return false; }
+}
+export function setReverseTouchScroll(reverse: boolean) {
+  try {
+    localStorage.setItem(scrollKey, String(reverse));
+    sessionReverse = undefined;
+  } catch { sessionReverse = reverse; }
+}
+
+// CSS pixels per second. A small dead zone and quadratic ramp give the
+// thumb fine control near the centre without slowing a full-screen sweep.
+export function stickVelocity(x: number, y: number) {
+  const radius = Math.hypot(x, y);
+  const speed = 620 * (Math.max(0, Math.min(radius, 1) - .1) / .9) ** 2;
+  return radius ? {x: speed * x / radius, y: speed * y / radius} : {x: 0, y: 0};
+}
+
 export interface TouchMouse {
+  steer(dx: number, dy: number): void;
+  press(button: 0 | 2, down: boolean): void;
   down(e: PointerEvent): void;
   move(e: PointerEvent): void;
   up(e: PointerEvent): void;
@@ -89,6 +114,20 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   let gMoved = false;
   let scrollAccX = 0;
   let scrollAccY = 0;
+  let reverseY = false;
+  let padHeld: 0 | 2 | null = null;
+
+  function press(button: 0 | 2, down: boolean) {
+    if (down) {
+      if (!host.active() || padHeld !== null || touches.size) return;
+      lastTap = null;
+      padHeld = button;
+    } else {
+      if (padHeld !== button) return;
+      padHeld = null;
+    }
+    host.button(button, down);
+  }
 
   const clearLong = () => {
     if (longTimer != null) {
@@ -132,6 +171,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   };
 
   function down(e: PointerEvent) {
+    if (padHeld !== null) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (touches.size === 1) {
@@ -188,6 +228,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       gMoved = false;
       scrollAccX = 0;
       scrollAccY = 0;
+      reverseY = reverseTouchScroll();
       host.onGesture?.();
     }
   }
@@ -270,7 +311,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       if (linesX !== 0 || linesY !== 0) {
         scrollAccX -= linesX * SCROLL_PX;
         scrollAccY -= linesY * SCROLL_PX;
-        host.wheel(-linesX, -linesY);
+        host.wheel(-linesX, reverseY ? linesY : -linesY);
       }
     }
   }
@@ -359,6 +400,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   }
 
   function reset() {
+    if (padHeld !== null) press(padHeld, false);
     clearLong();
     liftHeld();
     touches.clear();
@@ -367,5 +409,11 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
     gKind = "pending";
   }
 
-  return { down, move, up, cancel, reset };
+  return { down, move, up, cancel, reset, press,
+    steer(dx, dy) {
+      if (!host.active() || touches.size) return;
+      lastTap = null;
+      host.moveBy(dx, dy);
+    },
+  };
 }

@@ -27,7 +27,8 @@
 
   const naming = $derived(workspace.setup.step === "name");
   const index = $derived(app.inFleet ? 3 : installing ? 0 : naming ? 1 : 2);
-  let name = $derived(mobile && workspace.suggestedName ? "My phone" : label);
+  const steps = ["Install", "Name", "Link", "Alerts"];
+  let name = $derived(mobile && workspace.suggestedName && label === workspace.suggestedName ? "My phone" : label);
   let busy = $state(false);
   let error = $state("");
   let copied = $state(false);
@@ -83,7 +84,7 @@
       // Keep this step resumable even if a rename clears the new-device flag.
       workspace.setSetup({ step: "name" });
       if (!await app.setIdentityLabel(next)) throw new Error();
-      if (!disposed && !app.inFleet) workspace.setSetup({ step: "link" });
+      if (!app.inFleet && workspace.setup.step === "name") workspace.setSetup({ step: "link" });
     } catch {
       error = "Couldn’t save this device name. Try again.";
     } finally {
@@ -127,11 +128,11 @@
 <svelte:document onvisibilitychange={() => { if (document.hidden) stopCamera(); }} />
 <svelte:window onpagehide={stopCamera} />
 
-<section class="setup" aria-label="Set up AllMyStuff">
-  <div class="steps">
-    {#each ["Install", "Name", "Link", "Alerts"] as step, i}
+<section class="setup" class:compact={naming && !app.inFleet} aria-label="Set up AllMyStuff">
+  <div class="steps" aria-label="Setup progress" role="group">
+    {#each steps as step, i}
       <span class:current={index === i} class:done={index > i} aria-current={index === i ? "step" : undefined}>
-        <b>{index > i ? "✓" : i+1}</b>{step}
+        <b>{index > i && !(i === 0 && !workspace.installed) ? "✓" : i+1}</b>{i === 0 && index > i && !workspace.installed ? "Tab" : step}
       </span>
     {/each}
     {#if !app.inFleet}
@@ -196,11 +197,11 @@
     {:else if naming}
       <form class="naming" onsubmit={saveName}>
         <h2>{mobile ? "Name this phone" : "Name this device"}</h2>
-        <p>This is how it’ll appear on your other devices.</p>
+        <p>Choose a name you’ll recognize on your PC.</p>
         <label class="device">
           <input id="browser-name" aria-label="Device name" maxlength="64" placeholder={mobile ? "Sam’s phone" : "Studio laptop"}
-            bind:value={name} required disabled={busy} autocomplete="off" onfocus={e => e.currentTarget.select()} />
-          <Icon name="edit" size={18} />
+            bind:value={name} required disabled={busy} autocomplete="off" enterkeyhint="next" onfocus={e => e.currentTarget.select()} />
+          <Icon name="edit" size={16} />
         </label>
         <div class="actions">
           <button class="btn primary" disabled={!name.trim() || busy}>{busy ? "Saving…" : mobile ? "Next · Link to PC" : "Next · Fleet setup"}</button>
@@ -217,22 +218,25 @@
       {#if camera}
         <button class="btn" onclick={stopCamera}>Cancel scan</button>
       {:else}
+        <button class="link rename" disabled={busy} onclick={() => { error = ""; workspace.setSetup({step:"name"}); }}>
+          <Icon name="edit" size={14} />{label}
+        </button>
         {#if !mobile}
           <div class="directions">
             <Icon name="devices" size={22} />
             <div><strong>First device?</strong><span>Link your phone or start with just this browser.</span></div>
-            <button class="btn primary" aria-haspopup="dialog" disabled={!app.canClaimDevice || busy} onclick={startFleet}>Start a fleet</button>
+            <button class="btn" aria-haspopup="dialog" disabled={!app.canClaimDevice || busy} onclick={startFleet}>Start a fleet</button>
           </div>
         {/if}
         <div class="directions">
           <Icon name="remote" size={22} />
           <div>
             <strong>{mobile ? "On your PC" : "Already have a fleet? On the owner PC"}</strong>
-            <span>Choose {#if mobile}<strong>Start a fleet</strong> or {/if}<strong>Overview → Add device → Phone or tablet</strong>.</span>
-            <span>Click <strong>I opened the app</strong>. Name the PC if asked.</span>
+            <span>1. Open <strong>Overview → Add device → Phone or tablet</strong>.</span>
+            <span>2. Click <strong>I opened the app</strong> to show the code.</span>
           </div>
         </div>
-        <p class="hint">Only scan your own PC.</p>
+        <p class="hint">Scan your own PC, then type the six digits there.</p>
         {#if expires && Date.now() >= expires}<p role="alert">Time’s up. Get a new code on your PC.</p>{/if}
         <div class="actions">
           <button class="btn primary" disabled={!app.canClaimDevice || busy} onclick={() => start(true)}>
@@ -270,14 +274,17 @@
   .directions :global(svg) { flex:none; color:var(--accent-ink); }
   .directions .btn { margin-left:auto; flex:none; }
   .directions span { display:block; font-size:.92em; }
-  .naming { max-width:24em; margin:auto; text-align:center; }
-  .naming .actions { justify-content:center; }
-  .naming .device { margin:1.3em 0; background:var(--bg); border-radius:.75em; border:1px solid var(--line); padding:.75em 1em; }
+  .naming { max-width:24em; margin:auto; }
+  .naming h2 { font-size:1.22em; }
+  .naming p { font-size:.9em; margin:.3em 0 .65em; }
+  .naming .actions { margin-top:.65em; }
+  .naming .actions button { justify-content:center; width:100%; min-height:44px; }
+  .naming .device { background:var(--bg); border-radius:.75em; border:1px solid var(--line); padding:0 .8em; }
+  .rename { display:inline-flex; gap:.45em; align-items:center; text-align:left; overflow-wrap:anywhere; max-width:100%; }
   .naming .device:focus-within { border-color:var(--accent); }
-  .naming input { font-size:max(1.15em,16px); border:none; }
   .device { display:flex; align-items:center; gap:.6em; font-size:.9em; color:var(--ink-soft); cursor:text; }
   .device input { background:none; color:var(--ink); font:inherit; font-weight:650; min-width:0; flex:1;
-    border:none; border-bottom:1px dashed var(--line-strong); padding:.6em .15em; text-overflow:ellipsis; }
+    border:none; font-size:max(1em,16px); min-height:44px; padding:.45em 0; text-overflow:ellipsis; }
   .device input:focus { outline:none; border-color:var(--accent-ink); }
   .device:hover :global(svg),.device:focus-within :global(svg) { color:var(--accent-ink); }
   .device :global(svg) { flex:none; }
@@ -321,7 +328,18 @@
     .steps .current { text-decoration:underline; text-underline-offset:.28em; }
   }
   @container guide (max-width: 24em) {
-    .steps { padding:.9em .8em; gap:.65em; font-size:.83em; }
-    .steps span { flex-direction:column; }
+    .steps { padding:.55em .85em; gap:.55em; font-size:.84em; justify-content:space-between; }
+    .steps span { flex-direction:column; flex:1; }
+    .steps .skip { margin-left:0; }
+    .compact .inner { padding:.8em; }
+    .directions { flex-wrap:wrap; }
+    .directions div { min-width:0; flex:1 1 8em; }
+    .directions .btn { width:100%; justify-content:center; }
+  }
+  @media (max-height:470px) {
+    .compact .steps { padding:.35em .85em; }
+    .compact .steps b,.naming p { display:none; }
+    .compact .steps .current { text-decoration:underline; text-underline-offset:3px; }
+    .naming h2 { margin-bottom:.4em; }
   }
 </style>

@@ -95,6 +95,36 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     assert.deepEqual(errors, []);
   });
 
+  await t.test("a long name keeps its edit pencil and Help fits on a narrow phone", async () => {
+    const phone = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    phone.setDefaultTimeout(6000);
+    phone.on("pageerror", error => errors.push(error.message));
+    await phone.goto(server.resolvedUrls.local[0]);
+    await phone.locator('button[title="Devices"]').click();
+    await phone.evaluate(async () => {
+      const { app } = await import("/src/store.svelte.ts");
+      document.documentElement.style.setProperty("--graph-font-unit", "1.3rem");
+      app.localNode.label = "Studio workstation by the window upstairs";
+    });
+    const edit = phone.getByRole("button", { name: /Rename Studio workstation/ });
+    await edit.waitFor();
+    assert.ok(await edit.evaluate(button => {
+      const icon = button.querySelector("svg").getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      return icon.width > 0 && icon.left >= box.left && icon.right <= box.right &&
+        icon.top >= box.top && icon.bottom <= box.bottom;
+    }));
+    await phone.getByRole("button", { name: "Help & tips" }).tap();
+    const help = phone.getByRole("dialog", { name: "AllMyStuff help" });
+    await help.getByRole("button", { name: "Use a phone as a mouse" }).tap();
+    await help.locator("article img").evaluate(img => img.decode());
+    assert.ok(await help.evaluate(element => element.scrollWidth <= element.clientWidth));
+    await help.getByRole("button", { name: "How it works" }).tap();
+    await help.getByRole("heading", { name: "How your devices connect" }).waitFor();
+    await phone.close();
+    assert.deepEqual(errors, []);
+  });
+
   await t.test("a returning user has Chat and groups without a saved Rooms directory", async () => {
     assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
     assert.equal(await graph.getByText("Legacy room").count(), 0);

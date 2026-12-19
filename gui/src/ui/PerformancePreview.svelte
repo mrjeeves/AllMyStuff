@@ -32,7 +32,7 @@
     const source = key === "memory" && latest?.privateResidentMemory
       ? "AllMyStuff and MyOwnMesh private resident RAM" : title;
     return {
-      key, label, title: system ? `System ${label}` : source, color, text, series: [{ points, color }],
+      key, label, title: system ? `System ${label}` : source, color, value, text, series: [{ points, color }],
       sensor,
       ceiling: performanceTrendCeiling(latest, key, scope, points, minimum),
     };
@@ -41,6 +41,14 @@
 
 <span class="performance-preview" {id}
   aria-label={system ? "System performance history" : "AllMyStuff performance history"}>
+  {#if !latest || tiles.every(tile => tile.value === null)}
+    <span class="empty" role="status">
+      <svg viewBox="0 0 48 18" width="48" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+        <path d="M1 10h12l5-7 6 13 5-9 4 3h14"/>
+      </svg>
+      {latest ? "Readings unavailable" : "Waiting for the first reading"}
+    </span>
+  {:else}
   {#each tiles as tile (tile.key)}
     <span class="mini" title={`${tile.title} · ${tile.text}${tile.sensor ? ` · ${tile.sensor.label} ${Math.round(tile.sensor.celsius)} °C` : ""}`}
       style:--metric-ink={tile.color}>
@@ -55,9 +63,13 @@
       </span>
     </span>
   {/each}
+  {/if}
 </span>
 
 <style>
+  .empty { grid-area:1/1/-1/-1; display:grid; place-content:center; justify-items:center;
+    gap:.45em; color:var(--ink-soft); font-size:.92em; text-align:center; line-height:1.25; }
+  .empty svg { color:#82caff; }
   .performance-preview {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

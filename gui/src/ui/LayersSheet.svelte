@@ -1,16 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { openExternal } from "../tauri";
+  import HelpTips from "./HelpTips.svelte";
 
   let { onclose, onsetup }: { onclose: () => void; onsetup: () => void } = $props();
   let dialog: HTMLDialogElement;
-  let heading: HTMLHeadingElement;
+  let tipsButton: HTMLButtonElement;
+  let tips = $state(true);
   let network = $state<"internet" | "local">("internet");
   let backdropPressed = false;
 
   onMount(() => {
     dialog.showModal();
-    heading.focus();
+    tipsButton.focus();
   });
 
   function openSetup() {
@@ -24,15 +26,21 @@
   }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="connection-guide-title" {onclose}
+<dialog bind:this={dialog} aria-label="AllMyStuff help" {onclose}
   onpointerdown={(event) => (backdropPressed = event.target === dialog)}
   onclick={(event) => { if (backdropPressed && event.target === dialog) dialog.close(); }}>
   <div class="guide">
-    <button class="btn close" aria-label="Close connection guide" onclick={() => dialog.close()}>×</button>
-
+    <button class="btn close" aria-label="Close help" onclick={() => dialog.close()}>×</button>
+    <div class="pages" role="group" aria-label="Help pages">
+      <button class="btn" aria-pressed={tips} bind:this={tipsButton} onclick={() => tips = true}>Help & tips</button>
+      <button class="btn" aria-pressed={!tips} onclick={() => tips = false}>How it works</button>
+    </div>
+    {#if tips}
+      <HelpTips close={() => dialog.close()} />
+    {:else}
     <header class="intro">
       <div class="intro-copy">
-        <h1 id="connection-guide-title" bind:this={heading} tabindex="-1">How your devices connect</h1>
+        <h1>How your devices connect</h1>
         <p>You’re on your laptop and the Projects folder is on your studio PC. AllMyStuff helps your laptop find the PC, then checks whether you can open the folder.</p>
         <button class="guide-link" onclick={openSetup}>Connect your first device <span aria-hidden="true">→</span></button>
       </div>
@@ -93,7 +101,7 @@
         <div class="questions">
           <details>
             <summary>How do I add a computer on the same network? <span aria-hidden="true"></span></summary>
-            <p>On the new computer, choose <strong>Make claimable</strong> on its This Device card. In AllMyStuff on a device you already own, claim the new computer when it appears under <strong>Ready to claim</strong>. Nearby discovery uses mDNS and stays on your local network. <button class="guide-link inline" onclick={openSetup}>Open Fleet setup</button></p>
+            <p>On the new computer, choose <strong>Join my fleet</strong> and make it claimable. On the computer you already own, choose <strong>Add device</strong> in Overview, then <strong>Other device</strong>. Check the name before you claim it. <button class="guide-link inline" onclick={openSetup}>Open Fleet setup</button></p>
           </details>
           <details>
             <summary>What do the connection servers do? <span aria-hidden="true"></span></summary>
@@ -110,6 +118,7 @@
         </div>
       </section>
     </div>
+    {/if}
   </div>
 </dialog>
 
@@ -133,6 +142,14 @@
     --gutter: clamp(1rem, 3vw, 2.75rem);
     --direct: var(--m-input);
   }
+  .pages {
+    display: flex;
+    gap: .5rem;
+    flex-wrap: wrap;
+    padding: 1rem 3.6rem 1rem var(--gutter);
+    border-bottom: 1px solid var(--line);
+  }
+  .pages button[aria-pressed=true] { background: var(--surface-2); color: var(--accent-ink); border-color: currentColor; }
   .close {
     position: sticky;
     z-index: 1;

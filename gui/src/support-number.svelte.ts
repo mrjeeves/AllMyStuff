@@ -18,7 +18,7 @@ export function useSupportNumber(visible: () => boolean = () => true) {
       if (state.error && !state.online) return "Open Support to reconnect.";
       if (state.number && !state.online) return "Requests paused. Open Support to resume.";
     }
-    return raw ? "Share this number with someone you trust." : "Open Support to get your number.";
+    return raw ? "" : "Open Support to get your number.";
   });
   const number = $derived(raw.replace(/(\d{3})(?=\d)/g, "$1 "));
 

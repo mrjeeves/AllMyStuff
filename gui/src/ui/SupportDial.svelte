@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./tasks/Icon.svelte";
   import { tick } from "svelte";
   import { app } from "../store.svelte";
 
@@ -59,7 +60,7 @@
       bind:this={nameButton} onclick={() => void editName()}>
       <span class="name-label">Your Name:</span>
       <span class="name-value">{supportName || "Set your name"}</span>
-      <span class="edit-pencil" aria-hidden="true">✎</span>
+      <span class="edit-pencil" aria-hidden="true"><Icon name="edit" size={14}/></span>
     </button>
   {/if}
   <input class="support-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"

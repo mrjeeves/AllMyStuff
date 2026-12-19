@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { app } from "../store.svelte";
-  import { appearance, automatic, deviceArt, saveAppearance } from "../device-appearance.svelte";
+  import { appearance, automatic, deviceArt, previewAppearance, saveAppearance } from "../device-appearance.svelte";
   import { iconGroups, palette, type Appearance } from "../device-map";
   import { displayName, type MeshNode } from "../types";
   import DeviceArt from "./DeviceArt.svelte";
@@ -17,6 +17,7 @@
     scope = app.deviceStyles?.scope;
     draft = { ...deviceArt(node) };
     dialog.showModal();
+    return previewAppearance(node, () => draft);
   });
   function choose(channel: "color" | "trim", color?: string) {
     reset = false;
@@ -37,7 +38,7 @@
     <div><h3>{displayName(node)}</h3><small>{scope ? "Visible to everyone who can see this device" : "Shown on this device only"}</small></div>
     <button class="btn small" aria-label="Close" onclick={() => dialog.close()}>✕</button>
   </header>
-  <section>
+  <section inert={saving}>
     {#each Object.entries(iconGroups) as [category, choices]}
       <div class="choices" role="group" aria-label={category}>
         <strong>{category}</strong>
@@ -66,13 +67,13 @@
     {#if error}<p role="alert">{error}</p>{/if}
   </section>
   <footer>
-    <button class="btn small" onclick={() => { draft = automatic(node); reset = true; }}>Use default</button>
+    <button class="btn small" disabled={saving} onclick={() => { draft = automatic(node); reset = true; }}>Use default</button>
     <button class="btn primary" disabled={saving} onclick={save}>{saving ? "Saving…" : "Done"}</button>
   </footer>
 </dialog>
 <style>
   dialog { width:min(440px,96vw); max-height:94vh; padding:0; border:1px solid var(--line-strong); border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:var(--shadow-lg); }
-  dialog::backdrop {background:#060511ad}
+  dialog::backdrop {background:#06051152}
   header,footer {position:sticky; background:var(--surface); display:flex; align-items:center; gap:12px; padding:12px 16px; z-index:1}
   header {top:0;border-bottom:1px solid var(--line)}
   header div {min-width:0}

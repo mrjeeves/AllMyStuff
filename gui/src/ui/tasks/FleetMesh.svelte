@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import type { Conversation } from "../../chat";
-  import { fleetsOnMesh } from "../../fleet-finder";
+  import { fleetsOnMesh, type FleetFinder } from "../../fleet-finder";
   import { canonicalNetworkId } from "../../network-phrase";
   import { app } from "../../store.svelte";
   import { isTauri } from "../../tauri";
@@ -9,9 +8,8 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
   import Icon from "./Icon.svelte";
 
-  let { selected = $bindable(), fleets, open }: {
-    selected: string; fleets: Conversation[]; open: (thread: Conversation) => void;
-  } = $props();
+  let { selected = $bindable(), fleets, open, destination, caption }:
+    FleetFinder & { selected: string; caption: string } = $props();
 
   let name = $state("");
   let venue = $state(PUBLIC_VENUE_ID);
@@ -80,16 +78,16 @@
 
 {#if selected}
   <p tabindex="-1" bind:this={status} role="status">
-    {#if mesh}<strong>{mesh.label}</strong> is on. {results.length ? "These fleets are visible in Chat." : "No other fleets are visible yet."}
+    {#if mesh}<strong>{mesh.label}</strong> is on. {results.length ? `These fleets are visible in ${destination}.` : "No other fleets are visible yet."}
     {:else}Waiting for the mesh to come online…{/if}
   </p>
   {#if results.length}
     <div class="list">
-      {#each results as thread (thread.key)}
+      {#each results as fleet (fleet.key)}
         <div class="row">
-          <span class="initials">{thread.title.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()}</span>
-          <div><strong>{thread.title}{thread.hint ? ' · ' + thread.hint : ''}</strong><small>{thread.peers.length} {thread.peers.length === 1 ? "device" : "devices"}</small></div>
-          <button class="btn small" onclick={() => open(thread)}>Open chat</button>
+          <span class="initials">{fleet.title.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()}</span>
+          <div><strong>{fleet.title}{fleet.hint ? ' · ' + fleet.hint : ''}</strong><small>{fleet.peers.length} {fleet.peers.length === 1 ? "device" : "devices"}</small></div>
+          <button class="btn small" onclick={() => open(fleet.key)}>{caption}</button>
         </div>
       {/each}
     </div>

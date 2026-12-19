@@ -3,7 +3,7 @@
   import { clipboardWrite, sharingConnection } from "../../tauri";
   import { useSupportNumber } from "../../support-number.svelte";
   import { onMount, tick, untrack } from "svelte";
-  import type { Conversation } from "../../chat";
+  import type { FleetFinder } from "../../fleet-finder";
   import Icon from "./Icon.svelte";
   import FleetMesh from "./FleetMesh.svelte";
 
@@ -11,7 +11,7 @@
     close: () => void;
     proceed: (id: string) => void;
     caption: string;
-    finder?: { fleets: Conversation[]; open: (thread: Conversation) => void };
+    finder?: FleetFinder;
   } = $props();
 
   type Page = "find" | "number" | "mesh";
@@ -92,7 +92,7 @@
     </button>
     <small class="permissions"><Icon name="lock" size={15}/>Files and remote control still require permission.</small>
   {:else if page === "mesh" && finder}
-    <FleetMesh {...finder} bind:selected={selectedMesh}/>
+    <FleetMesh {...finder} {caption} bind:selected={selectedMesh}/>
   {:else if connected}
     <h3>Connected to {connected.remote.name}</h3>
     <p>You can chat and see each other in Devices. Choose what to share in Sharing.</p>

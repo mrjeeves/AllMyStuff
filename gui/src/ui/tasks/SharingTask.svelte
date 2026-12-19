@@ -15,7 +15,7 @@
 
   import ConnectFleet from "./ConnectFleet.svelte";
 
-  let connecting = $state(false);
+  let connecting = $state<"find" | "requests" | null>(null);
   let { initial }: { initial?: Item } = $props();
   const number = useSupportNumber();
   const fleetRequest = $derived(app.taskLocation.selected?.startsWith("share-fleet:")
@@ -49,6 +49,11 @@
     searching="";
     more=expanded=notice="";
     removing=false;
+  }
+  function showFleet(id: string) {
+    showDismissed(false);
+    selected = id;
+    connecting = null;
   }
   async function visibility(groups: Group[]) {
     if (dirty) return;
@@ -87,12 +92,18 @@
   }
   // An incoming-only fleet can leave the list without blocking a future
   // outgoing share. Search still finds available recipients on the mesh.
-  function inDirectory(c: Connection) {
-    if (dismissed) return c.dismissed.length > 0;
+  function listed(c: Connection) {
     if (c.link || c.incoming.length || c.outgoing.length) return true;
     if (c.id === fleetRequest || c.partners.some(p => p.id === initial?.partner)) return true;
-    return c.targets.length > 0 && (!c.dismissed.length || !!searching.trim());
+    return c.targets.length > 0 && !c.dismissed.length;
   }
+  function inDirectory(c: Connection) {
+    return dismissed ? c.dismissed.length > 0 : listed(c) || (c.targets.length > 0 && !!searching.trim());
+  }
+  const finderFleets = $derived(connections.filter(c => c.id !== "mine" && listed(c)).map(c => ({
+    key: c.id, title: c.name, hint: directory.hints.get(c.id),
+    peers: c.devices.map(d => ({id:d.id, online:!!d.node?.online})),
+  })));
   const filtered = $derived(connections.filter(inDirectory).filter(c => [c.name, directory.hints.get(c.id), c.link?.number, ...c.devices.map(d => d.node ? displayName(d.node) : d.label),
     ...c.partners.map(p => p.name),
     ...[...(dismissed ? [] : c.outgoing),...received(c)].flatMap(g => [labelFor(g.source),...g.items.map(i => i.label)])]
@@ -236,10 +247,8 @@
 {/snippet}
 
 {#if connecting}
-  <ConnectFleet caption="Show fleet" close={()=>connecting=false} proceed={id=>{
-    searching="";
-    selected="direct:"+id;
-  }}/>
+  <ConnectFleet caption="Show fleet" close={()=>connecting=null} proceed={id=>showFleet("direct:"+id)}
+    finder={connecting==="find" ? {destination:"Sharing", fleets:finderFleets, open:showFleet} : undefined}/>
 {/if}
 <div id="ams-inline-sharing">
   <header class="bar">
@@ -253,7 +262,7 @@
       <button class="pill archive" class:active={dismissed} aria-pressed={dismissed} disabled={dirty}
         onclick={()=>showDismissed(!dismissed)}>{dismissed ? "Back to Sharing" : "Dismissed ("+hiddenCount+")"}</button>
     {/if}
-    <button class="pill" disabled={dirty} onclick={()=>connecting=true}>
+    <button class="pill" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting=app.direct.requests.length ? "requests" : "find"}>
       <Icon name="add" />{app.direct.requests.length ? "Connection requests (" + app.direct.requests.length + ")" : "Connect a fleet"}
     </button>
   </header>
@@ -332,7 +341,7 @@
                   <small>Manage on {labelFor(link.local.anchor)}</small>
                 {/if}
               {:else}
-                <button class="txt" disabled={dirty} onclick={()=>connecting=true}>Connect a fleet</button>
+                <button class="txt" disabled={dirty} aria-haspopup="dialog" onclick={()=>connecting="find"}>Connect a fleet</button>
               {/if}
             </div>
             {#each routes as network}

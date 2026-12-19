@@ -125,6 +125,67 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     assert.deepEqual(errors, []);
   });
 
+  await t.test("device cards preview unsaved appearance and restore on cancel", async t => {
+    const view = await browser.newPage({ viewport: { width: 1200, height: 820 } });
+    t.after(() => view.close());
+    view.on("pageerror", error => errors.push(error.message));
+    await view.goto(server.resolvedUrls.local[0]);
+    await view.getByRole("button", { name: "This Device", exact: true }).click();
+    const card = view.locator("section.identity");
+    const picker = view.getByRole("dialog", { name: "Device appearance" });
+    const stored = () => view.evaluate(() => JSON.parse(localStorage.getItem("ams.device-art.v1.this")));
+    const machine = card.locator("button.machine");
+    const original = await machine.innerHTML();
+    await machine.click();
+    await picker.getByRole("button", { name: "Phone", exact: true }).click();
+    assert.notEqual(await machine.innerHTML(), original);
+    await picker.getByLabel("Color #26bde5", { exact: true }).click();
+    await picker.getByLabel("Trim #ed569e", { exact: true }).click();
+    await card.locator('.machine svg[stroke="#ed569e"] stop[stop-color="#26bde5"]').first().waitFor({ state: "attached" });
+    assert.equal(await stored(), null);
+    await view.keyboard.press("Escape");
+    await view.locator('dialog[aria-label="Device appearance"]').waitFor({ state: "detached" });
+    assert.equal(await machine.innerHTML(), original);
+    assert.equal(await stored(), null);
+
+    await view.locator('button[title="Devices"]').click();
+    const node = view.locator('.node[data-node-id="this"]');
+    await node.locator("button.avatar").click();
+    await picker.getByLabel("Color #26bde5", { exact: true }).click();
+    assert.equal(await node.evaluate(el => el.style.getPropertyValue("--tint")), "#26bde5");
+    assert.equal(await view.locator('.node:not([data-node-id="this"])[style*="#26bde5"]').count(), 0);
+    await picker.getByRole("button", { name: "Done" }).click();
+    await picker.waitFor({ state: "hidden" });
+    assert.equal((await stored()).color, "#26bde5");
+    assert.equal(await node.evaluate(el => el.style.getPropertyValue("--tint")), "#26bde5");
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test("Sharing and Chat offer the same fleet finder and Sharing opens the selected fleet", async t => {
+    const view = await browser.newPage();
+    t.after(() => view.close());
+    view.on("pageerror", error => errors.push(error.message));
+    await view.goto(server.resolvedUrls.local[0]);
+    await view.locator('button[title="Sharing"]').click();
+    await view.locator("#ams-inline-sharing .bar").getByRole("button", { name: "Connect a fleet" }).click();
+    const dialog = view.locator("dialog[open]");
+    const choices = await dialog.locator(".choice strong").allTextContents();
+    assert.deepEqual(choices, ["Connect by number", "Turn on or join a mesh"]);
+    await dialog.getByText("Connect by number").click();
+    await dialog.getByLabel("Their Connect Number").waitFor();
+    await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.getByText("Turn on or join a mesh").click();
+    await dialog.getByText("Work", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Show fleet" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.match(await view.locator("#ams-inline-sharing .panel .who").innerText(), /Alex/);
+    await view.locator('button[title="Chat"]').first().click();
+    await view.getByRole("button", { name: "Chat options" }).click();
+    await view.locator(".options").getByRole("button", { name: "Connect a fleet" }).click();
+    assert.deepEqual(await dialog.locator(".choice strong").allTextContents(), choices);
+    assert.deepEqual(errors, []);
+  });
+
   await t.test("a returning user has Chat and groups without a saved Rooms directory", async () => {
     assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
     assert.equal(await graph.getByText("Legacy room").count(), 0);

@@ -29,7 +29,7 @@
         "Choose files or a folder, then select Share read-only. Keep this tab open while the other person downloads.",
         "Stop sharing ends access. They keep any copies they downloaded."
       ] : [
-        "In Sharing, choose the other person’s fleet. If it’s missing, use Connect a fleet and enter their Connect Number.",
+        "In Sharing, choose the other person’s fleet. If it’s missing, choose Connect a fleet to use their Connect Number or a shared mesh.",
         "Find the computer with your files. Open Folders and choose a folder or drive.",
         "Check what’s selected and choose Apply changes. This shares with every current and future device in that fleet."
       ],

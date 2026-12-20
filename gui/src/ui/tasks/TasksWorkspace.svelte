@@ -416,6 +416,8 @@
     return { destroy: () => listeners.abort() };
   }
 
+  const sidebarIcons = { home: "home", apps: "apps", devices: "monitorPhone", sharing: "people" };
+
   function keyboard(e: KeyboardEvent) {
     if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
       if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton?.focus();
@@ -454,7 +456,7 @@
     {#each primaryTasks as section}
       <button aria-current={(inApp ? "apps" : page) === section ? "page" : undefined} aria-label={pages[section]}
         title={pages[section]} onclick={() => { expanded=false; navigate(section); }}>
-        <Icon name={section} /><span>{pages[section]}</span>
+        <Icon name={sidebarIcons[section]} /><span>{pages[section]}</span>
         {#if section === "apps" && inbox.total}
           <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
         {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}

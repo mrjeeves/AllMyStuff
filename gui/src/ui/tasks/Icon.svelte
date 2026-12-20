@@ -13,6 +13,7 @@
     performance: "M2 12h5l3-8 4 16 3-8h5",
     agents: "M10 3c.6 6.3 2.7 8.4 9 9-6.3.6-8.4 2.7-9 9-.6-6.3-2.7-8.4-9-9 6.3-.6 8.4-2.7 9-9ZM19 1v6m-3-3h6m-2 13v4m-2-2h4",
     devices: "M4 3h6v5H4z M15 3h5v5h-5z M9 16h6v5H9z M7 8v4h10V8 M12 12v4",
+    monitorPhone: "M19 5.5V4.7A1.7 1.7 0 0 0 17.3 3H3.2a1.7 1.7 0 0 0-1.7 1.7v9.6A1.7 1.7 0 0 0 3.2 16H11 M8.5 16v4H5m3.5 0H11 M15.5 8h5.5a1.5 1.5 0 0 1 1.5 1.5V20a1.5 1.5 0 0 1-1.5 1.5h-5.5A1.5 1.5 0 0 1 14 20V9.5A1.5 1.5 0 0 1 15.5 8Z M17.5 18.5H19",
     remote: "M2 4h20v13H2z M12 17v4m-5 0h10",
     call: "M7 3H4a2 2 0 0 0-2 2c1 9 8 16 17 17a2 2 0 0 0 2-2v-3l-5-2-2 2a17 17 0 0 1-7-7l2-2z",
     upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
@@ -64,5 +65,16 @@
 
 <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === "keypad" ? 3.6 : 1.8}
   stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">
-  <path d={paths[aliases[name] ?? name]} />
+  {#if name === "people"}
+    <g fill="currentColor" stroke="none">
+      <g opacity=".65">
+        <circle cx="16" cy="6.8" r="3.7" />
+        <path d="M9 16.8c0-3.1 3.4-5.1 7-5.1s7 2 7 5.1c0 1-.6 1.5-1.6 1.5H10.6c-1 0-1.6-.5-1.6-1.5Z" />
+      </g>
+      <circle cx="8.5" cy="8.8" r="4" />
+      <path d="M1 19.4c0-3.3 3.6-5.4 7.5-5.4s7.5 2.1 7.5 5.4c0 1-.7 1.6-1.7 1.6H2.7C1.7 21 1 20.4 1 19.4Z" />
+    </g>
+  {:else}
+    <path d={paths[aliases[name] ?? name]} />
+  {/if}
 </svg>

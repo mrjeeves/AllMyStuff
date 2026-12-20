@@ -1,5 +1,9 @@
 # AllMyStuff Apps
 
+This guide covers the current launcher and its three example views. See
+[Apps as interfaces](APP-MODEL.md) for the proposed browser and binary
+clients, server connections and file shares.
+
 Open **Apps** in the sidebar. Built-in apps, installed apps and groups share
 the same pages. Swipe sideways, click a page dot or use the arrows to see
 more. With a tile focused, the left and right arrow keys change pages.
@@ -161,7 +165,8 @@ mappings and server grants remain separately managed.
 
 ## Share a service
 
-Expose the intended service in **Apps → Services** first. In **Create app**,
+Expose the intended service in **Apps → Tools → Services** first, or open
+**Services** wherever you’ve placed it. In **Create app**,
 choose **Service client**, give it a name and select the service on one of
 your devices. Choose **Review app** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.

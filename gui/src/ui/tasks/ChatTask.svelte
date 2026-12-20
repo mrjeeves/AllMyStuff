@@ -162,10 +162,17 @@
         return p.online && ((features?.length && !features.includes(FEATURE_CHAT)) || (inbox.encryptedChat && !inbox.securePeers.includes(p.id)));
       })
     : []);
+  export function back() {
+    if (detailsOpen) { detailsOpen = false; return true; }
+    if (!expanded) return false;
+    expanded = false;
+    menu = false;
+    return true;
+  }
   const call = $derived(app.calls.find(c => c.thread === key));
 
   $effect(()=>{
-    if(!inbox.jumpTo && !group && !current && rows.length && !query && !within && filter==="All") {
+    if(!inbox.jumpTo && !app.taskLocation.selected && !group && !current && rows.length && !query && !within && filter==="All") {
       const first=rows[0];
       untrack(()=>void inbox.select(first));
     }
@@ -174,18 +181,19 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || app.taskLocation.selected || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
-    const key=inbox.jumpTo;
+    const key=inbox.jumpTo || app.taskLocation.selected;
     if (!key) return undefined;
     const row=inbox.threads.find(t=>t.key===key);
-    if (!row && app.browserWorkspace) return;
+    if (!row && (app.browserWorkspace || app.taskLocation.selected)) return;
     untrack(()=>{
       inbox.jumpTo="";
+      if (app.taskLocation.page === "rooms") app.taskLocation.selected = undefined;
       if (row) {query="";connecting=null;void choose(row);}
     });
     return undefined;
@@ -214,6 +222,7 @@
   }
   async function choose(t:Conversation){
     inbox.jumpTo="";
+    app.taskLocation.selected=undefined;
     firstUnread=inbox.unread[t.key]?String(inbox.unread[t.key]):"";
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
     if(t.key===inbox.selected && inbox.around)await inbox.jump();

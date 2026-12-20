@@ -223,6 +223,7 @@ pub struct Mesh {
     service_profiles: ServiceProfiles,
     hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
+    apps: apps::Library,
     /// Fleet-wide operational storage allocation and durability policy. This
     /// is intentionally separate from canvas layout metadata.
     storage_plan: StoragePlanStore,
@@ -2402,6 +2403,8 @@ async fn paced_gap(gap: std::time::Duration) {
     }
 }
 
+mod apps;
+
 impl Mesh {
     pub fn new(client: Arc<ControlClient>, sink: Arc<dyn UiSink>) -> Arc<Self> {
         // Shallow queues both: at most a few frames in flight, so a slow
@@ -2469,6 +2472,7 @@ impl Mesh {
             storage_plan: StoragePlanStore::load(),
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
+            apps: apps::Library::default(),
             drive_mounts: DriveMounts::new(),
             smb_hosts: crate::smb_drives::SmbHosts::default(),
             drive_pull_tokens: Mutex::new(HashMap::new()),
@@ -5309,6 +5313,7 @@ impl Mesh {
                             return;
                         }
                         self.ownership_check(Some(&from), Some(&network)).await;
+                        self.probe_apps(&from, &network, true).await;
                         self.sync_files_canvas_to(&from, &network).await;
                         self.sync_storage_plan_to(&from, &network).await;
                         // (The old "re-beacon the help room at whoever just
@@ -5321,6 +5326,7 @@ impl Mesh {
                         // keep the same boot id. Probe with one tiny digest so
                         // patches lost during that partition still heal without
                         // repeatedly shipping the whole canvas.
+                        self.probe_apps(&from, &network, false).await;
                         self.probe_files_canvas_to(&from, &network).await;
                         self.probe_storage_plan_to(&from, &network).await;
                     }
@@ -6058,6 +6064,7 @@ impl Mesh {
                     MediaPayload::Site(frame) => self.handle_site_frame(&from, frame),
                 }
             }
+            apps::CHANNEL => self.receive_apps(&from, &network, payload).await,
             CHANNEL_FILES_CANVAS => {
                 // This is fleet state, never ordinary-mesh or person-share
                 // state. The closed network plus signed-roster gate is the
@@ -14583,6 +14590,7 @@ impl Mesh {
             CHANNEL_MEDIA,
             CHANNEL_ROOMS,
             CHANNEL_FILES_CANVAS,
+            apps::CHANNEL,
             CHANNEL_FLEET_STORAGE,
             // CEC Support rides the same engine on its own channels; subscribing
             // everywhere is harmless (they're empty on non-CEC meshes) and means

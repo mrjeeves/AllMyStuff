@@ -1,0 +1,198 @@
+import { neighbors, type Installation } from "./fleet-apps";
+
+export type Action = "host" | "join" | "match";
+export type RoomState = {
+  status: string;
+  code?: string;
+  review?: string;
+  connected: number;
+  members: number;
+  lines: string[];
+  ended: boolean;
+};
+type Link = { pc: RTCPeerConnection; channel?: RTCDataChannel };
+
+// One foreground session per view. The coordinator exchanges SDP after
+// approval. Only this text protocol runs on the resulting data channels.
+export function connectRoom(
+  record: Installation,
+  action: Action,
+  code: string,
+  changed: (state: RoomState) => void
+) {
+  const ws = new WebSocket(record.app.signal!);
+  const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
+  const links = new Map<string, Link>(),
+    seen = new Set<string>();
+  let me = "",
+    accepted = false,
+    members: string[] = [];
+  function update() {
+    state.connected = [...links.values()].filter((l) => l.channel?.readyState === "open").length;
+    state.members = members.length;
+    changed({ ...state });
+  }
+  function close(reason: string) {
+    if (state.ended) return;
+    state.ended = true;
+    ws.close();
+    for (const link of links.values()) link.pc.close();
+    links.clear();
+    members = [];
+    state.review = state.code = undefined;
+    state.status = reason;
+    update();
+  }
+  function signal(message: object) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
+  }
+  function forward(id: string, text: string, source?: Link) {
+    if (
+      state.ended ||
+      seen.has(id) ||
+      typeof id !== "string" ||
+      !/^[a-f0-9-]{36}$/.test(id) ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      text.length > 500
+    )
+      return;
+    seen.add(id);
+    if (seen.size > 1024) seen.delete(seen.values().next().value!);
+    state.lines = [...state.lines.slice(-99), (source ? "Peer · " : "You · ") + text];
+    const message = JSON.stringify({ id, text });
+    for (const link of links.values()) {
+      const ch = link.channel;
+      if (link !== source && ch?.readyState === "open" && ch.bufferedAmount < 65536) ch.send(message);
+    }
+    update();
+  }
+  function attach(link: Link, channel: RTCDataChannel) {
+    if (link.channel || channel.label !== "text") return channel.close();
+    link.channel = channel;
+    channel.onopen = channel.onclose = update;
+    channel.onmessage = (event) => {
+      if (typeof event.data !== "string" || event.data.length > 4096) return;
+      try {
+        const { id, text } = JSON.parse(event.data);
+        forward(id, text, link);
+      } catch {
+        /* Ignore unsupported frames. */
+      }
+    };
+  }
+  async function describe(to: string, link: Link, kind: "offer" | "answer") {
+    const pc = link.pc;
+    await pc.setLocalDescription(kind === "offer" ? await pc.createOffer() : await pc.createAnswer());
+    // Exchange one complete description, including gathered candidates.
+    if (pc.iceGatheringState !== "complete")
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        pc.onicegatheringstatechange = () => {
+          if (pc.iceGatheringState === "complete") {
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+      });
+    if (links.get(to) === link) signal({ type: "signal", to, kind, sdp: pc.localDescription?.sdp });
+  }
+  function failed() {
+    close("Could not connect. Check network reachability and try again.");
+  }
+  function reconcile() {
+    const wanted = neighbors(members, me, record.mode);
+    for (const [peer, link] of links)
+      if (!wanted.includes(peer)) {
+        links.delete(peer);
+        link.pc.close();
+      }
+    for (const peer of wanted) {
+      if (links.has(peer)) continue;
+      const pc = new RTCPeerConnection({ iceServers: record.app.stun ? [{ urls: record.app.stun }] : [] });
+      const link: Link = { pc };
+      links.set(peer, link);
+      pc.onconnectionstatechange = () => {
+        if (links.get(peer) === link && pc.connectionState === "failed") failed();
+      };
+      if (me < peer) {
+        attach(link, pc.createDataChannel("text"));
+        void describe(peer, link, "offer").catch(() => {
+          if (links.get(peer) === link) failed();
+        });
+      } else pc.ondatachannel = (event) => attach(link, event.channel);
+    }
+    state.status = members.length > 1 ? "Room open" : "Waiting for a peer…";
+    update();
+  }
+  ws.onopen = () => signal({ type: action, app: record.app.id, mode: record.mode, code });
+  ws.onclose = () => close("Session ended or unavailable. Check the app, mode and number.");
+  ws.onerror = () => close("Could not reach the signaling server.");
+  ws.onmessage = async (event) => {
+    if (state.ended) return;
+    try {
+      if (typeof event.data !== "string" || event.data.length > 32768) return failed();
+      const msg = JSON.parse(event.data);
+      if (msg.type === "review" && typeof msg.id === "string") {
+        state.review = msg.id;
+        state.status = msg.match ? "Match found" : "Join request";
+        accepted = false;
+      } else if (msg.type === "waiting") state.status = "Looking for a match…";
+      else if (msg.type === "cancelled") {
+        state.review = undefined;
+        accepted = false;
+        state.status = "Request ended";
+      } else if (msg.type === "joined") {
+        const list = msg.members;
+        if (
+          !Array.isArray(list) ||
+          list.length > 8 ||
+          !list.includes(msg.me) ||
+          new Set(list).size !== list.length ||
+          list.some((id) => typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) ||
+          (me && me !== msg.me) ||
+          (!me && action !== "host" && !accepted) ||
+          (action === "host" && (!me ? list.length !== 1 : !accepted))
+        )
+          return failed();
+        me = msg.me;
+        members = list;
+        accepted = false;
+        state.review = undefined;
+        state.code = typeof msg.code === "string" && /^\d{9}$/.test(msg.code) ? msg.code : undefined;
+        reconcile();
+        return;
+      } else if (msg.type === "left") {
+        members = members.filter((id) => id !== msg.peer);
+        if (action === "match") return close("The other participant left.");
+        reconcile();
+        return;
+      } else if (msg.type === "signal") {
+        const link = links.get(msg.from);
+        if (!link || typeof msg.sdp !== "string" || msg.kind !== (me < msg.from ? "answer" : "offer")) return;
+        await link.pc.setRemoteDescription({ type: msg.kind, sdp: msg.sdp });
+        if (msg.kind === "offer") await describe(msg.from, link, "answer");
+      }
+      update();
+    } catch {
+      failed();
+    }
+  };
+  update();
+  return {
+    answer(yes: boolean) {
+      if (!state.review) return;
+      accepted = yes;
+      signal({ type: yes ? "accept" : "decline", id: state.review });
+      state.review = undefined;
+      state.status = yes ? "Waiting for approval…" : "Declined";
+      update();
+    },
+    send(text: string) {
+      if (state.connected) forward(crypto.randomUUID(), text);
+    },
+    leave() {
+      close("Left room");
+    },
+  };
+}

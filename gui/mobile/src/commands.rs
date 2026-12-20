@@ -26,6 +26,32 @@ fn engine_of(app: &tauri::AppHandle) -> Option<std::sync::Arc<crate::engine::Eng
     app.state::<crate::engine::EngineState>().engine().ok()
 }
 
+#[tauri::command]
+pub async fn app_library_snapshot(
+    scope: String,
+    state: tauri::State<'_, crate::engine::EngineState>,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request("app_library_snapshot", json!({"scope":scope}))
+        .await
+}
+
+#[tauri::command]
+pub async fn app_library_apply(
+    scope: String,
+    state: tauri::State<'_, crate::engine::EngineState>,
+    mutations: Value,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request(
+            "app_library_apply",
+            json!({"scope":scope, "mutations": mutations }),
+        )
+        .await
+}
+
 // ---- live mesh (presence + routing) ------------------------------------
 
 #[tauri::command]

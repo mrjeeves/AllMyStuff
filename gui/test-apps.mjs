@@ -1,0 +1,195 @@
+// Run against the GUI preview (pnpm dev). No native daemon or live fleet.
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+import { once } from "node:events";
+import { serve } from "./examples/app-rooms/server.mjs";
+const base = process.env.AMS_PREVIEW ?? "http://127.0.0.1:5198/";
+const browser = await chromium.launch(
+  process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "msedge" }
+);
+const coordinator = serve(0);
+await once(coordinator, "listening");
+const errors = [];
+const button = (page, name) => page.getByRole("button", { name, exact: true }).first();
+const click = (page, name) => button(page, name).click();
+const open = (page, name) => page.locator(".tile").filter({ hasText: name }).click();
+async function view(mobile) {
+  const page = await browser.newPage(
+    mobile
+      ? { viewport: { width: 390, height: 844 }, userAgent: "Android Mobile", isMobile: true, hasTouch: true }
+      : { viewport: { width: 1090, height: 780 } }
+  );
+  page.setDefaultTimeout(10000);
+  page.on("pageerror", (e) => {
+    console.error(e);
+    errors.push(e.message);
+  });
+  await page.goto(base);
+  await click(page, "Apps");
+  await page.locator(".tile").first().waitFor();
+  assert.equal(await page.locator(".tile").count(), 7);
+  assert.deepEqual(
+    await page
+      .locator("nav[aria-label=Tasks] button")
+      .evaluateAll((nodes) => nodes.map((b) => b.getAttribute("aria-label"))),
+    ["Overview", "Apps", "Devices", "Sharing"]
+  );
+  return page;
+}
+async function screenshot(page, label) {
+  if (process.env.AMS_SHOTS) await page.screenshot({ path: process.env.AMS_SHOTS + "/" + label + ".png" });
+}
+async function install(page, definition) {
+  await click(page, "Install app");
+  await page.locator("dialog textarea").fill(JSON.stringify(definition));
+  await click(page, "Review invitation");
+  await click(page, "Add to User apps");
+}
+try {
+  const a = await view(false),
+    b = await view(true);
+  await click(a, "Install app");
+  await a.getByPlaceholder("Studio checklist").fill("Studio notes");
+  await click(a, "Review app");
+  await click(a, "Add to User apps");
+  await open(a, "Studio notes");
+  await a.getByLabel("New item").fill("Check the lights");
+  await click(a, "Add");
+  await a.getByText("Check the lights").waitFor();
+  await click(a, "Back");
+  await screenshot(a, "apps");
+  await click(a, "Share app");
+  await a.locator("dialog .choice").first().click();
+  await a.locator("dialog .choice").filter({ hasText: "Install a copy" }).click();
+  const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
+  assert.equal(copy.type, "copy");
+  assert.ok(!JSON.stringify(copy).includes("Check the lights"));
+  await click(a, "Close");
+  await screenshot(b, "mobile");
+  for (const name of [
+    "Chat",
+    "Files & drives",
+    "Services",
+    "Support",
+    "Terminal",
+    "Performance",
+    "Remote control",
+  ]) {
+    await open(b, name);
+    await b.locator(".app-title strong").filter({ hasText: name }).waitFor();
+    await click(b, "Back");
+    await b.locator(".tile").first().waitFor();
+  }
+  await open(a, "Studio notes");
+  await a.getByRole("checkbox", { name: "Check the lights" }).check();
+  await click(a, "Back");
+  await a.reload();
+  await open(a, "Studio notes");
+  assert.ok(await a.getByRole("checkbox", { name: "Check the lights" }).isChecked());
+  await click(a, "Back");
+  await install(b, copy);
+  await open(b, "Studio notes");
+  await b.getByText("Your fleet’s list is empty.").waitFor();
+  await b.goBack();
+  await b.locator(".tile").first().waitFor();
+  const binding = { host: "offline-host", site: "tcp:3000" };
+  for (const type of ["client", "hosted"]) {
+    const service = { format: "ams.app/v1", id: "studio." + type, name: "Studio " + type, view: "service" };
+    await click(a, "Install app");
+    await a
+      .locator("dialog textarea")
+      .fill(JSON.stringify({ format: "ams.invite/v1", type, app: service, binding }));
+    await click(a, "Review invitation");
+    await click(a, type === "client" ? "Install client" : "Add hosted app");
+    await open(a, service.name);
+    await a.getByText("Server unavailable.", { exact: false }).waitFor();
+    const draft = a.getByLabel("Draft on this device");
+    if (type === "client") {
+      await draft.fill("Offline notes");
+      await click(a, "Back");
+      await open(a, service.name);
+      assert.equal(await draft.inputValue(), "Offline notes");
+    } else assert.equal(await draft.count(), 0);
+    await click(a, "Back");
+  }
+  const room = {
+    format: "ams.app/v1",
+    id: "studio.room",
+    name: "Studio room",
+    view: "room",
+    signal: "ws://127.0.0.1:" + coordinator.address().port,
+  };
+  for (const page of [a, b]) {
+    await install(page, room);
+    await open(page, room.name);
+    await click(page, "Find a match");
+  }
+  await click(a, "Accept");
+  assert.equal(await a.getByLabel("Message", { exact: true }).count(), 0);
+  await click(b, "Accept");
+  await a.getByLabel("Message", { exact: true }).fill("Are we connected?");
+  await click(a, "Send");
+  await b.getByText("Peer · Are we connected?").waitFor();
+  await click(b, "Leave");
+  await click(a, "Create room");
+  const code = await a.locator("h2 strong").innerText();
+  await b.getByLabel("Connection number").fill(code);
+  await click(b, "Join");
+  await click(a, "Accept");
+  await click(b, "Accept");
+  await b.getByLabel("Message", { exact: true }).fill("Ready");
+  await click(b, "Send");
+  await a.getByText("Peer · Ready").waitFor();
+  await screenshot(b, "room");
+  await click(a, "Leave");
+  // Couple two IndexedDB libraries with an in-memory fleet transport. The
+  // anonymous session above uses real WebRTC and a loopback coordinator.
+  const sync = await a.evaluate(async () => {
+    const { createBrowserApps } = await import("/src/browser/browser-apps.ts");
+    const instances = {};
+    const scope = "test-a";
+    const message = { id: "notes", kind: "preference", value: "one", deleted: false };
+    const read = (peer, network = scope) => instances[peer].commands.app_library_snapshot({ scope: network });
+    const edit = (peer, change) => instances[peer].commands.app_library_apply({ scope, mutations: [change] });
+    const wait = async (peer, predicate) => {
+      for (let tries = 0; tries < 100; tries++) {
+        if (predicate(await read(peer))) return;
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      throw Error("Did not converge");
+    };
+    for (const me of ["one", "two"]) {
+      instances[me] = createBrowserApps(me, (other, channel, payload) =>
+        instances[other].receive(me, channel, payload)
+      );
+      instances[me].reconcile(scope, []);
+    }
+    await edit("one", message);
+    instances.one.reconcile(scope, ["two"]);
+    instances.two.reconcile(scope, ["one"]);
+    await wait("two", (records) => records[0]?.value === "one");
+    await edit("two", { ...message, deleted: true, value: null });
+    await wait("one", (records) => records[0]?.deleted);
+    instances.one.reconcile("test-b", []);
+    let rejected = false;
+    try {
+      await edit("one", message);
+    } catch {
+      rejected = true;
+    }
+    return [rejected, (await read("one", "test-b")).length];
+  });
+  assert.deepEqual(sync, [true, 0]);
+  assert.deepEqual(errors, []);
+  console.log("Launcher, checklist persistence, mobile navigation, matchmaking and number join passed");
+} catch (error) {
+  for (const [i, context] of browser.contexts().entries())
+    for (const page of context.pages()) {
+      await screenshot(page, "failed-" + i);
+      console.log((await page.locator("body").innerText()).slice(-650));
+    }
+  throw error;
+} finally {
+  await browser.close();
+  coordinator.close();
+}

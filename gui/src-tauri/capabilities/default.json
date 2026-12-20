@@ -4,6 +4,7 @@
   "description": "Default capabilities for the AllMyStuff GUI (the main window and every per-machine console, terminal and files window, each room call window, each video-popout window, the CEC Console window, and each per-customer CEC chat window)",
   "windows": [
     "main",
+    "ams-app-*",
     "console-*",
     "terminal-*",
     "files-*",

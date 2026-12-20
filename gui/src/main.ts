@@ -1,5 +1,8 @@
 import { mount, tick } from "svelte";
 import App from "./ui/App.svelte";
+import { app as workspace } from "./store.svelte";
+import { isTauri, isMobile } from "./tauri";
+import { pages, type TaskLocation } from "./task-navigation";
 import { frame } from "./window-frame.svelte";
 import "./app.css";
 
@@ -44,7 +47,14 @@ try {
   app = mount(App, { target: document.getElementById("app")! });
   // The native launcher keeps new windows hidden until their app has mounted.
   // A native HWND alone can survive a failed or terminated webview renderer.
-  void tick().then(() => {
+  void tick().then(async () => {
+    if (isTauri() && !isMobile() && (workspace.appWindow || !location.search)) {
+      const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+      await getCurrentWebviewWindow().listen<TaskLocation>("allmystuff://app-view", ({ payload }) => {
+        if (!payload || !Object.hasOwn(pages, payload.page)) return;
+        workspace.showTask({ page: payload.page, filter: payload.filter ?? undefined, selected: payload.selected ?? undefined });
+      });
+    }
     (window as Window & { __ALLMYSTUFF_READY__?: boolean }).__ALLMYSTUFF_READY__ = true;
   });
 } catch (e) {

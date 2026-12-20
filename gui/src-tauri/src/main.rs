@@ -370,6 +370,72 @@ async fn traffic_capture(
     state.traffic_capture.request(action).await
 }
 
+// App webviews load only bundled AMS code. No manifest controls the URL,
+// native window label prefix, privileged commands or taskbar identity.
+#[tauri::command]
+async fn launch_app_view(
+    app: tauri::AppHandle,
+    page: String,
+    filter: Option<String>,
+    selected: Option<String>,
+    inline: bool,
+) -> Result<(), String> {
+    let (title, identity) = match page.as_str() {
+        "rooms" => ("Chat", "works.allmystuff.inbox"),
+        "files" => ("Files & drives", AUMID_FILES),
+        "sites" => ("Services", "works.allmystuff.sites"),
+        "remote" => ("Remote control", AUMID_CONSOLE),
+        "support" => ("Support", AUMID_CEC),
+        "terminal" => ("Terminal", AUMID_TERMINAL),
+        "userApp" => ("User app", "works.allmystuff.apps"),
+        "home" | "apps" | "devices" | "sharing" | "networking" | "device" => ("", ""),
+        _ => return Err("Unknown app".into()),
+    };
+    let mut label = format!("ams-app-{page}");
+    if page == "userApp" {
+        let id = selected.as_deref().unwrap_or_default();
+        if id.is_empty()
+            || id.len() > 80
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err("Invalid app id".into());
+        }
+        label.push('-');
+        label.push_str(id);
+    }
+    let destination = if title.is_empty()
+        || (inline
+            && app.get_webview_window(&label).is_none()
+            && app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_visible().unwrap_or(false)))
+    {
+        show_main_window(&app);
+        "main"
+    } else {
+        open_secondary_window(
+            &app,
+            &label,
+            format!("index.html?ams-app={page}"),
+            &format!("{title} · AllMyStuff"),
+            (990.0, 720.0),
+            (360.0, 340.0),
+            identity,
+        )
+        .await?;
+        &label
+    };
+    // main.ts registers the receiver before signalling renderer readiness.
+    app.emit_to(
+        destination,
+        "allmystuff://app-view",
+        serde_json::json!({"page":page, "filter":filter, "selected":selected}),
+    )
+    .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 async fn open_performance_window(app: tauri::AppHandle) -> Result<(), String> {
     show_performance_window(&app, false).await
@@ -1599,6 +1665,31 @@ async fn files_namespace_list(
                 "limit": limit,
                 "expected_directory_version": expected_directory_version,
             }),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn app_library_snapshot(state: State<'_, AppState>, scope: String) -> Result<Value, String> {
+    state
+        .node
+        .request("app_library_snapshot", json!({ "scope": scope }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn app_library_apply(
+    state: State<'_, AppState>,
+    scope: String,
+    mutations: Vec<Value>,
+) -> Result<Value, String> {
+    state
+        .node
+        .request(
+            "app_library_apply",
+            json!({ "scope": scope, "mutations": mutations }),
         )
         .await
         .map_err(|e| e.to_string())
@@ -5748,7 +5839,12 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
     let show = MenuItemBuilder::with_id("show", "Show AllMyStuff").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quit AllMyStuff").build(app)?;
-    let menu = MenuBuilder::new(app).items(&[&show, &quit]).build()?;
+    let apps = MenuItemBuilder::with_id("apps", "Apps").build(app)?;
+    let chat = MenuItemBuilder::with_id("rooms", "Chat").build(app)?;
+    let services = MenuItemBuilder::with_id("sites", "Services").build(app)?;
+    let menu = MenuBuilder::new(app)
+        .items(&[&show, &apps, &chat, &services, &quit])
+        .build()?;
 
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("AllMyStuff")
@@ -5757,6 +5853,19 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => reveal_main_window(app),
+            page @ ("apps" | "rooms" | "sites") => {
+                let handle = app.clone();
+                let target = page.to_owned();
+                tauri::async_runtime::spawn(async move {
+                    let inline = target == "sites";
+                    if let Err(error) =
+                        launch_app_view(handle.clone(), target, None, None, inline).await
+                    {
+                        tracing::warn!(%error, "could not open tray app");
+                        reveal_main_window(&handle);
+                    }
+                });
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -6316,6 +6425,7 @@ fn main() {
             performance_pawnio,
             traffic_capture,
             open_performance_window,
+            launch_app_view,
             resize_performance_window,
             open_performance_destination,
             fleetfiles_logical_list,
@@ -6373,6 +6483,8 @@ fn main() {
             files_namespace_adopt,
             files_namespace_mutate,
             files_namespace_list,
+            app_library_snapshot,
+            app_library_apply,
             files_canvas_snapshot,
             files_canvas_status,
             files_canvas_apply,

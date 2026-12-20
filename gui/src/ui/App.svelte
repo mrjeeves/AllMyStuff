@@ -92,7 +92,8 @@
   const toolboxParams = new URLSearchParams(window.location.search);
   const toolboxTarget = isTauri() ? toolboxParams.get("toolbox") : null;
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
-  const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
+  const appTarget = app.appWindow;
+  const mainWindow = !(appTarget || consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow && !app.browserWorkspace) app.restoreWorkspace();
   $effect(() => {
@@ -106,9 +107,9 @@
     }
   });
   onMount(() => mainWindow ? startNotifications() : undefined);
-  onMount(() => mainWindow ? inbox.connect() : undefined);
+  onMount(() => mainWindow || appTarget === "rooms" ? inbox.connect() : undefined);
   $effect(() => {
-    if (!mainWindow) return;
+    if (!mainWindow && appTarget !== "rooms") return;
     void app.backendConnected;
     void app.localId;
     void app.fleetNetworkId;
@@ -254,7 +255,7 @@
     void appVersion().then((v) => {
       if (v) {
         version = v;
-        if (!app.browserWorkspace) void setWindowTitle(`AllMyStuff ${v}`);
+        if (mainWindow && !app.browserWorkspace) void setWindowTitle(`AllMyStuff ${v}`);
       }
     });
     if (app.browserWorkspace) return;
@@ -262,6 +263,7 @@
     // backend is here; otherwise the demo graph stands in so the app is
     // never empty.
     void app.init();
+    if (appTarget && appTarget !== "files") return;
     let mounted = true;
     filesStorageReady = true;
     let stopFleetStorage = () => {};
@@ -342,6 +344,7 @@
   <Toasts />
 {:else}
 <div class="shell" bind:this={shell} class:mobile-chat={isMobile() && taskPage === "rooms"} class:with-frame={frame.visible}>
+  {#if !appTarget && !(isMobile() && app.taskHistory.length)}
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       {#if navHidden}<button class="btn restore-rail" title="Show navigation" aria-label="Show navigation" onclick={() => navHidden = false}>↓</button>{/if}
@@ -424,6 +427,7 @@
       {/if}
     </div>
   </header>
+  {/if}
 
   <main class="stage">
     <TasksWorkspace bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
@@ -525,7 +529,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.settingsOpen || taskPage !== "support"}
+  {#if mainWindow && (app.settingsOpen || taskPage !== "support")}
     <CecApprovalPrompt />
   {/if}
   {#if app.browserScreen?.state === "requested"}

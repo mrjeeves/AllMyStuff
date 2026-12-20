@@ -8,6 +8,8 @@
   // Use the same desktop screenshots as the website’s full-size feature guides.
   const offers = {
     home: null,
+    apps: null,
+    userApp: null,
     remote: {
       image: "remote-control", left: 0.16, top: 0.092,
       title: "Reach this computer",

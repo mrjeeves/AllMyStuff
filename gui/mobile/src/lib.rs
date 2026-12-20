@@ -185,6 +185,8 @@ pub fn run() {
             scan_self,
             scan_full,
             client_log,
+            commands::app_library_snapshot,
+            commands::app_library_apply,
             commands::connect_route,
             commands::disconnect_route,
             commands::claim_node,

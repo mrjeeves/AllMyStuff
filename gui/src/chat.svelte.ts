@@ -178,7 +178,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();

@@ -1662,6 +1662,14 @@ pub async fn dispatch(
                 expected_directory_version,
             ))
         }
+        "app_library_snapshot" => {
+            json_result(mesh.app_library(try_arg!(arg(a, "scope")), None).await)
+        }
+        "app_library_apply" => {
+            let scope = try_arg!(arg(a, "scope"));
+            let mutations = try_arg!(arg(a, "mutations"));
+            json_result(mesh.app_library(scope, Some(mutations)).await)
+        }
         "files_canvas_snapshot" => DispatchOut::Json(
             serde_json::to_value(mesh.files_canvas_snapshot()).unwrap_or_default(),
         ),

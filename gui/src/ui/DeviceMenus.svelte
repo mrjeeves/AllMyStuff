@@ -151,8 +151,7 @@
           app.toast("info", "Connect this fleet in Chat to start a conversation.");
           break;
         }
-        inbox.jumpTo = chat.key;
-        app.openTask("rooms");
+        app.openTask("rooms", undefined, chat.key);
         break;
       }
       case "share": app.openShareFlow(app.localId, target, app.existingShareCaps(app.localId, target)); break;

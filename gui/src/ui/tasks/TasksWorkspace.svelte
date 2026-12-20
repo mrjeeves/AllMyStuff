@@ -1,10 +1,14 @@
 <script lang="ts">
+  import Apps from "./Apps.svelte";
+  import UserApp from "./UserApp.svelte";
+  import { AppLibrary } from "../../app-library.svelte";
+  import { appKey, type Installation } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
-  import { app } from "../../store.svelte";
+  import { app, canonicalNodeId } from "../../store.svelte";
   import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import { browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
+  import { appPage, browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
   import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
@@ -75,10 +79,68 @@
   const deviceTitle = $derived(health.alerts.length
     ? pages.device + (app.browserWorkspace ? " · Browser " : " · Toolbox ") + (health.issue ? "issue" : "warning") + " — " + health.description
     : pages.device);
-  const items = $derived(catalog(locations));
+  const library = new AppLibrary();
+  $effect(() => {
+    const scope = app.fleetNetworkId ?? "";
+    const browser = !!app.browserWorkspace;
+    if ((isTauri() && !app.backendConnected) || ((browser || isTauri()) && app.localId === "this")) return;
+    return untrack(() => library.connect(scope,browser));
+  });
+  const resources = $derived(catalog(locations));
+  function service(record:Installation) {
+    const bound = record.binding;
+    if (!bound) return;
+    return resources.find(item => item.page === "sites" && (app.isMe(bound.host)
+      ? item.filter === "Hosted" && item.portId === bound.site
+      : item.node && canonicalNodeId(item.node.id) === bound.host && item.site?.id === bound.site));
+  }
+  const userApps = $derived(library.installed.map((record): Item => {
+    const {app:def} = record;
+    const source = service(record);
+    const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
+    const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
+    const status = def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
+      : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server"));
+    const warning = def.overview.attention && (def.view === "service" && !source?.live || def.view === "checklist" && remaining > 0) ? status : undefined;
+    return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
+      status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
+  }));
+  const items = $derived([...resources,...userApps]);
+  const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
+  const standalone = !!app.appWindow;
+  const inApp = $derived(appPage(page));
+  const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
+  let chat = $state<ReturnType<typeof ChatTask>>();
+  let browserDepth = 0;
+  function back() {
+    if (chat?.back()) return;
+    if (browserDepth && history.state?.amsApp === browserDepth) history.back();
+    else app.backFromApp();
+  }
+  $effect(() => {
+    if (standalone || (!isMobile() && !app.browserWorkspace)) return;
+    const depth = app.taskHistory.length;
+    if (depth > browserDepth) {
+      try { history.pushState({ ...history.state, amsApp: depth }, ""); }
+      catch { return; }
+    }
+    browserDepth = depth;
+  });
+  function popped() {
+    if (!browserDepth || !inApp || history.state?.amsApp === browserDepth) return;
+    if (chat?.back()) {
+      history.pushState({ ...history.state, amsApp: browserDepth }, "");
+      return;
+    }
+    browserDepth--;
+    app.backFromApp();
+  }
+  function recentChanged(e:StorageEvent) {
+    if (e.key === recentKey || e.key === null) recent = readRecent();
+  }
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
-  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item));
+  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false));
   const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
@@ -190,6 +252,12 @@
 
   function go(item: Item, direct: boolean, source?: string) {
     if (item.action) return launch(item.action);
+    if (item.userApp) {
+      const def = item.userApp.app;
+      if (def.overview.recent) remember(item.key);
+      app.openTask("userApp",undefined,def.id,def.desktop === "main-if-open");
+      return;
+    }
     remember(item.key);
     if (item.shortcut) {
       const target = item.shortcut;
@@ -206,8 +274,7 @@
   }
 
   function openUnreadChat() {
-    inbox.jumpTo = inbox.attention.newest;
-    navigate("rooms");
+    navigate("rooms","All",inbox.attention.newest);
   }
 
   function changeAutoHideMouse(input: HTMLInputElement) {
@@ -244,7 +311,7 @@
     setupPage = "computer";
   }
 
-  let meshButton: HTMLButtonElement;
+  let meshButton = $state<HTMLButtonElement>();
   let meshHover = $state(false);
   $effect(() => {
     if (!meshHover) return;
@@ -275,7 +342,7 @@
     meshHover = false;
     app.netMenuOpen = true;
     await tick();
-    meshButton.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
+    meshButton?.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
   }
 
   // Only gestures starting on the compact icon rail can pull out labels.
@@ -350,7 +417,7 @@
 
   function keyboard(e: KeyboardEvent) {
     if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
-      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton.focus();
+      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton?.focus();
       closeMeshes();
       e.preventDefault();
       return;
@@ -368,8 +435,9 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onblur={closeMeshes} />
+<svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} onblur={closeMeshes} />
 
+{#if !standalone && !(inApp && isMobile())}
 {#if expanded}
   <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
 {/if}
@@ -383,19 +451,12 @@
   </div>
   <nav aria-label="Tasks">
     {#each primaryTasks as section}
-      <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
-        title={pages[section]} onclick={() => {
-          if (section === "performance" || section === "terminal") remember("feature:" + section);
-          if (section === "files") {
-            if (page === "files") return;
-            remember("files");
-          }
-          navigate(section);
-        }}>
+      <button aria-current={(inApp ? "apps" : page) === section ? "page" : undefined} aria-label={pages[section]}
+        title={pages[section]} onclick={() => { expanded=false; navigate(section); }}>
         <Icon name={section} /><span>{pages[section]}</span>
-        {#if section === "rooms" && inbox.total}
+        {#if section === "apps" && inbox.total}
           <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
-        {:else if (section === "sharing" || section === "rooms") && app.direct.requests.some(r => r.inbound)}
+        {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
       </button>
@@ -435,11 +496,28 @@
   </button>
   </div>
 </aside>
+{/if}
 {#if page !== "devices"}
 <div class="tasks">
+  {#if inApp && !standalone}
+    <div class="app-title">
+      <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
+      <strong>{backTitle}</strong>
+    </div>
+  {/if}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
-    {#if page === "rooms"}
-      <ChatTask />
+    {#if standalone && page==="home"}
+      <div class="body" role="status">Opening app…</div>
+    {:else if page === "apps"}
+      {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {remember} {go}/>{/key}
+    {:else if page === "userApp"}
+      {#if launched}
+        {#key JSON.stringify([app.fleetNetworkId, launched.app, launched.source, launched.binding])}<UserApp {library} record={launched} service={service(launched)}/>{/key}
+      {:else}
+        <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
+      {/if}
+    {:else if page === "rooms"}
+      <ChatTask bind:this={chat} />
     {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}
@@ -704,7 +782,12 @@
 
 <style>
   aside,.tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
-  .tasks { display:flex; flex:1; min-width:0; background:var(--bg); }
+  .app-title { flex:none; display:flex; gap:.9em; align-items:center; padding:.55em .85em;
+    background:var(--surface); border-bottom:1px solid var(--line); }
+  @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
+  .app-title strong { font-size:1.15em; overflow-wrap:anywhere; }
+  .app-title button { min-height:2.55rem; }
+  .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--bg); }
   .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }

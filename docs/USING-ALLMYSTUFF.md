@@ -37,10 +37,19 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 ## The main view
 
-AllMyStuff opens on **Overview** the first time and remembers the last page
-you used. Press **/** on Overview to search. The Tasks sidebar stays with
-you on **Devices** too. At the bottom, hover over **Networking** for quick
+The sidebar has **Overview**, **Apps**, **Devices** and **Sharing**. Press **/**
+on Overview to search. At the bottom, hover over **Networking** for quick
 mesh switches or open **This Device** to rename this computer and check its connections.
+
+Open **Apps** for Chat, Files & drives, Services, Support, Terminal, Performance
+and Remote control. On a computer, apps usually open in separate windows.
+Services uses the main window when it is open. On a phone or in the web app,
+use the title bar’s **Back** button to return.
+
+Under **User apps**, choose **Install app** to create a checklist, attach an
+existing service, create a Public room or review a definition from someone
+else. See [installing and sharing apps](APPS.md) for the differences between
+hosted access, a client for someone else’s server and an independent copy.
 
 - **Quick access** shows your Connect Number and a Performance preview.
   On desktop, the third shortcut opens **Settings → Agents** or reminds you
@@ -56,7 +65,7 @@ mesh switches or open **This Device** to rename this computer and check its conn
 
 Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
 Compact (six). Choose a slot and search for a device, folder, drive,
-service, share, or action. You can pin the same computer twice with
+service, app, share, or action. You can pin the same computer twice with
 different displays. Choose **Done** to save on this computer or **Cancel**
 to discard edits. Switching to a smaller layout keeps the hidden slots.
 

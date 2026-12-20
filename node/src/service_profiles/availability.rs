@@ -17,7 +17,7 @@ const SLOT_MS: i64 = SAMPLE_SECONDS as i64 * 1000;
 // disconnect count. Omit empty leading hours. At most 672 base64 characters.
 pub(crate) struct Report {
     last: i64,
-    hours: Vec<u8>,
+    hours: Vec<[u8; 3]>,
 }
 
 impl Report {
@@ -25,15 +25,19 @@ impl Report {
         if data.len() > HOURS * 4 || last < 0 {
             return None;
         }
-        let hours = STANDARD.decode(data).ok()?;
-        if !hours.len().is_multiple_of(3)
+        let bytes = STANDARD.decode(data).ok()?;
+        let (hours, tail) = bytes.as_chunks::<3>();
+        if !tail.is_empty()
             || hours
-                .chunks_exact(3)
-                .any(|h| h[0] > PER_HOUR || h[1] > h[0])
+                .iter()
+                .any(|[seen, up, _]| *seen > PER_HOUR || up > seen)
         {
             return None;
         }
-        Some(Self { last, hours })
+        Some(Self {
+            last,
+            hours: hours.to_vec(),
+        })
     }
 }
 
@@ -161,7 +165,7 @@ fn pool_at<'a>(
     let mut observers = 0;
     for report in reports {
         let mut contributes = false;
-        for (age, h) in report.hours.rchunks_exact(3).enumerate() {
+        for (age, h) in report.hours.iter().rev().enumerate() {
             let hour = report.last - age as i64;
             if !(first..=last).contains(&hour) || h[0] == 0 {
                 continue;
@@ -227,11 +231,11 @@ mod tests {
     fn weight_partial_observers_by_time_and_ignore_unobserved_hours() {
         let full = Report {
             last: 1,
-            hours: vec![240, 240, 0],
+            hours: vec![[240, 240, 0]],
         };
         let brief = Report {
             last: 1,
-            hours: vec![60, 0, 1],
+            hours: vec![[60, 0, 1]],
         };
         let empty = Report {
             last: 1,

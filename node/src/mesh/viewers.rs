@@ -88,10 +88,13 @@ impl Viewers {
                     {
                         continue;
                     }
-                    let expects_feedback = session.peer(peer).is_some_and(|p| {
-                        p.features
-                            .iter()
-                            .any(|f| f == allmystuff_protocol::FEATURE_VIEWER_FEEDBACK)
+                    // Presence can include the five-character display suffix
+                    // even when the authenticated route uses the bare key.
+                    let expects_feedback = session.peers().any(|p| {
+                        same_node(p.node.as_str(), peer.as_str())
+                            && p.features
+                                .iter()
+                                .any(|f| f == allmystuff_protocol::FEATURE_VIEWER_FEEDBACK)
                     });
                     let view = self.0.entry(route_id.clone()).or_insert(Viewer {
                         seen: now,
@@ -439,7 +442,7 @@ mod tests {
         let mut host = Host::new();
         host.session.apply_presence(
             serde_json::from_value(serde_json::json!({
-                "node":"phone", "features":[allmystuff_protocol::FEATURE_VIEWER_FEEDBACK]
+                "node":"phone-83BFF", "features":[allmystuff_protocol::FEATURE_VIEWER_FEEDBACK]
             }))
             .unwrap(),
         );

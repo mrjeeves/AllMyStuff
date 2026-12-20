@@ -491,15 +491,17 @@
       data-drop={card.key}
       onclick={() => activate(card)}
     >
-      <span class="art">
-        {#if "group" in card}
-          {@render folderArt(card)}
-        {:else}
-          <AppIcon id={card.icon} size={58} />
-        {/if}
-        {#if card.badge}<b>{card.badge}</b>{/if}
+      <span class="tile-face">
+        <span class="art">
+          {#if "group" in card}
+            {@render folderArt(card)}
+          {:else}
+            <AppIcon id={card.icon} size={58} />
+          {/if}
+          {#if card.badge}<b>{card.badge}</b>{/if}
+        </span>
+        <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
       </span>
-      <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
     </button>
   {/each}
 {/snippet}
@@ -595,9 +597,11 @@
           aria-label={tile.title}
           onclick={() => activate(tile)}
         >
-          <span class="art"
-            ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}</span
-          ><strong>{tile.title}</strong>
+          <span class="tile-face">
+            <span class="art"
+              ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}</span
+            ><strong>{tile.title}</strong>
+          </span>
         </button>
       {/each}
     </div>
@@ -655,13 +659,14 @@
     margin: 0.6rem 0 0;
     overflow-wrap: anywhere;
   }
-  .tile[aria-pressed="false"] {
+  .tile[aria-pressed="false"] .tile-face {
     box-shadow: inset 0 0 0 1px var(--line-strong);
   }
-  .custom .tile[aria-pressed="false"] {
+  .custom .tile[aria-pressed="false"] .tile-face {
     box-shadow: inset 0 0 0 1px #ffffff24;
   }
-  .tile[aria-pressed="true"] {
+  .tile[aria-pressed="true"] .tile-face,
+  .tile.over .tile-face {
     outline: 2px solid var(--accent-ink);
     background: var(--accent-soft);
   }
@@ -777,40 +782,54 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1em 0.35em;
   }
+  /* Keep the entire cell available for taps and drops. The visual state
+     follows the content even when the grid stretches a row to fill space. */
   .tile {
     display: flex;
     flex-direction: column;
     align-items: center;
     background: none;
     border: none;
-    border-radius: 1em;
-    padding: 1.15em 0.35em;
+    padding: 0;
     color: var(--ink);
     min-width: 0;
     font: inherit;
-    gap: 0.25em;
     overflow-wrap: anywhere;
-  }
-  .tile strong {
-    font-size: 1.08em;
-  }
-
-  .tile {
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     touch-action: manipulation;
   }
-  .tile:hover,
+  .tile-face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 1 0 auto;
+    width: 100%;
+    border-radius: 1em;
+    padding: 1.15em 0.35em;
+    gap: 0.25em;
+  }
+  .tile strong {
+    font-size: 1.08em;
+  }
+  .tile:focus-visible {
+    outline: none;
+  }
+  .tile:focus-visible .tile-face {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 1px;
+  }
+  @media (hover: hover) {
+    .tile:enabled:hover:where(:not([aria-pressed="true"], .over)) .tile-face {
+      background: var(--tile-hover, var(--surface-2));
+    }
+  }
   .options label:hover {
     background: var(--surface-2);
   }
   .tile.held {
     opacity: 0.4;
-  }
-  .tile.over {
-    outline: 2px solid var(--accent-ink);
-    background: var(--accent-soft);
   }
   .folder {
     display: grid;
@@ -1038,8 +1057,8 @@
     color: white;
     text-shadow: 0 1px 4px #000a;
   }
-  .custom .tile:hover {
-    background: #18152a70;
+  .custom .tile {
+    --tile-hover: #18152a70;
   }
   [role="alert"] {
     color: var(--warn);
@@ -1146,7 +1165,7 @@
     .pager {
       margin-top: 2px;
     }
-    .tile {
+    .tile-face {
       padding: 0.85em 0.25em;
     }
     .tile small {
@@ -1158,8 +1177,12 @@
       font-size: 0.92em;
       line-height: 1.2;
     }
-    .pages .tile {
-      padding: 6px 4px;
+    .pages .tile-face {
+      flex: none;
+      width: fit-content;
+      min-width: min(100%, 78px);
+      max-width: 100%;
+      padding: 6px clamp(4px, 2cqw, 10px);
       gap: 6px;
     }
     .pages .art {
@@ -1184,7 +1207,7 @@
     .launcher .head {
       margin: 0;
     }
-    .pages .tile {
+    .pages .tile-face {
       padding-block: 2px;
     }
     .pages .grid {

@@ -222,6 +222,31 @@ async function checkLayout(mobile) {
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
   const bg = p.getByRole("dialog", { name: "AllMyStuff background" });
+  if (!mobile) {
+    // A short label must not paint the entire row. Hover the space below
+    // the content to also verify that the full cell still accepts input.
+    const desktop = p.viewportSize();
+    const tile = button(p, "Studio notes");
+    for (const width of [319, 495]) {
+      await p.setViewportSize({ width, height: 808 });
+      await tile.hover();
+      const box = await tile.boundingBox();
+      await p.mouse.move(box.x + box.width / 2, box.y + box.height - 2);
+      const highlight = await tile.evaluate((el) => {
+        const face = el.querySelector(".tile-face");
+        const rect = face.getBoundingClientRect();
+        return {
+          color: getComputedStyle(face).backgroundColor,
+          top: el.querySelector(".art").getBoundingClientRect().top - rect.top,
+          bottom: rect.bottom - el.querySelector("strong").getBoundingClientRect().bottom,
+          space: el.getBoundingClientRect().bottom - rect.bottom,
+        };
+      });
+      assert.notEqual(highlight.color, "rgba(0, 0, 0, 0)");
+      assert.ok(highlight.space > 2 && Math.abs(highlight.top - highlight.bottom) < 1, JSON.stringify(highlight));
+    }
+    await p.setViewportSize(desktop);
+  }
   await click(p, "Launcher menu");
   await button(p, "Manage apps").waitFor();
   await p.keyboard.press("Escape");

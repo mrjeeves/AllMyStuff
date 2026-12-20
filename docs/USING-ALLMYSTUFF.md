@@ -39,8 +39,8 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 AllMyStuff opens on **Overview** the first time and remembers the last page
 you used. Press **/** on Overview to search. The Tasks sidebar stays with
-you on **Devices** too. At the bottom, open **Meshes** for quick switches
-or **This Device** to rename this computer and check its connections.
+you on **Devices** too. At the bottom, hover over **Networking** for quick
+mesh switches or open **This Device** to rename this computer and check its connections.
 
 - **Quick access** shows your Connect Number and a Performance preview.
   On desktop, the third shortcut opens **Settings → Agents** or reminds you
@@ -710,10 +710,11 @@ stays view-only. Names alone never identify who gets access.
 
 ## Meshes
 
-Open **Meshes** to switch a mesh on or off without leaving your current
-page. Choose **Manage Meshes** to open **Networking**. The join form is
-always visible at the top. Enter a mesh name and choose a venue, paste an
-invite that includes the venue, or choose **Import from file**. To create
+Hover over **Networking** to switch meshes on or off without leaving your
+current page. With the button focused, press ↑ or ↓ to open the switches
+and Escape to close them. Click or tap **Networking** to open the full page.
+At the top, enter a mesh name and choose a venue, paste an invite that
+includes the venue, or choose **Import from file**. To create
 a mesh with a generated name, leave the name blank and select **Join mesh**.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.

@@ -227,6 +227,29 @@
     setupPage = "computer";
   }
 
+  let meshButton: HTMLButtonElement;
+  let meshHover = $state(false);
+  $effect(() => {
+    if (!meshHover) return;
+    // Give a direct click time to navigate without flashing the switches.
+    const timer = setTimeout(() => app.netMenuOpen = true, 220);
+    return () => clearTimeout(timer);
+  });
+
+  function closeMeshes() {
+    meshHover = false;
+    app.netMenuOpen = false;
+  }
+
+  async function meshKey(event: KeyboardEvent) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    meshHover = false;
+    app.netMenuOpen = true;
+    await tick();
+    meshButton.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
+  }
+
   // Only gestures starting on the compact icon rail can pull out labels.
   // Touch already captures the original target. Retargeting that capture
   // to its parent button can swallow a tap on the label in Chrome.
@@ -298,6 +321,12 @@
   }
 
   function keyboard(e: KeyboardEvent) {
+    if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
+      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton.focus();
+      closeMeshes();
+      e.preventDefault();
+      return;
+    }
     if (expanded && e.key === "Escape") {
       expanded = false;
       e.preventDefault();
@@ -311,7 +340,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} />
+<svelte:window onkeydown={keyboard} onblur={closeMeshes} />
 
 {#if expanded}
   <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
@@ -344,14 +373,22 @@
       </button>
     {/each}
   </nav>
-  <div class="meshes">
-    <button class="chip net" aria-label={pages.networking} title={pages.networking} aria-current={page === "networking" ? "page" : undefined}
-      aria-expanded={app.netMenuOpen} aria-haspopup="menu"
-      onclick={() => app.netMenuOpen = !app.netMenuOpen}>
+  <div class="meshes" role="group" aria-label="Mesh controls"
+    onpointerenter={e => { if (e.pointerType !== "touch" && !e.buttons) meshHover = true; }}
+    onpointerleave={e => {
+      meshHover = false;
+      if (!e.currentTarget.querySelector(".net-menu :focus-visible")) app.netMenuOpen = false;
+    }}
+    onfocusout={e => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) closeMeshes(); }}>
+    <button bind:this={meshButton} class="chip net" aria-label={pages.networking} aria-current={page === "networking" ? "page" : undefined}
+      aria-expanded={app.netMenuOpen} aria-haspopup="menu" aria-keyshortcuts="ArrowUp ArrowDown"
+      onkeydown={meshKey} onclick={() => { meshHover = false; navigate("networking"); }}>
       <Icon name="mesh" /><span>{pages.networking}<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
       <Icon name="next" size={14} />
     </button>
-    {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
+    {#if app.netMenuOpen}
+      <div class="mesh-preview"><NetworkMenu onManage={() => navigate("networking")} /></div>
+    {/if}
   </div>
   <button class="local" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
     onclick={() => navigate("device")}>
@@ -674,8 +711,8 @@
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
-  .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
-    width:min(19rem,85vw); max-height:max(7rem,calc(100dvh - 17rem)); }
+  /* Padding keeps the gap between the button and its menu inside the hover target. */
+  .mesh-preview { position:absolute; left:0; bottom:100%; padding-bottom:.4rem; z-index:60; }
   .local span:not(.rail-art),.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }

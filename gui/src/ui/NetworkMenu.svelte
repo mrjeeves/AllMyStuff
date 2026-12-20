@@ -21,7 +21,7 @@
 
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onkeydown={event => { if (event.key === "Escape") close(); }}/>
+<svelte:window onpointerdown={onWindowPointerDown} />
 
 <div class="net-menu" role="menu" aria-label="Your meshes">
   <div class="menu-head">Your meshes</div>
@@ -78,18 +78,14 @@
 
 <style>
   .net-menu {
-    position: absolute;
-    top: calc(100% + 0.45rem);
-    right: 0;
-    width: 17.5rem;
-    max-height: 65dvh;
+    width: min(19rem, 85vw);
+    max-height: max(7rem, calc(100dvh - 17rem));
     overflow: auto;
     background: var(--surface);
     border: 1px solid var(--line-strong);
     border-radius: var(--r-md);
     box-shadow: var(--shadow-lg);
     padding: 0.45rem;
-    z-index: 60;
     animation: drop 0.12s ease;
     text-align: left;
   }
@@ -235,14 +231,5 @@
   .wide {
     width: 100%;
     justify-content: center;
-  }
-
-  /* Portrait phones dock the anchor pills along the *bottom* edge (see
-     App.svelte's .summary rules) — the menu flips to open upward. */
-  @media (max-width: 700px) and (orientation: portrait) {
-    .net-menu {
-      top: auto;
-      bottom: calc(100% + 0.45rem);
-    }
   }
 </style>

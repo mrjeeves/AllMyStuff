@@ -26,6 +26,45 @@ async function desktopDemo(t) {
   return {page, errors, server, browser};
 }
 
+test("Networking previews mesh switches on hover and navigates on click", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.networks = [{network_id:"studio",config_id:"studio",label:"Studio"}];
+  });
+  const button = page.getByRole("button", {name:"Networking", exact:true});
+  const menu = page.getByRole("menu", {name:"Your meshes"});
+  await button.hover();
+  await menu.waitFor();
+  const rect = await button.boundingBox();
+  await page.mouse.move(rect.x + rect.width/2, rect.y - 2);
+  const toggle = menu.getByRole("switch", {name:"Disable Studio"});
+  await toggle.click();
+  await menu.getByRole("switch", {name:"Enable Studio"}).waitFor();
+  assert.equal(await button.getAttribute("aria-current"),null);
+  await page.mouse.move(750,300);
+  await menu.waitFor({state:"hidden"});
+  await button.press("ArrowUp");
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(el => el.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"hidden"});
+  assert.ok(await button.evaluate(el => el === document.activeElement));
+  await button.hover();
+  await menu.waitFor();
+  await button.click();
+  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
+  assert.equal(await button.getAttribute("aria-current"), "page");
+  assert.equal(await menu.count(),0);
+  await page.mouse.move(750,300);
+  await button.click();
+  // A quick click must also cancel the pending hover.
+  await page.waitForTimeout(350);
+  assert.equal(await menu.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Fleet Venues keeps multiple choices together and reconnects only on save", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);

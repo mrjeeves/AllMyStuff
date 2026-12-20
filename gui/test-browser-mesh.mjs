@@ -66,6 +66,13 @@ async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
   return { page, origin, assets, server, button };
 }
 
+test("tapping Networking on the phone goes directly to the page", async t => {
+  const {page, button} = await homeScreen(t);
+  await button("Networking").tap();
+  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
+  assert.equal(await page.getByRole("menu", {name:"Your meshes"}).count(),0);
+});
+
 test("phone naming fits above the keyboard and resumes at Link after leaving Overview", async t => {
   const { page, button } = await homeScreen(t, { skipSetup: false });
   page.setDefaultTimeout(8000);

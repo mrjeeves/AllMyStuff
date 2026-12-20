@@ -1,0 +1,138 @@
+<script lang="ts">
+  import { maxPackage, parsePackage, type Installation } from "../../fleet-apps";
+  import Icon from "./Icon.svelte";
+
+  let { review, reviewing }: { review: (entry: Installation) => void; reviewing: boolean } = $props();
+  let text = $state(""),
+    problem = $state(""),
+    reading = $state(false);
+  function preview(input: string) {
+    try {
+      const entry = parsePackage(input);
+      problem = "";
+      review(entry);
+    } catch (error) {
+      problem =
+        error instanceof SyntaxError ? "Check the file or paste the complete app invitation." : String(error);
+    }
+  }
+  async function fileSelected(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = "";
+    if (file.size > maxPackage) {
+      problem = "Choose an app file under 6 KiB.";
+      return;
+    }
+    reading = true;
+    try {
+      const data = await file.text();
+      if (input.closest("dialog")?.open) preview(data);
+    } catch {
+      problem = "Couldn’t read this file. Choose another app file.";
+    } finally {
+      reading = false;
+    }
+  }
+</script>
+
+{#if !reviewing}
+  <label class="file">
+    <input
+      type="file"
+      aria-label="Open app file"
+      accept=".json,.amsapp"
+      disabled={reading}
+      onchange={(e) => fileSelected(e.currentTarget)}
+    />
+    <Icon name="download" size={26} />
+    <strong>{reading ? "Reading file…" : "Open app file"}</strong>
+    <small>Choose an .amsapp or .json file</small>
+  </label>
+  <label
+    >Or paste an invitation
+    <textarea
+      placeholder="Paste an invitation or app definition"
+      bind:value={text}
+      oninput={() => (problem = "")}
+      rows="4"
+      spellcheck="false"
+    ></textarea>
+  </label>
+  {#if problem}<p role="alert">{problem}</p>{/if}
+  <div class="footer">
+    <small>You’ll review access before installing.</small>
+    <button class="btn primary" disabled={reading || !text.trim()} onclick={() => preview(text)}
+      >Review invitation</button
+    >
+  </div>
+{/if}
+
+<style>
+  label {
+    display: grid;
+    gap: 0.55em;
+    margin: 1.25em 0;
+  }
+  .file {
+    position: relative;
+    justify-items: center;
+    gap: 0.4em;
+    padding: 1.55rem 0.5rem;
+    cursor: pointer;
+    text-align: center;
+    border: 1px dashed var(--line-strong);
+    border-radius: 0.95rem;
+    background: var(--bg);
+    color: var(--accent-ink);
+  }
+  .file input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .file:hover,
+  .file:focus-within {
+    border-color: var(--accent-ink);
+    background: var(--surface-2);
+  }
+  .file:focus-within {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+  }
+  textarea {
+    resize: vertical;
+    min-width: 0;
+    width: 100%;
+    padding: 0.75em;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 0.6em;
+    font: inherit;
+  }
+  small {
+    font-size: 0.92em;
+    line-height: 1.4;
+    color: var(--ink-soft);
+  }
+  .footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8em;
+  }
+  .footer small {
+    flex: 1 1 11em;
+  }
+  button {
+    margin-left: auto;
+  }
+  [role="alert"] {
+    color: var(--warn);
+  }
+</style>

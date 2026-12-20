@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CreateApp from "./CreateApp.svelte";
+  import InstallApp from "./InstallApp.svelte";
   import AppPermissionFields from "./AppPermissionFields.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import {
@@ -15,7 +17,6 @@
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
-    maxPackage,
     modeNames,
     parsePackage,
     sharePackage,
@@ -52,19 +53,15 @@
     remote: "Computers & KVMs",
   });
   let dialog = $state<HTMLDialogElement>();
-  let screen = $state<"Manage apps" | "Install app" | "Share app">("Manage apps");
+  let screen = $state<"Manage apps" | "Create app" | "Install app" | "Share app">("Manage apps");
+  const creating = $derived(screen === "Create app");
+  let session = $state(0);
   let selected = $state(""),
-    title = $state(""),
-    primary = $state(false),
-    text = $state(""),
     problem = $state("");
   let incoming = $state.raw<Installation>(),
     busy = $state(false),
     confirmRemove = $state(false);
-  let kind = $state<"checklist" | "service" | "room">("checklist");
-  let server = $state(""),
-    signal = $state(""),
-    stun = $state("");
+  let server = $state("");
   let invitation = $state.raw<ReturnType<typeof sharePackage>>();
   const output = $derived(invitation ? JSON.stringify(invitation) : "");
   const record = $derived(library.installed.find((entry) => entry.app.id === selected));
@@ -97,55 +94,28 @@
   const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
   const launchAfterInstall = $derived(openAfter || sessionOnly);
 
-  let askDevice = $state(false),
-    askFleet = $state(false);
-  function show(next: typeof screen) {
+  async function show(next: typeof screen) {
+    session++;
     installedInstance = "";
     rows = [];
-    openAfter = askDevice = askFleet = false;
+    openAfter = false;
     screen = next;
     selected = "";
-    title = "";
-    text = "";
-    primary = false;
     problem = "";
     incoming = undefined;
     invitation = undefined;
     confirmRemove = false;
     server = "";
-    signal = "";
-    stun = "";
-    kind = "checklist";
+    await tick();
     dialog?.showModal();
   }
-  function review(input: string, target?: Installation["binding"]) {
-    incoming = undefined;
-    try {
-      const entry = parsePackage(input);
-      incoming = target ? { ...entry, binding: target } : entry;
-      rows = startReview(appRequests(incoming, !!app.fleetNetworkId), permissions.preferences, policy === "ask");
-      openAfter = false;
-      context = currentContext;
-      dialog?.scrollTo(0, 0);
-      problem = "";
-    } catch (error) {
-      problem = String(error);
-    }
-  }
-  async function fileSelected(input: HTMLInputElement) {
-    const file = input.files?.[0];
-    if (!file) return;
-    input.value = "";
-    if (file.size > maxPackage) {
-      problem = "Choose an app definition under 6 KiB.";
-      return;
-    }
-    try {
-      text = await file.text();
-      review(text);
-    } catch (error) {
-      problem = String(error);
-    }
+  function review(entry: Installation) {
+    incoming = entry;
+    rows = startReview(appRequests(entry, !!app.fleetNetworkId), permissions.preferences, policy === "ask");
+    openAfter = false;
+    context = currentContext;
+    problem = "";
+    dialog?.scrollTo(0, 0);
   }
   async function commit(change: () => Promise<void>) {
     if (busy) return;
@@ -160,7 +130,7 @@
       busy = false;
     }
   }
-  async function install(entry: Installation) {
+  async function confirmApp(entry: Installation) {
     if (stale || busy) return;
     const open = launchAfterInstall,
       here = sessionOnly || deferred;
@@ -184,7 +154,8 @@
         ? permissions.saveReview(record, key, decisions)
         : {};
       if (!grants) {
-        problem = "App installed. No permissions were applied. " + permissions.error;
+        problem =
+          (creating ? "App created. " : "App installed. ") + "No permissions were applied. " + permissions.error;
         return;
       }
       dialog.close();
@@ -201,29 +172,13 @@
       busy = false;
     }
   }
-  function create() {
-    if (kind === "service" && !binding) {
-      problem = "Choose a service exposed to your fleet first.";
-      return;
-    }
-    review(
-      JSON.stringify({
-        format: "ams.app/v1",
-        id: "local." + crypto.randomUUID(),
-        name: title,
-        requests: {
-          "fleet.name": askFleet ? "Show which fleet this app belongs to." : undefined,
-          "device.name": askDevice ? "Show which device you are using." : undefined,
-        },
-        view: kind,
-        description:
-          kind === "checklist" ? "Shared checklist" : kind === "room" ? "Public room" : "Fleet service",
-        stun: kind === "room" && stun ? stun : undefined,
-        desktop: primary ? "main-if-open" : "window",
-        signal: kind === "room" ? signal : undefined,
-      }),
-      kind === "service" ? binding : undefined
-    );
+  function confirmLabel(entry: Installation) {
+    if (installedInstance) return "Retry saving choices";
+    if (creating) return launchAfterInstall ? "Create & open" : "Create app";
+    if (launchAfterInstall) return "Install & open";
+    if (entry.source === "client") return "Install client";
+    if (entry.source === "hosted") return "Add hosted app";
+    return "Add to User apps";
   }
   function share(type: Share) {
     if (!record || (type !== "copy" && !ownedBinding)) return;
@@ -280,10 +235,18 @@
 
 <AppGrid {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
   {#snippet actions()}
-    <button class="btn small" onclick={() => show("Install app")}><Icon name="add" size={16} />Install app</button
+    <button class="btn small user-action" aria-label="Install app" onclick={() => show("Install app")}
+      ><Icon name="download" size={16} /><span>Install<span class="suffix">{" app"}</span></span></button
     >
-    <button class="btn small" disabled={!userApps.length} onclick={() => show("Share app")}
-      ><Icon name="sharing" size={16} />Share app</button
+    <button class="btn small user-action" aria-label="Create app" onclick={() => show("Create app")}
+      ><Icon name="add" size={16} /><span>Create<span class="suffix">{" app"}</span></span></button
+    >
+    <button
+      class="btn small user-action"
+      aria-label="Share app"
+      disabled={!userApps.length}
+      onclick={() => show("Share app")}
+      ><Icon name="sharing" size={16} /><span>Share<span class="suffix">{" app"}</span></span></button
     >
   {/snippet}
 </AppGrid>
@@ -300,18 +263,37 @@
     <h2>{screen}</h2>
     <button class="btn small" aria-label="Close" disabled={busy} onclick={() => dialog?.close()}>×</button>
   </div>
-  {#if screen === "Install app"}
+  {#if creating || screen === "Install app"}
+    {#key session}
+      {#if creating}
+        <CreateApp {review} reviewing={!!incoming} {binding} {chooseServer} fleet={!!app.fleetNetworkId} />
+      {:else}
+        <InstallApp {review} reviewing={!!incoming} />
+      {/if}
+    {/key}
     {#if incoming}
       {@const def = incoming.app}
       <div class="identity">
         <AppIcon id={def.view} size={46} />
         <div>
           <h3>{def.name}</h3>
-          <small>{def.id} · v{def.version}</small>
-          <small>{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned definition"}</small>
+          {#if creating}
+            <small
+              >{def.view === "room"
+                ? "Public room"
+                : def.view === "service"
+                  ? "Service client"
+                  : "Fleet checklist"} · {def.desktop === "window"
+                ? "Separate desktop window"
+                : "Main window when open"}</small
+            >
+          {:else}
+            <small>{def.id} · v{def.version}</small>
+            <small>{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned definition"}</small>
+          {/if}
         </div>
       </div>
-      {#if def.description}<p class="description">{def.description}</p>{/if}
+      {#if def.description && !creating}<p class="description">{def.description}</p>{/if}
       {#if duplicate}
         <p role="alert">This ID is already installed. Manage the existing app first.</p>
       {:else if stale}
@@ -324,7 +306,7 @@
         {#if def.view === "service"}
           <p>
             {incoming.binding
-              ? "The server still needs a separate service grant. Installing does not connect."
+              ? "The server requires a separate service grant. You choose when to connect."
               : "Choose a server in Manage apps after installing."}
             {incoming.source !== "hosted" ? " You can keep a local draft offline." : ""}
           </p>
@@ -373,7 +355,11 @@
             disabled={sessionOnly || busy}
             onchange={(e) => (openAfter = e.currentTarget.checked)}
           />
-          {sessionOnly ? "Open here for this session" : "Open after installing"}
+          {sessionOnly
+            ? "Open here for this session"
+            : creating
+              ? "Open after creating"
+              : "Open after installing"}
         </label>
       {/if}
       <div class="install-actions">
@@ -389,59 +375,12 @@
             }}>{installedInstance ? "Close" : "Back"}</button
           >
           {#if !duplicate && !stale}
-            <button class="btn primary" disabled={busy || !library.ready} onclick={() => install(incoming!)}>
-              {installedInstance
-                ? "Retry saving choices"
-                : launchAfterInstall
-                  ? "Install & open"
-                  : incoming.source === "client"
-                    ? "Install client"
-                    : incoming.source === "hosted"
-                      ? "Add hosted app"
-                      : "Add to User apps"}
-            </button>
+            <button class="btn primary" disabled={busy || !library.ready} onclick={() => confirmApp(incoming!)}
+              >{confirmLabel(incoming)}</button
+            >
           {/if}
         </div>
       </div>
-    {:else}
-      <h3>My own app</h3>
-      <label>Name<input maxlength="48" bind:value={title} placeholder="Studio checklist" /></label>
-      <label
-        >App type<select bind:value={kind}>
-          <option value="checklist">Fleet checklist</option><option value="service">Service client</option><option
-            value="room">Public room</option
-          >
-        </select></label
-      >
-      {#if kind === "service"}{@render chooseServer()}{/if}
-      {#if kind === "room"}<label>Room signaling server<input bind:value={signal} placeholder="wss://…" /></label>
-        <label
-          >STUN server for internet connections (optional)<input
-            bind:value={stun}
-            placeholder="stun:example.org:3478"
-          /></label
-        >{/if}
-      <details>
-        <summary>Optional app requests</summary>
-        <label class="check"><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
-        >
-        <label class="check"
-          ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
-        >
-        <p>Each device decides separately. The app can work without these names.</p>
-      </details>
-      <label class="check"><input type="checkbox" bind:checked={primary} />Use the main window when open</label>
-      <button class="btn" disabled={!title.trim()} onclick={create}>Review app</button>
-      <h3>From someone else</h3>
-      <label
-        >Open a definition or invitation<input
-          type="file"
-          accept=".json,.amsapp"
-          onchange={(e) => fileSelected(e.currentTarget)}
-        /></label
-      >
-      <label>Or paste it here<textarea bind:value={text} rows="3" maxlength={maxPackage}></textarea></label>
-      <button class="btn" disabled={!text.trim()} onclick={() => review(text)}>Review invitation</button>
     {/if}
   {:else if !record}
     {#if !userApps.length}<p>Install a user app to manage it here. Built-in apps update with AllMyStuff.</p>{/if}
@@ -777,7 +716,6 @@
     gap: 0.4em;
     margin: 1em 0;
   }
-  input:not([type="checkbox"]),
   select,
   textarea {
     min-width: 0;
@@ -788,6 +726,15 @@
     border: 1px solid var(--line-strong);
     border-radius: 0.6em;
     font: inherit;
+  }
+  @container tasks (max-width: 35em) {
+    .user-action .suffix {
+      display: none;
+    }
+    .user-action {
+      justify-content: center;
+      padding-inline: 0.7em;
+    }
   }
   .check input {
     accent-color: var(--accent);

@@ -210,7 +210,7 @@
     </div>
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>
-    {:else if !hasUsers}<p>Create a fleet app or open an invitation from someone else.</p>
+    {:else if !hasUsers}<p>Install an app from a file or invitation, or create one from a template.</p>
     {:else if !cards.some((t) => t.user)}<p>Your installed apps are in groups above.</p>
     {:else}{@render grid(true)}{/if}
   </div>
@@ -705,6 +705,14 @@
   @container tasks (max-width:40em) {
     .grid:not(.inside) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container tasks (max-width:35em) {
+    .user .actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+      gap: 0.45em;
     }
   }
   @container tasks (max-width:31em) {

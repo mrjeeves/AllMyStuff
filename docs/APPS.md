@@ -5,12 +5,19 @@ below it is the current fleet’s library. A service can run on one computer
 and appear on every member’s launcher. Adding its tile does not start a
 server or copy its data.
 
-## Try it
+## Create your own app
 
-1. Choose **Install app → My own app**. Name a **Fleet checklist** and review it.
-   Choose **Use the main window when open** if you want it beside the sidebar
-   on desktop. In a fleet, allow **One private fleet mesh** to sync items.
-   Check **Open after installing** and choose **Install & open**.
+Under **User apps**, choose **Create app** to start from a template. Choose
+**Install app** when you already have an app file or invitation. On narrow
+screens the buttons read **Create**, **Install** and **Share**.
+
+1. In **Create app**, pick **Fleet checklist**, **Service client** or **Public room**.
+   Try a **Fleet checklist**. Name it and choose **Use the main window when open**
+   if you want it beside the sidebar on desktop. **Optional app requests**
+   defines which names the app can ask for. Each device decides what to allow.
+   Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
+   Check **Open after creating** and choose **Create & open**. To save it for
+   later, leave the box unchecked and choose **Create app**.
 2. Add an item. Open Overview to see the app under **Recent** and its open
    count under **Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
@@ -24,10 +31,11 @@ library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
 
-## Try an installation and review access
+## Install an existing app
 
-Choose **Install app** and open [Sound check](../gui/examples/Sound-check.amsapp)
-under **From someone else**. Check the publisher and open **App details & privacy**
+Choose **Install app → Open app file** and select [Sound check](../gui/examples/Sound-check.amsapp).
+You can also paste a definition or invitation and choose **Review invitation**.
+Check the publisher and open **App details & privacy**
 to see what the app can do. Choose access in this same install window.
 
 In a fleet, try **Allow** for the private mesh and fleet name for six months
@@ -108,7 +116,7 @@ access or revisit unanswered requests. Saved decisions stay in Settings.
 
 Each row starts at **Later** with the **Default duration**,
 initially **6 months**. Choose **Allow** or **Block** for each request you want to answer,
-then confirm the installation or choose **Save choices** in a later review. **Later** leaves access off and the request
+then confirm creation or installation, or choose **Save choices** in a later review. **Later** leaves access off and the request
 unanswered. Leaving the review before confirming discards your edits. Select **This session only**
 on any row to answer once.
 Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
@@ -143,8 +151,9 @@ mappings and server grants remain separately managed.
 
 ## Share a service
 
-Expose the intended service in **Apps → Services** first. In **Install app**
-choose **Service client** and select the service on one of your devices.
+Expose the intended service in **Apps → Services** first. In **Create app**,
+choose **Service client**, give it a name and select the service on one of
+your devices. Choose **Review app** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.
 
 | Choice | Recipient gets | What stays with the sender |

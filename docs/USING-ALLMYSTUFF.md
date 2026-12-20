@@ -55,9 +55,10 @@ In **Settings → Apps**, pick an app to change its settings or review access.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-Under **User apps**, choose **Install app** to create a checklist, attach an
-existing service, create a Public room or review a definition from someone
-else. See [installing and sharing apps](APPS.md) for the differences between
+Under **User apps**, choose **Create app** to start a checklist, attach a
+service or create a Public room. Choose **Install app** to open an app file
+or paste an invitation. Both let you choose access on this device before
+you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
 - **Quick access** shows your Connect Number and a Performance preview.

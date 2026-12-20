@@ -212,15 +212,15 @@ async function checkLayout(mobile) {
 
 // Use a demo service. The test never opens it or creates a real grant.
 async function checkService(p) {
-  await click(p, "Install app");
-  await p.getByPlaceholder("Studio checklist").fill("Studio service");
-  const form = p.locator("dialog[open]");
-  await form.locator("select").first().selectOption("service");
-  const servers = form.locator("select").last();
+  await click(p, "Create app");
+  const form = p.getByRole("dialog", { name: "Create app", exact: true });
+  await form.getByRole("radio", { name: "Service client" }).check();
+  await form.getByLabel("App name").fill("Studio service");
+  const servers = form.locator("select");
   assert.ok((await servers.locator("option").count()) > 1);
   await servers.selectOption({ index: 1 });
   await click(p, "Review app");
-  await click(p, "Add to User apps");
+  await click(form, "Create app");
   await open(p, "Studio service");
   await click(p, "Review permissions");
   assert.equal(await term(p, "Use this server").inputValue(), "12");
@@ -236,9 +236,10 @@ async function checkService(p) {
     ["copy", "Install a copy"],
   ]) {
     await click(p, "Share app");
-    await form.locator(".choice").filter({ hasText: "Studio service" }).click();
-    await form.locator(".choice").filter({ hasText: label }).click();
-    const invitation = JSON.parse(await form.locator("textarea").inputValue());
+    const share = p.getByRole("dialog", { name: "Share app", exact: true });
+    await share.locator(".choice").filter({ hasText: "Studio service" }).click();
+    await share.locator(".choice").filter({ hasText: label }).click();
+    const invitation = JSON.parse(await share.locator("textarea").inputValue());
     assert.equal(invitation.type, expected);
     assert.equal(!!invitation.binding, expected !== "copy");
     assert.equal(JSON.stringify(invitation).includes("expires"), false);
@@ -258,6 +259,74 @@ async function failNextWrite(page, key) {
       return put.call(this, name, value);
     };
   }, key);
+}
+
+async function checkSeparateFlows(mobile) {
+  const p = await view(mobile);
+  assert.deepEqual(
+    await p.locator(".user-action").allInnerTexts(),
+    mobile ? ["Install", "Create", "Share"] : ["Install app", "Create app", "Share app"]
+  );
+  const install = p.getByRole("dialog", { name: "Install app", exact: true });
+  const create = p.getByRole("dialog", { name: "Create app", exact: true });
+  await click(p, "Install app");
+  await install.getByLabel("Open app file").waitFor();
+  assert.equal(await install.getByRole("radio").count(), 0);
+  assert.equal(await install.getByLabel("App name").count(), 0);
+  await install.locator("textarea").fill("incomplete invitation");
+  await click(install, "Review invitation");
+  await install.getByRole("alert").waitFor();
+  await click(install, "Close");
+
+  await click(p, "Create app");
+  await create.getByLabel("App name").fill("Private list");
+  assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
+  assert.equal(await create.getByRole("radio").count(), 3);
+  await create.getByRole("radio", { name: "Public room" }).check();
+  await create.getByLabel("Room signaling server").fill("bad address");
+  await click(create, "Review app");
+  await create.getByRole("alert").waitFor();
+  await create.getByLabel("Room signaling server").fill("wss://rooms.example.org");
+  await click(create, "Review app");
+  await create.getByRole("group", { name: "Public room connections" }).waitFor();
+  await click(create, "Back");
+  assert.equal(await create.getByLabel("Room signaling server").inputValue(), "wss://rooms.example.org");
+  await create.getByRole("radio", { name: "Fleet checklist" }).check();
+  await create.getByText("Optional app requests").click();
+  await create.getByLabel("Ask to display the fleet name").check();
+  await create.getByLabel("Use the main window when open").check();
+  await click(create, "Review app");
+  assert.equal(await create.getByRole("button", { name: "Allow", exact: true }).count(), 2);
+  assert.equal(await create.getByText(/Unsigned|Unverified|invitation|after installing/).count(), 0);
+  await click(create.getByRole("group", { name: mesh }), "Allow");
+  await click(create, "Back");
+  assert.equal(await create.getByLabel("App name").inputValue(), "Private list");
+  assert.ok(await create.getByLabel("Ask to display the fleet name").isChecked());
+  await click(create, "Review app");
+  assert.equal(await create.getByRole("button", { pressed: true, name: "Later" }).count(), 2);
+  await click(create.getByRole("group", { name: mesh }), "Allow");
+  await click(create.getByRole("group", { name: "Fleet name" }), "Block");
+  await create.getByLabel("Open after creating").check();
+  await click(create, "Create & open");
+  await p.getByLabel("New item").waitFor();
+  await p.getByText("Fleet name blocked.").waitFor();
+  assert.equal(await access(p).count(), 0);
+  const created = await p.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find((r) => r.value?.app?.name === "Private list")
+        .value
+  );
+  assert.equal(created.source, "own");
+  assert.equal(created.app.desktop, "main-if-open");
+  assert.equal(created.app.signal, undefined);
+  assert.equal(created.app.view, "checklist");
+  await click(p, "Back");
+  await click(p, "Create app");
+  assert.equal(await create.getByLabel("App name").inputValue(), "");
+  await click(create, "Close");
+  await click(p, "Install app");
+  assert.equal(await install.locator("textarea").inputValue(), "");
+  await p.context().close();
 }
 
 async function checkInstallPermissions(mobile) {
@@ -405,6 +474,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkSeparateFlows(false);
+  await checkSeparateFlows(true);
   await checkLayout(false);
   await checkLayout(true);
   await checkInstallPermissions(false);
@@ -412,10 +483,10 @@ try {
   await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
-  await click(a, "Install app");
-  await a.getByPlaceholder("Studio checklist").fill("Studio notes");
+  await click(a, "Create app");
+  await a.getByLabel("App name").fill("Studio notes");
   await click(a, "Review app");
-  await click(a, "Add to User apps");
+  await click(a.getByRole("dialog", { name: "Create app" }), "Create app");
   await open(a, "Studio notes");
   assert.equal(await term(a, mesh).inputValue(), "6");
   await choose(a, mesh, "Allow");

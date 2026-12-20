@@ -17,10 +17,15 @@ pub(super) fn page(db: &Connection, b: &Book, args: &Value) -> anyhow::Result<Va
         b.archive_allowed(thread) || group_of(db, &b.space, thread)?.is_some(),
         "Conversation unavailable"
     );
-    let before = args["before"].as_i64().unwrap_or(i64::MAX);
+    // A gallery can open on an old message. Seek either way from it without
+    // reading every newer thumbnail first. Only fixed SQL fragments vary.
+    let (cursor, comparison, order) = match args["after"].as_i64() {
+        Some(after) => (after, ">", "ASC"),
+        None => (args["before"].as_i64().unwrap_or(i64::MAX), "<", "DESC"),
+    };
     let filter=match args["tab"].as_str(){
         Some("Media")=>"json_extract(body,'$.attachment.preview') IS NOT NULL OR
-            EXISTS(SELECT 1 FROM json_each('[\"png\",\"jpeg\",\"jpg\",\"gif\",\"webp\",\"avif\",\"heic\",\"heif\"]') WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||value) OR
+            EXISTS(SELECT 1 FROM json_each('[\"png\",\"jpeg\",\"jpg\",\"gif\",\"webp\",\"bmp\",\"avif\",\"heic\",\"heif\"]') WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||value) OR
             EXISTS(SELECT 1 FROM json_each(?4) WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||key)",
         Some("Files")=>"json_extract(body,'$.attachment') IS NOT NULL",
         Some("Links")=>"json_extract(body,'$.text') LIKE '%https://%' OR json_extract(body,'$.text') LIKE '%http://%'",
@@ -29,19 +34,19 @@ pub(super) fn page(db: &Connection, b: &Book, args: &Value) -> anyhow::Result<Va
         _=>anyhow::bail!("Choose a Chat collection")
     };
     // Only the fixed clauses above are interpolated. User input is bound.
-    let mut q=db.prepare(&format!("SELECT rowid,body FROM lines WHERE space=?1 AND thread=?2 AND rowid<?3
+    let mut q=db.prepare(&format!("SELECT rowid,body FROM lines WHERE space=?1 AND thread=?2 AND rowid{comparison}?3
         AND json_extract(body,'$.withdrawn') IS NULL AND ({filter})
         AND NOT EXISTS(SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind='delete')
-        ORDER BY rowid DESC"))?;
+        ORDER BY rowid {order}"))?;
     let mut rows = if args["tab"] == "Media" {
         q.query(params![
             b.space,
             thread,
-            before,
+            cursor,
             crate::files::CHAT_VIDEO_TYPES
         ])?
     } else {
-        q.query(params![b.space, thread, before])?
+        q.query(params![b.space, thread, cursor])?
     };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
@@ -81,6 +86,18 @@ mod tests {
         assert_eq!(media.as_array().unwrap().len(), 2);
         assert_eq!(media[0]["attachment"]["name"], "Camera.3gp");
         assert_eq!(media[1]["attachment"]["name"], "Clip.MKV");
+        let newer = page(
+            &db,
+            &b,
+            &json!({"thread":"fleet:ab","tab":"Media","after":1}),
+        )?;
+        assert_eq!(newer, json!([media[0]]));
+        let older = page(
+            &db,
+            &b,
+            &json!({"thread":"fleet:ab","tab":"Media","before":2}),
+        )?;
+        assert_eq!(older, json!([media[1]]));
         Ok(())
     }
 

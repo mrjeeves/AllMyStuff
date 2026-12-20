@@ -7,15 +7,19 @@
   import { humanBytes } from "../../types";
   import ChatVideo from "./ChatVideo.svelte";
   import { videoMime } from "../../chat-video";
-  import ChatImageViewer from "./ChatImageViewer.svelte";
-  import { fleetfilesMaterialize, localFileOpen, chatImage } from "../../tauri";
-  let { line, conversation, large = false }: {line:ChatLine;conversation:Conversation;large?:boolean} = $props();
+  import ChatImageStage from "./ChatImageStage.svelte";
+  import { getChatMedia, imageType, maxPhoto, type Photo } from "../../chat-media.svelte";
+  import { onMount, untrack } from "svelte";
+  import { fleetfilesMaterialize, localFileOpen } from "../../tauri";
+  let { line, conversation, tile = false, gallery }: {
+    line:ChatLine; conversation:Conversation; tile?:boolean; gallery?:(step:number)=>void;
+  } = $props();
+  const media = getChatMedia();
   const token = $derived("chat:" + line.id);
   const saved = $derived(app.sharedDownloads[token]);
   const preview = $derived(app.sharedDownloads["chat:preview:" + line.id]);
   const download = $derived(preview?.state === "fetching" ? preview : saved ?? preview);
-  let usingPreview = $state(false);
-  const source = $derived(usingPreview ? preview : saved);
+  const source = $derived(preview?.state === "done" ? preview : download);
   const sender = $derived(app.isMe(line.author));
   const home = $derived(sender || inbox.ownDevices.has(line.author));
   const host = $derived.by(()=>{
@@ -36,7 +40,7 @@
   let error = $state("");
 
   const video = $derived(videoMime(line.attachment?.name ?? ""));
-  const removed = $derived(!!line.removed);
+  const removed = $derived(!!line.removed || !!line.deleted);
   let watching = $state(false);
   let videoBody = $state.raw<Blob>();
   let videoUrl = $state("");
@@ -58,105 +62,68 @@
     videoBody = undefined;
   }
   let expanded = $state(false);
-  let viewing = $state(false);
-  let original = $state("");
-  let previewStatus = $state("");
-  let phase = $state<"download" | "decode" | null>(null);
-  let received = $state(0);
-  const bytes = $derived(app.browserWorkspace ? received : source?.done ?? 0);
+  let photo = $state.raw<Photo>();
   const size = $derived(line.attachment?.size ?? 0);
+  const picture = $derived(!video && !!(line.attachment?.preview || imageType(line.attachment?.name ?? "")));
+  const requested = $derived(picture && !removed && (!!gallery || expanded || media.last === line.id));
+  const phase = $derived(photo?.phase ?? (requested && source?.state === "fetching" ? "download" : null));
+  const bytes = $derived(app.browserWorkspace ? photo?.received ?? 0 : source?.done ?? 0);
   const percent = $derived(size && bytes ? Math.min(99, Math.floor(100 * bytes / size)) : 0);
   const finishing = $derived(phase === "decode" || (size > 0 && bytes >= size));
-  const image = $derived(original || "data:image/jpeg;base64," + line.attachment?.preview);
+  const image = $derived(photo?.original || (line.attachment?.preview ? "data:image/jpeg;base64," + line.attachment.preview : ""));
+  const previewStatus = $derived(photo?.status || (source?.state === "error" ? "Download failed" :
+    image ? "Thumbnail only · Open the file to see the original" : "Download the file to see the original"));
 
-  // Expanding the card starts one transfer. The overlay shares that same
-  // request and decoded source, even when opened mid-download.
-  const requested = $derived(expanded || viewing);
-
-  function enlarge(overlay: boolean) {
-    const alreadyOpen = requested;
-    if (overlay) viewing = true;
-    else expanded = !expanded;
-    const file = line.attachment;
-    if (!file || line.removed || !requested || app.browserWorkspace || home) return;
-    if (alreadyOpen) return;
-    usingPreview = (!saved || saved.state === "error") && !!imageType(file.name) && file.size <= maxPhoto;
-    if (usingPreview) void app.downloadSharedFile(host, {token, name:file.name, size:file.size}, "preview");
+  function enlarge() {
+    if (expanded) showGallery();
+    else {
+      media.last = line.id;
+      expanded = true;
+    }
+  }
+  function showGallery() {
+    media.show(line,videoBody);
+    expanded = false;
+    if (video) closeVideo();
   }
 
-  const maxPhoto = 64 * 1024 * 1024;
-  function imageType(name: string) {
-    const type = name.match(/\.(png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i)?.[1]?.toLowerCase();
-    return type && "image/" + (type === "jpg" ? "jpeg" : type);
-  }
-
+  // Start remote photo transfers once. Saving a copy and downloading a
+  // preview use separate tokens, but both surfaces follow the same source.
   $effect(() => {
-    const file = line.attachment;
-    phase = null;
-    if (!requested || !file?.preview || line.removed) return;
-    const mime = imageType(file.name);
-    if (!mime || file.size > maxPhoto) {
-      previewStatus = "Thumbnail only · Open the file to see the original";
-      return;
-    }
-    const browser = !!app.browserWorkspace;
-    const remote = !browser && !home;
-    if (remote && source?.state !== "done") {
-      if (source?.state === "fetching") phase = "download";
-      previewStatus = source?.state === "fetching" ? "Downloading original…" :
-        source?.state === "error" ? "Thumbnail only · Download failed" : "Thumbnail only";
-      return;
-    }
-    const cached = remote && source?.preview;
-    const local = remote ? source?.note : undefined;
-    const id = line.id;
-    const peer = browser ? host : "";
-    let url = "";
-    const request = new AbortController();
-    const { signal } = request;
-    received = 0;
-    phase = browser ? "download" : "decode";
-    previewStatus = browser ? "Downloading original…" : "Loading original…";
-    void (async () => {
-      let blob: Blob;
-      if (browser) {
-        const fetchImage = browserCommand("chat_attachment");
-        const body = await fetchImage?.({id, peer, signal, preview:true,
-          progress:(bytes: number) => { if (!signal.aborted) received = bytes; }});
-        if (!(body instanceof Blob)) throw Error("The original isn’t available yet.");
-        blob = body;
-      } else if (cached) {
-        blob = await chatImage("", file.size, file.sha256, id);
-      } else {
-        if (/[\\/]/.test(id + file.name)) throw Error("Invalid photo name.");
-        const path = local ?? (await fleetfilesMaterialize("Desktop/Attachments/" + id + "--" + file.name)).path;
-        if (signal.aborted) return;
-        if (!path) throw Error("The photo isn’t available on this device.");
-        blob = await chatImage(path, file.size, file.sha256);
-      }
-      if (signal.aborted) return;
-      phase = "decode";
-      url = URL.createObjectURL(blob.slice(0, blob.size, mime));
-      const probe = new Image();
-      probe.src = url;
-      await probe.decode();
-      if (signal.aborted) return;
-      original = url;
-      phase = null;
-      previewStatus = "Original image";
-    })().catch(() => {
-      if (signal.aborted) return;
-      phase = null;
-      previewStatus = "Thumbnail only · Couldn’t load the original";
+    if (!requested || app.browserWorkspace || home) return;
+    untrack(() => {
+      const file = line.attachment;
+      if (!file?.preview || !imageType(file.name) || file.size > maxPhoto ||
+        (saved && saved.state !== "error") || preview?.state === "fetching" || preview?.state === "done") return;
+      void app.downloadSharedFile(host, {token, name:file.name, size:file.size}, "preview");
     });
-    return () => {
-      request.abort();
-      if (url) URL.revokeObjectURL(url);
-      original = "";
-    };
   });
 
-  async function open(watch = false){
+  $effect(() => {
+    if (!requested) return;
+    const file = line.attachment;
+    const mime = file && imageType(file.name);
+    if (!file || !mime || file.size > maxPhoto) return;
+    const browser = !!app.browserWorkspace;
+    const remote = !browser && !home;
+    if (remote && source?.state !== "done") return;
+    const cached = !!(remote && source?.preview);
+    const path = remote ? source?.note : undefined;
+    const lease = untrack(() => media.acquire(line.id, file, mime, browser ? host : null, cached, path));
+    photo = lease.photo;
+    return () => { lease.release(); photo = undefined; };
+  });
+
+  onMount(() => {
+    if (gallery && video) {
+      if (media.video) { videoBody = media.video; watching = true; }
+      else if (app.browserWorkspace) void open(true,true);
+      else if (home || saved?.state === "done" || saved?.state === "fetching") watching = true;
+    }
+    return () => controller?.abort();
+  });
+
+  async function open(watch = false, cachedOnly = false){
     const file=line.attachment;
     if(!file || busy || line.removed)return;
     busy=true;error="";
@@ -165,7 +132,7 @@
         const download=browserCommand("chat_attachment");
         if(!download)throw Error("Chat is starting.");
         controller=new AbortController();done=0;
-        const body=await download({id:line.id,peer:host,signal:controller.signal,preview:watch,progress:(n:number)=>done=n});
+        const body=await download({id:line.id,peer:host,signal:controller.signal,cachedOnly,preview:watch,progress:(n:number)=>done=n});
         if(video && body instanceof Blob && !line.removed){
           videoBody=body;
           watching=true;
@@ -180,7 +147,6 @@
       else {
         const folder = await chatDestination();
         if (folder === null || line.removed) return;
-        if (preview?.state !== "done") usingPreview = false;
         if(video) watching=true;
         await app.downloadSharedFile(host,{token,name:file.name,size:file.size},
           file.preview && imageType(file.name) && file.size <= maxPhoto ? "save" : undefined, folder);
@@ -206,8 +172,8 @@
 </script>
 {#snippet loading()}
   {#if phase}
-    <span class="image-progress" aria-hidden="true">
-      <svg class:spin={finishing || !percent} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke-width="2.5">
+    <span class="image-progress" role="status">
+      <svg aria-hidden="true" class:spin={finishing || !percent} width="16" height="16" viewBox="0 0 20 20" fill="none" stroke-width="2.5">
         <circle cx="10" cy="10" r="8" stroke="#ffffff36"/>
         <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-linecap="round" pathLength="100"
           stroke-dasharray={(finishing || !percent ? 27 : percent) + " 100"} />
@@ -220,57 +186,64 @@
   {@const file=line.attachment}
   {#if removed}
     <small>Attachment removed · {file.name}</small>
+  {:else if gallery && picture && (image || photo || phase)}
+    <ChatImageStage src={image} name={file.name} status={phase ? "" : previewStatus}
+      {loading} moveBy={gallery} close={() => media.close()}/>
   {:else}
-    <div class="card" class:expanded={large || expanded || playing} class:playing>
+    <div class="card" class:tile={tile && !expanded && !playing && !!image}
+      class:expanded={expanded || playing} class:playing class:gallery={!!gallery}>
       {#if playing}
-        <ChatVideo id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl} body={videoBody}/>
-      {:else if file.preview && !video}
-        <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
-          aria-expanded={large ? undefined : expanded} onclick={() => enlarge(large)}>
-          <img src={image} alt={file.name} />
-          {#if expanded && !viewing}{@render loading()}{/if}
+        <ChatVideo large={!!gallery} id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl} body={videoBody}/>
+      {:else if picture && (image || !gallery)}
+        <button class="thumbnail" aria-label={expanded ? "Enlarge image" : "Expand image preview"}
+          aria-expanded={expanded} onclick={enlarge}>
+          {#if image}<img src={image} alt={file.name} loading={tile && !expanded ? "lazy" : "eager"} />{:else}<span>{file.name}</span>{/if}
+          {@render loading()}
         </button>
-        {#if large || expanded}
+        {#if expanded}
           <div>
-            <button onclick={() => enlarge(true)}>Enlarge ↗</button>
-            {#if expanded && !original && !viewing}<small class:sr-only={!!phase} role="status">{previewStatus}</small>{/if}
-            {#if !large}<button onclick={() => expanded = false}>Collapse</button>{/if}
+            <button onclick={showGallery}>Enlarge ↗</button>
+            {#if !photo?.original}<small class:sr-only={!!phase} role="status">{previewStatus}</small>{/if}
+            <button onclick={() => expanded = false}>Collapse</button>
           </div>
         {/if}
-        {#if viewing}
-          <ChatImageViewer {loading} src={image} name={file.name} status={previewStatus} close={() => viewing = false}/>
-        {/if}
       {/if}
-      <div class="title">
-        <svg width="22" height="26" viewBox="0 0 22 26" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 2h10l6 6v16H3z M13 2v6h6 M7 13h8 M7 17h6"/></svg>
-        <div><strong>{file.name}</strong><small>{humanBytes(file.size)}{app.browserWorkspace?(sender?" · In browser":""):home?" · Fleetfiles":""}</small></div>
-      </div>
-      {#if confirming}
-        <small>{app.browserWorkspace?"Stop sharing and remove the copy stored in this browser?":"Stop sharing and move the Fleetfiles copy to the Recycle Bin or Trash?"} Existing downloads will stay on other devices.</small>
-        <div><button disabled={busy} onclick={remove}>Remove attachment</button>
-        <button disabled={busy} onclick={()=>confirming=false}>Cancel</button></div>
-      {:else if controller}
-        <progress max={file.size||1} value={done}></progress>
-        <div>{humanBytes(done)} <button onclick={()=>controller?.abort()}>Cancel</button></div>
-      {:else if download?.state==="fetching"}
-        <progress max={file.size || 1} value={download.done}></progress>
-        <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(download!.token)}>Cancel</button></div>
-      {:else}
-        <div>
-          {#if playing}
-            <button onclick={closeVideo}>Close video</button>
-          {:else if video && (app.browserWorkspace || home || saved?.state==="done")}
-            <button class="watch" disabled={busy} onclick={()=>open(true)}><span aria-hidden="true">▶</span> Watch here</button>
-          {/if}
-          {#if playing && videoUrl}
-            <a href={videoUrl} download={file.name}>Download</a>
-          {:else}
-            <button disabled={busy || (!!app.browserWorkspace && !!phase)} onclick={()=>open()}>{action}</button>
-          {/if}
-          {#if sender}<button disabled={busy} onclick={()=>confirming=true}>Remove</button>{/if}
+      {#if !tile || !image || expanded}
+        <div class="title">
+          <svg width="22" height="26" viewBox="0 0 22 26" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 2h10l6 6v16H3z M13 2v6h6 M7 13h8 M7 17h6"/></svg>
+          <div><strong>{file.name}</strong><small>{humanBytes(file.size)}{app.browserWorkspace?(sender?" · In browser":""):home?" · Fleetfiles":""}</small></div>
         </div>
+        {#if confirming}
+          <small>{app.browserWorkspace?"Stop sharing and remove the copy stored in this browser?":"Stop sharing and move the Fleetfiles copy to the Recycle Bin or Trash?"} Existing downloads will stay on other devices.</small>
+          <div><button disabled={busy} onclick={remove}>Remove attachment</button>
+          <button disabled={busy} onclick={()=>confirming=false}>Cancel</button></div>
+        {:else if controller}
+          <progress max={file.size||1} value={done}></progress>
+          <div>{humanBytes(done)} <button onclick={()=>controller?.abort()}>Cancel</button></div>
+        {:else if download?.state==="fetching"}
+          <progress max={file.size || 1} value={download.done}></progress>
+          <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(download!.token)}>Cancel</button></div>
+        {:else}
+          <div>
+            {#if playing}
+              {#if !gallery}
+                <button onclick={showGallery}>Enlarge ↗</button>
+                <button onclick={closeVideo}>Close video</button>
+              {/if}
+            {:else if video && (app.browserWorkspace || home || saved?.state==="done")}
+              <button class="watch" disabled={busy} onclick={()=>open(true)}><span aria-hidden="true">▶</span> Watch here</button>
+            {/if}
+            {#if video && !playing && !gallery}<button onclick={showGallery}>Gallery ↗</button>{/if}
+            {#if playing && videoUrl}
+              <a href={videoUrl} download={file.name}>Download</a>
+            {:else}
+              <button disabled={busy || (!!app.browserWorkspace && !!phase)} onclick={()=>open()}>{action}</button>
+            {/if}
+            {#if sender && !gallery}<button disabled={busy} onclick={()=>confirming=true}>Remove</button>{/if}
+          </div>
+        {/if}
+        {#if error || download?.state==="error"}<small role="alert">{error||download?.note}</small>{/if}
       {/if}
-      {#if error || download?.state==="error"}<small role="alert">{error||download?.note}</small>{/if}
     </div>
   {/if}
 {/if}
@@ -279,6 +252,12 @@
   .card{display:grid;gap:.62em;width:min(17em,100%);min-width:min(12em,100%);font-size:.94em;white-space:normal;padding:.25em 0}
   .card.expanded { width:min(32em,100%); grid-template-columns:minmax(0,1fr); }
   .card.playing .title { grid-row:1; }
+  .card.gallery { box-sizing:border-box; margin:auto; width:100%; justify-items:center; padding:.5em; }
+  .gallery.playing { height:100%; min-height:0; grid-template-rows:minmax(0,1fr) auto auto; }
+  .gallery.playing .title { display:none; }
+  .gallery>div { justify-content:center; }
+  .card.tile { width:100%; min-width:0; }
+  .tile .thumbnail img { aspect-ratio:1; object-fit:cover; max-height:none; }
   .card.playing :is(button,a) { padding-inline:.62em; }
   .card .watch { background:#ffffff25; }
   .watch span { font-size:.82em; margin-right:.15em; }
@@ -290,6 +269,7 @@
     border:1px solid #ffffff30; border-radius:2em; box-shadow:0 2px 10px #0004; background:#10101eef;
     color:#fff; font-size:.82rem; font-weight:600; font-variant-numeric:tabular-nums; pointer-events:none;
   }
+  .card:not(.expanded) .image-progress { font-size:.76rem; padding:.25em .6em; gap:.35em; }
   .image-progress svg { color:#62e1c2; transform:rotate(-90deg); flex:none; }
   @media (prefers-reduced-motion:no-preference) {
     .image-progress .spin { animation:loading 1s linear infinite; }
@@ -297,7 +277,7 @@
   @keyframes loading { to { transform:rotate(270deg); } }
   .card .thumbnail { position:relative; display:block; border:none; padding:0; border-radius:.65em; overflow:hidden; cursor:zoom-in; }
   .thumbnail:hover { outline:2px solid var(--accent-ink); }
-  .thumbnail[aria-expanded=true] { cursor:zoom-out; }
+  .thumbnail { touch-action:manipulation; min-height:2.5em; }
   .thumbnail img { display:block; }
   .expanded img { max-height:45dvh; }
   .card>div{display:flex;gap:.55em;align-items:center;flex-wrap:wrap}

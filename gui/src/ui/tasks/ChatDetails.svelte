@@ -3,7 +3,6 @@
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
-  import { videoMime } from "../../chat-video";
   import ChatAttachment from "./ChatAttachment.svelte";
   import ChatResource from "./ChatResource.svelte";
   import ChatText from "../ChatText.svelte";
@@ -41,14 +40,11 @@
   let loading=$state(false);
   let more=$state(false);
   let rows=$state.raw<ChatLine[]>([]);
-  let selected=$state(-1);
   let editTitle=$state("");
   let operation=$state("");
   let device=$state("");
   let fleet=$state("");
   let generation=0;
-  const previewable=$derived(rows.filter(m=>m.attachment?.preview && !videoMime(m.attachment.name)));
-  const preview=$derived(previewable[selected]);
   const actionName:Record<string,string>={invite:"Invite fleet",remove:"Remove device",remove_fleet:"Remove fleet",transfer:"Transfer ownership",leave:"Leave group",rename:"Rename group"};
   function stage(action:string,id="",fleetKey=""){
     operation=action; device=id; fleet=fleetKey; error=""; editTitle=group?.title??"";
@@ -64,7 +60,7 @@
   }
   async function load(reset=false){
     const version=++generation;
-    if(reset){rows=[]; selected=-1;more=false;error="";}
+    if(reset){rows=[];more=false;error="";}
     if(tab==="People"){loading=false;return;}
     loading=true;
     try{
@@ -80,8 +76,7 @@
     untrack(()=>void load(true));
   });
   function escape(){
-    if(preview)selected=-1;
-    else if(operation)stage("");
+    if(operation)stage("");
     else close();
   }
 </script>
@@ -163,24 +158,11 @@
         {#if group}<small>{group.policy?"Signed membership · Revision "+group.policy.rev:"Waiting for the owner to update this group"}</small>{/if}
       </div>
     {:else}
-      {#if preview?.attachment}
-        <div class="viewer">
-          <div class="tools">
-            <button class="btn small" disabled={!selected} onclick={()=>selected--}>←</button>
-            <small>{selected+1} / {previewable.length}</small>
-            <button class="btn small" disabled={selected===previewable.length-1} onclick={()=>selected++}>→</button>
-            <button class="btn small" onclick={()=>selected=-1}>Close</button>
-          </div>
-          {#key preview.id}<ChatAttachment line={preview} {conversation} large/>{/key}
-        </div>
-      {/if}
       <div class:media={tab==="Media"}>
         {#each rows as row (row.id)}
           <article>
-            {#if row.attachment?.preview && !videoMime(row.attachment.name) && tab==="Media"}
-              <button class="thumb" onclick={()=>selected=previewable.indexOf(row)}><img loading="lazy" alt={row.attachment.name} src={"data:image/jpeg;base64,"+row.attachment.preview}/></button>
-            {:else if row.attachment}
-              <ChatAttachment line={row} {conversation}/>
+            {#if row.attachment}
+              <ChatAttachment line={row} {conversation} tile={tab==="Media"}/>
             {:else if row.card}<ChatResource card={row.card}/>
             {:else}<ChatText text={row.text}/>{/if}
             <button class="jump" onclick={()=>jump(row.id)} title="Jump to message">{display.format(row.at)} ↗</button>
@@ -201,7 +183,7 @@
   nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
   code{font-size:.92em;line-height:1.7;letter-spacing:.06em;color:var(--ink)}
   nav{padding:0 1em .8em;border-bottom:1px solid var(--line);gap:.28em}
-  nav button,.thumb,.jump{border:0;color:inherit;background:none;font:inherit;padding:0;cursor:pointer}
+  nav button,.jump{border:0;color:inherit;background:none;font:inherit;padding:0;cursor:pointer}
   nav button{border-radius:.6em;padding:.52em .68em;color:var(--muted);font-size:.92em;font-weight:600}
   nav button:hover,.jump:hover,summary:hover{color:var(--accent-ink)}
   nav button[aria-pressed=true]{color:var(--accent-ink);background:#ff279720}
@@ -219,10 +201,8 @@
   .security,.confirm{margin-top:1.3em;background:#36e2c109;border:1px solid #42dcb32b;border-radius:1em;padding:1em}
   .confirm{position:sticky;top:0;z-index:2;background:var(--surface-2);border-color:var(--line-strong)}
   .confirm input{margin:.55em 0;width:100%;box-sizing:border-box}
-  .media article:has(:global(video)){grid-column:1/-1}
+  .media article:has(:global(.card.expanded)){grid-column:1/-1}
   .media{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10em,100%),1fr));gap:.65em}
-  .viewer{position:sticky;top:0;background:var(--surface);padding:.6em 0;z-index:1}
-  .thumb,.thumb img{width:100%;display:block;border-radius:.85em;aspect-ratio:1;object-fit:cover}
   article{min-width:0;padding:.8em 0;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
   .jump{margin-top:.65em;text-align:left;font-size:.82em}
   .empty{text-align:center;color:var(--muted);padding:20% 0}

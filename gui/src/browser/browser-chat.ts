@@ -374,7 +374,7 @@ export function createChat(core: RouteModule, deliver:(peer:string, thread:strin
       const {thread,tab}=input;
       return archive(scope.space,"readonly",async db=>{
         if(!await db.group(thread) && !call(scope,{action:"history",line:{id:nonce(),thread,at:0,name:"",author:scope.me,text:""}}).allowed)throw Error("Conversation unavailable.");
-        return (await db.library(thread,tab,input.before)).map(present);
+        return (await db.library(thread,tab,input.before,input.after)).map(present);
       });
     }
     if(input.action==="group" && input.thread){

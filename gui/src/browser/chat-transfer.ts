@@ -22,7 +22,7 @@ export async function digest(file:Blob | ArrayBuffer) {
     hash.update(new Uint8Array(await file.slice(offset,offset+1048576).arrayBuffer()));
   return bytesToHex(hash.digest());
 }
-type Request={preview?:boolean;id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
+type Request={cachedOnly?:boolean;preview?:boolean;id:string;peer:string;signal:AbortSignal;progress:(n:number)=>void};
 function save(file:Blob,name:string) {
   const a=document.createElement("a");
   a.href=URL.createObjectURL(file);
@@ -163,7 +163,7 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
       if(!send(peer,control,{t:"route",kind:"offer",route:{id:route,from,to,media:"generic"},video:[],audio:[]}))fail("The sender is offline.");
     });
   }
-  async function download({id,peer:host,signal,progress,preview}:Request) {
+  async function download({id,peer:host,signal,progress,preview,cachedOnly}:Request) {
     const scope=current();
     const line=await archive(scope.space,"readonly",db=>db.get(id));
     if(!line?.attachment || line.removed)throw Error("Attachment unavailable.");
@@ -178,6 +178,7 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
       if(body && (body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)) body=undefined;
     }
     const cached = !!cacheKey && !!body;
+    if(cachedOnly && !body)return;
     if(line.author!==scope.me && !body) {
       signal.throwIfAborted();
       const author=scope.peers[line.author];

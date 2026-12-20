@@ -1,70 +1,21 @@
 # AllMyStuff GUI
 
-Tauri 2 + Svelte 5. The Tasks sidebar includes **Devices**, the graph of
-computers and connections. The desktop connects to the per-machine
-node (`allmystuff-serve`) over its control socket.
-The mobile shell embeds the same engine in-process. See
-[docs/MOBILE.md](../docs/MOBILE.md) for the mobile constraints.
+The desktop, native mobile shells, and [web app](BROWSER.md) share Svelte 5
+components. Start in the UI for a change to layout or interaction. For a change
+to device behavior, follow the command to the host that handles it.
 
 ## Layout
 
-```
-gui/
-├── src/                      # Svelte 5 front-end: ONE bundle, shared by
-│   │                         #   desktop, mobile, and the web preview
-│   ├── ui/
-│   │   ├── App.svelte        # shell: top bar + stage + sheets; ?console=/?terminal=/
-│   │   │                     #   ?files=/?room=/?video=/?cec=/?chat= render a popout host
-│   │   ├── tasks/            # Tasks sidebar, Quick access, Recent and task pages
-│   │   ├── tasks/FleetSetup.svelte     # join or start a fleet on first run
-│   │   ├── tasks/AddPhone.svelte       # phone pairing for setup and Overview
-│   │   ├── Graph.svelte      # the device graph grouped by fleet
-│   │   ├── NodeDrawer.svelte # click a node → stats, devices, connections, sharing
-│   │   ├── Console.svelte    # remote screen (+ console-touch.ts trackpad model,
-│   │   │                     #   ConsoleKeys.svelte soft keyboard on mobile)
-│   │   ├── Terminal.svelte   # xterm.js shells (+ TerminalKeys.svelte strip on mobile)
-│   │   ├── FilesWorkspace.svelte     # Fleetfiles desktop and navigator
-│   │   ├── Files.svelte              # direct remote file browser
-│   │   ├── RoomPanel/RoomTile/RoomHost   # live Chat calls
-│   │   ├── SupportWorkspace.svelte / HelpTab.svelte  # Support number, requests and saved devices
-│   │   ├── tasks/NetworkingTask.svelte           # venues and meshes
-│   │   ├── tasks/ThisDeviceTask.svelte           # local identity and controls
-│   │   ├── LayersSheet / ClaimSheet / ShareSheet / ShareFlow
-│   │   ├── SettingsPanel.svelte + settings/       # device, service, and app settings
-│   │   ├── PublicClaimReview.svelte   # mesh review before a public offer
-│   │   ├── ToolboxWindow.svelte       # local and remote Wizard, tools and support chat
-│   │   └── Toasts.svelte
-│   ├── task-navigation.ts    # sidebar pages, shortcuts and workspace restore
-│   ├── device-fleets.ts      # fleet identity lookup and bounded profile cache
-│   ├── fleet-groups.ts       # grouping for device and task lists
-│   ├── device-shares.ts      # per-source cards and original grant recipients
-│   ├── types.ts              # TS mirror of the graph model + visual helpers
-│   ├── catalog.ts            # routing + authorization rules (port of allmystuff-graph)
-│   ├── store.svelte.ts       # app state (runes) + the connect/share/call/fleet/cec verbs
-│   ├── console-touch.ts      # the console's touch pointer model (trackpad, not tap-the-pixel)
-│   ├── swipe.ts              # swipe-to-close for the docked panels
-│   ├── mock.ts               # demo graph so the app is alive with no backend
-│   └── tauri.ts              # backend bridge (degrades to web mode; isMobile() posture)
-├── src-tauri/                # DESKTOP Tauri shell in its own Cargo workspace.
-│                             #   A thin client of the node socket: command
-│                             #   passthroughs + the event pump + windows/tray/
-│                             #   updater/service glue
-└── mobile/                   # MOBILE (iOS/Android) Tauri shell in its own
-                              #   workspace. Embeds the myownmesh daemon + the
-                              #   capture-less node engine IN-PROCESS and answers
-                              #   the same command surface (docs/MOBILE.md)
-```
-
-The mesh node itself, including the control-socket transport, daemon spawner,
-and every media plane, lives in the **`allmystuff-node`** crate (`../node`),
-which `allmystuff serve` runs headless. Both shells are webview wiring on
-top of the same engine: the desktop reaches it over a socket, the phone
-links it.
-
-For a task page or a search result, start with `src/ui/tasks/catalog.ts`.
-The Devices graph and task lists share [fleet grouping](../ARCHITECTURE.md#fleet-display-and-claiming).
-Keep presentation IDs separate from grant holders and the authenticated
-device IDs used in node commands.
+| Area | Where to start |
+| --- | --- |
+| Navigation, tasks, and settings | [App shell](src/ui/App.svelte), [task pages](src/ui/tasks/), [settings panel](src/ui/SettingsPanel.svelte) |
+| Device graph and permissions | [Graph](src/ui/Graph.svelte), [node drawer](src/ui/NodeDrawer.svelte), [routing rules](src/catalog.ts) |
+| Remote control and terminal | [Console](src/ui/Console.svelte), [touch input](src/console-touch.ts), [terminal](src/ui/Terminal.svelte) |
+| Files and drives | [Workspace](src/ui/FilesWorkspace.svelte), [remote file browser](src/ui/Files.svelte) |
+| Chat and media | [Conversations](src/ui/tasks/ChatTask.svelte), [gallery](src/ui/tasks/ChatGallery.svelte), [shared media state](src/chat-media.svelte.ts) |
+| Support | [Support workspace](src/ui/SupportWorkspace.svelte), [Toolbox](src/ui/ToolboxWindow.svelte) |
+| Shared state and commands | [App store](src/store.svelte.ts), [backend interface](src/tauri.ts) |
+| Platform hosts | [Desktop shell](src-tauri/src/main.rs), [node](../node/), [browser runtime](src/browser-app.svelte.ts), [mobile engine](mobile/src/engine.rs) |
 
 ## Develop
 
@@ -93,20 +44,17 @@ mobile shell's builds are documented in [docs/MOBILE.md](../docs/MOBILE.md).
 
 ## Browser app, demo and native shells
 
-To build the live standalone web app from this checkout, see the [browser build and backend guide](BROWSER.md). Run `pnpm --dir gui run build:browser` from the repository root. The output includes the installable shell and both WebAssembly modules.
-
-`tauri.ts` detects whether a Tauri backend is present. With one, `scan_self`
-replaces the demo "this device" with a real scan and the mesh commands light
-up. Without one (a plain `pnpm dev` in a browser, or this repo's CI build),
-the demo graph stands in so the whole experience, including clicking nodes,
-drawing connections, and the share sheet, works offline.
-
-Mobile is a *runtime posture* of the same bundle, not a fork: `isMobile()`
-keeps every surface in-app (desktop pops consoles/terminals/files/calls out
-into OS windows), the touch modules take over the pointer work, and
-`html.is-mobile` + media queries compact the chrome. Desktop-only affordances
-(the updater tab, the Always-On service, network export's save dialog) hide
-themselves on the phone.
+- **Local UI demo.** Open the plain `pnpm dev` URL in a browser to use the
+  sample graph without connecting real devices. Use this for layout work.
+- **Web app.** Follow the [browser build guide](BROWSER.md), then run
+  `pnpm --dir gui run build:browser` from the repository root. The build
+  includes the installable shell and both WebAssembly modules. Use it to
+  test real browser identities, connections, files, and Chat.
+- **Desktop.** The Tauri shell connects to the local node over its control
+  socket. Remote sessions can open in separate OS windows.
+- **Native mobile.** The [mobile shell](../docs/MOBILE.md) embeds the node
+  and mesh runtime. It presents remote sessions inside the app and uses touch
+  controls.
 
 ## Backend events
 

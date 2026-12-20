@@ -35,18 +35,17 @@ The toolchain is:
 The `justfile` is the supported interface for routine repository work:
 
 ```sh
-just pull                 # discard local edits, fetch, and update the current branch
-just checkout main        # clean first, then check out a fetched branch
 just build                # build the root Rust workspace
 just dev                  # run the complete desktop app with hot reload
 just serve                # run the node headless from source
-just term Tracy-Laptop    # open AMSTerm from source
-just check                # run all checks represented in CI
+just term Studio-PC       # open AMSTerm from source
+just check                # run the root, node, and GUI checks
 just gui-build            # build the native desktop bundle
 ```
 
-**`just pull` is intentionally destructive.** It resets tracked changes before
-fetching and pulling. Commit or copy work you want to keep before running it.
+**Protect your work.** Use ordinary Git commands to update a checkout with
+local changes. Both `just pull` and `just checkout main` reset tracked files
+before updating. Use them only when you intend to discard those edits.
 
 Use `just restart` when a development node or mesh daemon survived a previous
 run. It stops this machine's local stack and starts `just dev` again.
@@ -57,7 +56,8 @@ run. It stops this machine's local stack and starts `just dev` again.
 |---|---|
 | `crates/` | Shared, lightweight Rust model, protocol, inventory, updater, terminal, service, and support crates. |
 | `node/` | The full node engine and `allmystuff-serve` binary. It owns sessions, media, input, terminals, files, drives, sites, KVM integration, and the node control socket. |
-| `gui/src/` | The shared Svelte interface used by desktop, mobile, and browser preview. |
+| `gui/src/` | The shared Svelte interface for the desktop, native mobile shells, and web app. |
+| [Browser build](gui/BROWSER.md) | The web app, shared Rust compiled to WebAssembly, and browser-specific adapters. |
 | `gui/src-tauri/` | The desktop Tauri shell. It is a client of the node control socket. |
 | `gui/mobile/` | The mobile Tauri shell. It embeds the capture-less node and mesh runtime because mobile platforms cannot spawn the desktop sidecars. |
 | `scripts/` | Installation, release, pin synchronization, and development helpers. |

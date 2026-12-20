@@ -1,4 +1,7 @@
-# Integration report — the encoder fork line, for Chris's review
+<a id="integration-report--the-encoder-fork-line-for-chriss-review"></a>
+
+# Video encoder integration report
+
 
 > **Historical record from July 2026:** this report describes a prototype
 > handoff against AllMyStuff 0.2.46. It is preserved for engineering

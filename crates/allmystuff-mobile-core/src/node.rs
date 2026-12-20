@@ -16,7 +16,7 @@ use crate::caps::{mobile_capabilities, mobile_features, MobileScope};
 /// (this crate has no clock and no build metadata of its own).
 #[derive(Debug, Clone)]
 pub struct MobileNodeConfig {
-    /// Display name — "Chris's iPhone". Falls back to `model` if empty.
+    /// Display name — "Work iPhone". Falls back to `model` if empty.
     pub label: String,
     /// The host OS string for the node card — "iOS 18.4", "Android 15".
     pub os: String,
@@ -113,7 +113,7 @@ mod tests {
     fn profile_carries_the_phones_caps_and_features() {
         let me = NodeId::from("phone-xyz");
         let cfg = MobileNodeConfig {
-            label: "Chris's iPhone".into(),
+            label: "Work iPhone".into(),
             os: "iOS 18.4".into(),
             model: "iPhone 15 Pro".into(),
             ram_bytes: 8 << 30,
@@ -123,7 +123,7 @@ mod tests {
 
         assert_eq!(p.protocol, PROTOCOL_VERSION);
         assert_eq!(p.node.as_str(), "phone-xyz");
-        assert_eq!(p.label, "Chris's iPhone");
+        assert_eq!(p.label, "Work iPhone");
         assert_eq!(p.summary.os, "iOS 18.4");
         assert_eq!(p.summary.cpu, "iPhone 15 Pro");
         assert!(!p.claimable);

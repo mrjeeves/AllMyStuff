@@ -1,5 +1,7 @@
 # Chat security and compatibility
 
+For messages, attachments, notifications, and calls, see the [Chat user guide](USING-ALLMYSTUFF.md#chat).
+
 ## Before testing
 
 Use two updated nodes with disposable profiles first. The desktop window and the

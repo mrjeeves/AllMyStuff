@@ -480,7 +480,7 @@ mod tests {
             remote
         ));
         for target in [
-            r"\Device\LanmanRedirector\;Y:1234\FRANK6\media",
+            r"\Device\LanmanRedirector\;Y:1234\LAB-PC\media",
             r"\Device\Mup\127.64.1.3\ams0123456789abcdef",
             r"\??\C:\temp\127.64.1.2\ams0123456789abcdef",
             r"\Device\Mup\127.64.1.2\ams0123456789abcdef\child",
@@ -518,7 +518,7 @@ mod tests {
     fn ownership_requires_a_loopback_address_and_private_share_identity() {
         assert!(super::owned_remote(r"\\127.64.1.2\ams0123456789abcdef"));
         for value in [
-            r"\\FRANK6\media",
+            r"\\LAB-PC\media",
             r"\\192.168.1.2\ams0123456789abcdef",
             r"\\127.0.0.1\other",
             r"\\127.0.0.1\ams0123456789abcdef\child",

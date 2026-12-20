@@ -6803,8 +6803,8 @@ mod tests {
     fn windows_argument_quoting_preserves_spaces_quotes_and_trailing_slashes() {
         assert_eq!(windows_quote_argument("plain"), "\"plain\"");
         assert_eq!(
-            windows_quote_argument(r#"C:\Users\Chris Paul\mesh.exe"#),
-            "\"C:\\Users\\Chris Paul\\mesh.exe\""
+            windows_quote_argument(r#"C:\Users\Test User\mesh.exe"#),
+            "\"C:\\Users\\Test User\\mesh.exe\""
         );
         assert_eq!(
             windows_quote_argument(r#"say "hello""#),
@@ -6852,8 +6852,8 @@ mod tests {
     #[test]
     fn local_file_paths_hide_windows_device_syntax() {
         assert_eq!(
-            local_path_for_display(Path::new(r"\\?\C:\Users\Chris\Desktop")),
-            r"C:\Users\Chris\Desktop"
+            local_path_for_display(Path::new(r"\\?\C:\Users\Casey\Desktop")),
+            r"C:\Users\Casey\Desktop"
         );
     }
 }

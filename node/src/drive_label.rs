@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn short_names_stay_readable_and_mount_paths_are_safe() {
-        let label = "chrispaul (on Laptop)";
+        let label = "workfiles (on Laptop)";
         assert_eq!(windows_drive_label(label), label);
         assert_eq!(unix_mount_name(label), label);
         assert_eq!(

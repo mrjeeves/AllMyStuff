@@ -493,7 +493,7 @@ mod tests {
         std::fs::write(
             &settings_path,
             serde_json::to_vec(&json!({
-                "label": "Chris's phone",
+                "label": "Work phone",
                 "networks": [{
                     "id": "venue",
                     "network_id": "abcdefabcdefabcdefabcdefabcdefab",
@@ -518,7 +518,7 @@ mod tests {
             )
             .to_lowercase();
         assert_eq!(anchor["public_key"], json!(expect_pub));
-        assert_eq!(anchor["label"], json!("Chris's phone"));
+        assert_eq!(anchor["label"], json!("Work phone"));
         // The daemon must load it back as the same identity.
         let loaded = myownmesh_core::identity::load_or_create().unwrap();
         assert_eq!(loaded.public_id(), expect_pub);

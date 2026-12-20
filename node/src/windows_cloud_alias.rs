@@ -140,8 +140,8 @@ mod tests {
     #[test]
     fn alias_uses_exact_native_path_and_stable_mapping_identity() {
         assert_eq!(
-            target(Path::new(r"C:\Users\Chris\AllMyStuff Drives\one")),
-            r"\??\C:\Users\Chris\AllMyStuff Drives\one"
+            target(Path::new(r"C:\Users\Casey\AllMyStuff Drives\one")),
+            r"\??\C:\Users\Casey\AllMyStuff Drives\one"
         );
         assert_eq!(id("same mapping"), id("same mapping"));
         assert_ne!(id("same mapping"), id("another mapping"));

@@ -2,7 +2,7 @@
 
 ## What was observed
 
-CECWorkstation2 → Stream PC, AMS 0.2.111 / MyOwnMesh 0.3.15,
+host → viewer, AMS 0.2.111 / MyOwnMesh 0.3.15,
 2026-09-05 around 00:28–00:30 UTC, detailed logging enabled:
 
 - Sender: about 29.7 fps, H.264 1920×1080, encode p95 roughly 9–11 ms,

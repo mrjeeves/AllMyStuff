@@ -1,35 +1,15 @@
 # AllMyStuff on iPhone & Android
 
-This is a developer architecture and launch-status document. It is not an
-installation guide for a released mobile app. Start with the
-[documentation map](README.md) if you are looking for desktop usage or
-contributor setup.
+To use AllMyStuff on a phone today, open the [web app](https://allmystuff.works/app/)
+and follow [Connect a phone](USING-ALLMYSTUFF.md#connect-a-phone). The
+[web app build guide](../gui/BROWSER.md) covers that client.
 
-This document is the architecture and status of the official AllMyStuff
-mobile app. It is meant to be exhaustive: the crux that makes it possible, the
-one architectural inversion the desktop never needed, what actually shipped
-(which is more than the original plan — and simpler), the state of the mobile
-UI, the phased road to the stores, the risks, and the handful of decisions
-that are the product owner's to make.
-
-The app is **in the repo and runnable**:
-
-- [`gui/mobile`](../gui/mobile) — the Tauri 2 mobile shell. It wraps the
-  *exact* desktop Svelte UI and embeds the **whole stack in one process**:
-  the MyOwnMesh daemon (in-process, v0.3.0's `myownmesh::embedded`), the same
-  `allmystuff-node` engine the desktop's serve binary runs (built
-  capture-less), and the desktop's full node-backed command surface —
-  presence, routing, remote desktop, terminal, files, sites, Chat calls, fleet
-  admin, CEC support. §11 has the one-command build.
-- [`crates/allmystuff-mobile-core`](../crates/allmystuff-mobile-core) — the
-  pure, transport-agnostic model of *what a phone is on the graph* (its
-  viewer/controller capability set and `NodeProfile`), tested the same way
-  every other AllMyStuff crate is (46 tests; `cargo test -p
-  allmystuff-mobile-core`). Its role narrowed once the full engine moved
-  in-process — see §4.
-
-What remains before the App Store / Play Store is **device validation and
-release plumbing** (§8, §10, §12), not architecture.
+This document covers development of the [native mobile shell](../gui/mobile/).
+It shares the Svelte interface with desktop and embeds the node and MyOwnMesh
+in the app process. The [mobile core](../crates/allmystuff-mobile-core/) defines
+what a phone can advertise. Check the current manifests for dependency versions.
+The design decisions, build experiments, and rollout plans below record how
+the native client evolved.
 
 ---
 

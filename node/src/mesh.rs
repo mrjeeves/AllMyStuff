@@ -26836,10 +26836,10 @@ mod tests {
     #[test]
     fn local_claim_fallback_uses_only_a_proven_ordinary_route() {
         let sighted = HashSet::from(["local-peer".to_string()]);
-        let mut routes = HashMap::from([("local-peer".to_string(), "tracymesh".to_string())]);
+        let mut routes = HashMap::from([("local-peer".to_string(), "study-mesh".to_string())]);
         assert_eq!(
             local_claim_fallback_route(&routes, &sighted, "local-peer-SUFFX").as_deref(),
-            Some("tracymesh")
+            Some("study-mesh")
         );
         assert_eq!(
             local_claim_fallback_route(&routes, &HashSet::new(), "local-peer"),

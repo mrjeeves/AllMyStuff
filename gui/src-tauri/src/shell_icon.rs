@@ -318,8 +318,8 @@ mod tests {
     #[test]
     fn shell_paths_drop_only_windows_verbatim_syntax() {
         assert_eq!(
-            shell_compatible_path(Path::new(r"\\?\C:\Users\Chris\Desktop\App.lnk")),
-            PathBuf::from(r"C:\Users\Chris\Desktop\App.lnk")
+            shell_compatible_path(Path::new(r"\\?\C:\Users\Casey\Desktop\App.lnk")),
+            PathBuf::from(r"C:\Users\Casey\Desktop\App.lnk")
         );
         assert_eq!(
             shell_compatible_path(Path::new(r"\\?\UNC\server\share\App.lnk")),

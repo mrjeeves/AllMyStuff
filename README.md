@@ -2,12 +2,12 @@
 
 # AllMyStuff
 
-**Your computers, one tap away.**
+**Control a computer, open a terminal, or get a file from a browser.**
 
-Free, open-source remote desktop for home and work.<br>
-Control your computer, grab a file, or open a terminal from your phone’s browser.
+Connect your own devices or give someone else access to just what they need.<br>
+No AllMyStuff account or separate VPN required.
 
-**[Open the web app](https://allmystuff.works/app/)** · [Get the desktop app](https://allmystuff.works/download/) · [User guide](docs/USING-ALLMYSTUFF.md) · [Agent skill](#use-allmystuff-from-codex)
+**[Open the web app](https://allmystuff.works/app/)** · **[Download for desktop](https://allmystuff.works/download/)** · [User guide](docs/USING-ALLMYSTUFF.md) · [Agent skill](#use-allmystuff-from-codex)
 
 <a href="https://allmystuff.works/app/">
   <picture>
@@ -23,40 +23,27 @@ Control your computer, grab a file, or open a terminal from your phone’s brows
 
 </div>
 
-> **[Connect on your own infrastructure](#how-it-works)** with
-> [hybrid post-quantum key exchange](#hybrid-post-quantum-key-exchange)
-> on compatible data links. Free for home and work.
-
 ## Get started
 
-**On your iPhone, Android phone, or laptop**, open [allmystuff.works/app](https://allmystuff.works/app/).
-Use it in a tab or add it to your Home Screen. If you plan to use the Home
-Screen icon, open it before pairing. It can have its own device identity.
+Install AllMyStuff on the computer you want to reach. On the device in your
+hand, open the web app or use another installed copy. Choose the connection
+that fits the job.
 
-**On the computer you want to reach**, [install AllMyStuff](#install) for
-Windows, macOS, or Linux. Enable [Always On](docs/USING-ALLMYSTUFF.md#always-on)
-to keep it reachable when you close the app.
-
-Start on **Overview**. Press **/** to search for a device, file location,
-or task. Pin the ones you use most in **Quick access**. Choose **Devices**
-in the sidebar to see the [device graph](docs/design/allmystuff-app.svg).
-
-| What do you want to do? | Where to start |
+| I want to… | Start here |
 | --- | --- |
-| Reach a computer from your phone | [Connect your browser](#connect-your-browser), then open **Remote control**, **Files & drives**, or **Terminal**. |
-| Connect two computers you own | [Start a fleet](#your-first-fleet), then claim the second computer. |
-| Give someone ongoing access to a folder or screen | In [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person), choose a fleet you can reach over a shared mesh or connect by number. Select items on your device rows. |
-| Get help with this computer | Give a trusted helper your nine-digit [Connect Number](docs/USING-ALLMYSTUFF.md#support) and review their request. |
+| Reach my computer from my phone | [Pair a phone or tablet](#connect-your-browser) with the web app. |
+| Connect my own computers | [Start a fleet](#your-first-fleet) and claim the other computer. |
+| Work with someone else | [Share a folder, desktop, terminal, or service](docs/USING-ALLMYSTUFF.md#share-with-another-person). Each side decides what to grant. |
+| Help someone once | Ask for their nine-digit [Connect Number](docs/USING-ALLMYSTUFF.md#support). They review the request before the session starts. |
 
-Open **Chat** and pick a fleet on a shared mesh to start a conversation.
-If you can’t see each other, connect by number in Chat or Sharing.
-Read [Chat security and compatibility](docs/CHAT.md) before upgrading an
-existing profile to encrypted Chat. Both ends need the new protocol.
-Entering that number in Support requests a help session instead.
+Enable [Always On](docs/USING-ALLMYSTUFF.md#always-on) on a computer that
+should stay reachable after you quit the desktop app. The computer still
+needs power, a network connection, and any required OS permissions.
 
 ## Install
 
-Download the installer for your operating system or install from a terminal.
+[Download an installer or portable build](https://allmystuff.works/download/)
+for Windows, macOS, or Linux. For macOS and Linux we recommend the terminal installer.
 
 **macOS and Linux**
 
@@ -64,188 +51,111 @@ Download the installer for your operating system or install from a terminal.
 curl -fsSL https://allmystuff.works/install.sh | sh
 ```
 
-**Windows**
+**Windows PowerShell**
 
 ```powershell
 irm https://allmystuff.works/install.ps1 | iex
 ```
 
-The installer verifies the release, installs the desktop app and command-line
-tools, and brings the pinned MyOwnMesh runtime with it. The
-[releases page](https://github.com/mrjeeves/AllMyStuff/releases) has Windows
-`.exe` installers, macOS `.dmg` images, Linux `.deb`, `.rpm`, and
-`.AppImage` packages, and portable archives.
-
-On Windows, both the PowerShell script and native `.exe` installer initially
-default to `%LOCALAPPDATA%\AllMyStuff`. Pass `-Prefix` to the script or choose
-another folder in the native installer for a separate installation.
+The scripts install the app, command-line tools, and MyOwnMesh runtime.
+If the install directory is missing from `PATH`, they may update your shell
+startup file or Windows user `PATH`. Review the [Unix](scripts/install.sh) or
+[Windows](scripts/install.ps1) script, or get individual packages from
+[GitHub Releases](https://github.com/mrjeeves/AllMyStuff/releases).
 
 ## Connect your browser
 
-1. **On your PC**, choose **Start a fleet**. If you're past setup, choose
-   **Overview → Add device → Phone or tablet** on the computer that owns your fleet.
-2. **On your phone**, scan the first square with Camera or open
-   [allmystuff.works/app](https://allmystuff.works/app/). Tap **Add to Home Screen**.
-   Open the new icon and name your phone. A browser tab can have a separate
-   identity and miss alerts when closed.
-3. **On your PC**, click **I opened the app**. If asked, name this computer
-   and click **Show PC code**.
-4. **In AllMyStuff on your phone**, tap **Scan PC code**. Allow camera access
-   and point the phone at the new square. Only scan your own PC.
-5. **On your PC**, type the six digits from the phone and click **Add this phone**.
-   This gives the phone access to your devices. Keep both apps open.
-6. **On your phone**, tap **Turn on notifications**, then **Allow** if asked.
-   Look for the name of an online PC. [Keep it running](docs/USING-ALLMYSTUFF.md#chat-alerts-for-a-closed-browser)
-   for Chat alerts and call invitations while the phone app is closed.
+1. On your computer, choose **Start a fleet** during setup or **Overview → Add device → Phone or tablet** in an existing fleet.
+2. On your phone, open [allmystuff.works/app](https://allmystuff.works/app/). If you want a Home Screen icon, add it and open it **before pairing**. A browser tab can have a separate identity.
+3. Follow the [pairing steps](docs/USING-ALLMYSTUFF.md#connect-a-phone). Scan the private PC code inside AllMyStuff, then enter the six digits from the phone on your computer.
 
-No camera? Choose **Use an ID instead** on both devices and enter the full
-private ID on your PC. If the phone option is missing, enter the ID under
-**Settings → Fleet → Claim a remote device**, choose **Claim device**, and
-approve once if asked. Never share the codes with anyone.
+A [desktop browser](docs/USING-ALLMYSTUFF.md#use-a-browser-as-a-device)
+can also join a fleet. Use a shared mesh or a private claim ID. The browser
+stores its identity locally, so clearing site data can remove access.
 
 ## Your first fleet
 
-1. Open AllMyStuff on two computers on the same network.
-2. On the first, choose **Start a fleet → Link another computer**.
-3. On the second, choose **Join my fleet**. Name it and click **Make claimable**.
-4. On the first, check the name of each computer, then choose **Review → Claim**.
-5. Open **Remote control**, select the computer and a display, then choose **Connect**.
+On one computer, choose **Start a fleet → Link another computer**. On the
+second, choose **Join my fleet**, name the device, and select **Make claimable**.
+On the first computer, check the name and choose **Review → Claim**.
+Find the computer on the [device graph](docs/design/allmystuff-app.svg)
+and choose **Remote control** to try it.
 
-Using one computer? On the **Link another computer** screen, choose
-**Start with just this computer**. Enter your computer’s name and your own
-name, then click **Start my fleet**. Add devices later from **Overview**.
-
-Skipped setup? Use **Settings → Fleet** to start a fleet and **Devices →
-Make claimable** on the second computer’s own card to offer it. For machines
-on different networks, see [Claim a remote computer](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer).
-
-Once claimed, the devices can connect from different networks. To keep a
-computer reachable after quitting the desktop app, set up
-[Always On](docs/USING-ALLMYSTUFF.md#always-on).
-
-See [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for walkthroughs or the
-[documentation map](docs/README.md) for engineering and contributor guides.
+[Add another computer](docs/USING-ALLMYSTUFF.md#add-a-computer-to-your-fleet) ·
+[Claim across networks](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer) ·
+[Find a device](docs/USING-ALLMYSTUFF.md#devices-and-fleet-grouping)
 
 ## What it does
 
-| Feature | What you can do |
+| Task | Example |
 | --- | --- |
-| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Control shared displays, pop out monitors, and manage [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) video, power, and install media. |
-| [Networking](docs/USING-ALLMYSTUFF.md#meshes) | Manage venues, meshes, and your fleet. |
-| [Always On](docs/USING-ALLMYSTUFF.md#always-on) | Run the node in the background so authorized devices can connect after the app quits. |
-| [Support](docs/USING-ALLMYSTUFF.md#support) | Give or receive remote help using a Connect Number and the recipient's approval. |
-| [Sites](docs/USING-ALLMYSTUFF.md#sites) | Reach an authorized web service or other TCP service through a saved local address. |
-| [Mapped drives](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) | Use an authorized folder as a Windows drive letter or a macOS or Linux mount. |
-| [Files](docs/USING-ALLMYSTUFF.md#files-and-drives) | Browse Fleetfiles across your devices, fetch files on demand, and restore earlier versions. |
-| [Terminal](#amsterm) | Open a shell on another device or attach to an existing terminal session. |
-| [Sharing](docs/USING-ALLMYSTUFF.md#share-with-another-person) | Choose which resources each of your devices shares with another fleet. |
-| [Chat](docs/USING-ALLMYSTUFF.md#chat) | Send messages and [Fleetfiles attachments](docs/USING-ALLMYSTUFF.md#chat-attachments) to a fleet or group. Start a [call](docs/USING-ALLMYSTUFF.md#start-or-join-a-call) for screens, cameras, audio, and files. |
-| [Agents](#use-allmystuff-from-codex) | Give an agent the AllMyStuff skill and ask it to set up or use your devices. |
-| [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage, check available temperature sensors, and capture traffic by mesh. |
-
-The detailed native-drive and KVM media behavior is documented in
-[Native drive mapping over the mesh](docs/DRIVE-MAPPING.md).
+| [Remote control](docs/USING-ALLMYSTUFF.md#remote-control) | Put two remote monitors on separate local displays. Use an attached [hardware KVM](docs/USING-ALLMYSTUFF.md#kvms) to reach firmware or power on a computer. |
+| [Files & drives](docs/USING-ALLMYSTUFF.md#files-and-drives) | Fetch a Fleetfiles project on demand, recover a previous version, or [mount a shared folder](docs/USING-ALLMYSTUFF.md#map-a-drive-or-folder) as a native drive. |
+| [Services and Sites](docs/USING-ALLMYSTUFF.md#sites) | Use a private dashboard or database through a local address without opening a public port. |
+| [Terminal](#amsterm) | Run a command on a server or rejoin an existing shell from another device. |
+| [Chat and calls](docs/USING-ALLMYSTUFF.md#chat) | Send files to a fleet or group, browse [shared media](docs/USING-ALLMYSTUFF.md#chat-attachments), or [start a call](docs/USING-ALLMYSTUFF.md#start-or-join-a-call) to share a screen. |
+| [Support and Toolbox](docs/USING-ALLMYSTUFF.md#use-toolbox) | Check a computer’s health, run a repair, or open an authorized remote diagnostic tool in its own window. |
+| [Performance](docs/USING-ALLMYSTUFF.md#performance) | Compare system load with app usage and inspect traffic by mesh. |
+| [Agents](#use-allmystuff-from-codex) | Give your agent the skill to work across authorized computers. |
 
 <a id="fleets-meshes-shares-and-rooms"></a>
 
 ## Fleets, meshes, shares, and calls
 
-| Concept | What it means |
-|---|---|
-| **Venue** | Virtual places for devices to gather and signal to each other. |
-| **Mesh** | Signal names that devices gather under at venues. |
-| **Fleet** | Private mesh for your personal devices to find each other across venues. Membership carries an owner, manager, or member role. Owners can also [delegate management and on-demand device access to another fleet](docs/external-managers.md). |
-| **Share** | Access to selected resources from one device, granted to another fleet. Each direction is managed separately. |
-| **Call** | A temporary session started in a fleet or group conversation. Participants choose what to share. |
+A [mesh](docs/USING-ALLMYSTUFF.md#meshes) helps devices find each other
+at a venue. Discovering a device gives you no control over it.
 
-Fleet membership, sharing, call permissions, and support consent determine
-what you can do with the devices you discover.
+- A **fleet** groups your own devices. Owners and managers can add devices. Owners can also [delegate management to another fleet](docs/external-managers.md).
+- A **share** grants another fleet access to selected resources. Revoke it in **Sharing**.
+- A **call** lets participants share screens, cameras, and audio for a session.
 
 ## AMSTerm
 
-`amst` comes with AllMyStuff and opens a mesh terminal from the command line:
+Use `amst` from an installed computer. Replace `Studio-PC` with a device
+from the list and `term-3` with an existing session ID.
 
 ```sh
-amst                         # a shell on this machine
-amst --list                  # find a device by name
-amst Studio-PC               # a new shell on another fleet machine
-amst Studio-PC --sessions    # list its open terminal sessions
+amst --list
+amst Studio-PC --run "hostname"
+amst Studio-PC --sessions
 amst Studio-PC --attach term-3
 ```
 
-On Windows, the installer also adds an AMSTerm launcher, shortcuts, and an
-**AMSTerm here** folder menu. If this machine's node is not running, `amst`
-starts the desktop app or the installed headless node as appropriate.
+Run `amst Studio-PC` for a new interactive shell. With no target, `amst`
+opens a shell on this computer. On Windows, the installer adds **AMSTerm
+here** to the folder menu. See the [terminal guide](docs/USING-ALLMYSTUFF.md#terminal).
 
 <a id="use-allmystuff-from-codex"></a>
+
 ### Use AllMyStuff from your agent
 
-**Ask your agent to work on the computer that has the files, runs the
-service or needs help.** It can read logs in a remote terminal, map a
-project folder as a local drive, send a file in [chat with hybrid post-quantum
-encryption](docs/CHAT.md), or help someone through an approved remote desktop session.
-
-Start with the skill, even before installing AllMyStuff. You don't need
-to set up Tailscale, configure a VPN or create an AllMyStuff account.
-Computers on the same LAN can connect directly. For internet access,
-use the shared connection servers or [run your own](#how-it-works).
+Install the [AllMyStuff skill](https://allmystuff.works/SKILL.md) before or
+after the app. The agent uses the access available on the device where it runs.
 
 ```sh
 npx skills add https://allmystuff.works -g
 ```
 
-You can also give your agent [allmystuff.works/SKILL.md](https://allmystuff.works/SKILL.md),
-use **Settings → Agents** in the desktop app, or install the
-[Codex or Claude Code plugin](docs/USING-ALLMYSTUFF.md#install-from-an-agent).
+> My home dashboard won’t load. Check whether the service is running on
+> Studio-PC and whether this laptop can reach it. Ask before changing anything.
 
-> My home dashboard won't open on this laptop. Use $allmystuff to check
-> the server logs and test the connection from here. Ask before changing anything.
-
-The skill uses your existing permissions. See the
-[Agents guide](docs/USING-ALLMYSTUFF.md#agents) for setup, updates and examples.
+[Setup and examples](docs/USING-ALLMYSTUFF.md#agents) · [Codex and Claude Code plugins](docs/USING-ALLMYSTUFF.md#install-from-an-agent)
 
 ## Headless machines
 
-Run a server, build machine, or other computer without the desktop interface:
-
-```sh
-allmystuff serve
-```
-
-Install the service to keep the node running in the background:
-
-```sh
-allmystuff service install
-```
-
-The desktop app and `allmystuff serve` use the same node engine. See
-[Headless machines](docs/USING-ALLMYSTUFF.md#headless-machines) for terminal-only
-installation and [Always On](docs/USING-ALLMYSTUFF.md#always-on) for startup
-behavior on each operating system.
+[Install the command-line tools and node](docs/USING-ALLMYSTUFF.md#headless-machines)
+on a server. Run `allmystuff serve` in the foreground or install the
+background service with `allmystuff service install`. Check it with
+`allmystuff service status`.
 
 ## How it works
 
-Two installed computers on the same LAN can find one another over mDNS
-and connect directly without a server. Across networks, signaling helps
-devices meet and STUN helps them find a direct path. If that fails, TURN
-can relay encrypted traffic. Use the shared venue or
-[run your own signaling, STUN and TURN services](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).
-Add your endpoints in **Networking → Add venue** and use that venue on
-both devices. For a private deployment, also check other active meshes
-and any public fallback settings.
-
-AllMyStuff is written in Rust with a [Tauri](https://tauri.app) and
-[Svelte](https://svelte.dev) desktop interface. Its node engine owns device
-inventory, authorization, sessions, media, input, terminals, files, drive
-mapping, sites, KVM integration, and the local control API. MyOwnMesh provides
-identity, discovery, encrypted transport, and relay fallback.
-
-The graph model and protocol live in shared Rust crates. The desktop app and
-headless node use those same crates, while the UI mirrors the state it needs to
-stay responsive.
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the crate map, data flow, and
-persistent-state layout.
+Installed computers on the same LAN can discover each other over mDNS and
+connect directly without a server. Across networks, signaling introduces
+devices and STUN helps them find a direct route. If needed, TURN relays
+encrypted traffic. Use the shared venue or [run your own connection services](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).
+For a private deployment, check the venues, active meshes, and fallback
+settings on each device.
 
 ### Hybrid post-quantum key exchange
 
@@ -262,28 +172,27 @@ native audio and video streams still use classical cryptography.
 
 ## Project status
 
-AllMyStuff is under active development and ships frequent releases. The
-desktop app and headless node are built and tested on macOS, Linux, and Windows.
-The [web app](https://allmystuff.works/app/) works on iPhone and Android today.
-The [native mobile client](docs/MOBILE.md) is still in development.
+The desktop app and headless node target Windows, macOS, and Linux.
+Use the [web app](https://allmystuff.works/app/) on iPhone and Android.
+The [native mobile client](docs/MOBILE.md) is in development.
 
-Please use [GitHub Issues](https://github.com/mrjeeves/AllMyStuff/issues) for
-reproducible bugs and feature requests.
+[Documentation](docs/README.md) · [Troubleshooting](docs/USING-ALLMYSTUFF.md#when-something-looks-stale) · [Report an issue](https://github.com/mrjeeves/AllMyStuff/issues)
 
 ## Build from source
 
-Install [`just`](https://just.systems), then:
+Install [just](https://just.systems) and check the [prerequisites](CONTRIBUTING.md#quick-start).
 
 ```sh
-just setup       # install development prerequisites
-just dev         # run the complete desktop app with hot reload
-just check       # run the library, node, and front-end checks
-just gui-build   # build the native desktop bundle
+just setup
+just dev
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for platform requirements, CLI details,
-and the repository workflow.
+See [Contributing](CONTRIBUTING.md) for checks and packaging,
+[Architecture](ARCHITECTURE.md) for the Rust, [Tauri](https://tauri.app), and
+[Svelte](https://svelte.dev) components, and
+[Building the web app](gui/BROWSER.md) for the WebAssembly build.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). See the [SMB notices](docs/THIRD-PARTY-SMB-NOTICES.txt)
+and [PawnIO notice](node/vendor/pawnio/NOTICE.txt) for third-party components.

@@ -228,8 +228,8 @@ mod tests {
     #[test]
     fn existing_root_match_is_case_and_separator_insensitive() {
         assert!(same_windows_path(
-            r"C:\Users\Chris\Fleetfiles\Desktop\",
-            r"c:\users\chris\fleetfiles\desktop"
+            r"C:\Users\Casey\Fleetfiles\Desktop\",
+            r"c:\users\casey\fleetfiles\desktop"
         ));
     }
 }

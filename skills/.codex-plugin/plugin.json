@@ -3,7 +3,7 @@
   "version": "0.5.15",
   "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required.",
   "author": {
-    "name": "Chris Paul",
+    "name": "AllMyStuff",
     "url": "https://allmystuff.works"
   },
   "homepage": "https://allmystuff.works",
@@ -25,7 +25,7 @@
     "displayName": "AllMyStuff",
     "shortDescription": "Run commands, map drives and fix remote computers",
     "longDescription": "Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
-    "developerName": "Chris Paul",
+    "developerName": "AllMyStuff",
     "category": "Productivity",
     "websiteURL": "https://allmystuff.works",
     "supportURL": "https://github.com/mrjeeves/AllMyStuff/issues",

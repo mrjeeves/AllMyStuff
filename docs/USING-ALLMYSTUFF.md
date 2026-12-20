@@ -111,7 +111,8 @@ Keep the PC and phone open together. The first QR code opens the web app.
 The second links your phone to your fleet and should stay private.
 
 1. **On the PC**, choose **Start a fleet** during setup. If you already have
-   a fleet, open **Overview → Add device → Phone or tablet** on the computer that owns it.
+   a fleet, open **Overview → Add device → Phone or tablet** on an owner or manager device.
+   Select **iPhone** (also for iPad) or **Android** to see the right install steps.
 2. **On the phone**, scan the first code with your camera or open
    [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to
    Home Screen**, then **open the new icon** and name the phone. A browser
@@ -147,15 +148,20 @@ its data. Closing the app ends live sessions.
 
 ## Add a computer to your fleet
 
-Install and open AllMyStuff on both computers on the same trusted network.
+On an owner or manager device, open **Add device → Other device** from
+Overview or Remote control. You can leave the guide open during setup.
 
-1. On the new computer, choose **Join my fleet → Make claimable**.
-   If you skipped setup, open **Devices** and choose **Make claimable** on its own card.
-2. On the computer already in your fleet, choose the new computer under
-   **Overview → Needs attention**. You can also choose **Add device → Other device** from
-   Overview or Remote control. If nothing is offering, this opens Fleet settings.
-3. Verify the device name and choose **Claim**. Check **Devices** to see
-   it in your fleet. You can now use **Remote control** or **Terminal**.
+1. On the new computer, [install AllMyStuff](https://allmystuff.works/download/) and open it.
+2. Choose **Join my fleet** and give the computer a recognizable name.
+3. On the same trusted network, choose **Make claimable** and leave the app open.
+   If you skipped setup, rename the computer in **This Device** and choose
+   **Make claimable** on its own card in **Devices**.
+4. Back in the guide, choose **Review** beside the new computer, verify the
+   name and destination fleet, then choose **Claim**. You can also start the
+   review from **Overview → Needs attention**.
+
+If you’re claiming from a browser, Wi-Fi alone won’t show nearby computers.
+Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
 
 The computer stops offering after a successful claim. Claim mode also
 ends on restart. Once claimed, the computer can leave the local network
@@ -185,9 +191,9 @@ and stay in your fleet.
 2. Choose **Make claimable** on this computer's card in **Devices**. Return
    to Fleet settings and copy **This device's remote claim ID**. Share it
    privately with the person claiming this computer.
-3. On the claiming computer, enter the ID under **Settings → Fleet → Claim
-   a remote device**, choose **Claim device**, then **Allow once and claim**
-   if prompted. A successful claim consumes the ID.
+3. On the claiming device, open **Add device → Other device** and expand
+   **On a different network?** if needed. Enter the ID, choose **Claim device**,
+   then **Allow once and claim** if prompted. A successful claim consumes the ID.
 4. Turn off **Allow claiming over the public mesh** on the new computer
    when finished. **Overview → Needs attention** links to this setting.
 

@@ -153,6 +153,7 @@
   select { width:100%; min-width:0; padding:.55rem; font:inherit; background:var(--surface); color:var(--ink);
     border:1px solid var(--line-strong); border-radius:var(--r-sm) }
   .picker > span { color:var(--ink-soft); font-size:.8rem }
+  .status .btn { flex:none; }
   .status { display:flex; gap:.5rem; align-items:center; justify-content:space-between; color:var(--ink-soft);
     font-size:.8rem; overflow-wrap:anywhere }
 </style>

@@ -5,7 +5,7 @@
   import { fleetManagement } from "../../tauri";
   import { endpoint, fleetLabel, managedRequest, routeKey, type Choice, type Destination } from "../../claim-destinations";
 
-  let { fixed }: { fixed?: Destination } = $props();
+  let { fixed, onclaimed }: { fixed?: Destination; onclaimed?: () => void } = $props();
   const progress = $derived(app.browserFleetStatus.progress);
   let choice = $state<Choice | null>(null);
   let multiple = $state(false);
@@ -40,6 +40,7 @@
         await app.claimRemoteByCode(code, approved);
       }
       claimCode = "";
+      onclaimed?.();
     } catch (e) {
       claimErr = e instanceof Error ? e.message : String(e);
     } finally {

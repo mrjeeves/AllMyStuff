@@ -224,13 +224,7 @@
       app.browserWorkspace.restartSetup();
       return;
     }
-    addOtherDevice();
-  }
-
-  function addOtherDevice() {
-    if (!app.browserWorkspace && app.claimables.length) app.openClaim();
-    else if (!app.inFleet && !app.claimables.length) setupPage = "computer";
-    else app.openSettings("fleet");
+    setupPage = "computer";
   }
 
   // Only gestures starting on the compact icon rail can pull out labels.
@@ -614,7 +608,7 @@
       <span><strong>Adding devices is unavailable</strong>{addBlocked}</span>
     </div>
   {/if}
-  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); addOtherDevice(); }}>
+  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "computer"; }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
     <strong>Other device<small>Link a computer, KVM or browser</small></strong><Icon name="next" />
   </button>

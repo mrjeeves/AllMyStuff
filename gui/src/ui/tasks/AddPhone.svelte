@@ -3,7 +3,8 @@
   import qrcode from "qrcode-generator";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { alwaysOnStatus } from "../../always-on";
-  import { claimFor, pairingDigits, phoneId, phoneInvite, readInvite } from "../../phone-setup";
+  import { claimFor, pairingDigits, phoneId, phoneInvite, readInvite, suggestedPhone } from "../../phone-setup";
+  import DeviceArt from "../DeviceArt.svelte";
   import Icon from "./Icon.svelte";
 
   let { close, back, otherComputer }: {
@@ -12,6 +13,7 @@
     otherComputer?: () => void;
   } = $props();
   const firstRun = $derived(!!otherComputer && !app.browserWorkspace);
+  let phone = $state(suggestedPhone(navigator));
   let naming = $state(false);
   let deviceName = $derived(app.identity?.label || app.localNode?.label || "");
 
@@ -147,16 +149,34 @@
     {:else if !available}
       <h2 id="phone-title">Waiting for this PC to connect…</h2>
     {:else if step === "install"}
-      <div class="pair">
+      <div class="platforms" role="group" aria-label="Phone type">
+        <button aria-pressed={phone === "iphone"} onclick={() => phone = "iphone"}>
+          <span><DeviceArt art={{icon:"phone", color:"#7abaff"}} /></span> iPhone
+        </button>
+        <button aria-pressed={phone === "android"} onclick={() => phone = "android"}>
+          <span><DeviceArt art={{icon:"android", color:"#43deae"}} /></span> Android
+        </button>
+      </div>
+      <div class="pair install">
         <img alt="Open AllMyStuff on your phone" src={qrUrl(website)} />
         <div>
           <h2 id="phone-title">Add your phone</h2>
           <ol>
             <li>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6l1.5-2h5L16 6h4q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V8q0-2 2-2z"/><circle cx="12" cy="13" r="4"/></svg>
-              <span>Scan with your phone’s <strong>Camera</strong>.</span>
+              <span>Scan with your camera and open in <strong>{phone === "iphone" ? "Safari" : "Chrome"}</strong>.</span>
             </li>
-            <li><Icon name="add" size={20}/><span>On Android, open in Chrome for Chat alerts. Tap <strong>Add to Home Screen</strong>.</span></li>
+            {#if phone === "iphone"}
+              <li>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V2m-4 4 4-4 4 4M8 10H4v12h16V10h-4"/></svg>
+                <span>On iPhone or iPad, tap <strong>Share → Add to Home Screen → Add</strong>.</span>
+              </li>
+            {:else}
+              <li>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4h.1M12 12h.1M12 20h.1" stroke-width="4"/></svg>
+                <span>Tap <strong>⋮ → Add to Home screen</strong>, then <strong>Install</strong> if prompted.</span>
+              </li>
+            {/if}
             <li>
               <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="var(--accent)" stroke="none"/><path d="M12 7 7 16h10Z" stroke="white"/><g fill="white" stroke="none"><circle cx="12" cy="7" r="2.4"/><circle cx="7" cy="16" r="2.2"/><circle cx="17" cy="16" r="2.2"/></g></svg>
               <span>Open the <strong>AllMyStuff</strong> icon.</span>
@@ -164,7 +184,7 @@
           </ol>
         </div>
       </div>
-      <p class="tip"><Icon name="bell" size={21}/><span><strong>Link from the Home Screen icon.</strong> A closed browser tab may miss messages and call invites.</span></p>
+      <p class="tip"><Icon name="bell" size={21}/><span><strong>Link from the Home Screen icon</strong> for messages and call alerts.</span></p>
       <div class="buttons">
         <span class="url">Or visit <strong>allmystuff.works/app</strong></span>
         <button class="btn primary" onclick={() => firstRun ? naming = true : link()}>I opened the app <Icon name="next" size={16} /></button>
@@ -259,6 +279,14 @@
   .notice { margin:1em 0 0; }
   .notice svg,.expiry svg { color:inherit; width:1.1em; height:1.1em; }
   .body { padding:1.5em; }
+  .platforms { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.4em; padding:.35em; margin-bottom:1.4em;
+    background:var(--bg); border:1px solid var(--line); border-radius:1em; }
+  .platforms button { display:flex; justify-content:center; align-items:center; gap:.3em; min-height:4em; padding:.35em;
+    border:1px solid transparent; border-radius:.65em; cursor:pointer; color:var(--ink-soft); background:transparent; font:inherit; font-size:1.25em; font-weight:700; }
+  .platforms button:hover { background:var(--surface-2); color:var(--ink); }
+  .platforms button[aria-pressed=true] { background:var(--accent-soft); color:var(--ink); border-color:var(--accent); }
+  .platforms button:focus-visible { outline:2px solid var(--accent-ink); }
+  .platforms span { width:2.6em; height:2.6em; }
   .pair { gap:1.4em; }
   .pair > div { min-width:0; flex:1; }
   .pair img { flex:none; width:min(12rem,40%); aspect-ratio:1; border-radius:.75em; image-rendering:pixelated; }
@@ -288,6 +316,19 @@
   .link:hover { text-decoration:underline; }
   [role=alert] { color:var(--danger); }
   @media(max-width:520px) {
+    dialog { width:calc(100vw - 1rem); max-width:calc(100vw - 1rem); }
+    .body { padding:1em; }
+    .bar { position:sticky; top:0; background:var(--surface); padding:.8em 1em; }
+    .platforms { margin-bottom:.9em; }
+    .install h2 { font-size:1.2em; }
+    .install { gap:.8em; }
+    .pair.install img { width:8.5rem; }
+    .install ol { margin-top:.7em; gap:.55em; }
+    .tip { padding:.65em; margin-top:.85em; }
+    .buttons { gap:.65em; margin-top:1em; }
+    .buttons .btn.primary { flex:1 0 auto; justify-content:center; }
+    .platforms button { flex-direction:column; gap:.2em; font-size:1.1em; padding:.5em .2em; }
+    .platforms span { height:2.1em; }
     .pair { flex-direction:column; align-items:stretch; }
     .pair img { width:11rem; align-self:center; }
     .bar span { display:none; }

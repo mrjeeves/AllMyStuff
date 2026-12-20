@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import { displayName } from "../../types";
+  import ComputerSteps from "./ComputerSteps.svelte";
   import AddPhone from "./AddPhone.svelte";
   import Icon from "./Icon.svelte";
 
@@ -12,12 +13,19 @@
   const offering = $derived(!app.inFleet && !!(app.localNode?.claimable || app.publicOffer));
   const connected = $derived(app.backendConnected && (app.browserWorkspace ? app.canClaimDevice : !!app.localNode && !!app.ownedFleet));
   let page = $state<Page>(untrack(() => initial));
+  // An existing fleet is only a completion signal during first-time setup.
+  const adding = untrack(() => initial === "computer" && app.inFleet);
+  const guide = $derived(page === "computer" && (adding || !app.inFleet));
+  const nearby = $derived(app.claimables.filter(device => device.kind !== "this" && !app.isMe(device.id)));
+  const nameRequired = $derived(!app.inFleet && !app.browserWorkspace);
   let name = $derived(app.identity?.label || app.localNode?.label || "");
   let owner = $state("");
   let error = $state("");
   let busy = $state(false);
   let startedHere = $state(false);
+  let remote = $state(false);
   const canSave = $derived(!busy && connected && !!name.trim() && !app.inFleet);
+  const canReview = $derived(!busy && app.canClaimDevice && (!nameRequired || (canSave && !offering)));
   const ready = $derived(app.inFleet && !!(app.browserWorkspace ? app.fleetNetworkId : app.ownedFleet?.key));
 
   function modal(dialog: HTMLDialogElement) {
@@ -34,6 +42,16 @@
     }
     error = "";
     page = next;
+  }
+
+  function review(id: string) {
+    if (!canReview) return;
+    if (nameRequired) {
+      void act("review", id);
+      return;
+    }
+    app.openClaim(id);
+    if (app.claimSheet) close();
   }
 
   async function stopOffer() {
@@ -75,7 +93,7 @@
       } else if (action === "review") {
         // Selection is by ID. The existing claim sheet handles confirmation,
         // one-time public consent and a disappearing or replaced target.
-        if (target && app.claimables.some(node => node.id === target)) app.openClaim(target);
+        if (target && app.canClaimDevice && nearby.some(node => node.id === target)) app.openClaim(target);
         else error = "That computer is no longer available. Make it claimable again.";
       } else {
         startedHere = true;
@@ -101,19 +119,20 @@
 {#if page === "phone"}
   <AddPhone {close} back={() => show("welcome")} otherComputer={() => show("computer")} />
 {:else if !app.claimSheet}
-  <dialog use:modal aria-labelledby="fleet-heading" oncancel={e => { e.preventDefault(); void exit(); }}>
+  <dialog class:computer={guide} use:modal aria-labelledby="fleet-heading" oncancel={e => { e.preventDefault(); void exit(); }}>
     <header>
       {#if page !== "welcome" && !app.inFleet}
         <button class="back" disabled={busy} onclick={() => (page === "join" || (page === "computer" && initial === "computer")) ? exit(true) : show(page === "solo" ? "computer" : "phone")}>
           <Icon name="back" size={16}/> Back
         </button>
-      {:else}
+      {:else if !guide}
         <strong>Set up this computer</strong>
       {/if}
+      {#if guide}<h2 id="fleet-heading">Link another computer</h2>{/if}
       <button class="cross" aria-label="Close setup" disabled={busy} onclick={() => exit()}>×</button>
     </header>
     <section>
-      {#if app.inFleet}
+      {#if app.inFleet && !adding}
         <div class="symbol success"><Icon name="devices" size={26}/></div>
         <h2 id="fleet-heading">{ready ? (app.isFleetOwner ? "Your fleet is ready" : "You’ve joined your fleet") : "Finishing setup…"}</h2>
         <p role="status">{ready ? (page === "solo" ? "You can add a phone or another computer from Overview." : "Find your computers in Devices.") : "Your computer was claimed. Keep both computers online while they finish linking."}</p>
@@ -158,27 +177,48 @@
           {/if}
         {/if}
       {:else if page === "computer"}
-        <h2 id="fleet-heading">Link another computer</h2>
-        {#if app.browserWorkspace}
-          <p>On the other computer, make it claimable and get its remote claim ID.</p>
+        <ComputerSteps browser={!!app.browserWorkspace} />
+        <h3><span>4</span> Claim it here</h3>
+        {#if !app.inFleet && app.browserWorkspace}
           <p>This browser will own the fleet. Clearing site data removes its owner identity.</p>
-          <RemoteClaimForm />
-        {:else}
-          <p>On the second computer, open AllMyStuff and choose <strong>Join my fleet → Make claimable</strong>.</p>
+        {:else if nameRequired && nearby.length}
           {@render deviceName()}
-          <div class="nearby">
-            {#each app.claimables as device (device.id)}
-              <button class="choice" disabled={!canSave} onclick={() => act("review", device.id)}>
-                <span class="symbol"><Icon name="remote" size={20}/></span>
-                <span><strong>{displayName(device)}</strong><small>Ready to claim</small></span>
-                <b>Review <Icon name="next" size={14}/></b>
-              </button>
-            {:else}
-              <div class="note" role="status"><Icon name="devices" size={23}/><span>Waiting for the other computer. Keep both on the same network.</span></div>
-            {/each}
-          </div>
         {/if}
-        <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}><span>or</span> Start with just this computer <Icon name="next" size={15}/></button>
+        {#if offering}
+          <p role="status">Stop offering this computer for claiming before adding another device.</p>
+        {:else if app.addDeviceBlockReason && !app.browserFleetStatus.progress}
+          <p role="status">{app.addDeviceBlockReason}</p>
+        {:else}
+          {#if nearby.length}
+            <div class="nearby">
+              {#each nearby as device (device.id)}
+                <button class="choice" disabled={!canReview} onclick={() => review(device.id)}>
+                  <span class="symbol"><Icon name="remote" size={20}/></span>
+                  <span><strong>{displayName(device)}</strong><small>Ready to claim</small></span>
+                  <b>Review <Icon name="next" size={14}/></b>
+                </button>
+              {/each}
+            </div>
+            <p>Check the name, then choose <strong>Claim</strong>.</p>
+          {:else if !app.browserWorkspace}
+            <div class="note" role="status"><Icon name="host" size={23}/><span>Waiting for a device on your network. When it appears, review its name and choose <strong>Claim</strong>.</span></div>
+          {/if}
+          {#if app.browserWorkspace}
+            {#if !nearby.length}<p>Wi-Fi alone won’t show devices in a browser. Use a shared mesh or a remote claim ID.</p>{/if}
+            <RemoteClaimForm onclaimed={close} />
+          {/if}
+          <details bind:open={remote}>
+            <summary>{app.browserWorkspace ? "Where do I find the ID?" : "On a different network? Use a remote claim ID"}</summary>
+            <p>On the new computer, close setup and open <strong>Settings → Fleet</strong>. Review <strong>Allow claiming over the public mesh</strong> and only enable it if you trust everyone on those meshes.</p>
+            <p>Choose <strong>Make claimable</strong> on its card in Devices, then copy its remote claim ID from Fleet settings. Keep the ID private and turn public claiming off again when you’re done.</p>
+            {#if remote && !app.browserWorkspace}
+              <RemoteClaimForm onclaimed={close} />
+            {/if}
+          </details>
+        {/if}
+        {#if !app.inFleet}
+          <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}><span>or</span> Start with just this computer <Icon name="next" size={15}/></button>
+        {/if}
       {:else}
         <h2 id="fleet-heading">Start with this computer</h2>
         <p>Give your fleet your name. Add more devices anytime.</p>
@@ -191,7 +231,7 @@
           <button class="btn primary wide" disabled={!canSave || !owner.trim()}>{busy ? "Starting…" : "Start my fleet"}</button>
         </form>
       {/if}
-      {#if error}<p role="alert">{error}</p>{:else if !connected}<p role="status">Waiting for AllMyStuff to connect…</p>{/if}
+      {#if error}<p role="alert">{error}</p>{:else if !connected && !guide}<p role="status">Waiting for AllMyStuff to connect…</p>{/if}
     </section>
   </dialog>
 {/if}
@@ -199,6 +239,16 @@
 <style>
   dialog { width:min(30rem,94vw); max-height:92vh; margin:auto; padding:0; color:var(--ink); background:var(--surface);
     border-radius:1.25rem; border:1px solid var(--line); box-shadow:0 24px 90px #0007; }
+  dialog.computer { width:min(36rem,94vw); }
+  .computer header { position:sticky; top:0; gap:.8em; background:var(--surface); z-index:1; }
+  .computer header h2 { font-size:1.25em; }
+  .computer section { padding-top:1em; }
+  .computer .note,.computer .choice { margin-top:.75em; }
+  .computer .note { padding:.8em; }
+  h3 { display:flex; align-items:center; gap:.65em; margin:1.15em 0 0; padding-top:1em; border-top:1px solid var(--line); font-size:1.1em; }
+  h3 span { display:grid; place-items:center; width:1.85em; height:1.85em; border-radius:50%; font-size:.85em; color:var(--accent-ink); background:var(--accent-soft); }
+  details { margin-top:1em; font-size:.92em; }
+  summary { color:var(--accent-ink); cursor:pointer; font-weight:600; }
   dialog::backdrop { background:#05040dcc; }
   header,.choice,.symbol,.note,.back,b { display:flex; align-items:center; }
   header { padding:.85em 1.5em; justify-content:space-between; border-bottom:1px solid var(--line); }
@@ -232,5 +282,11 @@
   input:focus { outline:2px solid var(--accent); }
   .wide { justify-content:center; margin-top:1.35em; width:100%; min-height:2.8em; }
   .wide span { color:var(--ink-soft); font-weight:500; }
+  @media(max-width:520px) {
+    .computer { max-width:calc(100vw - 1rem); width:calc(100vw - 1rem); }
+    .computer header,.computer section { padding:.85em; }
+    .computer header h2 { font-size:1.1em; }
+    .computer .choice { gap:.5em; padding:.75em; }
+  }
   [role=alert] { color:var(--danger); }
 </style>

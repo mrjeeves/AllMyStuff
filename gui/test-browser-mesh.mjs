@@ -174,7 +174,11 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   const other = picker.getByRole("button", { name: /Other device/ });
   await button("Add device").click();
   await other.click();
-  await page.getByRole("heading", { name: "Link another computer" }).waitFor();
+  const guide = page.getByRole("dialog", { name: "Link another computer" });
+  await guide.getByRole("button", { name: "Copy download link" }).waitFor();
+  await guide.getByText("Join my fleet", { exact: true }).waitFor();
+  await guide.getByText("Make claimable", { exact: true }).first().waitFor();
+  await guide.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
   await button("Close setup").click();
 
   // Seed a fresh, signed roster in this isolated browser. Reload through
@@ -190,11 +194,26 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
     }
   }
   await phone.click();
-  await page.getByRole("heading", { name: "Add your phone" }).waitFor();
+  const setup = page.getByRole("dialog", { name: "Add your phone" });
+  const iphone = setup.getByRole("button", { name: "iPhone", exact: true });
+  const android = setup.getByRole("button", { name: "Android", exact: true });
+  assert.equal(await iphone.getAttribute("aria-pressed"), "true");
+  await setup.getByText("Safari", { exact: true }).waitFor();
+  await android.tap();
+  assert.equal(await iphone.getAttribute("aria-pressed"), "false");
+  assert.equal(await android.getAttribute("aria-pressed"), "true");
+  await setup.getByText("Chrome", { exact: true }).waitFor();
+  await setup.getByRole("button", { name: "I opened the app" }).tap();
+  await button("Back").tap();
+  assert.equal(await android.getAttribute("aria-pressed"), "true");
   await button("Close").click();
   await button("Add device").click();
   await other.click();
-  await page.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
+  // Signed managers get the same guide and claim form without opening Settings.
+  await guide.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
+  assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button("Close setup").click();
+  await button("Add device").waitFor();
 });
 
 test("an upgraded socket is not a join, and an empty mesh backs off through short connections", async t => {

@@ -693,11 +693,11 @@
               <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.2-8.2"/></svg>
             </button>
           {/if}
-          <textarea onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
+          <textarea enterkeyhint="send" onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
             oninput={e=>write(e.currentTarget.value)}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
           {#key key}<EmojiPicker {input} avoid={isMobile() ? composer : undefined} disabled={busy}/>{/key}
-          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
+          <button class="send" onpointerdown={e=>{if(isMobile() && document.activeElement===input)e.preventDefault();}} aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
@@ -880,7 +880,7 @@
   :global(.mobile-chat) footer > :not(.pending,.compose,dialog){min-height:0;overflow:auto;overscroll-behavior:contain}
   :global(.mobile-chat) .pending,:global(.mobile-chat) .compose{flex:none}
   :global(.mobile-chat) .compose{padding:.26em .35em .26em .55em;gap:.35em}
-  :global(.mobile-chat) textarea{max-height:min(7em, max(2.4em, var(--chat-height) * .19))}
+  :global(.mobile-chat) textarea{font-size:max(1em,16px);max-height:min(7em, max(2.4em, var(--chat-height) * .19))}
   :global(.mobile-chat) .log{overscroll-behavior:contain}
   :global(.short-chat) header{padding:.2em .55em;max-height:3.5em;overflow:auto;flex:none}
   :global(.short-chat) header .avatar{display:none}

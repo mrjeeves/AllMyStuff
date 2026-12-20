@@ -154,11 +154,12 @@
       host.style.setProperty("--chat-height", height + "px");
       host.style.setProperty("--chat-top", top + "px");
       host.style.setProperty("--chat-bottom", Math.max(0, innerHeight - height - top) + "px");
+      host.classList.toggle("typing-chat", height < 540 && height < innerHeight - 80);
       host.classList.toggle("short-chat", height < 320 || (height < 365 && height < innerHeight - 40));
     });
     return () => {
       stop();
-      host.classList.remove("short-chat");
+      host.classList.remove("short-chat", "typing-chat");
       for (const name of ["--chat-top", "--chat-bottom", "--chat-height"]) host.style.removeProperty(name);
     };
   });
@@ -550,6 +551,7 @@
     height: var(--chat-height, 100dvh);
     overflow: clip;
   }
+  .shell.mobile-chat:global(.typing-chat) .topbar,
   .shell.mobile-chat:global(.short-chat) .topbar { display: none; }
   .topbar {
     position: relative;

@@ -213,10 +213,15 @@ test("Chat follows the visible mobile keyboard edge through typing, emoji, files
       });
       visualViewport.dispatchEvent(new Event(event));
     }, {height, top, event});
+    await docked();
+  }
+  async function docked() {
     await page.waitForFunction(() => {
       const rect = document.querySelector(".shell").getBoundingClientRect();
       return Math.abs(rect.top - visualViewport.offsetTop) < 1 &&
-        Math.abs(rect.height - visualViewport.height) < 1;
+        Math.abs(rect.height - visualViewport.height) < 1 &&
+        Math.abs(document.querySelector(".chat footer").getBoundingClientRect().bottom -
+          (visualViewport.offsetTop + visualViewport.height)) < 1;
     });
   }
   async function visible(locator) {
@@ -228,7 +233,19 @@ test("Chat follows the visible mobile keyboard edge through typing, emoji, files
     }), String(locator));
   }
 
+  // WebKit can settle after focus without delivering a final resize event.
+  await message.evaluate(el => {
+    el.blur();
+    el.focus();
+    requestAnimationFrame(() => Object.defineProperties(visualViewport, {
+      height: {configurable:true, value:470}, offsetTop:{configurable:true, value:37}
+    }));
+  });
+  await page.waitForFunction(() => visualViewport.height === 470);
+  await docked();
+  assert.ok(await message.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
   await keyboard(440, 0);
+  assert.equal(await page.locator(".shell .topbar").isVisible(), false);
   await visible(message);
   await button("Choose emoji").tap();
   await visible(emoji);
@@ -273,6 +290,7 @@ test("Chat follows the visible mobile keyboard edge through typing, emoji, files
 
   await page.setViewportSize({width:390,height:844});
   await keyboard(844, 0);
+  assert.equal(await page.locator(".shell .topbar").isVisible(), true);
   await visible(message);
   await visible(remove);
   await button("Overview").tap();

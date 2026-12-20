@@ -212,6 +212,7 @@
   }
   .find { display:flex;align-items:center;gap:.4em; }
   input { min-width:0;flex:1;border-radius:.65em;border:1px solid var(--line-strong);background:var(--bg);font:inherit;font-size:.92em;padding:.58em .8em;color:var(--ink); }
+  :global(.mobile-chat) .find input { font-size:max(1em,16px); }
   input:focus { outline:none;border-color:var(--accent); }
   .results { overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1;min-height:0; }
   .grid { display:grid;grid-template-columns:repeat(8,minmax(0,1fr)); }

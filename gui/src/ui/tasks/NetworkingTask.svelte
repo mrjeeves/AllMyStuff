@@ -28,7 +28,11 @@
   const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-")).map(mesh => ({
     mesh, ids: app.meshVenuesForRow(mesh).map(v => v.id),
   })));
-  const listed = $derived(rows.filter(r => !r.mesh.local && (r.mesh.fleet || r.ids.length)));
+  // Keep the private fleet pinned above discovery meshes, even when off.
+  const listed = $derived([
+    ...rows.filter(r => r.mesh.fleet),
+    ...rows.filter(r => !r.mesh.local && !r.mesh.fleet && r.ids.length),
+  ]);
   type Copy = { key: string; venue: string };
   let hovered = $state<Copy | null>(null);
   let unlocking = $state<Copy | null>(null);
@@ -152,7 +156,7 @@
   {@const related = locked && hovered?.key === mesh.key && hovered.venue !== id}
   {@const pending = unlocking?.key === mesh.key && unlocking.venue === id}
   {@const reviewId = mesh.fleet ? JSON.stringify([fleetVersion, venue]) : ""}
-  <article class="mesh" class:muted={!enabled} class:locked class:related
+  <article class="mesh" class:private-fleet={mesh.fleet} class:muted={!enabled} class:locked class:related
     class:dim={venue && !app.isVenueActive(id)} aria-label={mesh.label}>
     <div class="row">
       <span class="symbol" class:fleet={mesh.fleet}>
@@ -191,7 +195,11 @@
               if (locked) unlocking = pending ? null : {key:mesh.key, venue:id};
               else void run(() => app.changeMeshVenue(mesh.key, id, "lock"));
             }}>
-            <Icon name={locked ? "lock" : "unlock"} size={15}/>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 11A10 10 0 0 1 20 6 M20 2v4h-4 M22 13A10 10 0 0 1 4 18 M4 22v-4h4"/>
+              <rect x="8" y="11" width="8" height="6.5" rx="1.25"/>
+              <path d={locked ? "M9.5 11V9a2.5 2.5 0 0 1 5 0v2" : "M9.5 11V9a2.5 2.5 0 0 1 5-1"}/>
+            </svg>
           </button>
         {/if}
         {@render controls("mesh", rowId, mesh.label, enabled, () => scoped
@@ -278,11 +286,11 @@
       {@const enabled = app.isVenueActive(venue.id)}
       {@const assigned = listed.filter(r => r.ids.includes(venue.id))}
       {@const count = assigned.filter(({mesh}) => mesh.fleet || (!app.switchesFor(mesh).paused && !app.switchesFor(mesh).off.includes(venue.id))).length}
-      <article class="venue" class:paused={!enabled}>
+      <article class="venue" class:paused={!enabled} aria-label={venue.label}>
         <div class="row venue-title">
           <span class="symbol"><Icon name="sites"/></span>
           <div class="title"><strong title={venue.label}>{venue.label}</strong>
-            <p>{listed.length ? count + " of " + listed.length + " on" : "No meshes"}</p>
+            <p><span>Venue</span> · {listed.length ? count + " of " + listed.length + " on" : "No meshes"}</p>
           </div>
           {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
         </div>
@@ -303,7 +311,7 @@
         {#if listed.length}
           <div class="nested">
             {#each listed as {mesh,ids} (mesh.key)}
-              {@render meshRow(mesh, ids, venue)}
+              <div class="branch">{@render meshRow(mesh, ids, venue)}</div>
             {/each}
           </div>
         {/if}
@@ -345,16 +353,45 @@
   .review-area>button { margin-bottom:.55em; }
   .stack { display:grid; grid-template-columns:minmax(0,1fr); gap:1.1em; min-width:0; }
   .tools { display:flex; gap:.5em; flex-wrap:wrap; margin:.75em 0 1em; }
-  .venue { background:var(--surface-2); }
-  .venue-title { font-size:1.04em; }
-  .paused .venue-title .symbol { color:var(--ink-soft); }
+  .venue {
+    --edge:color-mix(in srgb,var(--color) 34%,var(--line));
+    background:color-mix(in srgb,var(--surface-2) 58%,var(--surface));
+    border-color:var(--edge);
+    border-radius:1em;
+  }
+  .venue + .venue { margin-top:1em; }
+  .venue.paused { --color:var(--ink-soft); }
+  .venue-title {
+    background:linear-gradient(105deg,color-mix(in srgb,var(--color) 12%,var(--surface-2)),var(--surface-2) 80%);
+    border-radius:1em 1em 0 0;
+    border-bottom:1px solid var(--edge);
+  }
+  .venue-title:last-child { border-radius:1em; border-bottom:0; }
+  .venue-title .title strong { font-size:1.16em; }
+  .venue-title .title span { font-weight:700; color:var(--color); }
+  .venue-title .symbol { border:1px solid var(--edge); padding:.6em; }
   .mesh { --color:var(--accent-ink); }
-  .nested { padding:0 .62em .62em; }
+  .nested { --indent:1.25em; padding:0 .68em .7em calc(var(--indent) * 2); }
+  .branch { position:relative; padding-top:.6em; }
+  .branch::before,.branch:not(:last-child)::after {
+    content:""; position:absolute; left:calc(-1 * var(--indent)); width:var(--indent);
+    border-left:1.5px solid var(--edge); pointer-events:none;
+  }
+  .branch::before { top:0; height:2.45em; border-bottom:1.5px solid var(--edge); border-bottom-left-radius:.62em; }
+  .branch:not(:last-child)::after { top:1.82em; bottom:0; }
+  .mesh.private-fleet {
+    background:linear-gradient(100deg,color-mix(in srgb,var(--ok) 7%,var(--bg)),var(--bg) 85%);
+    border-color:color-mix(in srgb,var(--ok) 31%,var(--line));
+  }
+  .private-fleet .title strong { font-size:1.07em; }
+  .private-fleet:not(.muted) .title p { color:var(--ok); }
   .mesh .row { gap:.65em; padding:.55em .74em; transition:opacity .2s; }
   .mesh.dim>.row { opacity:.7; }
   .mesh.muted .title strong { color:var(--ink-soft); }
   .mesh.locked { border-color:color-mix(in srgb,var(--accent-ink) 29%,var(--line)); }
   .mesh.related { filter:grayscale(1); animation:linked 3.4s ease-in-out infinite; }
+  .icon.sync { width:2.12rem; height:2.12rem; }
+  .sync svg { width:1.45rem; height:1.45rem; }
   .sync.linked { color:var(--accent-ink); background:var(--accent-soft); border-color:transparent; }
   .sync.linked:hover { border-color:currentColor; }
   .venues .foot { font-size:.84em; margin:.85em 0 0; }
@@ -434,7 +471,12 @@
   @container tasks (max-width:30em) {
     section,.join { padding:.9em; }
     .venues h2 { flex-basis:100%; }
-    .nested { padding:0 .32em .4em; }
+    .nested { --indent:.67em; padding-right:.35em; padding-bottom:.4em; }
+    .venue-title .symbol { display:grid; padding:.3em; }
+    .venue-title .title strong { white-space:normal; overflow-wrap:anywhere; font-size:1.06em; }
+    .mesh .title strong { white-space:normal; overflow-wrap:anywhere; }
+    .mesh .title p { white-space:normal; }
+    .mesh .row { gap:.35em; }
     .mesh .row,.row { padding:.6em; gap:.5em; }
     .symbol { display:none; }
     .controls { gap:.38em; }

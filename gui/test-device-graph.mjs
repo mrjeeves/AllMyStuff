@@ -193,7 +193,7 @@ test("Fleet switches at every venue require an owner and confirm global changes 
     const mesh = app.ownedFleet.network_id;
     const pub = app.venues[0];
     app.venues = [pub,{id:"work",label:"Work",signaling:["wss://work.example"],stun:[],turn:[]}];
-    app.networks = [{network_id:mesh,config_id:"fleet"}];
+    app.networks = [{network_id:"aaa",config_id:"another",label:"AAA"},{network_id:mesh,config_id:"fleet"}];
     app.networkConfigs = [{network_id:mesh,id:"fleet",signaling:{servers:pub.signaling}}];
     window.changes = [];
     app.updateNetworkServers = async (id, servers) => {
@@ -207,6 +207,12 @@ test("Fleet switches at every venue require an owner and confirm global changes 
   const pub = card.getByRole("switch",{name:/ at Public/});
   const work = card.getByRole("switch",{name:/ at Work/});
   const changes = () => page.evaluate(() => window.changes);
+  for (const name of [/Public/, "Work"]) {
+    const venue = card.getByRole("article",{name});
+    const nested = venue.getByRole("article");
+    assert.match(await nested.first().getAttribute("aria-label"), /fleet/i);
+    assert.equal(await nested.last().getAttribute("aria-label"), "AAA");
+  }
   assert.equal(await work.getAttribute("aria-checked"),"false");
   await pub.click();
   await card.getByText(/Keep one Fleet Venue on/).waitFor();

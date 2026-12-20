@@ -28,7 +28,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
   }
   function begin(target: EventTarget | null, x: number, y: number) {
     blockClickUntil = 0;
-    const key = target instanceof Element && target.closest<HTMLElement>("[data-app]")?.dataset.app;
+    const key = target instanceof Element && target.closest<HTMLElement>(".tile[data-app]")?.dataset.app;
     if (!options.enabled() || !key || start) return false;
     start = { key, x, y, over: "" };
     return true;

@@ -9,6 +9,9 @@ import {
   launcherGroups,
   editLauncherGroup,
   pageLayout,
+  quickLaunch,
+  gridGroups,
+  pinShortcut,
   editGroup,
   memberKey,
   validGroupName,
@@ -65,16 +68,39 @@ test("first custom folder preserves Tools while existing groups and manually pos
   const custom = update(new Map(), moveTile(new Map(), allKeys, "sites", "rooms"));
   assert.deepEqual(launcherGroups(custom, allKeys), []);
 });
+test("quick launch swaps slots and skips missing or duplicate installations", () => {
+  const defaults = ["rooms", "files", "remote", "support"];
+  const installed = [...defaults, user, "sites"];
+  const layout = new Map();
+  const read = () => quickLaunch(layout, installed);
+  assert.deepEqual(read(), defaults);
+  update(layout, [pinShortcut(read(), 1, "remote")]);
+  assert.deepEqual(read(), ["rooms", "remote", "files", "support"]);
+  const edit = pinShortcut(read(), 0, user);
+  update(layout, [edit]);
+  assert.deepEqual(read(), [user, "remote", "files", "support"]);
+  assert.deepEqual(quickLaunch(layout, defaults), ["rooms", "remote", "files", "support"]);
+  layout.set(edit.id, { slots: ["sites", "sites", "unknown", {}] });
+  assert.deepEqual(read(), ["sites", "files", "remote", "support"]);
+});
+
+test("shortcut placement leaves the original folder intact and never hides its last visible app", () => {
+  const tools = { id: "group", name: "Tools", members: ["files", "sites", "terminal"] };
+  assert.deepEqual(gridGroups([tools], ["files"]), [{ ...tools, members: ["sites", "terminal"] }]);
+  assert.deepEqual(gridGroups([tools], ["files", "sites"]), []);
+  assert.deepEqual(gridGroups([tools], []), [tools]);
+});
+
 test("page capacity adapts to width and height, without changing the mixed order", () => {
   const list = Array.from({ length: 28 }, (_, i) => String(i));
   for (const [w, h, cols, size] of [
-    [235, 418, 2, 4],
+    [235, 450, 2, 4],
     [661, 323, 6, 6],
-    [566, 525, 5, 15],
-    [257, 603, 3, 12],
+    [566, 525, 5, 10],
+    [257, 603, 3, 9],
     [256, 757, 3, 15],
     [305, 790, 3, 15],
-    [330, 845, 3, 18],
+    [330, 855, 3, 18],
     [850, 780, 4, 12],
     [1000, 1000, 4, 16],
   ]) {

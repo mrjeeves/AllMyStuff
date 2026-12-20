@@ -889,20 +889,25 @@
       min-height: 40px;
     }
   }
-  @container tasks (max-width: 35em) {
+  @container launcher (width < 500px) {
     .user-action .suffix {
       display: none;
     }
     .user-action {
-      min-width: 0;
       justify-content: center;
-      padding-inline: 0.25em;
-      gap: 0.3em;
+      min-width: 0;
+      padding: 0.25em 0.6em;
+      gap: 0.25em;
     }
   }
-  @container tasks (width < 16em) {
+  @container launcher (width < 335px) or (width < 22em) {
     .user-action :global(svg) {
       display: none;
+    }
+    .user-action {
+      padding-inline: 0;
+      font-size: clamp(12px, 4.9cqw, 0.96em);
+      letter-spacing: -0.02em;
     }
   }
   .check input {

@@ -7,6 +7,7 @@ export const layoutPrefix = ":launcher/";
 const groupPrefix = layoutPrefix + "group/";
 const memberPrefix = layoutPrefix + "member/";
 const backdropKey = layoutPrefix + "background";
+const dockKey = layoutPrefix + "quick-launch";
 const partKey = (index: number) => layoutPrefix + "photo/" + index;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const memberKey = (r: Installation) => "user:" + r.app.id + ":" + (r.instance ?? "");
@@ -98,15 +99,50 @@ export function editLauncherGroup(
   return [change(groupSetup, { version: 1 }), ...edits.values()];
 }
 
+const starters = ["rooms", "files", "remote", "support"];
+// Resolve only current installation keys. A removed shortcut must never
+// silently start a different installation of an app with the same name.
+export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {
+  const saved = (layout.get(dockKey) as { slots?: unknown } | undefined)?.slots;
+  const valid = new Set(available);
+  const slots = starters.map((_, i) => {
+    const key = Array.isArray(saved) && saved[i];
+    return typeof key === "string" && valid.delete(key) ? key : "";
+  });
+  return slots.map((key, i) => {
+    if (key) return key;
+    const fallback = valid.has(starters[i]) ? starters[i] : starters.find((k) => valid.has(k));
+    if (fallback) valid.delete(fallback);
+    return fallback ?? "";
+  });
+}
+
+// Pinning changes presentation only. Keep membership so that an app can
+// return to its folder. A lone unpinned member is shown directly in Apps.
+export function gridGroups(groups: AppGroup[], shortcuts: string[]) {
+  return groups
+    .map((group) => ({ ...group, members: group.members.filter((key) => !shortcuts.includes(key)) }))
+    .filter((group) => group.members.length >= 2);
+}
+
+export function pinShortcut(current: string[], index: number, key: string) {
+  if (!Number.isInteger(index) || !current[index] || !key) throw Error("Choose an available shortcut.");
+  const slots = [...current];
+  const from = slots.indexOf(key);
+  if (from !== -1) slots[from] = slots[index];
+  slots[index] = key;
+  return change(dockKey, { slots });
+}
+
 // Devices share one ordering. Each screen can fit a different number of icons.
 export function pageLayout(width: number, height: number) {
   if (width < 500 || height < 550) {
-    // Reserve space for both toolbars and the pager even while hidden, so
-    // adding an app or going into Arrange never changes the page boundaries.
+    // Header, pager and dock stay in place, including in Arrange mode.
+    // Account for them before fitting rows into the workspace.
     // A row fits a 58px icon and two lines, with extra room for narrow labels.
     const columns = width < 250 ? 2 : Math.min(8, Math.max(3, Math.floor(width / 110)));
     const rowHeight = columns === 2 ? 120 : 108;
-    const rows = Math.max(1, Math.floor((height - 170) / rowHeight));
+    const rows = Math.max(1, Math.floor((height - 204) / rowHeight));
     return { columns, size: columns * rows };
   }
   const columns = width < 670 ? 3 : 4;

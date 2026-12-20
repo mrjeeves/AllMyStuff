@@ -5,6 +5,7 @@
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   import AppBackground from "./AppBackground.svelte";
+  import QuickLaunch from "./QuickLaunch.svelte";
   import { appDrag, type Drag } from "./app-drag";
   type Tile = {
     key: string;
@@ -39,11 +40,12 @@
     drag = $state.raw<Drag | null>(null),
     busy = $state(false),
     error = $state("");
+  const unpinned = $derived(tiles.filter((t) => !library.shortcuts.includes(t.key)));
   const byKey = $derived(new Map(tiles.map((t) => [t.key, t])));
   const grouped = $derived(new Map(library.groups.flatMap((g) => g.members.map((key) => [key, g] as const))));
   const cards = $derived.by(() => {
     const result: (Tile | Folder)[] = [];
-    for (const t of tiles) {
+    for (const t of unpinned) {
       const group = grouped.get(t.key);
       if (!group) result.push(t);
       else if (group.members[0] === t.key) {
@@ -63,7 +65,7 @@
     }
     return library.arrange(result);
   });
-  const free = $derived(tiles.filter((t) => !grouped.has(t.key)));
+  const free = $derived(unpinned.filter((t) => !grouped.has(t.key)));
   const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
   const current = $derived(folder?.group);
   let strip = $state<HTMLDivElement>();
@@ -75,6 +77,18 @@
   const pages = $derived(
     Array.from({ length: count }, (_, i) => cards.slice(i * layout.size, (i + 1) * layout.size))
   );
+  let background: ReturnType<typeof AppBackground>;
+  let menuHost = $state<HTMLDivElement>();
+  let menuButton = $state<HTMLButtonElement>();
+  let menuOpen = $state(false);
+  function outsideMenu(event: Event) {
+    if (menuOpen && menuHost && !event.composedPath().includes(menuHost)) menuOpen = false;
+  }
+  function choose(action: () => void) {
+    menuOpen = false;
+    menuButton?.focus({ preventScroll: true });
+    action();
+  }
   function goTo(index: number, restore = false) {
     if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
     const next = Math.max(0, Math.min(count - 1, index));
@@ -107,6 +121,21 @@
     goTo(Math.floor(library.launcherOffset / layout.size), true);
   });
   function pageKey(e: KeyboardEvent) {
+    if (
+      e.key === "Escape" &&
+      arranging &&
+      !opened &&
+      !(e.target instanceof Element && e.target.closest("dialog"))
+    ) {
+      if (moving) moving = "";
+      else setArranging(false);
+      return;
+    }
+    if (menuOpen && e.key === "Escape") {
+      menuOpen = false;
+      menuButton?.focus();
+      return;
+    }
     if (
       count < 2 ||
       dialog?.open ||
@@ -147,6 +176,30 @@
     notice = $state("");
   const contents = $derived(folder?.items ?? []);
   const selected = $derived((opened ? contents : cards).find((t) => t.key === moving));
+  const active = $derived(!opened && (arranging || !!drag));
+  const movingCard = $derived(drag ? cards.find((c) => c.key === drag?.key) : selected);
+  const dropTarget = $derived(drag?.over && cards.find((c) => c.key === drag?.over));
+  const shortcutTarget = $derived(
+    drag?.over.startsWith("dock:") ? byKey.get(library.shortcuts[Number(drag.over.slice(5))]) : undefined
+  );
+  const hint = $derived.by(() => {
+    if (busy) return "Saving…";
+    if (shortcutTarget) return "Replace " + shortcutTarget.title;
+    if (edge) return "Hold to turn the page";
+    if (drag && !arranging) {
+      if (!dropTarget) return "Drop on an app to group";
+      return "group" in dropTarget ? "Add to " + dropTarget.title : "Group with " + dropTarget.title;
+    }
+    if (movingCard) return "group" in movingCard ? "Choose a new position" : "Choose a spot or shortcut";
+    if (library.automatic) return "Tap a shortcut to edit";
+    return "Tap an app or shortcut";
+  });
+
+  function pin(index: number, key: string) {
+    const tile = byKey.get(key);
+    if (!tile || busy) return;
+    void update(() => library.pin(index, key), tile.title + " pinned");
+  }
   function setArranging(on: boolean) {
     moving = notice = error = "";
     arranging = on;
@@ -225,6 +278,7 @@
     }
   }
   function drop(from: string, to: string) {
+    if (arranging && to.startsWith("dock:")) return pin(Number(to.slice(5)), from);
     if (arranging) return move(from, to);
     const destination = cards.find((t) => t.key === to);
     if (!destination || !free.some((t) => t.key === from)) return;
@@ -243,32 +297,33 @@
   }
 </script>
 
-<svelte:window onkeydown={pageKey} />
+<svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
+<AppBackground bind:this={background} {library} {fleet} trigger={false} />
 <section class="canvas" class:custom bind:contentRect={area}>
   <div
     class="launcher"
     use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}
   >
-    <div class="head">
+    <div class="head" class:active>
       <h1>Apps</h1>
-      {#if !arranging || opened}<div class="actions tools">
-          {@render arrangeButton()}
-          <button
-            class="btn small"
-            title="New group"
-            aria-label="New group"
-            disabled={!library.ready || free.length < 2 || busy}
-            onclick={() => edit()}
-          >
-            <Icon name="newFolder" size={17} /><span>New group</span>
-          </button>
-          <AppBackground {library} {fleet} />
-          <button class="btn small" title="Manage apps" aria-label="Manage apps" onclick={manage}>
-            <Icon name="edit" size={16} /><span>Manage apps</span>
-          </button>
-        </div>{/if}
+      <div class="actions app-actions" role="group" aria-label="App actions" inert={active}>
+        {@render actions()}
+      </div>
+      {#if active}
+        {#if movingCard}
+          <div class="move-title">
+            {#if "group" in movingCard}<Icon name="newFolder" size={22} />
+            {:else}<AppIcon id={movingCard.icon} size={30} />{/if}
+            <strong>{movingCard.title}</strong>
+            {#if !drag}
+              <button class="btn small" aria-label="Cancel move" onclick={() => (moving = "")}>Cancel</button>
+            {/if}
+          </div>
+        {:else}
+          {@render orderBar()}
+        {/if}
+      {/if}
     </div>
-    {#if arranging && !opened}{@render orderBar()}{/if}
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>{/if}
@@ -284,7 +339,7 @@
         <div
           class="grid"
           style:--columns={layout.columns}
-          style:--rows={layout.size / layout.columns}
+          style:--rows={Math.min(layout.size / layout.columns, Math.ceil(cards.length / layout.columns))}
           role="group"
           aria-label={"Page " + (i + 1) + " of " + count}
           inert={i !== page}
@@ -293,12 +348,24 @@
         </div>
       {/each}
     </div>
-    {#if count > 1}
-      <div class="page-controls" role="group" aria-label="Change app page">
+    <div class="pager">
+      <div class="page-controls" class:guidance={active} role="group" aria-label="Change app page">
         <button class="previous" aria-label="Previous page" disabled={page === 0} onclick={() => goTo(page - 1)}
           ><Icon name="next" size={16} /></button
         >
-        {#if count <= 7}
+        {#if active}
+          <div class="hint" role="status" aria-atomic="true">
+            <span>
+              {#if count > 1}{page + 1}/{count} ·
+              {/if}{drag && !arranging
+                ? "Group apps"
+                : movingCard
+                  ? "Move"
+                  : notice || (library.automatic ? "Auto A–Z" : "Arrange apps")}</span
+            >
+            <strong>{hint}</strong>
+          </div>
+        {:else if count <= Math.min(7, Math.floor((width - 172) / 20)) || count === 1}
           {#each pages as _, i}
             <button
               class="dot"
@@ -314,10 +381,48 @@
           ><Icon name="next" size={16} /></button
         >
       </div>
-    {/if}
-    {#if !arranging || opened}<div class="actions app-actions" role="group" aria-label="App actions">
-        {@render actions()}
-      </div>{/if}
+      {#if !active}
+        <div class="more" bind:this={menuHost}>
+          <button
+            bind:this={menuButton}
+            class="btn menu-toggle"
+            aria-label="Launcher menu"
+            title="Launcher menu"
+            aria-expanded={menuOpen}
+            onclick={() => (menuOpen = !menuOpen)}
+          >
+            <Icon name={menuOpen ? "close" : "menu"} size={21} />
+          </button>
+          {#if menuOpen}
+            <div class="tools" role="group" aria-label="Launcher controls">
+              {@render arrangeButton()}
+              <button
+                class="btn small"
+                disabled={!library.ready || free.length < 2 || busy}
+                onclick={() => choose(() => edit())}
+              >
+                <Icon name="newFolder" size={18} />New group
+              </button>
+              <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
+                <Icon name="picture" size={18} />Background
+              </button>
+              <button class="btn small" onclick={() => choose(manage)}>
+                <Icon name="edit" size={18} />Manage apps
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+    <QuickLaunch
+      {tiles}
+      {library}
+      editing={arranging && !opened}
+      {pin}
+      {busy}
+      selected={movingCard && !opened && arranging ? movingCard.key : ""}
+      over={drag?.over ?? ""}
+    />
   </div>
 </section>
 
@@ -327,7 +432,7 @@
     title="Arrange"
     aria-label="Arrange"
     disabled={!library.ready || busy}
-    onclick={() => setArranging(true)}
+    onclick={() => (opened ? setArranging(true) : choose(() => setArranging(true)))}
   >
     <Icon name="transfer" size={16} /><span>Arrange</span>
   </button>
@@ -352,15 +457,14 @@
       </div>
       <button class="btn primary small" disabled={busy} onclick={() => setArranging(false)}>Done</button>
     </div>
-    <p role="status">
-      {#if library.automatic}
-        Apps and groups stay alphabetical. Switch to Manual to restore your order.
-      {:else if notice}{notice}
-      {:else if selected}Choose a new spot for <strong>{selected.title}</strong> or tap it again to cancel.
-      {:else}Drag to move, or tap an icon and then its new spot.{#if count > 1 && !opened}
-          You can change pages between taps.{/if}{/if}
-      {fleet ? "Order syncs with your fleet." : "Order stays on this device."}
-    </p>
+    {#if opened}
+      <p role="status">
+        {#if library.automatic}Switch to Manual to move apps.
+        {:else if notice}{notice}
+        {:else if selected}Choose a new spot for <strong>{selected.title}</strong> or tap it again to cancel.
+        {:else}Drag to move, or tap two icons to reorder.{/if}
+      </p>
+    {/if}
   </div>
 {/snippet}
 
@@ -444,7 +548,7 @@
         {fleet ? "Groups sync with this fleet." : "Groups stay on this device."}
       </p>
       <div class="options">
-        {#each tiles.filter((t) => !grouped.has(t.key) || original?.members.includes(t.key)) as t (t.key)}
+        {#each unpinned.filter((t) => !grouped.has(t.key) || original?.members.includes(t.key)) as t (t.key)}
           <label
             ><AppIcon id={t.icon} size={32} /><span>{t.title}</span><input
               type="checkbox"
@@ -552,7 +656,7 @@
     box-shadow: inset 0 0 0 1px var(--line-strong);
   }
   .custom .tile[aria-pressed="false"] {
-    box-shadow: inset 0 0 0 1px #ffffff40;
+    box-shadow: inset 0 0 0 1px #ffffff24;
   }
   .tile[aria-pressed="true"] {
     outline: 2px solid var(--accent-ink);
@@ -573,9 +677,12 @@
   }
   .launcher {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
     max-width: 82em;
     margin: auto;
-    padding: clamp(1em, 4cqw, 2.6em);
+    padding: clamp(12px, 2cqh, 28px) clamp(1em, 4cqw, 2.6em);
   }
   .head,
   .actions,
@@ -586,8 +693,58 @@
     flex-wrap: wrap;
   }
   .head {
+    position: relative;
+    min-height: 42px;
     justify-content: space-between;
-    margin-bottom: 1.45em;
+    margin-bottom: 0.75em;
+  }
+  /* The original controls keep their dimensions while editing. The
+     overlay uses exactly that space, so targets stay under the finger. */
+  .head.active > h1,
+  .head.active > .app-actions {
+    visibility: hidden;
+  }
+  .head .order,
+  .move-title {
+    position: absolute;
+    inset: 0;
+    min-height: 40px;
+    padding: 0 3px;
+    margin: 0;
+    border-radius: 2rem;
+    background: var(--surface);
+    color: var(--ink);
+    text-shadow: none;
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-sm);
+  }
+  .move-title,
+  .head .order .actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+    flex-wrap: nowrap;
+  }
+  .move-title {
+    padding-left: 6px;
+  }
+  .move-title strong {
+    flex: 1;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .head .order .actions {
+    height: 100%;
+  }
+  .head .modes {
+    padding: 0;
+    background: none;
+  }
+  .head .order button,
+  .move-title button {
+    height: 36px;
+    padding-block: 0;
   }
   .head h2 {
     flex: 1;
@@ -701,6 +858,7 @@
   }
   .pages {
     display: flex;
+    flex: 1 0 auto;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
@@ -720,15 +878,65 @@
     padding: 0.25rem;
     min-width: 0;
   }
-  .page-controls,
-  .app-actions {
+  .pager {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    margin-top: 6px;
+    min-height: 44px;
+  }
+  .more {
+    position: relative;
+    justify-self: end;
+  }
+  .menu-toggle {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  .menu-toggle[aria-expanded="true"] {
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+  .tools {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    right: 0;
+    z-index: 4;
+    display: grid;
+    padding: 5px;
+    border-radius: 1rem;
+    width: min(13rem, 94cqw);
+    max-height: calc(100dvh - 9rem);
+    overflow: auto;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-lg);
+  }
+  .tools button {
+    background: none;
+    color: var(--ink);
+    font-size: 1em;
+    border: 0;
+    box-shadow: none;
+    min-height: 44px;
+    text-align: left;
+    gap: 0.75em;
+    padding: 0.65em 0.85em;
+    border-radius: 0.75rem;
+  }
+  .tools button:hover,
+  .tools button:focus-visible {
+    background: var(--surface-2);
+    color: var(--accent-ink);
+  }
+  .page-controls {
+    grid-column: 2;
     display: flex;
     align-items: center;
     justify-content: center;
-  }
-  .page-controls {
-    width: fit-content;
-    margin: 0.55rem auto 0;
+    white-space: nowrap;
     border-radius: 2rem;
     padding: 0 0.25rem;
     color: var(--ink);
@@ -736,8 +944,8 @@
     font-size: 0.85rem;
   }
   .page-controls button {
-    width: 2.4rem;
-    height: 2.4rem;
+    width: 40px;
+    height: 40px;
     display: grid;
     place-items: center;
     background: none;
@@ -747,6 +955,38 @@
     color: inherit;
     padding: 0;
   }
+  .page-controls.guidance {
+    grid-column: 1/-1;
+    width: min(100%, 23rem);
+    justify-self: center;
+    height: 44px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+  }
+  .guidance button {
+    flex: none;
+  }
+  .hint {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    text-align: center;
+    gap: 2px;
+    text-shadow: none;
+    font-size: clamp(11px, 4.8cqw, 14px);
+    line-height: 1.15;
+  }
+  .hint span,
+  .hint strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hint span {
+    font-size: 0.92em;
+    color: var(--accent-ink);
+    font-weight: 650;
+  }
   .page-controls button:disabled {
     opacity: 0.35;
     cursor: default;
@@ -755,7 +995,7 @@
     transform: rotate(180deg);
   }
   .page-controls .dot {
-    width: clamp(1rem, 5cqw, 1.6rem);
+    width: 20px;
   }
   .dot::after {
     content: "";
@@ -772,8 +1012,8 @@
     height: 10px;
   }
   .app-actions {
-    margin-top: 1.5rem;
-    gap: 0.75rem;
+    margin-left: auto;
+    gap: 0.55rem;
   }
   small,
   p {
@@ -864,66 +1104,49 @@
     width: 1.1rem;
     height: 1.1rem;
   }
-  @container tasks (max-width:49em) {
-    .tools button > span {
-      display: none;
-    }
-    .tools button,
-    .tools :global(button[title="Background"]) {
-      width: 2.5rem;
-      height: 2.5rem;
-      padding: 0;
-      justify-content: center;
-    }
-  }
-  @container tasks (max-width:35em) {
+  @container launcher (width < 500px) {
     .app-actions {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      width: 100%;
-      gap: 0.45em;
+      flex: 1;
+      max-width: 18em;
+      gap: 4px;
+      min-width: 0;
     }
   }
   @container launcher (width < 500px) or (height < 550px) {
     .launcher {
       --gutter: clamp(4px, 2cqh, 10px);
-      display: flex;
-      flex-direction: column;
-      min-height: 100%;
       padding: var(--gutter) clamp(8px, 3.5cqw, 16px);
     }
+    .launcher .order button {
+      padding: 4px 7px;
+      font-size: clamp(12px, 4.9cqw, 1em);
+      min-height: 36px;
+    }
     .launcher .head {
+      flex-wrap: nowrap;
       margin-bottom: min(8px, var(--gutter));
-      gap: 4px;
+      gap: 8px;
     }
     h1 {
-      font-size: clamp(20px, 16cqw - 17px, 1.95em);
-    }
-    .pages {
-      flex: 1 0 auto;
+      font-size: clamp(20px, 14cqw - 14px, 1.95em);
     }
     .pages .grid {
       grid-template-rows: repeat(var(--rows), minmax(max-content, 1fr));
+      min-height: min-content;
+      max-height: calc(158px * var(--rows));
       gap: 0 4px;
       padding-block: 4px;
     }
-    .page-controls {
-      margin-top: min(6px, var(--gutter));
-    }
-    .page-controls button {
-      height: 40px;
-    }
-    .actions {
-      gap: 0.4em;
+    .pager {
+      margin-top: 2px;
     }
     .tile {
       padding: 0.85em 0.25em;
     }
     .tile small {
       display: none;
-    }
-    .app-actions {
-      margin-top: min(8px, var(--gutter));
     }
     .pages .tile strong {
       max-width: 100%;
@@ -945,19 +1168,23 @@
   .inside.pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @container tasks (width < 360px) {
-    .tools {
-      gap: 4px;
+  @container launcher (width < 256px) {
+    .page-controls button:not(.dot) {
+      width: 34px;
     }
-    .tools button,
-    .tools :global(button[title="Background"]) {
-      width: 40px;
-      height: 40px;
+    .page-controls {
+      font-size: 0.72rem;
     }
   }
-  @container tasks (width < 250px) {
-    .tools {
-      gap: 2px;
+  @container launcher (height < 350px) {
+    .launcher .head {
+      margin: 0;
+    }
+    .pages .tile {
+      padding-block: 2px;
+    }
+    .pages .grid {
+      padding-block: 0;
     }
   }
   @media (max-width: 445px) {

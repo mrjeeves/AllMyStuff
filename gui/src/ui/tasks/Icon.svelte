@@ -40,6 +40,7 @@
     Services: "M3 6a9 4 0 1 0 18 0A9 4 0 1 0 3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0",
     offer: "M3 3h14v12H7l-4 4z M20 9h2v13l-4-4h-7",
     host: "M12 9v12 M6 5q-6 6 0 12 M18 5q6 6 0 12 M9 8q-3 3 0 6 M15 8q3 3 0 6",
+    menu: "M4 6h16M4 12h16M4 18h16",
     pin: "M7 3h10l-2 2v5l4 4v1H5v-1l4-4V5z M12 15v7",
     exclude: "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M6 6l12 12",
     mesh: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6z M5 16v-4h14v4M12 8v4",

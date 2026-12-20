@@ -3,6 +3,9 @@ import {
   layoutPrefix,
   change,
   launcherGroups,
+  quickLaunch,
+  gridGroups,
+  pinShortcut,
   arrange,
   autoArrange,
   setAutoArrange,
@@ -30,10 +33,16 @@ export class AppLibrary {
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
-  groups = $derived(launcherGroups(this.layout, this.keys));
+  shortcuts = $derived(quickLaunch(this.layout, this.keys));
+  private allGroups = $derived(launcherGroups(this.layout, this.keys));
+  groups = $derived(gridGroups(this.allGroups, this.shortcuts));
   // The visible page is local to this screen, independent of fleet order.
   launcherOffset = 0;
   reveal = $state("");
+  pin(index: number, key: string) {
+    if (!this.keys.includes(key)) throw Error("This app is no longer installed.");
+    return this.apply([pinShortcut(this.shortcuts, index, key)]);
+  }
   automatic = $derived(autoArrange(this.layout));
   arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
     return arrange(this.layout, tiles, inside);
@@ -169,11 +178,13 @@ export class AppLibrary {
       (!current || current.name !== original.name || current.members.join("/") !== original.members.join("/"))
     )
       throw Error("This group changed. Reopen it to review the latest apps.");
-    const available = new Set(this.keys);
+    const available = new Set(this.keys.filter((key) => !this.shortcuts.includes(key)));
     for (const group of this.groups)
       if (group !== current) for (const key of group.members) available.delete(key);
     if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
-    const edits = editLauncherGroup(this.layout, current, name, members);
+    const stored = this.allGroups.find((g) => g.id === current?.id);
+    const pinned = stored?.members.filter((key) => this.shortcuts.includes(key)) ?? [];
+    const edits = editLauncherGroup(this.layout, stored, name, members.length < 2 ? [] : [...members, ...pinned]);
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
   }
@@ -204,7 +215,7 @@ export class AppLibrary {
   remove(id: string) {
     const record = this.installed.find((r) => r.app.id === id);
     const key = record && memberKey(record);
-    const group = key && this.groups.find((g) => g.members.includes(key));
+    const group = key && this.allGroups.find((g) => g.members.includes(key));
     const edits = group
       ? editLauncherGroup(
           this.layout,

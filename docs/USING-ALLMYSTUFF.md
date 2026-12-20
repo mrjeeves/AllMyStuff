@@ -42,18 +42,22 @@ on Home to search. At the bottom, hover over **Networking** for quick
 mesh switches or open **This Device** to rename this computer and check its connections.
 
 Open **Apps** to see built-in and installed apps on the same pages. Swipe
-sideways or use the page arrows to browse. New launchers have **Chat**,
-**Support**, **Remote control** and a **Tools** group containing **Files & drives**,
-**Services**, **Terminal** and **Performance**. Use **Arrange** to move any
-app or group, including between pages.
+sideways or use the page arrows to browse. **Quick launch** at the bottom
+starts with **Chat**, **Files & drives**, **Remote control** and **Support**.
+**Tools** shows **Services**, **Terminal** and **Performance**. Each app
+appears once. Choose **Arrange** from the menu beside the pager. Tap an
+icon and then its destination, or tap a shortcut to change it. The header
+shows what you selected and the pager shows what to do next. Choose
+**Done** when you finish.
+
 On a computer, apps usually open in separate windows.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
-In Apps, choose **Background** to preview a preset or photo for all of
-AllMyStuff. Groups and the background follow your fleet.
+From the same menu, choose **Background** to preview a preset or photo
+for all of AllMyStuff. Groups, shortcuts and the background follow your fleet.
 
 In **Settings → Apps**, pick an app to change its settings or review access.
 Under **App permissions**, set how long to remember new decisions. The

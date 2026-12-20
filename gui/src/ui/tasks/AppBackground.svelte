@@ -3,14 +3,14 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import AppWallpaper from "./AppWallpaper.svelte";
   import Icon from "./Icon.svelte";
-  let { library, fleet }: { library: AppLibrary; fleet: boolean } = $props();
+  let { library, fleet, trigger = true }: { library: AppLibrary; fleet: boolean; trigger?: boolean } = $props();
   let dialog = $state<HTMLDialogElement>(),
     picker = $state<HTMLInputElement>();
   let draft = $state.raw<Background>({ preset: "Default" }),
     busy = $state(false),
     error = $state("");
   let revision = 0;
-  function open() {
+  export function open() {
     draft = library.background;
     error = "";
     dialog?.showModal();
@@ -46,9 +46,11 @@
   }
 </script>
 
-<button class="btn small" disabled={!library.ready} aria-label="Background" title="Background" onclick={open}
-  ><Icon name="picture" size={17} /><span>Background</span></button
->
+{#if trigger}
+  <button class="btn small" disabled={!library.ready} aria-label="Background" title="Background" onclick={open}
+    ><Icon name="picture" size={17} /><span>Background</span></button
+  >
+{/if}
 <dialog
   bind:this={dialog}
   aria-label="AllMyStuff background"
@@ -85,7 +87,9 @@
     ><Icon name="photos" size={16} />Choose photo</button
   >
   <p>
-    {fleet ? "Use this background throughout AllMyStuff on every device in this fleet." : "Use this background throughout AllMyStuff on this device."}
+    {fleet
+      ? "Use this background throughout AllMyStuff on every device in this fleet."
+      : "Use this background throughout AllMyStuff on this device."}
     {#if "photo" in draft}
       {fleet
         ? "Your fleet receives a resized copy without the original file name or photo metadata."

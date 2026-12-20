@@ -9,9 +9,15 @@ more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-New launchers put **Files & drives**, **Services**, **Terminal** and
-**Performance** together in **Tools**. Open it to launch a tool or choose
-**Edit** to change the group. An existing custom layout keeps its groups.
+**Install**, **Create** and **Share** are at the top right. At the bottom,
+**Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
+and **Support**. The page indicator stays above the shortcuts even with
+one page. The menu to its right contains **Arrange**, **New group**,
+**Background** and **Manage apps**.
+
+Each app appears once. **Tools** initially shows **Services**, **Terminal**
+and **Performance**. Replacing the Files shortcut returns Files to Tools.
+An existing custom layout keeps its groups.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
 
@@ -97,14 +103,22 @@ in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
-Choose **Arrange** to move any app or group. Drag it onto the new spot,
-or select it, change pages if needed and select the destination.
-To drag between pages, hold the icon at the edge of the grid.
-Use the same controls inside a group to order its contents. Moves save
-immediately. Choose **Done** to resume launching and grouping.
+Open the menu beside the pager and choose **Arrange**. Tap an app or
+group. Its name and **Cancel** appear in the header. The pager shows
+where you can move it. Tap a destination, using the arrows to change
+pages if needed. You can also drag an icon and hold it at the edge of the
+grid to turn a page. Inside an open group, use **Arrange** to change its
+contents’ order. Moves save immediately. Choose **Done** to finish.
 
-**Auto A–Z** keeps the whole launcher and the contents of groups alphabetical,
-including new installations. This setting applies across the launcher.
+To change **Quick launch**, tap a shortcut in Arrange and choose an app,
+including one inside a group. Choosing an existing shortcut swaps the two.
+In Manual mode, you can also tap an app and then a shortcut, or drag the
+app onto the shortcut. An app returns to the grid or its saved group when
+you replace it. When only one group member is on the grid, it appears
+on its own. The group reappears when a second member returns.
+
+**Auto A–Z** keeps the grid and the contents of groups alphabetical,
+including new installations. Quick launch keeps its own order.
 Choose **Manual** to restore your custom order. New apps without saved
 positions follow the ones you placed.
 
@@ -128,9 +142,9 @@ JPEG without the original filename or photo metadata. Choose something
 everyone in the fleet can see. Replacing a photo cannot recall a copy a
 device has already received.
 
-App order, groups and backgrounds sync in the current fleet’s app library. Outside
-a fleet they stay local. Each group name and each app’s position sync
-independently. If two devices move the same app while offline, one
+App order, Quick launch, groups and backgrounds sync in the current
+fleet’s app library. Outside a fleet they stay local. The four shortcuts
+sync together. Each group name and each app’s position sync independently. If two devices move the same app while offline, one
 placement wins on reconnect. An incomplete photo falls back to the
 default. Invitations never include layout or consent choices.
 

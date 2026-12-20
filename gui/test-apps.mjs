@@ -25,7 +25,11 @@ async function saveChoices(p) {
   await click(access(p), "Save choices");
   await access(p).waitFor({ state: "hidden" });
 }
-const open = (page, name) => page.locator(".tile").filter({ hasText: name }).click();
+async function launcherAction(page, name) {
+  await click(page, "Launcher menu");
+  await click(page, name);
+}
+const open = (page, name) => click(page, name);
 async function view(mobile) {
   const context = await browser.newContext(
     mobile
@@ -42,7 +46,16 @@ async function view(mobile) {
   await click(page, "Apps");
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 4);
+  assert.equal(await page.locator(".tile").count(), 1);
+  assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
+    "Chat",
+    "Files & drives",
+    "Remote control",
+    "Support",
+  ]);
+  assert.equal(await page.locator(".page-controls .dot").count(), 1);
+  assert.ok(await button(page, "Previous page").isDisabled());
+  assert.ok(await button(page, "Next page").isDisabled());
   assert.deepEqual(
     await page
       .locator("nav[aria-label=Tasks] button")
@@ -67,7 +80,7 @@ async function checkPages(mobile) {
   const names = () =>
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
   const size = mobile ? 15 : 12;
-  const ids = Array.from({ length: size - 3 }, (_, i) => String(i).padStart(2, "0"));
+  const ids = Array.from({ length: size }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
@@ -77,7 +90,7 @@ async function checkPages(mobile) {
   assert.equal(await strip.locator(".grid").count(), 2);
   assert.equal(await shown.locator(".tile").count(), 1);
   await click(p, "Go to page 1");
-  await button(shown, "Chat").waitFor();
+  await button(shown, "Tools group").waitFor();
   if (mobile) {
     // A narrow window used to stack the claim notice, tools, title and
     // launcher controls into five lines and show only six icons.
@@ -89,12 +102,16 @@ async function checkPages(mobile) {
       return {
         header: box(".topbar").height,
         title: box(".launcher .head").height,
-        footer: box(".app-actions").bottom,
+        footer: box(".dock").bottom,
+        headerActions: box(".app-actions").top < box(".pages").top,
+        toolbar:
+          box(".pager").bottom <= box(".dock").top && box(".menu-toggle").left > box(".page-controls").right,
         overflow: viewport.scrollWidth - viewport.clientWidth,
       };
     });
     assert.ok(bounds.header <= 60 && bounds.title <= 48, JSON.stringify(bounds));
     assert.ok(bounds.footer >= 790 && bounds.footer <= 808, JSON.stringify(bounds));
+    assert.ok(bounds.headerActions && bounds.toolbar);
     assert.equal(bounds.overflow, 0);
     assert.equal(await shown.locator(".tile").count(), size);
     const client = await p.context().newCDPSession(p);
@@ -108,15 +125,23 @@ async function checkPages(mobile) {
     for (const x of [0.7, 0.5, 0.32, 0.1]) await touch("touchMove", x);
     await touch("touchEnd");
     await client.detach();
-  } else await button(shown, "Chat").press("ArrowRight");
+  } else await button(shown, "Tools group").press("ArrowRight");
   await button(shown, last).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
-  await click(p, "Arrange");
+  const position = () => button(shown, last).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const top = await position();
+  await launcherAction(p, "Arrange");
+  assert.equal(await position(), top);
+  await click(shown, last);
+  assert.equal(await position(), top);
+  await click(p, "Cancel move");
+  assert.equal(await position(), top);
   await click(shown, last);
   await click(p, "Previous page");
-  await click(shown, "Chat");
+  assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
+  await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Chat", "Tools group"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "List 00"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -143,15 +168,15 @@ async function checkOrder(p, mobile) {
   const names = (root) =>
     root.locator(".tile").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
   const before = await names(icons);
-  await click(p, "Arrange");
+  await launcherAction(p, "Arrange");
   if (mobile) {
     await group.tap();
-    await button(p, "Chat").tap();
-  } else await group.dragTo(button(p, "Chat"));
+    await button(p, "Services").tap();
+  } else await group.dragTo(button(p, "Services"));
   await icons.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   await click(p, "Before recording");
-  await click(p, "Chat");
+  await click(p, "Services");
   const manual = [
     "Tools group",
     "Before recording",
@@ -169,7 +194,7 @@ async function checkOrder(p, mobile) {
   assert.deepEqual(await names(inside), moved);
   await click(p, "Done");
   await click(p, "Close group");
-  await click(p, "Arrange");
+  await launcherAction(p, "Arrange");
   await click(p, "Auto A–Z");
   await click(p, "Done");
   await p.reload();
@@ -178,7 +203,7 @@ async function checkOrder(p, mobile) {
   await group.click();
   assert.deepEqual(await names(inside), [...original].sort());
   await click(p, "Close group");
-  await click(p, "Arrange");
+  await launcherAction(p, "Arrange");
   await click(p, "Manual");
   await click(p, "Done");
   await p.reload();
@@ -196,9 +221,38 @@ async function checkLayout(mobile) {
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
   const bg = p.getByRole("dialog", { name: "AllMyStuff background" });
+  await click(p, "Launcher menu");
+  await button(p, "Manage apps").waitFor();
+  await p.keyboard.press("Escape");
+  await button(p, "Manage apps").waitFor({ state: "hidden" });
+  async function replaceSlot(from, to) {
+    await launcherAction(p, "Arrange");
+    await click(p, "Change shortcut 2, " + from);
+    await click(p.getByRole("dialog", { name: "Choose quick launch app" }), to);
+    await click(p, "Done");
+    await p.reload();
+    await button(p.locator(".dock"), to).waitFor();
+    assert.equal(await button(p.locator(".pages"), to).count(), 0);
+  }
+  await launcherAction(p, "Arrange");
+  if (mobile) {
+    await button(p, "Studio notes").tap();
+    await button(p, "Replace shortcut 2, Files & drives").tap();
+  } else {
+    await button(p, "Studio notes").dragTo(p.locator(".dock button").nth(1));
+  }
+  await button(p, "Change shortcut 2, Studio notes").waitFor();
+  await click(p, "Done");
+  await p.reload();
+  await button(p.locator(".dock"), "Studio notes").waitFor();
+  assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
+  await group.click();
+  await button(p.locator("dialog[open]"), "Files & drives").waitFor();
+  await click(p, "Close group");
+  await replaceSlot("Studio notes", "Files & drives");
+  await button(p.locator(".pages"), "Studio notes").waitFor();
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
-    "Files & drives",
     "Services",
     "Terminal",
     "Performance",
@@ -233,7 +287,7 @@ async function checkLayout(mobile) {
     await group.getByText("3 apps").waitFor();
   }
   await checkOrder(p, mobile);
-  await click(p, "Background");
+  await launcherAction(p, "Background");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
   await click(p, "Use for fleet");
@@ -266,21 +320,21 @@ async function checkLayout(mobile) {
   await click(p, "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 9);
-  await click(p, "New group");
+  assert.equal(await p.locator(".tile").count(), 5);
+  await launcherAction(p, "New group");
   await title.fill("Studio");
-  for (const name of ["Studio notes", "Chat"]) await p.getByRole("checkbox", { name }).check();
+  for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
   await click(p, "Create group");
   await button(p, "Studio group").waitFor();
   const file = await p.screenshot();
-  await click(p, "Background");
+  await launcherAction(p, "Background");
   await bg
     .locator("input[type=file]")
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Cancel");
   await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
-  await click(p, "Background");
+  await launcherAction(p, "Background");
   await bg
     .locator("input[type=file]")
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
@@ -295,7 +349,7 @@ async function checkLayout(mobile) {
     })
   );
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
-  await click(p, "Background");
+  await launcherAction(p, "Background");
   await click(p, "Default");
   await click(p, "Use for fleet");
   await bg.waitFor({ state: "hidden" });
@@ -683,8 +737,8 @@ try {
   await click(a, "Back");
   await screenshot(a, "apps");
   await click(a, "Share app");
-  await a.locator("dialog .choice").first().click();
-  await a.locator("dialog .choice").filter({ hasText: "Install a copy" }).click();
+  await a.locator("dialog[open] .choice").first().click();
+  await a.locator("dialog[open] .choice").filter({ hasText: "Install a copy" }).click();
   const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
   assert.equal(copy.type, "copy");
   assert.ok(!JSON.stringify(copy).includes("Check the lights"));
@@ -699,7 +753,7 @@ try {
     "Performance",
     "Remote control",
   ]) {
-    if (["Files & drives", "Services", "Terminal", "Performance"].includes(name)) await click(b, "Tools group");
+    if (["Services", "Terminal", "Performance"].includes(name)) await click(b, "Tools group");
     await open(b, name);
     await b.locator(".app-title strong").filter({ hasText: name }).waitFor();
     await click(b, "Back");
@@ -900,6 +954,8 @@ try {
       moveTile,
       arrange,
       setAutoArrange,
+      quickLaunch,
+      pinShortcut,
     } = await import("/src/app-layout.ts");
     const write = (peer, mutations) => instances[peer].commands.app_library_apply({ scope, mutations });
     const layout = (records) => new Map(records.filter((r) => !r.deleted).map((r) => [r.id, r.value]));
@@ -916,7 +972,9 @@ try {
     ];
     const first = (records) => arrange(layout(records), cards)[0].title;
     await write("one", moveTile(layout(await read("one")), ["files", original.id], original.id, "files"));
-    await write("two", [setAutoArrange(true)]);
+    const shortcuts = (records) =>
+      quickLaunch(layout(records), ["rooms", "files", "remote", "support", "terminal"]);
+    await write("two", [setAutoArrange(true), pinShortcut(shortcuts(await read("two")), 1, "terminal")]);
     await write("two", editGroup(original, "Tools", [...original.members, "rooms"]));
     await write("two", setBackground({ preset: "Iris" }, new Map()));
     instances.one.reconcile(scope, ["two"]);
@@ -927,6 +985,7 @@ try {
         (records) =>
           groups(records)[0]?.name === "Work" &&
           groups(records)[0]?.members.length === 3 &&
+          shortcuts(records)[1] === "terminal" &&
           bg(records).preset === "Iris"
       );
     await wait("one", (records) => first(records) === "Files");

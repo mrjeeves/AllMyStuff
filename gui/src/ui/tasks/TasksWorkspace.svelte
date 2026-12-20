@@ -565,7 +565,7 @@
               aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
               onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
               <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
-              <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
+              {@render rowDescription(item)}
               <small class:live={item.live}>{item.status}</small>
               {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>
               {:else if item.open}<span class="open-terminal">Open ↗</span>{/if}
@@ -614,7 +614,7 @@
                   {:else}
                     <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
                   {/if}
-                  <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
+                  {@render rowDescription(item)}
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
                   {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
                 </button>
@@ -644,11 +644,18 @@
   {@render devices()}
 {/if}
 
+{#snippet rowDescription(item: Item)}
+  <span class="description">
+    <strong>{item.title}</strong>
+    <small>{item.detail}{#if inline && item === active && item.group?.label} · {item.group.label}{/if}</small>
+  </span>
+{/snippet}
+
 {#snippet detail(item: Item)}
   <div class="details" class:inline onclickcapture={e => {
     if ((e.target as Element).closest("button")) remember(item.key);
   }}>
-    {#key item.key}<TaskDetail {item} />{/key}
+    {#key item.key}<TaskDetail {item} {inline} />{/key}
   </div>
 {/snippet}
 
@@ -827,6 +834,7 @@
   .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
   .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }
   .row[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); }
+  .row[aria-expanded=true] .description :is(strong,small) { white-space:normal; overflow-wrap:anywhere; }
   .chevron { display:flex; color:var(--ink-soft); flex:none; }
   .chevron.expanded { color:var(--accent-ink); transform:rotate(90deg); }
   .open-terminal { font-weight:650; color:var(--accent-ink); }

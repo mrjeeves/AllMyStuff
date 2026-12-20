@@ -150,6 +150,7 @@ test("mobile task lists expand one detail immediately after the selected row", a
     await chosen.click();
     const below = chosen.locator("xpath=following-sibling::*[1]");
     assert.ok(await below.evaluate((el,selector) => el.matches(selector), panel), task);
+    if (!share) assert.equal(await below.locator(".detail > header").count(), 0, task);
     assert.equal(await chosen.getAttribute("aria-expanded"), "true", task);
     if (task === "terminal") {
       await below.getByRole("button",{name:"Open terminal"}).waitFor();

@@ -9331,7 +9331,7 @@ class AppStore {
     // venues editor included) lets a non-owner change the fleet mesh's servers
     // — the owner's next broadcast would just overwrite it anyway.
     if (this.isFleetMesh(cfg) && !this.isFleetOwner) {
-      this.toast("warn", "The fleet's venue is set by the fleet owner: you ride the owner's choice.");
+      this.toast("warn", "Only a fleet owner can change Fleet Venues.");
       return false;
     }
     // The local claiming mesh has no servers to set — it's the LAN-only mDNS
@@ -9527,20 +9527,32 @@ class AppStore {
     }
   }
 
-  /** Point a mesh at a set of venues: write the union of their servers to the
-   *  daemon (reconnecting it) and remember the choice. */
-  async setNetworkVenues(configId: string, venueIds: string[]) {
+  /** Venue names are local. Other fleet devices receive the combined servers,
+   *  so don't label an unknown or manually edited set as the public venue. */
+  fleetVenues(config: NetworkConfigFull): Venue[] {
+    const known = this.venuesForNetwork(config.network_id, config.id);
+    const servers = config.signaling?.servers ?? [];
+    if (!servers.length) return known;
+    const matches = (venues: Venue[]) => sameServerSet(unionServers(venues).signaling, servers);
+    if (matches(known) || matches(known.filter(v => this.isVenueActive(v.id)))) return known;
+    const candidates = this.venues.filter(v =>
+      v.signaling.length && v.signaling.every(server => servers.includes(server)));
+    return matches(candidates) ? candidates : [];
+  }
+
+  /** Persist the choice only after the node accepts the combined servers. */
+  async setNetworkVenues(configId: string, venueIds: string[]): Promise<boolean> {
     const cfg = this.networkConfig(configId);
     if (!cfg || this.isLocalClaimMesh(cfg) || this.isManagedCecMesh(cfg)
-        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return;
-    const venues = venueIds.map((id) => this.venueById(id)).filter((v): v is Venue => !!v);
-    this.networkVenues[cfg.network_id] = venues.map((v) => v.id);
+        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return false;
+    const ids = [...new Set(venueIds)];
+    const venues = ids.map(id => this.venueById(id)).filter((v): v is Venue => !!v);
+    if (!venues.length || venues.length !== ids.length) return false;
+    if (!await this.updateNetworkServers(configId, unionServers(venues))) return false;
+    this.networkVenues[cfg.network_id] = ids;
     this.persistNetworkVenues();
-    // Assigning a venue to a mesh turns it on — the same off-list the pill
-    // drives, so settings and the pill are one system — then apply through the
-    // single active-filtered path (not a separate raw write) so both agree.
-    this.activateVenues(venues.map((v) => v.id));
-    await this.applyNetworkVenuesByWireId(cfg.network_id);
+    this.activateVenues(ids);
+    return true;
   }
 
   /** Re-apply a venue to every live mesh that uses it (after an edit). */

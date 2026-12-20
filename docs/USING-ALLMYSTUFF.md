@@ -231,8 +231,12 @@ or [Support](#support) with their nine-digit Connect Number.
 
 ### Fleet connections
 
-**Settings → Fleet → Fleet venue** shows where the devices find each other.
-Changing servers reconnects the mesh. **Connection type** controls which
+Your devices can find each other across multiple venues in the same private
+fleet. In **Settings → Fleet → Fleet Venues**, a fleet owner can select one
+or more venues and choose **Save & reconnect**. Add new venues in **Networking**.
+Changing venues preserves membership, roles and access.
+
+**Connection type** controls which
 connections stay open. Select a diagram to explore it. Only a fleet owner
 can apply changes.
 

@@ -65,7 +65,7 @@ export function publicVenue(): Venue {
 /** Merge venues into one deduped server set — a mesh's effective servers.
  *  This is what lets multi-venue "just work" against today's engine: connect
  *  on the union of relays, and you find anyone sharing the beacon on any of
- *  them. (Multi-venue is teased now; the union is ready for when it ships.) */
+ *  them. */
 export function unionServers(venues: Venue[]): ServerSet {
   const sig = new Set<string>();
   const stun = new Set<string>();

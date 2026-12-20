@@ -24,6 +24,59 @@ async function desktopDemo(t) {
   return {page, errors, server, browser};
 }
 
+test("Fleet Venues keeps multiple choices together and reconnects only on save", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.getByRole("button", {name:"Settings",exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet",exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const mesh = app.ownedFleet.network_id;
+    const pub = app.venues.find(v => v.builtin);
+    app.venues = [pub, {id:"office",label:"Office",signaling:["wss://office.example"],stun:pub.stun,turn:[]}];
+    app.networks = [{network_id:mesh,config_id:"test-fleet",label:"My fleet"}];
+    app.networkConfigs = [{network_id:mesh,id:"test-fleet",signaling:{servers:pub.signaling}}];
+    window.changes = [];
+    app.updateNetworkServers = async (id, servers) => {
+      window.changes.push({id, servers});
+      if (window.changes.length === 1) return false;
+      app.networkConfigs[0].signaling.servers = servers.signaling;
+      return true;
+    };
+  });
+  const summary = settings.locator("summary").filter({hasText:"Fleet Venues"});
+  await summary.click();
+  const venues = settings.locator(".servers.fleet");
+  const pub = venues.getByRole("button", {name:/Public/});
+  const office = venues.getByRole("button", {name:"Office"});
+  const save = venues.getByRole("button", {name:"Save & reconnect"});
+  await pub.click();
+  assert.ok(await save.isDisabled());
+  await venues.getByRole("button", {name:"Cancel",exact:true}).click();
+  await office.click();
+  assert.equal(await pub.getAttribute("aria-pressed"),"true");
+  assert.equal(await office.getAttribute("aria-pressed"),"true");
+  assert.equal(await page.evaluate(() => window.changes.length),0);
+  await save.click();
+  assert.match(await summary.innerText(), /Public/);
+  assert.ok(await save.isEnabled());
+  await save.click();
+  await summary.getByText("2 venues").waitFor();
+  const calls = await page.evaluate(() => window.changes);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].id,"test-fleet");
+  assert.deepEqual(calls[1].servers.signaling,["wss://myownmesh.com","wss://office.example"]);
+  assert.equal(calls[1].servers.stun.length,1);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+  });
+  await settings.getByText("Only a fleet owner can change Fleet Venues.").waitFor();
+  assert.equal(await venues.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Fleet settings keep the overview light and expose only the current role's actions", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -36,7 +89,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
     app.ownedFleet.members.push({device:"office", label:"Office desktop", role:"member"});
   });
   const option = title => settings.locator("summary").filter({hasText:title});
-  const roster = option("devices in your fleet");
+  const roster = settings.locator(".fleet-members > summary").filter({hasText:"devices in your fleet"});
   await roster.waitFor();
   assert.equal(await settings.locator("details[open]").count(), 0);
   assert.equal(await settings.locator(".claim-code-row").count(), 0);
@@ -67,7 +120,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await option("Fleet security").click();
   await settings.locator("code.revealed").waitFor({state:"detached"});
   await option("Connection type").click();
-  await option("Fleet venue").waitFor();
+  await option("Fleet Venues").waitFor();
   assert.equal(await settings.locator(".connections .mode").count(), 3);
   await settings.locator(".mode").filter({hasText:"Ring"}).click();
   await settings.getByRole("button", {name:"Apply Ring"}).waitFor();

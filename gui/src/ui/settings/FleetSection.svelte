@@ -72,7 +72,9 @@
   const governedHubs = $derived(topology?.kind === "hubs" ? topology.hubs : topology?.kind === "star" ? [topology.hub] : []);
   const isHubLive = (device: string) => governedHubs.some(id => id.split("-")[0] === device.split("-")[0]);
   const config = $derived(fleetMesh && app.networkConfig(fleetMesh.configId));
-  const venue = $derived(config && app.venuesForNetwork(config.network_id, config.id).map(v => v.label).join(", "));
+  const fleetVenues = $derived(config ? app.fleetVenues(config) : []);
+  const venueStatus = $derived(!fleetMesh ? "Not connected" : !config ? "" :
+    fleetVenues.length > 1 ? fleetVenues.length + " venues" : fleetVenues[0]?.label || "Custom servers");
   let connectionDirty = $state(false);
   let managers = $state<FleetManagers>();
   let externalGrant = $state(false);
@@ -580,13 +582,14 @@
             </section>
           {/if}
         </FleetOption>
-        <FleetOption icon="sites" title="Fleet venue" description="Where your devices find each other."
-          status={venue || (fleetMesh ? "Custom servers" : "Not connected")}
+        <FleetOption icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
+          status={venueStatus}
           ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
           {#if app.isFleetOwner && fleetMesh}
             {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
           {:else}
-            <p class="hint">{fleetMesh ? "Only a fleet owner can change the venue." : "Connect to your fleet to view its servers."}</p>
+            {#if fleetVenues.length > 1}<p>{fleetVenues.map(v => v.label).join(" · ")}</p>{/if}
+            <p class="hint">{fleetMesh ? "Only a fleet owner can change Fleet Venues." : "Connect to your fleet to view its venues."}</p>
           {/if}
         </FleetOption>
         <FleetOption icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."

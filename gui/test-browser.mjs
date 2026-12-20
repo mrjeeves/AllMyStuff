@@ -107,6 +107,7 @@ test("the compiled browser advertises this AMS release", async () => {
   const pkg = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
   assert.equal(profile.version, pkg.version);
   assert.ok(profile.features.includes("chat-v2"));
+  assert.ok(profile.features.includes("viewer-feedback-v1"));
   assert.equal(browser_chat_channel(), "allmystuff/chat/v2");
 });
 

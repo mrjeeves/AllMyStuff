@@ -96,6 +96,7 @@ pub fn browser_profile(
     profile.features = vec![
         allmystuff_protocol::FEATURE_ROOMS.into(),
         allmystuff_protocol::FEATURE_CHAT.into(),
+        allmystuff_protocol::FEATURE_VIEWER_FEEDBACK.into(),
     ];
     profile.capabilities = data.capabilities;
     profile.summary.device_count = profile
@@ -645,7 +646,8 @@ mod tests {
             profile.features,
             [
                 allmystuff_protocol::FEATURE_ROOMS,
-                allmystuff_protocol::FEATURE_CHAT
+                allmystuff_protocol::FEATURE_CHAT,
+                allmystuff_protocol::FEATURE_VIEWER_FEEDBACK
             ]
         );
         assert!(profile.capabilities.is_empty());

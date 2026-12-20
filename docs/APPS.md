@@ -23,6 +23,33 @@ library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
 
+## App groups and backgrounds
+
+Drag an app onto another app to start a group. On a phone, touch and
+hold the icon before dragging. You can also choose **New group**, name
+it, select at least two apps and choose **Create group**. A group appears
+in the first member’s spot. You can mix built-in and installed apps.
+
+Open a group to launch an app. Drop another app on the group to add it.
+Use **Edit** to rename it, add apps or uncheck an app to move it out.
+**Ungroup** puts all its icons back and keeps the apps and their data.
+A group with fewer than two installed members automatically disappears.
+Each app has one place in the launcher. Groups cannot contain other groups.
+
+Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
+photo, then select **Use for fleet**. **Default** restores the original
+background. This changes only the Apps page. Cancelling keeps the
+previous background. AMS resizes photos locally and shares a compressed
+JPEG without the original filename or photo metadata. Choose something
+everyone in the fleet can see. Replacing a photo cannot recall a copy a
+device has already received.
+
+Groups and backgrounds sync in the current fleet’s app library. Outside
+a fleet they stay local. Each group name and each app’s position sync
+independently. If two devices move the same app while offline, one
+placement wins on reconnect. An incomplete photo falls back to the
+default. Invitations never include groups, backgrounds or consent choices.
+
 ## App permissions
 
 User apps are declarative. Only AMS code runs. The renderer has a separate

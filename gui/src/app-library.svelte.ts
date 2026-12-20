@@ -1,4 +1,17 @@
 import { appRecords, isTauri, onApps } from "./tauri";
+import {
+  layoutPrefix,
+  change,
+  readGroups,
+  editGroup,
+  memberKey,
+  readBackground,
+  setBackground,
+  type AppGroup,
+  type Background,
+} from "./app-layout";
+import { appIds } from "./task-navigation";
+import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
 import { readInstallation, type Installation } from "./fleet-apps";
 
@@ -10,6 +23,10 @@ const localKey = "ams.apps.preview.v1";
 export class AppLibrary {
   installed = $state.raw<Installation[]>([]);
   lists = $state.raw(new Map<string, Entry[]>());
+  private layout = $state.raw(new Map<string, unknown>());
+  private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
+  groups = $derived(readGroups(this.layout, this.keys));
+  background = $derived(readBackground(this.layout));
   ready = $state(false);
   error = $state("");
   private generation = 0;
@@ -19,9 +36,14 @@ export class AppLibrary {
   private read(records: CanvasRecord[]) {
     const apps: Installation[] = [],
       lists = new Map<string, Entry[]>();
+    const layout = new Map<string, unknown>();
     for (const record of records) {
       if (record.kind !== "preference" || record.deleted) continue;
       const key = record.id;
+      if (key.startsWith(layoutPrefix)) {
+        layout.set(key, record.value);
+        continue;
+      }
       try {
         if (!key.includes(":")) {
           const entry = readInstallation(record.value);
@@ -46,6 +68,7 @@ export class AppLibrary {
       }
     }
     this.installed = apps.sort((a, b) => a.app.name.localeCompare(b.app.name));
+    this.layout = layout;
     this.lists = lists;
     this.ready = true;
     this.error = "";
@@ -59,6 +82,7 @@ export class AppLibrary {
     this.ready = false;
     this.installed = [];
     this.lists = new Map();
+    this.layout = new Map();
     const epoch = ++this.generation;
     let stop: (() => void) | undefined;
     const refresh = async () => {
@@ -84,25 +108,50 @@ export class AppLibrary {
       this.generation++;
       this.installed = [];
       this.lists = new Map();
+      this.layout = new Map();
       this.ready = false;
       stop?.();
       window.removeEventListener("focus", refresh);
     };
   }
-  private async write(id: string, value: unknown | null) {
+  private write(id: string, value: object | null) {
+    return this.apply([change(id, value)]);
+  }
+  private async apply(mutations: CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
-    const mutation = { kind: "preference" as const, id, value, deleted: value === null };
+    if (!mutations.length) return;
+    if (mutations.length > 512) throw Error("Change fewer apps at a time.");
     const epoch = this.generation;
     if (this.local) {
-      const records = this.preview().filter((r) => r.id !== mutation.id);
-      if (value !== null) records.push({ ...mutation, stamp: { actor: "preview", counter: Date.now() } });
-      localStorage.setItem(localKey, JSON.stringify(records));
-      this.read(records);
+      const records = new Map(this.preview().map((r) => [r.id, r]));
+      for (const mutation of mutations) {
+        if (mutation.deleted) records.delete(mutation.id);
+        else records.set(mutation.id, { ...mutation, stamp: { actor: "preview", counter: Date.now() } });
+      }
+      const snapshot = [...records.values()];
+      localStorage.setItem(localKey, JSON.stringify(snapshot));
+      this.read(snapshot);
     } else {
       const token = ++this.revision;
-      const records = await appRecords(this.scope, [mutation]);
+      const records = await appRecords(this.scope, mutations);
       if (epoch === this.generation && token === this.revision) this.read(records);
     }
+  }
+  async saveGroup(original: AppGroup | undefined, name: string, members: string[]) {
+    const current = this.groups.find((g) => g.id === original?.id);
+    if (
+      original &&
+      (!current || current.name !== original.name || current.members.join("/") !== original.members.join("/"))
+    )
+      throw Error("This group changed. Reopen it to review the latest apps.");
+    const available = new Set(this.keys);
+    for (const group of this.groups)
+      if (group !== current) for (const key of group.members) available.delete(key);
+    if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
+    await this.apply(editGroup(current, name, members));
+  }
+  saveBackground(value: Background) {
+    return this.apply(setBackground(value, this.layout));
   }
   install(value: Installation) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
@@ -112,7 +161,17 @@ export class AppLibrary {
     return this.write(value.app.id, readInstallation(value));
   }
   remove(id: string) {
-    return this.write(id, null);
+    const record = this.installed.find((r) => r.app.id === id);
+    const key = record && memberKey(record);
+    const group = key && this.groups.find((g) => g.members.includes(key));
+    const edits = group
+      ? editGroup(
+          group,
+          group.name,
+          group.members.filter((k) => k !== key)
+        )
+      : [];
+    return this.apply([...edits, change(id, null)]);
   }
   edit(app: string, id: string, value: { text: string; done: boolean } | null) {
     return this.write(app + ":" + id, value);

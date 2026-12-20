@@ -18,7 +18,12 @@ function valid(r: CanvasRecord) {
     Number.isSafeInteger(r.stamp.counter) &&
     r.stamp.counter > 0 &&
     typeof r.deleted === "boolean" &&
-    (r.deleted ? r.value === null : r.value != null && bytes(JSON.stringify(r.value)) <= 8192)
+    (r.deleted
+      ? r.value === null
+      : r.value != null &&
+        typeof r.value === "object" &&
+        !Array.isArray(r.value) &&
+        bytes(JSON.stringify(r.value)) <= 8192)
   );
 }
 

@@ -46,6 +46,11 @@ and Remote control. On a computer, apps usually open in separate windows.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
+Drag two app icons together or choose **New group** to organize them.
+Tap a group to open it or **Edit** to change its name and members.
+Choose **Background** to preview a preset or photo. Groups and the Apps
+background follow your fleet.
+
 In **Settings → Apps**, pick an app to change its settings or review access.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.

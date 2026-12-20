@@ -13,6 +13,8 @@
   } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { Item } from "./catalog";
+  import AppGrid from "./AppGrid.svelte";
+  import { memberKey } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
@@ -183,56 +185,35 @@
     remember("feature:" + (id === "remote" ? "remote-control" : id));
     app.openTask(id);
   }
+  const tiles = $derived([
+    ...appIds.map((id) => ({
+      key: id,
+      title: pages[id],
+      icon: id,
+      detail: detail[id],
+      badge: id === "rooms" ? inbox.total : 0,
+      run: () => launch(id),
+    })),
+    ...userApps.map((item) => ({
+      key: memberKey(item.userApp!),
+      title: item.title,
+      icon: item.userApp!.app.view,
+      detail: item.status,
+      user: true,
+      run: () => go(item, true),
+    })),
+  ]);
 </script>
 
-<section class="launcher">
-  <div class="head">
-    <h1>Apps</h1>
-    <button class="btn small" onclick={() => show("Manage apps")}
-      ><Icon name="edit" size={16} />Manage apps</button
+<AppGrid {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
+  {#snippet actions()}
+    <button class="btn small" onclick={() => show("Install app")}><Icon name="add" size={16} />Install app</button
     >
-  </div>
-  <div class="grid">
-    {#each appIds as id}
-      <button
-        class="tile"
-        aria-label={pages[id]}
-        aria-describedby={"app-detail-" + id}
-        onclick={() => launch(id)}
-      >
-        <span class="art"
-          ><AppIcon {id} size={58} />
-          {#if id === "rooms" && inbox.total}<b>{inbox.total}</b>{/if}
-        </span>
-        <strong>{pages[id]}</strong><small id={"app-detail-" + id}>{detail[id]}</small>
-      </button>
-    {/each}
-  </div>
-  <div class="head user">
-    <h2>User apps</h2>
-    <div class="actions">
-      <button class="btn small" onclick={() => show("Install app")}
-        ><Icon name="add" size={16} />Install app</button
-      >
-      <button class="btn small" disabled={!userApps.length} onclick={() => show("Share app")}
-        ><Icon name="sharing" size={16} />Share app</button
-      >
-    </div>
-  </div>
-  {#if library.error}<p role="alert">{library.error}</p>
-  {:else if !library.ready}<p role="status">Loading apps…</p>
-  {:else if !userApps.length}<p>Create a fleet app or open an invitation from someone else.</p>
-  {:else}
-    <div class="grid">
-      {#each userApps as item (item.key)}
-        <button class="tile" onclick={() => go(item, true)}>
-          <span class="art"><AppIcon id={item.userApp!.app.view} size={58} /></span>
-          <strong>{item.title}</strong><small>{item.status}</small>
-        </button>
-      {/each}
-    </div>
-  {/if}
-</section>
+    <button class="btn small" disabled={!userApps.length} onclick={() => show("Share app")}
+      ><Icon name="sharing" size={16} />Share app</button
+    >
+  {/snippet}
+</AppGrid>
 
 <dialog bind:this={dialog} aria-label={screen}>
   <div class="head">
@@ -497,11 +478,6 @@
     padding-left: 1.3em;
     line-height: 1.5;
   }
-  .launcher {
-    max-width: 82em;
-    margin: auto;
-    padding: clamp(1em, 4cqw, 2.6em);
-  }
   .head,
   .actions,
   .choice {
@@ -517,65 +493,13 @@
     justify-content: space-between;
     margin-bottom: 1.45em;
   }
-  h1,
   h2 {
+    font-size: 1.42em;
     margin: 0;
     letter-spacing: -0.035em;
   }
-  h1 {
-    font-size: 1.95em;
-  }
-  h2 {
-    font-size: 1.42em;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1em 0.35em;
-  }
-  .tile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    background: none;
-    border: none;
-    border-radius: 1em;
-    padding: 1.15em 0.35em;
-    color: var(--ink);
-    min-width: 0;
-    font: inherit;
-    gap: 0.25em;
-    overflow-wrap: anywhere;
-  }
-  .tile strong {
-    font-size: 1.08em;
-  }
-  .tile:hover,
   .choice:hover {
     background: var(--surface-2);
-  }
-  .art {
-    position: relative;
-    display: flex;
-    margin-bottom: 0.65em;
-  }
-  .art b {
-    position: absolute;
-    top: -0.45em;
-    right: -0.6em;
-    min-width: 1.8em;
-    border-radius: 1em;
-    padding: 0.28em 0.4em;
-    background: #bf1466;
-    color: white;
-    font-size: 0.92em;
-    border: 2px solid var(--bg);
-  }
-  .user {
-    margin-top: 1.35em;
-    margin-bottom: 0.55em;
-    padding-top: 1.4em;
-    border-top: 1px solid var(--line-strong);
   }
   small,
   p {
@@ -636,34 +560,12 @@
   [role="alert"] {
     color: var(--warn);
   }
-  @container tasks (max-width:40em) {
-    .grid {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
   @container tasks (max-width:31em) {
-    .grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.3em;
-    }
     .actions {
       gap: 0.4em;
     }
-    .tile {
-      padding: 0.85em 0.25em;
-    }
-    .tile small {
-      display: none;
-    }
     .head {
       margin-bottom: 0.75em;
-    }
-    .user {
-      margin-top: 0.85em;
-      padding-top: 1em;
-    }
-    .art {
-      margin-bottom: 0.35em;
     }
   }
 </style>

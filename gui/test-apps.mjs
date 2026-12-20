@@ -50,6 +50,100 @@ async function install(page, definition) {
   await click(page, "Review invitation");
   await click(page, "Add to User apps");
 }
+async function checkLayout(mobile) {
+  const p = await view(mobile);
+  const label = mobile ? "phone" : "desktop";
+  await install(p, { format: "ams.app/v1", id: "studio.sheet", name: "Studio notes", view: "checklist" });
+  await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
+  const group = button(p, "Tools group");
+  const bg = p.getByRole("dialog", { name: "Apps background" });
+  if (mobile) {
+    const client = await p.context().newCDPSession(p);
+    const point = async (name) => {
+      const box = await button(p, name).boundingBox();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const from = await point("Terminal"),
+      to = await point("Performance");
+    const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await touch("touchStart", from);
+    await p.locator(".ghost").waitFor();
+    await touch("touchMove", to);
+    await touch("touchEnd");
+    await client.detach();
+  } else await button(p, "Terminal").dragTo(button(p, "Performance"));
+  const title = p.getByLabel("Group name");
+  await title.fill("Tools");
+  await click(p, "Create group");
+  await group.waitFor();
+  assert.equal(await button(p, "Terminal").count(), 0);
+  if (!mobile) {
+    await button(p, "Studio notes").dragTo(group);
+    await group.getByText("3 apps").waitFor();
+  }
+  await click(p, "Background");
+  await click(p, "Sunset");
+  await screenshot(p, "background-" + label);
+  await click(p, "Use for fleet");
+  await bg.waitFor({ state: "hidden" });
+  await p.reload();
+  await group.waitFor();
+  await p.locator(".canvas > [data-preset=Sunset]").waitFor();
+  await screenshot(p, "groups-" + label);
+  await group.click();
+  await screenshot(p, "inside-" + label);
+  await click(p, "Edit");
+  await title.fill("Utilities");
+  if (!mobile) await p.getByRole("checkbox", { name: "Studio notes" }).uncheck();
+  await p.getByRole("checkbox", { name: "Services" }).check();
+  await click(p, "Save");
+  await click(p, "Utilities group");
+  await click(p, "Services");
+  await p.locator(".app-title strong").filter({ hasText: "Services" }).waitFor();
+  await click(p, "Back");
+  await click(p, "Utilities group");
+  await click(p, "Edit");
+  await click(p, "Ungroup");
+  await button(p, "Services").waitFor();
+  assert.equal(await p.locator(".tile").count(), 9);
+  await click(p, "New group");
+  await title.fill("Studio");
+  for (const name of ["Studio notes", "Chat"]) await p.getByRole("checkbox", { name }).check();
+  await click(p, "Create group");
+  await button(p, "Studio group").waitFor();
+  const file = await p.screenshot();
+  await click(p, "Background");
+  await bg
+    .locator("input[type=file]")
+    .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
+  await bg.locator(".preview img").waitFor();
+  await click(p, "Cancel");
+  await p.locator(".canvas > [data-preset=Sunset]").waitFor();
+  await click(p, "Background");
+  await bg
+    .locator("input[type=file]")
+    .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
+  await bg.locator(".preview img").waitFor();
+  await click(p, "Use for fleet");
+  await p.reload();
+  await p.locator(".canvas > img").waitFor();
+  assert.ok(
+    await p.locator(".canvas > img").evaluate(async (el) => {
+      await el.decode();
+      return el.naturalWidth > 0 && el.src.startsWith("data:image/jpeg;base64,");
+    })
+  );
+  assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("private-name"))));
+  await click(p, "Background");
+  await click(p, "Default");
+  await click(p, "Use for fleet");
+  await bg.waitFor({ state: "hidden" });
+  assert.equal(await p.locator(".canvas > img").count(), 0);
+  assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes(":launcher/photo/"))));
+  await p.context().close();
+  console.log("Verified grouping and backgrounds on " + label);
+}
+
 // Use a demo service. The test never opens it or creates a real grant.
 async function checkService(p) {
   await click(p, "Install app");
@@ -137,6 +231,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkLayout(false);
+  await checkLayout(true);
   await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
@@ -333,7 +429,7 @@ try {
     const { createBrowserApps } = await import("/src/browser/browser-apps.ts");
     const instances = {};
     const scope = "test-a";
-    const message = { id: "notes", kind: "preference", value: "one", deleted: false };
+    const message = { id: "notes", kind: "preference", value: { text: "one" }, deleted: false };
     const read = (peer, network = scope) => instances[peer].commands.app_library_snapshot({ scope: network });
     const edit = (peer, change) => instances[peer].commands.app_library_apply({ scope, mutations: [change] });
     const wait = async (peer, predicate) => {
@@ -349,12 +445,66 @@ try {
       );
       instances[me].reconcile(scope, []);
     }
+    const rejectedPrimitive = await edit("one", { ...message, value: "string" }).then(
+      () => false,
+      () => true
+    );
+    if (!rejectedPrimitive) throw Error("App records must match the native object format.");
     await edit("one", message);
     instances.one.reconcile(scope, ["two"]);
     instances.two.reconcile(scope, ["one"]);
-    await wait("two", (records) => records[0]?.value === "one");
+    await wait("two", (records) => records[0]?.value?.text === "one");
     await edit("two", { ...message, deleted: true, value: null });
     await wait("one", (records) => records[0]?.deleted);
+    // Keep edits to the name, another app’s position and the background
+    // independent across a partition. Never mix incomplete photo fragments.
+    const { editGroup, readGroups, readBackground, setBackground, preparePhoto } = await import(
+      "/src/app-layout.ts"
+    );
+    const write = (peer, mutations) => instances[peer].commands.app_library_apply({ scope, mutations });
+    const layout = (records) => new Map(records.filter((r) => !r.deleted).map((r) => [r.id, r.value]));
+    const groups = (records) => readGroups(layout(records), ["rooms", "terminal", "performance"]);
+    const bg = (records) => readBackground(layout(records));
+    await write("one", editGroup(undefined, "Tools", ["terminal", "performance"]));
+    await wait("two", (records) => groups(records)[0]?.name === "Tools");
+    const original = groups(await read("one"))[0];
+    for (const peer of ["one", "two"]) instances[peer].reconcile(scope, []);
+    await write("one", editGroup(original, "Work", original.members));
+    await write("two", editGroup(original, "Tools", [...original.members, "rooms"]));
+    await write("two", setBackground({ preset: "Iris" }, new Map()));
+    instances.one.reconcile(scope, ["two"]);
+    instances.two.reconcile(scope, ["one"]);
+    for (const peer of ["one", "two"])
+      await wait(
+        peer,
+        (records) =>
+          groups(records)[0]?.name === "Work" &&
+          groups(records)[0]?.members.length === 3 &&
+          bg(records).preset === "Iris"
+      );
+    const canvas = document.createElement("canvas");
+    canvas.width = 800;
+    canvas.height = 600;
+    const ctx = canvas.getContext("2d");
+    for (let j = 0; j < 50; j++)
+      for (let i = 0; i < 50; i++) {
+        ctx.fillStyle = "hsl(" + ((i * j) % 360) + "deg 60% 50%)";
+        ctx.fillRect(i * 16, j * 12, 16, 12);
+      }
+    const file = await new Promise((resolve) => canvas.toBlob(resolve));
+    const photo = await preparePhoto(new File([file], "test.png", { type: "image/png" }));
+    const edits = setBackground(photo, new Map());
+    if (edits.length < 3 || edits.length > 16 || edits.some((e) => JSON.stringify(e).length > 8192))
+      throw Error("Invalid photo size");
+    const partial = new Map(edits.slice(1).map((m) => [m.id, m.value]));
+    if (readBackground(partial).preset !== "Default") throw Error("Applied an incomplete photo.");
+    await write("two", edits);
+    await wait("one", (records) => bg(records).photo === photo.photo);
+    await write("one", setBackground({ preset: "Default" }, layout(await read("one"))));
+    await wait(
+      "two",
+      (records) => bg(records).preset === "Default" && !records.some((r) => r.id.includes("photo/") && !r.deleted)
+    );
     instances.one.reconcile("test-b", []);
     let rejected = false;
     try {

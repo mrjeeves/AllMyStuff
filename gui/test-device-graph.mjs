@@ -31,6 +31,17 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   page.setDefaultTimeout(5000);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const contact = (id, name, bridge) => ({id, contact:{name, peer:id, fleet:"dev-demo"}, bridge});
+    const grants = [contact("original", "Studio", "on")];
+    const destinations = [contact("desk", "Workshop", "off"), contact("spare", "Laptop", "on")];
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.kind === "settings") grants[0].bridge = input.edit.state;
+        return {grants, destinations};
+      },
+      mesh_peers: () => ({peers:[{device_id:"original-ABCDE",status:"active"}]}),
+    });
     app.networks = [{network_id:"studio",config_id:"studio",label:"Studio"}];
   });
   const button = page.getByRole("button", {name:"Networking", exact:true});
@@ -71,7 +82,21 @@ test("Networking previews mesh switches on hover and navigates on click", async 
     app.catalog.nodes.find(n => n.id === "desk").online = true;
   });
   await fleet.getByText("5 of 5 online").waitFor();
-  await page.getByRole("region", {name:"Device claiming"}).getByText("Use a remote claim ID").waitFor();
+  const region = name => page.getByRole("region", {name,exact:true});
+  await region("Device claiming").getByText("Use a remote claim ID").waitFor();
+  const bridges = region("Fleet manager bridges");
+  const summary = bridges.locator("summary");
+  await summary.getByText("1 / 3 online").waitFor();
+  assert.equal(await bridges.locator("details").getAttribute("open"), null);
+  for (const [left, right] of [["Join a mesh","Device claiming"],["Meshes","Fleet"],["Venues","Fleet manager bridges"]]) {
+    const l = await region(left).boundingBox(), r = await region(right).boundingBox();
+    assert.ok(l.x < r.x && Math.abs(l.y - r.y) < 1, left + " next to " + right);
+  }
+  await summary.click();
+  for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
+  await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
+  await summary.getByText("0 / 3 online").waitFor();
+  await summary.click();
   assert.equal(await menu.count(),0);
   await page.mouse.move(750,300);
   await button.click();

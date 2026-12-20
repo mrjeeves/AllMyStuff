@@ -6,7 +6,7 @@ const vite = await createServer({ configFile: false, cacheDir: "node_modules/.vi
   optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true, hmr: false, watch: null } });
 after(() => vite.close());
-const { bridgeStatus, bridgeSigner, canConfirmMove } = await vite.ssrLoadModule("/src/bridge-readiness.ts");
+const { bridgeNetwork, connectedBridgePeer, bridgeStatus, bridgeSigner, canConfirmMove } = await vite.ssrLoadModule("/src/bridge-readiness.ts");
 
 const host = (id, version = "0.5.9") => ({ id, label: id, version, online: true });
 const source = host("laptop"), other = host("signer"), target = host("desktop","0.5.10");
@@ -55,4 +55,17 @@ test("no managed update from roster-only grants, hardware, or a different signer
   for (const patch of [{peer:"different"},{fleet:"different"}])
     assert.throws(()=>bridgeSigner(link,{...legacy,home:{...legacy.home,...patch}}));
   assert.throws(()=>bridgeSigner(link,{...legacy,devices:[{...signer,id:"same-label"}]}));
+});
+
+test("private bridge status is scoped to the current handoff and pinned peer", () => {
+  const original = {...link, id:"original"};
+  assert.equal(bridgeNetwork(original), "ams-mgr-y9P_VnjBeDRFFZcrW5wlDqRGO0K_FD9x");
+  assert.equal(bridgeNetwork({...original,pin:{epoch:"moved"}}), "ams-mgr-pS8-GnHcl8XXnKhrq_x_FJoGLbEUzHFE");
+  for (const state of [{moving:{}},{bridge:"off"},{bridge:"deleted"}]) {
+    assert.equal(bridgeNetwork({...link,...state}), undefined);
+  }
+  const peer = {device_id:"signer-AB12C",status:"active"};
+  assert.ok(connectedBridgePeer(link,[peer]));
+  assert.ok(connectedBridgePeer(link,[{...peer,status:"shelved"}]));
+  assert.ok(!connectedBridgePeer(link,[{...peer,status:"sighted"},{...peer,device_id:"other"}]));
 });

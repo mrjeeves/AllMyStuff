@@ -1,7 +1,7 @@
 /** A managed destination is a specific route to a signer, never a display name.
  * The same fleet may be reachable through several independent links. */
 export interface Contact { name: string; peer: string; fleet: string }
-export interface Link { id: string; contact: Contact; include: boolean; pin?: {manager:boolean}; moving?: {target:string}; device_access?: boolean; bridge?: "on" | "off" | "deleted" }
+export interface Link { id: string; contact: Contact; include: boolean; pin?: {manager:boolean; epoch?:string | null}; moving?: {target:string}; device_access?: boolean; bridge?: "on" | "off" | "deleted" }
 export interface Destination {
   gateway: string;
   route: Link[];

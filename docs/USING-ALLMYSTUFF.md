@@ -252,6 +252,9 @@ Changing venues preserves membership, roles and access.
 
 **Networking** shows your fleet’s current connection type and how many
 devices are online. Owners and managers can also claim devices there.
+Expand **Fleet manager bridges** to see which private links are online
+or paused. A device reachable through another mesh can still have an
+offline bridge. Pausing a bridge keeps its grant in place.
 
 **Connection type** controls which connections stay open. Select a diagram
 to compare estimated direct links for the devices online now. Active sessions

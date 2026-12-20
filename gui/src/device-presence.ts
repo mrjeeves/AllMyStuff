@@ -1,3 +1,12 @@
+/** Daemon peer statuses that mean "reachable right now". `active` is the
+ *  obvious one; `shelved` is the topology selector parking a healthy link
+ *  to bound connection count — its data channel stays open (heartbeats,
+ *  routes and consoles all still ride it), so painting the machine
+ *  offline would be wrong. Everything else is either transient
+ *  (`sighted` / `handshaking` / `reconnecting`) or terminal
+ *  (`offline` / `error`). */
+export const CONNECTED_STATUSES = new Set(["active", "shelved"]);
+
 /** The stable machine identity inside a mesh device id: the bare pubkey,
  *  with MyOwnMesh's 5-char display suffix (`-AB12C`) stripped. The daemon's
  *  roster/peer list reports a device by its bare pubkey, while AllMyStuff

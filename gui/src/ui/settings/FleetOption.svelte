@@ -7,7 +7,7 @@
     icon, title, description, ownerOnly = false, status = "", warn = false, active = false,
     open = $bindable(false), panel = $bindable(), ontoggle, children,
   }: {
-    icon: string; title: string; description: string; status?: string;
+    icon: string; title: string; description: string | Snippet; status?: string;
     ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement;
     ontoggle?: (expanded: boolean) => void; children: Snippet;
   } = $props();
@@ -26,7 +26,7 @@
   <span class="label">
     <strong>{title}</strong>
     <span class="description">
-      <span>{description}</span>
+      <span>{#if typeof description === "string"}{description}{:else}{@render description()}{/if}</span>
       {#if locked}
         <span class="roles" id={hintId} role="tooltip">{ownerOnly ? "Owners only" : "Owners and managers"}</span>
       {/if}

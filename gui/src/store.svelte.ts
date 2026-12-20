@@ -30,7 +30,7 @@ import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } fro
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -430,15 +430,6 @@ function sameMachine(a: string, b: string): boolean {
 
 let seq = 0;
 
-
-/** Daemon peer statuses that mean "reachable right now". `active` is the
- *  obvious one; `shelved` is the topology selector parking a healthy link
- *  to bound connection count — its data channel stays open (heartbeats,
- *  routes and consoles all still ride it), so painting the machine
- *  offline would be wrong. Everything else is either transient
- *  (`sighted` / `handshaking` / `reconnecting`) or terminal
- *  (`offline` / `error`). */
-const CONNECTED_STATUSES = new Set(["active", "shelved"]);
 
 /** How long a node refresh may spin before we stop waiting. A reachable node's
  *  re-learn round-trip lands in a second or two (then the spinner clears the

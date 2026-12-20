@@ -458,6 +458,46 @@ test("Chat fills the Home Screen again after switching apps with the keyboard up
   assert.equal(await search.evaluate(el => document.activeElement === el), true);
 });
 
+test("A long fleet conversation keeps the mobile reply box reachable across bad keyboard readings", async t => {
+  const { page, button } = await homeScreen(t);
+  page.setDefaultTimeout(8000);
+  await seedTestFleet(page, true);
+  await button("Chat").tap();
+  await page.locator(".chat .person").first().tap();
+  const message = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = button("Send message");
+  // Make the history taller than the screen. An unbounded shell can look
+  // fine in an empty conversation while pushing the composer below the fold.
+  await message.fill("Earlier message\n".repeat(45));
+  await send.tap();
+  await page.locator(".chat .msg").first().waitFor();
+  await message.tap();
+  const log = page.getByRole("log", { name: "Messages" });
+  const screen = page.viewportSize().height;
+  for (const [height, offsetTop, bottom] of [
+    [455, 38, 493], [screen, 207, screen], [960, 0, screen], [-12, 0, screen],
+  ]) {
+    await page.evaluate(async ({height, offsetTop}) => {
+      Object.defineProperties(visualViewport, {
+        height: {configurable:true, value:height},
+        offsetTop: {configurable:true, value:offsetTop},
+      });
+      visualViewport.dispatchEvent(new Event("resize"));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }, {height, offsetTop});
+    assert.ok(await log.evaluate(el => el.scrollHeight > el.clientHeight), "history must scroll inside Chat");
+    for (const control of [message, send]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.height > 0 && box.y >= 0 && box.y + box.height <= bottom, String(control));
+    }
+  }
+  await message.tap();
+  await page.keyboard.type("Reply from phone");
+  await send.tap();
+  await log.getByText("Reply from phone", { exact:true }).waitFor();
+  assert.equal(await message.inputValue(), "");
+});
+
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);

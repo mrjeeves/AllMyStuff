@@ -465,6 +465,7 @@ test("A long fleet conversation keeps the mobile reply box reachable across bad 
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
+  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const message = page.getByRole("textbox", { name: "Message", exact: true });

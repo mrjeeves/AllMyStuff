@@ -18,11 +18,12 @@ async function onceOnly(page, name) {
 }
 const open = (page, name) => page.locator(".tile").filter({ hasText: name }).click();
 async function view(mobile) {
-  const page = await browser.newPage(
+  const context = await browser.newContext(
     mobile
       ? { viewport: { width: 390, height: 844 }, userAgent: "Android Mobile", isMobile: true, hasTouch: true }
       : { viewport: { width: 1090, height: 780 } }
   );
+  const page = await context.newPage();
   page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => {
     console.error(e);
@@ -49,7 +50,94 @@ async function install(page, definition) {
   await click(page, "Review invitation");
   await click(page, "Add to User apps");
 }
+// Use a demo service. The test never opens it or creates a real grant.
+async function checkService(p) {
+  await click(p, "Install app");
+  await p.getByPlaceholder("Studio checklist").fill("Studio service");
+  const form = p.locator("dialog[open]");
+  await form.locator("select").first().selectOption("service");
+  const servers = form.locator("select").last();
+  assert.ok((await servers.locator("option").count()) > 1);
+  await servers.selectOption({ index: 1 });
+  await click(p, "Review app");
+  await click(p, "Add to User apps");
+  await open(p, "Studio service");
+  await click(p, "Use this server");
+  assert.equal(await p.getByLabel("Remember my choice for").inputValue(), "12");
+  await click(p, "Allow");
+  await click(p, "Back");
+  await open(p, "Studio service");
+  assert.equal(await button(p, "Use this server").count(), 0);
+  await click(p, "Back");
+  for (const [expected, label] of [
+    ["hosted", "Use mine"],
+    ["client", "Install the client, use my server"],
+    ["copy", "Install a copy"],
+  ]) {
+    await click(p, "Share app");
+    await form.locator(".choice").filter({ hasText: "Studio service" }).click();
+    await form.locator(".choice").filter({ hasText: label }).click();
+    const invitation = JSON.parse(await form.locator("textarea").inputValue());
+    assert.equal(invitation.type, expected);
+    assert.equal(!!invitation.binding, expected !== "copy");
+    assert.equal(JSON.stringify(invitation).includes("expires"), false);
+
+    await click(p, "Close");
+  }
+}
+
+// A settings window must also revoke access in an already open app.
+async function checkPermissionSync() {
+  const a = await view(false);
+  const def = {
+    format: "ams.app/v1",
+    name: "Private workspace",
+    id: "demo.access",
+    view: "checklist",
+    requests: { "device.name": "Show the current device" },
+  };
+  await install(a, def);
+  await open(a, def.name);
+  await click(a, "Use fleet mesh");
+  await click(a, "Allow");
+  await click(a, "Show device name");
+  await click(a, "Allow");
+  await a.getByText(/^Device name ·/).waitFor();
+  const b = await a.context().newPage();
+  b.setDefaultTimeout(10000);
+  await b.goto(base);
+  await click(b, "Settings");
+  const settings = b.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await settings.getByRole("button", { name: /^Private workspace/ }).click();
+  await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
+  await button(a, "Show device name").waitFor();
+  await settings.locator("button.back").click();
+  await settings.getByRole("button", { name: /^App permissions/ }).click();
+  await settings.getByLabel("Default duration").selectOption("36");
+  await click(a, "Show device name");
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "36");
+  await click(a, "Cancel");
+  await settings.getByRole("radio", { name: /Ask every session/ }).check();
+  await click(a, "Use fleet mesh");
+  await button(a, "Allow").waitFor();
+  assert.equal(await a.getByLabel("Remember my choice for").count(), 0);
+  await click(a, "Allow");
+  await button(a, "Show device name").waitFor();
+  await settings.getByRole("radio", { name: /Block requests/ }).check();
+  await a.getByText("One private fleet mesh blocked.").waitFor();
+  await settings.getByRole("radio", { name: /Ask before allowing/ }).check();
+  await click(a, "Use fleet mesh");
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "36");
+  await click(a, "Allow");
+  await button(a, "Show device name").waitFor();
+  await click(b, "Reset all app permissions");
+  await button(a, "Use fleet mesh").waitFor();
+
+  await a.context().close();
+}
 try {
+  await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
   await click(a, "Install app");
@@ -170,6 +258,7 @@ try {
   assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
   await a.locator(".panel .x").click();
   await click(a, "Back");
+  await checkService(a);
   const binding = { host: "offline-host", site: "tcp:3000" };
   for (const type of ["client", "hosted"]) {
     const service = { format: "ams.app/v1", id: "studio." + type, name: "Studio " + type, view: "service" };

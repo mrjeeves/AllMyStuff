@@ -1,4 +1,6 @@
-# Performance Roadmap — Parsec-tier 4K60
+<a id="performance-roadmap--parsec-tier-4k60"></a>
+
+# Video performance roadmap
 
 > **Engineering roadmap:** this document records video-pipeline direction and
 > implementation history. It is not a release promise or a user guide. Current

@@ -276,8 +276,8 @@ test("Sharing uses distinct device names across the saved list and available rec
     {key:"direct:one", name:"Alex’s fleet", labels:["Laptop","Office"]},
     {key:"fleet:id:two", name:"  ALEX's Fleet ", labels:["Laptop", "Studio"]},
     {key:"direct:one", name:"Alex’s fleet", labels:["Office"]},
-    {key:"direct:three", name:"Chris", labels:["Laptop"]},
-    {key:"direct:three", name:"Chris", labels:["Laptop"]},
+    {key:"direct:three", name:"Casey", labels:["Laptop"]},
+    {key:"direct:three", name:"Casey", labels:["Laptop"]},
   ];
   const hints = sharingFleetHints(rows);
   assert.deepEqual([...hints], [["direct:one","Office"],["fleet:id:two","Studio"]]);

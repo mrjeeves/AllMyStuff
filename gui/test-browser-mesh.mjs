@@ -129,7 +129,14 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await page.locator("#new-fleet-owner").fill("Sample");
   await button("Start fleet").click();
   await page.locator("#fleet-owner-name").waitFor();
-  await page.locator(".members .owner-tag").waitFor();
+  const count = page.getByText("1 device in your fleet", { exact:true });
+  await count.waitFor();
+  const owner = page.locator(".members .owner-tag");
+  assert.ok(await owner.isHidden());
+  await count.click();
+  await owner.waitFor();
+  await count.press("Space");
+  await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
   await page.reload();
   await button("Settings").click();
@@ -175,8 +182,9 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   await button("Add device").click();
   await other.click();
   const guide = page.getByRole("dialog", { name: "Link another computer" });
+  await guide.getByText("Set up the other device", { exact: true }).click();
   await guide.getByRole("button", { name: "Copy download link" }).waitFor();
-  await guide.getByText("Join my fleet", { exact: true }).waitFor();
+  await guide.getByText("Join my fleet", { exact: true }).first().waitFor();
   await guide.getByText("Make claimable", { exact: true }).first().waitFor();
   await guide.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
   await button("Close setup").click();
@@ -210,10 +218,45 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   await button("Add device").click();
   await other.click();
   // Signed managers get the same guide and claim form without opening Settings.
+  await guide.getByText("Don’t see the device you’re looking for?").click();
+  await guide.getByRole("textbox", { name: "Mesh name or invite" }).waitFor();
+  assert.equal(await guide.getByRole("button", {name:"Join mesh"}).isDisabled(), true);
+  assert.equal(await guide.getByText("Start with just this computer").count(), 0);
   await guide.getByRole("textbox", { name: "Remote claim ID" }).waitFor();
   assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button("Close setup").click();
   await button("Add device").waitFor();
+});
+
+test("desktop Add device offers a first fleet and keeps discovery open for an existing owner", async t => {
+  const { page, button } = await homeScreen(t, { desktop:true });
+  page.setDefaultTimeout(6000);
+  const guide = page.getByRole("dialog", { name:"Link another computer" });
+  async function open() {
+    await button("Add device").click();
+    await page.getByRole("button", { name:/Other device/ }).click();
+    await guide.getByText(/Looking for devices to claim|Choose a mesh or use an ID/).waitFor();
+    assert.equal(await page.locator("#fleet-owner-name").count(), 0);
+  }
+  await open();
+  await button("Start with just this computer").click();
+  await page.getByLabel("This computer’s name").fill("Office");
+  await page.getByLabel("Your name", {exact:true}).fill("Casey");
+  await button("Start my fleet").click();
+  await button("Done").click();
+  await open();
+  assert.equal(await guide.getByText("Start with just this computer").count(), 0);
+  await guide.getByText("Don’t see the device you’re looking for?").click();
+  const invite = guide.getByRole("textbox", {name:"Mesh name or invite"});
+  await invite.fill("office-lab#incomplete");
+  await guide.getByRole("button", {name:"Join mesh"}).click();
+  await guide.getByText(/invite looks incomplete/).waitFor();
+  await invite.fill("office-lab");
+  await guide.getByRole("button", {name:"Join mesh"}).click();
+  await guide.getByText(/is on. Make the new device claimable/).waitFor();
+  await guide.getByText("Looking for devices to claim…").waitFor();
+  await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
+  await button("Close setup").click();
 });
 
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {

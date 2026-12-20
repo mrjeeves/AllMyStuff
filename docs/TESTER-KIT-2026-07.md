@@ -5,7 +5,7 @@
 > longer match the current release. See the [documentation map](README.md) for
 > current testing and contributor guidance.
 
-_For Chris's review and security push. Everything here runs against the
+_These checks were written for the
 curated `codex/video-pipeline-upstream-pr` branch. The companion document is
 [`INTEGRATION-REPORT-2026-07.md`](INTEGRATION-REPORT-2026-07.md) (what
 changed, blast radius, and wire compatibility). Fork-only handoffs,
@@ -166,6 +166,3 @@ git diff --check upstream/main...HEAD
 git ls-tree -r --name-only HEAD | rg '(^|/)(docs/fork|HANDOFF\.md|node/examples|target|node_modules)(/|$)|\.(exe|pdb|log|bmp|dump)$'
 rg -n '#\[ignore|ALLMYSTUFF_(SOAK|DIAG_DIR|HEVC_DUMP)' node
 ```
-
-The fork-local draft PR is only a CI trigger. Do not merge it. Close it after
-the upstream branch has completed its own merge-target workflows.

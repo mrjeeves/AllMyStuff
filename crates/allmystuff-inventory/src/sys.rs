@@ -49,7 +49,7 @@ pub fn host_info() -> HostInfo {
 /// The device's hostname for its node card and presence advert.
 ///
 /// `sysinfo` reports the OS hostname, which is the right name on a desktop
-/// ("chris-mbp"). But phones have no meaningful hostname to give: iOS — and
+/// ("studio-mbp"). But phones have no meaningful hostname to give: iOS — and
 /// most modern Android — always answer the loopback placeholder "localhost".
 /// Left as-is, a fresh phone advertises itself to the whole mesh as
 /// "Localhost". Treat that (and an empty name) as "no hostname" and fall
@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn genuine_hostnames_are_kept() {
-        assert!(is_real_hostname("chris-mbp"));
+        assert!(is_real_hostname("studio-mbp"));
         assert!(is_real_hostname("Studio.local"));
         assert!(is_real_hostname("desk-pc.lan"));
         // A host that merely *contains* "localhost" is still a real name.

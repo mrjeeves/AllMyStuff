@@ -543,7 +543,7 @@ mod state_dir_tests {
 
     #[test]
     fn configured_home_is_the_state_directory_itself() {
-        let configured = PathBuf::from(r"C:\Users\Chris\.myownmesh");
+        let configured = PathBuf::from(r"C:\Users\Casey\.myownmesh");
         assert_eq!(
             myownmesh_state_dir_from(
                 Some(configured.clone()),
@@ -555,7 +555,7 @@ mod state_dir_tests {
 
     #[test]
     fn profile_fallback_appends_myownmesh_once() {
-        let profile = PathBuf::from(r"C:\Users\Chris");
+        let profile = PathBuf::from(r"C:\Users\Casey");
         assert_eq!(
             myownmesh_state_dir_from(None, Some(profile.clone())),
             Some(profile.join(".myownmesh")),

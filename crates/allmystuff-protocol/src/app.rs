@@ -1795,7 +1795,7 @@ mod tests {
     #[test]
     fn drive_mapping_identity_and_lifecycle_round_trip() {
         let request = ControlMessage::App(AppControl::MapDrive {
-            root: "C:\\Users\\Tracy\\Documents".into(),
+            root: "C:\\Users\\Casey\\Documents".into(),
             label: "Laptop Documents".into(),
             mount: "Z:".into(),
             request: "request-1".into(),

@@ -19,7 +19,7 @@ python3 -m http.server 8769 --bind 127.0.0.1 --directory gui/dist-browser
 
 Open [the local app](http://127.0.0.1:8769/app/). On Windows set the same compiler variables in PowerShell with `$env:CC_wasm32_unknown_unknown` and `$env:AR_wasm32_unknown_unknown` pointing to the LLVM executables. Set `WASM_BINDGEN` for a CLI outside PATH. The builder checks the exact CLI version against the Rust dependency before compiling.
 
-For a released build, check out its tag first. This source first appears after v0.5.6. To reproduce the first recovered release, use the commit that adds this directory. Build from a clean checkout with both Cargo lockfiles and the frozen pnpm lockfile. Run `pnpm --dir gui test`, `pnpm --dir gui check` and `cargo test --locked -p allmystuff-browser-core` for the source tests.
+For a released build, check out its tag first. Build from a clean checkout with both Cargo lockfiles and the frozen pnpm lockfile. Run `pnpm --dir gui test`, `pnpm --dir gui check` and `cargo test --locked -p allmystuff-browser-core` for the source tests.
 
 ## What gets published
 
@@ -32,7 +32,7 @@ build offers **Reload & update** even if the desktop release number is unchanged
 Reload ends live sessions and keeps the browser identity, saved meshes, files
 and notification preferences. Never clear site data to install an update.
 
-For allmystuff.works, replace the generated `app/runtime/` directory as a unit and copy the other emitted files to the matching site paths. Keep the site's unrelated pages and assets. The source in `gui/browser/` supplies the installable shell, icons, styles, pull-to-refresh behavior and notification worker. Its desktop preview images mirror the website’s screenshots so standalone builds can display them offline. Keep newer site screenshots when promoting an older build. It has no compiled runtime inputs. Avoid editing bundled code or applying a separate version override. The published 0.5.6 site's old adapter and adapter-specific checks must retire together on its next runtime update.
+For allmystuff.works, replace the generated `app/runtime/` directory as a unit and copy the other emitted files to the matching site paths. Keep the site's unrelated pages and assets. The source in `gui/browser/` supplies the installable shell, icons, styles, pull-to-refresh behavior and notification worker. Its desktop preview images mirror the website’s screenshots so standalone builds can display them offline. Keep newer site screenshots when promoting an older build. It has no compiled runtime inputs. Avoid editing bundled code or applying a separate version override.
 
 ## Code shared with the desktop
 

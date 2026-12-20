@@ -36,7 +36,7 @@ version = "0.5.15"
 edition = "2021"
 rust-version = "1.88.0"
 license = "MIT"
-authors = ["Chris Paul"]
+authors = ["AllMyStuff contributors"]
 repository = "https://github.com/mrjeeves/AllMyStuff"
 description = "Map all your stuff, then wire it together across a mesh you own."
 

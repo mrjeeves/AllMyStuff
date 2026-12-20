@@ -1318,6 +1318,9 @@ class AppStore {
     });
   });
 
+  // Private fleet links and temporary claim-ID routes are not general
+  // discovery meshes. Never present them as networks to turn on or join.
+  discoveryMeshes = $derived(this.meshRows.filter(mesh => !mesh.fleet && !mesh.key.startsWith("amsclaim-")));
   activeMeshRows = $derived(this.meshRows.filter(mesh => mesh.on));
   offMeshCount = $derived(this.meshRows.length - this.activeMeshRows.length);
 
@@ -7383,7 +7386,7 @@ class AppStore {
     }));
     this.ownedFleet = {
       key: "demo-fleet-key-7f3a91c2",
-      name: "Nathan Paul",
+      name: "Home Lab",
       version: 1,
       members,
       is_owner: true,

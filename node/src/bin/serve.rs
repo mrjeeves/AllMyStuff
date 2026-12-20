@@ -325,9 +325,9 @@ fn configure_service_environment() {
     let home = std::path::PathBuf::from(home);
     let (mesh_home, app_home, user_home) = service_environment_paths(&home);
     // MYOWNMESH_HOME names the state directory itself, not the user's profile.
-    // Pointing it at `C:\Users\Chris` made the LocalSystem agent mint
-    // `C:\Users\Chris\.secrets\identity.json` instead of reusing
-    // `C:\Users\Chris\.myownmesh\.secrets\identity.json`. The resulting new
+    // Pointing it at `C:\Users\Casey` made the LocalSystem agent mint
+    // `C:\Users\Casey\.secrets\identity.json` instead of reusing
+    // `C:\Users\Casey\.myownmesh\.secrets\identity.json`. The resulting new
     // device could read the fleet config but peers correctly refused to
     // approve it, leaving the machine permanently "offline".
     std::env::set_var("MYOWNMESH_HOME", mesh_home);
@@ -1274,7 +1274,7 @@ mod service_environment_tests {
 
     #[test]
     fn state_home_is_a_profile_not_the_mesh_state_directory() {
-        let profile = std::path::Path::new(r"C:\Users\Chris Paul");
+        let profile = std::path::Path::new(r"C:\Users\Test User");
         let (mesh, app, user) = service_environment_paths(profile);
         assert_eq!(mesh, profile.join(".myownmesh"));
         assert_eq!(app, profile.join(".allmystuff"));

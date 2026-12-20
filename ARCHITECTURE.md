@@ -1,101 +1,64 @@
 # Architecture
 
-AllMyStuff is a desktop app for connecting the computers you own over a
-private mesh. It's deliberately split so the **model is pure and testable**
-and the **mesh is a sidecar**, never an embedded dependency.
-
-This is an engineering reference, not a user guide. Start with
-[Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for product behavior or the
-[documentation map](docs/README.md) to find a narrower document.
+AllMyStuff shares its device model, route negotiation, and protocol code
+across several clients. The processes that run that code depend on the
+platform. Start with [Using AllMyStuff](docs/USING-ALLMYSTUFF.md) for setup
+or the [documentation index](docs/README.md) for subsystem references.
 
 ## One picture
 
-```
-   ┌─────────────────────────────┐     ┌─────────────────────────────┐
-   │   AllMyStuff GUI (gui/)      │     │   allmystuff serve (node/)   │
-   │ Svelte 5 graph ─invoke─►Tauri│     │   headless — no webview      │
-   └──────────────┬──────────────┘     └──────────────┬──────────────┘
-                  │  TauriSink (UiSink)               │  LogSink (UiSink)
-                  └───────────────┬───────────────────┘
-                                  ▼
-                    ┌──────────────────────────────┐
-                    │   allmystuff-node engine      │   one node per
-                    │   presence · routes · every   │   machine, run by
-                    │   media plane (screen/camera/ │   allmystuff-serve;
-                    │   audio/input/terminal/files) │   the GUI drives it
-                    └───────┬───────────────┬───────┘   as a thin client.
-          scan_self()       │               │  control socket
-      (inventory+bridge)    │               │  (line-delimited JSON)
-                            ▼               ▼
-        ┌───────────────────────────┐  ┌────────────────────────┐
-        │   allmystuff-inventory    │  │   myownmesh serve       │
-        │   allmystuff-bridge       │  │   (separate process,    │
-        │   allmystuff-graph        │  │    pinned in            │
-        │   allmystuff-protocol     │  │    .myownmesh-rev)      │
-        └───────────────────────────┘  └────────────────────────┘
-              the library workspace         the mesh, sidecarred
+```text
+Desktop or headless computer
+  Desktop UI (Svelte + Tauri)    Command-line clients
+                 |                       |
+                 +--- local control -----+
+                             |
+                    allmystuff-serve
+                  (allmystuff-node engine)
+                             |
+                      myownmesh serve
+
+Web browser
+  Shared Svelte UI → browser adapters + Rust/WASM → WebRTC
+
+Native mobile shell
+  Shared Svelte UI → embedded node + embedded MyOwnMesh
 ```
 
-There is **one node per machine**, and it runs in the `allmystuff-serve`
-binary — never in the GUI. That binary owns the `Mesh`, spawns and supervises
-the `myownmesh serve` daemon itself (so `allmystuff service` needs only one
-unit to bring the whole node up), and exposes its own **node control socket**
-(`allmystuff_node::node_control`): length-prefixed frames carrying one request
-per command and a stream of engine events. The desktop GUI is a *thin client*
-of that socket — it issues commands with `NodeClient` and re-emits the event
-stream onto Tauri's bus, rather than linking the engine. Events reach that
-stream through the engine's `UiSink` seam: `allmystuff-serve` wires in a
-`SocketSink` that logs each event and fans it out to every connected client.
-
-This is why running both the headless service and the desktop app no longer
-collides: there is exactly one `Mesh` advertising one identity. (The GUI used
-to build its own `Mesh` with a Tauri-backed `UiSink`; two nodes under one
-identity is precisely what stopped machines connecting.) See
-[Headless machines](docs/USING-ALLMYSTUFF.md#headless-machines).
-
-**The one deliberate exception is the phone.** iOS forbids a sandboxed app
-from spawning child processes, so the mobile shell (`gui/mobile`) runs the
-identical pieces as tasks in its own process: the `myownmesh` daemon
-in-process (v0.3.0's `embedded` module), the same `allmystuff-node` engine
-built capture-less (the capture/inject planes swap for stubs; audio I/O
-stays real), and the same command surface dispatched straight into
-`node_control::dispatch` — the desktop's socket match, minus the socket.
-Everything above the process boundary — the daemon wire protocol, the
-engine bring-up, the frontend event contract — is byte-identical, and the
-shared Svelte UI cannot tell which platform answered. The full story is in
-[docs/MOBILE.md](docs/MOBILE.md).
-
-The library workspace (`crates/`) compiles and tests with nothing but
-`cargo` — no webview, no daemon, no network. The GUI is its own Cargo
-workspace (`gui/src-tauri`) so a root `cargo build --workspace` never drags
-in Tauri. Same split MyOwnMesh uses.
+- **Desktop.** The [Tauri shell](gui/src-tauri/src/main.rs) sends commands
+  to the [node](node/src/bin/serve.rs) over a local control socket. The
+  node owns sessions, permission checks, and access to devices on the host.
+  Always On runs the node as a service, so quitting the UI can leave the
+  computer reachable. Headless machines use the same node without a webview.
+- **Transport.** On desktop the node uses a separate MyOwnMesh daemon and
+  [supervises it when needed](node/src/daemon_spawn.rs). The source of
+  truth for the bundled version is the [MyOwnMesh pin](.myownmesh-rev).
+  Mesh presence lets a peer discover a device. Route authorization determines
+  whether that peer can use a screen, terminal, file, or other resource.
+- **Browser.** The [web app](gui/BROWSER.md) has its own identity and roster
+  in browser storage. [Browser adapters](gui/src/browser-app.svelte.ts) provide
+  storage, sockets, WebRTC, and browser permissions. Shared Rust code runs
+  as WebAssembly. A connection to an installed computer still goes through
+  that computer's access checks.
+- **Native mobile.** The [mobile engine](gui/mobile/src/engine.rs) runs the
+  node and mesh runtime in one process with a limited capability profile.
+  The [native design notes](docs/MOBILE.md) describe the platform constraints.
 
 ## Crates
 
-```
-crates/
-├── allmystuff-inventory     # scan a machine for everything plugged in
-├── allmystuff-graph         # the device graph + authorization model
-├── allmystuff-protocol      # wire types: myownmesh control mirror + app messages
-├── allmystuff-bridge        # Inventory ──► graph Capabilities (+ presence summary)
-├── allmystuff-session       # live presence + the route offer/accept handshake + media frame types (audio/video/input/terminal/files/clipboard)
-├── allmystuff-term          # `amst` — the command-line terminal (a mesh PTY in your own terminal)
-├── allmystuff-cec-protocol  # CEC Support's wire types: support ids, consent control, the CEC room ids
-├── allmystuff-cec-consent   # a customer's standing technician approvals (once / 3 hours / forever)
-├── allmystuff-mobile-core   # the phone's model: viewer/controller capability set + NodeProfile (docs/MOBILE.md)
-├── allmystuff-updater       # self-update: release feed, SHA-256 verify, stage-then-apply
-├── allmystuff-service       # install/manage the OS background service (systemd / launchd / Windows SCM)
-└── allmystuff-cli           # `allmystuff` — opens the GUI, or scan / capabilities / update / serve / service
+The [root workspace](Cargo.toml) contains the shared model and tools.
+The [node](node/Cargo.toml), [desktop shell](gui/src-tauri/Cargo.toml),
+and [mobile shell](gui/mobile/Cargo.toml) have separate workspaces so a
+library build can run without the full media and webview toolchains.
 
-node/                      # the headless node engine (its own workspace, heavy media deps)
-└── allmystuff-node        # the engine the GUI links + `allmystuff-serve` (runs it with no webview)
-```
-
-The library workspace above stays lightweight on purpose. The node engine —
-the part that captures screens, encodes H.264/Opus, injects input, hosts PTYs
-— carries heavy native dependencies (xcap, cpal, openh264, nokhwa, enigo,
-portable-pty, …), so like the GUI it lives in its own Cargo workspace
-(`node/`) that the root `cargo build --workspace` never drags in.
+| Responsibility | Source |
+| --- | --- |
+| Inventory, graph, and capabilities | [inventory](crates/allmystuff-inventory/), [graph](crates/allmystuff-graph/), [bridge](crates/allmystuff-bridge/) |
+| Peer behavior, messages, and route setup | [peer](crates/allmystuff-peer/), [protocol](crates/allmystuff-protocol/), [session](crates/allmystuff-session/) |
+| WebAssembly and mobile capabilities | [browser core](crates/allmystuff-browser-core/), [browser Chat](crates/browser-chat-v2/), [mobile core](crates/allmystuff-mobile-core/) |
+| Support requests and consent | [Support protocol](crates/allmystuff-cec-protocol/), [saved approvals](crates/allmystuff-cec-consent/) |
+| Installation and lifecycle | [updater](crates/allmystuff-updater/), [system service](crates/allmystuff-service/) |
+| Terminal and CLI | [amst](crates/allmystuff-term/), [allmystuff](crates/allmystuff-cli/) |
 
 ### allmystuff-inventory
 
@@ -277,41 +240,18 @@ Tauri backend so "what this machine exposes" is computed once.
 
 ## The GUI (`gui/`)
 
-Tauri 2 + Svelte 5, a client of the daemon.
+The [shared Svelte UI](gui/README.md) sends commands through
+[`tauri.ts`](gui/src/tauri.ts). Desktop windows are clients of the local
+node. The node sends events back through `SocketSink`, and the Tauri
+shell forwards them to the frontend.
 
-> **Where the backend code lives.** Everything in this section below — `mesh`,
-> `video`, `audio`, `camera_capture`, `wayland_capture` / `win_capture`,
-> `input_inject`, `terminal`, `files`, `clipboard`, `sites`, `control_client`,
-> `daemon_spawn`, … — now lives in the **`allmystuff-node`** crate
-> (`node/src/`), not under `gui/src-tauri/src/`. The GUI's `src-tauri` is a
-> thin Tauri shell: `main.rs` (the `#[tauri::command]` surface + the window
-> builder) plus a `TauriSink` that wires the engine's events onto Tauri's
-> event bus. The same modules, linked headless, are what `allmystuff serve`
-> runs. The module names below are unchanged — just read them under
-> `node/src/` rather than `gui/src-tauri/src/`.
-
-- **Backend** (`node/`, linked by `gui/src-tauri` and `allmystuff-serve`) —
-  `scan_self` (inventory + bridge), the live
-  `mesh::Mesh` (subscribes to the presence/control/media channels, drives the
-  `allmystuff-session` state machine, emits `allmystuff://session`
-  snapshots), the `audio` bridge (capture → mesh → playback for active
-  audio routes: cpal for mics and playback, the OS loopback — WASAPI /
-  pulse monitor — when the source is the machine's `system-audio`), the
-  `video` bridge (one capture thread per sourced display/camera route —
-  screens via the platform capture sessions, cameras via `camera_capture`:
-  nokhwa over V4L2 / AVFoundation / Media Foundation, decoded to RGBA and
-  fed through the same encoder), `connect_route`/`disconnect_route`
-  commands, and `daemon_spawn`. The `myownmesh` daemon ships **bundled with the app**:
-  `build.rs` fetches the rev pinned in `.myownmesh-rev` and stages it as a
-  Tauri sidecar (`binaries/myownmesh-<triple>`, `externalBin`), so the mesh
-  is there for free — `daemon_spawn` resolves the bundled binary and
-  auto-spawns it. (That covers source builds and the OS bundles; the
-  portable `curl | sh` install is a bare binary with no sidecar inside, so
-  there the *installer* guarantees the daemon instead — reusing an
-  installed `myownmesh` that meets the pin, asking an older one to update
-  itself, or installing one next to the app, which `daemon_spawn` finds in
-  the same next-to-the-binary slot.) `update_*` commands drive
-  `allmystuff-updater`.
+- **Node** ([`node/src/`](node/src/)) handles inventory, presence, route
+  negotiation, media, input, terminals, files, clipboard, and Sites.
+  The session engine publishes `allmystuff://session` snapshots. The
+  media pipeline below describes the desktop host.
+- **Desktop shell** ([`gui/src-tauri/`](gui/src-tauri/)) manages OS
+  windows and the native command surface. The installer supplies the
+  compatible node and MyOwnMesh binaries.
 - **Backend version convergence** is owned by the process answering the local
   node socket. The GUI and dependency consumers such as CEC Support send
   `request_update { minimum }`; that node updates the installation it is
@@ -511,8 +451,7 @@ Tauri 2 + Svelte 5, a client of the daemon.
    input for a scanned mic — and streams it
    to the sink — as Opus on **MyOwnMesh's RTP audio track lane** (48 kHz
    mono, 20 ms frames) when the offer asked for it and both daemons
-   speak the lane (myownmesh ≥ 0.2.4 — the actually-bundled daemon pin is
-   v0.3.3, see `.myownmesh-rev`), as PCM `AudioFrame`s over
+   support it (MyOwnMesh ≥ 0.2.4), as PCM `AudioFrame`s over
    `CHANNEL_MEDIA` otherwise, so any version skew degrades to working
    sound exactly like video's MJPEG floor. The sink's playout ring aims
    ~80 ms behind the live edge and trims itself, so audio keeps step
@@ -581,8 +520,8 @@ Tauri 2 + Svelte 5, a client of the daemon.
    units; AllMyStuff also validates its paced fragment trains before they
    enter the four-complete-AU local queue, so a many-slice keyframe consumes
    one slot rather than overflowing on its own. Older peers ignore the valid
-   SEI metadata and retain periodic-IDR compatibility. (These are floor thresholds;
-   the actually-bundled daemon pin is v0.3.3 — see `.myownmesh-rev`.)
+   SEI metadata and retain periodic-IDR compatibility. For the bundled version,
+   see the [MyOwnMesh pin](.myownmesh-rev).
    Set `ALLMYSTUFF_VIDEO_STATS=1` to print each stream's per-stage
    pipeline counters (fps, scale/encode/decode ms, bitrate, audio levels,
    skip/drop causes) every few seconds on both ends — quiet by default;

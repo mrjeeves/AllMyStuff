@@ -4280,9 +4280,8 @@ impl HealingEncoder {
         // and renegotiates). The old path went through [`make_encoder`],
         // whose MJPEG floor could morph a healing H.264 route into
         // chunked MJPEG mid-stream — a quality lurch the viewer never
-        // asked for, and (Chris's field read) chunk-loss artifacts that
-        // present as tearing. The floor still applies at route START,
-        // where the viewer can see what it's getting from frame one.
+        // requested. Lost chunks can also appear as tearing. The MJPEG
+        // fallback still applies when negotiating a new route.
         StreamEncoder::new(
             &self.route_id,
             self.mode,

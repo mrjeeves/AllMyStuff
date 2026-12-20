@@ -97,7 +97,7 @@ Record the incident time and retain logs from both ends. Do not tune limits
 based only on an abandonment/overflow count or average throughput.
 # LAN frame-completion pacing (diagnostic branch)
 
-The matched CECWorkstation2 → Stream PC capture on 2026-09-08 showed a
+The matched host → viewer capture on 2026-09-08 showed a
 546,196-byte AU spending 224 ms in AMS send, including 222 ms of pacing sleep;
 the receiver assembled the same sequence/chunk count in 225 ms. Two further
 large AUs repeated this at roughly 215–221 ms. This is sender-imposed delay,

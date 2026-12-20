@@ -2509,14 +2509,14 @@ mod tests {
             win_binpath(
                 Path::new("C:\\ProgramData\\AllMyStuff\\bin\\allmystuff-serve.exe"),
                 None,
-                Path::new("C:\\Users\\Chris Paul"),
+                Path::new("C:\\Users\\Test User"),
                 Some("S-1-5-21-1000"),
                 Some(Path::new(
                     "C:\\ProgramData\\AllMyStuff\\service\\myownmesh.exe"
                 ))
             ),
             "\"C:\\ProgramData\\AllMyStuff\\bin\\allmystuff-serve.exe\" --service \
-             --state-home \"C:\\Users\\Chris Paul\" --client-sid \"S-1-5-21-1000\" \
+             --state-home \"C:\\Users\\Test User\" --client-sid \"S-1-5-21-1000\" \
              --mesh-bin \"C:\\ProgramData\\AllMyStuff\\service\\myownmesh.exe\""
         );
     }

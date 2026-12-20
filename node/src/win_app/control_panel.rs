@@ -235,7 +235,7 @@ mod tests {
             system,
         ));
         assert!(!builtin_applet_command(
-            &args(entry, r"C:\Users\Chris\main.cpl"),
+            &args(entry, r"C:\Users\Casey\main.cpl"),
             system
         ));
         assert!(!builtin_applet_command(

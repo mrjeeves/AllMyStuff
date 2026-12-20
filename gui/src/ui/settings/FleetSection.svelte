@@ -417,8 +417,8 @@
       </section>
     {/if}
 
-    <section class="block">
-      <h4>{members.length} device{members.length === 1 ? "" : "s"} in your fleet</h4>
+    <details class="block fleet-members">
+      <summary>{members.length} device{members.length === 1 ? "" : "s"} in your fleet</summary>
       <ul class="members">
         {#each members as m (m.device)}
           {@const isSelf = app.isMe(m.device)}
@@ -561,7 +561,7 @@
           Owners and managers can manage members. This device can leave on its own below.
         </p>
       {/if}
-    </section>
+    </details>
 
     {#if !browser}
     <section class="block">
@@ -752,6 +752,8 @@
 <style>
   .mfa-block .conflict { color:var(--warn); }
   .mfa-block > .hint:first-of-type { margin-bottom: .85rem; }
+  .fleet-members > summary { font-size: .92rem; font-weight: 650; cursor: pointer; }
+  .fleet-members[open] > summary { margin-bottom: .5rem; }
   .fleet-venue summary { font-size:.85rem; font-weight:650; cursor:pointer; margin:.25rem 0; }
   .section {
     display: flex;

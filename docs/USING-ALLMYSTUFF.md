@@ -2,8 +2,11 @@
 
 [Open AllMyStuff in your browser](https://allmystuff.works/app/) or
 [install the desktop app](https://allmystuff.works/download/) on Windows,
-macOS or Linux. You can get started without an account. This guide covers
-desktop v0.5.7 and the web app.
+macOS or Linux. You can get started without an account.
+
+This guide follows the main branch. Check the [releases](https://github.com/mrjeeves/AllMyStuff/releases)
+for your installed version, or see the [documentation index](README.md) for setup
+guides and technical references.
 
 | I want to… | Start here |
 | --- | --- |
@@ -20,6 +23,17 @@ desktop v0.5.7 and the web app.
 A **fleet** groups devices you own. A **mesh** helps devices find each
 other. Seeing a device on a mesh gives you no access to its files, screen
 or terminal. Use **Sharing** or **Support** when someone else owns it.
+
+## Which app should I use?
+
+- **On the computer you want to reach**, install the desktop app. Enable
+  [Always On](#always-on) if you want it to stay reachable after you quit.
+- **On a phone or another computer**, use the [web app](#use-a-browser-as-a-device)
+  to control a desktop, open a terminal, transfer files, or chat. The browser
+  stores its own identity. On a phone, install the Home Screen app before
+  pairing and use that same app when you return. For alerts while it's closed,
+  [pair an Always On computer](#chat-alerts-for-a-closed-browser).
+- **On a server without a display**, follow the [headless setup](#headless-machines).
 
 ## The main view
 
@@ -51,10 +65,20 @@ Tap a task to open it and close the sidebar.
 
 ### Devices and fleet grouping
 
-Open **Devices** in the sidebar to inspect computers, KVMs, and
-connections. Select a card for details. On eligible computers, the card's
-gear menu includes **Files**. Look there for **Support** on computers and
-KVMs you manage.
+Open **Devices** to see the [device graph](design/allmystuff-app.svg).
+Within each fleet, look for **Online**, **Offline · KVM attached**, and
+**Offline**. An offline computer can still be reachable through its attached
+KVM. The two cards appear together. If more than three devices are offline
+without a KVM, expand the count to see their cards.
+
+Select a card to inspect a device. The gear menu holds actions that don't
+fit on the card. **Support** on your own card opens the Support page. On a
+remote computer, it shows that computer's support number and, when permitted,
+**Pre-approve**. Check the name before approving a request.
+
+To [share with another fleet](#share-with-another-person), drag a device
+onto that fleet's heading. The graph folds the fleets during the drag.
+Review the destination and permissions before granting access.
 
 Devices can belong to different fleets with the same display name. Current
 versions of AllMyStuff and compatible KVM firmware advertise a fleet ID that
@@ -149,7 +173,11 @@ its data. Closing the app ends live sessions.
 ## Add a computer to your fleet
 
 On an owner or manager device, open **Add device → Other device** from
-Overview or Remote control. You can leave the guide open during setup.
+Overview or Remote control. Leave the discovery window open while you set
+up the new computer. If you don't have a fleet, claiming the first device
+creates one. **Start with just this computer** lets you create it now.
+
+Open **Set up the other device** for the download link and illustrated steps.
 
 1. On the new computer, [install AllMyStuff](https://allmystuff.works/download/) and open it.
 2. Choose **Join my fleet** and give the computer a recognizable name.
@@ -166,6 +194,10 @@ Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
 The computer stops offering after a successful claim. Claim mode also
 ends on restart. Once claimed, the computer can leave the local network
 and stay in your fleet.
+
+If a device is missing, expand **Don’t see the device you’re looking for?**
+at the bottom of the window. Check Local on both computers or join the same
+mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
 
 ### Claim a remote computer
 
@@ -192,7 +224,7 @@ and stay in your fleet.
    to Fleet settings and copy **This device's remote claim ID**. Share it
    privately with the person claiming this computer.
 3. On the claiming device, open **Add device → Other device** and expand
-   **On a different network?** if needed. Enter the ID, choose **Claim device**,
+   **Use a remote claim ID** if needed. Enter the ID, choose **Claim device**,
    then **Allow once and claim** if prompted. A successful claim consumes the ID.
 4. Turn off **Allow claiming over the public mesh** on the new computer
    when finished. **Overview → Needs attention** links to this setting.
@@ -422,15 +454,24 @@ choose **…**. The menu names the device where the change applies.
   available offline and still need another storage copy. Remote confirmations
   age out after a day. An unconfirmed copy can still exist.
 
-Open **Activity** to see transfers you start and automatic Fleetfiles sync
-in one list. You can cancel an active transfer when available, retry sync,
-and review queued copies, problems and recent changes. Sleeping devices
-can have file list updates waiting even when no
-file transfers remain. **Retry sync** requests another scan and delivery
-attempt. If you see a file marked **(local edit …)**, compare it with the
-current version before deciding which one to keep.
+Open **Activity** to see manual transfers and automatic sync. **In progress**
+shows active work. **Queued** can include changes waiting for a sleeping
+device, even when no files are transferring. Open **Needs attention** to
+identify a problem. Check the affected device's connection and storage,
+then choose **Retry sync**. **Scanning…** shows how many entries have been
+checked. Review **Recent** and any remaining issues after the scan.
+
+In the web app, use **Refresh Fleetfiles** to request an updated listing
+from an online computer. If you see a file marked **(local edit …)**,
+compare it with the current version before deciding which one to keep.
 
 ### Work with files
+
+Select multiple items before choosing an action. Check the selection
+before you cut, copy, download, free up space, or delete. Available
+actions depend on where the files are stored. To work in the native
+file manager, use the toolbar's **Open in File Explorer**, **Open in
+Finder**, or **Open in Files** for a local folder.
 
 On Windows, right-click one Fleetfiles item and choose **Windows context
 menu…** for Explorer commands such as Properties. **Shift + right-click**
@@ -581,6 +622,10 @@ Copies already downloaded stay with the recipient.
 Both fleets can now chat and find each other in **Devices**. Connecting
 grants no new resources. The same number works in [Support](#support)
 when you want to request a help session.
+
+If someone needs to manage a fleet, see [External managers](external-managers.md)
+for how to grant, move, and revoke that authority. For access to a file,
+service, or device, choose the resource below.
 
 ### Choose what to share
 
@@ -751,6 +796,11 @@ pasted screenshots and in-call messages stay in the current session.
 
 ### How delivery works
 
+**Via your fleet** means another device in your fleet can carry your text
+reply even if your phone doesn't share a mesh with the recipient.
+**Queued on fleet** means a helper has a copy. **Delivered** means the
+other fleet acknowledged it. See [how replies travel](CHAT.md#replying-through-your-fleet).
+
 **Queued** means this device saved the message. **Queued on fleet** means
 another device in your fleet has saved a copy. For a fleet conversation,
 **Delivered** means a destination device has acknowledged saving it.
@@ -776,6 +826,23 @@ review the attachments and press **Send**. You can also drop files onto the
 conversation or paste a screenshot. Find earlier attachments in **Details
 → Files** and photos and videos in **Details → Media**.
 
+#### View photos and videos
+
+Tap a photo to enlarge it, then tap again to open the gallery. You can
+also double-tap to open the gallery directly. While the original downloads,
+the available preview and progress follow you between views.
+
+Use the arrows, the left and right arrow keys, or a horizontal swipe to
+move between photos and videos. If you've zoomed in, fit the photo again
+before swiping. Tap a fitted photo to return to the conversation.
+
+Choose **Watch here** to play a downloaded video. If your player can't
+open it, **Try compatible preview** makes a temporary copy on this device
+when supported. **Use original video** switches back. You can still download
+the original and open it in another player.
+
+#### Where attachments are stored
+
 - **Sending from the web app** uses browser storage. Keep the app open and
   connected while the recipient downloads the file. Clearing site data can
   remove the browser copy.
@@ -784,7 +851,7 @@ conversation or paste a screenshot. Find earlier attachments in **Details
   can download that file when a device in the sending fleet can supply it.
   They get access to the file alone.
 
-On desktop, **Settings → Chat** and **Settings → Storage** edit the same
+On desktop, **Settings → Chat** and **Settings → Files** edit the same
 **Attachment storage** limit. By default, Chat can use all remaining
 protected Fleetfiles space. A custom limit caps the total for that folder
 within your allocation.
@@ -799,6 +866,10 @@ not reactivate the old link. Send it again to share it. The original file
 and copies already downloaded stay where they are.
 
 ### Notifications
+
+Open the bell or **This Device → Notification history**. **All Read** marks
+the history as read. **Clear…** lets you clear read entries or all entries
+on this device. Chats and Support requests stay in place.
 
 Open **Settings → Notifications** on each device. On desktop, alerts are on
 by default while AllMyStuff is running, including in the tray. On mobile
@@ -1019,23 +1090,27 @@ the appliance's shared approval window.
 
 ## This device and settings
 
-On desktop, select **This Device** at the bottom left of **Tasks** to
-manage this computer.
+Open **This Device** at the bottom of **Tasks** to manage this computer.
 
-- Select the name or pencil to rename the device. Save an empty name to use the hostname.
-- Review its operating system, hardware, version, and identity.
-- See active connections.
-- Rescan the machine.
-- Open a terminal.
-- Restart AllMyStuff or the device.
+- Select its icon to change the icon and colors on both this page and the
+  graph. Select the pencil to rename it. Clear the name to use the hostname.
+- Use **Rescan** to refresh hardware and storage details. The gear next to it
+  opens the same device actions as the graph card.
+- Review active connections and notification history. Copy the device ID
+  if you need to identify this computer to another person.
 
-The Settings gear opens **Fleet**. The fleet owner can edit **Fleet owner**
-here. **Settings → Devices** manages remembered devices. Use **Font Size**
+The main Settings gear opens **Fleet**. Select the device count to expand
+the list of members. It starts collapsed. Owners can edit **Fleet owner** here. **Settings → Devices** manages remembered devices. Use **Font Size**
 for text scaling, **Files** for storage, **Agents** for skill installation,
 and **Performance** for sampling and popout settings. Open **Sharing** or
 **Support** directly from the Tasks sidebar.
 
-On Windows, the desktop installer includes Microsoft’s signed Visual C++
+On Windows, the desktop and PowerShell installers default to
+`%LOCALAPPDATA%\AllMyStuff`. Choose another folder in the installer or
+pass `-Prefix` to the PowerShell script. The [terminal installers](../README.md#install)
+can update your user PATH or shell startup file.
+
+The Windows desktop installer includes Microsoft’s signed Visual C++
 runtime for the mesh daemon. The PowerShell installer downloads and verifies
 the same prerequisite. The app and node include their own C/C++ runtime,
 including in portable downloads and self-updates.
@@ -1180,7 +1255,7 @@ permissions still apply. Seeing a device in the list only confirms discovery.
 | --- | --- |
 | The phone pairing code expired | Choose **New code** on the PC. Scan it from inside the [Home Screen app](#connect-a-phone). |
 | The browser can’t see a nearby PC | Use a [remote claim ID or shared mesh](#claim-a-remote-computer). Wi-Fi alone won't list nearby computers in the browser. |
-| The web app looks out of date | Reload the page. On a phone, scroll to the top and pull down until the refresh indicator is ready. The toolbar refresh reconnects devices. |
+| The web app looks out of date | Use the toolbar refresh to check for a new build and choose **Reload & update** when offered. On a phone, pull down from the top until the refresh indicator is ready. Avoid clearing site data, which can erase the browser identity. |
 | A monitor stopped updating | Wait for the computer to come back online or click the active monitor again to reconnect its video. |
 | No alerts with the phone locked | Check [closed-app alerts](#chat-alerts-for-a-closed-browser) for a paired PC that's online. |
 | Missing desktop hardware or connections | Use **Refresh** in the main toolbar. It rescans this computer and refreshes connections. |

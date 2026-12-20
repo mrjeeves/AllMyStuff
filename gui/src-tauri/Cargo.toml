@@ -9,7 +9,7 @@
 name = "allmystuff-gui"
 version = "0.5.15"
 description = "AllMyStuff GUI — Tauri shell: scans this machine and talks to the myownmesh daemon over its control socket."
-authors = ["Chris Paul"]
+authors = ["AllMyStuff contributors"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.95.0"

@@ -60,16 +60,16 @@ test("a live fleet edit received during hydration cannot be overwritten by the l
 test("Fleetfiles replicas resolve physical OS paths to one logical identity surface", () => {
   assert.equal(
     fleetfilesLogicalPath(
-      "C:\\Users\\Chris\\.myownmesh\\Fleetfiles\\Desktop",
-      "c:/users/chris/.myownmesh/Fleetfiles/Desktop/Photos/Caf\u00e9.jpg",
+      "C:\\Users\\Casey\\.myownmesh\\Fleetfiles\\Desktop",
+      "c:/users/casey/.myownmesh/Fleetfiles/Desktop/Photos/Caf\u00e9.jpg",
       "windows",
     ),
     "Photos/Caf\u00e9.jpg",
   );
   assert.equal(
     fleetfilesLogicalPath(
-      "/Users/chris/.myownmesh/Fleetfiles/Desktop",
-      "/Users/chris/.myownmesh/Fleetfiles/Desktop/Photos/Cafe\u0301.jpg",
+      "/Users/casey/.myownmesh/Fleetfiles/Desktop",
+      "/Users/casey/.myownmesh/Fleetfiles/Desktop/Photos/Cafe\u0301.jpg",
       "macos",
     ),
     "Photos/Caf\u00e9.jpg",
@@ -139,8 +139,8 @@ test("nested frames paint in front of their containers on every fleet member", (
 });
 
 test("fallback file identity folds Windows paths but not POSIX case", () => {
-  assert.equal(fileReferenceId("node:a", "C:\\Users\\Chris\\Doc.txt", "windows"), fileReferenceId("node:a", "c:/users/chris/doc.txt", "windows"));
-  assert.notEqual(fileReferenceId("node:a", "/Users/Chris/Doc.txt", "macos"), fileReferenceId("node:a", "/Users/Chris/doc.txt", "macos"));
+  assert.equal(fileReferenceId("node:a", "C:\\Users\\Casey\\Doc.txt", "windows"), fileReferenceId("node:a", "c:/users/casey/doc.txt", "windows"));
+  assert.notEqual(fileReferenceId("node:a", "/Users/Casey/Doc.txt", "macos"), fileReferenceId("node:a", "/Users/Casey/doc.txt", "macos"));
   assert.notEqual(fileReferenceId("node:a", "/tmp/a", "linux"), fileReferenceId("node:b", "/tmp/a", "linux"));
 });
 
@@ -155,11 +155,11 @@ test("workspace RPC accepts a volume inventory as a completed reply", () => {
 });
 
 test("native location trails preserve host path syntax and every clickable ancestor", () => {
-  assert.deepEqual(nativeLocationTrail("C:\\Users\\Chris\\Documents", "windows"), [
+  assert.deepEqual(nativeLocationTrail("C:\\Users\\Casey\\Documents", "windows"), [
     { label: "C:", path: "C:\\" },
     { label: "Users", path: "C:\\Users" },
-    { label: "Chris", path: "C:\\Users\\Chris" },
-    { label: "Documents", path: "C:\\Users\\Chris\\Documents" },
+    { label: "Casey", path: "C:\\Users\\Casey" },
+    { label: "Documents", path: "C:\\Users\\Casey\\Documents" },
   ]);
   assert.deepEqual(nativeLocationTrail("\\\\server\\share\\Projects\\AMS", "windows"), [
     { label: "\\\\server\\share", path: "\\\\server\\share\\" },
@@ -169,11 +169,11 @@ test("native location trails preserve host path syntax and every clickable ances
   const extendedUnc = nativeLocationTrail("\\\\?\\UNC\\server\\share\\Projects\\AMS", "windows");
   assert.deepEqual(extendedUnc[0], { label: "\\\\server\\share", path: "\\\\?\\UNC\\server\\share\\" });
   assert.deepEqual(extendedUnc.at(-1), { label: "AMS", path: "\\\\?\\UNC\\server\\share\\Projects\\AMS" });
-  assert.deepEqual(nativeLocationTrail("/Users/Chris/Documents", "macos"), [
+  assert.deepEqual(nativeLocationTrail("/Users/Casey/Documents", "macos"), [
     { label: "/", path: "/" },
     { label: "Users", path: "/Users" },
-    { label: "Chris", path: "/Users/Chris" },
-    { label: "Documents", path: "/Users/Chris/Documents" },
+    { label: "Casey", path: "/Users/Casey" },
+    { label: "Documents", path: "/Users/Casey/Documents" },
   ]);
   assert.deepEqual(nativeLocationTrail("/tmp/a\\b", "windows").at(-1), { label: "a\\b", path: "/tmp/a\\b" });
 });

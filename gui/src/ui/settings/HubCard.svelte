@@ -61,7 +61,7 @@
   .outcome strong { display:block; margin-top:.12rem; padding:.12rem .47rem; border-radius:1rem;
     font-size:.76rem; color:#c7bdff; background:#a892ff20; }
   .selected .outcome strong { color:var(--accent-ink); background:var(--accent-soft); }
-  .link-count { display:flex; justify-content:space-between; color:var(--ink-soft); font-size:.75rem; }
+  .link-count { display:flex; justify-content:flex-end; gap:.4rem; color:var(--ink-soft); font-size:.75rem; }
   .link-count b { color:var(--ink); font-variant-numeric:tabular-nums; }
   small { color:var(--ink-soft); line-height:1.35; font-size:.74rem; }
   fieldset { margin:auto 0 0; min-width:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.2rem;

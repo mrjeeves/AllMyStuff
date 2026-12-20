@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AppHelp from "./AppHelp.svelte";
   import CreateApp from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
   import AppPermissionFields from "./AppPermissionFields.svelte";
@@ -158,6 +159,7 @@
           (creating ? "App created. " : "App installed. ") + "No permissions were applied. " + permissions.error;
         return;
       }
+      library.reveal = memberKey(record);
       dialog.close();
       if (!open) return;
       if (here) {
@@ -178,7 +180,7 @@
     if (launchAfterInstall) return "Install & open";
     if (entry.source === "client") return "Install client";
     if (entry.source === "hosted") return "Add hosted app";
-    return "Add to User apps";
+    return "Install app";
   }
   function share(type: Share) {
     if (!record || (type !== "copy" && !ownedBinding)) return;
@@ -227,7 +229,6 @@
       title: item.title,
       icon: item.userApp!.app.view,
       detail: item.status,
-      user: true,
       run: () => go(item, true),
     })),
   ]);
@@ -280,10 +281,12 @@
           {#if creating}
             <small
               >{def.view === "room"
-                ? "Public room"
+                ? "Public chat room"
                 : def.view === "service"
                   ? "Service client"
-                  : "Fleet checklist"} · {def.desktop === "window"
+                  : app.fleetNetworkId
+                    ? "Shared checklist"
+                    : "Checklist"} · {def.desktop === "window"
                 ? "Separate desktop window"
                 : "Main window when open"}</small
             >
@@ -348,19 +351,26 @@
             devices. Approved names appear only in this app on this device.</small
           >
         </details>
-        <label class="check launch">
-          <input
-            type="checkbox"
-            checked={launchAfterInstall}
-            disabled={sessionOnly || busy}
-            onchange={(e) => (openAfter = e.currentTarget.checked)}
-          />
-          {sessionOnly
-            ? "Open here for this session"
-            : creating
-              ? "Open after creating"
-              : "Open after installing"}
-        </label>
+        <AppHelp
+          label="opening this app"
+          tip={sessionOnly
+            ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
+            : "Open the app right away. Leave this off to save the app and your access choices for later."}
+        >
+          <label class="check launch">
+            <input
+              type="checkbox"
+              checked={launchAfterInstall}
+              disabled={sessionOnly || busy}
+              onchange={(e) => (openAfter = e.currentTarget.checked)}
+            />
+            {sessionOnly
+              ? "Open here for this session"
+              : creating
+                ? "Open after creating"
+                : "Open after installing"}
+          </label></AppHelp
+        >
       {/if}
       <div class="install-actions">
         {#if problem}<p role="alert">{problem}</p>{/if}
@@ -383,7 +393,9 @@
       </div>
     {/if}
   {:else if !record}
-    {#if !userApps.length}<p>Install a user app to manage it here. Built-in apps update with AllMyStuff.</p>{/if}
+    {#if !userApps.length}<p>
+        Install or create an app to manage it here. Built-in apps update with AllMyStuff.
+      </p>{/if}
     {#each userApps as item (item.key)}
       <button
         class="choice"
@@ -503,12 +515,17 @@
 </dialog>
 
 {#snippet chooseServer()}
-  <label
-    >Service<select bind:value={server}
-      ><option value="">Choose a fleet service</option>
-      {#each servers as s}<option value={s.key}>{s.title} · {s.detail}</option>{/each}
-    </select></label
+  <AppHelp
+    label="choosing a service"
+    tip="Choose a service already listed in Services. Its host must stay online. Each recipient still needs permission to connect."
   >
+    <label
+      >Service<select bind:value={server}
+        ><option value="">Choose a fleet service</option>
+        {#each servers as s}<option value={s.key}>{s.title} · {s.detail}</option>{/each}
+      </select></label
+    >
+  </AppHelp>
   {#if !servers.length}<p>Expose a service in Services first.</p>{/if}
 {/snippet}
 

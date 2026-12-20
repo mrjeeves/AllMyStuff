@@ -41,7 +41,8 @@ async function view(mobile) {
   await page.goto(base);
   await click(page, "Apps");
   await page.locator(".tile").first().waitFor();
-  assert.equal(await page.locator(".tile").count(), 7);
+  await button(page, "Tools group").waitFor();
+  assert.equal(await page.locator(".tile").count(), 4);
   assert.deepEqual(
     await page
       .locator("nav[aria-label=Tasks] button")
@@ -57,31 +58,84 @@ async function install(page, definition) {
   await click(page, "Install app");
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
-  await click(page, "Add to User apps");
+  await click(page.getByRole("dialog", { name: "Install app", exact: true }), "Install app");
 }
+async function checkPages(mobile) {
+  const p = await view(mobile);
+  const strip = p.locator(".pages");
+  const shown = strip.locator(".grid:not([inert])");
+  const names = () =>
+    strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
+  const size = mobile ? 9 : 12;
+  for (let i = 0; i < size - 3; i++) {
+    await install(p, { format: "ams.app/v1", id: "test.page" + i, name: "List " + i, view: "checklist" });
+  }
+  await button(p, "Previous page").waitFor();
+  const last = "List " + (size - 4);
+  await button(shown, last).waitFor();
+  assert.equal(await strip.locator(".grid").count(), 2);
+  assert.equal(await shown.locator(".tile").count(), 1);
+  await click(p, "Go to page 1");
+  await button(shown, "Chat").waitFor();
+  if (mobile) {
+    const client = await p.context().newCDPSession(p);
+    const rect = await strip.boundingBox();
+    const touch = (type, x) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x ? [{ x: rect.x + rect.width * x, y: rect.y + 54 }] : [],
+      });
+    await touch("touchStart", 0.83);
+    for (const x of [0.7, 0.5, 0.32, 0.1]) await touch("touchMove", x);
+    await touch("touchEnd");
+    await client.detach();
+  } else await button(shown, "Chat").press("ArrowRight");
+  await button(shown, last).waitFor();
+  assert.equal(await p.locator("dialog[open]").count(), 0);
+  await click(p, "Arrange");
+  await click(shown, last);
+  await click(p, "Previous page");
+  await click(shown, "Chat");
+  const manual = await names();
+  assert.deepEqual(manual.slice(0, 3), [last, "Chat", "Tools group"]);
+  assert.equal(new Set(manual).size, size + 1);
+  await click(p, "Auto A–Z");
+  assert.deepEqual(await names(), [...manual].sort());
+  await click(p, "Manual");
+  await click(p, "Done");
+  await p.reload();
+  await button(p, "Tools group").waitFor();
+  assert.deepEqual(await names(), manual);
+  await click(p, "Next page");
+  const tail = manual.at(-1);
+  await button(shown, tail).waitFor();
+  await p.setViewportSize({ width: 844, height: 390 });
+  await button(shown, tail).waitFor();
+  assert.deepEqual(await names(), manual);
+  await p.context().close();
+}
+
 async function checkOrder(p, mobile) {
   const group = button(p, "Tools group");
-  const sections = p.locator(".launcher .grid");
+  const icons = p.locator(".launcher .pages");
   const names = (root) =>
     root.locator(".tile").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
-  const built = sections.first(),
-    users = sections.last();
-  const before = await names(built);
+  const before = await names(icons);
   await click(p, "Arrange");
   if (mobile) {
     await group.tap();
     await button(p, "Chat").tap();
   } else await group.dragTo(button(p, "Chat"));
-  await built.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
-  const manual = ["Tools group", ...before.filter((name) => name !== "Tools group")];
-  assert.deepEqual(await names(built), manual);
+  await icons.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
-  const installed = await names(users);
-  if (installed.length > 1) {
-    await click(p, installed[1]);
-    await click(p, installed[0]);
-    assert.deepEqual(await names(users), [installed[1], installed[0]]);
-  }
+  await click(p, "Before recording");
+  await click(p, "Chat");
+  const manual = [
+    "Tools group",
+    "Before recording",
+    ...before.filter((n) => n !== "Tools group" && n !== "Before recording"),
+  ];
+  assert.deepEqual(await names(icons), manual);
   await click(p, "Done");
   await group.click();
   const inside = p.locator("dialog[open] .inside");
@@ -98,8 +152,7 @@ async function checkOrder(p, mobile) {
   await click(p, "Done");
   await p.reload();
   await group.waitFor();
-  assert.deepEqual(await names(built), [...manual].sort());
-  assert.deepEqual(await names(users), [...installed].sort());
+  assert.deepEqual(await names(icons), [...manual].sort());
   await group.click();
   assert.deepEqual(await names(inside), [...original].sort());
   await click(p, "Close group");
@@ -108,8 +161,7 @@ async function checkOrder(p, mobile) {
   await click(p, "Done");
   await p.reload();
   await group.waitFor();
-  assert.deepEqual(await names(built), manual);
-  assert.deepEqual(await names(users), [...installed].reverse());
+  assert.deepEqual(await names(icons), manual);
   await group.click();
   assert.deepEqual(await names(inside), moved);
   await click(p, "Close group");
@@ -122,6 +174,18 @@ async function checkLayout(mobile) {
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
   const bg = p.getByRole("dialog", { name: "Apps background" });
+  await group.click();
+  assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
+    "Files & drives",
+    "Services",
+    "Terminal",
+    "Performance",
+  ]);
+  await click(p, "Edit");
+  await click(p, "Ungroup");
+  await p.reload();
+  await button(p, "Terminal").waitFor();
+  assert.equal(await group.count(), 0);
   if (mobile) {
     const client = await p.context().newCDPSession(p);
     const point = async (name) => {
@@ -282,7 +346,21 @@ async function checkSeparateFlows(mobile) {
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
   assert.equal(await create.getByRole("radio").count(), 3);
-  await create.getByRole("radio", { name: "Public room" }).check();
+  const tip = create.getByRole("tooltip");
+  const hint = button(create, "About the main window");
+  if (mobile) await hint.tap();
+  else await create.getByText("Use the main window when open").hover();
+  await tip.waitFor();
+  assert.match(await tip.innerText(), /desktop/);
+  assert.equal(await create.getByLabel("Use the main window when open").isChecked(), false);
+  await p.keyboard.press("Escape");
+  await tip.waitFor({ state: "hidden" });
+  await create.getByRole("radio", { name: "Public chat room" }).check();
+  await create.getByLabel("STUN server (optional)").press("Tab");
+  await tip.waitFor();
+  assert.match(await tip.innerText(), /public network address/);
+  await p.keyboard.press("Escape");
+
   await create.getByLabel("Room signaling server").fill("bad address");
   await click(create, "Review app");
   await create.getByRole("alert").waitFor();
@@ -291,8 +369,8 @@ async function checkSeparateFlows(mobile) {
   await create.getByRole("group", { name: "Public room connections" }).waitFor();
   await click(create, "Back");
   assert.equal(await create.getByLabel("Room signaling server").inputValue(), "wss://rooms.example.org");
-  await create.getByRole("radio", { name: "Fleet checklist" }).check();
-  await create.getByText("Optional app requests").click();
+  await create.getByRole("radio", { name: "Shared checklist" }).check();
+  await create.getByText("Optional name requests").click();
   await create.getByLabel("Ask to display the fleet name").check();
   await create.getByLabel("Use the main window when open").check();
   await click(create, "Review app");
@@ -474,6 +552,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkPages(true);
+  await checkPages(false);
   await checkSeparateFlows(false);
   await checkSeparateFlows(true);
   await checkLayout(false);
@@ -513,6 +593,7 @@ try {
     "Performance",
     "Remote control",
   ]) {
+    if (["Files & drives", "Services", "Terminal", "Performance"].includes(name)) await click(b, "Tools group");
     await open(b, name);
     await b.locator(".app-title strong").filter({ hasText: name }).waitFor();
     await click(b, "Back");

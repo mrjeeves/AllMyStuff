@@ -1,19 +1,28 @@
 # AllMyStuff Apps
 
-Open **Apps** in the sidebar. The top section launches built-in tools. **User apps**
-below it is the current fleet’s library. A service can run on one computer
-and appear on every member’s launcher. Adding its tile does not start a
-server or copy its data.
+Open **Apps** in the sidebar. Built-in apps, installed apps and groups share
+the same pages. Swipe sideways, click a page dot or use the arrows to see
+more. With a tile focused, the left and right arrow keys change pages.
+The order follows your fleet. Each screen fits as many icons per page as
+its layout allows.
+
+New launchers put **Files & drives**, **Services**, **Terminal** and
+**Performance** together in **Tools**. Open it to launch a tool or choose
+**Edit** to change the group. An existing custom layout keeps its groups.
+A service can run on one computer and appear on every member’s launcher.
+Adding its tile does not start a server or copy its data.
 
 ## Create your own app
 
-Under **User apps**, choose **Create app** to start from a template. Choose
+Choose **Create app** to start from a template. Choose
 **Install app** when you already have an app file or invitation. On narrow
-screens the buttons read **Create**, **Install** and **Share**.
+screens the buttons read **Install**, **Create** and **Share**.
+Hover over an option, focus its **?** button or tap **?** to see what it
+does. Press Escape to dismiss an explanation.
 
-1. In **Create app**, pick **Fleet checklist**, **Service client** or **Public room**.
-   Try a **Fleet checklist**. Name it and choose **Use the main window when open**
-   if you want it beside the sidebar on desktop. **Optional app requests**
+1. In **Create app**, pick **Shared checklist**, **Service client** or **Public chat room**.
+   Try a **Shared checklist**. Name it and choose **Use the main window when open**
+   if you want it beside the sidebar on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
    Check **Open after creating** and choose **Create & open**. To save it for
@@ -45,19 +54,20 @@ and the device name hidden. Use the gear or **Settings → Apps → Sound check*
 to change a duration, choose **Forget** or hide completed items.
 
 Leave **Open after installing** unchecked to save remembered choices with
-**Add to User apps**. A **This session only** answer opens the first session
+**Install app**. A **This session only** answer opens the first session
 here so the answer stays in memory. **Later** grants nothing. If you open
 the app now with a required request unanswered, choose **Review permissions**
 in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
-Choose **Arrange** to move an app or a whole group within its section.
-Drag it onto the new spot, or select it and then select its destination.
+Choose **Arrange** to move any app or group. Drag it onto the new spot,
+or select it, change pages if needed and select the destination.
+To drag between pages, hold the icon at the edge of the grid.
 Use the same controls inside a group to order its contents. Moves save
 immediately. Choose **Done** to resume launching and grouping.
 
-**Auto A–Z** keeps both sections and the contents of groups alphabetical,
+**Auto A–Z** keeps the whole launcher and the contents of groups alphabetical,
 including new installations. This setting applies across the launcher.
 Choose **Manual** to restore your custom order. New apps without saved
 positions follow the ones you placed.

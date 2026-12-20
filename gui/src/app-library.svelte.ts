@@ -2,13 +2,13 @@ import { appRecords, isTauri, onApps } from "./tauri";
 import {
   layoutPrefix,
   change,
-  readGroups,
+  launcherGroups,
   arrange,
   autoArrange,
   setAutoArrange,
   forgetPosition,
   moveTile,
-  editGroup,
+  editLauncherGroup,
   memberKey,
   readBackground,
   setBackground,
@@ -30,7 +30,10 @@ export class AppLibrary {
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
-  groups = $derived(readGroups(this.layout, this.keys));
+  groups = $derived(launcherGroups(this.layout, this.keys));
+  // The visible page is local to this screen, independent of fleet order.
+  launcherOffset = 0;
+  reveal = $state("");
   automatic = $derived(autoArrange(this.layout));
   arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
     return arrange(this.layout, tiles, inside);
@@ -93,6 +96,8 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean) {
+    this.launcherOffset = 0;
+    this.reveal = "";
     this.scope = scope;
     this.local = !isTauri() && !browser;
     this.ready = false;
@@ -167,7 +172,7 @@ export class AppLibrary {
     for (const group of this.groups)
       if (group !== current) for (const key of group.members) available.delete(key);
     if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
-    const edits = editGroup(current, name, members);
+    const edits = editLauncherGroup(this.layout, current, name, members);
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
   }
@@ -200,7 +205,8 @@ export class AppLibrary {
     const key = record && memberKey(record);
     const group = key && this.groups.find((g) => g.members.includes(key));
     const edits = group
-      ? editGroup(
+      ? editLauncherGroup(
+          this.layout,
           group,
           group.name,
           group.members.filter((k) => k !== key)

@@ -6,6 +6,9 @@ import {
   setAutoArrange,
   forgetPosition,
   readGroups,
+  launcherGroups,
+  editLauncherGroup,
+  pageLayout,
   editGroup,
   memberKey,
   validGroupName,
@@ -32,6 +35,56 @@ const tiles = [
   { key: "terminal", title: "Terminal" },
   { key: user, title: "Audio" },
 ];
+const allKeys = ["rooms", "files", "sites", "support", "terminal", "performance", "remote", user];
+test("new launchers show the same four tools without a first-run write, and remember removing them", () => {
+  const layout = new Map();
+  const [group] = launcherGroups(layout, allKeys);
+  assert.equal(layout.size, 0);
+  assert.equal(group.name, "Tools");
+  assert.deepEqual(group.members, ["files", "sites", "terminal", "performance"]);
+  update(layout, moveTile(layout, ["rooms", group.id, user], group.id, "rooms"));
+  assert.deepEqual(launcherGroups(layout, allKeys), [group]);
+  update(layout, editLauncherGroup(layout, group, "Work", ["sites", "terminal", user]));
+  const [changed] = launcherGroups(layout, allKeys);
+  assert.deepEqual(changed, { id: group.id, name: "Work", members: ["sites", "terminal", user] });
+  update(layout, editLauncherGroup(layout, changed, "Work", []));
+  assert.deepEqual(launcherGroups(layout, allKeys), []);
+  const fresh = new Map();
+  update(fresh, editLauncherGroup(fresh, group, group.name, []));
+  assert.deepEqual(launcherGroups(fresh, allKeys), []);
+});
+test("first custom folder preserves Tools while existing groups and manually positioned apps stay unchanged", () => {
+  const layout = new Map();
+  update(layout, editLauncherGroup(layout, undefined, "Work", ["rooms", user]));
+  assert.deepEqual(
+    launcherGroups(layout, allKeys).map((g) => g.name),
+    ["Work", "Tools"]
+  );
+  const old = update(new Map(), editGroup(undefined, "Tools", ["terminal", "performance"]));
+  assert.deepEqual(launcherGroups(old, allKeys), readGroups(old, allKeys));
+  const custom = update(new Map(), moveTile(new Map(), allKeys, "sites", "rooms"));
+  assert.deepEqual(launcherGroups(custom, allKeys), []);
+});
+test("page capacity adapts to width and height, without changing the mixed order", () => {
+  const list = Array.from({ length: 28 }, (_, i) => String(i));
+  for (const [w, h, cols, size] of [
+    [250, 568, 2, 4],
+    [305, 844, 3, 9],
+    [850, 780, 4, 12],
+    [1000, 1000, 4, 16],
+  ]) {
+    assert.deepEqual(pageLayout(w, h), { columns: cols, size });
+  }
+  const ordered = update(new Map(), moveTile(new Map(), list, "20", "2"));
+  assert.equal(
+    arrange(
+      ordered,
+      list.map((key) => ({ key, title: key }))
+    )[2].key,
+    "20"
+  );
+});
+
 test("automatic order handles new installs and restores manual positions and folders", () => {
   const layout = update(new Map(), moveTile(new Map(), keys, "terminal", "rooms"));
   const names = () => arrange(layout, tiles).map((t) => t.title);

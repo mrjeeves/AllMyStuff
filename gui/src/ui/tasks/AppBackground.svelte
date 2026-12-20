@@ -168,7 +168,7 @@
   [role="alert"] {
     color: var(--warn);
   }
-  @container tasks (max-width:42em) {
+  @container tasks (max-width:49em) {
     button.btn.small > span {
       display: none;
     }

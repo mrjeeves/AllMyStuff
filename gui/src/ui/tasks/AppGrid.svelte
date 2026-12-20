@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { validGroupName, type AppGroup } from "../../app-layout";
+  import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   import AppBackground from "./AppBackground.svelte";
@@ -13,7 +13,6 @@
     title: string;
     detail?: string;
     run: () => void;
-    user?: boolean;
     badge?: number;
   };
   type Folder = {
@@ -23,7 +22,6 @@
     group: AppGroup;
     items: Tile[];
     badge: number;
-    user?: boolean;
   };
   let {
     library,
@@ -61,7 +59,6 @@
           badge: items.reduce((n, i) => n + (i.badge ?? 0), 0),
           group,
           items,
-          user: t.user,
         });
       }
     }
@@ -70,7 +67,81 @@
   const free = $derived(tiles.filter((t) => !grouped.has(t.key)));
   const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
   const current = $derived(folder?.group);
-  const hasUsers = $derived(tiles.some((t) => t.user));
+  let strip = $state<HTMLDivElement>();
+  let width = $state(0),
+    height = $state(0);
+  let page = $state(0);
+  const layout = $derived(pageLayout(width, height));
+  const count = $derived(Math.max(1, Math.ceil(cards.length / layout.size)));
+  const pages = $derived(
+    Array.from({ length: count }, (_, i) => cards.slice(i * layout.size, (i + 1) * layout.size))
+  );
+  function goTo(index: number, restore = false) {
+    if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
+    const next = Math.max(0, Math.min(count - 1, index));
+    if (!restore || next !== index) library.launcherOffset = next * layout.size;
+    page = next;
+    strip.scrollLeft = next * strip.getBoundingClientRect().width;
+  }
+  function scrolled() {
+    // Ignore scroll events from the previous orientation until the grid
+    // has reflowed. They can otherwise overwrite the visible app's index.
+    if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
+    const next = Math.max(
+      0,
+      Math.min(count - 1, Math.round(strip.scrollLeft / strip.getBoundingClientRect().width))
+    );
+    if (next !== page) {
+      library.launcherOffset = next * layout.size;
+      page = next;
+    }
+  }
+  // Keep the same app in view across rotation and when returning from an app.
+  $effect(() => {
+    if (!width || !library.ready) return;
+    const key = library.reveal;
+    const target = key ? cards.findIndex((t) => t.key === key) : -1;
+    if (target >= 0) {
+      library.launcherOffset = target;
+      library.reveal = "";
+    }
+    goTo(Math.floor(library.launcherOffset / layout.size), true);
+  });
+  function pageKey(e: KeyboardEvent) {
+    if (
+      count < 2 ||
+      dialog?.open ||
+      !strip ||
+      !(e.target instanceof Element) ||
+      !e.target.closest(".page-controls,.pages")
+    )
+      return;
+    const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!delta || e.altKey || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    const tile = e.target.closest(".tile");
+    goTo(page + delta);
+    if (tile)
+      void tick().then(() =>
+        strip
+          ?.querySelectorAll<HTMLElement>(".grid")
+          [page]?.querySelector<HTMLButtonElement>("button")
+          ?.focus({ preventScroll: true })
+      );
+  }
+  const edge = $derived.by(() => {
+    if (!drag || !strip || opened || count < 2) return 0;
+    const r = strip.getBoundingClientRect();
+    if (drag.y < r.top || drag.y > r.bottom) return 0;
+    return drag.x < r.left + 22 && page > 0 ? -1 : drag.x > r.right - 22 && page < count - 1 ? 1 : 0;
+  });
+  $effect(() => {
+    if (!edge) return;
+    const next = page + edge;
+    const timer = setTimeout(() => goTo(next), 550);
+    return () => clearTimeout(timer);
+  });
+
   const custom = $derived(!("preset" in library.background) || library.background.preset !== "Default");
   let arranging = $state(false),
     moving = $state(""),
@@ -101,11 +172,8 @@
       moving = notice = "";
       return;
     }
-    const keys = entries.filter((t) => opened || !!t.user === !!source.user).map((t) => t.key);
-    if (!keys.includes(to)) {
-      notice = "Move apps within the same section.";
-      return;
-    }
+    const keys = entries.map((t) => t.key);
+    if (!keys.includes(to)) return;
     void update(
       () => library.move(keys, from, to, !!opened),
       source.title + " moved to position " + (keys.indexOf(to) + 1) + "."
@@ -176,6 +244,7 @@
   }
 </script>
 
+<svelte:window bind:innerHeight={height} onkeydown={pageKey} />
 <section class="canvas" class:custom>
   {#if custom}<AppWallpaper value={library.background} />{/if}
   <div
@@ -203,16 +272,53 @@
     </div>
     {#if arranging && !opened}{@render orderBar()}{/if}
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
-    {@render grid(false)}
-    <div class="head user">
-      <h2>User apps</h2>
-      {#if !arranging || opened}<div class="actions">{@render actions()}</div>{/if}
-    </div>
     {#if library.error}<p role="alert">{library.error}</p>
-    {:else if !library.ready}<p role="status">Loading apps…</p>
-    {:else if !hasUsers}<p>Install an app from a file or invitation, or create one from a template.</p>
-    {:else if !cards.some((t) => t.user)}<p>Your installed apps are in groups above.</p>
-    {:else}{@render grid(true)}{/if}
+    {:else if !library.ready}<p role="status">Loading apps…</p>{/if}
+    <div
+      class="pages"
+      role="region"
+      aria-label="App pages"
+      bind:this={strip}
+      bind:clientWidth={width}
+      onscroll={scrolled}
+    >
+      {#each pages as items, i}
+        <div
+          class="grid"
+          style:--columns={layout.columns}
+          role="group"
+          aria-label={"Page " + (i + 1) + " of " + count}
+          inert={i !== page}
+        >
+          {@render icons(items)}
+        </div>
+      {/each}
+    </div>
+    {#if count > 1}
+      <div class="page-controls" role="group" aria-label="Change app page">
+        <button class="previous" aria-label="Previous page" disabled={page === 0} onclick={() => goTo(page - 1)}
+          ><Icon name="next" size={16} /></button
+        >
+        {#if count <= 7}
+          {#each pages as _, i}
+            <button
+              class="dot"
+              aria-current={i === page ? "page" : undefined}
+              aria-label={"Go to page " + (i + 1)}
+              onclick={() => goTo(i)}
+            ></button>
+          {/each}
+        {:else}
+          <span>{page + 1} / {count}</span>
+        {/if}
+        <button aria-label="Next page" disabled={page === count - 1} onclick={() => goTo(page + 1)}
+          ><Icon name="next" size={16} /></button
+        >
+      </div>
+    {/if}
+    {#if !arranging || opened}<div class="actions app-actions" role="group" aria-label="App actions">
+        {@render actions()}
+      </div>{/if}
   </div>
 </section>
 
@@ -252,7 +358,8 @@
         Apps and groups stay alphabetical. Switch to Manual to restore your order.
       {:else if notice}{notice}
       {:else if selected}Choose a new spot for <strong>{selected.title}</strong> or tap it again to cancel.
-      {:else}Drag to move, or tap an icon and then its new spot.{/if}
+      {:else}Drag to move, or tap an icon and then its new spot.{#if count > 1 && !opened}
+          You can change pages between taps.{/if}{/if}
       {fleet ? "Order syncs with your fleet." : "Order stays on this device."}
     </p>
   </div>
@@ -264,33 +371,31 @@
   </span>
 {/snippet}
 
-{#snippet grid(user: boolean)}
-  <div class="grid">
-    {#each cards.filter((t) => !!t.user === user) as card (card.key)}
-      <button
-        class="tile"
-        class:over={drag?.over === card.key}
-        class:held={drag?.key === card.key}
-        aria-label={"group" in card ? card.title + " group" : card.title}
-        aria-describedby={"app-detail-" + card.key}
-        data-app={(!arranging || opened) && "group" in card ? undefined : card.key}
-        disabled={arranging && !opened && (library.automatic || busy)}
-        aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
-        data-drop={card.key}
-        onclick={() => activate(card)}
-      >
-        <span class="art">
-          {#if "group" in card}
-            {@render folderArt(card)}
-          {:else}
-            <AppIcon id={card.icon} size={58} />
-          {/if}
-          {#if card.badge}<b>{card.badge}</b>{/if}
-        </span>
-        <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
-      </button>
-    {/each}
-  </div>
+{#snippet icons(items: (Tile | Folder)[])}
+  {#each items as card (card.key)}
+    <button
+      class="tile"
+      class:over={drag?.over === card.key}
+      class:held={drag?.key === card.key}
+      aria-label={"group" in card ? card.title + " group" : card.title}
+      aria-describedby={"app-detail-" + card.key}
+      data-app={(!arranging || opened) && "group" in card ? undefined : card.key}
+      disabled={arranging && !opened && (library.automatic || busy)}
+      aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
+      data-drop={card.key}
+      onclick={() => activate(card)}
+    >
+      <span class="art">
+        {#if "group" in card}
+          {@render folderArt(card)}
+        {:else}
+          <AppIcon id={card.icon} size={58} />
+        {/if}
+        {#if card.badge}<b>{card.badge}</b>{/if}
+      </span>
+      <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
+    </button>
+  {/each}
 {/snippet}
 
 {#snippet ghost()}
@@ -591,13 +696,82 @@
     font-size: 0.92em;
     border: 2px solid var(--bg);
   }
-  .user {
-    margin-top: 1.35em;
-    margin-bottom: 0.55em;
-    padding-top: 1.4em;
-    border-top: 1px solid var(--line-strong);
+  .pages {
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    margin-inline: -0.25rem;
   }
-
+  .pages::-webkit-scrollbar {
+    display: none;
+  }
+  .pages .grid {
+    flex: 0 0 100%;
+    box-sizing: border-box;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    align-content: start;
+    padding: 0.25rem;
+    min-width: 0;
+  }
+  .page-controls,
+  .app-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .page-controls {
+    width: fit-content;
+    margin: 0.55rem auto 0;
+    border-radius: 2rem;
+    padding: 0 0.25rem;
+    color: var(--ink);
+    background: var(--surface);
+    font-size: 0.85rem;
+  }
+  .page-controls button {
+    width: 2.4rem;
+    height: 2.4rem;
+    display: grid;
+    place-items: center;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    color: inherit;
+    padding: 0;
+  }
+  .page-controls button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .page-controls .previous {
+    transform: rotate(180deg);
+  }
+  .page-controls .dot {
+    width: clamp(1rem, 5cqw, 1.6rem);
+  }
+  .dot::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    background: var(--ink-soft);
+    opacity: 0.5;
+    border-radius: 50%;
+  }
+  .dot[aria-current]::after {
+    opacity: 1;
+    background: var(--accent-ink);
+    width: 10px;
+    height: 10px;
+  }
+  .app-actions {
+    margin-top: 1.5rem;
+    gap: 0.75rem;
+  }
   small,
   p {
     display: block;
@@ -619,9 +793,6 @@
   }
   .custom .tile:hover {
     background: #18152a70;
-  }
-  .custom .user {
-    border-color: #ffffff38;
   }
   [role="alert"] {
     color: var(--warn);
@@ -702,13 +873,8 @@
       justify-content: center;
     }
   }
-  @container tasks (max-width:40em) {
-    .grid:not(.inside) {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
   @container tasks (max-width:35em) {
-    .user .actions {
+    .app-actions {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       width: 100%;
@@ -717,8 +883,7 @@
   }
   @container tasks (max-width:31em) {
     .grid:not(.inside) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.3em;
+      gap: 0.35em;
     }
     .actions {
       gap: 0.4em;
@@ -732,9 +897,15 @@
     .head {
       margin-bottom: 0.75em;
     }
-    .user {
+    .app-actions {
       margin-top: 0.85em;
-      padding-top: 1em;
+    }
+    .pages .tile strong {
+      font-size: 0.92em;
+      line-height: 1.2;
+    }
+    .pages .tile {
+      padding-inline: 0.1em;
     }
     .art {
       margin-bottom: 0.35em;

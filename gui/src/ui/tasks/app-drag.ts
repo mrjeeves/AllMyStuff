@@ -1,5 +1,5 @@
-// Drag works across both sections. On a touch screen allow the native scroll
-// gesture until a long press arms the drag. All operations also have buttons.
+// Allow native swipes and scrolling until a long press starts the drag.
+// All operations also have buttons.
 export type Drag = { key: string; x: number; y: number; over: string };
 type Options = {
   enabled: () => boolean;

@@ -41,8 +41,12 @@ The sidebar has **Overview**, **Apps**, **Devices** and **Sharing**. Press **/**
 on Overview to search. At the bottom, hover over **Networking** for quick
 mesh switches or open **This Device** to rename this computer and check its connections.
 
-Open **Apps** for Chat, Files & drives, Services, Support, Terminal, Performance
-and Remote control. On a computer, apps usually open in separate windows.
+Open **Apps** to see built-in and installed apps on the same pages. Swipe
+sideways or use the page arrows to browse. New launchers have **Chat**,
+**Support**, **Remote control** and a **Tools** group containing **Files & drives**,
+**Services**, **Terminal** and **Performance**. Use **Arrange** to move any
+app or group, including between pages.
+On a computer, apps usually open in separate windows.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
@@ -55,8 +59,8 @@ In **Settings → Apps**, pick an app to change its settings or review access.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-Under **User apps**, choose **Create app** to start a checklist, attach a
-service or create a Public room. Choose **Install app** to open an app file
+Choose **Create app** to start a checklist, attach a service or create a
+public chat room. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
 or paste an invitation. Both let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.

@@ -58,6 +58,53 @@ export const autoArrange = (layout: ReadonlyMap<string, unknown>) =>
   (layout.get(autoKey) as { enabled?: unknown } | undefined)?.enabled === true;
 export const setAutoArrange = (enabled: boolean) => change(autoKey, { enabled });
 
+// A fresh fleet can render the starter folder offline without writing a
+// preference on every device. Its stable ID also gives it a shared position.
+const groupSetup = layoutPrefix + "groups-initialized";
+const tools: AppGroup = {
+  id: "ce4d44d9-9355-4699-b61e-5c95173fb390",
+  name: "Tools",
+  members: ["files", "sites", "terminal", "performance"],
+};
+function useStarterGroup(layout: ReadonlyMap<string, unknown>) {
+  if (layout.has(groupSetup)) return false;
+  // Leave existing custom groups and manually placed tools alone.
+  for (const key of layout.keys()) if (key.startsWith(groupPrefix) || key.startsWith(memberPrefix)) return false;
+  return !tools.members.some((key) => layout.has(positionKey(key, false)));
+}
+export function launcherGroups(layout: ReadonlyMap<string, unknown>, available: string[]): AppGroup[] {
+  if (useStarterGroup(layout) && tools.members.every((key) => available.includes(key)))
+    return [{ ...tools, members: [...tools.members] }];
+  return readGroups(layout, available);
+}
+
+export function editLauncherGroup(
+  layout: ReadonlyMap<string, unknown>,
+  before: AppGroup | undefined,
+  name: string,
+  members: string[]
+) {
+  const mutations = editGroup(before, name, members);
+  if (layout.has(groupSetup)) return mutations;
+  // Save the initial membership along with the first edit. Explicit removal
+  // must survive a reload even if there are no groups left.
+  const initial = useStarterGroup(layout)
+    ? [
+        change(groupPrefix + tools.id, { name: tools.name }),
+        ...tools.members.map((k) => change(memberPrefix + k, { group: tools.id })),
+      ]
+    : [];
+  const edits = new Map([...initial, ...mutations].map((m) => [m.id, m]));
+  return [change(groupSetup, { version: 1 }), ...edits.values()];
+}
+
+// Devices share one ordering. Each screen can fit a different number of icons.
+export function pageLayout(width: number, height: number) {
+  const columns = width < 270 ? 2 : width < 620 ? 3 : 4;
+  const rows = height < 670 ? 2 : height < 960 ? 3 : 4;
+  return { columns, size: columns * rows };
+}
+
 type Tile = { key: string; title: string; group?: AppGroup };
 const alphabetical = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 

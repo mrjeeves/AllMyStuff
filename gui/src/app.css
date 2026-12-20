@@ -125,9 +125,8 @@ body {
 }
 
 #app {
-  /* dvh tracks the *visible* viewport on phones (browser chrome and the
-     soft keyboard shrink it); 100vh stays as the fallback for engines
-     without it. On desktop the two are identical. */
+  /* dvh follows browser chrome. A soft keyboard can shrink only the
+     visual viewport, which Chat and remote consoles handle separately. */
   height: 100vh;
   height: 100dvh;
   display: flex;

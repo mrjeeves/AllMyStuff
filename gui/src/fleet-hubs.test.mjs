@@ -14,6 +14,15 @@ test("each Hub card distinguishes a real zero from missing measurements", () => 
   assert.equal(hubHistoryLabel(undefined,"Unavailable"), "Unavailable · 0 h observed");
   assert.equal(hubHistoryLabel({observedHours:101, availability:.981}), "98% available · 101 h observed");
   assert.equal(hubHistoryLabel({observedHours:.02, availability:0}), "0% available · <0.1 h observed");
+  assert.equal(hubHistoryLabel(observed, undefined, true), "99% runtime · 86 h observed");
+});
+
+test("self uses the same reliability threshold after fleet observations arrive", () => {
+  const self = profile => recommendHubs([device("self", {localService:true, profile})], 2);
+  assert.deepEqual(self({...observed, availability:.5, observedHours:5}), ["self"]);
+  assert.deepEqual(self({...observed, availability:.5, observedHours:6}), []);
+  assert.deepEqual(self(observed), ["self"]);
+  assert.deepEqual(recommendHubs([device("self", {localService:false})], 2), ["self"]);
 });
 
 test("the fleet overview and selector agree on signed and legacy policies", () => {

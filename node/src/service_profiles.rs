@@ -3,7 +3,10 @@
 //! This is scheduling evidence, not a user-activity log. It records only
 //! lifecycle and operation outcomes that the node already observes. Samples
 //! are aggregated into hourly buckets, retained for one week, and capped by
-//! peer count. There is no network timer or active probing here.
+//! peer count. A separate local runtime sample never enters peer history.
+//! There is no network timer or active probing here.
+
+pub(crate) mod availability;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -115,7 +118,10 @@ impl ServiceProfiles {
                    PRIMARY KEY(peer, bucket)
                  );
                  CREATE INDEX IF NOT EXISTS peer_service_recent
-                   ON peer_service_buckets(bucket, peer);",
+                   ON peer_service_buckets(bucket, peer);
+                 CREATE TABLE IF NOT EXISTS node_runtime (
+                   slot INTEGER PRIMARY KEY, first_ms INTEGER NOT NULL
+                 );",
             )
             .map_err(|error| format!("initialize service-profile database: {error}"))?;
         Ok(Self {
@@ -263,7 +269,7 @@ impl ServiceProfiles {
                         SUM(transfer_bytes), SUM(transfer_ms),
                         SUM(successes), SUM(failures)
                  FROM peer_service_buckets
-                 WHERE bucket >= ?1
+                 WHERE bucket BETWEEN ?1 AND ?2
                  GROUP BY peer",
             ) {
                 Ok(statement) => statement,
@@ -272,23 +278,26 @@ impl ServiceProfiles {
                     return Vec::new();
                 }
             };
-            let rows = match statement.query_map(params![cutoff_bucket], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Aggregate {
-                        observed_ms: sql_u64(row.get(1)?),
-                        online_ms: sql_u64(row.get(2)?),
-                        connections: sql_u64(row.get(3)?),
-                        disconnects: sql_u64(row.get(4)?),
-                        latency_samples: sql_u64(row.get(5)?),
-                        latency_sum_ms: sql_u64(row.get(6)?),
-                        transfer_bytes: sql_u64(row.get(7)?),
-                        transfer_ms: sql_u64(row.get(8)?),
-                        successes: sql_u64(row.get(9)?),
-                        failures: sql_u64(row.get(10)?),
-                    },
-                ))
-            }) {
+            let rows = match statement.query_map(
+                params![cutoff_bucket, now_ms.div_euclid(BUCKET_MS)],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        Aggregate {
+                            observed_ms: sql_u64(row.get(1)?),
+                            online_ms: sql_u64(row.get(2)?),
+                            connections: sql_u64(row.get(3)?),
+                            disconnects: sql_u64(row.get(4)?),
+                            latency_samples: sql_u64(row.get(5)?),
+                            latency_sum_ms: sql_u64(row.get(6)?),
+                            transfer_bytes: sql_u64(row.get(7)?),
+                            transfer_ms: sql_u64(row.get(8)?),
+                            successes: sql_u64(row.get(9)?),
+                            failures: sql_u64(row.get(10)?),
+                        },
+                    ))
+                },
+            ) {
                 Ok(rows) => rows,
                 Err(error) => {
                     tracing::warn!("query service profiles failed: {error}");
@@ -301,7 +310,8 @@ impl ServiceProfiles {
         }
 
         for (peer, observation) in &live {
-            let elapsed = now_ms.saturating_sub(observation.since_ms).max(0) as u64;
+            let since = observation.since_ms.max(cutoff_bucket * BUCKET_MS);
+            let elapsed = now_ms.saturating_sub(since).max(0) as u64;
             let aggregate = aggregates.entry(peer.clone()).or_default();
             aggregate.observed_ms = aggregate.observed_ms.saturating_add(elapsed);
             if observation.online {
@@ -332,7 +342,8 @@ impl ServiceProfiles {
         if end_ms <= start_ms {
             return;
         }
-        let mut cursor = start_ms;
+        let first = end_ms.div_euclid(BUCKET_MS) - RETAIN_BUCKETS + 1;
+        let mut cursor = start_ms.max(first * BUCKET_MS);
         let connection = self.connection.lock();
         while cursor < end_ms {
             let bucket = cursor.div_euclid(BUCKET_MS);
@@ -443,7 +454,7 @@ impl ServiceProfiles {
     }
 
     #[cfg(test)]
-    fn memory() -> Self {
+    pub(crate) fn memory() -> Self {
         Self::open(None).unwrap()
     }
 }

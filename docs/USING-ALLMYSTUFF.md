@@ -286,12 +286,21 @@ Choose **Apply** and review **Implications of this change**. **Cancel** keeps
 your draft. **Continue** requests an authenticator code if required and
 applies the change. Devices may briefly reconnect.
 
-Recommendations use connection history observed on this device over the past
-week and its own Always On status. Repeated disconnects in the same hours
-favor a mix of devices that stayed available at different times. If history
-is limited, you can still pick hubs manually. Preferences stay on this device.
-The approved hub list is shared across the fleet and stays in place until an
-owner changes it.
+**Available** shows how often this computer could reach each device during
+the hours it observed over the past week. For its own card, this computer
+asks up to three regularly online fleet devices how often they could reach
+it. Each sends only hourly totals for this computer. AMS averages each hour
+by time observed and counts the longest observation in that hour once.
+Opening Connection type reuses those summaries for 15 minutes.
+
+If no other device can report yet, **Runtime** estimates how often AMS was
+running here from local five-minute samples. Runtime alone cannot confirm
+reachability. Auto uses Always On as a starting point until other devices
+have observed this computer for six hours.
+
+Auto favors a mix of devices that stayed available at different times.
+You can still pick hubs manually. Preferences stay on this device. The
+approved hub list is shared across the fleet until an owner changes it.
 
 Connection preferences leave fleet roles and sharing permissions intact.
 

@@ -620,6 +620,8 @@ export interface FleetServiceProfile {
 export function fleetServiceProfiles(): Promise<{
   profiles: FleetServiceProfile[];
   disconnectHours?: Record<string, number[]>;
+  /** Positive for fleet evidence, zero for sampled local AMS runtime. */
+  selfObservers?: number | null;
 }> {
   return isTauri()
     ? requiredInvoke("fleet_service_profiles")

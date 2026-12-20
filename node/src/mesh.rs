@@ -97,6 +97,7 @@ mod direct;
 mod toolbox_mesh;
 
 mod fleetfiles_sync;
+mod hub_observations;
 mod inventory_cache;
 mod management;
 mod viewers;
@@ -220,6 +221,7 @@ pub struct Mesh {
     /// Bounded, time-decayed observations from real fleet lifecycle and file
     /// operations. Scheduling evidence only; never a user-activity history.
     service_profiles: ServiceProfiles,
+    hub_observations: hub_observations::Exchange,
     canvas: CanvasStore,
     /// Fleet-wide operational storage allocation and durability policy. This
     /// is intentionally separate from canvas layout metadata.
@@ -2463,6 +2465,7 @@ impl Mesh {
             operations: OperationsStore::load(),
             namespace: NamespaceCatalog::load(),
             service_profiles: ServiceProfiles::load(),
+            hub_observations: hub_observations::Exchange::default(),
             storage_plan: StoragePlanStore::load(),
             storage_root_retries: Mutex::new(Default::default()),
             canvas: CanvasStore::load(),
@@ -3733,6 +3736,7 @@ impl Mesh {
         // cadence and re-advertises when the picture changed. Once for the
         // engine's life — it survives daemon-link drops untouched.
         self.spawn_inventory_watch();
+        self.spawn_runtime_sampler();
         self.spawn_site_restore();
 
         // Offers need a deadline: a route offered to a machine whose
@@ -4456,6 +4460,7 @@ impl Mesh {
                     allmystuff_protocol::FEATURE_VIEWER_FEEDBACK.to_string(),
                     allmystuff_protocol::FEATURE_SITES.to_string(),
                     FEATURE_FLEET_STORAGE_DEFAULTS.to_string(),
+                    hub_observations::FEATURE.to_string(),
                     crate::smb_drives::FEATURE.to_string(),
                     crate::smb_drives::RESUME_FEATURE.to_string(),
                 ];
@@ -5115,6 +5120,15 @@ impl Mesh {
                     let is_self = self
                         .local_node_id()
                         .is_some_and(|me| pubkey_part(&me) == canon);
+                    // A daemon may already have connected before we subscribed.
+                    // Seed missing observations from authenticated fleet presence.
+                    if !is_self
+                        && self.is_fleet_network(&network)
+                        && same_node(&canon, &from)
+                        && self.fleet_authorized.lock().contains(&canon)
+                    {
+                        self.service_profiles.note_state(&canon, true);
+                    }
                     // A stamped advert is a free clock-skew sample: the
                     // sender's wall clock at send vs ours at receipt
                     // (delivery is one data-channel hop — milliseconds,
@@ -5326,6 +5340,16 @@ impl Mesh {
                             ControlMessage::Ownership(_) | ControlMessage::Share(_)
                         )
                     {
+                        return;
+                    }
+                    // Keep observer exchanges on the authenticated fleet network.
+                    // The session discards the arrival network below.
+                    if let ControlMessage::App(
+                        app @ (AppControl::HubObservationRequest { .. }
+                        | AppControl::HubObservation { .. }),
+                    ) = msg
+                    {
+                        self.handle_hub_observation(&network, &from, app).await;
                         return;
                     }
                     // Claims are gated **by arrival network** before the
@@ -11509,7 +11533,9 @@ impl Mesh {
             // An app command a newer build introduced that this one doesn't
             // implement (decoded as `Unknown` rather than failing the
             // control message) — nothing to act on.
-            AppControl::Toolbox { .. }
+            AppControl::HubObservationRequest { .. }
+            | AppControl::HubObservation { .. }
+            | AppControl::Toolbox { .. }
             | AppControl::ToolboxResult { .. }
             | AppControl::DeviceSupport { .. }
             | AppControl::DeviceSupportResult { .. }
@@ -17495,14 +17521,6 @@ impl Mesh {
             )),
             (result, _) => result,
         }
-    }
-
-    /// Bounded local scheduling evidence for fleet storage and worker choice.
-    pub fn fleet_service_profiles(&self) -> Value {
-        json!({
-            "profiles": self.service_profiles.snapshot(),
-            "disconnectHours": self.service_profiles.disconnect_hours(),
-        })
     }
 
     pub fn fleetfiles_local_desktop(self: &Arc<Self>) -> Result<Value, String> {

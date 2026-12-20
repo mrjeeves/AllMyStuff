@@ -23,13 +23,13 @@ export function ringCapacity(preferred: number) {
   return 2 * Math.ceil(Math.max(2, preferred) / 2);
 }
 
-export function hubHistoryLabel(profile: FleetServiceProfile | undefined, missing = "Not yet measured") {
+export function hubHistoryLabel(profile: FleetServiceProfile | undefined, missing = "Not yet measured", runtime = false) {
   if (!profile || !Number.isFinite(profile.observedHours) || profile.observedHours <= 0) {
     return missing + " · 0 h observed";
   }
   const hours = profile.observedHours < .1 ? "<0.1" : String(+profile.observedHours.toFixed(1));
   const availability = Number.isFinite(profile.availability)
-    ? Math.round(profile.availability * 100) + "% available" : "Unavailable";
+    ? Math.round(profile.availability * 100) + (runtime ? "% runtime" : "% available") : "Unavailable";
   return availability + " · " + hours + " h observed";
 }
 
@@ -104,13 +104,13 @@ export function hubPlan(online: string[], hubs: string[], perDevice: number) {
   return { total, links, isolated, available: available.length };
 }
 
-// Only rank observed peers. A local running service is a useful fallback
-// because the observer has no peer measurements of itself.
+// Always On is a prior while history is sparse. Once other devices have
+// enough evidence, hold this machine to the same standard as every peer.
 function score(candidate: HubCandidate): number {
   if (!candidate.online || !candidate.computer) return 0;
-  if (candidate.localService) return .55;
   const p = candidate.profile;
-  if (!p || p.observedHours < 6 || p.availability < .8) return 0;
+  if (!p || p.observedHours < 6) return candidate.localService ? .55 : 0;
+  if (p.availability < .8) return 0;
   const stability = p.observedHours / (p.observedHours + 6 * p.disconnects);
   const latency = p.averageLatencyMs == null ? .5 : 100 / (100 + p.averageLatencyMs);
   const throughput = p.throughputMbps == null ? .5 : Math.min(1, p.throughputMbps / 100);

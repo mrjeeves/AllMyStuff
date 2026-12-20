@@ -46,7 +46,8 @@
   const reading = $derived(!history && !failed);
   const missing = $derived(reading ? "Checking…" : failed ? "Unavailable" : "Not yet measured");
 
-  // Read this node's existing seven-day observations. No probes to fleet devices.
+  const observers = $derived(history?.selfObservers);
+  // The node caches on-demand observer replies across local refreshes.
   $effect(() => {
     if (!open || !owner) return;
     let stopped = false;
@@ -89,7 +90,9 @@
       const computer = !!node && !app.isKvm(node) &&
         deviceCategory(node.summary?.os, node.summary?.product, node.label) === "Computers";
       return { id, mode: mode(id), online: full.links.has(id), computer,
-        localService: self && !!app.serviceInfo?.running, profile: profiles.get(id),
+        localService: self && !!app.serviceInfo?.running,
+        // Running AMS locally does not prove that a peer could reach it.
+        profile: self && observers === 0 ? undefined : profiles.get(id),
         disconnectHours: history?.disconnectHours?.[id] };
     });
     const plan = new Set(recommendHubs(candidates, requested ?? links));
@@ -209,7 +212,7 @@
               {#each host as {id, member} (id)}
                 <HubCard device={member.device} name={memberName(member)} selected={configure && picked.has(id)}
                   before={current.links.get(id)} after={proposal?.links.get(id)}
-                  mode={mode(id)} disabled={busy} evidence={configure ? hubHistoryLabel(profiles.get(id), missing) : undefined}
+                  mode={mode(id)} disabled={busy} evidence={configure ? hubHistoryLabel(profiles.get(id), missing, app.isMe(id) && observers === 0) : undefined}
                   choose={configure && owner ? value => edits[id] = value : undefined} />
               {/each}
             </div>
@@ -283,7 +286,17 @@
       </div>
       {#if owner}
         <p>Auto picks reliable computers as you edit. Always pins a hub. Never excludes it.</p>
-        <p class="note">Availability is measured from this device over the past seven days. This device can qualify through Always On.</p>
+        <p class="note">
+          Availability covers the last seven days.
+          {#if observers}
+            {observers === 1 ? "One fleet device measured this computer." : observers + " fleet devices measured this computer."}
+            Overlapping hours count once.
+          {:else if observers === 0}
+            This computer shows local AMS runtime until another fleet device reports how often it could connect.
+          {:else}
+            This computer can qualify through Always On while measurements are pending.
+          {/if}
+        </p>
         {#if failed}<p role="status">{history ? "Showing the last available connection history." : "History unavailable. You can still pin hubs with Always."}</p>{/if}
       {/if}
       {@render deviceCards(true)}

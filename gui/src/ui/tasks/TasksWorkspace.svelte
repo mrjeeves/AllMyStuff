@@ -345,10 +345,10 @@
     {/each}
   </nav>
   <div class="meshes">
-    <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
+    <button class="chip net" aria-label={pages.networking} title={pages.networking} aria-current={page === "networking" ? "page" : undefined}
       aria-expanded={app.netMenuOpen} aria-haspopup="menu"
       onclick={() => app.netMenuOpen = !app.netMenuOpen}>
-      <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
+      <Icon name="mesh" /><span>{pages.networking}<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
       <Icon name="next" size={14} />
     </button>
     {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}

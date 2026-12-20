@@ -40,6 +40,7 @@
     onThisWindowResize,
     openVideoWindow,
     sendInput,
+    sendVideoFeedback,
     setApplicationWindowSize,
     setMacRelativePointerCapture,
     toolboxResizeWindow,
@@ -520,8 +521,16 @@
     let unwatch: (() => void) | undefined;
     let unwatchStatus: (() => void) | undefined;
 
+    // Send the same viewer reports as the main console, including when
+    // nothing changed on screen. Watched call streams have their own lease.
+    let feedbackTick = 0;
+    let jpegFails = 0;
     const fpsTimer = setInterval(() => {
       fps = frameCount;
+      if (ownsRoute && ++feedbackTick % 2 === 0) {
+        void sendVideoFeedback(route, fps, jpegFails, Number(!!pendingJpeg));
+        jpegFails = 0;
+      }
       frameCount = 0;
       recvMbps = (inBytes * 8) / 1e6;
       inBytes = 0;
@@ -580,7 +589,7 @@
             paint(bmp.width, bmp.height, (ctx) => ctx.drawImage(bmp, 0, 0));
             bmp.close();
           } catch {
-            // A torn frame decodes as nothing; the next one stands alone.
+            jpegFails++;
           }
         }
       } finally {

@@ -210,6 +210,10 @@ pub const FEATURE_MEDIA_LANES: &str = "media-lanes";
 /// contract.
 pub const FEATURE_PACED_VIDEO: &str = "paced-video-v1";
 
+/// All remote desktop viewers, including standalone popouts, send periodic
+/// VideoFeedback. A host can therefore time out even a missing first report.
+pub const FEATURE_VIEWER_FEEDBACK: &str = "viewer-feedback-v1";
+
 /// Feature tag a node advertises in [`NodeProfile::features`] when it is a
 /// **KVM appliance** (a NanoKVM-class device): it captures a target machine's
 /// HDMI and injects USB-HID into it, and it carries its own web UI as a

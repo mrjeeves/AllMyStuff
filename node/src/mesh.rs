@@ -99,6 +99,7 @@ mod toolbox_mesh;
 mod fleetfiles_sync;
 mod inventory_cache;
 mod management;
+mod viewers;
 pub(crate) fn managed_network(id: &str) -> bool {
     management::reserved(id)
 }
@@ -360,7 +361,7 @@ pub struct Mesh {
     /// two downloads and two relaunches of the shared backend.
     self_update_inflight: AtomicBool,
     /// When each outbound route offer was first seen still-unanswered by the
-    /// reaper sweep ([`Mesh::spawn_offer_reaper`]). An offer has no deadline
+    /// reaper sweep ([`Mesh::spawn_route_reaper`]). An offer has no deadline
     /// in the wire protocol and the session is clock-free, so this is where
     /// "awaiting accept" gets its timer; entries leave when the route stops
     /// being an outbound `Offered`.
@@ -1976,6 +1977,7 @@ struct LocalClaimRepair {
 
 struct State {
     session: Option<Session>,
+    viewers: viewers::Viewers,
     inventory_cache: inventory_cache::InventoryCache,
     /// Primary network — the fallback for route control/media when we don't
     /// yet know which network a peer is on.
@@ -2498,6 +2500,7 @@ impl Mesh {
             room_scopes: Mutex::new(HashMap::new()),
             state: Mutex::new(State {
                 session: None,
+                viewers: Default::default(),
                 network: None,
                 networks: Vec::new(),
                 wire_networks: HashMap::new(),
@@ -3735,7 +3738,8 @@ impl Mesh {
         // Offers need a deadline: a route offered to a machine whose
         // AllMyStuff app died (daemon still up, so it looks present) used to
         // sit "awaiting accept" forever — a black console with no error.
-        self.spawn_offer_reaper();
+        // The same sweep also retires active streams whose viewers disappeared.
+        self.spawn_route_reaper();
 
         // A room is live consent, not a durable relationship. Its membership
         // lease is refreshed by the joined room window; a crashed/closed UI
@@ -3786,6 +3790,7 @@ impl Mesh {
                 // Stream ended: the daemon died or dropped the socket. Say
                 // so, then go re-subscribe — this loop *is* the retry.
                 tracing::warn!("mesh: daemon event stream ended — reconnecting");
+                mesh.reap_viewers(true).await;
                 mesh.emit_status("disconnected", None);
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
@@ -3822,6 +3827,7 @@ impl Mesh {
             let mut st = self.state.lock();
             st.client_id = Some(client_id);
             st.session = Some(Session::new(me.clone()));
+            st.viewers = Default::default();
             st.inventory_cache = Default::default();
             st.kvm_power_requests.clear();
             st.profile = Some(profile.clone());
@@ -4013,14 +4019,14 @@ impl Mesh {
         self.cec_sweep_stale_asking_room().await;
     }
 
-    /// Sweep outbound route offers nobody has answered and expire them to
+    /// Reap abandoned desktop streams and unanswered offers. Expire offers to
     /// `Rejected` with a reason the UI can show. The wire has no offer
     /// deadline and the session is deliberately clock-free, so the timer
     /// lives here. An offer still unanswered after dispatch flips to rejected.
     /// A cold link has a separate delivery deadline before this clock starts. A
     /// late `Accept` after expiry is harmless (the route reads rejected
     /// here; re-connecting mints a fresh route id).
-    fn spawn_offer_reaper(self: &Arc<Self>) {
+    fn spawn_route_reaper(self: &Arc<Self>) {
         const SWEEP: std::time::Duration = std::time::Duration::from_secs(5);
         let mesh = Arc::downgrade(self);
         crate::spawn(async move {
@@ -4036,6 +4042,7 @@ impl Mesh {
                     };
                     expire_delivered_offers(session, &mut delivered, Instant::now())
                 };
+                mesh.reap_viewers(false).await;
                 if !expired.is_empty() {
                     for id in &expired {
                         tracing::warn!(
@@ -4446,6 +4453,7 @@ impl Mesh {
                     allmystuff_protocol::FEATURE_FILES.to_string(),
                     allmystuff_protocol::FEATURE_ROOMS.to_string(),
                     allmystuff_protocol::FEATURE_CHAT.to_string(),
+                    allmystuff_protocol::FEATURE_VIEWER_FEEDBACK.to_string(),
                     allmystuff_protocol::FEATURE_SITES.to_string(),
                     FEATURE_FLEET_STORAGE_DEFAULTS.to_string(),
                     crate::smb_drives::FEATURE.to_string(),
@@ -5861,10 +5869,13 @@ impl Mesh {
                             };
                             let effects = {
                                 let mut st = self.state.lock();
-                                st.session
-                                    .as_mut()
-                                    .map(|s| s.handle(NodeId::from(from.as_str()), msg))
-                                    .unwrap_or_default()
+                                let State {
+                                    session, viewers, ..
+                                } = &mut *st;
+                                let Some(session) = session else { return };
+                                let effects = session.handle(NodeId::from(from.as_str()), msg);
+                                viewers.observe(session, &effects, Instant::now());
+                                effects
                             };
                             self.process_effects(effects).await;
                             if let Some(route_id) = handled_route_id.as_deref() {
@@ -9627,7 +9638,7 @@ impl Mesh {
         for r in records {
             let canonical = crate::cec::pubkey_part(&r.node).to_string();
             let network = allmystuff_cec_protocol::network_id_for_number(&r.number);
-            let reachable = self.cec_reachable_set(&network).await;
+            let reachable = self.reachable_set(&network).await;
             let online = reachable.contains(&canonical);
             if online != r.online {
                 self.cec.set_customer_online(&canonical, online);
@@ -9753,17 +9764,9 @@ impl Mesh {
         Ok(())
     }
 
-    /// Whether `canonical` (bare pubkey) is currently a peer on `network_id`,
-    /// per the daemon's `PeersList` — the live-reachability check behind a stored
-    /// customer's online dot. A daemon error or a network we've left reads as
-    /// offline (best-effort; the row stays, it just shows unreachable).
-    /// The set of canonical (bare-pubkey) ids **connected** on `network_id`
-    /// right now. "Reachable" is the `active`/`shelved` cut the graph reads
-    /// online from — an offline / sighted / handshaking row is a peer the
-    /// daemon remembers, not one a technician can reach, so it must not read as
-    /// online. (The old per-id check ignored status, so a still-listed but
-    /// offline customer read "online" until the app restarted.)
-    async fn cec_reachable_set(&self, network_id: &str) -> std::collections::HashSet<String> {
+    /// Canonical IDs with a live daemon link on this network. A remembered
+    /// peer (sighted, handshaking or offline) is not proof of reachability.
+    async fn reachable_set(&self, network_id: &str) -> std::collections::HashSet<String> {
         let mut set = std::collections::HashSet::new();
         let Ok(resp) = self
             .client
@@ -10810,8 +10813,14 @@ impl Mesh {
                             matches!(
                                 r.state,
                                 RouteState::Offered | RouteState::Incoming | RouteState::Active
-                            ) && (matches!(r.route.media, MediaKind::Display | MediaKind::Video)
-                                || is_mapped_drive_route(&r.route))
+                            ) && (matches!(
+                                r.route.media,
+                                MediaKind::Display
+                                    | MediaKind::Video
+                                    | MediaKind::Audio
+                                    | MediaKind::Input
+                                    | MediaKind::Clipboard
+                            ) || is_mapped_drive_route(&r.route))
                         });
                     if successor_is_live {
                         tracing::warn!(

@@ -3,6 +3,8 @@
   import { app } from "../../store.svelte";
   import { isTauri } from "../../tauri";
   import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
+  import JoinVenues from "./JoinVenues.svelte";
+  import FleetVenueReview from "../settings/FleetVenueReview.svelte";
   import Icon from "./Icon.svelte";
   import { connectionType } from "../../fleet-hubs";
   import { fleetLabel } from "../../claim-destinations";
@@ -19,7 +21,22 @@
   let busy = $state(false);
   let newVenue = $state<Venue | null>(null);
   let joinId = $state("");
-  let joinVenue = $state(PUBLIC_VENUE_ID);
+  let chosen = $state<string[] | null>(null);
+  const selected = $derived(chosen ?? app.venues.map(v => v.id));
+  const invite = $derived(joinId.includes("#"));
+  type Mesh = (typeof app.meshRows)[number];
+  const rows = $derived(app.meshRows.filter(m => !m.key.startsWith("amsclaim-")).map(mesh => ({
+    mesh, ids: app.meshVenuesForRow(mesh).map(v => v.id),
+  })));
+  const listed = $derived(rows.filter(r => !r.mesh.local && (r.mesh.fleet || r.ids.length)));
+  type Copy = { key: string; venue: string };
+  let hovered = $state<Copy | null>(null);
+  let unlocking = $state<Copy | null>(null);
+  let fleetChange = $state("");
+  const fleet = $derived(rows.find(r => r.mesh.fleet));
+  const fleetVenues = $derived(app.venues.filter(v => fleet?.ids.includes(v.id)));
+  // Invalidate the review if the owner, fleet, venue or selection changes.
+  const fleetVersion = $derived(JSON.stringify([app.localId, fleet?.mesh.key, app.isFleetOwner, fleetVenues]));
   let importInput = $state<HTMLInputElement>();
   // Until the roster arrives, a fleet mesh could look like an ordinary mesh.
   const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
@@ -39,6 +56,8 @@
   });
 
   function manage(kind: Kind) {
+    unlocking = hovered = null;
+    fleetChange = "";
     managing[kind] = !managing[kind];
     editors[kind] = null;
   }
@@ -50,6 +69,8 @@
 
   async function run(action: () => Promise<unknown>) {
     if (busy) return;
+    unlocking = hovered = null;
+    fleetChange = "";
     busy = true;
     try { await action(); }
     finally { busy = false; }
@@ -57,9 +78,9 @@
 
   async function join() {
     if (!ready) return;
-    if (await app.joinNetwork(joinId, [joinVenue])) {
+    if (await app.joinNetwork(joinId, selected)) {
       joinId = "";
-      joinVenue = PUBLIC_VENUE_ID;
+      chosen = null;
       app.toast("info", "Mesh joined");
     }
   }
@@ -81,30 +102,28 @@
 {/snippet}
 
 {#snippet controls(kind: Kind, id: string, name: string, enabled: boolean, change: () => Promise<void>,
-  protection: "local" | "fleet" | "builtin" | null)}
+  protection: "local" | "builtin" | null)}
   <div class="controls">
-    {#if !managing[kind] && protection !== "fleet"}
+    {#if !managing[kind]}
       <button class="toggle" role="switch" aria-checked={enabled} aria-label={name + " " + kind}
         disabled={busy || !ready} onclick={() => run(change)}>
         <span class:on={enabled}>{enabled ? "On" : "Off"}</span><i></i>
       </button>
     {:else}
-      <span class:on={enabled}>{protection === "fleet" && enabled ? "Joined" : enabled ? "On" : "Off"}</span>
-      {#if managing[kind]}
-        {#if !protection}
-          <button class="icon trash" title={"Remove " + name} aria-label={"Remove " + name + " " + kind}
-            disabled={busy || !ready} onclick={() => edit(kind, id, true)}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
-          </button>
-        {/if}
-        {#if protection !== "local"}
-          {@const title = protection === "fleet" ? "Open Fleet settings" : name + " " + kind + " settings"}
-          <button class="icon" {title} aria-label={title} disabled={busy || !ready}
-            aria-expanded={protection === "fleet" ? undefined : editors[kind]?.id === id && !editors[kind]?.remove}
-            onclick={() => protection === "fleet" ? app.openSettings("fleet") : edit(kind, id, false)}>
-            <Icon name="settings" size={16}/>
-          </button>
-        {/if}
+      <span class:on={enabled}>{enabled ? "On" : "Off"}</span>
+      {#if !protection}
+        <button class="icon trash" title={"Remove " + name} aria-label={"Remove " + name + " " + kind}
+          disabled={busy || !ready} onclick={() => edit(kind, id, true)}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>
+        </button>
+      {/if}
+      {#if protection !== "local"}
+        {@const title = name + " " + kind + " settings"}
+        <button class="icon" {title} aria-label={title} disabled={busy || !ready}
+          aria-expanded={editors[kind]?.id === id && !editors[kind]?.remove}
+          onclick={() => edit(kind, id, false)}>
+          <Icon name="settings" size={16}/>
+        </button>
       {/if}
     {/if}
   </div>
@@ -122,6 +141,94 @@
   </div>
 {/snippet}
 
+{#snippet meshRow(mesh: Mesh, ids: string[], venue?: Venue)}
+  {@const id = venue?.id ?? ""}
+  {@const rowId = JSON.stringify([mesh.configId, id])}
+  {@const prefs = app.switchesFor(mesh)}
+  {@const scoped = !!venue && !mesh.fleet}
+  {@const assigned = ids.includes(id)}
+  {@const enabled = venue ? assigned && (mesh.fleet || (!prefs.paused && !prefs.off.includes(id))) : mesh.on}
+  {@const locked = scoped && assigned && !prefs.unlocked.includes(id)}
+  {@const related = locked && hovered?.key === mesh.key && hovered.venue !== id}
+  {@const pending = unlocking?.key === mesh.key && unlocking.venue === id}
+  {@const reviewId = mesh.fleet ? JSON.stringify([fleetVersion, venue]) : ""}
+  <article class="mesh" class:muted={!enabled} class:locked class:related
+    class:dim={venue && !app.isVenueActive(id)} aria-label={mesh.label}>
+    <div class="row">
+      <span class="symbol" class:fleet={mesh.fleet}>
+        <Icon name={mesh.local ? "device" : mesh.fleet ? "sharing" : "mesh"} size={17}/>
+      </span>
+      <div class="title">
+        <strong title={mesh.label}>{mesh.label}</strong>
+        {#if mesh.local}<p>Local discovery and claiming</p>
+        {:else if !venue}<p>Custom servers</p>
+        {:else if mesh.fleet}<p>{ids.length ? "Private fleet mesh" : "Custom fleet servers"}</p>
+        {:else if !app.isVenueActive(id)}<p>Venue paused</p>{/if}
+      </div>
+      {#if mesh.fleet && venue}
+        <div class="controls" class:restricted={!app.isFleetOwner} title={app.isFleetOwner ? "Change this venue for your whole fleet" : "Owners only"}>
+          {#if !app.isFleetOwner}<Icon name="lock" size={15}/>{/if}
+          <button class="toggle" role="switch" aria-checked={enabled} aria-label={mesh.label + " at " + venue.label}
+            disabled={busy || !ready || !app.isFleetOwner || !app.networkConfig(mesh.configId)}
+            onclick={() => {
+              unlocking = null;
+              fleetChange = fleetChange === reviewId ? "" : reviewId;
+            }}>
+            <span class:on={enabled}>{enabled ? "On" : "Off"}</span><i></i>
+          </button>
+        </div>
+      {:else if mesh.fleet}
+        <span class="on">Joined</span>
+      {:else}
+        {#if scoped && !managing.mesh}
+          {@const title = locked ? "Sync Lock is on. Locked copies of this mesh switch together." : "Turn on Sync Lock. This venue will match the other locked switches."}
+          <button class="icon sync" class:linked={locked} aria-pressed={locked} {title}
+            aria-label={"Sync Lock for " + mesh.label + " at " + venue?.label} disabled={busy || !ready}
+            onmouseenter={() => hovered = {key:mesh.key, venue:id}} onmouseleave={() => hovered = null}
+            onfocus={() => hovered = {key:mesh.key, venue:id}} onblur={() => hovered = null}
+            onclick={() => {
+              fleetChange = "";
+              if (locked) unlocking = pending ? null : {key:mesh.key, venue:id};
+              else void run(() => app.changeMeshVenue(mesh.key, id, "lock"));
+            }}>
+            <Icon name={locked ? "lock" : "unlock"} size={15}/>
+          </button>
+        {/if}
+        {@render controls("mesh", rowId, mesh.label, enabled, () => scoped
+          ? app.changeMeshVenue(mesh.key, id, "toggle") : app.toggleNetworkEnabled(mesh.configId, !mesh.on), mesh.local ? "local" : null)}
+      {/if}
+    </div>
+    {#if pending && locked}
+      <div class="panel confirm">
+        <strong>Unlock at {venue?.label}?</strong>
+        <p>This device could stay visible here when you turn off {mesh.label} elsewhere.</p>
+        <button class="btn small" disabled={busy} onclick={() => unlocking = null}>Cancel</button>
+        <button class="btn primary small" disabled={busy || !ready}
+          onclick={() => run(() => app.changeMeshVenue(mesh.key, id, "unlock"))}>Unlock</button>
+      </div>
+    {:else if ready && mesh.fleet && venue && app.isFleetOwner && fleetChange === reviewId}
+      <div class="review-area">
+        {#if enabled && ids.length === 1}
+          <strong role="status">Keep one Fleet Venue on. Turn on another venue before removing {venue.label}.</strong>
+          <button class="btn small" onclick={() => fleetChange = ""}>Got it</button>
+        {:else}
+          <FleetVenueReview removed={enabled ? [venue] : []} added={enabled ? [] : [venue]} replacing={!ids.length}
+            cancel={() => fleetChange = ""}
+            proceed={() => run(() => app.setNetworkVenues(mesh.configId, enabled ? ids.filter(v => v !== id) : [...ids, id]))} />
+        {/if}
+      </div>
+    {:else if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === rowId}
+      <div class="panel">
+        {#if editors.mesh.remove}
+          {@render confirm("mesh", mesh.label, "This device will forget this mesh at every venue. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
+        {:else}
+          {#key mesh.on}<MeshSettings {mesh} />{/key}
+        {/if}
+      </div>
+    {/if}
+  </article>
+{/snippet}
+
 <div class="columns">
   <section class="join" class:wide={!canShowClaim} aria-label="Join a mesh">
     <header>
@@ -134,14 +241,12 @@
         <input placeholder="Enter a name or paste an invite" bind:value={joinId} disabled={busy}
           autocomplete="off" spellcheck={false} autocapitalize="none" />
       </label>
-      <label>Venue
-        <select aria-label="Venue for new mesh" bind:value={joinVenue} disabled={busy}>
-          {#each app.venues as venue (venue.id)}<option value={venue.id}>{venue.label}</option>{/each}
-        </select>
-      </label>
-      <button class="btn primary" disabled={busy || !ready}>Join mesh</button>
+      <button class="btn primary" disabled={busy || !ready || (!invite && !selected.some(id => app.venueById(id) && app.isVenueActive(id)))}>Join mesh</button>
+      {#if !invite}
+        <JoinVenues bind:ids={() => selected, ids => chosen = ids} disabled={busy} />
+      {/if}
     </form>
-    <p>Invites include the venue. Leave the name blank to create a mesh with a generated name.</p>
+    <p>{invite ? "This invite supplies its own venues." : "Your device will be visible on this mesh at the selected venues. Leave the name blank to generate one."}</p>
   </section>
 
   {#if canShowClaim}
@@ -151,37 +256,63 @@
     </section>
   {/if}
 
-  <section aria-label="Meshes">
+  <section aria-label="Venues" class="venues">
     <header>
-      <h2><Icon name="mesh" size={20}/>Meshes <span>{app.meshRows.length}</span></h2>
-      {@render manageButton("mesh")}
+      <h2><Icon name="sites" size={20}/>Venues &amp; meshes</h2>
+      <button class="btn small" aria-expanded={!!newVenue} onclick={() => {
+        newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
+      }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
     </header>
-    <p>Devices on the same mesh can find each other at a shared venue.</p>
-    {#each app.meshRows as mesh (mesh.key)}
-      {@const detail = mesh.local ? "Local discovery and claiming" : mesh.fleet ? "Private fleet mesh" :
-        app.venuesForNetwork(mesh.key).map(v => v.label).join(", ") || "Custom servers"}
-      <article class:muted={!mesh.on}>
-        <div class="row">
-          <span class="symbol" class:fleet={mesh.fleet}><Icon name={mesh.local ? "device" : mesh.fleet ? "sharing" : "mesh"}/></span>
-          <div class="title"><strong>{mesh.label}</strong><p title={detail}>{detail}</p></div>
-          {@render controls("mesh", mesh.configId, mesh.label, mesh.on, () => app.toggleNetworkEnabled(mesh.configId, !mesh.on),
-            mesh.local ? "local" : mesh.fleet ? "fleet" : null)}
+    <div class="tools">
+      {@render manageButton("venue")}
+      {@render manageButton("mesh")}
+    </div>
+    {#each rows.filter(r => !r.ids.length && !r.mesh.fleet) as {mesh,ids} (mesh.key)}
+      {@render meshRow(mesh, ids)}
+    {/each}
+    {#if newVenue}
+      <div class="panel"><VenueSettings venue={newVenue} creating onClose={() => newVenue = null} /></div>
+    {/if}
+    {#each app.venues as venue (venue.id)}
+      {@const builtin = !!venue.builtin || venue.id === PUBLIC_VENUE_ID}
+      {@const enabled = app.isVenueActive(venue.id)}
+      {@const assigned = listed.filter(r => r.ids.includes(venue.id))}
+      {@const count = assigned.filter(({mesh}) => mesh.fleet || (!app.switchesFor(mesh).paused && !app.switchesFor(mesh).off.includes(venue.id))).length}
+      <article class="venue" class:paused={!enabled}>
+        <div class="row venue-title">
+          <span class="symbol"><Icon name="sites"/></span>
+          <div class="title"><strong title={venue.label}>{venue.label}</strong>
+            <p>{listed.length ? count + " of " + listed.length + " on" : "No meshes"}</p>
+          </div>
+          {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
         </div>
-        {#if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === mesh.configId}
+        {#if editors.venue?.id === venue.id}
           <div class="panel">
-            {#if editors.mesh.remove}
-              {@render confirm("mesh", mesh.label, "This device will forget the mesh. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
+            {#if editors.venue.remove && !builtin}
+              {#if assigned.length}
+                <p>Move or leave the meshes using this venue before removing it.</p>
+                <button class="btn small" onclick={() => editors.venue = null}>Close</button>
+              {:else}
+                {@render confirm("venue", venue.label, "Remove this venue from this device.", () => app.deleteVenue(venue.id))}
+              {/if}
             {:else}
-              {#key mesh.on}<MeshSettings {mesh} />{/key}
+              <VenueSettings {venue} onClose={() => editors.venue = null} />
             {/if}
           </div>
         {/if}
+        {#if listed.length}
+          <div class="nested">
+            {#each listed as {mesh,ids} (mesh.key)}
+              {@render meshRow(mesh, ids, venue)}
+            {/each}
+          </div>
+        {/if}
       </article>
-    {:else}
-      <p>No meshes configured on this device.</p>
     {/each}
+    <p class="foot">Sync Lock links matching mesh switches. A venue switch pauses discovery on this device. Only owners can change Fleet Venues.</p>
   </section>
 
+  <div class="stack">
   <section class="fleet-overview" aria-label="Fleet">
     <header>
       <h2><Icon name="sharing" size={20}/>Fleet</h2>
@@ -202,50 +333,38 @@
     {/if}
   </section>
 
-  <section aria-label="Venues" class="venues">
-    <header>
-      <h2><Icon name="sites" size={20}/>Venues <span>{app.venues.length}</span></h2>
-      <button class="btn small" aria-expanded={!!newVenue} onclick={() => {
-        newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
-      }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
-      {@render manageButton("venue")}
-    </header>
-    <p>Venues are virtual places where devices meet and signal to each other.</p>
-    {#if newVenue}
-      <div class="panel"><VenueSettings venue={newVenue} creating onClose={() => newVenue = null} /></div>
-    {/if}
-    {#each app.venues as venue (venue.id)}
-      {@const builtin = !!venue.builtin || venue.id === PUBLIC_VENUE_ID}
-      {@const enabled = app.isVenueActive(venue.id)}
-      {@const names = app.meshRows.filter(m => !m.local && app.venuesForNetwork(m.key).some(v => v.id === venue.id)).map(m => m.label).join(", ")}
-      <article class:muted={!enabled}>
-        <div class="row">
-          <span class="symbol"><Icon name="sites"/></span>
-          <div class="title"><strong>{venue.label}</strong><p title={names}>{names || "No meshes assigned"}</p></div>
-          {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
-        </div>
-        {#if editors.venue?.id === venue.id}
-          <div class="panel">
-            {#if editors.venue.remove && !builtin}
-              {@render confirm("venue", venue.label, "Meshes using only this venue will reconnect through Public (MyOwnMesh).", async () => {
-                await app.deleteVenue(venue.id);
-                if (joinVenue === venue.id) joinVenue = PUBLIC_VENUE_ID;
-              })}
-            {:else}
-              <VenueSettings {venue} onClose={() => editors.venue = null} />
-            {/if}
-          </div>
-        {/if}
-      </article>
-    {/each}
-  </section>
-
   {#if !app.browserWorkspace && app.backendConnected && (app.myFleetRole==="owner" || app.myFleetRole==="manager")}
     {#key app.localId + ":" + app.ownedFleet?.key}<ManagerMeshes/>{/key}
   {/if}
+  </div>
 </div>
 
 <style>
+  .review-area { padding:0 .75em .2em; }
+  .review-area>strong { display:block; line-height:1.5; font-size:.9em; margin:.4em 0; color:var(--c-venue-ink); }
+  .review-area>button { margin-bottom:.55em; }
+  .stack { display:grid; grid-template-columns:minmax(0,1fr); gap:1.1em; min-width:0; }
+  .tools { display:flex; gap:.5em; flex-wrap:wrap; margin:.75em 0 1em; }
+  .venue { background:var(--surface-2); }
+  .venue-title { font-size:1.04em; }
+  .paused .venue-title .symbol { color:var(--ink-soft); }
+  .mesh { --color:var(--accent-ink); }
+  .nested { padding:0 .62em .62em; }
+  .mesh .row { gap:.65em; padding:.55em .74em; transition:opacity .2s; }
+  .mesh.dim>.row { opacity:.7; }
+  .mesh.muted .title strong { color:var(--ink-soft); }
+  .mesh.locked { border-color:color-mix(in srgb,var(--accent-ink) 29%,var(--line)); }
+  .mesh.related { filter:grayscale(1); animation:linked 3.4s ease-in-out infinite; }
+  .sync.linked { color:var(--accent-ink); background:var(--accent-soft); border-color:transparent; }
+  .sync.linked:hover { border-color:currentColor; }
+  .venues .foot { font-size:.84em; margin:.85em 0 0; }
+  @keyframes linked {
+    0%,100% { box-shadow:0 0 0 1px #ffffff29; opacity:.7; }
+    50% { box-shadow:0 0 0 2px #ffffff85,0 0 12px #ffffff25; opacity:1; }
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .mesh.related { animation:none; outline:2px solid var(--ink-soft); }
+  }
   .claim { display:grid; grid-template-columns:minmax(0,1fr); gap:.35em; align-content:start; }
   .identity { display:flex; align-items:center; gap:1em; margin-top:.85em; padding:1em;
     background:radial-gradient(ellipse at left,color-mix(in srgb,var(--tone) 11%,transparent),transparent 80%),var(--bg);
@@ -266,19 +385,19 @@
       linear-gradient(110deg,var(--surface),var(--surface-2)); }
   header,h2,.row,.controls,.toggle { display:flex; align-items:center; gap:.65em; }
   header { flex-wrap:wrap; gap:.5em; }
-  header button[aria-pressed=true] { border-color:var(--accent); color:var(--accent-ink); }
+  .tools button[aria-pressed=true] { border-color:var(--accent); color:var(--accent-ink); }
   h2 { flex:1; gap:.5em; white-space:nowrap; }
   h2 :global(svg) { color:var(--color); }
-  h2 span { color:var(--ink-soft); font-weight:500; font-size:.77em; }
   p { margin:0; font-size:.92em; line-height:1.45; color:var(--ink-soft); }
   section>p { margin:.55em 0 1.15em; }
-  form { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) auto; align-items:end; gap:1em; margin:1em 0 .64em; }
+  form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:1em; margin:1em 0 .64em; }
   label { display:grid; min-width:0; gap:.45em; font-weight:600; }
-  input:not([type=file]),select,form button { height:2.9em; font:inherit; }
-  input:not([type=file]),select { width:100%; min-width:0; font-weight:400; padding:0 .85em; border:1px solid var(--line-strong);
+  input:not([type=file]),form button { height:2.9em; font:inherit; }
+  input:not([type=file]) { width:100%; min-width:0; font-weight:400; padding:0 .85em; border:1px solid var(--line-strong);
     color:var(--ink); background:var(--bg); border-radius:.65em; }
-  input:focus,select:focus { outline:1px solid var(--accent-ink); }
+  input:focus { outline:1px solid var(--accent-ink); }
   form button { padding:0 1.7em; justify-content:center; font-weight:700; }
+  form :global(.choices) { grid-column:1/-1; }
   .join>p { margin:0; }
   article { border:1px solid var(--line); border-radius:.8em; background:var(--bg); }
   article+article,.panel+article { margin-top:.55em; }
@@ -291,6 +410,7 @@
   .title strong,.title p { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .title p { font-size:.86em; margin-top:.18em; }
   .controls { font-size:.9em; color:var(--ink-soft); }
+  .restricted .toggle { pointer-events:none; }
   .toggle { color:inherit; border:none; background:none; padding:.5em 0 .5em .5em; font:inherit; }
   .on { color:var(--ok); }
   .toggle i { width:1.95rem; height:1.08rem; background:var(--surface-2); border-radius:var(--r-pill); border:1px solid var(--line-strong); display:flex; align-items:center; padding:2px; }
@@ -308,17 +428,14 @@
   @container tasks (max-width:57em) {
     .columns { grid-template-columns:minmax(0,1fr); }
   }
-  @container (max-width:43em) {
-    form { grid-template-columns:minmax(0,1fr) auto; }
-    label:first-child { grid-column:1/-1; }
-  }
   @container (max-width:24em) {
     form { grid-template-columns:minmax(0,1fr); gap:.75em; }
   }
   @container tasks (max-width:30em) {
     section,.join { padding:.9em; }
     .venues h2 { flex-basis:100%; }
-    .row { padding:.75em; gap:.5em; }
+    .nested { padding:0 .32em .4em; }
+    .mesh .row,.row { padding:.6em; gap:.5em; }
     .symbol { display:none; }
     .controls { gap:.38em; }
   }

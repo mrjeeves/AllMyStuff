@@ -27,7 +27,7 @@
   <div class="menu-head">Your meshes</div>
 
   {#if app.meshRows.length === 0}
-    <p class="menu-empty">Choose Manage Meshes to join or import a mesh.</p>
+    <p class="menu-empty">Choose Manage Networking to join or import a mesh.</p>
   {/if}
 
   {#each app.meshRows as m (m.key)}
@@ -71,7 +71,7 @@
 
   <div class="menu-foot">
     <button class="btn small wide" onclick={() => { close(); onManage(); }}>
-      <span aria-hidden="true">⚙</span> Manage Meshes
+      <span aria-hidden="true">⚙</span> Manage Networking
     </button>
   </div>
 </div>

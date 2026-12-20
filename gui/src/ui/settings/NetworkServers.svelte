@@ -1,20 +1,38 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import { publicVenue, type ServerSet } from "../../venues";
+  import FleetVenueReview from "./FleetVenueReview.svelte";
   import ServerFields from "./ServerFields.svelte";
 
   let { configId }: { configId: string } = $props();
-  const config = $derived(app.networkConfig(configId));
+  const config = $derived(app.networkConfig(configId) ?? app.disabledNets.find(c => c.id === configId));
   const fleet = $derived(app.isFleetMesh(config));
-  const chosen = $derived(!config ? [] : fleet ? app.fleetVenues(config) : app.venuesForNetwork(config.network_id, config.id));
+  const row = $derived(app.meshRows.find(m => m.configId === configId));
+  const chosen = $derived(row ? app.meshVenuesForRow(row) : []);
   const current = $derived(chosen.map(v => v.id));
   let selection = $state<string[] | null>(null);
   const selected = $derived(selection ?? current);
-  const changed = $derived(fleet && selection !== null &&
+  const changed = $derived(selection !== null &&
     (selected.length !== current.length || selected.some(id => !current.includes(id))));
   let draft = $state<ServerSet | null>(null);
   let busy = $state(false);
   let saved = $state(false);
+
+  const removed = $derived(chosen.filter(v => !selected.includes(v.id)));
+  const changeKey = $derived.by(() => JSON.stringify([configId, config?.signaling, selected, draft,
+    app.venues.filter(v => selected.includes(v.id))]));
+  let reviewing = $state("");
+  const confirming = $derived(fleet && reviewing === changeKey);
+
+  async function submit() {
+    if (fleet && !confirming) {
+      reviewing = changeKey;
+      return;
+    }
+    reviewing = "";
+    if (draft) await save();
+    else await saveVenues(selected);
+  }
 
   function edit() {
     if (!config) return;
@@ -29,7 +47,7 @@
   }
 
   function pick(id: string) {
-    if (!fleet) { void saveVenues([id]); return; }
+    reviewing = "";
     saved = false;
     const next = selected.includes(id) ? selected.filter(v => v !== id) : [...selected, id];
     selection = next.length === current.length && next.every(v => current.includes(v)) ? null : next;
@@ -42,7 +60,7 @@
     try {
       if (await app.setNetworkVenues(configId, ids)) {
         selection = null;
-        saved = fleet;
+        saved = true;
       }
     } finally { busy = false; }
   }
@@ -63,29 +81,30 @@
   <div class="servers" class:fleet>
     {#if fleet}
       <h4>Choose one or more venues</h4>
-      <p>All selected venues serve the same private fleet. Your devices keep their roles and access.</p>
+      <p>These venues apply to every device in your fleet.</p>
       {#if !current.length}<p>This fleet uses custom servers. Saving a selection replaces them.</p>{/if}
     {:else}
-      <h4>Venue</h4>
-      <p>Changing the venue reconnects this mesh.</p>
+      <h4>Choose one or more venues</h4>
+      <p>New venues join the Sync Lock group. Paused venues stay off.</p>
     {/if}
     <div class="choices">
       {#each app.venues as v (v.id)}
         <button class="btn small" aria-pressed={selected.includes(v.id)}
-          disabled={busy || !!draft} onclick={() => pick(v.id)}>
-          {#if fleet && selected.includes(v.id)}<span aria-hidden="true">✓</span>{/if}
-          {v.label}{fleet && !app.isVenueActive(v.id) ? " (off)" : ""}
+          disabled={busy || !!draft || confirming} onclick={() => pick(v.id)}>
+          {#if selected.includes(v.id)}<span aria-hidden="true">✓</span>{/if}
+          {v.label}{!fleet && !app.isVenueActive(v.id) ? " (off)" : ""}
         </button>
       {/each}
     </div>
-    {#if changed}
+    {#if confirming}
+      <FleetVenueReview {removed} added={app.venues.filter(v => selected.includes(v.id) && !current.includes(v.id))}
+        replacing={!!draft || !current.length} cancel={() => reviewing = ""} proceed={submit} />
+    {:else if changed}
       {#if !selected.length}
         <p role="status">Keep at least one venue selected.</p>
-      {:else if selected.some(id => !app.isVenueActive(id))}
-        <p role="status">Saving turns on the selected venues.</p>
       {/if}
       <div class="choices">
-        <button class="btn primary small" disabled={busy || !selected.length} onclick={() => saveVenues(selected)}>
+        <button class="btn primary small" disabled={busy || !selected.length} onclick={submit}>
           {busy ? "Saving…" : "Save & reconnect"}
         </button>
         <button class="btn small" disabled={busy} onclick={() => selection = null}>Cancel</button>
@@ -94,14 +113,14 @@
       <p>Add more venues in <button class="link" disabled={busy}
         onclick={() => { app.settingsOpen = false; app.openTask("networking"); }}>Networking</button>.</p>
     {/if}
-    <button class="disclose" disabled={busy || changed} aria-expanded={!!draft} onclick={() => draft ? draft = null : edit()}>
+    <button class="disclose" disabled={busy || changed || confirming} aria-expanded={!!draft} onclick={() => draft ? draft = null : edit()}>
       <span aria-hidden="true">{draft ? "▾" : "▸"}</span> Edit servers directly
     </button>
-    {#if draft}
+    {#if draft && !confirming}
       <ServerFields bind:signaling={draft.signaling} bind:stun={draft.stun} bind:turn={draft.turn} />
       <div class="choices">
         <button class="btn small" disabled={busy} onclick={() => draft = publicVenue()}>Reset to MyOwnMesh defaults</button>
-        <button class="btn primary small" disabled={busy} onclick={save}>{busy ? "Saving…" : "Save & reconnect"}</button>
+        <button class="btn primary small" disabled={busy} onclick={submit}>{busy ? "Saving…" : "Save & reconnect"}</button>
       </div>
     {:else if saved}
       <p role="status">{fleet ? "Saved. Reconnecting your fleet." : "Saved. Reconnecting this mesh."}</p>

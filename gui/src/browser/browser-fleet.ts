@@ -294,14 +294,16 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     }),
   });
 
-  async function rename(name: string) {
-    if (!isOwner() || !credential) throw new Error("Only the fleet owner can rename this fleet.");
-    await save({ ...credential, name: cleanName(name) });
+  async function updateFleet(change: { name: string } | { venue: string }) {
+    if (!isOwner() || !credential) throw new Error("Only the fleet owner can change these settings.");
+    await save({ ...credential, ...change });
     revision++;
     for (const peer of peers) {
       if (allowed(peer.id)) fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
     }
-    publish();
+    // Hand the new servers to authorized members over the existing link.
+    if ("venue" in change) connectFleet();
+    else publish();
   }
 
   function inFleet() {
@@ -623,7 +625,17 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       return undefined;
     },
     start: (name: string) => command(() => found(cleanName(name))),
-    rename: (name: string) => command(() => rename(name)),
+    rename: (name: string) => command(() => updateFleet({ name: cleanName(name) })),
+    setVenues: (config: NetworkConfigFull) => command(async () => {
+      if (!credential?.key || config.network_id !== protocol.network(credential.key)) {
+        throw new Error("The selected fleet has changed.");
+      }
+      const { signaling, stun_servers, turn_servers } = config;
+      const venue = JSON.stringify({ signaling, stun_servers, turn_servers });
+      if (!signaling?.servers?.length || venue.length > 16_384) throw new Error("Check the fleet’s venue servers.");
+      addressFor(config.network_id, venue);
+      await updateFleet({ venue });
+    }),
     setManager: (peer: string, enabled: boolean) => command(() => memberChange(peer, enabled ? "promote" : "demote")),
     remove: (peer: string) => command(() => memberChange(peer, "remove")),
     claim(source: string | ClaimTarget) {

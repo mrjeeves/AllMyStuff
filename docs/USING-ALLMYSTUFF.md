@@ -246,9 +246,13 @@ In the browser, make a manager a member before removing it.
 ### Fleet connections
 
 Your devices can find each other across multiple venues in the same private
-fleet. In **Settings → Fleet → Fleet Venues**, a fleet owner can select one
-or more venues and choose **Save & reconnect**. Add new venues in **Networking**.
-Changing venues preserves membership, roles and access.
+fleet. In **Networking**, an owner can switch the fleet on or off under each
+venue. Review the change and choose **Continue** to apply it across the fleet.
+To change several together, use **Settings → Fleet → Fleet Venues**.
+
+**Turn on a replacement venue before removing the old one.** Devices that
+depend on the old venue may disappear from view and lose remote access.
+The fleet must keep at least one venue. Roles and permissions stay the same.
 
 **Networking** shows your fleet’s current connection type and how many
 devices are online. Owners and managers can also claim devices there.
@@ -724,9 +728,12 @@ stays view-only. Names alone never identify who gets access.
 
 Hover over **Networking** to switch meshes on or off without leaving your
 current page. With the button focused, press ↑ or ↓ to open the switches
-and Escape to close them. Click or tap **Networking** to open the full page.
-At the top, enter a mesh name and choose a venue, paste an invite that
-includes the venue, or choose **Import from file**. To create
+and Escape to close them. Click **Networking** to open the full page.
+On a phone or tablet, tap **Networking** to open the mesh picker. Tap it
+again or choose **Manage Networking** to open the full page.
+At the top, enter a mesh name and select one or more venues. All are
+preselected. Deselect any where you don't want this device to appear.
+You can also paste an invite with its own venues or choose **Import from file**. To create
 a mesh with a generated name, leave the name blank and select **Join mesh**.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.
@@ -736,8 +743,15 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
 - **Fleet** is the private mesh for your personal devices to find each other
   across venues. Use **Overview → Add device** to claim another computer.
 
-Choose **Edit venues** or **Edit meshes** to reveal settings for each
-entry. Open **Settings → Fleet** to manage your own fleet.
+**Venues & meshes** lists each mesh under every venue. Local discovery
+stays separate. A venue switch pauses discovery there on this device
+without changing the saved switches or the fleet's shared settings.
+
+**Sync Lock** starts on for the venues you joined. Hover over a lock to
+see the linked switches. Changing one changes the others for that mesh.
+To switch independently, click the lock and confirm **Unlock**.
+Re-locking follows the linked group. A venue you skipped stays off until
+you opt in. Choose **Edit venues** or **Edit meshes** for advanced settings.
 
 To run your own connection servers, follow the
 [MyOwnMesh hosting guide](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).

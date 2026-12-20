@@ -66,11 +66,24 @@ async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
   return { page, origin, assets, server, button };
 }
 
-test("tapping Networking on the phone goes directly to the page", async t => {
+test("mobile Networking opens the picker first, then the page from either button", async t => {
   const {page, button} = await homeScreen(t);
-  await button("Networking").tap();
-  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
-  assert.equal(await page.getByRole("menu", {name:"Your meshes"}).count(),0);
+  page.setDefaultTimeout(6000);
+  const menu = page.getByRole("menu", {name:"Your meshes"});
+  const networking = button("Networking");
+  const heading = page.getByRole("heading", {name:"Networking",exact:true});
+  await networking.tap();
+  const manage = menu.getByRole("button",{name:"Manage Networking"});
+  await manage.waitFor();
+  assert.equal(await heading.count(),0);
+  await networking.tap();
+  await heading.waitFor();
+  assert.equal(await menu.count(),0);
+  await button("Overview").tap();
+  await networking.tap();
+  await manage.tap();
+  await heading.waitFor();
+  assert.equal(await menu.count(),0);
 });
 
 test("phone naming fits above the keyboard and resumes at Link after leaving Overview", async t => {
@@ -202,6 +215,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   }
   await seedTestFleet(page, false, true);
   await button("Networking").tap();
+  await button("Manage Networking").tap();
   const fleet = page.getByRole("region", {name:"Fleet", exact:true});
   await fleet.getByText("1 of 3 online").waitFor();
   assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
@@ -213,6 +227,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await locked.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
   assert.equal(await settings.locator(".manage, .options .discovery").count(), 0);
   await seedTestFleet(page, true, true);
+  await button("Networking").tap();
   await button("Networking").tap();
   await page.getByRole("region", {name:"Device claiming"}).getByLabel("Remote claim ID").waitFor();
   await openFleet();
@@ -286,6 +301,64 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth));
   await button("Close setup").click();
   await button("Add device").waitFor();
+});
+
+test("Networking remembers an independent venue after reloading the web app", async t => {
+  const { page, button } = await homeScreen(t, {desktop:true});
+  page.setDefaultTimeout(6500);
+  await button("Networking").click();
+  await button("+ Add venue").click();
+  await page.getByLabel("Venue name").fill("Studio");
+  await page.getByLabel("Signaling relay").fill("wss://studio.example");
+  await button("Add venue").click();
+  await page.getByRole("textbox", {name:"Mesh name or invite"}).fill("project-lab");
+  await button("Join mesh").click();
+  const studio = page.getByRole("button",{name:"Sync Lock for project-lab at Studio"});
+  const switches = page.getByRole("switch",{name:"project-lab mesh"});
+  await studio.click();
+  await button("Unlock").click();
+  await switches.first().click();
+  await page.locator('button[role=switch][aria-label="project-lab mesh"][aria-checked=false]').waitFor();
+  await page.reload();
+  await button("Networking").click();
+  await studio.waitFor();
+  assert.equal(await studio.getAttribute("aria-pressed"),"false");
+  assert.equal(await switches.count(),2);
+  assert.equal(await switches.first().getAttribute("aria-checked"),"false");
+  assert.equal(await switches.last().getAttribute("aria-checked"),"true");
+});
+
+test("a browser owner can review Fleet switches without losing the last venue", async t => {
+  const {page, button} = await homeScreen(t,{desktop:true});
+  page.setDefaultTimeout(6500);
+  await button("Add device").click();
+  await page.getByRole("button",{name:/Other device/}).click();
+  await button("Start with just this computer").click();
+  await page.getByLabel("This computer’s name").fill("Office");
+  await page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await button("Start my fleet").click();
+  await button("Done").click();
+  await button("Networking").click();
+  await button("+ Add venue").click();
+  await page.getByLabel("Venue name").fill("Studio");
+  await page.getByLabel("Signaling relay").fill("wss://studio.example");
+  await button("Add venue").click();
+  const studio = page.getByRole("switch",{name:/fleet at Studio/});
+  const pub = page.getByRole("switch",{name:/fleet at Public/});
+  await studio.click();
+  await page.getByText(/Make your fleet discoverable at Studio/).waitFor();
+  assert.equal(await studio.getAttribute("aria-checked"),"false");
+  await button("Continue").click();
+  await page.getByRole("switch",{name:/fleet at Studio/,checked:true}).waitFor();
+  await pub.click();
+  await page.getByText(/may disappear from view/).waitFor();
+  await button("Continue").click();
+  await page.getByRole("switch",{name:/fleet at Public/,checked:false}).waitFor();
+  await page.reload();
+  await button("Networking").click();
+  await studio.click();
+  await page.getByText(/Keep one Fleet Venue on/).waitFor();
+  assert.equal(await pub.getAttribute("aria-checked"),"false");
 });
 
 test("desktop Add device offers a first fleet and keeps discovery open for an existing owner", async t => {

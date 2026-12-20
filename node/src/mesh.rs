@@ -11954,6 +11954,15 @@ impl Mesh {
         self.ownership.fleet_network_id().as_deref() == Some(network)
     }
 
+    /// Same owner check as the Fleet settings roster, including promoted owners.
+    pub(crate) async fn can_edit_fleet_venues(&self) -> bool {
+        self.ownership.is_fleet_owner()
+            || match self.ownership.fleet_network_id() {
+                Some(network) => self.is_fleet_owner_signed(&network).await,
+                None => false,
+            }
+    }
+
     /// Owner-only: re-hand the fleet key — which now carries the fleet-network
     /// venue — to every member, so a venue the owner just changed propagates to
     /// the whole fleet. A no-op for a non-owner: members don't define the venue,
@@ -12187,11 +12196,7 @@ impl Mesh {
         // key-holder — a device the founder granted the owner role is a full
         // owner and must see owner actions (evict, promote, …), not be gated out
         // as a second-class member.
-        let is_owner_flag = self.ownership.is_fleet_owner()
-            || match network.as_deref() {
-                Some(n) => self.is_fleet_owner_signed(n).await,
-                None => false,
-            };
+        let is_owner_flag = self.can_edit_fleet_venues().await;
         let governed_topology = match network.as_deref() {
             Some(n) => self.fleet_governed_topology(n).await.unwrap_or(Value::Null),
             None => Value::Null,

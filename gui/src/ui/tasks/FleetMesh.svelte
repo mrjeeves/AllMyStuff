@@ -5,7 +5,7 @@
   import { app } from "../../store.svelte";
   import { isTauri } from "../../tauri";
   import { decodeInviteVenues } from "../../venue-settings";
-  import { PUBLIC_VENUE_ID } from "../../venues";
+  import JoinVenues from "./JoinVenues.svelte";
   import Icon from "./Icon.svelte";
 
   // Chat and Sharing drill into fleet results. During device discovery,
@@ -15,7 +15,8 @@
   } = $props();
 
   let name = $state("");
-  let venue = $state(PUBLIC_VENUE_ID);
+  let chosen = $state<string[] | null>(null);
+  let venues = $derived(chosen ?? app.venues.map(v => v.id));
   let busy = $state(false);
   let error = $state("");
   let status = $state<HTMLElement>();
@@ -64,7 +65,7 @@
           error = "That mesh is already saved. Choose it above or check Networking.";
           return;
         }
-        if (!await app.joinNetwork(raw, [venue])) {
+        if (!await app.joinNetwork(raw, venues)) {
           error = "Couldn’t join. Check the mesh name or invite and try again.";
           return;
         }
@@ -122,13 +123,9 @@
       {#if name.includes("#")}
         <small>Venue included in the invite</small>
       {:else}
-        <label>Venue
-          <select bind:value={venue} disabled={busy}>
-            {#each app.venues as option (option.id)}<option value={option.id}>{option.label}</option>{/each}
-          </select>
-        </label>
+        <JoinVenues bind:ids={() => venues, ids => chosen = ids} disabled={busy}/>
       {/if}
-      <button class="btn primary" disabled={busy || !ready || !name.trim()}>Join mesh</button>
+      <button class="btn primary" disabled={busy || !ready || !name.trim() || (!name.includes("#") && !venues.some(id => app.venueById(id) && app.isVenueActive(id)))}>Join mesh</button>
     </div>
   </form>
   {#if !finder && mesh && !busy && !error}
@@ -147,7 +144,7 @@
   label,h3 {font-size:.88em;font-weight:600;margin:0}
   .list {max-height:min(31dvh,14em);overflow:auto;border-radius:12px;background:var(--bg);
     border:1px solid var(--line-strong);margin:.55em 0 1em}
-  .row,.note,.divider,.on,.join,.join label {display:flex;align-items:center;gap:.7em}
+  .row,.note,.divider,.on,.join {display:flex;align-items:center;gap:.7em}
   .row {padding:.82em .9em;text-align:left;width:100%;font-size:.94em;color:#53e1ce}
   button.row {background:transparent;border:0;font-family:inherit}
   button.row:disabled {opacity:.65;cursor:wait}
@@ -160,9 +157,7 @@
   .divider {margin-block:1.1em}
   .divider::before,.divider::after {content:"";flex:1;height:1px;background:var(--line-strong)}
   .join {margin-top:12px;justify-content:space-between;flex-wrap:wrap}
-  .join label {flex:1;min-width:min(100%,170px);font-weight:normal;color:var(--ink-soft)}
-  input,select {padding:.7em;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg);color:var(--ink);font:inherit}
+  input {padding:.7em;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg);color:var(--ink);font:inherit}
   input {display:block;margin-top:8px;width:100%;font-weight:400;font-size:1.13em}
-  select {min-width:0;max-width:70%;font-size:.94em;background:var(--surface-2)}
   .note {margin-top:1em}
 </style>

@@ -1822,6 +1822,24 @@ pub async fn dispatch(
                         .into(),
                 );
             }
+            // Both identifiers can target a daemon config. A fleet edit must
+            // unambiguously name this fleet and come from an owner.
+            let config_id = config.get("id").and_then(Value::as_str);
+            if [config_id, target.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|id| mesh.is_fleet_network(id))
+            {
+                if target.as_deref() != config_id || !mesh.can_edit_fleet_venues().await {
+                    return DispatchOut::Err("Only owners can change Fleet Venues.".into());
+                }
+            } else {
+                match disabled.update_transport(&config) {
+                    Ok(true) => return DispatchOut::Json(Value::Null),
+                    Ok(false) => {}
+                    Err(error) => return DispatchOut::Err(error),
+                }
+            }
             let out = sync_after(
                 mesh,
                 daemon_request(client, Request::NetworkUpdate { config }).await,
@@ -2194,6 +2212,9 @@ pub async fn dispatch(
                 return DispatchOut::Err(
                     "Use Fleet manager bridges in Networking to change this mesh.".into(),
                 );
+            }
+            if mesh.is_fleet_network(&network) {
+                return DispatchOut::Err("Use Fleet Venues to change fleet connectivity.".into());
             }
             let enabled: bool = try_arg!(arg(a, "enabled"));
             network_set_enabled(mesh, client, disabled, network, enabled).await

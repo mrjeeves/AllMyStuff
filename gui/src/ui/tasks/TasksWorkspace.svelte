@@ -241,6 +241,17 @@
     app.netMenuOpen = false;
   }
 
+  function openNetworking() {
+    closeMeshes();
+    navigate("networking");
+  }
+
+  function pressNetworking() {
+    meshHover = false;
+    if (isMobile() && !app.netMenuOpen) app.netMenuOpen = true;
+    else openNetworking();
+  }
+
   async function meshKey(event: KeyboardEvent) {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
@@ -376,18 +387,20 @@
   <div class="meshes" role="group" aria-label="Mesh controls"
     onpointerenter={e => { if (e.pointerType !== "touch" && !e.buttons) meshHover = true; }}
     onpointerleave={e => {
+      // Touch sends pointerleave at the end of each tap, including inside the picker.
+      if (e.pointerType === "touch") return;
       meshHover = false;
       if (!e.currentTarget.querySelector(".net-menu :focus-visible")) app.netMenuOpen = false;
     }}
     onfocusout={e => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) closeMeshes(); }}>
     <button bind:this={meshButton} class="chip net" aria-label={pages.networking} aria-current={page === "networking" ? "page" : undefined}
       aria-expanded={app.netMenuOpen} aria-haspopup="menu" aria-keyshortcuts="ArrowUp ArrowDown"
-      onkeydown={meshKey} onclick={() => { meshHover = false; navigate("networking"); }}>
+      onkeydown={meshKey} onclick={pressNetworking}>
       <Icon name="mesh" /><span>{pages.networking}<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
       <Icon name="next" size={14} />
     </button>
     {#if app.netMenuOpen}
-      <div class="mesh-preview"><NetworkMenu onManage={() => navigate("networking")} /></div>
+      <div class="mesh-preview"><NetworkMenu onManage={openNetworking} /></div>
     {/if}
   </div>
   <button class="local" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}

@@ -174,3 +174,43 @@ export function saveInactiveVenues(ids: string[]): void {
     /* ignore */
   }
 }
+
+// Membership, a user's switches and the currently running transport are
+// distinct. A venue master can temporarily mask every route to a mesh.
+export type MeshSwitches = { off: string[]; unlocked: string[]; paused: boolean };
+const SWITCHES_KEY = "ams.mesh-switches.v1";
+
+export function loadMeshSwitches(): Record<string, MeshSwitches> {
+  try {
+    const entries = Object.entries(JSON.parse(localStorage.getItem(SWITCHES_KEY) || "{}") as Record<string, MeshSwitches>);
+    return Object.fromEntries(entries.filter(([, value]) =>
+      value && typeof value.paused === "boolean" &&
+      [value.off, value.unlocked].every(ids => Array.isArray(ids) && ids.every(id => typeof id === "string")),
+    ));
+  } catch { return {}; }
+}
+
+export function saveMeshSwitches(value: Record<string, MeshSwitches>) {
+  try { localStorage.setItem(SWITCHES_KEY, JSON.stringify(value)); } catch { /* session only */ }
+}
+
+/** Locked copies form one group per mesh. A new or re-linked copy adopts
+ * the group's current switch, never the other way around. */
+export function assignedSwitches(state: MeshSwitches, ids: string[], previous: string[]): MeshSwitches {
+  const unlocked = state.unlocked.filter(id => ids.includes(id));
+  const source = ids.find(id => previous.includes(id) && !unlocked.includes(id));
+  const off = ids.filter(id => state.off.includes(!source || unlocked.includes(id) ? id : source));
+  return { ...state, off, unlocked };
+}
+
+export function changeMeshSwitch(state: MeshSwitches, ids: string[], id: string, action: "toggle" | "lock" | "unlock"): MeshSwitches {
+  if (action === "unlock") return { ...state, unlocked: [...new Set([...state.unlocked, id])] };
+  if (action === "lock") {
+    return assignedSwitches({ ...state, unlocked: state.unlocked.filter(v => v !== id) }, ids, ids.filter(v => v !== id));
+  }
+  const independent = state.unlocked.includes(id);
+  const off = ids.filter(v => (independent ? v === id : !state.unlocked.includes(v))
+    ? !state.paused && !state.off.includes(id)
+    : state.paused || state.off.includes(v));
+  return { ...state, off, paused: false };
+}

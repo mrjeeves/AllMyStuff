@@ -463,8 +463,20 @@
       </details>
     </section>
 
+    {#snippet fleetVenuesOption()}
+        <FleetOption ownerOnly icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
+          status={venueStatus}
+          ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
+          {#if fleetMesh}
+            {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
+          {:else}
+            <p class="hint">Connect to your fleet to view its venues.</p>
+          {/if}
+        </FleetOption>
+    {/snippet}
     {#if browser}
       {@render claimingBlock()}
+      <div class="options">{@render fleetVenuesOption()}</div>
     {:else}
       <div class="options">
         <FleetOption icon="claim" title="Device claiming" description="Discover nearby devices or claim one by ID."
@@ -594,15 +606,7 @@
             </section>
           {/if}
         </FleetOption>
-        <FleetOption ownerOnly icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
-          status={venueStatus}
-          ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
-          {#if fleetMesh}
-            {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
-          {:else}
-            <p class="hint">Connect to your fleet to view its venues.</p>
-          {/if}
-        </FleetOption>
+        {@render fleetVenuesOption()}
         <FleetOption ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
           bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
           status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>

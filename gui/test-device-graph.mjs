@@ -48,6 +48,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   const menu = page.getByRole("menu", {name:"Your meshes"});
   await button.hover();
   await menu.waitFor();
+  await menu.getByRole("button",{name:"Manage Networking"}).waitFor();
   const rect = await button.boundingBox();
   await page.mouse.move(rect.x + rect.width/2, rect.y - 2);
   const toggle = menu.getByRole("switch", {name:"Disable Studio"});
@@ -88,10 +89,12 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   const summary = bridges.locator("summary");
   await summary.getByText("1 / 3 online").waitFor();
   assert.equal(await bridges.locator("details").getAttribute("open"), null);
-  for (const [left, right] of [["Join a mesh","Device claiming"],["Meshes","Fleet"],["Venues","Fleet manager bridges"]]) {
+  for (const [left, right] of [["Join a mesh","Device claiming"],["Venues","Fleet"]]) {
     const l = await region(left).boundingBox(), r = await region(right).boundingBox();
     assert.ok(l.x < r.x && Math.abs(l.y - r.y) < 1, left + " next to " + right);
   }
+  const right = await region("Fleet").boundingBox(), next = await bridges.boundingBox();
+  assert.ok(Math.abs(right.x - next.x) < 1 && next.y > right.y + right.height);
   await summary.click();
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
@@ -103,6 +106,130 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   // A quick click must also cancel the pending hover.
   await page.waitForTimeout(350);
   assert.equal(await menu.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Networking joins selected venues and preserves independent presence on pause and resume", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const venue = id => ({id,label:id,signaling:["wss://" + id + ".example"],stun:[],turn:[]});
+    app.venues = [app.venues[0], venue("studio"), venue("lab"), venue("home")];
+    app.networks = app.networkConfigs = app.disabledNets = [];
+    app.backendConnected = true;
+    app.syncMeshGraph = async () => {};
+    window.routes = [];
+    let saved, live;
+    function refresh() {
+      app.networkConfigs = live ? [saved] : [];
+      app.disabledNets = live ? [] : [saved];
+      app.networks = live ? [{config_id:saved.id,network_id:saved.network_id}] : [];
+      window.routes.push(live ? [...saved.signaling.servers] : []);
+    }
+    registerBrowserBackend({
+      mesh_network_add: ({config}) => { saved = config; live = true; refresh(); },
+      mesh_network_update: ({config}) => { saved = config; refresh(); },
+      network_set_enabled: ({enabled}) => { live = enabled; refresh(); },
+    });
+  });
+  await page.getByRole("button", {name:"Networking",exact:true}).click();
+  const join = page.getByRole("region", {name:"Join a mesh"});
+  await join.getByRole("button",{name:/Public/}).click();
+  await join.getByRole("textbox").fill("fieldtrip");
+  await join.getByRole("button",{name:"Join mesh"}).click();
+  const card = page.getByRole("region",{name:"Venues",exact:true});
+  const copy = name => card.locator("article.venue").filter({has:page.getByRole("switch",{name:name+" venue"})});
+  const lock = name => copy(name).getByRole("button",{name:/Sync Lock/});
+  const toggle = name => copy(name).getByRole("switch",{name:"fieldtrip mesh"});
+  const venue = name => copy(name).getByRole("switch",{name:name+" venue"});
+  const routes = () => page.evaluate(() => window.routes.at(-1));
+  const all = ["wss://studio.example", "wss://lab.example", "wss://home.example"];
+  await lock("lab").waitFor();
+  assert.deepEqual(await routes(),all);
+  const pub = card.locator("article.venue").filter({has:page.getByRole("switch",{name:/Public .* venue/})});
+  const publicMesh = pub.getByRole("switch",{name:"fieldtrip mesh"});
+  assert.equal(await publicMesh.getAttribute("aria-checked"),"false");
+  assert.equal(await card.locator(".sync.linked").count(),3);
+  await lock("lab").hover();
+  assert.equal(await card.locator(".related").count(),2);
+  await lock("lab").click();
+  await card.getByText(/could stay visible/).waitFor();
+  await card.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(await lock("lab").getAttribute("aria-pressed"),"true");
+  await lock("lab").click();
+  await card.getByRole("button",{name:"Unlock",exact:true}).click();
+  await toggle("studio").click();
+  assert.deepEqual(await routes(),[all[1]]);
+  assert.equal(await toggle("home").getAttribute("aria-checked"),"false");
+  await venue("lab").click();
+  assert.deepEqual(await routes(),[]);
+  assert.equal(await toggle("lab").getAttribute("aria-checked"),"true");
+  await toggle("home").click();
+  assert.deepEqual(await routes(),[all[0],all[2]]);
+  assert.deepEqual(await page.evaluate(() => window.routes.slice(-2)),[[],[all[0],all[2]]]);
+  await venue("lab").click();
+  assert.deepEqual(await routes(), all);
+  await toggle("lab").click();
+  assert.deepEqual(await routes(),[all[0],all[2]]);
+  const prefs = await page.evaluate(async () => (await import("/src/venues.ts")).loadMeshSwitches().fieldtrip);
+  assert.deepEqual(prefs,{unlocked:["lab"],off:["lab"],paused:false});
+  await lock("lab").click();
+  assert.deepEqual(await routes(),all);
+  assert.equal(await card.locator(".sync.linked").count(),3);
+  assert.equal(await publicMesh.getAttribute("aria-checked"),"false");
+  await publicMesh.click();
+  assert.deepEqual(await routes(),[...all,"wss://myownmesh.com"]);
+  assert.equal(await card.locator(".sync.linked").count(),4);
+  assert.deepEqual(errors,[]);
+});
+
+test("Fleet switches at every venue require an owner and confirm global changes inline", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const mesh = app.ownedFleet.network_id;
+    const pub = app.venues[0];
+    app.venues = [pub,{id:"work",label:"Work",signaling:["wss://work.example"],stun:[],turn:[]}];
+    app.networks = [{network_id:mesh,config_id:"fleet"}];
+    app.networkConfigs = [{network_id:mesh,id:"fleet",signaling:{servers:pub.signaling}}];
+    window.changes = [];
+    app.updateNetworkServers = async (id, servers) => {
+      window.changes.push(servers.signaling);
+      app.networkConfigs[0].signaling.servers = servers.signaling;
+      return true;
+    };
+  });
+  await page.getByRole("button", {name:"Networking",exact:true}).click();
+  const card = page.getByRole("region",{name:"Venues",exact:true});
+  const pub = card.getByRole("switch",{name:/ at Public/});
+  const work = card.getByRole("switch",{name:/ at Work/});
+  const changes = () => page.evaluate(() => window.changes);
+  assert.equal(await work.getAttribute("aria-checked"),"false");
+  await pub.click();
+  await card.getByText(/Keep one Fleet Venue on/).waitFor();
+  await work.click();
+  await card.getByText(/Make your fleet discoverable at Work/).waitFor();
+  assert.deepEqual(await changes(),[]);
+  await card.getByRole("button",{name:"Continue"}).click();
+  assert.equal(await work.getAttribute("aria-checked"),"true");
+  await pub.click();
+  await card.locator("b").filter({hasText:"lose remote access"}).waitFor();
+  await card.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await changes()).length,1);
+  await pub.click();
+  await card.getByRole("button",{name:"Continue"}).click();
+  assert.deepEqual((await changes())[1],["wss://work.example"]);
+  assert.equal(await pub.getAttribute("aria-checked"),"false");
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+    await app.setNetworkVenues("fleet", [app.venues[0].id]);
+  });
+  assert.ok(await work.isDisabled());
+  assert.equal((await changes()).length,2);
   assert.deepEqual(errors,[]);
 });
 
@@ -140,16 +267,27 @@ test("Fleet Venues keeps multiple choices together and reconnects only on save",
   assert.equal(await pub.getAttribute("aria-pressed"),"true");
   assert.equal(await office.getAttribute("aria-pressed"),"true");
   assert.equal(await page.evaluate(() => window.changes.length),0);
+  const proceed = venues.getByRole("button", {name:"Continue"});
   await save.click();
+  await venues.getByText(/Make your fleet discoverable/).waitFor();
+  assert.equal(await page.evaluate(() => window.changes.length),0);
+  await proceed.click();
   assert.match(await summary.innerText(), /Public/);
   assert.ok(await save.isEnabled());
   await save.click();
+  await proceed.click();
   await summary.getByText("2 venues").waitFor();
   const calls = await page.evaluate(() => window.changes);
   assert.equal(calls.length,2);
   assert.equal(calls[1].id,"test-fleet");
   assert.deepEqual(calls[1].servers.signaling,["wss://myownmesh.com","wss://office.example"]);
   assert.equal(calls[1].servers.stun.length,1);
+  await pub.click();
+  await save.click();
+  await venues.getByText(/Remove Public .* from the fleet/).waitFor();
+  await venues.locator("b").filter({hasText:"lose remote access"}).waitFor();
+  await venues.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await page.evaluate(() => window.changes.length),2);
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
     app.ownedFleet.is_owner = false;

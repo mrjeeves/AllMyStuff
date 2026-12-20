@@ -11,8 +11,11 @@ async function renderer(t, search = "") {
   });
   const calls = [];
   const server = await createServer({
+    // Other Node test workers create Vite servers in the same checkout.
+    // Keep the launcher fixture out of their dependency cache and HMR port.
+    cacheDir: "node_modules/.vite-app-launch-test",
     optimizeDeps: { noDiscovery: true },
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   });
   globalThis.window = {
     location: { search },

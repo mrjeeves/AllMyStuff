@@ -1,0 +1,20 @@
+{
+  "format": "ams.app/v1",
+  "id": "studio.soundcheck",
+  "name": "Sound check",
+  "publisher": "Studio",
+  "version": "1.0.0",
+  "description": "Check the studio before going live.",
+  "requests": {
+    "fleet.name": "Label the checklist with your fleet.",
+    "device.name": "Show which device you’re using."
+  },
+  "view": "checklist",
+  "desktop": "main-if-open",
+  "overview": {
+    "recent": true,
+    "attention": true,
+    "small": "Open checklist",
+    "large": "Review the studio checklist"
+  }
+}

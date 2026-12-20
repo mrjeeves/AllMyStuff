@@ -3,6 +3,11 @@ import {
   layoutPrefix,
   change,
   readGroups,
+  arrange,
+  autoArrange,
+  setAutoArrange,
+  forgetPosition,
+  moveTile,
   editGroup,
   memberKey,
   readBackground,
@@ -26,6 +31,16 @@ export class AppLibrary {
   private layout = $state.raw(new Map<string, unknown>());
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
   groups = $derived(readGroups(this.layout, this.keys));
+  automatic = $derived(autoArrange(this.layout));
+  arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
+    return arrange(this.layout, tiles, inside);
+  }
+  setAutomatic(enabled: boolean) {
+    return this.apply([setAutoArrange(enabled)]);
+  }
+  move(keys: string[], from: string, to: string, inside = false) {
+    return this.apply(moveTile(this.layout, keys, from, to, inside));
+  }
   background = $derived(readBackground(this.layout));
   ready = $state(false);
   error = $state("");
@@ -148,14 +163,18 @@ export class AppLibrary {
     for (const group of this.groups)
       if (group !== current) for (const key of group.members) available.delete(key);
     if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
-    await this.apply(editGroup(current, name, members));
+    const edits = editGroup(current, name, members);
+    if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
+    await this.apply(edits);
   }
   saveBackground(value: Background) {
     return this.apply(setBackground(value, this.layout));
   }
-  install(value: Installation) {
+  async install(value: Installation) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
-    return this.save({ ...value, instance: crypto.randomUUID() });
+    const instance = crypto.randomUUID();
+    await this.save({ ...value, instance });
+    return instance;
   }
   save(value: Installation) {
     return this.write(value.app.id, readInstallation(value));
@@ -171,6 +190,8 @@ export class AppLibrary {
           group.members.filter((k) => k !== key)
         )
       : [];
+    if (key) edits.push(...forgetPosition(this.layout, key));
+    if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
     return this.apply([...edits, change(id, null)]);
   }
   edit(app: string, id: string, value: { text: string; done: boolean } | null) {

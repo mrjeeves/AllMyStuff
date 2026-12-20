@@ -50,7 +50,10 @@
       const group = grouped.get(t.key);
       if (!group) result.push(t);
       else if (group.members[0] === t.key) {
-        const items = group.members.map((k) => byKey.get(k)!);
+        const items = library.arrange(
+          group.members.map((k) => byKey.get(k)!),
+          true
+        );
         result.push({
           key: group.id,
           title: group.name,
@@ -62,12 +65,69 @@
         });
       }
     }
-    return result;
+    return library.arrange(result);
   });
   const free = $derived(tiles.filter((t) => !grouped.has(t.key)));
-  const current = $derived(library.groups.find((g) => g.id === opened));
+  const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
+  const current = $derived(folder?.group);
   const hasUsers = $derived(tiles.some((t) => t.user));
   const custom = $derived(!("preset" in library.background) || library.background.preset !== "Default");
+  let arranging = $state(false),
+    moving = $state(""),
+    notice = $state("");
+  const contents = $derived(folder?.items ?? []);
+  const selected = $derived((opened ? contents : cards).find((t) => t.key === moving));
+  function setArranging(on: boolean) {
+    moving = notice = error = "";
+    arranging = on;
+  }
+  async function update(change: () => Promise<void>, message: string) {
+    if (busy) return;
+    busy = true;
+    error = moving = notice = "";
+    try {
+      await change();
+      notice = message;
+    } catch (err) {
+      error = String(err);
+    } finally {
+      busy = false;
+    }
+  }
+  function move(from: string, to: string) {
+    const entries = opened ? contents : cards;
+    const source = entries.find((t) => t.key === from);
+    if (!source || from === to || library.automatic) {
+      moving = notice = "";
+      return;
+    }
+    const keys = entries.filter((t) => opened || !!t.user === !!source.user).map((t) => t.key);
+    if (!keys.includes(to)) {
+      notice = "Move apps within the same section.";
+      return;
+    }
+    void update(
+      () => library.move(keys, from, to, !!opened),
+      source.title + " moved to position " + (keys.indexOf(to) + 1) + "."
+    );
+  }
+  function activate(card: Tile | Folder) {
+    if (arranging) {
+      if (busy || library.automatic) return;
+      if (selected) move(selected.key, card.key);
+      else {
+        notice = "";
+        moving = card.key;
+      }
+    } else if ("group" in card) open(card.group);
+    else {
+      if (opened) dialog?.close();
+      card.run();
+    }
+  }
+  function canDrag() {
+    return library.ready && !busy && (!arranging || !library.automatic);
+  }
   function open(group: AppGroup) {
     error = "";
     editing = false;
@@ -98,6 +158,7 @@
     }
   }
   function drop(from: string, to: string) {
+    if (arranging) return move(from, to);
     const destination = cards.find((t) => t.key === to);
     if (!destination || !free.some((t) => t.key === from)) return;
     if ("group" in destination) {
@@ -106,6 +167,7 @@
     } else void edit(undefined, [to, from]);
   }
   function dismiss() {
+    if (arranging) setArranging(false);
     opened = "";
     editing = false;
     original = undefined;
@@ -118,31 +180,33 @@
   {#if custom}<AppWallpaper value={library.background} />{/if}
   <div
     class="launcher"
-    use:appDrag={{ enabled: () => library.ready && !busy && !dialog?.open, paint: (v) => (drag = v), drop }}
+    use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}
   >
     <div class="head">
       <h1>Apps</h1>
-      <div class="actions tools">
-        <button
-          class="btn small"
-          title="New group"
-          aria-label="New group"
-          disabled={!library.ready || free.length < 2 || busy}
-          onclick={() => edit()}
-        >
-          <Icon name="newFolder" size={17} /><span>New group</span>
-        </button>
-        <AppBackground {library} {fleet} />
-        <button class="btn small" title="Manage apps" aria-label="Manage apps" onclick={manage}>
-          <Icon name="edit" size={16} /><span>Manage apps</span>
-        </button>
-      </div>
+      {#if !arranging || opened}<div class="actions tools">
+          {@render arrangeButton()}
+          <button
+            class="btn small"
+            title="New group"
+            aria-label="New group"
+            disabled={!library.ready || free.length < 2 || busy}
+            onclick={() => edit()}
+          >
+            <Icon name="newFolder" size={17} /><span>New group</span>
+          </button>
+          <AppBackground {library} {fleet} />
+          <button class="btn small" title="Manage apps" aria-label="Manage apps" onclick={manage}>
+            <Icon name="edit" size={16} /><span>Manage apps</span>
+          </button>
+        </div>{/if}
     </div>
+    {#if arranging && !opened}{@render orderBar()}{/if}
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
     {@render grid(false)}
     <div class="head user">
       <h2>User apps</h2>
-      <div class="actions">{@render actions()}</div>
+      {#if !arranging || opened}<div class="actions">{@render actions()}</div>{/if}
     </div>
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>
@@ -151,6 +215,54 @@
     {:else}{@render grid(true)}{/if}
   </div>
 </section>
+
+{#snippet arrangeButton()}
+  <button
+    class="btn small"
+    title="Arrange"
+    aria-label="Arrange"
+    disabled={!library.ready || busy}
+    onclick={() => setArranging(true)}
+  >
+    <Icon name="transfer" size={16} /><span>Arrange</span>
+  </button>
+{/snippet}
+
+{#snippet orderBar()}
+  <div class="order">
+    <div class="actions">
+      <div class="modes" role="group" aria-label="App order">
+        {#each [false, true] as automatic}
+          <button
+            class="btn small"
+            aria-pressed={automatic === library.automatic}
+            disabled={busy}
+            onclick={() => {
+              if (automatic !== library.automatic) void update(() => library.setAutomatic(automatic), "");
+            }}
+          >
+            {automatic ? "Auto A–Z" : "Manual"}
+          </button>
+        {/each}
+      </div>
+      <button class="btn primary small" disabled={busy} onclick={() => setArranging(false)}>Done</button>
+    </div>
+    <p role="status">
+      {#if library.automatic}
+        Apps and groups stay alphabetical. Switch to Manual to restore your order.
+      {:else if notice}{notice}
+      {:else if selected}Choose a new spot for <strong>{selected.title}</strong> or tap it again to cancel.
+      {:else}Drag to move, or tap an icon and then its new spot.{/if}
+      {fleet ? "Order syncs with your fleet." : "Order stays on this device."}
+    </p>
+  </div>
+{/snippet}
+
+{#snippet folderArt(card: Folder)}
+  <span class="folder" class:many={card.items.length > 4}>
+    {#each card.items.slice(0, 9) as item}<AppIcon id={item.icon} size={card.items.length > 4 ? 14 : 21} />{/each}
+  </span>
+{/snippet}
 
 {#snippet grid(user: boolean)}
   <div class="grid">
@@ -161,18 +273,15 @@
         class:held={drag?.key === card.key}
         aria-label={"group" in card ? card.title + " group" : card.title}
         aria-describedby={"app-detail-" + card.key}
-        data-app={"group" in card ? undefined : card.key}
+        data-app={(!arranging || opened) && "group" in card ? undefined : card.key}
+        disabled={arranging && !opened && (library.automatic || busy)}
+        aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
         data-drop={card.key}
-        onclick={() => ("group" in card ? open(card.group) : card.run())}
+        onclick={() => activate(card)}
       >
         <span class="art">
           {#if "group" in card}
-            <span class="folder" class:many={card.items.length > 4}>
-              {#each card.items.slice(0, 9) as item}<AppIcon
-                  id={item.icon}
-                  size={card.items.length > 4 ? 14 : 21}
-                />{/each}
-            </span>
+            {@render folderArt(card)}
           {:else}
             <AppIcon id={card.icon} size={58} />
           {/if}
@@ -184,17 +293,27 @@
   </div>
 {/snippet}
 
-{#if drag && byKey.has(drag.key)}
-  <div class="ghost" style:left={drag.x + "px"} style:top={drag.y + "px"}>
-    <AppIcon id={byKey.get(drag.key)!.icon} size={64} />
-  </div>
-{/if}
+{#snippet ghost()}
+  {#if drag}
+    {@const tile = byKey.get(drag.key) ?? cards.find((t) => t.key === drag?.key)}
+    <div class="ghost" style:left={drag.x + "px"} style:top={drag.y + "px"}>
+      {#if tile}{#if "group" in tile}{@render folderArt(tile)}{:else}<AppIcon
+            id={tile.icon}
+            size={64}
+          />{/if}{/if}
+    </div>
+  {/if}
+{/snippet}
+{#if !opened}{@render ghost()}{/if}
 
 <dialog bind:this={dialog} aria-labelledby="group-title" onclose={dismiss} closedby="any">
   <div class="head">
     <h2 id="group-title">{editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}</h2>
     <div class="actions">
-      {#if current && !editing}<button class="btn small" onclick={() => edit(current)}>Edit</button>{/if}
+      {#if current && !editing && !arranging}{@render arrangeButton()}<button
+          class="btn small"
+          onclick={() => edit(current)}>Edit</button
+        >{/if}
       <button class="btn small close" aria-label="Close group" onclick={() => dialog?.close()}>×</button>
     </div>
   </div>
@@ -247,30 +366,98 @@
       </div>
     </form>
   {:else if current}
-    <div class="grid inside" class:pair={current.members.length === 2}>
-      {#each current.members as key}
-        {@const tile = byKey.get(key)}
-        {#if tile}
-          <button
-            class="tile"
-            aria-label={tile.title}
-            onclick={() => {
-              dialog?.close();
-              tile.run();
-            }}
-          >
-            <span class="art"
-              ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}</span
-            ><strong>{tile.title}</strong>
-          </button>
-        {/if}
+    {#if arranging}{@render orderBar()}{/if}
+    <div
+      class="grid inside"
+      class:pair={contents.length === 2}
+      use:appDrag={{ enabled: () => arranging && canDrag(), paint: (v) => (drag = v), drop: move }}
+    >
+      {#each contents as tile (tile.key)}
+        <button
+          class="tile"
+          class:over={drag?.over === tile.key}
+          class:held={drag?.key === tile.key}
+          data-app={tile.key}
+          data-drop={tile.key}
+          disabled={arranging && (library.automatic || busy)}
+          aria-pressed={arranging && !library.automatic ? selected?.key === tile.key : undefined}
+          aria-label={tile.title}
+          onclick={() => activate(tile)}
+        >
+          <span class="art"
+            ><AppIcon id={tile.icon} size={52} />{#if tile.badge}<b>{tile.badge}</b>{/if}</span
+          ><strong>{tile.title}</strong>
+        </button>
       {/each}
     </div>
+    {@render ghost()}
   {:else if opened}<p>This group is no longer available.</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
 </dialog>
 
 <style>
+  @media (min-height: 580px) {
+    .order {
+      position: sticky;
+      top: 0.4rem;
+      z-index: 2;
+      box-shadow: 0 3px 12px #0002;
+    }
+    .tile[aria-pressed] {
+      scroll-margin-top: 10rem;
+    }
+  }
+  .order {
+    background: var(--surface);
+    color: var(--ink);
+    text-shadow: none;
+    border-radius: 1rem;
+    border: 1px solid var(--line-strong);
+    padding: 0.8rem;
+    margin: 0 0 1rem;
+  }
+  .order .actions {
+    justify-content: space-between;
+    gap: 0.35rem;
+  }
+  .modes {
+    display: flex;
+    padding: 3px;
+    border-radius: 2rem;
+    background: var(--bg);
+  }
+  .modes button {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+    padding-inline: 0.75em;
+  }
+  .modes button[aria-pressed="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+  .order p,
+  .custom .order p {
+    color: var(--ink-soft);
+    text-shadow: none;
+    font-size: 0.9rem;
+    margin: 0.6rem 0 0;
+    overflow-wrap: anywhere;
+  }
+  .tile[aria-pressed="false"] {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .custom .tile[aria-pressed="false"] {
+    box-shadow: inset 0 0 0 1px #ffffff40;
+  }
+  .tile[aria-pressed="true"] {
+    outline: 2px solid var(--accent-ink);
+    background: var(--accent-soft);
+  }
+  .tile:disabled {
+    opacity: 1;
+    cursor: default;
+  }
   .canvas {
     min-height: 100%;
     position: relative;
@@ -503,7 +690,7 @@
     width: 1.1rem;
     height: 1.1rem;
   }
-  @container tasks (max-width:42em) {
+  @container tasks (max-width:49em) {
     .tools button > span {
       display: none;
     }
@@ -547,6 +734,16 @@
   }
   .inside.pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @container tasks (max-width:22em) {
+    .tools {
+      gap: 0.25rem;
+    }
+    .tools button,
+    .tools :global(button[title="Background"]) {
+      width: 2.15rem;
+      height: 2.15rem;
+    }
   }
   @media (max-width: 445px) {
     .inside {

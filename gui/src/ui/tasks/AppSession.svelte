@@ -7,8 +7,10 @@
   import { decision, labels, subject, type Permission, type Duration, durationOf } from "../../app-permissions";
   import { appSurface } from "../../app-host";
   import type { AppLibrary } from "../../app-library.svelte";
-  import type { Installation } from "../../fleet-apps";
+  import { appKey, type Installation } from "../../fleet-apps";
   import type { Item } from "./catalog";
+  import AppIcon from "./AppIcon.svelte";
+  import Icon from "./Icon.svelte";
   import UserApp from "./UserApp.svelte";
   let { record, library, resources }: { record: Installation; library: AppLibrary; resources: Item[] } = $props();
   const def = $derived(record.app);
@@ -110,20 +112,34 @@
 {#snippet request(p: Permission, label: string)}
   {#if access(p) === "deny"}
     <span>{labels[p]} blocked.</span>
-    <button class="btn small" onclick={() => app.openAppSettings("app:" + def.id)}>App permissions</button>
   {:else if access(p) === "ask"}
     <button class="btn" onclick={() => ask(p)}>{label}</button>
   {/if}
 {/snippet}
 
+{#snippet settings()}
+  <button
+    class="btn small settings"
+    aria-label="App settings"
+    title="App settings"
+    onclick={() => app.openAppSettings(appKey(def.id))}
+  >
+    <Icon name="settings" size={17} /><span>App settings</span>
+  </button>
+{/snippet}
+
 {#if needed && !permitted(needed)}
   <div class="gate">
-    <h2>{def.name}</h2>
+    <div class="intro">
+      <AppIcon id={def.view} size={42} />
+      <h2>{def.name}</h2>
+      {@render settings()}
+    </div>
     <p>{reason(needed)}</p>
     {@render request(needed, needed === "fleet.mesh" ? "Use fleet mesh" : "Review connections")}
   </div>
 {:else}
-  <UserApp {record} {surface}>
+  <UserApp {record} {surface} {settings}>
     {#snippet serviceRequest()}{@render request("service.use", "Use this server")}{/snippet}
     {#snippet details()}
       {#each optional as field}
@@ -142,9 +158,13 @@
 {/if}
 <dialog aria-labelledby="app-request-title" bind:this={prompt} onclose={() => (pending = undefined)}>
   {#if pending}
-    <small>AllMyStuff · App permissions</small>
+    <div class="identity"><Icon name="shield" size={17} />AllMyStuff · App permissions</div>
     <h2 id="app-request-title">{question(pending)}</h2>
-    <small>{def.id} · v{def.version} · Unverified publisher</small>
+    <small
+      >{def.id} · v{def.version} · {def.publisher
+        ? def.publisher + " (unverified)"
+        : "Unsigned definition"}</small
+    >
     {#if pending === "device.name" || pending === "fleet.name"}
       <p>App’s reason · <q>{def.requests[pending]}</q></p>
       <p>AMS will show the name in this view only. It stays out of messages and invitations.</p>
@@ -152,7 +172,7 @@
       <p>{reason(pending)}</p>
     {/if}
     {#if canRemember}
-      <div class="actions">
+      <div class="actions remember">
         <span>Remember my choice for</span>
         <GrantDuration
           label="Remember my choice for"
@@ -167,7 +187,7 @@
         ? "Applies on this device. Change or forget this choice in Settings → Apps."
         : "This choice lasts until you leave the app."}
     </p>
-    <div class="actions">
+    <div class="actions answers">
       <button class="btn" onclick={() => prompt?.close()}>Cancel</button>
       <button class="btn" onclick={() => answer(false)}>Block</button>
       <button class="btn primary" onclick={() => answer(true)}>Allow</button>
@@ -177,6 +197,43 @@
 </dialog>
 
 <style>
+  .intro,
+  .identity {
+    display: flex;
+    align-items: center;
+    gap: 0.65em;
+  }
+  .identity {
+    color: var(--accent-ink);
+    font-size: 0.94em;
+    font-weight: 600;
+  }
+  .intro h2 {
+    min-width: 0;
+  }
+  .settings {
+    margin-left: auto;
+    flex: none;
+  }
+  .remember {
+    border-block: 1px solid var(--line);
+    padding: 0.9em 0;
+    justify-content: space-between;
+  }
+  .answers {
+    margin: 1.25em 0 0;
+  }
+  .answers button:first-child {
+    margin-right: auto;
+  }
+  @container tasks (max-width:32em) {
+    .settings span {
+      display: none;
+    }
+    .settings {
+      padding: 0.65em;
+    }
+  }
   .gate {
     margin: auto;
     max-width: 38rem;
@@ -205,6 +262,18 @@
   }
   dialog::backdrop {
     background: #090818af;
+    backdrop-filter: blur(6px);
+  }
+  @media (max-width: 480px) {
+    dialog {
+      padding: 1rem;
+    }
+    .answers {
+      gap: 0.4em;
+    }
+    .answers button {
+      padding-inline: 0.85em;
+    }
   }
   small,
   p {

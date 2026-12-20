@@ -10,11 +10,13 @@
     surface,
     details,
     serviceRequest,
+    settings,
   }: {
     record: Installation;
     surface: AppSurface;
     details: Snippet;
     serviceRequest: Snippet;
+    settings: Snippet;
   } = $props();
   const def = $derived(record.app);
   let input = $state(""),
@@ -79,6 +81,7 @@
       <h1>{def.name}</h1>
       <small>{def.description}</small>
     </div>
+    {@render settings()}
   </header>
   {@render details()}
   {#if surface.kind === "checklist"}
@@ -169,6 +172,9 @@
   h1 {
     font-size: 1.4em;
     margin: 0;
+  }
+  header div {
+    min-width: 0;
   }
   header {
     margin-bottom: 1.6em;

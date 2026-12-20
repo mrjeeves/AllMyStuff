@@ -23,7 +23,32 @@ library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
 
-## App groups and backgrounds
+## Try an installation and review access
+
+Choose **Install app** and open [Sound check](../gui/examples/Sound-check.amsapp)
+under **From someone else**. The review lists the app’s capabilities, the
+publisher’s unverified name and two optional requests. Check **Open after
+installing** if you want to try it immediately, then choose **Add to User apps**.
+Installing alone gives the app no permissions.
+
+In a fleet, choose **Use fleet mesh** to review the checklist connection.
+After allowing it, try **Show fleet name** and **Show device name**. Allow
+one and block the other. The checklist still works. Use the gear in the
+app or **Settings → Apps → Sound check** to inspect both decisions, change
+how long to keep them or choose **Forget**. You can also hide completed
+items on this device.
+
+## App order, groups and backgrounds
+
+Choose **Arrange** to move an app or a whole group within its section.
+Drag it onto the new spot, or select it and then select its destination.
+Use the same controls inside a group to order its contents. Moves save
+immediately. Choose **Done** to resume launching and grouping.
+
+**Auto A–Z** keeps both sections and the contents of groups alphabetical,
+including new installations. This setting applies across the launcher.
+Choose **Manual** to restore your custom order. New apps without saved
+positions follow the ones you placed.
 
 Drag an app onto another app to start a group. On a phone, touch and
 hold the icon before dragging. You can also choose **New group**, name
@@ -44,11 +69,11 @@ JPEG without the original filename or photo metadata. Choose something
 everyone in the fleet can see. Replacing a photo cannot recall a copy a
 device has already received.
 
-Groups and backgrounds sync in the current fleet’s app library. Outside
+App order, groups and backgrounds sync in the current fleet’s app library. Outside
 a fleet they stay local. Each group name and each app’s position sync
 independently. If two devices move the same app while offline, one
 placement wins on reconnect. An incomplete photo falls back to the
-default. Invitations never include groups, backgrounds or consent choices.
+default. Invitations never include layout or consent choices.
 
 ## App permissions
 

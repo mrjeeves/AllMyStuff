@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
@@ -72,10 +73,11 @@
   );
   const ownedBinding = $derived(record?.binding && app.isMyDevice(record.binding.host));
   const duplicate = $derived(incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id));
+  let openAfter = $state(false);
   let askDevice = $state(false),
     askFleet = $state(false);
   function show(next: typeof screen) {
-    askDevice = askFleet = false;
+    openAfter = askDevice = askFleet = false;
     screen = next;
     selected = "";
     title = "";
@@ -95,6 +97,7 @@
     incoming = undefined;
     try {
       incoming = parsePackage(input);
+      dialog?.scrollTo(0, 0);
       problem = "";
     } catch (error) {
       problem = String(error);
@@ -126,6 +129,17 @@
       problem = String(error);
     } finally {
       busy = false;
+    }
+  }
+  async function install(entry: Installation) {
+    const launch = openAfter;
+    const instance = await library.install(entry);
+    if (launch) {
+      await tick();
+      const item = userApps.find(
+        (item) => item.userApp?.app.id === entry.app.id && item.userApp.instance === instance
+      );
+      if (item && dialog?.open && incoming === entry) go(item, true);
     }
   }
   function create() {
@@ -223,16 +237,23 @@
   {#if screen === "Install app"}
     {#if incoming}
       {@const def = incoming.app}
-      <h3>{def.name}</h3>
-      <p>{def.id} · v{def.version} · {def.view} · {incoming.source}</p>
-      <p>{def.publisher ? "Publisher (unverified) · " + def.publisher : "Unsigned definition"}</p>
-      <p>{def.description}</p>
-      <p>
-        {def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
+      <div class="identity">
+        <AppIcon id={def.view} size={52} />
+        <div>
+          <h3>{def.name}</h3>
+          <small>{def.id} · v{def.version}</small>
+          <small>{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned definition"}</small>
+        </div>
+      </div>
+      {#if def.description}<p>{def.description}</p>{/if}
+      <small
+        >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
         "checklist"
-          ? "Fleet sync"
-          : modeNames[incoming.mode]}
-      </p>
+          ? app.fleetNetworkId
+            ? "Fleet checklist"
+            : "Local checklist"
+          : modeNames[incoming.mode]}{incoming.source === "copy" ? " · Independent copy" : ""}</small
+      >
       {@render access(incoming)}
       {#if def.signal}<p>
           Public signaling via {def.signal}
@@ -252,10 +273,13 @@
         </p>
       {/if}
       <p>
-        Check the source before adding this definition. {app.fleetNetworkId
-          ? "The app and its shared items will sync to your fleet."
-          : "This library stays on this device outside a fleet."}
+        Only install apps from sources you trust. {app.fleetNetworkId
+          ? "The app and its shared items sync to your fleet."
+          : "The app stays on this device."} Installing grants no permissions.
       </p>
+      {#if !duplicate}<label class="check"
+          ><input type="checkbox" bind:checked={openAfter} />Open after installing</label
+        >{/if}
       {#if duplicate}<p role="alert">This ID is already installed. Manage the existing app first.</p>{/if}
       <div class="actions">
         <button
@@ -268,7 +292,7 @@
         <button
           class="btn primary"
           disabled={busy || duplicate || !library.ready}
-          onclick={() => commit(() => library.install(incoming!))}
+          onclick={() => commit(() => install(incoming!))}
         >
           {incoming.source === "client"
             ? "Install client"
@@ -449,24 +473,52 @@
 
 {#snippet access(installation: Installation)}
   <section class="permissions">
-    <strong>What this app can do</strong>
+    <strong><Icon name="shield" size={17} /> What this app can do</strong>
     <ul>
       {#each appAccess(installation) as action}<li>{action}</li>{/each}
     </ul>
-    {#if installation.app.view === "checklist"}<p>
-        Uses one private fleet mesh when in a fleet. No mesh credentials are exposed.
-      </p>{/if}
+    {#if installation.app.view === "checklist" && app.fleetNetworkId}
+      <small>Requires permission to use one private fleet mesh. AMS keeps the credentials private.</small>
+    {/if}
     {#each Object.entries(installation.app.requests) as [name, reason]}
-      <p>Optional · {name === "device.name" ? "Device name" : "Fleet name"} — {reason}</p>
+      <div class="request">
+        <strong>{name === "device.name" ? "Device name" : "Fleet name"} <small>Optional</small></strong>
+        <small>{reason}</small>
+      </div>
     {/each}
-    <small
-      >AMS renders this definition. It cannot run code, read your other apps, browse files, use the terminal or
-      control devices.</small
+    <small class="boundary"
+      >Only AMS code runs. This app can’t browse files, read other apps, use the terminal or control devices.</small
     >
   </section>
 {/snippet}
 
 <style>
+  .identity,
+  .permissions strong {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+  }
+  .identity {
+    gap: 1em;
+  }
+  .identity h3 {
+    margin: 0 0 0.15em;
+    font-size: 1.22em;
+  }
+  .identity div {
+    min-width: 0;
+  }
+  .request,
+  .boundary {
+    border-top: 1px solid var(--line);
+    margin-top: 0.75em;
+    padding-top: 0.75em;
+  }
+  .permissions strong small {
+    font-weight: 400;
+    margin-left: auto;
+  }
   .permissions {
     padding: 1em;
     background: var(--bg);
@@ -475,6 +527,7 @@
     margin: 1em 0;
   }
   .permissions ul {
+    margin: 0.4em 0;
     padding-left: 1.3em;
     line-height: 1.5;
   }
@@ -523,6 +576,7 @@
   }
   dialog::backdrop {
     background: #07061699;
+    backdrop-filter: blur(6px);
   }
   .choice {
     width: 100%;
@@ -554,11 +608,23 @@
     border-radius: 0.6em;
     font: inherit;
   }
+  .check input {
+    accent-color: var(--accent);
+  }
   .check {
     display: flex;
   }
   [role="alert"] {
     color: var(--warn);
+  }
+  @media (max-width: 480px) {
+    dialog {
+      padding: 1rem;
+      max-height: 94dvh;
+    }
+    .permissions {
+      padding: 0.8em;
+    }
   }
   @container tasks (max-width:31em) {
     .actions {

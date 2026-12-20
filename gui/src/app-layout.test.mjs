@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  arrange,
+  moveTile,
+  setAutoArrange,
+  forgetPosition,
   readGroups,
   editGroup,
   memberKey,
@@ -22,6 +26,76 @@ function update(layout, changes) {
 }
 const user = memberKey({ app: { id: "studio.test" }, instance: crypto.randomUUID() });
 const keys = ["rooms", "sites", "terminal", user];
+const tiles = [
+  { key: "rooms", title: "Chat" },
+  { key: "sites", title: "Services" },
+  { key: "terminal", title: "Terminal" },
+  { key: user, title: "Audio" },
+];
+test("automatic order handles new installs and restores manual positions and folders", () => {
+  const layout = update(new Map(), moveTile(new Map(), keys, "terminal", "rooms"));
+  const names = () => arrange(layout, tiles).map((t) => t.title);
+  const manual = ["Terminal", "Chat", "Services", "Audio"];
+  assert.deepEqual(names(), manual);
+  update(layout, moveTile(layout, ["rooms", "sites"], "sites", "rooms", true));
+  assert.deepEqual(
+    arrange(layout, tiles.slice(0, 2), true).map((t) => t.key),
+    ["sites", "rooms"]
+  );
+  assert.deepEqual(names(), manual);
+  update(layout, setBackground({ preset: "Sunset" }, layout));
+  update(layout, [setAutoArrange(true)]);
+  assert.deepEqual(names(), ["Audio", "Chat", "Services", "Terminal"]);
+  assert.deepEqual(
+    arrange(layout, [...tiles, { key: "new", title: "backups" }]).map((t) => t.title),
+    ["Audio", "backups", "Chat", "Services", "Terminal"]
+  );
+  assert.deepEqual(
+    arrange(layout, tiles.slice(0, 2), true).map((t) => t.key),
+    ["rooms", "sites"]
+  );
+  assert.deepEqual(moveTile(layout, keys, "terminal", "rooms"), []);
+  update(layout, [setAutoArrange(false)]);
+  assert.deepEqual(names(), manual);
+  assert.deepEqual(readBackground(layout), { preset: "Sunset" });
+  assert.deepEqual(
+    arrange(layout, tiles.slice(0, 2), true).map((t) => t.key),
+    ["sites", "rooms"]
+  );
+});
+
+test("a folder moves as a unit without changing its original members or their order", () => {
+  const layout = update(new Map(), moveTile(new Map(), keys, "sites", "rooms"));
+  update(layout, editGroup(undefined, "Tools", ["sites", "terminal"]));
+  const [group] = readGroups(layout, keys);
+  const cards = [tiles[0], { key: group.id, group, title: group.name }, tiles[3]];
+  const order = () => arrange(layout, cards).map((t) => t.key);
+  assert.deepEqual(order(), [group.id, "rooms", user]);
+  update(layout, moveTile(layout, order(), group.id, user));
+  assert.deepEqual(order(), ["rooms", user, group.id]);
+  assert.deepEqual(readGroups(layout, keys), [group]);
+  update(layout, forgetPosition(layout, group.id));
+  assert.ok(!layout.has(layoutPrefix + "position/" + group.id));
+});
+
+test("invalid positions, missing destinations and stale installs cannot hide or create tiles", () => {
+  const layout = new Map([[layoutPrefix + "auto", { enabled: "yes" }]]);
+  for (const rank of [null, "2", -1, 1.5, Number.MAX_VALUE, {}, undefined]) {
+    layout.set(layoutPrefix + "position/" + user, { rank });
+    assert.deepEqual(arrange(layout, tiles), tiles);
+  }
+  assert.deepEqual(moveTile(layout, keys, "rooms", "unknown"), []);
+  assert.deepEqual(moveTile(layout, keys, user, user), []);
+  update(layout, moveTile(layout, keys, user, "rooms"));
+  assert.equal(arrange(layout, tiles)[0].key, user);
+  const reinstalled = {
+    ...tiles[3],
+    key: memberKey({ app: { id: "studio.test" }, instance: crypto.randomUUID() }),
+  };
+  const available = [...tiles.slice(0, 3), reinstalled];
+  assert.deepEqual(arrange(layout, available), available);
+});
+
 test("mixed groups use launcher order and disappear when fewer than two installed members remain", () => {
   const layout = update(new Map(), editGroup(undefined, "  Work  ", [user, "sites"]));
   const [work] = readGroups(layout, keys);

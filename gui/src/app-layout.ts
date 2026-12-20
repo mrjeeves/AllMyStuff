@@ -52,6 +52,58 @@ export function editGroup(before: AppGroup | undefined, name: string, members: s
   return changes;
 }
 
+const autoKey = layoutPrefix + "auto";
+const positionKey = (key: string, inside: boolean) => layoutPrefix + (inside ? "inside/" : "position/") + key;
+export const autoArrange = (layout: ReadonlyMap<string, unknown>) =>
+  (layout.get(autoKey) as { enabled?: unknown } | undefined)?.enabled === true;
+export const setAutoArrange = (enabled: boolean) => change(autoKey, { enabled });
+
+type Tile = { key: string; title: string; group?: AppGroup };
+const alphabetical = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+// Always start with the real tiles. Missing, stale or conflicting placements
+// can affect order but can never invent, duplicate or hide an app.
+export function arrange<T extends Tile>(layout: ReadonlyMap<string, unknown>, items: T[], inside = false): T[] {
+  if (autoArrange(layout))
+    return [...items].sort(
+      (a, b) => alphabetical.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    );
+  function rank(key: string) {
+    const value = (layout.get(positionKey(key, inside)) as { rank?: unknown } | undefined)?.rank;
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  }
+  // New folders initially take the place of their first member.
+  const position = (t: Tile) => rank(t.key) ?? (t.group && rank(t.group.members[0])) ?? Infinity;
+  return [...items].sort((a, b) => position(a) - position(b));
+}
+
+// Top-level and in-folder positions are independent. Keep the manual
+// ranks intact while automatic sorting is on, even across installations.
+export function moveTile(
+  layout: ReadonlyMap<string, unknown>,
+  keys: string[],
+  from: string,
+  to: string,
+  inside = false
+): CanvasMutation[] {
+  const start = keys.indexOf(from),
+    end = keys.indexOf(to);
+  if (autoArrange(layout) || start < 0 || end < 0 || start === end) return [];
+  const next = [...keys];
+  next.splice(start, 1);
+  next.splice(end, 0, from);
+  return next.flatMap((key, rank) => {
+    const id = positionKey(key, inside);
+    return (layout.get(id) as { rank?: unknown } | undefined)?.rank === rank ? [] : [change(id, { rank })];
+  });
+}
+
+export function forgetPosition(layout: ReadonlyMap<string, unknown>, key: string) {
+  return [positionKey(key, false), positionKey(key, true)]
+    .filter((id) => layout.has(id))
+    .map((id) => change(id, null));
+}
+
 export const backgrounds = ["Default", "Aurora", "Sunset", "Lagoon", "Iris", "Midnight"] as const;
 export type Background = { preset: (typeof backgrounds)[number] } | { photo: string };
 const size = 3800,

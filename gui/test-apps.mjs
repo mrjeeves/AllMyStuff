@@ -1,6 +1,7 @@
 // Run against the GUI preview (pnpm dev). No native daemon or live fleet.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { serve } from "./examples/app-rooms/server.mjs";
 const base = process.env.AMS_PREVIEW ?? "http://127.0.0.1:5198/";
@@ -50,6 +51,62 @@ async function install(page, definition) {
   await click(page, "Review invitation");
   await click(page, "Add to User apps");
 }
+async function checkOrder(p, mobile) {
+  const group = button(p, "Tools group");
+  const sections = p.locator(".launcher .grid");
+  const names = (root) =>
+    root.locator(".tile").evaluateAll((nodes) => nodes.map((n) => n.getAttribute("aria-label")));
+  const built = sections.first(),
+    users = sections.last();
+  const before = await names(built);
+  await click(p, "Arrange");
+  if (mobile) {
+    await group.tap();
+    await button(p, "Chat").tap();
+  } else await group.dragTo(button(p, "Chat"));
+  await built.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
+  const manual = ["Tools group", ...before.filter((name) => name !== "Tools group")];
+  assert.deepEqual(await names(built), manual);
+  assert.equal(await p.locator("dialog[open]").count(), 0);
+  const installed = await names(users);
+  if (installed.length > 1) {
+    await click(p, installed[1]);
+    await click(p, installed[0]);
+    assert.deepEqual(await names(users), [installed[1], installed[0]]);
+  }
+  await click(p, "Done");
+  await group.click();
+  const inside = p.locator("dialog[open] .inside");
+  const original = await names(inside);
+  await button(p.locator("dialog[open]"), "Arrange").click();
+  await click(p, original[1]);
+  await click(p, original[0]);
+  const moved = [original[1], original[0], ...original.slice(2)];
+  assert.deepEqual(await names(inside), moved);
+  await click(p, "Done");
+  await click(p, "Close group");
+  await click(p, "Arrange");
+  await click(p, "Auto A–Z");
+  await click(p, "Done");
+  await p.reload();
+  await group.waitFor();
+  assert.deepEqual(await names(built), [...manual].sort());
+  assert.deepEqual(await names(users), [...installed].sort());
+  await group.click();
+  assert.deepEqual(await names(inside), [...original].sort());
+  await click(p, "Close group");
+  await click(p, "Arrange");
+  await click(p, "Manual");
+  await click(p, "Done");
+  await p.reload();
+  await group.waitFor();
+  assert.deepEqual(await names(built), manual);
+  assert.deepEqual(await names(users), [...installed].reverse());
+  await group.click();
+  assert.deepEqual(await names(inside), moved);
+  await click(p, "Close group");
+}
+
 async function checkLayout(mobile) {
   const p = await view(mobile);
   const label = mobile ? "phone" : "desktop";
@@ -81,6 +138,7 @@ async function checkLayout(mobile) {
     await button(p, "Studio notes").dragTo(group);
     await group.getByText("3 apps").waitFor();
   }
+  await checkOrder(p, mobile);
   await click(p, "Background");
   await click(p, "Sunset");
   await screenshot(p, "background-" + label);
@@ -183,15 +241,21 @@ async function checkService(p) {
 // A settings window must also revoke access in an already open app.
 async function checkPermissionSync() {
   const a = await view(false);
-  const def = {
-    format: "ams.app/v1",
-    name: "Private workspace",
-    id: "demo.access",
-    view: "checklist",
-    requests: { "device.name": "Show the current device" },
-  };
-  await install(a, def);
-  await open(a, def.name);
+  await click(a, "Install app");
+  await a
+    .locator("dialog[open] input[type=file]")
+    .setInputFiles(fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url)));
+  const launch = a.getByLabel("Open after installing");
+  await launch.waitFor();
+  assert.equal(await launch.isChecked(), false);
+  await launch.check();
+  await click(a, "Add to User apps");
+  await click(a, "App settings");
+  const initial = a.getByRole("dialog", { name: "Settings", exact: true });
+  await initial.getByRole("heading", { name: "Sound check" }).waitFor();
+  assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
+  await a.keyboard.press("Escape");
+  await initial.waitFor({ state: "hidden" });
   await click(a, "Use fleet mesh");
   await click(a, "Allow");
   await click(a, "Show device name");
@@ -203,7 +267,7 @@ async function checkPermissionSync() {
   await click(b, "Settings");
   const settings = b.getByRole("dialog", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
-  await settings.getByRole("button", { name: /^Private workspace/ }).click();
+  await settings.getByRole("button", { name: /^Sound check/ }).click();
   await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
   await button(a, "Show device name").waitFor();
   await settings.locator("button.back").click();
@@ -458,9 +522,16 @@ try {
     await wait("one", (records) => records[0]?.deleted);
     // Keep edits to the name, another app’s position and the background
     // independent across a partition. Never mix incomplete photo fragments.
-    const { editGroup, readGroups, readBackground, setBackground, preparePhoto } = await import(
-      "/src/app-layout.ts"
-    );
+    const {
+      editGroup,
+      readGroups,
+      readBackground,
+      setBackground,
+      preparePhoto,
+      moveTile,
+      arrange,
+      setAutoArrange,
+    } = await import("/src/app-layout.ts");
     const write = (peer, mutations) => instances[peer].commands.app_library_apply({ scope, mutations });
     const layout = (records) => new Map(records.filter((r) => !r.deleted).map((r) => [r.id, r.value]));
     const groups = (records) => readGroups(layout(records), ["rooms", "terminal", "performance"]);
@@ -470,6 +541,13 @@ try {
     const original = groups(await read("one"))[0];
     for (const peer of ["one", "two"]) instances[peer].reconcile(scope, []);
     await write("one", editGroup(original, "Work", original.members));
+    const cards = [
+      { key: "files", title: "Files" },
+      { key: original.id, title: "Work" },
+    ];
+    const first = (records) => arrange(layout(records), cards)[0].title;
+    await write("one", moveTile(layout(await read("one")), ["files", original.id], original.id, "files"));
+    await write("two", [setAutoArrange(true)]);
     await write("two", editGroup(original, "Tools", [...original.members, "rooms"]));
     await write("two", setBackground({ preset: "Iris" }, new Map()));
     instances.one.reconcile(scope, ["two"]);
@@ -482,6 +560,9 @@ try {
           groups(records)[0]?.members.length === 3 &&
           bg(records).preset === "Iris"
       );
+    await wait("one", (records) => first(records) === "Files");
+    await write("one", [setAutoArrange(false)]);
+    await wait("two", (records) => first(records) === "Work");
     const canvas = document.createElement("canvas");
     canvas.width = 800;
     canvas.height = 600;

@@ -1,10 +1,18 @@
 <script lang="ts">
+  import Apps from "./Apps.svelte";
+  import AppSession from "./AppSession.svelte";
+  import {appOptions} from "../../app-options.svelte";
+  import {permissions} from "../../app-permissions.svelte";
+  import type { AppLibrary } from "../../app-library.svelte";
+  import { appKey, usesServer, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
+  import { resolveAppService } from "../../app-host";
+  import { setWindowTitle } from "../../tauri";
   import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import { browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
+  import { appPage, browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
   import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
@@ -34,7 +42,8 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+  let { library, navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+    library:AppLibrary;
     navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
@@ -75,10 +84,58 @@
   const deviceTitle = $derived(health.alerts.length
     ? pages.device + (app.browserWorkspace ? " · Browser " : " · Toolbox ") + (health.issue ? "issue" : "warning") + " — " + health.description
     : pages.device);
-  const items = $derived(catalog(locations));
+  const resources = $derived(catalog(locations));
+
+  const userApps = $derived(library.installed.map((record): Item => {
+    const {app:def} = record;
+    const source = resolveAppService(record,resources);
+    const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
+    const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
+    const status = def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
+      : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server"));
+    const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (usesServer(def) && !source?.live || def.view === "checklist" && remaining > 0) ? status : undefined;
+    return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
+      status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
+  }));
+  const items = $derived([...resources,...userApps]);
+  const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
+  const standalone = !!app.appWindow;
+  $effect(()=>{
+    if(standalone && launched) void setWindowTitle(launched.app.name+" · AllMyStuff");
+  });
+  const inApp = $derived(appPage(page));
+  const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
+  let chat = $state<ReturnType<typeof ChatTask>>();
+  let browserDepth = 0;
+  function back() {
+    if (chat?.back()) return;
+    if (browserDepth && history.state?.amsApp === browserDepth) history.back();
+    else app.backFromApp();
+  }
+  $effect(() => {
+    if (standalone || (!isMobile() && !app.browserWorkspace)) return;
+    const depth = app.taskHistory.length;
+    if (depth > browserDepth) {
+      try { history.pushState({ ...history.state, amsApp: depth }, ""); }
+      catch { return; }
+    }
+    browserDepth = depth;
+  });
+  function popped() {
+    if (!browserDepth || !inApp || history.state?.amsApp === browserDepth) return;
+    if (chat?.back()) {
+      history.pushState({ ...history.state, amsApp: browserDepth }, "");
+      return;
+    }
+    browserDepth--;
+    app.backFromApp();
+  }
+  function recentChanged(e:StorageEvent) {
+    if (e.key === recentKey || e.key === null) recent = readRecent();
+  }
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
-  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item));
+  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false && appOptions.get(item.key,"recent")));
   const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
@@ -163,7 +220,7 @@
   }
 
   function remember(key: string) {
-    if (recent[0] !== key) saveRecent(recentKeys([key, ...recent]));
+    if (appOptions.get(key,"recent") && recent[0] !== key) saveRecent(recentKeys([key, ...recent]));
   }
 
   function saveRecent(keys: string[]) {
@@ -190,6 +247,12 @@
 
   function go(item: Item, direct: boolean, source?: string) {
     if (item.action) return launch(item.action);
+    if (item.userApp) {
+      const def = item.userApp.app;
+      if (def.overview.recent) remember(item.key);
+      app.openTask("userApp",undefined,def.id,appOptions.get(item.key,"inline",def.desktop === "main-if-open"));
+      return;
+    }
     remember(item.key);
     if (item.shortcut) {
       const target = item.shortcut;
@@ -206,8 +269,7 @@
   }
 
   function openUnreadChat() {
-    inbox.jumpTo = inbox.attention.newest;
-    navigate("rooms");
+    navigate("rooms","All",inbox.attention.newest);
   }
 
   function changeAutoHideMouse(input: HTMLInputElement) {
@@ -244,7 +306,7 @@
     setupPage = "computer";
   }
 
-  let meshButton: HTMLButtonElement;
+  let meshButton = $state<HTMLButtonElement>();
   let meshHover = $state(false);
   $effect(() => {
     if (!meshHover) return;
@@ -275,7 +337,7 @@
     meshHover = false;
     app.netMenuOpen = true;
     await tick();
-    meshButton.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
+    meshButton?.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
   }
 
   // Only gestures starting on the compact icon rail can pull out labels.
@@ -348,9 +410,11 @@
     return { destroy: () => listeners.abort() };
   }
 
+  const sidebarIcons = { home: "home", apps: "apps", devices: "monitorPhone", sharing: "people" };
+
   function keyboard(e: KeyboardEvent) {
     if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
-      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton.focus();
+      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton?.focus();
       closeMeshes();
       e.preventDefault();
       return;
@@ -368,8 +432,9 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} onblur={closeMeshes} />
+<svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} onblur={closeMeshes} />
 
+{#if !standalone && !(inApp && isMobile())}
 {#if expanded}
   <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
 {/if}
@@ -383,19 +448,12 @@
   </div>
   <nav aria-label="Tasks">
     {#each primaryTasks as section}
-      <button aria-current={page === section ? "page" : undefined} aria-label={pages[section]}
-        title={pages[section]} onclick={() => {
-          if (section === "performance" || section === "terminal") remember("feature:" + section);
-          if (section === "files") {
-            if (page === "files") return;
-            remember("files");
-          }
-          navigate(section);
-        }}>
-        <Icon name={section} /><span>{pages[section]}</span>
-        {#if section === "rooms" && inbox.total}
+      <button aria-current={(inApp ? "apps" : page) === section ? "page" : undefined} aria-label={pages[section]}
+        title={pages[section]} onclick={() => { expanded=false; navigate(section); }}>
+        <Icon name={sidebarIcons[section]} /><span>{pages[section]}</span>
+        {#if section === "apps" && inbox.total}
           <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
-        {:else if (section === "sharing" || section === "rooms") && app.direct.requests.some(r => r.inbound)}
+        {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
       </button>
@@ -435,11 +493,30 @@
   </button>
   </div>
 </aside>
+{/if}
 {#if page !== "devices"}
 <div class="tasks">
+  {#if inApp && !standalone}
+    <div class="app-title">
+      <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
+      <strong>{backTitle}</strong>
+    </div>
+  {/if}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
-    {#if page === "rooms"}
-      <ChatTask />
+    {#if standalone && page==="home"}
+      <div class="body" role="status">Opening app…</div>
+    {:else if page === "apps"}
+      {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {remember} {go}/>{/key}
+    {:else if page === "userApp"}
+      {#if launched}
+        {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,app.taskLocation.filter])}
+          <AppSession link={app.taskLocation.filter} record={launched} {library} {resources}/>
+        {/key}
+      {:else}
+        <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
+      {/if}
+    {:else if page === "rooms"}
+      <ChatTask {library} bind:this={chat} />
     {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}
@@ -704,7 +781,12 @@
 
 <style>
   aside,.tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
-  .tasks { display:flex; flex:1; min-width:0; background:var(--bg); }
+  .app-title { flex:none; display:flex; gap:.9em; align-items:center; padding:.55em .85em;
+    background:var(--surface); border-bottom:1px solid var(--line); }
+  @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
+  .app-title strong { font-size:1.15em; overflow-wrap:anywhere; }
+  .app-title button { min-height:2.55rem; }
+  .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
   .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
@@ -720,7 +802,7 @@
   .task-rail { display:contents; }
   .dismiss-nav { display:none; }
   aside { flex:none; width:13em; padding:1.15em .75em .6em; display:flex; flex-direction:column; gap:1em;
-    background:var(--surface); border-right:1px solid var(--line); }
+    background:var(--workspace-panel,var(--surface)); border-right:1px solid var(--line); }
   nav { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:.2em;
     min-height:0; overflow-x:hidden; overflow-y:auto; margin-bottom:auto; }
   .rail-actions { display:none; }
@@ -761,7 +843,7 @@
   .mesh-preview { position:absolute; left:0; bottom:100%; padding-bottom:.4rem; z-index:60; }
   .local span:not(.rail-art),.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
-    background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
+    background:var(--workspace-bg,radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent)); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .body.guide { max-width:46em; font-size:max(15px,1.05em); padding:clamp(.65em,3cqw,2em); }
   .first-device { display:flex; flex-wrap:wrap; align-items:center; gap:1em; margin-bottom:1.6em;
@@ -780,7 +862,9 @@
   }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   /* Focus scrolling belongs to the conversation, never its outer frame. */
-  :global(.mobile-chat) .viewport.filing { overflow:clip; }
+  :global(.mobile-chat.typing-chat) .app-title,
+  :global(.mobile-chat.short-chat) .app-title { display:none; }
+  :global(.mobile-chat) .viewport.filing { min-height:0; overflow:clip; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div:first-child { margin-right:auto; }
   h1,.body :global(h2),h3,p { margin:0; }
@@ -860,10 +944,11 @@
       --wide: min(15.5em, 84vw);
       display:flex; flex-direction:column; gap:.45em; padding:.6em;
       position:absolute; inset:0 auto 0 0; z-index:20;
-      width:4.5em; background:var(--surface); border-right:1px solid var(--line);
+      width:4.5em; background:var(--workspace-panel,var(--surface)); border-right:1px solid var(--line);
       touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none;
     }
-    .task-rail.expanded { width:var(--wide); }
+    aside { background:transparent; }
+    .task-rail.expanded { width:var(--wide); background:var(--surface); }
     .task-rail.dragging { width:clamp(4.5em, var(--pull-width), var(--wide)); }
     .task-rail:is(.expanded,.dragging) { box-shadow: .5em 0 1.6em #0004; }
     .dismiss-nav { display:block; position:absolute; inset:0; z-index:19; border:0; background:#03030c55; }

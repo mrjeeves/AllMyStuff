@@ -2,7 +2,7 @@
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
-  import { onMount, untrack } from "svelte";
+  import { onMount, setContext, untrack } from "svelte";
   import { notifications, startNotifications } from "../notifications.svelte";
   import { unreadIndicators } from "../browser/browser-notifications";
   import NotificationBell from "./NotificationBell.svelte";
@@ -10,7 +10,7 @@
   import { watchChatViewport } from "../chat-viewport";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
-  import { isMobile, isTauri } from "../tauri";
+  import { isMobile, isTauri, onOwned, ownedRoster } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -40,6 +40,10 @@
   import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
+  import {appOptions} from "../app-options.svelte";
+  import AppWallpaper from "./tasks/AppWallpaper.svelte";
+  import {AppLibrary} from "../app-library.svelte";
+  import { permissions } from "../app-permissions.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ClaimSheet from "./ClaimSheet.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
@@ -92,7 +96,8 @@
   const toolboxParams = new URLSearchParams(window.location.search);
   const toolboxTarget = isTauri() ? toolboxParams.get("toolbox") : null;
   const performanceTarget = isTauri() && new URLSearchParams(window.location.search).has("performance");
-  const mainWindow = !(consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
+  const appTarget = app.appWindow;
+  const mainWindow = !(appTarget || consoleTarget || terminalTarget || filesTarget || filesWorkspaceTarget
     || roomTarget || videoTarget || cecTarget || chatTarget || toolboxTarget || performanceTarget);
   if (mainWindow && !app.browserWorkspace) app.restoreWorkspace();
   $effect(() => {
@@ -106,9 +111,10 @@
     }
   });
   onMount(() => mainWindow ? startNotifications() : undefined);
-  onMount(() => mainWindow ? inbox.connect() : undefined);
+  const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp";
+  onMount(() => usesInbox ? inbox.connect() : undefined);
   $effect(() => {
-    if (!mainWindow) return;
+    if (!usesInbox) return;
     void app.backendConnected;
     void app.localId;
     void app.fleetNetworkId;
@@ -118,7 +124,50 @@
   monitorToolbox(mainWindow);
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
+  const library=setContext(AppLibrary,new AppLibrary());
+  // Performance deliberately skips app.init(). Follow the roster without
+  // starting hardware discovery or opening a second full session there.
+  let performanceScope = $state<string>();
+  onMount(()=>{
+    if(!performanceTarget)return;
+    let disposed=false, version=0;
+    const refresh=()=>{
+      const current=++version;
+      void ownedRoster().then(roster=>{
+        if(!disposed && version===current)performanceScope=roster?.network_id?.trim()??"";
+      });
+    };
+    const stop=onOwned(refresh);
+    void stop.then(refresh,refresh);
+    window.addEventListener("focus",refresh);
+    return ()=>{
+      disposed=true;
+      window.removeEventListener("focus",refresh);
+      void stop.then(remove=>remove(),()=>{});
+    };
+  });
+  $effect(() => {
+    if(performanceTarget) {
+      const scope=performanceScope;
+      if(scope!==undefined)return untrack(()=>library.connect(scope,false));
+      return;
+    }
+    const scope = app.fleetNetworkId ?? "";
+    const browser = !!app.browserWorkspace;
+    if ((isTauri() && !app.backendConnected) || ((browser || isTauri()) && app.localId === "this")) return;
+    return untrack(() => library.connect(scope,browser));
+  });
+
+  $effect(()=>permissions.watchExpiry());
   onMount(frame.connect);
+  onMount(() => {
+    window.addEventListener("storage",permissions.sync);
+    window.addEventListener("storage",appOptions.sync);
+    return ()=>{
+      window.removeEventListener("storage",permissions.sync);
+      window.removeEventListener("storage",appOptions.sync);
+    };
+  });
   $effect(() => {
     document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
   });
@@ -254,7 +303,7 @@
     void appVersion().then((v) => {
       if (v) {
         version = v;
-        if (!app.browserWorkspace) void setWindowTitle(`AllMyStuff ${v}`);
+        if (mainWindow && !app.browserWorkspace) void setWindowTitle(`AllMyStuff ${v}`);
       }
     });
     if (app.browserWorkspace) return;
@@ -262,6 +311,7 @@
     // backend is here; otherwise the demo graph stands in so the app is
     // never empty.
     void app.init();
+    if (appTarget && appTarget !== "files") return;
     let mounted = true;
     filesStorageReady = true;
     let stopFleetStorage = () => {};
@@ -314,6 +364,12 @@
   }
 }} />
 
+{#if library.customBackground}
+  <div class="workspace-wallpaper" class:subdued={taskPage !== "apps"} aria-hidden="true">
+    <AppWallpaper value={library.background} />
+  </div>
+{/if}
+
 {#if standaloneBar}
   <WindowBar />
 {/if}
@@ -342,6 +398,7 @@
   <Toasts />
 {:else}
 <div class="shell" bind:this={shell} class:mobile-chat={isMobile() && taskPage === "rooms"} class:with-frame={frame.visible}>
+  {#if !appTarget && !(isMobile() && app.taskHistory.length)}
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       {#if navHidden}<button class="btn restore-rail" title="Show navigation" aria-label="Show navigation" onclick={() => navHidden = false}>↓</button>{/if}
@@ -424,9 +481,10 @@
       {/if}
     </div>
   </header>
+  {/if}
 
   <main class="stage">
-    <TasksWorkspace bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+    <TasksWorkspace {library} bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor} {peerProfiles}>
       {#snippet devices()}
         <div class="workspace">
@@ -443,7 +501,7 @@
   {/if}
 
   {#if app.settingsOpen}
-    <SettingsPanel addDevice={() => taskWorkspace?.addDevice()} />
+    <SettingsPanel {library} addDevice={() => taskWorkspace?.addDevice()} />
   {/if}
   {#if app.publicReview}
     <PublicClaimReview />
@@ -525,7 +583,7 @@
   {#if app.supportFor}
     {#key app.supportFor}<SupportModal node={app.supportFor} />{/key}
   {/if}
-  {#if app.settingsOpen || taskPage !== "support"}
+  {#if mainWindow && (app.settingsOpen || taskPage !== "support")}
     <CecApprovalPrompt />
   {/if}
   {#if app.browserScreen?.state === "requested"}
@@ -551,6 +609,26 @@
     flex-direction: column;
     height: 100vh;
     min-height: 0;
+  }
+  :global(#app):has(> .workspace-wallpaper) {
+    isolation: isolate;
+    --workspace-bg: transparent;
+    --workspace-panel: color-mix(in srgb,var(--surface) 78%,transparent);
+    --ink-soft: #dedbe9;
+    --ink-faint: #c8c4d8;
+  }
+  .workspace-wallpaper {
+    position:fixed;
+    inset:0;
+    z-index:-1;
+    pointer-events:none;
+    overflow:hidden;
+  }
+  .workspace-wallpaper.subdued::after {
+    content:"";
+    position:absolute;
+    inset:0;
+    background:color-mix(in srgb,var(--bg) 47%,transparent);
   }
   .shell.mobile-chat {
     position: fixed;
@@ -582,7 +660,7 @@
     grid-template-columns: minmax(1.5rem, 1fr) auto minmax(max-content, 1fr);
     column-gap: var(--header-gap);
   }
-  .browser-topbar .brand { container: browser-brand / inline-size; }
+  .browser-topbar .brand { container: wordmark / inline-size; }
   .browser-topbar .actions {
     /* Wrap only after leaving room for the logo, install action and gutters. */
     --install-space: 12rem;
@@ -592,10 +670,10 @@
   }
   .browser-topbar:not(:has(.desktop-download)) .actions { --install-space: 0px; }
   .browser-topbar .tools { flex: none; }
-  @container browser-brand (width < 14rem) {
+  @container wordmark (width < 14rem) {
     .brandtext .tag, .brandtext .ver { display: none; }
   }
-  @container browser-brand (width < 8rem) {
+  @container wordmark (width < 8rem) {
     .brandtext { display: none; }
   }
 
@@ -887,49 +965,38 @@
     }
   }
 
-  /* Phone-width windows: compact the header — no tagline, tighter gaps,
-     safe-area padding so it stays out from under the notch / status bar
-     (zero everywhere that has neither). */
+  /* Give the notices and tools their natural width. Only show the wordmark
+     when the space left beside them is wide enough for it. */
   @media (max-width: 700px) {
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      row-gap: 0.4rem;
-      padding: 0.5rem 0.75rem;
-      padding-top: calc(0.5rem + var(--safe-top));
-    }
-    .brand {
-      flex: 1 1 17rem;
-      flex-wrap: nowrap;
-    }
-    .actions {
-      margin-left: auto;
-    }
-  }
-
-  /* Keep the touch targets intact while the space around them shrinks. */
-  @media (max-width: 700px) {
-    .topbar.browser-topbar {
-      --tap: clamp(36px, 10vw, 42px);
-      display: grid;
+    .topbar:not(.framed) {
+      --tap: clamp(40px, 11vw, 44px);
       --header-gap: clamp(4px, 1.4vw, 10px);
-      row-gap: 4px;
+      gap: 4px var(--header-gap);
       padding: calc(5px + var(--safe-top)) clamp(5px, 1.8vw, 12px) 5px;
     }
-    .browser-topbar .brand { min-width: 0; flex-wrap: nowrap; gap: .3rem; }
-    .browser-topbar .tag { display: none; }
-    .browser-topbar .name { font-size: clamp(14px, 4vw, 1rem); }
-    .browser-topbar .actions, .browser-topbar .tools { gap: clamp(2px, .8vw, 5px); }
-    .browser-topbar .actions { margin-left: 0; }
-    .browser-topbar .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
-    .browser-topbar .nudge { padding: .3rem .5rem; gap: .3rem; }
-    .browser-topbar .tools .btn, .browser-topbar .desktop-download {
+    .topbar:not(.framed, .browser-topbar) {
+      --brand-space: 1.5rem;
+      grid-template-columns: minmax(var(--brand-space), 1fr) auto;
+    }
+    .topbar:has(.restore-rail) { --brand-space: var(--tap); }
+    .topbar:not(.framed) .restore-rail { width: var(--tap); height: var(--tap); }
+    .topbar:not(.framed, .browser-topbar) .actions {
+      min-width: 0;
+      max-width: calc(100cqw - var(--brand-space) - var(--header-gap));
+    }
+    .topbar.browser-topbar { --tap: clamp(36px, 10vw, 42px); }
+    .topbar:not(.framed) .brand { container: wordmark / inline-size; gap: .3rem; }
+    .topbar:not(.framed) .name { font-size: clamp(14px, 4vw, 1rem); }
+    .topbar:not(.framed) :is(.actions, .tools) { gap: clamp(3px, 1vw, 5px); }
+    .topbar:not(.framed) .tools { flex: none; }
+    .topbar:not(.framed) .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
+    .topbar:not(.framed) .nudge { padding: 0 .45em; gap: .3em; min-height: var(--tap); font-size: .74rem; }
+    .topbar:not(.framed) .tools .btn, .browser-topbar .desktop-download {
       height: var(--tap);
       padding-block: 0;
       justify-content: center;
     }
-    .browser-topbar .tools button {
+    .topbar:not(.framed) .tools button {
       width: var(--tap);
       padding-inline: 0;
       font-size: 1.05rem;
@@ -943,19 +1010,15 @@
   }
 
   @container toolbar (width < 28rem) {
-    .browser-topbar .notices:has(button + button) .claim-label,
-    .browser-topbar .skew-label { display: none; }
+    .notices:has(button + button) .claim-label,
+    .skew-label { display: none; }
   }
-  @container toolbar (width < 18rem) {
-    .browser-topbar .claim-label { display: none; }
+  @container toolbar (width < 300px) or (width < 17rem) {
+    .claim-label { display: none; }
   }
 
-  /* Phone header: the version tag is noise there — About in Settings
-     owns it (and the App Store owns updates). */
-  @media (max-width: 700px) {
-    .ver {
-      display: none;
-    }
+  @container toolbar (width < 340px) {
+    .browser-topbar .claim-label, .brand:has(.restore-rail) ~ .actions .claim-label { display: none; }
   }
 
 </style>

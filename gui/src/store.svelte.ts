@@ -31,7 +31,8 @@ import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
-import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
+import { appOptions,builtInKey } from "./app-options.svelte";
+import { appPage, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { normalizeAppearance, type DeviceStyles } from "./device-map";
@@ -131,6 +132,9 @@ import {
   onBackendReady,
   onMeshEvent,
   openFilesWindow,
+  appWindowTarget,
+  launchAppView,
+  openPerformanceWindow,
   pickFilesToShare,
   pickDriveFolder,
   roomShareFiles,
@@ -333,6 +337,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "apps"
   | "notifications"
   | "agents"
   | "chat"
@@ -748,6 +753,8 @@ class AppStore {
   }
 
   // ---- interaction state ------------------------------------------
+  readonly appWindow = appWindowTarget();
+  taskHistory = $state.raw<{ location: TaskLocation; node: string | null }[]>([]);
   taskLocation = $state<TaskLocation>({ page: "home" });
   /** Device-local Files presentation preferences. Canvas geometry itself is
    *  node-owned fleet state and intentionally does not live here. */
@@ -764,6 +771,11 @@ class AppStore {
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
   settingsTab = $state<SettingsTab>("fleet");
+  appSettingsTarget=$state("");
+  openAppSettings(id:string) {
+    this.openSettings("apps");
+    this.appSettingsTarget=id;
+  }
   fleetSettingsTarget = $state<"connections" | "managers">();
   // ---- CEC Support (technician-side remote help desk) --------------
   //
@@ -1162,7 +1174,7 @@ class AppStore {
   private readonly windowToken = `w_${Math.random().toString(36).slice(2, 10)}`;
   /** The main window hands off call state when a dedicated window opens. */
   private readonly isMainWindow =
-    !consoleWindowTarget() && !terminalWindowTarget() && !filesWindowTarget() &&
+    !this.appWindow && !consoleWindowTarget() && !terminalWindowTarget() && !filesWindowTarget() &&
     !filesWorkspaceWindowTarget() && !roomWindowTarget() && !videoWindowTarget() &&
     !isCecWindow() && !chatWindowTarget() &&
     !(isTauri() && new URLSearchParams(window.location.search).has("toolbox"));
@@ -2917,24 +2929,71 @@ class AppStore {
   restoreWorkspace() {
     try {
       const saved = readWorkspace(localStorage);
-      this.taskLocation = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
+      const location = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
+      // An upgrade must not launch a window or replay a sensitive action.
+      this.taskLocation = location.page === "userApp" || (!this.browserWorkspace && appPage(location.page))
+        ? { page: "apps" } : location;
       this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
 
   private rememberWorkspace() {
+    if (this.appWindow) return;
     const { page, filter } = this.taskLocation;
     const task = page === "files" && (filter === "Drives" || filter === "Available") ? "drives" : page;
     try { saveWorkspace(localStorage, "tasks", task, this.browserWorkspace ? filter : undefined); } catch { /* session only */ }
   }
 
-  openTask(task: TaskDestination, filter?: string, selected?: string) {
+  openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
+    const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
-    if (task !== "devices") {
+    const sameView = next.page === this.taskLocation.page &&
+      (next.page !== "userApp" || next.selected === this.taskLocation.selected);
+    if (isTauri() && !isMobile() && !sameView &&
+        (appPage(next.page) || this.appWindow)) {
+      const launch = next.page === "performance" ? openPerformanceWindow()
+        : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
+          ? inline : appOptions.get(builtInKey(next.page),"inline",next.page === "sites"));
+      void launch.catch(error => {
+        if (this.appWindow) this.toast("warn", String(error));
+        else {
+          this.toast("warn", "Couldn’t open a window. Showing it here instead.");
+          this.showTask(next);
+        }
+      });
+      return;
+    }
+    this.showTask(next);
+  }
+
+  // Receiving a window message only selects a view. It never dispatches
+  // another native launch or executes an operation on a device.
+  showTask(next: TaskLocation) {
+    const current = this.taskLocation;
+    if (this.appWindow && this.appWindow !== next.page) return;
+    if (this.appWindow && current.page === next.page && !next.selected &&
+        (!next.filter || next.filter === "All")) return;
+    if (!this.appWindow && appPage(next.page) && current.page !== next.page) {
+      this.taskHistory = [...this.taskHistory.slice(-31), {
+        location: { ...current }, node: this.selectedNodeId,
+      }];
+    } else if (!appPage(next.page)) {
+      this.taskHistory = [];
+    }
+    if (next.page !== "devices") {
       this.selectedNodeId = null;
       this.kvmRevealed = null;
     }
-    this.taskLocation = taskLocation(task, filter, selected);
+    this.taskLocation = next;
+    if (next.page === "devices" && next.selected) this.focusNode(next.selected);
+    this.rememberWorkspace();
+  }
+
+  backFromApp() {
+    const previous = this.taskHistory.at(-1);
+    this.taskHistory = this.taskHistory.slice(0, -1);
+    this.selectedNodeId = previous?.node ?? null;
+    this.taskLocation = previous?.location ?? { page: "apps" };
     this.rememberWorkspace();
   }
 
@@ -2968,6 +3027,11 @@ class AppStore {
    *  actually visible. A no-op selection (id resolves to no live node) still
    *  closes settings and selects the id, so the drawer can show what it knows. */
   focusNode(idOrDevice: string) {
+    if (this.appWindow) {
+      this.settingsOpen = false;
+      this.openTask("devices", undefined, idOrDevice);
+      return;
+    }
     if (this.taskLocation.page !== "devices") this.openDevices();
     const n = this.machineByAnyId(idOrDevice);
     const id = n?.id ?? idOrDevice;
@@ -9704,6 +9768,7 @@ class AppStore {
       this.openTask("device");
       return;
     }
+    this.appSettingsTarget="";
     this.settingsTab = tab;
     this.settingsOpen = true;
     void this.refreshNetworks();

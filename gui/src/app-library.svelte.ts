@@ -1,0 +1,234 @@
+import { appRecords, isTauri, onApps } from "./tauri";
+import {
+  layoutPrefix,
+  change,
+  launcherGroups,
+  quickLaunch,
+  gridGroups,
+  pinShortcut,
+  arrange,
+  autoArrange,
+  setAutoArrange,
+  forgetPosition,
+  moveTile,
+  editLauncherGroup,
+  memberKey,
+  readBackground,
+  setBackground,
+  type AppGroup,
+  type Background,
+} from "./app-layout";
+import { appIds } from "./task-navigation";
+import type { CanvasMutation } from "./tauri";
+import type { CanvasRecord } from "./files-canvas";
+import { readInstallation, type Installation } from "./fleet-apps";
+
+// The frontend receives the current fleet’s app document only.
+// No app data is executed on receipt. A checklist entry is a separate
+// register so checking off one item cannot overwrite a different item.
+export type Entry = { id: string; text: string; done: boolean };
+const localKey = "ams.apps.preview.v1";
+export class AppLibrary {
+  installed = $state.raw<Installation[]>([]);
+  lists = $state.raw(new Map<string, Entry[]>());
+  private layout = $state.raw(new Map<string, unknown>());
+  private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
+  shortcuts = $derived(quickLaunch(this.layout, this.keys));
+  private allGroups = $derived(launcherGroups(this.layout, this.keys));
+  groups = $derived(gridGroups(this.allGroups, this.shortcuts));
+  // The visible page is local to this screen, independent of fleet order.
+  launcherOffset = 0;
+  reveal = $state("");
+  pin(index: number, key: string) {
+    if (!this.keys.includes(key)) throw Error("This app is no longer installed.");
+    return this.apply([pinShortcut(this.shortcuts, index, key)]);
+  }
+  automatic = $derived(autoArrange(this.layout));
+  arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
+    return arrange(this.layout, tiles, inside);
+  }
+  setAutomatic(enabled: boolean) {
+    return this.apply([setAutoArrange(enabled)]);
+  }
+  move(keys: string[], from: string, to: string, inside = false) {
+    return this.apply(moveTile(this.layout, keys, from, to, inside));
+  }
+  background = $derived(readBackground(this.layout));
+  customBackground = $derived(!("preset" in this.background) || this.background.preset !== "Default");
+  ready = $state(false);
+  error = $state("");
+  private generation = 0;
+  private revision = 0;
+  private refreshing?: Promise<void>;
+  private scope = "";
+  private local = false;
+  private read(records: CanvasRecord[]) {
+    const apps: Installation[] = [],
+      lists = new Map<string, Entry[]>();
+    const layout = new Map<string, unknown>();
+    for (const record of records) {
+      if (record.kind !== "preference" || record.deleted) continue;
+      const key = record.id;
+      if (key.startsWith(layoutPrefix)) {
+        layout.set(key, record.value);
+        continue;
+      }
+      try {
+        if (!key.includes(":")) {
+          const entry = readInstallation(record.value);
+          if (entry.app.id === key) apps.push(entry);
+        } else {
+          const [app, id, ...rest] = key.split(":");
+          const value = record.value as Entry;
+          if (
+            rest.length ||
+            !/^[a-f0-9-]{36}$/.test(id) ||
+            typeof value?.text !== "string" ||
+            value.text.length > 240 ||
+            typeof value.done !== "boolean"
+          )
+            continue;
+          const rows = lists.get(app) ?? [];
+          rows.push({ id, text: value.text, done: value.done });
+          lists.set(app, rows);
+        }
+      } catch {
+        /* Unsupported records do not block unrelated apps. */
+      }
+    }
+    this.installed = apps.sort((a, b) => a.app.name.localeCompare(b.app.name));
+    this.layout = layout;
+    this.lists = lists;
+    this.ready = true;
+    this.error = "";
+  }
+  private preview(): CanvasRecord[] {
+    return JSON.parse(localStorage.getItem(localKey) ?? "[]");
+  }
+  connect(scope: string, browser: boolean) {
+    this.launcherOffset = 0;
+    this.reveal = "";
+    this.scope = scope;
+    this.local = !isTauri() && !browser;
+    this.ready = false;
+    this.installed = [];
+    this.lists = new Map();
+    this.layout = new Map();
+    const epoch = ++this.generation;
+    let stop: (() => void) | undefined;
+    const fetchLatest = async () => {
+      const token = ++this.revision;
+      try {
+        const records = this.local ? this.preview() : await appRecords(scope);
+        if (epoch === this.generation && token === this.revision) this.read(records);
+      } catch (err) {
+        if (epoch === this.generation && token === this.revision) this.error = String(err);
+      }
+    };
+    const refresh = () => {
+      if (epoch === this.generation) this.refreshing = fetchLatest();
+    };
+    void onApps((changed) => {
+      if (epoch === this.generation && changed === scope) void refresh();
+    })
+      .then((remove) => {
+        if (epoch !== this.generation) return remove();
+        stop = remove;
+        void refresh();
+      })
+      .catch(() => void refresh());
+    window.addEventListener("focus", refresh);
+    return () => {
+      this.generation++;
+      this.installed = [];
+      this.lists = new Map();
+      this.layout = new Map();
+      this.ready = false;
+      stop?.();
+      window.removeEventListener("focus", refresh);
+    };
+  }
+  private write(id: string, value: object | null) {
+    return this.apply([change(id, value)]);
+  }
+  private async apply(mutations: CanvasMutation[]) {
+    if (!this.ready) throw Error("The app library is still loading.");
+    if (!mutations.length) return;
+    if (mutations.length > 512) throw Error("Change fewer apps at a time.");
+    const epoch = this.generation;
+    if (this.local) {
+      const records = new Map(this.preview().map((r) => [r.id, r]));
+      for (const mutation of mutations) {
+        if (mutation.deleted) records.delete(mutation.id);
+        else records.set(mutation.id, { ...mutation, stamp: { actor: "preview", counter: Date.now() } });
+      }
+      const snapshot = [...records.values()];
+      localStorage.setItem(localKey, JSON.stringify(snapshot));
+      this.read(snapshot);
+    } else {
+      const token = ++this.revision;
+      const records = await appRecords(this.scope, mutations);
+      if (epoch === this.generation && token === this.revision) this.read(records);
+    }
+  }
+  async saveGroup(original: AppGroup | undefined, name: string, members: string[]) {
+    const current = this.groups.find((g) => g.id === original?.id);
+    if (
+      original &&
+      (!current || current.name !== original.name || current.members.join("/") !== original.members.join("/"))
+    )
+      throw Error("This group changed. Reopen it to review the latest apps.");
+    const available = new Set(this.keys.filter((key) => !this.shortcuts.includes(key)));
+    for (const group of this.groups)
+      if (group !== current) for (const key of group.members) available.delete(key);
+    if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
+    const stored = this.allGroups.find((g) => g.id === current?.id);
+    const pinned = stored?.members.filter((key) => this.shortcuts.includes(key)) ?? [];
+    const edits = editLauncherGroup(this.layout, stored, name, members.length < 2 ? [] : [...members, ...pinned]);
+    if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
+    await this.apply(edits);
+  }
+  saveBackground(value: Background) {
+    return this.apply(setBackground(value, this.layout));
+  }
+  async install(value: Installation) {
+    if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
+    const instance = crypto.randomUUID();
+    const epoch = this.generation;
+    await this.save({ ...value, instance });
+    // A notification can supersede the write's snapshot, and a peer
+    // update can supersede that read. Follow only newly started reads.
+    let pending: Promise<void> | undefined;
+    while (
+      epoch === this.generation &&
+      this.refreshing !== pending &&
+      !this.installed.some((r) => r.instance === instance)
+    ) {
+      pending = this.refreshing;
+      await pending;
+    }
+    return instance;
+  }
+  save(value: Installation) {
+    return this.write(value.app.id, readInstallation(value));
+  }
+  remove(id: string) {
+    const record = this.installed.find((r) => r.app.id === id);
+    const key = record && memberKey(record);
+    const group = key && this.allGroups.find((g) => g.members.includes(key));
+    const edits = group
+      ? editLauncherGroup(
+          this.layout,
+          group,
+          group.name,
+          group.members.filter((k) => k !== key)
+        )
+      : [];
+    if (key) edits.push(...forgetPosition(this.layout, key));
+    if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
+    return this.apply([...edits, change(id, null)]);
+  }
+  edit(app: string, id: string, value: { text: string; done: boolean } | null) {
+    return this.write(app + ":" + id, value);
+  }
+}

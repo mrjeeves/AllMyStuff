@@ -256,8 +256,7 @@ class Notifications {
     }
     app.settingsOpen = false;
     if (item.kind === "chat" && item.thread) {
-      inbox.jumpTo = item.thread;
-      app.openTask("rooms");
+      app.openTask("rooms", undefined, item.thread);
     } else {
       app.openTask("support");
       if (item.kind === "supportChat" && item.peer && app.isCecCustomer(item.peer)) {

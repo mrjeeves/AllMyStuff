@@ -3,14 +3,31 @@
   import { openExternal, isTauri } from "../tauri";
   import { chatLines } from "../chat-emoji";
 
-  let { text }: { text: string } = $props();
+  import { readLink } from "../fleet-apps";
+  import type { AppLibrary } from "../app-library.svelte";
+  import { app } from "../store.svelte";
+  import { appOptions } from "../app-options.svelte";
+  let { text, library }: { text: string; library?:AppLibrary } = $props();
+  function target(value:string) {
+    const link=readLink(value);
+    const record=library?.installed.find(r=>r.app.id===link?.id);
+    return record && readLink(value,record.app)?record.app:undefined;
+  }
+  function follow(value:string){
+    const def=target(value);
+    if(!def){app.toast("info","Install the app with this link type first.");return;}
+    app.openTask("userApp",value,def.id,appOptions.get("app:"+def.id,"inline",def.desktop==="main-if-open"));
+  }
   const lines = $derived(chatLines(text));
   const standalone = $derived(lines.every(({ count }) => count > 0));
 </script>
 
-<span class:emoji-only={standalone}>{#each lines as part,i}{#if i}{"\n"}{/if}{#if part.count}<span class="large" class:single={part.count===1} class:short={part.count===2 || part.count===3}>{part.line}</span>{:else}{#each messageParts(part.line) as piece}{#if piece.href}<a href={piece.href} rel="noopener noreferrer" target="_blank" onclick={e=>{if(isTauri()){e.preventDefault();void openExternal(piece.href);}}}>{piece.value}</a>{:else if piece.format==="code"}<code>{piece.value}</code>{:else if piece.format==="bold"}<strong>{piece.value}</strong>{:else}{piece.value}{/if}{/each}{/if}{/each}</span>
+<span class:emoji-only={standalone}>{#each lines as part,i}{#if i}{"\n"}{/if}{#if part.count}<span class="large" class:single={part.count===1} class:short={part.count===2 || part.count===3}>{part.line}</span>{:else}{#each messageParts(part.line) as piece}{#if piece.href}<a href={piece.href} rel="noopener noreferrer" target="_blank" onclick={e=>{if(isTauri()){e.preventDefault();void openExternal(piece.href);}}}>{piece.value}</a>{:else if piece.format==="app" && library && readLink(piece.value)}
+  {@const def=target(piece.value)}
+  <button class="app-link" title={piece.value} onclick={()=>follow(piece.value)}>{def?def.name+" · "+readLink(piece.value)?.path+" ↗":piece.value+" · App unavailable"}</button>{:else if piece.format==="code"}<code>{piece.value}</code>{:else if piece.format==="bold"}<strong>{piece.value}</strong>{:else}{piece.value}{/if}{/each}{/if}{/each}</span>
 
 <style>
+  .app-link {text-align:left;color:inherit;font:inherit;font-weight:600;background:transparent;border:0;padding:0;text-decoration:underline;cursor:pointer;overflow-wrap:anywhere}
   code {padding:.1em .32em;border-radius:.32em;background:#0003;font-size:.94em}
   a {color:inherit;text-decoration:underline;text-underline-offset:.16em;overflow-wrap:anywhere}
   span { white-space: pre-wrap; overflow-wrap: anywhere; }

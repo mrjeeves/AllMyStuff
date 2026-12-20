@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio clock</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101525;color:#edf1ff;font:16px/1.45 system-ui,sans-serif;min-height:100dvh;display:grid;place-items:center}
+main{width:min(94vw,42rem);text-align:center;padding:2rem 1rem}
+header{display:flex;gap:.65em;align-items:center;justify-content:center;font-size:1.2rem;font-weight:600}
+svg{width:30px;height:30px}
+nav,footer{display:flex;flex-wrap:wrap;justify-content:center;gap:.6rem}
+nav{margin:2.5rem 0}
+button,a{font:inherit;border-radius:2rem;background:#20283e;color:#d8def3;padding:.62em 1.12em;cursor:pointer;border:1px solid #37405c;text-decoration:none}
+a[aria-current=true],button:first-child{background:#a8f5d3;color:#0e2c2b;border-color:#a8f5d3}
+output{display:block;font-size:clamp(4.8rem,22vw,11rem);font-weight:650;letter-spacing:-.055em;font-variant-numeric:tabular-nums;line-height:1.18}
+h1{font-size:1.25rem;font-weight:500;color:#a8f5d3}
+progress{height:.45rem;width:88%;accent-color:#a8f5d3;margin:1em auto 2.75em}
+button{min-width:7rem}
+</style>
+<main>
+<header><svg viewBox="0 0 32 32" fill="none" stroke="#a8f5d3" stroke-width="2.5"><circle cx="16" cy="16" r="13"/><path d="M16 7v9l6 3"/></svg>Studio clock</header>
+<nav aria-label="Cues"><a href="#cue/intro">Intro</a><a href="#cue/interview">Interview</a><a href="#cue/break">Break</a></nav>
+<h1>Intro</h1>
+<output aria-live="off">01:00</output>
+<progress max="60" value="60" aria-label="Time remaining"></progress>
+<footer><button>Start</button><button>Reset</button></footer>
+<p><button id="link">Copy Chat link</button></p>
+</main>
+<script>
+const cues=new Map([["#cue/intro",60],["#cue/interview",1200],["#cue/break",300]]);
+const [toggle,reset]=document.querySelectorAll("button");
+const title=document.querySelector("h1"),clock=document.querySelector("output"),bar=document.querySelector("progress");
+let until=0,left=0;
+function draw(){
+  if(until)left=Math.max(0,until-Date.now());
+  if(!left)until=0;
+  toggle.textContent=until?"Pause":left<bar.max*1000&&left?"Resume":"Start";
+  const seconds=Math.ceil(left/1000);
+  clock.value=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
+  bar.value=left/1000;
+}
+function select(){
+  until=0;
+  const hash=cues.has(location.hash)?location.hash:"#cue/intro";
+  for(const a of document.links){
+    a.setAttribute("aria-current",String(a.hash===hash));
+    if(a.hash===hash)title.textContent=a.textContent;
+  }
+  bar.max=cues.get(hash);
+  left=bar.max*1000;
+  draw();
+}
+toggle.onclick=()=>{if(!left)select();until=until?0:Date.now()+left;draw()};
+reset.onclick=select;
+const link=document.querySelector("#link");
+link.onclick=async()=>{
+  const url="ams://app/studio.clock/"+(cues.has(location.hash)?location.hash.slice(1):"cue/intro");
+  try{await navigator.clipboard.writeText(url);link.textContent="Link copied"}
+  catch{link.textContent=url}
+};
+window.addEventListener("hashchange",()=>link.textContent="Copy Chat link");
+window.onhashchange=select;
+select();setInterval(draw,100);
+</script>
+</html>

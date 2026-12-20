@@ -984,6 +984,20 @@ export function filesCanvasPurgeTombstones(): Promise<FilesCanvasStatus> {
     : Promise.resolve({ liveRecords: 0, tombstones: 0, epoch: 0, canPurge: true, purged: 0 });
 }
 
+export function appRecords(scope:string, mutations?:CanvasMutation[]) {
+  return requiredInvoke<CanvasRecord[]>(mutations ? "app_library_apply" : "app_library_snapshot", {scope,mutations});
+}
+
+export async function onApps(refresh:(scope:string)=>void):Promise<()=>void> {
+  if (!isTauri()) {
+    const listener = (event:Event)=>refresh((event as CustomEvent<string>).detail);
+    window.addEventListener("ams-apps-changed",listener);
+    return ()=>window.removeEventListener("ams-apps-changed",listener);
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return managedUnlisten(await listen<{scope:string}>("allmystuff://apps",event=>refresh(event.payload.scope)));
+}
+
 export function filesCanvasApply(mutations: CanvasMutation[]): Promise<CanvasRecord[]> {
   return isTauri() || browserCommand("files_canvas_apply")
     ? requiredInvoke<CanvasRecord[]>("files_canvas_apply", { mutations })
@@ -1589,6 +1603,22 @@ export async function openConsoleWindow(node: string, source?: string, viewOnly 
 
 /** Which machine this window is a console for, when the window was opened
  *  by `openConsoleWindow` (`?console=<node id>`). Null in the main window. */
+export function appWindowTarget(): string | null {
+  return isTauri() && !isMobile() ? new URLSearchParams(window.location.search).get("ams-app") : null;
+}
+
+export type AppProgram = { path: string; digest: string };
+export function localClient(request: {
+  subject: string; action: "choose" | "read" | "forget" | "launch";
+  port?: number; scheme?: string; route?: string; expected?: string;
+}) {
+  return requiredInvoke<AppProgram | null>("local_client", request);
+}
+
+export function launchAppView(page: string, filter?: string, selected?: string, inline = false) {
+  return requiredInvoke<void>("launch_app_view", { page, filter, selected, inline });
+}
+
 export function consoleWindowTarget(): string | null {
   if (typeof window === "undefined") return null;
   return new URLSearchParams(window.location.search).get("console");

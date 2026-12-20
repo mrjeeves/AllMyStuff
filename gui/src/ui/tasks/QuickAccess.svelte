@@ -13,6 +13,7 @@
   import PerformancePreview from "../PerformancePreview.svelte";
   import SupportNumberTile from "../SupportNumberTile.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
+  import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Displays from "./Displays.svelte";
@@ -253,6 +254,16 @@
             <Icon name={pin ? "edit" : "add"} />
             <span>{pin ? pin.title : "Add shortcut"}</span>
             {#if pin}<small>Unavailable · Change</small>{/if}
+          </button>
+        {:else if item.userApp}
+          {@const def = item.userApp.app}
+          {@const large = big || current.layout === "Grid"}
+          <button class="shortcut" onclick={() => go(item,true)}>
+            <AppIcon id={def.view} size={large ? 52 : 34} />
+            <span class="copy"><small class="kind">App · {item.status}</small>
+              <strong>{item.title}</strong>
+              <small>{(large ? def.overview.large : def.overview.small) || def.description || "Open"}</small>
+            </span>
           </button>
         {:else if notifications}
           <button class="setup notification-card" class:big disabled={alerts.busy} onclick={() => openNotifications(item)}>

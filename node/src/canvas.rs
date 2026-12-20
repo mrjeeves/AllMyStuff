@@ -101,7 +101,7 @@ impl CanvasStore {
         )
     }
 
-    fn load_at(path: Option<PathBuf>) -> Self {
+    pub(crate) fn load_at(path: Option<PathBuf>) -> Self {
         let mut inner: Persisted = path
             .as_ref()
             .map(|path| crate::persist::load_json(path))

@@ -12,6 +12,7 @@ import { createBrowserControls } from "./browser/browser-controls";
 import { generateNetworkPhrase } from "./network-phrase";
 import { createSitesClient } from "./browser/browser-sites";
 import { createPublisher } from "./browser/browser-publisher";
+import { createBrowserApps } from "./browser/browser-apps";
 import { createBrowserDisk } from "./browser/browser-disk";
 import { createLedger } from "./browser/browser-ledger";
 import { createToolboxClient } from "./browser/browser-toolbox";
@@ -68,6 +69,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
   let suggestedName = $state("");
   let toolbox: ReturnType<typeof createToolboxClient> | undefined;
   let controls: ReturnType<typeof createBrowserControls> | undefined;
+  let apps: ReturnType<typeof createBrowserApps> | undefined;
   let disk: ReturnType<typeof createBrowserDisk> | undefined;
   const profiles = new Map<string, { advert: unknown; profile: NonNullable<import("./tauri").SessionSnapshot["peers"]>[number] | undefined }>();
   let fleetScreen: ReturnType<typeof createFleetScreen> | undefined;
@@ -311,6 +313,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     suggestedName = saved.suggested ? saved.name : "";
     identity = { ...saved, ...await describeBrowserIdentity(saved) };
     disk ??= createBrowserDisk(identity.id);
+    apps ??= createBrowserApps(identity.id, (peer,channel,data)=>app.browserFleet?.send(peer,channel,data) ?? false);
+    Object.assign(disk.commands,apps.commands);
     if (!controls) {
       disk.commands.traffic_capture = ({ action }) => trafficCapture(action);
       disk.commands.on_traffic_capture = ({ callback }) => onCapture(callback as Parameters<typeof onCapture>[0]);
@@ -492,12 +496,14 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId);
         app.webFleetPeers = computers;
         ledger.reconcile(app.webFleetPeers);
+        apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id));
         showNetworkLists();
         updateCatalog();
         reconcileSessionAccess();
       },
       channel(peer, name, payload, link) {
         if (connections.homeMessage(peer,name,payload)) return;
+        if (apps?.receive(peer,name,payload)) return;
         ledger.receive(peer, name, payload);
         receivePeer(peer, name, payload, link);
       },

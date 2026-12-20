@@ -43,7 +43,7 @@
   // explicit tab changes, keeping the open folder and any transfers intact.
   let lastTab = startFilter;
   $effect(() => {
-    if (!app.browserWorkspace || initialFilter === lastTab) return;
+    if ((!app.browserWorkspace && !app.appWindow) || initialFilter === lastTab) return;
     lastTab = initialFilter;
     if (initialFilter === "Fleetfiles") void browser?.openFleetHome();
     managing = initialFilter === "Drives" || initialFilter === "Available";

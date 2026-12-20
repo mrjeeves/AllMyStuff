@@ -46,8 +46,10 @@
     width:min(25rem, calc(100% - 1.4rem)); font-size:var(--ui-font-unit,1rem);
     max-height:calc(100dvh - 8rem); overflow:auto; border-radius:var(--r-lg); box-shadow:0 1em 3em #0008; }
   @media (hover:none) { .bell { padding:.7rem .8rem; } }
+  @media (max-width:700px) {
+    :global(.topbar:not(.framed)) .bell { width:var(--tap); height:var(--tap); min-height:0; padding:0; }
+  }
   @container toolbar (width < 39rem) {
-    :global(.browser-topbar) .bell { width:var(--tap,38px); height:var(--tap,38px); min-height:0; padding:0; }
     :global(.framed) .bell { width:32px; height:32px; min-height:0; padding:0; }
   }
 </style>

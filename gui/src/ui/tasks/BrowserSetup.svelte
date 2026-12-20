@@ -232,7 +232,7 @@
           <Icon name="remote" size={22} />
           <div>
             <strong>{mobile ? "On your PC" : "Already have a fleet? On the owner PC"}</strong>
-            <span>1. Open <strong>Overview → Add device → Phone or tablet</strong>.</span>
+            <span>1. Open <strong>Home → Add device → Phone or tablet</strong>.</span>
             <span>2. Click <strong>I opened the app</strong> to show the code.</span>
           </div>
         </div>

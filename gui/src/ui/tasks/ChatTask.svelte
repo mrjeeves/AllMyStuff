@@ -2,6 +2,9 @@
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
+  import {readChatInvitation} from "../../fleet-apps";
+  import type {AppLibrary} from "../../app-library.svelte";
+  let {library}:{library:AppLibrary}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -162,10 +165,17 @@
         return p.online && ((features?.length && !features.includes(FEATURE_CHAT)) || (inbox.encryptedChat && !inbox.securePeers.includes(p.id)));
       })
     : []);
+  export function back() {
+    if (detailsOpen) { detailsOpen = false; return true; }
+    if (!expanded) return false;
+    expanded = false;
+    menu = false;
+    return true;
+  }
   const call = $derived(app.calls.find(c => c.thread === key));
 
   $effect(()=>{
-    if(!inbox.jumpTo && !group && !current && rows.length && !query && !within && filter==="All") {
+    if(!inbox.jumpTo && !app.taskLocation.selected && !group && !current && rows.length && !query && !within && filter==="All") {
       const first=rows[0];
       untrack(()=>void inbox.select(first));
     }
@@ -174,18 +184,19 @@
     const t=current;
     void expanded;
     void logHeight;
-    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
+    if (!t || t.unavailable==="upgrade" || inbox.jumpTo || app.taskLocation.selected || group || detailsOpen || inbox.around || showLatest || connecting || offering || !inbox.attentive() || app.settingsOpen || !layoutWidth || !log?.clientWidth) return;
     inbox.reading=t.key;
     if(lines.length && !fetching && !inbox.loading && inbox.historyReady) untrack(()=>inbox.read(t.key));
     return ()=>{inbox.reading="";};
   });
   $effect(()=>{
-    const key=inbox.jumpTo;
+    const key=inbox.jumpTo || app.taskLocation.selected;
     if (!key) return undefined;
     const row=inbox.threads.find(t=>t.key===key);
-    if (!row && app.browserWorkspace) return;
+    if (!row && (app.browserWorkspace || app.taskLocation.selected)) return;
     untrack(()=>{
       inbox.jumpTo="";
+      if (app.taskLocation.page === "rooms") app.taskLocation.selected = undefined;
       if (row) {query="";connecting=null;void choose(row);}
     });
     return undefined;
@@ -214,6 +225,7 @@
   }
   async function choose(t:Conversation){
     inbox.jumpTo="";
+    app.taskLocation.selected=undefined;
     firstUnread=inbox.unread[t.key]?String(inbox.unread[t.key]):"";
     if(inbox.prefs[t.key]?.unread==="1")void inbox.change(t.key,"unread","0").catch(e=>error=String(e));
     if(t.key===inbox.selected && inbox.around)await inbox.jump();
@@ -485,7 +497,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{readChatInvitation(line.text)?.app.name ? line.text.split("\n")[0] : callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -600,7 +612,14 @@
                     </div>
                   {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
-                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText text={m.text}/>{/if}
+                  {:else if !m.deleted && !m.attachment && readChatInvitation(m.text)}
+                    {@const entry=readChatInvitation(m.text)!}
+                    <div class="invitation">
+                      <Icon name="apps" size={22}/>
+                      <div><strong>{entry.app.name}</strong><small>{entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
+                      <button class="btn small" onclick={()=>app.openTask("apps","install",m.text)}>Review app</button>
+                    </div>
+                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}
@@ -689,7 +708,10 @@
         {/if}
         <div class="compose">
           {#if full && current && !current.viaFleet && inbox.encryptedChat && !editing}
-            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send a device, drive, Site or other resource" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+            <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
+          {/if}
+          {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
+            <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>app.openTask("apps","share",key)}><Icon name="apps" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>

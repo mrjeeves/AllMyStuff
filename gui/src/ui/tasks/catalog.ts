@@ -17,7 +17,7 @@ export type Action = keyof typeof actions;
 const actionPage: Record<Action, Page> = {
   map: "files", share: "sharing", host: "sites", use: "sites", help: "support", offer: "support",
 };
-export const kinds = ["Computers", "Phones", "Browsers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks"] as const;
+export const kinds = ["Computers", "Phones", "Browsers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks", "Apps"] as const;
 export type Kind = typeof kinds[number];
 
 export type Item = {
@@ -48,6 +48,7 @@ export type Item = {
   action?: Action;
   shortcut?: ShortcutTarget;
   icon?: string;
+  userApp?: import("../../fleet-apps").Installation;
 };
 
 // Always pass the displayed selection, even if the user never touched the

@@ -59,7 +59,7 @@ On the helping side, open **Fleets we manage**. Select **Devices** beside a flee
 
 ### Choose where a device joins
 
-In the native app, open a claim from **Overview**, the device graph or a device’s details. **Add device to** defaults to your own fleet. If there are no managed destinations, the picker stays hidden. Select a different fleet to check the signing device’s access. Compare the short fleet ID if names match. The button names the fleet that will receive the device.
+In the native app, open a claim from **Home**, the device graph or a device’s details. **Add device to** defaults to your own fleet. If there are no managed destinations, the picker stays hidden. Select a different fleet to check the signing device’s access. Compare the short fleet ID if names match. The button names the fleet that will receive the device.
 
 - **Nearby device** — The destination’s signing device must see an eligible offer. If only your computer can see it, use a remote claim ID. If only the signer can see it, open the selected roster under **Fleets we manage** and claim it there.
 - **Remote claim ID** — On the device being added, [get the private ID](USING-ALLMYSTUFF.md#claim-a-remote-computer). On the helping device, open **Settings → Fleet → Claim a remote device**, select the destination, enter the full ID and review **Claim into …**. You can also enter the ID directly on a managed roster. Verify the destination and trusted route before confirming. The designated helping host, any intermediate signers and the final signer receive the private ID. Use only a route you trust with that ID. The signer uses it for this single attempt. Saved public claiming settings stay unchanged.

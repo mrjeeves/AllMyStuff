@@ -168,10 +168,11 @@ export type ChatHit = Pick<ChatLine,"thread"|"id"|"seq"|"text"|"name"|"author"|"
 
 export function messageParts(text:string) {
   // Tokenize only the few formats we render. Never pass message HTML to the webview.
-  return text.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|https?:\/\/[^\s<>"'\x60]+[\w/#=&%~-])/gi).map((value,i)=>{
+  return text.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|ams:\/\/app\/[^\s<>"'\x60]+|https?:\/\/[^\s<>"'\x60]+[\w/#=&%~-])/gi).map((value,i)=>{
     if(i%2===1){
       if(value.startsWith("\x60"))return {value:value.slice(1,-1),href:"",format:"code"};
       if(value.startsWith("**"))return {value:value.slice(2,-2),href:"",format:"bold"};
+      if(value.startsWith("ams://app/"))return {value,href:"",format:"app"};
       try{
         const url=new URL(value);
         if(!url.username && !url.password && /^https?:$/.test(url.protocol))return {value,href:url.href,format:"link"};

@@ -132,7 +132,7 @@
       {#if app.inFleet && !adding}
         <div class="symbol success"><Icon name="devices" size={26}/></div>
         <h2 id="fleet-heading">{ready ? (app.isFleetOwner ? "Your fleet is ready" : "You’ve joined your fleet") : "Finishing setup…"}</h2>
-        <p role="status">{ready ? (page === "solo" ? "You can add a phone or another computer from Overview." : "Find your computers in Devices.") : "Your computer was claimed. Keep both computers online while they finish linking."}</p>
+        <p role="status">{ready ? (page === "solo" ? "You can add a phone or another computer from Home." : "Find your computers in Devices.") : "Your computer was claimed. Keep both computers online while they finish linking."}</p>
         <button class="btn primary wide" onclick={close}>{ready ? "Done" : "Continue in background"}</button>
       {:else if page === "welcome"}
         <h2 id="fleet-heading">Welcome to AllMyStuff</h2>
@@ -158,7 +158,7 @@
             <Icon name="remote" size={22}/>
             <span>Choose <strong>{app.localNode?.label || name}</strong> and click <strong>Claim</strong>.</span>
           </div>
-          <p>Already past setup? Open <strong>Overview → Add device → Other device</strong>.</p>
+          <p>Already past setup? Open <strong>Home → Add device → Other device</strong>.</p>
           {#if app.publicOffer}<p>This offer ends after one claim or five minutes.</p>{/if}
           <button class="btn wide" disabled={busy} onclick={stopOffer}>Stop offering</button>
         {:else}

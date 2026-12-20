@@ -169,6 +169,20 @@ impl ServiceProfiles {
         );
     }
 
+    /// A deliberately pruned link no longer tells us whether the other device
+    /// is online. Close the observation without inventing downtime or a drop.
+    pub fn end_observation(&self, peer: &str) {
+        self.end_observation_at(peer, unix_millis());
+    }
+
+    fn end_observation_at(&self, peer: &str, now_ms: i64) {
+        let peer = bounded_peer(peer);
+        let previous = self.live.lock().remove(&peer);
+        if let Some(previous) = previous {
+            self.add_interval(&peer, previous.online, previous.since_ms, now_ms);
+        }
+    }
+
     /// Record a real request/response outcome. Callers measure traffic they
     /// already needed; this component never emits a probe.
     pub fn note_request(&self, peer: &str, elapsed: Duration, succeeded: bool) {
@@ -212,6 +226,27 @@ impl ServiceProfiles {
 
     pub fn snapshot(&self) -> Vec<ServiceProfile> {
         self.snapshot_at(unix_millis())
+    }
+
+    /// Local, on-demand hint for diversifying hub choices. Keep the normal
+    /// placement snapshots cheap and never send a peer's history to the fleet.
+    pub fn disconnect_hours(&self) -> HashMap<String, Vec<i64>> {
+        self.disconnect_hours_at(unix_millis()).unwrap_or_default()
+    }
+
+    fn disconnect_hours_at(&self, now_ms: i64) -> rusqlite::Result<HashMap<String, Vec<i64>>> {
+        let last = now_ms.div_euclid(BUCKET_MS);
+        let connection = self.connection.lock();
+        let mut statement = connection.prepare(
+            "SELECT peer, bucket FROM peer_service_buckets
+             WHERE bucket BETWEEN ?1 AND ?2 AND disconnects > 0 ORDER BY bucket",
+        )?;
+        let mut rows = statement.query(params![last - RETAIN_BUCKETS + 1, last])?;
+        let mut hours = HashMap::<String, Vec<i64>>::new();
+        while let Some(row) = rows.next()? {
+            hours.entry(row.get(0)?).or_default().push(row.get(1)?);
+        }
+        Ok(hours)
     }
 
     fn snapshot_at(&self, now_ms: i64) -> Vec<ServiceProfile> {
@@ -525,6 +560,28 @@ mod tests {
         profiles.note_state_at("peer-a", true, (RETAIN_BUCKETS + 2) * BUCKET_MS);
         let recent = profiles.snapshot_at((RETAIN_BUCKETS + 2) * BUCKET_MS);
         assert_eq!(recent[0].connections, 1);
+    }
+
+    #[test]
+    fn topology_pruning_pauses_observation_without_recording_a_drop() {
+        let profiles = ServiceProfiles::memory();
+        profiles.note_state_at("pc", true, BUCKET_MS);
+        profiles.end_observation_at("pc", 2 * BUCKET_MS);
+        let state = &profiles.snapshot_at(4 * BUCKET_MS)[0];
+        assert_eq!(state.state, "unknown");
+        assert_eq!(state.observed_hours, 1.0);
+        assert_eq!(state.availability, 1.0);
+        assert_eq!(state.disconnects, 0);
+        profiles.note_state_at("pc", true, 4 * BUCKET_MS);
+        profiles.note_state_at("pc", false, 5 * BUCKET_MS);
+        profiles.note_state_at("pc", true, 5 * BUCKET_MS + 1);
+        profiles.note_state_at("pc", false, 5 * BUCKET_MS + 2);
+        let hours = profiles.disconnect_hours_at(6 * BUCKET_MS).unwrap();
+        assert_eq!(hours["pc"], [5]);
+        assert!(profiles
+            .disconnect_hours_at((5 + RETAIN_BUCKETS) * BUCKET_MS)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

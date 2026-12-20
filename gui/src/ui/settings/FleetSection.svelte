@@ -12,6 +12,7 @@
   import FleetManagers from "./FleetManagers.svelte";
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetConnections from "./FleetConnections.svelte";
+  import { canonicalNodeId } from "../../device-presence";
   import {
     fleetMfaEnroll,
     fleetMfaDisable,
@@ -70,7 +71,7 @@
 
   const topology = $derived(fleet?.topology);
   const governedHubs = $derived(topology?.kind === "hubs" ? topology.hubs : topology?.kind === "star" ? [topology.hub] : []);
-  const isHubLive = (device: string) => governedHubs.some(id => id.split("-")[0] === device.split("-")[0]);
+  const isHubLive = (device: string) => governedHubs.some(id => canonicalNodeId(id) === canonicalNodeId(device));
   const config = $derived(fleetMesh && app.networkConfig(fleetMesh.configId));
   const fleetVenues = $derived(config ? app.fleetVenues(config) : []);
   const venueStatus = $derived(!fleetMesh ? "Not connected" : !config ? "" :
@@ -594,7 +595,7 @@
         </FleetOption>
         <FleetOption icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
           status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
-          {#key fleet?.key}
+          {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
             <FleetConnections {memberName} {members} {topology} {governedHubs} bind:dirty={connectionDirty} />
           {/key}
         </FleetOption>

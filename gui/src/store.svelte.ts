@@ -1527,12 +1527,14 @@ class AppStore {
   }
 
   /** The daemon checks owner authority and any required authenticator code. */
-  async setFleetTopology(mode: "hubs" | "ring" | "full_mesh", hubs: string[], redundancy?: number) {
+  async setFleetTopology(mode: "hubs" | "ring" | "full_mesh", hubs: string[], redundancy?: number, onApplied?: () => void) {
     if (mode === "hubs" && !hubs.length) throw new Error("Choose at least one hub.");
     await this.runFleetGov(
       "Change fleet connection type",
       async code => {
         await fleetSetTopology(mode === "ring", mode === "hubs" ? hubs : [], mode === "hubs" ? redundancy : undefined, code);
+        // runFleetGov can return before the authenticator prompt is answered.
+        onApplied?.();
         await this.loadOwnedFleet();
       },
     );

@@ -77,6 +77,67 @@ test("Fleet Venues keeps multiple choices together and reconnects only on save",
   assert.deepEqual(errors,[]);
 });
 
+test("Hub choices stay local until approval and re-open with the approved plan", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(7000);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  const openFleet = async () => {
+    await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+    await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+    await settings.locator("summary").filter({hasText:"Connection type"}).click();
+  };
+  const ids = await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.serviceInfo = { running:true, installed:true };
+    app.ownedFleet.network_id = "test-hubs";
+    app.fleetMfaEnrolled = true;
+    const self = app.ownedFleet.members.find(m => app.isMe(m.device));
+    const rest = app.ownedFleet.members.filter(m => m !== self);
+    app.ownedFleet.members = [self, ...rest];
+    return app.ownedFleet.members.map(m => m.device);
+  });
+  await openFleet();
+  await settings.locator(".mode").filter({hasText:"Hub"}).click();
+  const cards = settings.locator(".hub-device");
+  await cards.nth(1).getByRole("radio", {name:"Always"}).check();
+  await cards.nth(2).getByRole("radio", {name:"Never"}).check();
+  await settings.getByRole("button", {name:"Use recommended hubs"}).click();
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  assert.equal(await settings.locator(".hub-device.selected").count(), 2);
+  const apply = settings.getByRole("button", {name:"Apply Hub"});
+  const approval = page.locator(".scrim").filter({has: page.getByPlaceholder("6-digit code or a recovery code")}).last();
+  const saved = () => page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("allmystuff.hubs.v1.")));
+  await apply.click();
+  await approval.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await saved(),false);
+  await apply.click();
+  // The demo has no node. Simulate the next signed roster after the prompt.
+  await approval.getByRole("textbox").fill("123456");
+  await approval.getByRole("button", {name:"Confirm",exact:true}).click();
+  await approval.waitFor({state:"detached"});
+  assert.equal(await saved(),true);
+  await page.evaluate(async ids => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.topology = {kind:"hubs", hubs:ids.slice(0,2), spoke_redundancy:2};
+    app.settingsOpen = false;
+  }, ids);
+  await settings.waitFor({state:"detached"});
+  await openFleet();
+  assert.ok(await cards.first().getByRole("radio", {name:"Auto"}).isChecked());
+  assert.ok(await cards.nth(1).getByRole("radio", {name:"Always"}).isChecked());
+  assert.ok(await cards.nth(2).getByRole("radio", {name:"Never"}).isChecked());
+  assert.equal(await settings.locator(".hub-device.selected").count(),2);
+  assert.equal(await apply.count(),0);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.ownedFleet.is_owner = false; });
+  await settings.getByText("Current hubs").waitFor();
+  assert.equal(await cards.count(), 2);
+  assert.equal(await cards.getByRole("radio").count(), 0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Fleet settings keep the overview light and expose only the current role's actions", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
@@ -127,10 +188,25 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await settings.locator(".connections .actions").getByText("Cancel").click();
   await settings.locator(".mode").filter({hasText:"Hub"}).click();
   assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isDisabled());
-  await settings.locator(".hub-toggle").first().click();
+  const devices = settings.locator(".hub-device");
+  const first = devices.first();
+  assert.equal(await devices.count(), await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length));
+  assert.equal(await first.getByRole("radio").count(), 3);
+  assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
+  await first.getByRole("radio", {name:"Always"}).check();
+  assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isEnabled());
+  await devices.nth(1).getByRole("radio", {name:"Never"}).check();
+  assert.equal(await settings.locator(".hub-device.selected").count(), 1);
+  await settings.getByRole("button", {name:"Use recommended hubs"}).click();
+  assert.ok(await first.getByRole("radio", {name:"Always"}).isChecked());
+  assert.ok(await devices.nth(1).getByRole("radio", {name:"Never"}).isChecked());
   await option("Connection type").click();
   await option("Unsaved").waitFor();
   await option("Connection type").click();
+  await settings.locator(".connections .actions").getByText("Cancel").click();
+  await settings.locator(".mode").filter({hasText:"Hub"}).click();
+  assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
+  assert.ok(await devices.nth(1).getByRole("radio", {name:"Auto"}).isChecked());
   await settings.locator(".connections .actions").getByText("Cancel").click();
   await option("Connection type").click();
   await roster.click();
@@ -156,7 +232,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await settings.getByText("Manage", {exact:true}).click();
   await settings.getByText("Make manager", {exact:true}).waitFor();
   assert.equal(await settings.getByText("Make owner", {exact:true}).count(), 0);
-  assert.equal(await settings.locator("#fleet-owner-name,.hub-toggle").count(), 0);
+  assert.equal(await settings.locator("#fleet-owner-name,.hub-device input").count(), 0);
   await option("External managers").waitFor();
   await changeRole("member");
   await settings.locator(".manage").waitFor({state:"detached"});

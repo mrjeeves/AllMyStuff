@@ -242,8 +242,20 @@ can apply changes.
 
 - **Full Mesh** keeps a direct connection between each pair of devices.
 - **Ring** links neighbors and uses shortcuts. Devices pass messages along.
-- **Hub** connects the selected hubs to each other. Other members connect
-  to a limited number of those hubs. Choose computers that stay online.
+- **Hub** connects every hub to every other hub. Other members connect to
+  two hubs by default. Change that number under **Advanced**.
+
+For a large fleet, choose computers that stay online. On each card, **Always**
+pins a hub, **Never** excludes it, and **Auto** lets **Use recommended hubs**
+consider it. The **Hub** badge identifies the devices in the proposed plan.
+Review the plan and choose **Apply Hub** to make it active.
+
+Recommendations use connection history observed on this device over the past
+week and its own Always On status. Repeated disconnects in the same hours
+favor a mix of devices that stayed available at different times. If history
+is limited, you can still pick hubs manually. Preferences stay on this device.
+The approved hub list is shared across the fleet and stays in place until an
+owner changes it.
 
 Connection preferences leave fleet roles and sharing permissions intact.
 

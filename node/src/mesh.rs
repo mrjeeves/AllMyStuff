@@ -4742,7 +4742,14 @@ impl Mesh {
                                     self.service_profiles.note_state(pubkey_part(device), true)
                                 }
                                 Some("dropped") => {
-                                    self.service_profiles.note_state(pubkey_part(device), false)
+                                    if event.pointer("/reason/kind").and_then(Value::as_str)
+                                        == Some("topology_pruned")
+                                    {
+                                        self.service_profiles.end_observation(pubkey_part(device));
+                                    } else {
+                                        self.service_profiles
+                                            .note_state(pubkey_part(device), false);
+                                    }
                                 }
                                 _ => {}
                             }
@@ -17487,7 +17494,10 @@ impl Mesh {
 
     /// Bounded local scheduling evidence for fleet storage and worker choice.
     pub fn fleet_service_profiles(&self) -> Value {
-        json!({ "profiles": self.service_profiles.snapshot() })
+        json!({
+            "profiles": self.service_profiles.snapshot(),
+            "disconnectHours": self.service_profiles.disconnect_hours(),
+        })
     }
 
     pub fn fleetfiles_local_desktop(self: &Arc<Self>) -> Result<Value, String> {

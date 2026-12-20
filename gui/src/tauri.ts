@@ -617,7 +617,10 @@ export interface FleetServiceProfile {
   failures: number;
 }
 
-export function fleetServiceProfiles(): Promise<{ profiles: FleetServiceProfile[] }> {
+export function fleetServiceProfiles(): Promise<{
+  profiles: FleetServiceProfile[];
+  disconnectHours?: Record<string, number[]>;
+}> {
   return isTauri()
     ? requiredInvoke("fleet_service_profiles")
     : Promise.resolve({ profiles: [] });

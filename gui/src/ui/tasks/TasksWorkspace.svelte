@@ -1,8 +1,9 @@
 <script lang="ts">
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
+  import {appOptions} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
-  import { AppLibrary } from "../../app-library.svelte";
+  import type { AppLibrary } from "../../app-library.svelte";
   import { appKey } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
@@ -41,7 +42,8 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+  let { library, navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+    library:AppLibrary;
     navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
@@ -82,7 +84,6 @@
   const deviceTitle = $derived(health.alerts.length
     ? pages.device + (app.browserWorkspace ? " · Browser " : " · Toolbox ") + (health.issue ? "issue" : "warning") + " — " + health.description
     : pages.device);
-  const library = new AppLibrary();
   $effect(() => {
     const scope = app.fleetNetworkId ?? "";
     const browser = !!app.browserWorkspace;
@@ -98,7 +99,7 @@
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
     const status = def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
       : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server"));
-    const warning = def.overview.attention && (def.view === "service" && !source?.live || def.view === "checklist" && remaining > 0) ? status : undefined;
+    const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (def.view === "service" && !source?.live || def.view === "checklist" && remaining > 0) ? status : undefined;
     return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
       status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
   }));
@@ -140,7 +141,7 @@
   }
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
-  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false));
+  const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false && appOptions.get(item.key,"recent")));
   const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
@@ -225,7 +226,7 @@
   }
 
   function remember(key: string) {
-    if (recent[0] !== key) saveRecent(recentKeys([key, ...recent]));
+    if (appOptions.get(key,"recent") && recent[0] !== key) saveRecent(recentKeys([key, ...recent]));
   }
 
   function saveRecent(keys: string[]) {
@@ -255,7 +256,7 @@
     if (item.userApp) {
       const def = item.userApp.app;
       if (def.overview.recent) remember(item.key);
-      app.openTask("userApp",undefined,def.id,def.desktop === "main-if-open");
+      app.openTask("userApp",undefined,def.id,appOptions.get(item.key,"inline",def.desktop === "main-if-open"));
       return;
     }
     remember(item.key);
@@ -865,7 +866,9 @@
   }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   /* Focus scrolling belongs to the conversation, never its outer frame. */
-  :global(.mobile-chat) .viewport.filing { overflow:clip; }
+  :global(.mobile-chat.typing-chat) .app-title,
+  :global(.mobile-chat.short-chat) .app-title { display:none; }
+  :global(.mobile-chat) .viewport.filing { min-height:0; overflow:clip; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div:first-child { margin-right:auto; }
   h1,.body :global(h2),h3,p { margin:0; }

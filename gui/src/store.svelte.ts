@@ -31,6 +31,7 @@ import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { appOptions,builtInKey } from "./app-options.svelte";
 import { appPage, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -336,7 +337,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
-  | "app_permissions"
+  | "apps"
   | "notifications"
   | "agents"
   | "chat"
@@ -770,6 +771,11 @@ class AppStore {
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
   settingsTab = $state<SettingsTab>("fleet");
+  appSettingsTarget=$state("");
+  openAppSettings(id:string) {
+    this.openSettings("apps");
+    this.appSettingsTarget=id;
+  }
   fleetSettingsTarget = $state<"connections" | "managers">();
   // ---- CEC Support (technician-side remote help desk) --------------
   //
@@ -2946,7 +2952,8 @@ class AppStore {
     if (isTauri() && !isMobile() && !sameView &&
         (appPage(next.page) || this.appWindow)) {
       const launch = next.page === "performance" ? openPerformanceWindow()
-        : launchAppView(next.page, next.filter, next.selected, inline || next.page === "sites");
+        : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
+          ? inline : appOptions.get(builtInKey(next.page),"inline",next.page === "sites"));
       void launch.catch(error => {
         if (this.appWindow) this.toast("warn", String(error));
         else {
@@ -9761,6 +9768,7 @@ class AppStore {
       this.openTask("device");
       return;
     }
+    this.appSettingsTarget="";
     this.settingsTab = tab;
     this.settingsOpen = true;
     void this.refreshNetworks();

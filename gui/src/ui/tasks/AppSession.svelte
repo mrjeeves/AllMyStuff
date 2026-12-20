@@ -3,7 +3,8 @@
   // The bundled view gets the result of one specific decision at a time.
   import { app } from "../../store.svelte";
   import { permissions } from "../../app-permissions.svelte";
-  import { decision, labels, subject, type Permission } from "../../app-permissions";
+  import GrantDuration from "../settings/GrantDuration.svelte";
+  import { decision, labels, subject, type Permission, type Duration, durationOf } from "../../app-permissions";
   import { appSurface } from "../../app-host";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { Installation } from "../../fleet-apps";
@@ -16,6 +17,8 @@
   let prompt = $state<HTMLDialogElement>(),
     pending = $state<Permission>(),
     error = $state("");
+  let duration = $state<Duration | null>(6);
+  const canRemember = $derived(permissions.preferences.mode === "ask" && !!record.instance);
   const optional = ["device.name", "fleet.name"] as const;
   const needed = $derived<Permission | undefined>(
     def.view === "room"
@@ -36,20 +39,24 @@
   function ask(p: Permission) {
     if (pending || access(p) !== "ask") return;
     error = "";
+    duration = durationOf(permissions.preferences.duration);
     pending = p;
     prompt?.showModal();
   }
-  function answer(allow: boolean, remember: boolean) {
+  function answer(allow: boolean) {
     if (!pending || access(pending) !== "ask") return;
-    if (remember) {
+    if (canRemember && duration !== null) {
       if (
-        !permissions.remember({
-          subject: key,
-          permission: pending,
-          allowed: allow,
-          appId: def.id,
-          name: def.name,
-        })
+        !permissions.remember(
+          {
+            subject: key,
+            permission: pending,
+            allowed: allow,
+            appId: def.id,
+            name: def.name,
+          },
+          duration
+        )
       ) {
         error = permissions.error || "The setting changed. Reopen this app.";
         return;
@@ -103,7 +110,7 @@
 {#snippet request(p: Permission, label: string)}
   {#if access(p) === "deny"}
     <span>{labels[p]} blocked.</span>
-    <button class="btn small" onclick={() => app.openSettings("app_permissions")}>App permissions</button>
+    <button class="btn small" onclick={() => app.openAppSettings("app:" + def.id)}>App permissions</button>
   {:else if access(p) === "ask"}
     <button class="btn" onclick={() => ask(p)}>{label}</button>
   {/if}
@@ -116,7 +123,7 @@
     {@render request(needed, needed === "fleet.mesh" ? "Use fleet mesh" : "Review connections")}
   </div>
 {:else}
-  <UserApp {record} {surface} serviceApproved={permitted("service.use")}>
+  <UserApp {record} {surface}>
     {#snippet serviceRequest()}{@render request("service.use", "Use this server")}{/snippet}
     {#snippet details()}
       {#each optional as field}
@@ -144,17 +151,27 @@
     {:else}
       <p>{reason(pending)}</p>
     {/if}
-    <div class="actions">
-      <button class="btn" onclick={() => answer(false, false)}>Don’t allow</button>
-      <button class="btn primary" onclick={() => answer(true, false)}>Allow once</button>
-    </div>
-    {#if permissions.preferences.mode === "ask" && record.instance}
+    {#if canRemember}
       <div class="actions">
-        <button class="btn small" onclick={() => answer(false, true)}>Always block</button>
-        <button class="btn small" onclick={() => answer(true, true)}>Allow on this device</button>
+        <span>Remember my choice for</span>
+        <GrantDuration
+          label="Remember my choice for"
+          value={duration}
+          change={(value) => (duration = value)}
+          once={() => (duration = null)}
+        />
       </div>
     {/if}
-    <p>Allow once lasts until you leave this app. Change saved choices in Settings → App permissions.</p>
+    <p>
+      {canRemember && duration !== null
+        ? "Applies on this device. Change or forget this choice in Settings → Apps."
+        : "This choice lasts until you leave the app."}
+    </p>
+    <div class="actions">
+      <button class="btn" onclick={() => prompt?.close()}>Cancel</button>
+      <button class="btn" onclick={() => answer(false)}>Block</button>
+      <button class="btn primary" onclick={() => answer(true)}>Allow</button>
+    </div>
     {#if error}<p role="alert">{error}</p>{/if}
   {/if}
 </dialog>

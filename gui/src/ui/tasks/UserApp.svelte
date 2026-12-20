@@ -8,13 +8,11 @@
   let {
     record,
     surface,
-    serviceApproved,
     details,
     serviceRequest,
   }: {
     record: Installation;
     surface: AppSurface;
-    serviceApproved: boolean;
     details: Snippet;
     serviceRequest: Snippet;
   } = $props();
@@ -27,8 +25,11 @@
     preview = $state("");
   const abort = new AbortController();
   onDestroy(() => abort.abort());
+  $effect(() => {
+    if (!surface.service) preview = "";
+  });
   async function useService() {
-    if (!serviceApproved || !surface.service?.action || busy) return;
+    if (!surface.service || !surface.service.action || busy) return;
     busy = true;
     error = "";
     try {
@@ -132,14 +133,14 @@
       {@const service = surface.service}
       <strong>{service.title}</strong>
       <p>{service.detail} · {service.status}</p>
-      {#if !serviceApproved}
-        {@render serviceRequest()}
-      {:else if service.action}
+      {#if service.action}
         <button class="btn primary" disabled={busy} onclick={useService}>{service.action}</button>
         {#if preview}<p>{preview}</p>{/if}
       {:else}
         <p>Service unavailable on this device.</p>
       {/if}
+    {:else if surface.available}
+      {@render serviceRequest()}
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
     {:else}

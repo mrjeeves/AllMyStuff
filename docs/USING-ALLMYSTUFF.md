@@ -46,6 +46,10 @@ and Remote control. On a computer, apps usually open in separate windows.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
+In **Settings → Apps**, pick an app to change its settings or review access.
+Under **App permissions**, set how long to remember new decisions. The
+default is six months for names and connections alike.
+
 Under **User apps**, choose **Install app** to create a checklist, attach an
 existing service, create a Public room or review a definition from someone
 else. See [installing and sharing apps](APPS.md) for the differences between

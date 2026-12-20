@@ -40,6 +40,8 @@
   import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
+  import {appOptions} from "../app-options.svelte";
+  import {AppLibrary} from "../app-library.svelte";
   import { permissions } from "../app-permissions.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ClaimSheet from "./ClaimSheet.svelte";
@@ -120,10 +122,16 @@
   monitorToolbox(mainWindow);
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
+  const library=new AppLibrary();
+  $effect(()=>permissions.watchExpiry());
   onMount(frame.connect);
   onMount(() => {
     window.addEventListener("storage",permissions.sync);
-    return ()=>window.removeEventListener("storage",permissions.sync);
+    window.addEventListener("storage",appOptions.sync);
+    return ()=>{
+      window.removeEventListener("storage",permissions.sync);
+      window.removeEventListener("storage",appOptions.sync);
+    };
   });
   $effect(() => {
     document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
@@ -435,7 +443,7 @@
   {/if}
 
   <main class="stage">
-    <TasksWorkspace bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+    <TasksWorkspace {library} bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor} {peerProfiles}>
       {#snippet devices()}
         <div class="workspace">
@@ -452,7 +460,7 @@
   {/if}
 
   {#if app.settingsOpen}
-    <SettingsPanel addDevice={() => taskWorkspace?.addDevice()} />
+    <SettingsPanel {library} addDevice={() => taskWorkspace?.addDevice()} />
   {/if}
   {#if app.publicReview}
     <PublicClaimReview />

@@ -31,13 +31,30 @@ device list, credentials or general network client. No app definition can
 supply its own permission decision. This design does not provide a sandbox
 for arbitrary executable packages.
 
-Use **Settings → App permissions** to choose how this device responds.
+Open **Settings → Apps** to see built-in and installed apps together.
+Choose a name to adjust its launch behavior, Overview visibility and
+app-specific options. User apps also list their requested access, current
+decisions and expiry dates. These settings belong to this device. The
+network mode shown for a Public room belongs to the fleet installation.
+
+Use **Settings → Apps → App permissions** to choose how this device responds.
 
 - **Ask before allowing** lets you allow or deny a request for the current
   session, or remember the choice on this device.
 - **Ask every session** disables remembered decisions.
 - **Block requests** denies names and connections. Local client drafts remain
   available. AMS still synchronizes its own library and Overview summaries.
+
+Every prompt starts at **Default duration**, initially **6 months**.
+Select **This session only** to answer once. Choose **Allow** or **Block**
+to apply the selected duration. **Cancel** leaves the request unanswered.
+Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
+applies to both remembered approvals and blocks for names, a fleet mesh,
+a server and Public connections. Changing the default affects new choices.
+Change a duration in an app’s form to start a new term from today. Terms
+use calendar months, ending on the last day of the target month if needed.
+Once a choice expires, the next request needs a decision. One-time answers
+last only while that app is open.
 
 An app must declare a reason for each optional name. Select **Show fleet
 name** or **Show device name** to review it. The AMS prompt identifies the

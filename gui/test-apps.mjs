@@ -12,6 +12,10 @@ await once(coordinator, "listening");
 const errors = [];
 const button = (page, name) => page.getByRole("button", { name, exact: true }).first();
 const click = (page, name) => button(page, name).click();
+async function onceOnly(page, name) {
+  await page.getByLabel("Remember my choice for").selectOption("once");
+  await click(page, name);
+}
 const open = (page, name) => page.locator(".tile").filter({ hasText: name }).click();
 async function view(mobile) {
   const page = await browser.newPage(
@@ -54,7 +58,8 @@ try {
   await click(a, "Add to User apps");
   await open(a, "Studio notes");
   await click(a, "Use fleet mesh");
-  await click(a, "Allow on this device");
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "6");
+  await click(a, "Allow");
   await a.getByLabel("New item").fill("Check the lights");
   await click(a, "Add");
   await a.getByText("Check the lights").waitFor();
@@ -92,7 +97,7 @@ try {
   await install(b, copy);
   await open(b, "Studio notes");
   await click(b, "Use fleet mesh");
-  await click(b, "Allow once");
+  await onceOnly(b, "Allow");
   await b.getByText("Your fleet’s list is empty.").waitFor();
   await b.goBack();
   await b.locator(".tile").first().waitFor();
@@ -109,32 +114,61 @@ try {
   await install(a, privateApp);
   await open(a, privateApp.name);
   await click(a, "Use fleet mesh");
-  await click(a, "Allow once");
+  await onceOnly(a, "Allow");
   await click(a, "Show fleet name");
-  await button(a, "Allow once").waitFor();
+  await button(a, "Allow").waitFor();
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "6");
   await screenshot(a, "permission");
-  await click(a, "Don’t allow");
+  await onceOnly(a, "Block");
   await a.getByText("Fleet name blocked.").waitFor();
   await click(a, "Show device name");
-  await click(a, "Allow once");
+  await onceOnly(a, "Allow");
   await a.getByText(/^Device name ·/).waitFor();
   await click(a, "Back");
   await open(a, privateApp.name);
   await click(a, "Use fleet mesh");
-  await click(a, "Allow once");
+  await onceOnly(a, "Allow");
   await click(a, "Show device name");
-  await click(a, "Allow on this device");
+  await click(a, "Allow");
   await click(a, "Back");
   await open(a, privateApp.name);
   await click(a, "Use fleet mesh");
-  await click(a, "Allow once");
+  await onceOnly(a, "Allow");
   await a.getByText(/^Device name ·/).waitFor();
   await click(a, "Settings");
-  await click(a, "App permissions");
+  const settings = a.getByRole("dialog", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await screenshot(a, "settings");
+  await settings.getByRole("button", { name: /^App permissions/ }).click();
+  await a.getByLabel("Default duration").selectOption("12");
+  await settings.locator("button.back").click();
+  await settings.getByRole("button", { name: /^Studio labels/ }).click();
+  const duration = a.getByLabel("Device name duration");
+  assert.equal(await duration.inputValue(), "6");
+  await screenshot(a, "app-form");
+  await duration.selectOption("0");
+  await settings.getByText("Allowed indefinitely", { exact: true }).filter({ visible: true }).first().waitFor();
+  await duration.selectOption("1");
+  await settings.getByText(/^Allowed until/).waitFor();
+  await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
   await a.getByRole("button", { name: "Forget", exact: true }).last().click();
   await a.locator(".panel .x").click();
-  await button(a, "Show device name").waitFor();
+  await click(a, "Show device name");
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "12");
+  await click(a, "Block");
+  await click(a, "Back");
+  await open(a, privateApp.name);
+  await click(a, "Use fleet mesh");
+  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "12");
+  await a.getByLabel("Remember my choice for").selectOption("3");
+  await click(a, "Allow");
+  await a.getByText("Device name blocked.").waitFor();
+  await click(a, "Settings");
+  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  if (!(await duration.count())) await settings.getByRole("button", { name: /^Studio labels/ }).click();
+  assert.equal(await duration.inputValue(), "12");
+  assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
+  await a.locator(".panel .x").click();
   await click(a, "Back");
   const binding = { host: "offline-host", site: "tcp:3000" };
   for (const type of ["client", "hosted"]) {
@@ -168,7 +202,8 @@ try {
     await open(page, room.name);
     assert.equal(await button(page, "Find a match").count(), 0);
     await click(page, "Review connections");
-    await click(page, "Allow once");
+    assert.equal(await page.getByLabel("Remember my choice for").inputValue(), page === a ? "12" : "6");
+    await click(page, "Allow");
     await click(page, "Find a match");
   }
   await click(a, "Accept");
@@ -188,7 +223,21 @@ try {
   await click(b, "Send");
   await a.getByText("Peer · Ready").waitFor();
   await screenshot(b, "room");
-  await click(a, "Leave");
+  // Simulate resuming after both active room permissions expire. Neither
+  // participant should keep an open channel or a readable transcript.
+  for (const page of [a, b]) {
+    await page.evaluate(() => {
+      const original = Date.now;
+      try {
+        Date.now = () => original() + 370 * 86400000;
+        window.dispatchEvent(new Event("focus"));
+      } finally {
+        Date.now = original;
+      }
+    });
+    await button(page, "Review connections").waitFor();
+    assert.equal(await page.getByLabel("Message", { exact: true }).count(), 0);
+  }
   // Couple two IndexedDB libraries with an in-memory fleet transport. The
   // anonymous session above uses real WebRTC and a loopback coordinator.
   const sync = await a.evaluate(async () => {

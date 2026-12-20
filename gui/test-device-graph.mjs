@@ -950,7 +950,8 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await dialog.getByRole("button", { name: "Show fleet" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.match(await view.locator("#ams-inline-sharing .panel .who").innerText(), /Alex/);
-    await view.locator('button[title="Chat"]').first().click();
+    await view.locator('button[title="Apps"]').click();
+    await view.getByRole("button", {name:"Chat",exact:true}).click();
     await view.getByRole("button", { name: "Chat options" }).click();
     await view.locator(".options").getByRole("button", { name: "Connect a fleet" }).click();
     assert.deepEqual(await dialog.locator(".choice strong").allTextContents(), choices);
@@ -960,7 +961,8 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   await t.test("a returning user has Chat and groups without a saved Rooms directory", async () => {
     assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
     assert.equal(await graph.getByText("Legacy room").count(), 0);
-    await page.locator('button[title="Chat"]').first().click();
+    await page.locator('button[title="Apps"]').click();
+    await page.getByRole("button", {name:"Chat",exact:true}).click();
     await page.getByRole("button", { name: "New group", exact: true }).waitFor();
     await page.getByRole("button", { name: "Chat options" }).click();
     await page.getByRole("button", { name: "Connect a fleet" }).waitFor();

@@ -1,4 +1,13 @@
-import { labels, type Choice, type Policy, type Preferences } from "./app-permissions";
+import {
+  currentChoice,
+  durationOf,
+  expiration,
+  type Duration,
+  labels,
+  type Choice,
+  type Policy,
+  type Preferences,
+} from "./app-permissions";
 
 const storageKey = "ams.user-app-permissions.v1";
 function read(): Preferences {
@@ -7,6 +16,7 @@ function read(): Preferences {
     if (parsed && ["ask", "once", "block"].includes(parsed.mode) && Array.isArray(parsed.choices)) {
       return {
         mode: parsed.mode,
+        duration: durationOf(parsed.duration),
         reset: typeof parsed.reset === "string" ? parsed.reset : undefined,
         choices: parsed.choices.filter(
           (c: Choice) =>
@@ -15,7 +25,8 @@ function read(): Preferences {
             typeof c.subject === "string" &&
             typeof c.allowed === "boolean" &&
             typeof c.name === "string" &&
-            typeof c.appId === "string"
+            typeof c.appId === "string" &&
+            currentChoice(c)
         ),
       };
     }
@@ -47,13 +58,57 @@ class Permissions {
     this.preferences = next;
     return true;
   }
+  // Expire open views too, including after suspend. A timer handles the
+  // nearest deadline and is rescheduled before the browser timeout limit.
+  watchExpiry() {
+    const limits = this.preferences.choices.flatMap((c) => (typeof c.expires === "number" ? [c.expires] : []));
+    if (!limits.length) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      clearTimeout(timer);
+      const now = Date.now();
+      const choices = this.preferences.choices.filter((c) => currentChoice(c, now));
+      if (choices.length !== this.preferences.choices.length) {
+        this.preferences = { ...this.preferences, choices };
+      } else {
+        timer = setTimeout(update, Math.min(86400000, Math.max(1, Math.min(...limits) - now)));
+      }
+    };
+    update();
+    window.addEventListener("focus", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }
+  setDuration(duration: Duration) {
+    this.write({ ...read(), duration: durationOf(duration) });
+  }
+  changeDuration(choice: Choice, duration: Duration) {
+    const current = read();
+    this.write({
+      ...current,
+      choices: current.choices.map((c) =>
+        c.subject === choice.subject && c.permission === choice.permission
+          ? { ...c, duration, expires: expiration(duration) }
+          : c
+      ),
+    });
+  }
   setMode(mode: Policy) {
-    if (this.preferences.mode !== mode && this.write({ mode, choices: [], reset: crypto.randomUUID() }))
+    if (
+      this.preferences.mode !== mode &&
+      this.write({ ...read(), mode, choices: [], reset: crypto.randomUUID() })
+    )
       this.revision++;
   }
-  remember(choice: Choice) {
+  remember(choice: Choice, duration?: Duration) {
     const preferences = read();
     if (preferences.mode !== "ask") return false;
+    const months = durationOf(duration ?? preferences.duration);
+    choice = { ...choice, duration: months, expires: expiration(months) };
     const choices = preferences.choices.filter(
       (c) => c.subject !== choice.subject || c.permission !== choice.permission
     );

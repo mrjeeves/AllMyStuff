@@ -1,6 +1,7 @@
 <script lang="ts">
   import { permissions } from "../../app-permissions.svelte";
-  import { labels, type Policy } from "../../app-permissions";
+  import GrantDuration from "./GrantDuration.svelte";
+  import { type Policy } from "../../app-permissions";
   const options: { id: Policy; label: string; description: string }[] = [
     {
       id: "ask",
@@ -18,8 +19,8 @@
 
 <h2>App permissions</h2>
 <p>
-  These controls apply to User apps on this device. Changing the setting clears saved choices and ends current
-  permissions. AMS continues to sync the fleet library.
+  These controls apply to User apps on this device. Changing the request policy clears saved choices and ends
+  current permissions. AMS continues to sync the fleet library.
 </p>
 <fieldset>
   <legend>When an app asks for access</legend>
@@ -35,18 +36,18 @@
     >
   {/each}
 </fieldset>
-<h3>Remembered choices</h3>
-{#each permissions.preferences.choices as choice}
-  <div>
-    <span
-      ><strong>{choice.name} · {labels[choice.permission]}</strong>
-      <small>{choice.appId} · {choice.allowed ? "Allowed" : "Blocked"}</small></span
-    >
-    <button class="btn small" onclick={() => permissions.forget(choice)}>Forget</button>
-  </div>
-{:else}
-  <p>No permissions saved on this device.</p>
-{/each}
+<label>
+  <span
+    ><strong>Default duration</strong><small
+      >Used for new requests, including names and connections. Existing choices keep their dates.</small
+    ></span
+  >
+  <GrantDuration
+    label="Default duration"
+    value={permissions.preferences.duration}
+    change={(value) => permissions.setDuration(value)}
+  />
+</label>
 <button class="btn" onclick={() => permissions.forget()}>Reset all app permissions</button>
 <p>
   Review existing service mappings in Services and grants in Sharing separately. This setting cannot recall data
@@ -55,8 +56,7 @@
 {#if permissions.error}<p role="alert">{permissions.error}</p>{/if}
 
 <style>
-  label,
-  div {
+  label {
     display: flex;
     gap: 0.75em;
     align-items: center;

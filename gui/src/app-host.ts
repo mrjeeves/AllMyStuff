@@ -1,6 +1,7 @@
 // Only bundled AMS modules run here. Project the current definition into a
 // fixed view-specific interface, without passing the store, a node, a grant,
 // a path, a generic invoke function or a URL opener to the renderer.
+import { appOptions } from "./app-options.svelte";
 import { app, canonicalNodeId } from "./store.svelte";
 import type { AppLibrary, Entry } from "./app-library.svelte";
 import type { Item } from "./ui/tasks/catalog";
@@ -76,7 +77,12 @@ export function appSurface(
   if (def.view === "checklist")
     return {
       kind: "checklist" as const,
-      rows: !fleet || permitted("fleet.mesh") ? (library.lists.get(def.id) ?? []) : [],
+      rows:
+        !fleet || permitted("fleet.mesh")
+          ? (library.lists.get(def.id) ?? []).filter(
+              (row) => !row.done || appOptions.get("app:" + def.id, "completed")
+            )
+          : [],
       edit(id: string, value: Omit<Entry, "id"> | null) {
         check();
         if (fleet && !permitted("fleet.mesh")) throw Error("Fleet mesh access is blocked.");
@@ -127,39 +133,47 @@ export function appSurface(
   return {
     kind: "service" as const,
     draft,
-    service: service && {
-      title: service.title,
-      detail: service.detail,
-      status: service.status,
-      action: service.live ? mode : undefined,
-      async use(signal: AbortSignal) {
-        check();
-        if (!permitted("service.use")) throw Error("Service use is blocked.");
-        const current = resolveAppService(record, resources());
-        // Recheck identity and grant at the click. Never silently change
-        // actions if the service was remapped while the view was open.
-        if (!mode || !current?.live || current !== service)
-          throw Error("Service access changed. Review it again.");
-        if (current.open) {
-          current.open();
-          return "";
-        }
-        if (current.mapping) {
-          await app.copySite(current.mapping);
-          return "";
-        }
-        if (!current.node || !current.site) throw Error("Service unavailable.");
-        if (app.browserWorkspace) {
-          if (!app.webSites || current.site.scheme !== "http") throw Error("HTTP preview unavailable.");
-          const result = await app.webSites.read(canonicalNodeId(current.node.id), current.site, "home", signal);
+    available: !!service,
+    service: service &&
+      permitted("service.use") && {
+        title: service.title,
+        detail: service.detail,
+        status: service.status,
+        action: service.live ? mode : undefined,
+        async use(signal: AbortSignal) {
           check();
-          if (!resolveAppService(record, resources())) throw Error("Access ended.");
-          return result.status + " · " + result.preview;
-        }
-        await app.mapSite(current.node.id, current.site, false, true, false);
-        return "";
+          if (!permitted("service.use")) throw Error("Service use is blocked.");
+          const current = resolveAppService(record, resources());
+          // Recheck identity and grant at the click. Never silently change
+          // actions if the service was remapped while the view was open.
+          if (!mode || !current?.live || current !== service)
+            throw Error("Service access changed. Review it again.");
+          if (current.open) {
+            current.open();
+            return "";
+          }
+          if (current.mapping) {
+            await app.copySite(current.mapping);
+            return "";
+          }
+          if (!current.node || !current.site) throw Error("Service unavailable.");
+          if (app.browserWorkspace) {
+            if (!app.webSites || current.site.scheme !== "http") throw Error("HTTP preview unavailable.");
+            const result = await app.webSites.read(
+              canonicalNodeId(current.node.id),
+              current.site,
+              "home",
+              signal
+            );
+            check();
+            if (!permitted("service.use") || !resolveAppService(record, resources()))
+              throw Error("Access ended.");
+            return result.status + " · " + result.preview;
+          }
+          await app.mapSite(current.node.id, current.site, false, true, false);
+          return "";
+        },
       },
-    },
   };
 }
 export type AppSurface = ReturnType<typeof appSurface>;

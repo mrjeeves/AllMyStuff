@@ -99,6 +99,7 @@ test("phone naming fits above the keyboard and resumes at Link after leaving Ove
   await next.tap();
   await page.setViewportSize({ width: 390, height: 844 });
   await setup.getByRole("button", { name: "Kitchen phone" }).waitFor();
+  await button("Apps").tap();
   await button("Chat").tap();
   await setup.waitFor({ state: "hidden" });
   await page.reload();
@@ -135,7 +136,8 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
-  assert.equal(await rail.getByRole("button").count(), 8);
+  assert.equal(await rail.getByRole("button").count(), 9);
+  await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
   assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
   await rail.getByRole("button", { name: "Updates" }).click();
   await page.getByText("You’re on the latest browser build.").waitFor();
@@ -407,6 +409,7 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
 test("Chat fills the Home Screen again after switching apps with the keyboard up", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
+  await button("Apps").tap();
   await button("Chat").tap();
   const search = page.getByRole("searchbox", { name: "Search chats" });
   await search.fill("Laptop");
@@ -417,7 +420,7 @@ test("Chat fills the Home Screen again after switching apps with the keyboard up
     });
     visualViewport.dispatchEvent(new Event("resize"));
   });
-  const header = page.locator(".shell .topbar");
+  const header = page.locator(".shell .app-title");
   await header.waitFor({ state: "hidden" });
 
   // The keyboard disappears in the background. WebKit can retain its last
@@ -461,6 +464,7 @@ test("Chat fills the Home Screen again after switching apps with the keyboard up
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
+  await button("Apps").tap();
   await button("Chat").tap();
   await button("New group").tap();
   const message = page.getByRole("textbox", {name:"Message", exact:true});
@@ -510,7 +514,7 @@ test("Chat follows the visible mobile keyboard edge through typing, emoji, files
   await docked();
   assert.ok(await message.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
   await keyboard(440, 0);
-  assert.equal(await page.locator(".shell .topbar").isVisible(), false);
+  assert.equal(await page.locator(".shell .app-title").isVisible(), false);
   await visible(message);
   await button("Choose emoji").tap();
   await visible(emoji);
@@ -555,10 +559,14 @@ test("Chat follows the visible mobile keyboard edge through typing, emoji, files
 
   await page.setViewportSize({width:390,height:844});
   await keyboard(844, 0);
-  assert.equal(await page.locator(".shell .topbar").isVisible(), true);
+  assert.equal(await page.locator(".shell .app-title").isVisible(), true);
   await visible(message);
   await visible(remove);
-  await button("Overview").tap();
+  const back = page.locator(".app-title").getByRole("button", {name:"Back"});
+  await back.tap();
+  await button("New group").waitFor();
+  await back.tap();
+  await button("Chat").waitFor();
   await page.waitForFunction(() => !document.querySelector(".mobile-chat"));
   assert.equal(await page.locator(".shell").evaluate(el => el.style.getPropertyValue("--chat-height")), "");
 });
@@ -810,6 +818,7 @@ test("Chat videos play inline from the verified download and release the source 
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
+  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const errors = [];
@@ -897,6 +906,7 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   page.setDefaultTimeout(5000);
   await seedTestFleet(page,true);
   const click = element => desktop ? element.click() : element.tap();
+  await click(button("Apps"));
   await click(button("Chat"));
   await click(page.locator(".chat .person").first());
   const clip = await readFile(new URL("./test-fixtures/chat-colors.webm", import.meta.url));

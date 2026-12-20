@@ -1,7 +1,36 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { subject, decision, declared } from "./app-permissions.ts";
+import { durationOf, expiration, durations, subject, decision, declared } from "./app-permissions.ts";
 import { readInstallation, parsePackage, sharePackage, readApp } from "./fleet-apps.ts";
+
+test("remembered permission terms use calendar months, including month ends and leap years", () => {
+  assert.equal(durationOf(undefined), 6);
+  assert.deepEqual(
+    durations.map(([n]) => n),
+    [1, 3, 6, 12, 36, 60, 120, 0]
+  );
+  const from = Date.UTC(2024, 0, 31, 13, 30);
+  assert.equal(expiration(1, from), Date.UTC(2024, 1, 29, 13, 30));
+  assert.equal(expiration(3, from), Date.UTC(2024, 3, 30, 13, 30));
+  assert.equal(expiration(12, Date.UTC(2024, 1, 29)), Date.UTC(2025, 1, 28));
+  assert.equal(expiration(120, from), Date.UTC(2034, 0, 31, 13, 30));
+  assert.equal(expiration(0, from), null);
+});
+
+test("a remembered name stops at the deadline, stays blocked on denial and needs explicit indefinite approval", () => {
+  const record = make(),
+    key = scope(record);
+  const stored = { subject: key, permission: "device.name", allowed: true, duration: 6, expires: 500 };
+  const query = (now) => decision({ mode: "ask", choices: [stored] }, record, key, "device.name", now);
+  assert.equal(query(499), "allow");
+  assert.equal(query(500), "ask");
+  stored.expires = null;
+  assert.equal(query(501), "ask");
+  stored.duration = 0;
+  assert.equal(query(9999999999999), "allow");
+  stored.allowed = false;
+  assert.equal(query(9999999999999), "deny");
+});
 
 const make = (view = "checklist") =>
   readInstallation({
@@ -19,6 +48,28 @@ const make = (view = "checklist") =>
     binding: view === "service" ? { host: "myhost", site: "tcp:3000" } : undefined,
   });
 const scope = (record) => subject(record, "my-device", "my-fleet");
+
+test("mesh, service and public connections share the same expiry rules as names", () => {
+  for (const [view, p] of [
+    ["room", "room.connect"],
+    ["service", "service.use"],
+    ["checklist", "fleet.mesh"],
+  ]) {
+    const record = make(view),
+      key = scope(record);
+    for (const allowed of [true, false]) {
+      const saved = { subject: key, permission: p, allowed, duration: 3, expires: 200 };
+      const query = (now) => decision({ mode: "ask", duration: 6, choices: [saved] }, record, key, p, now);
+      assert.equal(query(199), allowed ? "allow" : "deny");
+      assert.equal(query(200), "ask");
+      delete saved.expires;
+      assert.equal(query(199), "ask");
+      saved.duration = 0;
+      saved.expires = null;
+      assert.equal(query(300), allowed ? "allow" : "deny");
+    }
+  }
+});
 
 test("a manifest has a closed request vocabulary and cannot supply a permission decision", () => {
   const record = make();
@@ -53,7 +104,12 @@ test("the mesh handle, service and room are mutually exclusive", () => {
 test("remembered decisions are local, per permission and bound to the reviewed installation", () => {
   const record = make("service"),
     key = scope(record);
-  const prefs = { mode: "ask", choices: [{ subject: key, permission: "device.name", allowed: true }] };
+  const prefs = {
+    mode: "ask",
+    choices: [
+      { subject: key, permission: "device.name", allowed: true, duration: 6, expires: Date.now() + 86400000 },
+    ],
+  };
   assert.equal(decision(prefs, record, key, "device.name"), "allow");
   assert.equal(decision(prefs, record, key, "fleet.name"), "deny");
   assert.equal(decision(prefs, record, key, "service.use"), "ask");

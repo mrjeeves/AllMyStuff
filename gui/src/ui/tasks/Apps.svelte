@@ -194,12 +194,17 @@
   </div>
   <div class="grid">
     {#each appIds as id}
-      <button class="tile" onclick={() => launch(id)}>
+      <button
+        class="tile"
+        aria-label={pages[id]}
+        aria-describedby={"app-detail-" + id}
+        onclick={() => launch(id)}
+      >
         <span class="art"
           ><AppIcon {id} size={58} />
           {#if id === "rooms" && inbox.total}<b>{inbox.total}</b>{/if}
         </span>
-        <strong>{pages[id]}</strong><small>{detail[id]}</small>
+        <strong>{pages[id]}</strong><small id={"app-detail-" + id}>{detail[id]}</small>
       </button>
     {/each}
   </div>

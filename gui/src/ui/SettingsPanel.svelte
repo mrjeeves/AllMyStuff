@@ -1,7 +1,8 @@
 <script lang="ts">
   import { app, type SettingsTab } from "../store.svelte";
   import { isMobile } from "../tauri";
-  import AppPermissionsSection from "./settings/AppPermissionsSection.svelte";
+  import type { AppLibrary } from "../app-library.svelte";
+  import AppsSection from "./settings/AppsSection.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
@@ -17,14 +18,14 @@
   import DevToolsSection from "./settings/DevToolsSection.svelte";
 
   const browser = !!app.browserWorkspace;
-  let { addDevice }: { addDevice: () => void } = $props();
+  let { addDevice, library }: { addDevice: () => void; library: AppLibrary } = $props();
   type Tab = { id: SettingsTab; label: string; icon: string };
   const webTabs: Tab[] = [
     { id: "fleet", label: "Fleet", icon: "mesh" },
+    { id: "apps", label: "Apps", icon: "apps" },
     { id: "devices", label: "Devices", icon: "devices" },
     { id: "files", label: "Files", icon: "files" },
     { id: "chat", label: "Chat", icon: "rooms" },
-    { id: "app_permissions", label: "App permissions", icon: "apps" },
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "agents", label: "Agents", icon: "agents" },
     { id: "font_size", label: "Font Size", icon: "type" },
@@ -32,11 +33,11 @@
   ];
   const tabs = $derived<Tab[]>(browser ? webTabs : [
     { id: "fleet", label: "Fleet", icon: "mesh" },
+    { id: "apps", label: "Apps", icon: "apps" },
     { id: "font_size", label: "Font Size", icon: "type" },
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "files" }] : []),
     { id: "devices", label: "Devices", icon: "devices" },
     { id: "chat", label: "Chat", icon: "rooms" },
-    { id: "app_permissions", label: "App permissions", icon: "apps" },
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "agents", label: "Agents", icon: "agents" },
     // "Always On" is desktop-only: it manages an OS background service
@@ -61,6 +62,7 @@
     app.settingsOpen = false;
   }
   function select(tab: SettingsTab) {
+    app.appSettingsTarget = "";
     app.settingsTab = tab;
     if (tab === "updates") void app.loadUpdateStatus();
   }
@@ -85,12 +87,12 @@
       {/each}
     </nav>
 
-    {#key app.settingsTab}
+    {#key app.settingsTab === "apps" ? "apps:" + app.appSettingsTarget : app.settingsTab}
     <section class="content">
       {#if app.settingsTab === "font_size"}
         <FontSizeSection />
-      {:else if app.settingsTab === "app_permissions"}
-        <AppPermissionsSection />
+      {:else if app.settingsTab === "apps"}
+        <AppsSection {library}/>
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}
@@ -274,7 +276,7 @@
     .browser .rail {
       width: 100%;
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       padding: .5rem .55rem .65rem;
       gap: .25rem;
       overflow: visible;
@@ -297,7 +299,7 @@
     .short { display: inline; }
   }
   @media (max-width: 700px) and (max-height: 500px) {
-    .browser .rail { padding-right: 3rem; }
+    .browser .rail { grid-template-columns: repeat(5, minmax(0, 1fr)); padding-right: 3rem; }
     .browser .rail-title { display: none; }
     .browser .tab { flex-direction: row; min-height: 2.25rem; }
   }

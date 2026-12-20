@@ -70,6 +70,8 @@ mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
 mod traffic_capture;
+#[cfg(windows)]
+mod webview_memory;
 mod window_behavior;
 mod window_frame;
 mod window_routes;
@@ -5788,6 +5790,8 @@ fn show_main_window(app: &tauri::AppHandle) {
         if w.is_minimized().unwrap_or(false) {
             let _ = w.unminimize();
         }
+        #[cfg(windows)]
+        webview_memory::sync(app);
         let _ = w.set_focus();
     }
 }
@@ -5853,6 +5857,8 @@ fn apply_startup_behavior(app: &tauri::AppHandle) {
     let start_hidden = launched_minimized && wb.start_minimized() && !show_after_update;
     if start_hidden {
         tracing::info!("starting minimized to the tray (login item)");
+        #[cfg(windows)]
+        webview_memory::sync(app);
     } else {
         show_main_window(app);
     }
@@ -6126,6 +6132,13 @@ fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             let _ = window.hide();
         }
         _ => {}
+    }
+    #[cfg(windows)]
+    if matches!(
+        event,
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::CloseRequested { .. }
+    ) {
+        webview_memory::sync(window.app_handle());
     }
 }
 

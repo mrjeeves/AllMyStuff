@@ -1,11 +1,20 @@
 <script lang="ts">
   // AMS owns the review and the ledger. The view only sees the capabilities
   // allowed for this installation on the current device.
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { app } from "../../store.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import AppPermissionReview from "./AppPermissionReview.svelte";
-  import { decision, labels, subject, type Permission, type ReviewRow } from "../../app-permissions";
+  import {
+    appRequests,
+    requiredAccess,
+    permissionReason,
+    decision,
+    labels,
+    subject,
+    type Permission,
+    type ReviewRow,
+  } from "../../app-permissions";
   import { appSurface } from "../../app-host";
   import type { AppLibrary } from "../../app-library.svelte";
   import { appKey, type Installation } from "../../fleet-apps";
@@ -16,16 +25,11 @@
   let { record, library, resources }: { record: Installation; library: AppLibrary; resources: Item[] } = $props();
   const def = $derived(record.app);
   const key = $derived(subject(record, app.localId, app.fleetNetworkId));
-  let temporary = $state<Partial<Record<Permission, boolean>>>({});
+  const firstSession = untrack(() => permissions.takeFirstSession(key));
+  let temporary = $state<Partial<Record<Permission, boolean>>>(firstSession ?? {});
   let pending = $state.raw<Permission[]>([]);
   const optional = ["fleet.name", "device.name"] as const;
-  const needed = $derived<Permission | undefined>(
-    def.view === "room"
-      ? "room.connect"
-      : def.view === "checklist" && app.fleetNetworkId
-        ? "fleet.mesh"
-        : undefined
-  );
+  const needed = $derived(requiredAccess(record, !!app.fleetNetworkId));
 
   function access(p: Permission) {
     const result = decision(permissions.preferences, record, key, p);
@@ -42,21 +46,18 @@
   }
   const surface = $derived(appSurface(library, record, () => resources, permitted));
 
-  const requests = $derived.by(() => {
-    const list: Permission[] = [];
-    if (needed && access(needed) === "ask") list.push(needed);
-    if (surface.kind === "service" && surface.available && access("service.use") === "ask")
-      list.push("service.use");
-    for (const p of optional) if (def.requests[p] && access(p) === "ask") list.push(p);
-    return list;
-  });
+  const requests = $derived(
+    appRequests(record, !!app.fleetNetworkId).filter(
+      (p) => access(p) === "ask" && (p !== "service.use" || (surface.kind === "service" && surface.available))
+    )
+  );
   function review() {
     pending = requests;
   }
   // Only prompt automatically when the app cannot open without a decision.
   // Deferred names and offline drafts never trigger follow-up dialogs.
   onMount(() => {
-    if (needed && requests.includes(needed) && !app.settingsOpen) review();
+    if (!firstSession && needed && requests.includes(needed) && !app.settingsOpen) review();
   });
   function save(rows: ReviewRow[]) {
     if (
@@ -68,30 +69,6 @@
     if (!session) return permissions.error;
     temporary = { ...temporary, ...session };
     return "";
-  }
-  function reason(p: Permission) {
-    switch (p) {
-      case "device.name":
-      case "fleet.name":
-        return def.requests[p];
-      case "fleet.mesh":
-        return "Read and edit this checklist across your fleet. AMS keeps mesh credentials and other apps’ data private.";
-      case "room.connect":
-        return (
-          "Connect through " +
-          def.signal +
-          (def.stun ? " and " + def.stun : "") +
-          ". The coordinator and peers can learn network addresses. This grants no fleet access."
-        );
-      case "service.use":
-        return (
-          "Use only " +
-          record.binding?.host +
-          " · " +
-          record.binding?.site +
-          ". Mapping a port is a separate action. Review active mappings in Services."
-        );
-    }
   }
 </script>
 
@@ -117,7 +94,7 @@
       <h2>{def.name}</h2>
       {@render settings()}
     </div>
-    <p>{reason(needed)}</p>
+    <p>{permissionReason(record, needed)}</p>
     {#if access(needed) === "deny"}<span>{labels[needed]} blocked.</span>
     {:else}{@render reviewButton()}{/if}
   </div>
@@ -147,14 +124,7 @@
 {/if}
 
 {#if pending.length}
-  <AppPermissionReview
-    {record}
-    requests={pending}
-    required={needed}
-    {reason}
-    {save}
-    dismiss={() => (pending = [])}
-  />
+  <AppPermissionReview {record} requests={pending} required={needed} {save} dismiss={() => (pending = [])} />
 {/if}
 
 <style>

@@ -9,7 +9,8 @@ server or copy its data.
 
 1. Choose **Install app → My own app**. Name a **Fleet checklist** and review it.
    Choose **Use the main window when open** if you want it beside the sidebar
-   on desktop. Select **Add to User apps**.
+   on desktop. In a fleet, allow **One private fleet mesh** to sync items.
+   Check **Open after installing** and choose **Install & open**.
 2. Add an item. Open Overview to see the app under **Recent** and its open
    count under **Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
@@ -26,18 +27,20 @@ them again. Removal never revokes existing service grants.
 ## Try an installation and review access
 
 Choose **Install app** and open [Sound check](../gui/examples/Sound-check.amsapp)
-under **From someone else**. The review lists the app’s capabilities, the
-publisher’s unverified name and two optional requests. Check **Open after
-installing** if you want to try it immediately, then choose **Add to User apps**.
-Installing alone gives the app no permissions.
+under **From someone else**. Check the publisher and open **App details & privacy**
+to see what the app can do. Choose access in this same install window.
 
-In a fleet, opening the checklist brings up a single review. Try allowing
-the required mesh and optional fleet name for six months, blocking the
-device name for one month, then pressing **Save choices**. The checklist
-opens with the fleet name visible and the device name hidden. Use the gear
-or **Settings → Apps → Sound check** to review decisions, change how long
-to keep them or choose **Forget**. You can also hide completed items on
-this device.
+In a fleet, try **Allow** for the private mesh and fleet name for six months
+and **Block** for the device name for one month. Check **Open after installing**
+and choose **Install & open**. The checklist opens with the fleet name visible
+and the device name hidden. Use the gear or **Settings → Apps → Sound check**
+to change a duration, choose **Forget** or hide completed items.
+
+Leave **Open after installing** unchecked to save remembered choices with
+**Add to User apps**. A **This session only** answer opens the first session
+here so the answer stays in memory. **Later** grants nothing. If you open
+the app now with a required request unanswered, choose **Review permissions**
+in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
@@ -98,15 +101,15 @@ Use **Settings → Apps → App permissions** to choose how this device responds
 - **Block requests** denies names and connections. Local client drafts remain
   available. AMS still synchronizes its own library and Overview summaries.
 
-AMS puts outstanding requests for the app in one review. It opens when
+After installation, AMS groups outstanding requests in one review. On a later launch it opens when
 a checklist or room needs permission to start. Service clients let you
 work on a draft first. Choose **Review permissions** to review server
 access or revisit unanswered requests. Saved decisions stay in Settings.
 
 Each row starts at **Later** with the **Default duration**,
 initially **6 months**. Choose **Allow** or **Block** for each request you want to answer,
-then **Save choices** once. **Later** leaves access off and the request
-unanswered. **Cancel** discards all edits. Select **This session only**
+then confirm the installation or choose **Save choices** in a later review. **Later** leaves access off and the request
+unanswered. Leaving the review before confirming discards your edits. Select **This session only**
 on any row to answer once.
 Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
 applies to both remembered approvals and blocks for names, a fleet mesh,

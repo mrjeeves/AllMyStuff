@@ -1,4 +1,14 @@
 <script lang="ts">
+  import AppPermissionFields from "./AppPermissionFields.svelte";
+  import { permissions } from "../../app-permissions.svelte";
+  import {
+    appRequests,
+    requiredAccess,
+    matchesReview,
+    startReview,
+    subject,
+    type ReviewRow,
+  } from "../../app-permissions";
   import { tick } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
@@ -72,11 +82,26 @@
         : undefined
   );
   const ownedBinding = $derived(record?.binding && app.isMyDevice(record.binding.host));
-  const duplicate = $derived(incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id));
+  let installedInstance = $state("");
+  const duplicate = $derived(
+    !installedInstance && incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id)
+  );
   let openAfter = $state(false);
+  let rows = $state<ReviewRow[]>([]);
+  let context = $state("");
+  const currentContext = $derived(JSON.stringify([app.localId, app.fleetNetworkId, permissions.revision]));
+  const policy = $derived(permissions.preferences.mode);
+  const stale = $derived(context !== currentContext);
+  const required = $derived(incoming && requiredAccess(incoming, !!app.fleetNetworkId));
+  const sessionOnly = $derived(rows.some((r) => r.duration === null && r.answer !== "Later"));
+  const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
+  const launchAfterInstall = $derived(openAfter || sessionOnly);
+
   let askDevice = $state(false),
     askFleet = $state(false);
   function show(next: typeof screen) {
+    installedInstance = "";
+    rows = [];
     openAfter = askDevice = askFleet = false;
     screen = next;
     selected = "";
@@ -93,10 +118,14 @@
     kind = "checklist";
     dialog?.showModal();
   }
-  function review(input: string) {
+  function review(input: string, target?: Installation["binding"]) {
     incoming = undefined;
     try {
-      incoming = parsePackage(input);
+      const entry = parsePackage(input);
+      incoming = target ? { ...entry, binding: target } : entry;
+      rows = startReview(appRequests(incoming, !!app.fleetNetworkId), permissions.preferences, policy === "ask");
+      openAfter = false;
+      context = currentContext;
       dialog?.scrollTo(0, 0);
       problem = "";
     } catch (error) {
@@ -132,14 +161,44 @@
     }
   }
   async function install(entry: Installation) {
-    const launch = openAfter;
-    const instance = await library.install(entry);
-    if (launch) {
+    if (stale || busy) return;
+    const open = launchAfterInstall,
+      here = sessionOnly || deferred;
+    const decisions = rows.map((row) => ({ ...row }));
+    busy = true;
+    problem = "";
+    try {
+      if (!installedInstance) installedInstance = await library.install(entry);
       await tick();
+      if (!dialog?.open || incoming !== entry) return;
       const item = userApps.find(
-        (item) => item.userApp?.app.id === entry.app.id && item.userApp.instance === instance
+        (item) => item.userApp?.instance === installedInstance && item.userApp.app.id === entry.app.id
       );
-      if (item && dialog?.open && incoming === entry) go(item, true);
+      const record = item?.userApp;
+      if (stale || !item || !record || !matchesReview(entry, record, installedInstance)) {
+        problem = "The installation changed. No access was granted. Check the app in Settings → Apps.";
+        return;
+      }
+      const key = subject(record, app.localId, app.fleetNetworkId);
+      const grants = decisions.some((row) => row.answer !== "Later")
+        ? permissions.saveReview(record, key, decisions)
+        : {};
+      if (!grants) {
+        problem = "App installed. No permissions were applied. " + permissions.error;
+        return;
+      }
+      dialog.close();
+      if (!open) return;
+      if (here) {
+        if (record.app.overview.recent) remember(item.key);
+        await permissions.openFirstSession(key, grants, () =>
+          app.showTask({ page: "userApp", selected: record.app.id })
+        );
+      } else go(item, true);
+    } catch (error) {
+      problem = String(error);
+    } finally {
+      busy = false;
     }
   }
   function create() {
@@ -162,9 +221,9 @@
         stun: kind === "room" && stun ? stun : undefined,
         desktop: primary ? "main-if-open" : "window",
         signal: kind === "room" ? signal : undefined,
-      })
+      }),
+      kind === "service" ? binding : undefined
     );
-    if (incoming && kind === "service") incoming = { ...incoming, binding };
   }
   function share(type: Share) {
     if (!record || (type !== "copy" && !ownedBinding)) return;
@@ -229,77 +288,120 @@
   {/snippet}
 </AppGrid>
 
-<dialog bind:this={dialog} aria-label={screen}>
+<dialog
+  bind:this={dialog}
+  aria-label={screen}
+  class:review={!!incoming}
+  oncancel={(e) => {
+    if (busy) e.preventDefault();
+  }}
+>
   <div class="head">
     <h2>{screen}</h2>
-    <button class="btn small" aria-label="Close" onclick={() => dialog?.close()}>×</button>
+    <button class="btn small" aria-label="Close" disabled={busy} onclick={() => dialog?.close()}>×</button>
   </div>
   {#if screen === "Install app"}
     {#if incoming}
       {@const def = incoming.app}
       <div class="identity">
-        <AppIcon id={def.view} size={52} />
+        <AppIcon id={def.view} size={46} />
         <div>
           <h3>{def.name}</h3>
           <small>{def.id} · v{def.version}</small>
           <small>{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned definition"}</small>
         </div>
       </div>
-      {#if def.description}<p>{def.description}</p>{/if}
-      <small
-        >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
-        "checklist"
-          ? app.fleetNetworkId
-            ? "Fleet checklist"
-            : "Local checklist"
-          : modeNames[incoming.mode]}{incoming.source === "copy" ? " · Independent copy" : ""}</small
-      >
-      {@render access(incoming)}
-      {#if def.signal}<p>
-          Public signaling via {def.signal}
-          {def.stun ?? ""}. Connecting discloses your network address to the operator and peers.
-        </p>{/if}
-      {#if incoming.binding}
-        <p>
-          Server {incoming.binding.host} · {incoming.binding.site}. Requires a separate service grant. Installing
-          sends no data.
+      {#if def.description}<p class="description">{def.description}</p>{/if}
+      {#if duplicate}
+        <p role="alert">This ID is already installed. Manage the existing app first.</p>
+      {:else if stale}
+        <p role="alert">
+          The device or permission policy changed. {installedInstance
+            ? "Review access in Settings → Apps."
+            : "Go back and review the app again."}
         </p>
-      {:else if def.view === "service"}
-        <p>This independent copy needs a service in your fleet.</p>
-      {/if}
-      {#if incoming.source === "client"}
-        <p>
-          The client keeps drafts on this device. You can use it offline and connect to the server separately.
-        </p>
-      {/if}
-      <p>
-        Only install apps from sources you trust. {app.fleetNetworkId
-          ? "The app and its shared items sync to your fleet."
-          : "The app stays on this device."} Installing grants no permissions.
-      </p>
-      {#if !duplicate}<label class="check"
-          ><input type="checkbox" bind:checked={openAfter} />Open after installing</label
-        >{/if}
-      {#if duplicate}<p role="alert">This ID is already installed. Manage the existing app first.</p>{/if}
-      <div class="actions">
-        <button
-          class="btn"
-          onclick={() => {
-            incoming = undefined;
-            problem = "";
-          }}>Back</button
+      {:else}
+        {#if def.view === "service"}
+          <p>
+            {incoming.binding
+              ? "The server still needs a separate service grant. Installing does not connect."
+              : "Choose a server in Manage apps after installing."}
+            {incoming.source !== "hosted" ? " You can keep a local draft offline." : ""}
+          </p>
+        {/if}
+        {#if rows.length}
+          <div class="access-heading"><Icon name="shield" size={16} /><strong>Access on this device</strong></div>
+          <fieldset disabled={busy}>
+            <AppPermissionFields
+              record={incoming}
+              bind:rows
+              {required}
+              remember={policy === "ask"}
+              blocked={policy === "block"}
+            />
+          </fieldset>
+        {/if}
+        <small class="scope"
+          >{app.fleetNetworkId
+            ? "The app syncs to your fleet. Access choices stay on this device."
+            : "The app and your choices stay on this device."}
+          {#if rows.length && policy !== "block"}
+            Later leaves access off.{/if}</small
         >
-        <button
-          class="btn primary"
-          disabled={busy || duplicate || !library.ready}
-          onclick={() => commit(() => install(incoming!))}
-        >
-          {incoming.source === "client"
-            ? "Install client"
-            : incoming.source === "hosted"
-              ? "Add hosted app"
-              : "Add to User apps"}
-        </button>
+        <details class="limits">
+          <summary>App details & privacy</summary>
+          <small
+            >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
+            "checklist"
+              ? app.fleetNetworkId
+                ? "Fleet checklist"
+                : "Local checklist"
+              : modeNames[incoming.mode]}{incoming.source === "copy" ? " · Independent copy" : ""}</small
+          >
+          <ul>
+            {#each appAccess(incoming) as action}<li>{action}</li>{/each}
+          </ul>
+          <small
+            >Only AMS code runs. This app can’t browse files, read other apps, use the terminal or control
+            devices. Approved names appear only in this app on this device.</small
+          >
+        </details>
+        <label class="check launch">
+          <input
+            type="checkbox"
+            checked={launchAfterInstall}
+            disabled={sessionOnly || busy}
+            onchange={(e) => (openAfter = e.currentTarget.checked)}
+          />
+          {sessionOnly ? "Open here for this session" : "Open after installing"}
+        </label>
+      {/if}
+      <div class="install-actions">
+        {#if problem}<p role="alert">{problem}</p>{/if}
+        <div class="actions">
+          <button
+            class="btn"
+            disabled={busy}
+            onclick={() => {
+              if (installedInstance) dialog?.close();
+              else incoming = undefined;
+              problem = "";
+            }}>{installedInstance ? "Close" : "Back"}</button
+          >
+          {#if !duplicate && !stale}
+            <button class="btn primary" disabled={busy || !library.ready} onclick={() => install(incoming!)}>
+              {installedInstance
+                ? "Retry saving choices"
+                : launchAfterInstall
+                  ? "Install & open"
+                  : incoming.source === "client"
+                    ? "Install client"
+                    : incoming.source === "hosted"
+                      ? "Add hosted app"
+                      : "Add to User apps"}
+            </button>
+          {/if}
+        </div>
       </div>
     {:else}
       <h3>My own app</h3>
@@ -458,7 +560,7 @@
       >
     {/if}
   {/if}
-  {#if problem}<p role="alert">{problem}</p>{/if}
+  {#if problem && !incoming}<p role="alert">{problem}</p>{/if}
 </dialog>
 
 {#snippet chooseServer()}
@@ -493,6 +595,85 @@
 {/snippet}
 
 <style>
+  dialog.review {
+    padding: 1.1rem 1.2rem 0;
+    max-height: 94dvh;
+    overscroll-behavior: contain;
+  }
+  .review .head {
+    margin-bottom: 0.85rem;
+  }
+  .review .head h2 {
+    font-size: 1.25em;
+  }
+  .description {
+    margin: 0.55em 0;
+  }
+  .access-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+    margin: 0.9em 0 0.55em;
+    color: var(--accent-ink);
+    font-size: 0.94em;
+  }
+  fieldset {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    border: none;
+  }
+  .scope,
+  .limits {
+    margin-top: 0.6em;
+  }
+  .limits {
+    font-size: 0.91em;
+  }
+  .limits summary {
+    cursor: pointer;
+    color: var(--ink-soft);
+  }
+  .limits small {
+    margin-top: 0.6em;
+  }
+  .install-actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+    padding: 0.6rem 0 1rem;
+  }
+  .install-actions .actions {
+    justify-content: space-between;
+  }
+  .check.launch {
+    margin: 0.8rem 0 0.2rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+  }
+  @media (max-width: 480px) {
+    dialog.review {
+      padding: 0.8rem 0.9rem 0;
+      font-size: 0.94rem;
+      max-height: 96dvh;
+    }
+    .review .head {
+      margin-bottom: 0.55rem;
+    }
+    .install-actions {
+      padding: 0.45rem 0 0.75rem;
+    }
+    .review .head h2 {
+      font-size: 1.14em;
+    }
+    .review .identity h3 {
+      font-size: 1.12em;
+    }
+    .review .identity {
+      gap: 0.75rem;
+    }
+  }
   .identity,
   .permissions strong {
     display: flex;

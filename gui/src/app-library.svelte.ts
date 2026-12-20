@@ -46,6 +46,7 @@ export class AppLibrary {
   error = $state("");
   private generation = 0;
   private revision = 0;
+  private refreshing?: Promise<void>;
   private scope = "";
   private local = false;
   private read(records: CanvasRecord[]) {
@@ -100,7 +101,7 @@ export class AppLibrary {
     this.layout = new Map();
     const epoch = ++this.generation;
     let stop: (() => void) | undefined;
-    const refresh = async () => {
+    const fetchLatest = async () => {
       const token = ++this.revision;
       try {
         const records = this.local ? this.preview() : await appRecords(scope);
@@ -108,6 +109,9 @@ export class AppLibrary {
       } catch (err) {
         if (epoch === this.generation && token === this.revision) this.error = String(err);
       }
+    };
+    const refresh = () => {
+      if (epoch === this.generation) this.refreshing = fetchLatest();
     };
     void onApps((changed) => {
       if (epoch === this.generation && changed === scope) void refresh();
@@ -173,7 +177,19 @@ export class AppLibrary {
   async install(value: Installation) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
     const instance = crypto.randomUUID();
+    const epoch = this.generation;
     await this.save({ ...value, instance });
+    // A notification can supersede the write's snapshot, and a peer
+    // update can supersede that read. Follow only newly started reads.
+    let pending: Promise<void> | undefined;
+    while (
+      epoch === this.generation &&
+      this.refreshing !== pending &&
+      !this.installed.some((r) => r.instance === instance)
+    ) {
+      pending = this.refreshing;
+      await pending;
+    }
     return instance;
   }
   save(value: Installation) {

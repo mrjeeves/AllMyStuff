@@ -247,6 +247,86 @@ async function checkService(p) {
   }
 }
 
+async function failNextWrite(page, key) {
+  await page.evaluate((target) => {
+    const put = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === target) {
+        Storage.prototype.setItem = put;
+        throw new DOMException("Test storage full", "QuotaExceededError");
+      }
+      return put.call(this, name, value);
+    };
+  }, key);
+}
+
+async function checkInstallPermissions(mobile) {
+  const p = await view(mobile);
+  const key = "ams.user-app-permissions.v1";
+  const fleetKey = "ams.apps.preview.v1";
+  const stored = (name) => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), name);
+  await click(p, "Install app");
+  const form = p.getByRole("dialog", { name: "Install app", exact: true });
+  const sample = fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url));
+  const selectFile = () => form.locator("input[type=file]").setInputFiles(sample);
+  const answer = (label, choice) => click(form.getByRole("group", { name: label, exact: true }), choice);
+  await selectFile();
+  await answer(mesh, "Allow");
+  await click(form, "Back");
+  assert.equal(await stored(key), null);
+  await selectFile();
+  await form.getByLabel("Open after installing").waitFor();
+  assert.equal(await form.getByRole("button", { pressed: true, name: "Later" }).count(), 3);
+  assert.deepEqual(await form.getByRole("combobox").evaluateAll((opts) => opts.map((x) => x.value)), [
+    "6",
+    "6",
+    "6",
+  ]);
+  await answer(mesh, "Allow");
+  await answer("Fleet name", "Allow");
+  await answer("Device name", "Block");
+  await form.getByLabel("Device name duration").selectOption("1");
+  if (mobile) {
+    await form.getByLabel(mesh + " duration").selectOption("once");
+    assert.ok(await form.getByLabel("Open here for this session").isChecked());
+  } else {
+    await form.getByLabel("Open after installing").check();
+    await failNextWrite(p, fleetKey);
+    await click(form, "Install & open");
+    await form.getByRole("alert").waitFor();
+    assert.equal(await stored(key), null);
+    await failNextWrite(p, key);
+    await click(form, "Install & open");
+    await button(form, "Retry saving choices").waitFor();
+    assert.equal(await stored(key), null);
+    assert.equal(await p.getByLabel("New item").count(), 0);
+  }
+  await click(form, mobile ? "Install & open" : "Retry saving choices");
+  await p.getByLabel("New item").waitFor();
+  await p.getByText(/^Fleet name ·/).waitFor();
+  await p.getByText("Device name blocked.").waitFor();
+  assert.equal(await access(p).count(), 0);
+  const choices = (await stored(key)).choices;
+  assert.deepEqual(
+    choices.map((c) => [c.permission, c.allowed, c.duration]),
+    [...(mobile ? [] : [["fleet.mesh", true, 6]]), ["fleet.name", true, 6], ["device.name", false, 1]]
+  );
+  const records = await stored(fleetKey);
+  assert.equal(records.filter((r) => r.id === "studio.soundcheck").length, 1);
+  assert.doesNotMatch(JSON.stringify(records), /"expires"|"allowed"|"subject"/);
+  await click(p, "Back");
+  await open(p, "Sound check");
+  if (mobile) {
+    await access(p).waitFor();
+    assert.equal(await access(p).getByRole("group").count(), 1);
+    assert.equal(await term(p, mesh).inputValue(), "6");
+  } else {
+    await p.getByLabel("New item").waitFor();
+    assert.equal(await access(p).count(), 0);
+  }
+  await p.context().close();
+}
+
 // A settings window must also revoke access in an already open app.
 async function checkPermissionSync() {
   const a = await view(false);
@@ -258,7 +338,10 @@ async function checkPermissionSync() {
   await launch.waitFor();
   assert.equal(await launch.isChecked(), false);
   await launch.check();
-  await click(a, "Add to User apps");
+  await click(a, "Install & open");
+  await button(a, "Review permissions").waitFor();
+  assert.equal(await access(a).count(), 0);
+  await click(a, "Review permissions");
   await access(a).waitFor();
   assert.equal(await access(a).getByRole("group").count(), 3);
   assert.equal(await access(a).getByRole("button", { pressed: true, name: "Later" }).count(), 3);
@@ -276,16 +359,7 @@ async function checkPermissionSync() {
   await click(a, "Review permissions");
   await choose(a, mesh, "Allow", "once");
   await choose(a, "Device name", "Allow");
-  await a.evaluate(() => {
-    const put = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (key === "ams.user-app-permissions.v1") {
-        Storage.prototype.setItem = put;
-        throw new DOMException("Test storage full", "QuotaExceededError");
-      }
-      return put.call(this, key, value);
-    };
-  });
+  await failNextWrite(a, "ams.user-app-permissions.v1");
   await click(a, "Save choices");
   await access(a).getByRole("alert").waitFor();
   await click(a, "Cancel");
@@ -333,6 +407,8 @@ async function checkPermissionSync() {
 try {
   await checkLayout(false);
   await checkLayout(true);
+  await checkInstallPermissions(false);
+  await checkInstallPermissions(true);
   await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
@@ -621,6 +697,32 @@ try {
       "two",
       (records) => bg(records).preset === "Default" && !records.some((r) => r.id.includes("photo/") && !r.deleted)
     );
+    // The browser backend notifies local listeners before the write returns.
+    // A delayed snapshot must finish before installation can apply a decision.
+    const { AppLibrary } = await import("/src/app-library.svelte.ts");
+    const { parsePackage } = await import("/src/fleet-apps.ts");
+    const { registerBrowserBackend } = await import("/src/browser/browser-backend.ts");
+    const library = new AppLibrary();
+    registerBrowserBackend({
+      ...instances.one.commands,
+      app_library_snapshot: async (args) => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return instances.one.commands.app_library_snapshot(args);
+      },
+    });
+    const disconnect = library.connect(scope, true);
+    try {
+      await wait("one", () => library.ready);
+      const definition = parsePackage(
+        JSON.stringify({ format: "ams.app/v1", id: "studio.late", name: "Late", view: "checklist" })
+      );
+      const id = await library.install(definition);
+      if (!library.installed.some((entry) => entry.instance === id))
+        throw Error("Missing installation after refresh");
+    } finally {
+      disconnect();
+      registerBrowserBackend({});
+    }
     instances.one.reconcile("test-b", []);
     let rejected = false;
     try {

@@ -132,3 +132,62 @@ export function reviewChoices(
   }
   return { temporary, saved };
 }
+
+// A native round trip may reorder the keys of the optional requests.
+// Preserve the stored subject format while checking the reviewed content.
+export function matchesReview(reviewed: Installation, installed: Installation, instance: string) {
+  const comparable = (r: Installation) => {
+    const { requests, ...rest } = r.app;
+    return JSON.stringify([r.source, r.binding, r.mode, rest, requests["fleet.name"], requests["device.name"]]);
+  };
+  return installed.instance === instance && comparable(reviewed) === comparable(installed);
+}
+
+export function requiredAccess(record: Installation, inFleet: boolean): Permission | undefined {
+  if (record.app.view === "room") return "room.connect";
+  if (record.app.view === "checklist" && inFleet) return "fleet.mesh";
+  return undefined;
+}
+
+export function appRequests(record: Installation, inFleet: boolean): Permission[] {
+  const required = requiredAccess(record, inFleet);
+  const requests: Permission[] = required ? [required] : [];
+  if (declared(record, "service.use")) requests.push("service.use");
+  if (declared(record, "fleet.name")) requests.push("fleet.name");
+  if (declared(record, "device.name")) requests.push("device.name");
+  return requests;
+}
+
+export function startReview(requests: Permission[], prefs: Preferences, remember: boolean): ReviewRow[] {
+  return requests.map((permission) => ({
+    permission,
+    answer: "Later",
+    duration: remember ? durationOf(prefs.duration) : null,
+  }));
+}
+
+export function permissionReason(record: Installation, p: Permission) {
+  const def = record.app;
+  switch (p) {
+    case "device.name":
+    case "fleet.name":
+      return def.requests[p];
+    case "fleet.mesh":
+      return "Read and edit this checklist across your fleet. AMS keeps mesh credentials and other apps’ data private.";
+    case "room.connect":
+      return (
+        "Connect through " +
+        def.signal +
+        (def.stun ? " and " + def.stun : "") +
+        ". The coordinator and peers can learn network addresses. This grants no fleet access."
+      );
+    case "service.use":
+      return (
+        "Use only " +
+        record.binding?.host +
+        " · " +
+        record.binding?.site +
+        ". Mapping a port is a separate action. Review active mappings in Services."
+      );
+  }
+}

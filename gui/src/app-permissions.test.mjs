@@ -8,6 +8,9 @@ import {
   decision,
   declared,
   reviewChoices,
+  matchesReview,
+  appRequests,
+  startReview,
 } from "./app-permissions.ts";
 import { readInstallation, parsePackage, sharePackage, readApp } from "./fleet-apps.ts";
 
@@ -56,6 +59,35 @@ const make = (view = "checklist") =>
     binding: view === "service" ? { host: "myhost", site: "tcp:3000" } : undefined,
   });
 const scope = (record) => subject(record, "my-device", "my-fleet");
+
+test("install and later reviews list only the connections and names the app can request", () => {
+  const service = make("service");
+  assert.deepEqual(appRequests(make(), true), ["fleet.mesh", "device.name"]);
+  assert.deepEqual(appRequests(make(), false), ["device.name"]);
+  assert.deepEqual(appRequests(make("room"), false), ["room.connect", "device.name"]);
+  assert.deepEqual(appRequests(service, true), ["service.use", "device.name"]);
+  assert.deepEqual(appRequests({ ...service, binding: undefined }, true), ["device.name"]);
+  const prefs = { mode: "ask", choices: [], duration: 36 };
+  assert.deepEqual(startReview(["service.use"], prefs, true), [
+    { permission: "service.use", answer: "Later", duration: 36 },
+  ]);
+  assert.equal(startReview(["device.name"], prefs, false)[0].duration, null);
+});
+
+test("only the installation just reviewed can receive the selected permissions", () => {
+  const record = make("service");
+  record.app.requests["fleet.name"] = "Label the server.";
+  const installed = structuredClone(record);
+  installed.app.requests = Object.fromEntries(Object.entries(record.app.requests).reverse());
+  const match = (value) => matchesReview(record, value, record.instance);
+  assert.ok(match(installed));
+  assert.ok(!match({ ...installed, instance: "different" }));
+  assert.ok(!match({ ...installed, binding: { ...record.binding, host: "another" } }));
+  assert.ok(!match({ ...installed, source: "client" }));
+  assert.ok(!match({ ...installed, mode: "mesh" }));
+  installed.app.requests["fleet.name"] = "Change of purpose.";
+  assert.ok(!match(installed));
+});
 
 test("mesh, service and public connections share the same expiry rules as names", () => {
   for (const [view, p] of [

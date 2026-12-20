@@ -1,4 +1,6 @@
+import { tick } from "svelte";
 import {
+  type Permission,
   reviewChoices,
   type ReviewRow,
   currentChoice,
@@ -107,6 +109,27 @@ class Permissions {
       this.write({ ...read(), mode, choices: [], reset: crypto.randomUUID() })
     )
       this.revision++;
+  }
+  // Only the inline view created by this navigation may consume a
+  // session-only install decision. Never put it on disk or in a launch URL.
+  private firstSession?: { key: string; revision: number; grants: Partial<Record<Permission, boolean>> };
+  async openFirstSession(key: string, grants: Partial<Record<Permission, boolean>>, open: () => void) {
+    const next = { key, revision: this.revision, grants };
+    this.firstSession = next;
+    try {
+      open();
+      await tick();
+    } finally {
+      if (this.firstSession === next) this.firstSession = undefined;
+    }
+  }
+  takeFirstSession(key: string) {
+    const current = this.firstSession;
+    if (current && current.key === key && current.revision === this.revision) {
+      this.firstSession = undefined;
+      return current.grants;
+    }
+    return undefined;
   }
   saveReview(record: Installation, key: string, rows: ReviewRow[]) {
     this.error = "";

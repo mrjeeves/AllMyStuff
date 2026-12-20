@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { durationOf, expiration, durations, subject, decision, declared } from "./app-permissions.ts";
+import {
+  durationOf,
+  expiration,
+  durations,
+  subject,
+  decision,
+  declared,
+  reviewChoices,
+} from "./app-permissions.ts";
 import { readInstallation, parsePackage, sharePackage, readApp } from "./fleet-apps.ts";
 
 test("remembered permission terms use calendar months, including month ends and leap years", () => {
@@ -142,4 +150,51 @@ test("public definitions cannot address local network services or arbitrary prot
     assert.throws(() => readApp({ ...record.app, signal }));
   for (const stun of ["stun:127.0.0.1:3478", "stun:host.example.org:22", "turn:example.org:3478"])
     assert.throws(() => readApp({ ...record.app, stun }));
+});
+
+test("one review can remember mixed durations, leave a decision open or keep it in this session", () => {
+  const record = make();
+  record.app.requests["fleet.name"] = "Label the checklist.";
+  const key = scope(record),
+    now = Date.UTC(2026, 0, 31);
+  const prefs = { mode: "ask", choices: [] };
+  const rows = [
+    { permission: "fleet.mesh", answer: "Allow", duration: 6 },
+    { permission: "device.name", answer: "Block", duration: 1 },
+    { permission: "fleet.name", answer: "Later", duration: 0 },
+  ];
+  const result = reviewChoices(prefs, record, key, rows, now);
+  assert.deepEqual(result.temporary, {});
+  assert.equal(result.saved.length, 2);
+  assert.deepEqual(prefs.choices, []);
+  const decided = { ...prefs, choices: result.saved };
+  assert.equal(decision(decided, record, key, "fleet.mesh", now), "allow");
+  assert.equal(decision(decided, record, key, "fleet.name", now), "ask");
+  assert.equal(decision(decided, record, key, "device.name", now), "deny");
+  assert.equal(decision(decided, record, key, "device.name", expiration(1, now)), "ask");
+  assert.equal(decision(decided, record, key, "fleet.mesh", expiration(1, now)), "allow");
+  rows[2] = { permission: "fleet.name", answer: "Allow", duration: null };
+  rows[0].duration = 0;
+  const mixed = reviewChoices(prefs, record, key, rows, now);
+  assert.deepEqual(mixed.temporary, { "fleet.name": true });
+  assert.equal(mixed.saved[0].expires, null);
+  assert.equal(mixed.saved.length, 2);
+  assert.deepEqual(reviewChoices({ ...prefs, mode: "once" }, record, key, rows), {
+    temporary: { "fleet.mesh": true, "device.name": false, "fleet.name": true },
+    saved: [],
+  });
+});
+
+test("a policy change, conflicting choice, duplicate or undeclared row invalidates the whole review", () => {
+  const record = make(),
+    key = scope(record),
+    prefs = { mode: "ask", choices: [] };
+  const mesh = { permission: "fleet.mesh", answer: "Allow", duration: null };
+  const name = { permission: "device.name", answer: "Allow", duration: 6 };
+  const rows = [mesh, name];
+  const otherWindow = reviewChoices(prefs, record, key, [{ ...name, answer: "Block" }]);
+  assert.equal(reviewChoices({ ...prefs, choices: otherWindow.saved }, record, key, rows), undefined);
+  assert.equal(reviewChoices({ ...prefs, mode: "block" }, record, key, rows), undefined);
+  assert.equal(reviewChoices(prefs, record, key, [...rows, mesh]), undefined);
+  assert.equal(reviewChoices(prefs, record, key, [...rows, { ...name, permission: "service.use" }]), undefined);
 });

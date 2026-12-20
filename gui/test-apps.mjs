@@ -13,9 +13,17 @@ await once(coordinator, "listening");
 const errors = [];
 const button = (page, name) => page.getByRole("button", { name, exact: true }).first();
 const click = (page, name) => button(page, name).click();
-async function onceOnly(page, name) {
-  await page.getByLabel("Remember my choice for").selectOption("once");
-  await click(page, name);
+const access = (p) => p.locator('dialog[open][aria-labelledby="access-title"]');
+const mesh = "One private fleet mesh";
+const term = (p, name) => access(p).getByLabel(name + " duration", { exact: true });
+async function choose(p, permission, answer, duration) {
+  const scope = access(p).getByRole("group", { name: permission, exact: true });
+  await click(scope, answer);
+  if (duration) await term(p, permission).selectOption(duration);
+}
+async function saveChoices(p) {
+  await click(access(p), "Save choices");
+  await access(p).waitFor({ state: "hidden" });
 }
 const open = (page, name) => page.locator(".tile").filter({ hasText: name }).click();
 async function view(mobile) {
@@ -214,12 +222,13 @@ async function checkService(p) {
   await click(p, "Review app");
   await click(p, "Add to User apps");
   await open(p, "Studio service");
-  await click(p, "Use this server");
-  assert.equal(await p.getByLabel("Remember my choice for").inputValue(), "12");
-  await click(p, "Allow");
+  await click(p, "Review permissions");
+  assert.equal(await term(p, "Use this server").inputValue(), "12");
+  await choose(p, "Use this server", "Allow");
+  await saveChoices(p);
   await click(p, "Back");
   await open(p, "Studio service");
-  assert.equal(await button(p, "Use this server").count(), 0);
+  assert.equal(await button(p, "Review permissions").count(), 0);
   await click(p, "Back");
   for (const [expected, label] of [
     ["hosted", "Use mine"],
@@ -250,16 +259,41 @@ async function checkPermissionSync() {
   assert.equal(await launch.isChecked(), false);
   await launch.check();
   await click(a, "Add to User apps");
+  await access(a).waitFor();
+  assert.equal(await access(a).getByRole("group").count(), 3);
+  assert.equal(await access(a).getByRole("button", { pressed: true, name: "Later" }).count(), 3);
+  assert.equal(await button(a, "Save choices").isEnabled(), false);
+  await choose(a, mesh, "Allow");
+  await choose(a, "Fleet name", "Block", "3");
+  await click(a, "Cancel");
   await click(a, "App settings");
   const initial = a.getByRole("dialog", { name: "Settings", exact: true });
   await initial.getByRole("heading", { name: "Sound check" }).waitFor();
   assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
   await a.keyboard.press("Escape");
   await initial.waitFor({ state: "hidden" });
-  await click(a, "Use fleet mesh");
-  await click(a, "Allow");
-  await click(a, "Show device name");
-  await click(a, "Allow");
+  // A failed write must not activate the session-only part of the same review.
+  await click(a, "Review permissions");
+  await choose(a, mesh, "Allow", "once");
+  await choose(a, "Device name", "Allow");
+  await a.evaluate(() => {
+    const put = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "ams.user-app-permissions.v1") {
+        Storage.prototype.setItem = put;
+        throw new DOMException("Test storage full", "QuotaExceededError");
+      }
+      return put.call(this, key, value);
+    };
+  });
+  await click(a, "Save choices");
+  await access(a).getByRole("alert").waitFor();
+  await click(a, "Cancel");
+  assert.equal(await a.getByLabel("New item").count(), 0);
+  await click(a, "Review permissions");
+  await choose(a, mesh, "Allow");
+  await choose(a, "Device name", "Allow");
+  await saveChoices(a);
   await a.getByText(/^Device name ·/).waitFor();
   const b = await a.context().newPage();
   b.setDefaultTimeout(10000);
@@ -269,28 +303,30 @@ async function checkPermissionSync() {
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await settings.getByRole("button", { name: /^Sound check/ }).click();
   await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
-  await button(a, "Show device name").waitFor();
+  await a.getByText(/^Device name ·/).waitFor({ state: "hidden" });
+  assert.equal(await access(a).count(), 0);
   await settings.locator("button.back").click();
   await settings.getByRole("button", { name: /^App permissions/ }).click();
   await settings.getByLabel("Default duration").selectOption("36");
-  await click(a, "Show device name");
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "36");
+  await click(a, "Review permissions");
+  assert.equal(await term(a, "Device name").inputValue(), "36");
+  assert.equal(await term(a, mesh).count(), 0);
   await click(a, "Cancel");
   await settings.getByRole("radio", { name: /Ask every session/ }).check();
-  await click(a, "Use fleet mesh");
-  await button(a, "Allow").waitFor();
-  assert.equal(await a.getByLabel("Remember my choice for").count(), 0);
-  await click(a, "Allow");
-  await button(a, "Show device name").waitFor();
+  await access(a).waitFor();
+  assert.equal(await access(a).getByRole("combobox").count(), 0);
+  await choose(a, mesh, "Allow");
+  await saveChoices(a);
+  await button(a, "Review permissions").waitFor();
   await settings.getByRole("radio", { name: /Block requests/ }).check();
   await a.getByText("One private fleet mesh blocked.").waitFor();
   await settings.getByRole("radio", { name: /Ask before allowing/ }).check();
-  await click(a, "Use fleet mesh");
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "36");
-  await click(a, "Allow");
-  await button(a, "Show device name").waitFor();
+  assert.equal(await term(a, mesh).inputValue(), "36");
+  await choose(a, mesh, "Allow");
+  await saveChoices(a);
+  await button(a, "Review permissions").waitFor();
   await click(b, "Reset all app permissions");
-  await button(a, "Use fleet mesh").waitFor();
+  await access(a).waitFor();
 
   await a.context().close();
 }
@@ -305,9 +341,9 @@ try {
   await click(a, "Review app");
   await click(a, "Add to User apps");
   await open(a, "Studio notes");
-  await click(a, "Use fleet mesh");
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "6");
-  await click(a, "Allow");
+  assert.equal(await term(a, mesh).inputValue(), "6");
+  await choose(a, mesh, "Allow");
+  await saveChoices(a);
   await a.getByLabel("New item").fill("Check the lights");
   await click(a, "Add");
   await a.getByText("Check the lights").waitFor();
@@ -344,8 +380,8 @@ try {
   await click(a, "Back");
   await install(b, copy);
   await open(b, "Studio notes");
-  await click(b, "Use fleet mesh");
-  await onceOnly(b, "Allow");
+  await choose(b, mesh, "Allow", "once");
+  await saveChoices(b);
   await b.getByText("Your fleet’s list is empty.").waitFor();
   await b.goBack();
   await b.locator(".tile").first().waitFor();
@@ -361,27 +397,25 @@ try {
   };
   await install(a, privateApp);
   await open(a, privateApp.name);
-  await click(a, "Use fleet mesh");
-  await onceOnly(a, "Allow");
-  await click(a, "Show fleet name");
-  await button(a, "Allow").waitFor();
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "6");
+  assert.equal(await term(a, "Device name").inputValue(), "6");
+  await choose(a, mesh, "Allow", "once");
+  await choose(a, "Fleet name", "Block", "once");
+  await choose(a, "Device name", "Allow", "once");
   await screenshot(a, "permission");
-  await onceOnly(a, "Block");
+  await saveChoices(a);
   await a.getByText("Fleet name blocked.").waitFor();
-  await click(a, "Show device name");
-  await onceOnly(a, "Allow");
   await a.getByText(/^Device name ·/).waitFor();
+  assert.equal(await button(a, "Review permissions").count(), 0);
   await click(a, "Back");
   await open(a, privateApp.name);
-  await click(a, "Use fleet mesh");
-  await onceOnly(a, "Allow");
-  await click(a, "Show device name");
-  await click(a, "Allow");
+  await choose(a, mesh, "Allow", "once");
+  await choose(a, "Device name", "Allow");
+  await saveChoices(a);
   await click(a, "Back");
   await open(a, privateApp.name);
-  await click(a, "Use fleet mesh");
-  await onceOnly(a, "Allow");
+  await choose(a, mesh, "Allow", "once");
+  assert.equal(await term(a, "Device name").count(), 0);
+  await saveChoices(a);
   await a.getByText(/^Device name ·/).waitFor();
   await click(a, "Settings");
   const settings = a.getByRole("dialog", { name: "Settings", exact: true });
@@ -401,15 +435,16 @@ try {
   await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
   await a.getByRole("button", { name: "Forget", exact: true }).last().click();
   await a.locator(".panel .x").click();
-  await click(a, "Show device name");
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "12");
-  await click(a, "Block");
+  await click(a, "Review permissions");
+  assert.equal(await term(a, "Device name").inputValue(), "12");
+  await choose(a, "Device name", "Block");
+  await saveChoices(a);
   await click(a, "Back");
   await open(a, privateApp.name);
-  await click(a, "Use fleet mesh");
-  assert.equal(await a.getByLabel("Remember my choice for").inputValue(), "12");
-  await a.getByLabel("Remember my choice for").selectOption("3");
-  await click(a, "Allow");
+  assert.equal(await term(a, mesh).inputValue(), "12");
+  assert.equal(await term(a, "Device name").count(), 0);
+  await choose(a, mesh, "Allow", "3");
+  await saveChoices(a);
   await a.getByText("Device name blocked.").waitFor();
   await click(a, "Settings");
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
@@ -450,9 +485,9 @@ try {
     await install(page, room);
     await open(page, room.name);
     assert.equal(await button(page, "Find a match").count(), 0);
-    await click(page, "Review connections");
-    assert.equal(await page.getByLabel("Remember my choice for").inputValue(), page === a ? "12" : "6");
-    await click(page, "Allow");
+    assert.equal(await term(page, "Public room connections").inputValue(), page === a ? "12" : "6");
+    await choose(page, "Public room connections", "Allow");
+    await saveChoices(page);
     await click(page, "Find a match");
   }
   await click(a, "Accept");
@@ -484,7 +519,7 @@ try {
         Date.now = original;
       }
     });
-    await button(page, "Review connections").waitFor();
+    await button(page, "Review permissions").waitFor();
     assert.equal(await page.getByLabel("Message", { exact: true }).count(), 0);
   }
   // Couple two IndexedDB libraries with an in-memory fleet transport. The

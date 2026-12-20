@@ -91,3 +91,44 @@ export function decision(
   const stored = prefs.choices.find((choice) => choice.subject === key && choice.permission === p);
   return stored && currentChoice(stored, now) ? (stored.allowed === true ? "allow" : "deny") : "ask";
 }
+
+export type ReviewRow = {
+  permission: Permission;
+  answer: "Later" | "Block" | "Allow";
+  duration: Duration | null;
+};
+
+// Validate the entire review against the latest local decisions before
+// applying either the persistent or the session-only part.
+export function reviewChoices(
+  prefs: Preferences,
+  record: Installation,
+  key: string,
+  rows: ReviewRow[],
+  now = Date.now()
+) {
+  const temporary: Partial<Record<Permission, boolean>> = {};
+  const saved: Choice[] = [];
+  const seen = new Set<Permission>();
+  for (const { permission, answer, duration } of rows) {
+    if (answer === "Later") continue;
+    if (seen.has(permission) || decision(prefs, record, key, permission, now) !== "ask") return;
+    seen.add(permission);
+    const allowed = answer === "Allow";
+    if (!record.instance || prefs.mode === "once" || duration === null) {
+      temporary[permission] = allowed;
+      continue;
+    }
+    const months = durationOf(duration);
+    saved.push({
+      subject: key,
+      appId: record.app.id,
+      name: record.app.name,
+      permission,
+      allowed,
+      duration: months,
+      expires: expiration(months, now),
+    });
+  }
+  return { temporary, saved };
+}

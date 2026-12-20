@@ -1,4 +1,6 @@
 import {
+  reviewChoices,
+  type ReviewRow,
   currentChoice,
   durationOf,
   expiration,
@@ -8,6 +10,8 @@ import {
   type Policy,
   type Preferences,
 } from "./app-permissions";
+
+import type { Installation } from "./fleet-apps";
 
 const storageKey = "ams.user-app-permissions.v1";
 function read(): Preferences {
@@ -103,6 +107,17 @@ class Permissions {
       this.write({ ...read(), mode, choices: [], reset: crypto.randomUUID() })
     )
       this.revision++;
+  }
+  saveReview(record: Installation, key: string, rows: ReviewRow[]) {
+    this.error = "";
+    const prefs = read();
+    const batch = reviewChoices(prefs, record, key, rows);
+    if (!batch || prefs.mode !== this.preferences.mode || prefs.reset !== this.preferences.reset) {
+      this.error = "Access changed in another window. Close this review and try again.";
+      return;
+    }
+    if (batch.saved.length && !this.write({ ...prefs, choices: [...prefs.choices, ...batch.saved] })) return;
+    return batch.temporary;
   }
   remember(choice: Choice, duration?: Duration) {
     const preferences = read();

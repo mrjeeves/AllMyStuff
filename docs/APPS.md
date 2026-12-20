@@ -31,12 +31,13 @@ publisher’s unverified name and two optional requests. Check **Open after
 installing** if you want to try it immediately, then choose **Add to User apps**.
 Installing alone gives the app no permissions.
 
-In a fleet, choose **Use fleet mesh** to review the checklist connection.
-After allowing it, try **Show fleet name** and **Show device name**. Allow
-one and block the other. The checklist still works. Use the gear in the
-app or **Settings → Apps → Sound check** to inspect both decisions, change
-how long to keep them or choose **Forget**. You can also hide completed
-items on this device.
+In a fleet, opening the checklist brings up a single review. Try allowing
+the required mesh and optional fleet name for six months, blocking the
+device name for one month, then pressing **Save choices**. The checklist
+opens with the fleet name visible and the device name hidden. Use the gear
+or **Settings → Apps → Sound check** to review decisions, change how long
+to keep them or choose **Forget**. You can also hide completed items on
+this device.
 
 ## App order, groups and backgrounds
 
@@ -97,9 +98,16 @@ Use **Settings → Apps → App permissions** to choose how this device responds
 - **Block requests** denies names and connections. Local client drafts remain
   available. AMS still synchronizes its own library and Overview summaries.
 
-Every prompt starts at **Default duration**, initially **6 months**.
-Select **This session only** to answer once. Choose **Allow** or **Block**
-to apply the selected duration. **Cancel** leaves the request unanswered.
+AMS puts outstanding requests for the app in one review. It opens when
+a checklist or room needs permission to start. Service clients let you
+work on a draft first. Choose **Review permissions** to review server
+access or revisit unanswered requests. Saved decisions stay in Settings.
+
+Each row starts at **Later** with the **Default duration**,
+initially **6 months**. Choose **Allow** or **Block** for each request you want to answer,
+then **Save choices** once. **Later** leaves access off and the request
+unanswered. **Cancel** discards all edits. Select **This session only**
+on any row to answer once.
 Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
 applies to both remembered approvals and blocks for names, a fleet mesh,
 a server and Public connections. Changing the default affects new choices.
@@ -108,9 +116,9 @@ use calendar months, ending on the last day of the target month if needed.
 Once a choice expires, the next request needs a decision. One-time answers
 last only while that app is open.
 
-An app must declare a reason for each optional name. Select **Show fleet
-name** or **Show device name** to review it. The AMS prompt identifies the
-app, its version and its request. Denying a name leaves the rest usable.
+An app must declare a reason for each optional name. The review lists
+these reasons alongside the app name and version. Denying a name leaves
+the rest usable.
 Approved labels are rendered locally and never added to invitations,
 checklist rows or signaling by AMS. Every device makes its own decisions.
 

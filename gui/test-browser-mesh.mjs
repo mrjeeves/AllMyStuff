@@ -258,7 +258,7 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
   await invite.fill("office-lab");
   await guide.getByRole("button", {name:"Join mesh"}).click();
   await guide.getByText(/is on. Make the new device claimable/).waitFor();
-  await guide.getByText("Looking for devices to claim…").waitFor();
+  await guide.getByText("Looking for devices to claim").waitFor();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
   await button("Close setup").click();
 });

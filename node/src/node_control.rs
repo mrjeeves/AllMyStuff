@@ -1224,12 +1224,15 @@ pub async fn dispatch(
             let networks = try_arg!(arg(a, "public_meshes"));
             json_result(mesh.offer_public_once(networks).await)
         }
+        "offer_claim_id" => json_result(mesh.offer_claim_id().await),
+        // Older clients may still try to change the retired preference.
         "set_public_claims" => {
-            // This device's public-mesh claiming policy — strictly local
-            // (see `Mesh::set_public_claims`); there is deliberately no
-            // remote/fleet-synced path to flip it.
             let on: bool = try_arg!(arg(a, "on"));
-            json_result(mesh.set_public_claims(on).await)
+            json_result(if on {
+                Err("Use a temporary claim ID or a five-minute offer instead".to_string())
+            } else {
+                Ok(false)
+            })
         }
         "claim_via_code" => {
             // Remote claim by the code shown on the claimee device.
@@ -1729,6 +1732,10 @@ pub async fn dispatch(
             let device: String = try_arg!(arg(a, "device"));
             let code: Option<String> = try_arg!(opt(a, "code"));
             json_result(mesh.fleet_revoke_role(device, code).await)
+        }
+        "fleet_set_ring" => {
+            let code = try_arg!(opt(a, "code"));
+            json_result(mesh.fleet_set_ring(code).await)
         }
         "fleet_set_hubs" => {
             let hubs: Vec<String> = try_arg!(arg(a, "hubs"));

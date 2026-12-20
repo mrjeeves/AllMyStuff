@@ -2,10 +2,9 @@
   import { app } from "../../store.svelte";
   import { clipboardWrite } from "../../tauri";
 
-  import RemoteClaimForm from "./RemoteClaimForm.svelte";
+  import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetOption from "./FleetOption.svelte";
   import BrowserLan from "./BrowserLan.svelte";
-  import { displayName, LOCAL_CLAIM_NETWORK_ID } from "../../types";
   let changingOffer = $state(false);
 
   let discoveryVisited = $state(false);
@@ -75,23 +74,14 @@
   {#if app.browserFleet && !status.offering && !status.joining && app.canAddToFleet}
     {#snippet discovery()}
       <section class="discovery" aria-label="Fleet setup">
-        <strong>Ready to claim</strong>
-        {#each app.claimables as device (device.id)}
-          {@const name = displayName(device)}
-          {@const sending = app.isSendingClaim(device.id)}
-          <div class="row">
-            <span>{name} · {(device.networks ?? []).map(id => id === LOCAL_CLAIM_NETWORK_ID ? "Local" : id).join(", ")}</span>
-            <button class="btn small primary" aria-label={"Claim " + name} disabled={!app.canClaimDevice || sending}
-              onclick={() => app.claim(device.id)}>{sending ? "Sending…" : "Claim"}</button>
-          </div>
-        {:else}
-          <p>Choose Make claimable on the device you want to add.</p>
-        {/each}
-        <RemoteClaimForm />
-        <details open={app.browserLan.phase !== "idle"}>
-          <summary>Find devices on the local network</summary>
-          <BrowserLan />
-        </details>
+        <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }}>
+          {#snippet localOptions()}
+            <details open={app.browserLan.phase !== "idle"}>
+              <summary>Find devices on the local network</summary>
+              <BrowserLan />
+            </details>
+          {/snippet}
+        </ClaimDiscovery>
       </section>
     {/snippet}
     {#if fleet?.in_fleet}
@@ -124,7 +114,6 @@
   .browser-fleet { margin-top: 0.75rem; font-size: .85rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
   .public-offer { display: flex; align-items: center; gap: 0.5rem; }
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
-  .row span { overflow-wrap: anywhere; }
   .online { color: var(--ok); }
   details summary { cursor:pointer; color:var(--accent-ink); padding-block:.45rem; font-weight:600; }
   p { margin: 0; color: var(--ink-soft); line-height: 1.45; }

@@ -73,10 +73,16 @@
     return {id, label:host?.label ?? hostName(id), role:host?.role, online:host?.online ?? false,
       version: policies.find(p => p.home.peer === id)?.host_version};
   }
+  let { externalGrant = $bindable(false), checkingGrants = $bindable(false) }: {
+    externalGrant?: boolean; checkingGrants?: boolean;
+  } = $props();
+  export function checkGrants() {
+    if (!checking && !busy && owner) void list();
+  }
   let policies = $state<Policy[]>([]);
   let missing = $state<string[]>([]);
   let loaded = $state(false);
-  let checking = $state(false);
+  const checking = $derived(checkingGrants);
   let revision = 0;
   const grants = $derived(policies.flatMap(p=>p.grants.map(link=>({ link, host:p.home.peer, inactive:p.inactive.includes(link.id) }))));
   const destinations = $derived(policies.flatMap(p=>p.destinations.map(link=>({ link, host:p.home.peer, inactive:false }))));
@@ -92,7 +98,7 @@
   async function list() {
     const ticket = ++revision;
     const queue = hosts.filter(h => h.online);
-    checking = true;
+    checkingGrants = true;
     missing = [];
     policies = [];
     loaded = false;
@@ -113,7 +119,8 @@
     await Promise.all(Array.from({length:Math.min(3,queue.length)},next));
     if (ticket === revision) {
       loaded = true;
-      checking = false;
+      checkingGrants = false;
+      externalGrant = grants.length > 0;
       if (details && !route.length) { await tick(); scrollToDetails(); }
     }
   }

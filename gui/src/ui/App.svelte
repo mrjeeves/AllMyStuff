@@ -440,7 +440,7 @@
     <SettingsPanel addDevice={() => taskWorkspace?.addDevice()} />
   {/if}
   {#if app.publicReview}
-    <PublicClaimReview mode={app.publicReview} />
+    <PublicClaimReview />
   {/if}
   {#if app.claimSheet}
     <ClaimSheet />

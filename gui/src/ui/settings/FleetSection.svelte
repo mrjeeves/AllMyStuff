@@ -10,7 +10,8 @@
   import NetworkServers from "./NetworkServers.svelte";
   import BrowserFleetSection from "./BrowserFleetSection.svelte";
   import FleetManagers from "./FleetManagers.svelte";
-  import RemoteClaimForm from "./RemoteClaimForm.svelte";
+  import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
+  import FleetConnections from "./FleetConnections.svelte";
   import {
     fleetMfaEnroll,
     fleetMfaDisable,
@@ -23,7 +24,13 @@
   const fleet = $derived(app.ownedFleet);
   const fleetMesh = $derived(app.meshRows.find(row => row.fleet && row.on));
   let starting = $state(false);
-  let savingPublicClaims = $state(false);
+  let offering = $state(false);
+  async function offerId() {
+    if (offering) return;
+    offering = true;
+    try { await app.setLocalClaimable(true, undefined, true); }
+    finally { offering = false; }
+  }
 
   async function startFleet() {
     if (starting || !nameDraft.trim() || app.inFleet) return;
@@ -61,64 +68,16 @@
     void app.setFleetName(nameDraft);
   }
 
-  // ---- infra hubs (governed topology) --------------------------------
-  //
-  // The owner stages hub toggles on the member rows, then signs the whole
-  // shape in one governance transition (`fleet_set_hubs`). Every member's
-  // daemon (≥ 0.2.36) converges onto it via the signed log: nothing to
-  // configure per device. Draft state mirrors the fleet-name editor:
-  // seeded from the converged roster unless the user is mid-edit.
-
-  /** Canonical pubkey half of a device id (mirror of the backend's
-   *  `pubkey_part`: base32 has no dash, so everything past the first
-   *  dash is display suffix). */
-  const canon = (id: string) => id.split("-")[0];
-
-  const governedTopo = $derived(fleet?.topology ?? null);
-  const governedHubs = $derived(
-    governedTopo?.kind === "hubs" ? governedTopo.hubs : [],
-  );
-  const governedRedundancy = $derived(
-    governedTopo?.kind === "hubs" ? governedTopo.spoke_redundancy : null,
-  );
-
-  let hubsDraft = $state<string[]>([]);
-  let redundancyDraft = $state<number | null>(null);
-  let hubsDirty = $state(false);
-  $effect(() => {
-    const live = governedHubs;
-    const liveR = governedRedundancy;
-    if (!hubsDirty) {
-      hubsDraft = [...live];
-      redundancyDraft = liveR;
-    }
-  });
-
-  const isHubDraft = (device: string) =>
-    hubsDraft.some((h) => canon(h) === canon(device));
-  const isHubLive = (device: string) =>
-    governedHubs.some((h) => canon(h) === canon(device));
-
-  function toggleHub(device: string) {
-    hubsDirty = true;
-    const c = canon(device);
-    hubsDraft = hubsDraft.some((h) => canon(h) === c)
-      ? hubsDraft.filter((h) => canon(h) !== c)
-      : [...hubsDraft, c];
-  }
-
-  async function applyHubs() {
-    await app.setFleetHubs(hubsDraft, redundancyDraft ?? undefined);
-    // Converged roster (or the failure toast) is the outcome; either way
-    // the draft re-seeds from live state.
-    hubsDirty = false;
-  }
-
-  function cancelHubs() {
-    hubsDirty = false;
-    hubsDraft = [...governedHubs];
-    redundancyDraft = governedRedundancy;
-  }
+  const topology = $derived(fleet?.topology);
+  const governedHubs = $derived(topology?.kind === "hubs" ? topology.hubs : topology?.kind === "star" ? [topology.hub] : []);
+  const isHubLive = (device: string) => governedHubs.some(id => id.split("-")[0] === device.split("-")[0]);
+  const config = $derived(fleetMesh && app.networkConfig(fleetMesh.configId));
+  const venue = $derived(config && app.venuesForNetwork(config.network_id, config.id).map(v => v.label).join(", "));
+  let connectionDirty = $state(false);
+  let managers = $state<FleetManagers>();
+  let externalGrant = $state(false);
+  let checkingGrants = $state(false);
+  const managed = $derived(externalGrant || app.fleetExternallyManaged === true);
 
   let claimIdCopied = $state(false);
   const localClaimId = $derived(fleet?.claim_code?.trim() ?? "");
@@ -140,7 +99,10 @@
 
   onMount(() => {
     void app.loadOwnedFleet();
-    if (!browser) void app.loadFleetMfa();
+    if (!browser) {
+      void app.loadFleetMfa();
+      if (fleetMesh && !config) void app.loadNetworkConfigs();
+    }
   });
 
   function confirmThen(id: string, act: () => void) {
@@ -279,17 +241,37 @@
     return app.isMe(id) ? app.backendConnected : !!app.machineByAnyId(id)?.online;
   }
   const connected = $derived(members.filter(member => online(member.device)).length);
-  const conflict = $derived(app.fleetExternallyManaged && app.fleetMfaEnrolled);
+  const conflict = $derived(managed && app.fleetMfaEnrolled);
   const security = $derived(!hasKey ? "Waiting for key" : conflict ? "Review access" :
     mfaEnrollResult ? "Save codes" : app.fleetExternallyManaged === null ? "Check status" :
-    app.fleetMfaEnrolled ? "Code required" : app.fleetExternallyManaged ? "Managed" : "No code required");
+    app.fleetMfaEnrolled ? "Code required" : managed ? "Managed" : "No code required");
 </script>
 
 {#snippet illustration()}
-  <span class="art" aria-hidden="true">
-    <span class="monitor"><DeviceArt art={{icon:"desktop", color:"#976af6", trim:"#b9b1ee"}} /></span>
-    <span class="phone"><DeviceArt art={{icon:"phone", color:"#fc429c", trim:"#f1badb"}} /></span>
-  </span>
+  <svg class="art" viewBox="0 0 126 84" fill="none" aria-hidden="true" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="63" cy="42" rx="52" ry="29" stroke="#bdadff" opacity=".45" stroke-width="1.3" stroke-dasharray="2 5"/>
+    <path d="M23 22 63 42 104 17M21 67 63 42 105 66" stroke="#ad98ff" stroke-width="1.6"/>
+    <circle cx="63" cy="42" r="16" fill="#a589ff" opacity=".17"/>
+    <circle cx="63" cy="42" r="10" fill="#523787" stroke="#dbcfff"/>
+    <circle cx="63" cy="42" r="4" fill="#f1eaff"/>
+    <g stroke="#bcb1ff" fill="#302958">
+      <rect x="4" y="5" width="37" height="24" rx="4"/>
+      <path d="M22 30v5m-8 0h16M10 23V11h25" stroke-width="2.5"/>
+    </g>
+    <g stroke="#62deca" fill="#153643">
+      <rect x="89" y="4" width="30" height="11" rx="3"/>
+      <rect x="89" y="17" width="30" height="11" rx="3"/>
+      <path d="M95 9h1m-1 13h1m6-13h11m-11 13h11"/>
+    </g>
+    <g stroke="#77baff" fill="#1d315e">
+      <rect x="9" y="52" width="34" height="21" rx="3"/>
+      <path d="M4 74h44l-4 4H8zM15 58h13"/>
+    </g>
+    <g stroke="#ff87cb" fill="#542244">
+      <rect x="94" y="46" width="20" height="34" rx="4"/>
+      <path d="M101 51h6m-5 24h4"/>
+    </g>
+  </svg>
 {/snippet}
 
 <div class="section">
@@ -305,71 +287,36 @@
       <BrowserFleetSection />
     {:else}
       <section class="claiming">
-        {#if app.claimables.length}
-          <button class="btn small" onclick={() => { app.settingsOpen = false; app.openClaim(); }}>
-            Ready to claim · {app.claimables.length}
-          </button>
-        {/if}
-        <label class="pc-row">
-          <input
-            type="checkbox"
-            id="public-claiming"
-            checked={app.publicClaims}
-            disabled={app.publicOffer || savingPublicClaims}
-            onchange={async (event) => {
-              const requested = event.currentTarget.checked;
-              // Keep the checkbox on the confirmed value even when a save fails.
-              event.currentTarget.checked = app.publicClaims;
-              if (requested && app.backendConnected) {
-                app.publicReview = "always";
-                return;
-              }
-              savingPublicClaims = true;
-              try { await app.setPublicClaims(requested); }
-              finally { savingPublicClaims = false; }
-            }}
-          />
-          <span>Allow claiming over the public mesh</span>
-        </label>
-        <p class="hint">
-          Applies to this device only. Leave this off to confirm each remote claim separately.
-        </p>
-        {#if app.publicOffer}
+        {#if !hasFleet && app.backendConnected}
           <div class="claim-direction">
-            <div class="claim-direction-title">Offering on joined meshes</div>
-            <p class="hint">Ends after the first claim or five minutes.</p>
-            <button class="btn small" onclick={() => void app.setLocalClaimable(false)}>Stop offering</button>
-          </div>
-        {:else if !hasFleet && !app.publicClaims && app.backendConnected}
-          <button class="btn small" onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
-        {/if}
-        {#if app.publicClaims}
-          <div class="claim-direction">
-            <div class="claim-direction-title">This device's remote claim ID</div>
-            {#if localClaimId}
-              <div class="local-claim-id-row">
-                <code>{localClaimId}</code>
-                <button
-                  class="btn small"
-                  aria-label="Copy this device's remote claim ID"
-                  onclick={() => void copyLocalClaimId()}
-                >
-                  {claimIdCopied ? "Copied" : "Copy"}
-                </button>
-              </div>
-              <p class="hint">
-                Enter this ID on the computer that will claim this device.
-              </p>
+            {#if app.publicOffer}
+              <div class="claim-direction-title">{localClaimId ? "This device’s private ID" : "Offering on joined meshes"}</div>
+              {#if localClaimId}
+                <div class="local-claim-id-row">
+                  <code>{localClaimId}</code>
+                  <button class="btn small" aria-label="Copy this device's remote claim ID"
+                    onclick={() => void copyLocalClaimId()}>{claimIdCopied ? "Copied" : "Copy"}</button>
+                </div>
+              {/if}
+              <p class="hint">Ends after one claim or five minutes.</p>
+              <button id="stop-claim-offer" class="btn small" onclick={() => void app.setLocalClaimable(false)}>Stop offering</button>
             {:else}
-              <p class="hint claim-unavailable">
-                Choose <b>Make claimable</b> on this device's graph card to create
-                its remote claim ID. A device already in a fleet cannot be claimed.
-              </p>
+              <div class="claim-direction-title">Join another fleet</div>
+              <p class="hint">Anyone with the ID can claim and control this device. It expires in five minutes or after one claim.</p>
+              <div class="offer-buttons">
+                <button class="btn small" disabled={offering} onclick={offerId}>Create private ID</button>
+                <button class="btn small" disabled={offering} onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
+              </div>
             {/if}
           </div>
-
         {/if}
-        {#if !hasFleet || claimVisited}<RemoteClaimForm />{/if}
+        {#if !app.publicOffer && (!hasFleet || claimVisited)}
+          {#if app.addDeviceBlockReason}
+            <p class="hint">{app.addDeviceBlockReason}</p>
+          {:else}
+            <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
+          {/if}
+        {/if}
       </section>
     {/if}
   {/snippet}
@@ -510,34 +457,47 @@
       {@render claimingBlock()}
     {:else}
       <div class="options">
-        <FleetOption icon="claim" title="Device claiming" description={app.canAddToFleet ? "Claim a remote device by ID or change public claiming." : "Choose when to allow public claiming on this device."}
+        <FleetOption icon="claim" title="Device claiming" description="Discover nearby devices or claim one by ID."
           ontoggle={open => { if (open) claimVisited = true; }}
-          status={app.publicOffer ? "Offering now" : app.publicClaims ? "Public claiming on" : app.claimables.length ? app.claimables.length + " ready" : "Ask each time"}
-          warn={app.publicClaims || app.publicOffer} active={!!app.claimables.length}>
+          status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
           {@render claimingBlock()}
         </FleetOption>
         {#if hasKey && (app.myFleetRole === "owner" || app.myFleetRole === "manager")}
           {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
-            <FleetManagers />
+            <FleetManagers bind:this={managers} bind:externalGrant bind:checkingGrants />
           {/key}
         {/if}
         <FleetOption icon="shield" title="Fleet security" description="Authenticator and shared fleet key."
           status={security} warn={!!conflict || !!mfaEnrollResult || !hasKey} active={app.fleetMfaEnrolled}
-          ontoggle={open => { if (!open) revealed = false; }}>
+          ontoggle={open => {
+            if (!open) revealed = false;
+            else if (app.isFleetOwner) managers?.checkGrants();
+          }}>
           <section class="block mfa-block">
             <h4>Authenticator</h4>
-            {#if app.fleetExternallyManaged}
-              <p class="hint" class:conflict={app.fleetMfaEnrolled}>
-                {#if app.fleetMfaEnrolled}
-                  External management needs this device to sign changes without a code.
-                  Remove Authenticator here, or move or revoke external management.
-                {:else}
-                  Authenticator is off while this device hosts external management.
-                  Move or remove that access to enroll again.
+            <div class="auth-choice" class:blocked={managed}>
+              <div inert={managed}>
+                <p class="hint">Require a code when this device signs fleet changes.</p>
+                {#if !app.fleetMfaEnrolled}
+                  <button class="btn small primary" disabled={mfaBusy || checkingGrants || managed || app.fleetExternallyManaged !== false} onclick={enrollMfa}>
+                    {checkingGrants && !managed ? "Checking management…" : "Enroll an authenticator"}
+                  </button>
+                  {#if app.fleetExternallyManaged === null && !managed}
+                    <button class="btn small" onclick={() => app.loadFleetMfa()}>Check security status</button>
+                  {/if}
                 {/if}
-              </p>
-            {:else}
-              <p class="hint">Require an authenticator code when this device signs fleet changes.</p>
+              </div>
+              {#if managed}
+                <div class="auth-overlay">
+                  <Icon name="shield" size={22} />
+                  <div><strong>Managed externally</strong>
+                    <p class="hint">An external manager needs to sign changes without a code. Remove external access before enrolling an authenticator.</p>
+                  </div>
+                </div>
+              {/if}
+            </div>
+            {#if conflict}
+              <p class="hint conflict">Remove this authenticator or revoke external management to resolve the conflict.</p>
             {/if}
 
             {#if app.fleetMfaEnrolled}
@@ -571,13 +531,6 @@
                   </div>
                 {/if}
               </div>
-            {:else}
-              <button class="btn small primary" disabled={mfaBusy || app.fleetExternallyManaged !== false} onclick={enrollMfa}>
-                Enroll an authenticator
-              </button>
-              {#if app.fleetExternallyManaged === null}
-                <button class="btn small" onclick={() => app.loadFleetMfa()}>Check security status</button>
-              {/if}
             {/if}
 
             {#if mfaEnrollResult}
@@ -627,63 +580,20 @@
             </section>
           {/if}
         </FleetOption>
-        <FleetOption icon="mesh" title="Connections"
-          description={app.isFleetOwner && fleetMesh ? "Hubs, fleet venue and servers." : "How devices reach each other."}
-          status={hubsDirty ? "Unsaved" : governedTopo?.kind === "hubs" ?
-            governedHubs.length + (governedHubs.length === 1 ? " hub" : " hubs") : "Full mesh"} warn={hubsDirty}>
-          <h4>Fleet connections</h4>
-          {#if governedTopo?.kind === "hubs"}
-            <p class="hint">Each device connects through up to {governedRedundancy ?? 2} hubs.</p>
-          {:else}
-            <p class="hint">Each device connects directly to every other device.</p>
-          {/if}
-          {#if app.isFleetOwner}
-            <p class="hint">To reduce connections in a large fleet, choose devices that stay online as hubs.</p>
-            <div class="hub-list">
-              {#each members as m (m.device)}
-                <button class="hub-toggle" aria-pressed={isHubDraft(m.device)}
-                  onclick={() => toggleHub(m.device)} title={m.device}>
-                  <Icon name={isHubDraft(m.device) ? "mesh" : "add"} size={15} /> {memberName(m)}
-                </button>
-              {/each}
-            </div>
-          {/if}
-          {#if app.isFleetOwner && hubsDirty}
-            <div class="hub-apply">
-              {#if hubsDraft.length > 0}
-                <label class="hub-redundancy">
-                  Links per device
-                  <input
-                    type="number"
-                    min="1"
-                    max={Math.max(hubsDraft.length, 1)}
-                    placeholder="2"
-                    value={redundancyDraft ?? ""}
-                    oninput={(e) => {
-                      const v = (e.currentTarget as HTMLInputElement).value;
-                      redundancyDraft = v === "" ? null : Math.max(1, Number(v));
-                    }}
-                  />
-                </label>
-              {:else}
-                <span class="hint-inline">
-                  Apply to return to full mesh.
-                </span>
-              {/if}
-              <button class="btn small primary" onclick={() => void applyHubs()}>
-                {hubsDraft.length > 0
-                  ? `Apply (${hubsDraft.length} hub${hubsDraft.length === 1 ? "" : "s"})`
-                  : "Apply full mesh"}
-              </button>
-              <button class="btn small" onclick={cancelHubs}>Cancel</button>
-            </div>
-          {/if}
+        <FleetOption icon="sites" title="Fleet venue" description="Where your devices find each other."
+          status={venue || (fleetMesh ? "Custom servers" : "Not connected")}
+          ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
           {#if app.isFleetOwner && fleetMesh}
-            <details class="fleet-venue" ontoggle={e => { if (e.currentTarget.open) void app.loadNetworkConfigs(); }}>
-              <summary>Fleet venue and servers</summary>
-              {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
-            </details>
+            {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
+          {:else}
+            <p class="hint">{fleetMesh ? "Only a fleet owner can change the venue." : "Connect to your fleet to view its servers."}</p>
           {/if}
+        </FleetOption>
+        <FleetOption icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
+          status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
+          {#key fleet?.key}
+            <FleetConnections {memberName} {members} {topology} {governedHubs} bind:dirty={connectionDirty} />
+          {/key}
         </FleetOption>
       </div>
     {/if}
@@ -732,7 +642,7 @@
 <style>
   .section { container-type:inline-size; color:var(--ink); }
   header, .role, .banner, .welcome, .fleet-members summary, .m-id-wrap, .members li,
-  .m-actions, .role-actions, .search, .add, .leave, .hub-list, .hub-toggle, .manage {
+  .m-actions, .role-actions, .search, .add, .leave, .manage {
     display:flex; align-items:center;
   }
   header { gap:1rem; margin:0 2.1rem 1.05rem 0; flex-wrap:wrap; }
@@ -748,9 +658,7 @@
       linear-gradient(110deg,var(--surface-2),var(--surface));
   }
   .banner, .welcome { gap:1rem; padding:1.15rem 1.2rem; }
-  .art { position:relative; width:5.7rem; height:4.15rem; flex:none; }
-  .monitor, .phone { position:absolute; width:4.65rem; top:0; left:0; }
-  .phone { width:3.3rem; bottom:0; right:-.55rem; top:auto; left:auto; }
+  .art { width:7.6rem; height:auto; flex:none; }
   .person { flex:1; min-width:0; }
   .person label, .person span { color:var(--ink-soft); font-size:.84rem; display:flex; align-items:center; gap:.42rem; }
   .person label { cursor:text; }
@@ -789,11 +697,11 @@
   .m-name .mgr-tag, .m-name .hub-tag { color:var(--violet); background:var(--violet-soft); }
   .m-sub { margin-top:.17rem; font-size:.76rem; color:var(--ink-soft); overflow-wrap:anywhere; }
   .online { color:var(--ok); }
-  .role-btn, .kick, .hub-toggle {
+  .role-btn, .kick {
     cursor:pointer; padding:.36rem .66rem; gap:.3rem; border:1px solid var(--line-strong);
     border-radius:.65rem; color:var(--ink-soft); background:var(--surface); font-size:.8rem; font-weight:600;
   }
-  .role-btn:hover, .role-btn.armed, .hub-toggle:hover, .hub-toggle[aria-pressed=true], .manage[aria-expanded=true] {
+  .role-btn:hover, .role-btn.armed, .manage[aria-expanded=true] {
     border-color:var(--accent); background:var(--accent-soft); color:var(--accent-ink);
   }
   .manage { color:var(--accent-ink); }
@@ -810,11 +718,17 @@
   .hint { color:var(--ink-soft); line-height:1.45; margin:.4rem 0 0; font-size:.83rem; }
   .muted { font-size:.8rem; color:var(--ink-soft); }
   h4 { margin:0 0 .48rem; font-size:.94rem; }
-  .hub-list { flex-wrap:wrap; gap:.4rem; margin:.85rem 0; }
-  .hub-toggle { text-align:left; max-width:100%; overflow-wrap:anywhere; }
-  .fleet-venue { margin-top:1rem; padding-top:.7rem; border-top:1px solid var(--line); }
-  .fleet-venue summary { cursor:pointer; font-size:.89rem; font-weight:600; }
-  .key-block { border-top:1px solid var(--line); padding-top:1rem; margin-top:1rem; }
+  .auth-choice { display:grid; }
+  .auth-choice > div { grid-area:1/1; }
+  .auth-choice .hint { margin:.3rem 0 .7rem; }
+  .blocked { background:var(--surface-2); border:1px solid var(--line); border-radius:.8rem; overflow:hidden; }
+  .blocked [inert] { opacity:.15; filter:blur(1px); padding:.6rem 1rem; }
+  .auth-overlay { position:relative; display:flex; gap:.75rem; padding:1rem; align-items:center;
+    background:color-mix(in srgb, var(--surface) 78%,transparent); color:var(--violet); }
+  .auth-overlay :global(svg) { flex:none; }
+  .auth-overlay .hint { margin:0; }
+  .auth-choice + .mfa-status, .auth-choice + .hint, .mfa-block + .block { margin-top:.75rem; }
+  .offer-buttons { display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.6rem; }
   .key-row, .mfa-disable-row, .mfa-kv { flex-wrap:wrap; }
   .mfa-block .conflict { color:var(--warn); }
   .mfa-block > .hint:first-of-type { margin-bottom:.85rem; }
@@ -851,34 +765,6 @@
     word-break: break-all;
     white-space: normal;
   }
-  .hub-apply {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    flex-wrap: wrap;
-    margin-top: 0.4rem;
-  }
-  .hub-redundancy {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    color: var(--ink-soft);
-  }
-  .hub-redundancy input {
-    width: 4.5rem;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    border-radius: var(--r-sm);
-    color: var(--ink);
-    font: inherit;
-    padding: 0.25rem 0.45rem;
-  }
-  .hint-inline {
-    font-size: 0.78rem;
-    color: var(--ink-soft);
-  }
-
   .mfa-status {
     font-size: 0.8rem;
     border-radius: var(--r-sm);
@@ -901,15 +787,6 @@
   .mfa-disable {
     margin-top: 0.5rem;
   }
-  .pc-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.9rem;
-    cursor: pointer;
-    user-select: none;
-  }
-  .claiming > button { margin:.55rem 0; }
   .claim-direction {
     margin-top: 0.65rem;
     padding: 0.65rem 0.7rem;
@@ -941,9 +818,6 @@
     font-weight: 650;
     letter-spacing: 0.035em;
     user-select: all;
-  }
-  .claim-unavailable {
-    margin-bottom: 0;
   }
   .mfa-disable-row {
     display: flex;
@@ -1018,8 +892,6 @@
     .banner { flex-wrap:wrap; padding:.9rem; gap:.75rem; }
     .add { width:100%; justify-content:center; }
     .art { width:4.6rem; height:3.4rem; }
-    .monitor { width:3.9rem; }
-    .phone { width:2.7rem; }
     .fleet-members summary { gap:.45rem; font-size:.86rem; padding:.85rem .75rem; }
     .fleet-members small { font-size:.74rem; }
     .name-label { flex-basis:100%; }

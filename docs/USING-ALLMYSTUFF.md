@@ -51,7 +51,7 @@ or **This Device** to rename this computer and check its connections.
   monitor and session mode before connecting. If the remembered monitor is
   gone, AllMyStuff selects the first available display.
 - **Needs attention** lists computers ready to claim first. It also flags
-  public claiming on this device, Toolbox alerts, and drive mappings you
+  active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
 Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
@@ -212,26 +212,36 @@ mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
    minutes. Choose **Stop offering** in Fleet settings to end it early.
 3. On the other computer, select the device under **Overview → Needs
    attention** and choose **Claim**. If prompted, verify the name and
-   choose **Allow once and claim**. Both computers can leave their saved
-   public-claiming settings off.
+   choose **Allow once and claim**.
 
-**If you need a remote claim ID**, use this separate path.
+**To use a private ID**
 
-1. On the new computer, open **Settings → Fleet** and enable **Allow claiming
-   over the public mesh**. This setting persists and applies to meshes you
-   join later. Review the warning before enabling it.
-2. Choose **Make claimable** on this computer's card in **Devices**. Return
-   to Fleet settings and copy **This device's remote claim ID**. Share it
-   privately with the person claiming this computer.
-3. On the claiming device, open **Add device → Other device** and expand
-   **Use a remote claim ID** if needed. Enter the ID, choose **Claim device**,
-   then **Allow once and claim** if prompted. A successful claim consumes the ID.
-4. Turn off **Allow claiming over the public mesh** on the new computer
-   when finished. **Overview → Needs attention** links to this setting.
+1. On the new computer, choose **Settings → Fleet → Create private ID**.
+   On a browser, choose **Make claimable** or **Use a remote ID**.
+2. Keep the ID private. Anyone who knows it can take control of the device.
+   The offer expires after one claim or five minutes. Use **Stop offering**
+   to cancel it early.
+3. On the owner or manager device, go to **Add device → Other device**
+   or **Settings → Fleet → Device claiming**. Expand **Use a remote claim ID**
+   if needed, enter the ID, check the destination fleet and confirm the claim.
 
 A remote claim ID adds a computer to your fleet. To work with someone
 else's computer while they keep ownership, use [Sharing](#share-with-another-person)
 or [Support](#support) with their nine-digit Connect Number.
+
+### Fleet connections
+
+**Settings → Fleet → Fleet venue** shows where the devices find each other.
+Changing servers reconnects the mesh. **Connection type** controls which
+connections stay open. Select a diagram to explore it. Only a fleet owner
+can apply changes.
+
+- **Full Mesh** keeps a direct connection between each pair of devices.
+- **Ring** links neighbors and uses shortcuts. Devices pass messages along.
+- **Hub** connects the selected hubs to each other. Other members connect
+  to a limited number of those hubs. Choose computers that stay online.
+
+Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 

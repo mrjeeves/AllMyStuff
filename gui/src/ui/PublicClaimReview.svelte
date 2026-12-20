@@ -5,15 +5,12 @@
   import { visibleFleets } from "../device-fleets";
   import type { NetworkSummary } from "../types";
 
-  let { mode }: { mode: "once" | "always" | "start" } = $props();
   let dialog: HTMLDialogElement;
   let scanning = $state(true);
   let busy = $state(false);
   let error = $state("");
   let meshes = $state<NetworkSummary[]>([]);
   let fleets = $state<string[]>([]);
-  const once = $derived(mode === "once");
-  const persistent = $derived(mode === "always");
 
   async function scan() {
     scanning = true;
@@ -41,16 +38,12 @@
     if (!busy) app.publicReview = null;
   }
   async function approve() {
-    if (busy || scanning || error || (once && !meshes.length)) return;
+    if (busy || scanning || error || !meshes.length) return;
     busy = true;
     try {
-      const applied = persistent
-        ? await app.setPublicClaims(true)
-        : await app.setLocalClaimable(true, once ? meshes.map(n => n.network_id) : undefined, true);
+      const applied = await app.setLocalClaimable(true, meshes.map(n => n.network_id));
       if (applied) app.publicReview = null;
-      else error = persistent
-        ? "Couldn’t confirm the public claiming setting. Check Fleet settings before trying again."
-        : "Couldn’t confirm the offer. Check that this device is still unclaimed and connected to a joined mesh.";
+      else error = "Couldn’t confirm the offer. Check that this device is still unclaimed and connected to a joined mesh.";
     } finally {
       busy = false;
     }
@@ -70,7 +63,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="offer-heading" oncancel={(e) => { e.preventDefault(); cancel(); }}>
-  <h2 id="offer-heading">{persistent ? "Keep public claiming on?" : "Offer this device on joined meshes?"}</h2>
+  <h2 id="offer-heading">Offer this device on joined meshes?</h2>
   {#if scanning}
     <p role="status">Checking joined meshes…</p>
   {:else if error}
@@ -87,26 +80,21 @@
     {/if}
     {#if meshes.length}
       <p>Joined meshes · <strong>{meshes.map(n => n.label || n.network_id).join(" · ")}</strong></p>
-    {:else if once}
+    {:else}
       <p>Join a mesh with your other device first. You can still use local claiming.</p>
     {/if}
-    {#if once && meshes.length}
+    {#if meshes.length}
       <p>Anyone on these meshes, including someone who joins later, could claim this device and gain access to it.</p>
-      <p>The offer ends after one claim or five minutes. You can stop it sooner. Your public claiming setting stays off.</p>
-    {:else if !once}
-      {#if persistent}
-        <p>This also allows claims over meshes you join later. It stays on until you turn it off in Fleet settings.</p>
-      {/if}
-      <p>While this device is claimable, anyone on a joined mesh could claim it and gain access to it.</p>
+      <p>The offer ends after one claim or five minutes. You can stop it sooner.</p>
     {/if}
   {/if}
   <footer>
     <button class="btn" disabled={busy} onclick={cancel}>Cancel</button>
     {#if error}
       <button class="btn" onclick={scan}>Try again</button>
-    {:else if !scanning && (!once || meshes.length)}
+    {:else if !scanning && meshes.length}
       <button class="btn primary" disabled={busy} onclick={approve}>
-        {busy ? "Applying…" : once ? "Offer for 5 minutes" : persistent ? "Enable public claiming" : "Make claimable"}
+        {busy ? "Applying…" : "Offer for 5 minutes"}
       </button>
     {/if}
   </footer>

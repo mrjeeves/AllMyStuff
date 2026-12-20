@@ -25,7 +25,7 @@
     if (!code || blocked) return;
     const selected = destination;
     const approved = confirming;
-    if ((selected || app.browserWorkspace || !app.publicClaims) && !approved) {
+    if (!approved) {
       review = attempt;
       return;
     }

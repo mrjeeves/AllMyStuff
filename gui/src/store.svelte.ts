@@ -96,7 +96,7 @@ import {
   fleetStart,
   fleetGrantRole,
   fleetRevokeRole,
-  fleetSetHubs,
+  fleetSetTopology,
   fleetMfaStatus,
   isMobile,
   isTauri,
@@ -1526,13 +1526,15 @@ class AppStore {
     await this.runFleetGov("Withdraw role", (code) => fleetRevokeRole(device, code));
   }
 
-  /** Designate the fleet's infra hubs (owner-only; daemon ≥ 0.2.36 — the
-   *  backend enforces authority and may need the MFA code). Pass the FULL
-   *  hub set; an empty set signs the fleet back to full mesh. */
-  async setFleetHubs(hubs: string[], redundancy?: number) {
+  /** The daemon checks owner authority and any required authenticator code. */
+  async setFleetTopology(mode: "hubs" | "ring" | "full_mesh", hubs: string[], redundancy?: number) {
+    if (mode === "hubs" && !hubs.length) throw new Error("Choose at least one hub.");
     await this.runFleetGov(
-      hubs.length ? "Set infra hubs" : "Reset to full mesh",
-      (code) => fleetSetHubs(hubs, redundancy, code),
+      "Change fleet connection type",
+      async code => {
+        await fleetSetTopology(mode === "ring", mode === "hubs" ? hubs : [], mode === "hubs" ? redundancy : undefined, code);
+        await this.loadOwnedFleet();
+      },
     );
   }
 
@@ -7443,7 +7445,7 @@ class AppStore {
    *  owned payload. Device-local — never synced from a fleet. */
   publicClaims = $derived.by(() => this.ownedFleet?.public_claims === true);
   publicOffer = $derived(this.ownedFleet?.public_offer === true);
-  publicReview = $state<"once" | "always" | "start" | null>(null);
+  publicReview = $state<"once" | null>(null);
 
   /** Flip this device's public-claims setting (the Fleet pane toggle).
    *  Return true only when the requested setting has been applied. */
@@ -7457,10 +7459,7 @@ class AppStore {
         return false;
       }
     }
-    if (isTauri() && !this.backendConnected) {
-      this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
-      return false;
-    }
+    if (on) return false;
     if (this.backendConnected) {
       try {
         const now = await setPublicClaims(on);
@@ -7531,7 +7530,7 @@ class AppStore {
 
   /** Put *this* device into (or out of) claim mode so another of your
    *  machines can adopt it. */
-  async setLocalClaimable(on: boolean, publicMeshes?: string[], reviewed = false) {
+  async setLocalClaimable(on: boolean, publicMeshes?: string[], privateId = false) {
     if (this.browserWorkspace) {
       if (on) {
         this.browserFleet?.startClaim();
@@ -7546,10 +7545,7 @@ class AppStore {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
       return false;
     }
-    if (on && !reviewed && this.publicClaims && this.backendConnected) {
-      this.publicReview = "start";
-      return false;
-    }
+    if (on && this.publicClaims && this.backendConnected && !await this.setPublicClaims(false)) return false;
     // Resolve the *actual* local node (by its definitive marker, not just an id
     // match) so the optimistic flip lands on the node the graph is showing.
     const me =
@@ -7560,9 +7556,9 @@ class AppStore {
         // The backend is the authority: it refuses claim mode for a device
         // already in a fleet, so `now` is what actually took — report *that*,
         // not what was asked, so the toast can't claim something untrue.
-        const now = await setClaimable(on, publicMeshes);
+        const now = await setClaimable(on, publicMeshes, privateId);
         if (now === null) throw new Error("The node did not confirm claim mode.");
-        if (publicMeshes || this.publicOffer) await this.loadOwnedFleet();
+        if (privateId || publicMeshes || this.publicOffer) await this.loadOwnedFleet();
         if (me) me.claimable = now;
         if (on && !now && publicMeshes) {
           this.toast("warn", "Couldn’t start a temporary public offer. Check your joined meshes.");

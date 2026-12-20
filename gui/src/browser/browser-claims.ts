@@ -90,7 +90,7 @@ export function createClaims(identity: Pick<BrowserIdentityInfo, "id">, actions:
       try {
         if (typeof source !== "string") return ask(call, source);
         actions.progress("Looking for a device on that claim ID…");
-        arm(call, 75_000, "No claimable device answered. Check the ID and enable public claiming on the other device.");
+        arm(call, 75_000, "No claimable device answered. Check the ID and make sure the other device is still offering it.");
         call.link = actions.connect(network, {
           onStatus(phase, detail) {
             if (phase === "idle" && !call.accepting) finish(call, new Error(detail || "The claim connection closed."));

@@ -1476,8 +1476,8 @@ export async function requestNodeRefresh(node?: string): Promise<void> {
 
 /** Put this device into / out of claim mode so another of your machines can
  *  adopt it. Returns whether it's now claimable (null in web mode). */
-export function setClaimable(claimable: boolean, publicMeshes?: string[]): Promise<boolean | null> {
-  return isTauri() || browserCommand("set_claimable") ? requiredInvoke<boolean>("set_claimable", { claimable, publicMeshes }) : Promise.resolve(null);
+export function setClaimable(claimable: boolean, publicMeshes?: string[], privateId = false): Promise<boolean | null> {
+  return isTauri() || browserCommand("set_claimable") ? requiredInvoke<boolean>("set_claimable", { claimable, publicMeshes, privateId }) : Promise.resolve(null);
 }
 
 /** Flip this device's claims-over-the-public-mesh setting. Strictly
@@ -2511,7 +2511,8 @@ export async function fleetRevokeRole(
  *  full mesh. Owner-only; throws with the reason when refused — including the
  *  "daemon needs 0.2.36+" hint from members whose daemon predates the op.
  *  `code` is the custody second factor when fleet MFA is enrolled. */
-export async function fleetSetHubs(
+export async function fleetSetTopology(
+  ring: boolean,
   hubs: string[],
   redundancy?: number,
   code?: string,
@@ -2519,6 +2520,7 @@ export async function fleetSetHubs(
   if (!isTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("fleet_set_hubs", {
+    ring,
     hubs,
     redundancy: redundancy ?? null,
     code: code ?? null,

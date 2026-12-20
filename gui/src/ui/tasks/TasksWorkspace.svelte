@@ -94,7 +94,7 @@
     return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
   });
   const alertCount = $derived(
-    app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
+    app.claimables.length + Number(app.publicOffer) + alerts.length
       + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
   );
 
@@ -203,11 +203,9 @@
   async function reviewPublicClaiming() {
     app.openSettings("fleet");
     await tick();
-    const toggle = document.getElementById("public-claiming");
-    const group = toggle?.closest("details");
-    if (group) group.open = true;
-    toggle?.focus({ preventScroll: true });
-    toggle?.scrollIntoView({ block: "center" });
+    const offer = document.getElementById("stop-claim-offer");
+    offer?.focus({ preventScroll: true });
+    offer?.scrollIntoView({ block: "center" });
   }
 
   let showPhone = $state(false);
@@ -463,9 +461,7 @@
                 {@render alert(displayName(device), "Ready to claim", () => app.openClaim(device.id), "claim")}
               {/each}
               {#if app.publicOffer}
-                {@render alert("Temporary public claiming is on", "Review or stop the offer on joined meshes", reviewPublicClaiming)}
-              {:else if app.publicClaims}
-                {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
+                {@render alert(app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on", "Review or stop this offer", reviewPublicClaiming)}
               {/if}
               {#if inbox.attention.chats}
                 {@render alert("Chat", inbox.attention.label, openUnreadChat, "rooms")}

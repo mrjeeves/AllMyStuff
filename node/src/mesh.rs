@@ -3455,7 +3455,7 @@ impl Mesh {
                 let sighted = local_claim_sighted_peers(peers);
                 self.state.lock().local_claim_sighted = sighted.clone();
                 local_claim_peers = Some(sighted.clone());
-                if self.ownership.claimable() {
+                if self.ownership.offering_locally() {
                     let candidates = local_claim_link_candidates(peers);
                     let candidate_set = candidates.iter().cloned().collect::<HashSet<_>>();
                     self.local_claim_repairs
@@ -3539,7 +3539,7 @@ impl Mesh {
             (profile, targets)
         };
         profile.sent_at = unix_now_ms();
-        profile.claimable = self.ownership.claimable();
+        profile.claimable = self.ownership.offering_locally();
         let Ok(payload) = serde_json::to_value(profile) else {
             return;
         };
@@ -4646,12 +4646,7 @@ impl Mesh {
         }
     }
 
-    /// Whether `claimable: true` may be advertised on `network`: the LAN
-    /// claim network always; this device's own claim-code network while
-    /// public claims are enabled; and — for a legacy claimer that only
-    /// shares an ordinary mesh with us — anywhere, once public claims are
-    /// deliberately on. Mirrors [`Mesh::claim_network_allowed`], so we
-    /// never advertise somewhere we'd then decline.
+    /// Only advertise on a network where we would accept a claim.
     fn claimable_advertised_on(&self, network: &str) -> bool {
         self.claim_network_allowed(network)
     }
@@ -5330,23 +5325,19 @@ impl Mesh {
                     // session ever sees them (the network id is dropped at
                     // the `Effect::Ownership` boundary, so this is the only
                     // place that can enforce it): the LAN claim network is
-                    // always honored, anything else only when public claims
-                    // are deliberately enabled on this device. The decline
-                    // names the fix so the claimer's toast is actionable.
+                    // allowed only in local mode. A timed offer is confined
+                    // to the reviewed meshes or its dedicated ID network.
                     if let ControlMessage::Ownership(OwnershipControl::Claim { .. }) = &msg {
                         if !self.claim_arrival_allowed(&network, &from) {
                             tracing::warn!(
-                                "claim from {} over {network:?} refused — claims over the \
-                                 public mesh are disabled on this device",
+                                "claim from {} refused outside an active offer",
                                 short_id(&from)
                             );
                             let _ = self
                                 .send_control(
                                     &from,
                                     &ControlMessage::Ownership(OwnershipControl::Declined {
-                                        reason: "claims over the public mesh are disabled on \
-                                                 this device — claim it from the same local \
-                                                 network instead"
+                                        reason: "No active claim offer on this network. Check the device or create a new private ID."
                                             .into(),
                                     }),
                                 )
@@ -12000,24 +11991,16 @@ impl Mesh {
         // only while this device is actively offering remote adoption. The
         // owned payload is local IPC, so this makes the existing rendezvous ID
         // visible without advertising it to peers or adding it to a profile.
-        let claim_code = if self.ownership.claimable() && self.ownership.public_claims_allowed() {
-            Some(format_claim_code(&self.ownership.ensure_claim_code()))
-        } else {
-            None
-        };
+        let claim_code = self
+            .ownership
+            .active_claim_code()
+            .map(|code| format_claim_code(&code));
         // Not in a fleet at all → the empty, well-formed shape. Everything below
         // assumes membership, and the GUI keys solely on `in_fleet`.
         if !in_fleet {
             let mut v = empty_owned();
             if let Some(o) = v.as_object_mut() {
                 o.insert("in_fleet".into(), Value::Bool(false));
-                // The device-local public-claims setting rides the owned
-                // payload in both shapes — the toggle is usable before a
-                // fleet exists (it gates this machine's own claiming).
-                o.insert(
-                    "public_claims".into(),
-                    Value::Bool(self.ownership.public_claims()),
-                );
                 o.insert("claimable".into(), Value::Bool(self.ownership.claimable()));
                 o.insert(
                     "public_offer".into(),
@@ -12223,12 +12206,6 @@ impl Mesh {
             // when not in a fleet), so the GUI's "am I in a fleet" check is the
             // same regardless of whether we hold a key yet.
             obj.insert("in_fleet".into(), Value::Bool(in_fleet));
-            // This device's public-claims setting (device-local, never
-            // synced) — the Fleet pane's toggle reads it from here.
-            obj.insert(
-                "public_claims".into(),
-                Value::Bool(self.ownership.public_claims()),
-            );
             // A fleet member cannot be claimable, so this is normally null in
             // the fleet shape. Keeping the field in both shapes gives the GUI
             // one stable contract as membership changes.
@@ -12300,7 +12277,6 @@ impl Mesh {
         let route = claim_route(
             &self.state.lock().peer_claimable_networks,
             &node,
-            self.ownership.public_claims_allowed(),
             public_once,
         )?;
         let ClaimRoute::Send(claim_network) = route else {
@@ -12371,7 +12347,7 @@ impl Mesh {
     /// device's claimable presence, sends the claim, waits for it to land
     /// in the fleet, and tears the rendezvous down again either way.
     pub async fn claim_via_code(self: &Arc<Self>, code: String) -> Result<(), String> {
-        self.request_code_claim(code, false).await
+        self.request_code_claim(code, true).await
     }
 
     pub(crate) async fn request_code_claim(
@@ -12379,12 +12355,8 @@ impl Mesh {
         code: String,
         public_once: bool,
     ) -> Result<(), String> {
-        if !public_once && !self.ownership.public_claims_allowed() {
-            return Err(
-                "remote claiming is off on this device — enable \"Allow claiming over the \
-                 public mesh\" in Fleet settings first"
-                    .into(),
-            );
+        if !public_once {
+            return Err("confirm this remote claim before connecting".into());
         }
         let network = claim_code_network_id(&code);
         if network == claim_code_network_id("") {
@@ -12990,12 +12962,24 @@ impl Mesh {
                     && st.networks.contains(id)
             });
         }
-        if self.ownership.public_claims_allowed() {
-            return Err("Public claiming is already enabled on this device".into());
-        }
         if !self.ownership.offer_once(networks, until) {
             return Err("Check that this device is unowned and still on a joined mesh".into());
         }
+        self.publish_timed_offer(until).await
+    }
+
+    pub(crate) async fn offer_claim_id(self: &Arc<Self>) -> Result<bool, String> {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        if !self.ownership.offer_id(until) {
+            return Err("Could not create a private ID. Stop any current offer first.".into());
+        }
+        self.publish_timed_offer(until).await
+    }
+
+    async fn publish_timed_offer(
+        self: &Arc<Self>,
+        until: std::time::Instant,
+    ) -> Result<bool, String> {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             tokio::time::sleep_until(until.into()).await;
@@ -13014,7 +12998,7 @@ impl Mesh {
         // window for any LAN peer that is still stuck at Sighted.
         self.local_claim_repairs.lock().clear();
         // Claim-rendezvous membership follows claim mode (the claim-code
-        // network only exists while claimable with public claims on).
+        // network exists only for an active ID or pending key handoff).
         self.ensure_claim_networks().await;
         self.refresh_profile_ownership().await;
         let claimable = self.ownership.claimable();
@@ -13028,28 +13012,6 @@ impl Mesh {
         // is cancelled.
         self.refresh_peer_networks().await;
         claimable
-    }
-
-    /// Front-end command: flip **this device's** public-claims setting —
-    /// whether it participates in claiming over the public mesh, in either
-    /// role (offering itself via a claim code while claimable; claiming
-    /// remote devices by code as an owner). Strictly device-local: it is
-    /// never synced from a fleet and no remote peer can flip it. Off by
-    /// default; claiming stays LAN-only until someone at this machine turns
-    /// it on.
-    pub async fn set_public_claims(self: &Arc<Self>, on: bool) -> Result<bool, String> {
-        if !self.ownership.set_public_claims(on) {
-            return Err("couldn't persist the setting".into());
-        }
-        tracing::info!(
-            "claims over the public mesh {} on this device",
-            if on { "ENABLED" } else { "disabled" }
-        );
-        // Rendezvous membership and presence both follow the setting.
-        self.ensure_claim_networks().await;
-        self.refresh_profile_ownership().await;
-        self.emit_owned().await;
-        Ok(self.ownership.public_claims())
     }
 
     /// The closed network backing this device's fleet (derived from the fleet
@@ -13122,15 +13084,9 @@ impl Mesh {
     ///    joined, LAN-only (daemon signaling `strategy:"none", mdns:true`,
     ///    no STUN/TURN). Claimable presence lives here; a claimer discovers
     ///    a claimable box here with zero configuration and zero public
-    ///    infrastructure. This is the default — and with public claims off,
-    ///    the only — claim path.
-    ///  * the **claim-code network** (`amsclaim-<code>`) — the WAN
-    ///    rendezvous, joined only while this device sits claimable *and*
-    ///    public claims are deliberately enabled on it (the device-local
-    ///    setting or `ALLMYSTUFF_PUBLIC_CLAIMS`). The code is unguessable
-    ///    and shown out-of-band (log line here; a device UI elsewhere), so
-    ///    strangers can't find — let alone race-claim — the box the way
-    ///    they could on a well-known open network. Kept joined through the
+    ///    infrastructure. This is the default.
+    ///  * the private code network is joined for one explicit timed offer.
+    ///    Keep it through the
     ///    claimed-but-keyless window so the `Claimed` reply and the
     ///    `FleetKey` handoff can still ride it, then torn down, with the
     ///    code rotated once the fleet key lands (a code that admitted an
@@ -13163,18 +13119,10 @@ impl Mesh {
         }
 
         // The WAN rendezvous, tracking claim state.
-        let claimable = self.ownership.claimable();
-        let public_ok = self.ownership.public_claims_allowed();
         let keyless_claimed =
             self.ownership.owner().is_some() && self.ownership.fleet_key().is_none();
-        if claimable && public_ok {
-            let code = self.ownership.ensure_claim_code();
+        if let Some(code) = self.ownership.active_claim_code() {
             let network = claim_code_network_id(&code);
-            tracing::info!(
-                "remote claiming enabled — claim code: {}  (claim this device from \
-                 another machine's Fleet settings by entering that code)",
-                format_claim_code(&code)
-            );
             let _ = self
                 .client
                 .request(&Request::NetworkAdd {
@@ -13199,25 +13147,20 @@ impl Mesh {
                         purge: false,
                     })
                     .await;
-                if self.ownership.owner().is_some() {
-                    // Fully claimed (owner + fleet key): this code admitted
-                    // an owner and is spent.
-                    self.ownership.rotate_claim_code();
-                }
+                self.ownership.rotate_claim_code();
             }
         }
         self.sync_networks().await;
     }
 
     /// Whether an inbound `Claim` arriving on `network` may be honored.
-    /// LAN-first policy: the local claim network always may; anything else
-    /// (the claim-code rendezvous, a shared public mesh from a legacy
-    /// claimer) only when public claims are deliberately enabled **on this
-    /// device**.
+    /// Only LAN or the exact network of an active, time-bounded offer.
     fn claim_network_allowed(&self, network: &str) -> bool {
-        network == LOCAL_CLAIM_NETWORK_ID
-            || self.ownership.public_claims_allowed()
-            || self.ownership.offered_on(network)
+        if network == LOCAL_CLAIM_NETWORK_ID {
+            self.ownership.offering_locally()
+        } else {
+            self.ownership.offered_on(network)
+        }
     }
 
     /// An ordinary transport may carry a LAN Claim only while the daemon's
@@ -13225,11 +13168,12 @@ impl Mesh {
     /// CEC support rooms are deliberately excluded even with that proof.
     fn claim_arrival_allowed(&self, network: &str, peer: &str) -> bool {
         self.claim_network_allowed(network)
-            || local_claim_fallback_authorized(
-                network,
-                peer,
-                &self.state.lock().local_claim_sighted,
-            )
+            || (self.ownership.offering_locally()
+                && local_claim_fallback_authorized(
+                    network,
+                    peer,
+                    &self.state.lock().local_claim_sighted,
+                ))
     }
 
     /// The already-active non-CEC mesh that delivered a peer's fallback
@@ -14346,10 +14290,6 @@ impl Mesh {
         redundancy: Option<u32>,
         code: Option<String>,
     ) -> Result<(), String> {
-        let network = self
-            .ownership
-            .fleet_network_id()
-            .ok_or("this device isn't in a fleet")?;
         let canon: Vec<String> = hubs
             .iter()
             .map(|h| pubkey_part(h).to_string())
@@ -14364,10 +14304,27 @@ impl Mesh {
             };
             ("hubs".to_string(), Some(spec))
         };
-        tracing::info!(
-            "proposing fleet topology {topology} ({} hubs) on {network}",
-            canon.len()
-        );
+        self.propose_fleet_topology(topology, hub, code).await
+    }
+
+    pub(crate) async fn fleet_set_ring(
+        self: &Arc<Self>,
+        code: Option<String>,
+    ) -> Result<(), String> {
+        self.propose_fleet_topology("ring".into(), None, code).await
+    }
+
+    async fn propose_fleet_topology(
+        self: &Arc<Self>,
+        topology: String,
+        hub: Option<String>,
+        code: Option<String>,
+    ) -> Result<(), String> {
+        let network = self
+            .ownership
+            .fleet_network_id()
+            .ok_or("this device isn't in a fleet")?;
+        tracing::info!("proposing fleet topology {topology} on {network}");
         let resp = self
             .client
             .request(&Request::GovernanceProposeTopology {
@@ -24445,8 +24402,7 @@ fn local_claim_fallback_route(
 
 /// Fold one network-scoped presence advert into the peer's machine-wide
 /// claimability. A sender deliberately advertises `claimable: true` only on a
-/// claim rendezvous (or an ordinary mesh when legacy public claiming is
-/// explicitly enabled), while every other shared network carries a scoped
+/// claim rendezvous or a mesh selected for a temporary offer, while every other shared network carries a scoped
 /// `false`. The receiver therefore has to union the true networks instead of
 /// letting whichever advert arrived last overwrite the whole device profile.
 ///
@@ -24501,7 +24457,6 @@ enum ClaimRoute {
 fn claim_route(
     claims: &HashMap<String, HashSet<String>>,
     peer: &str,
-    public_allowed: bool,
     public_once: Option<bool>,
 ) -> Result<ClaimRoute, &'static str> {
     let networks = claims
@@ -24511,12 +24466,10 @@ fn claim_route(
     if networks.contains(LOCAL_CLAIM_NETWORK_ID) {
         return Ok(ClaimRoute::Send(LOCAL_CLAIM_NETWORK_ID.to_string()));
     }
-    if !public_allowed {
-        match public_once {
-            None => return Err("public claiming is off on this device"),
-            Some(false) => return Ok(ClaimRoute::ConfirmPublic),
-            Some(true) => {}
-        }
+    match public_once {
+        None => return Err("confirm the offer before claiming over a remote mesh"),
+        Some(false) => return Ok(ClaimRoute::ConfirmPublic),
+        Some(true) => {}
     }
     // Stable choice if the same device offers itself on several public meshes.
     let network = networks.iter().min().expect("nonempty claim networks");
@@ -25565,15 +25518,15 @@ mod tests {
 
         for once in [None, Some(false), Some(true)] {
             assert_eq!(
-                claim_route(&claims, peer, false, once),
+                claim_route(&claims, peer, once),
                 Ok(ClaimRoute::Send(LOCAL_CLAIM_NETWORK_ID.to_string())),
                 "a public mesh must not steal a LAN claim",
             );
         }
         claims.get_mut(peer).unwrap().remove(LOCAL_CLAIM_NETWORK_ID);
-        assert!(claim_route(&claims, peer, false, None).is_err());
+        assert!(claim_route(&claims, peer, None).is_err());
         assert_eq!(
-            claim_route(&claims, peer, true, None),
+            claim_route(&claims, peer, Some(true)),
             Ok(ClaimRoute::Send("ordinary-share".into())),
         );
     }
@@ -25603,18 +25556,18 @@ mod tests {
         fold_scoped_claimable(&mut claims, peer, "studio", true);
         for _ in 0..2 {
             assert_eq!(
-                claim_route(&claims, peer, false, Some(false)),
+                claim_route(&claims, peer, Some(false)),
                 Ok(ClaimRoute::ConfirmPublic),
             );
             assert_eq!(
-                claim_route(&claims, peer, false, Some(true)),
+                claim_route(&claims, peer, Some(true)),
                 Ok(ClaimRoute::Send("studio".into())),
             );
         }
-        assert!(claim_route(&claims, "other", false, Some(true)).is_err());
+        assert!(claim_route(&claims, "other", Some(true)).is_err());
         fold_scoped_claimable(&mut claims, peer, "studio", false);
-        assert!(claim_route(&claims, peer, false, Some(true)).is_err());
-        assert!(claim_route(&claims, peer, false, Some(false)).is_err());
+        assert!(claim_route(&claims, peer, Some(true)).is_err());
+        assert!(claim_route(&claims, peer, Some(false)).is_err());
     }
 
     #[test]

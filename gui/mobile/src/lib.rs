@@ -202,6 +202,7 @@ pub fn run() {
             commands::chat_action,
             commands::chat_image,
             chat_video::open_chat_video,
+            chat_video::read_chat_video,
             chat_video::close_chat_video,
             commands::sharing_connection,
             commands::share_grant,

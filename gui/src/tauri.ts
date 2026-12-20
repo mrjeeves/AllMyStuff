@@ -404,6 +404,8 @@ export async function chatVideo(path: string, size: number, sha256: string) {
   const id = await requiredInvoke<string>("open_chat_video", {path, size, sha256});
   return {
     url: convertFileSrc(id, "ams-video"),
+    read: async (start:number, end:number) =>
+      new Uint8Array(await requiredInvoke<ArrayBuffer>("read_chat_video", {id, start, end})),
     release: () => void requiredInvoke("close_chat_video", {id}).catch(() => {}),
   };
 }

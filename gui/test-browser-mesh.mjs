@@ -415,6 +415,31 @@ test("a saved fleet keeps its retry history through short-lived admissions", { t
   assert.ok(attempts[2] - attempts[1] >= 3350, "the second retry should keep the 4s backoff");
 });
 
+// Wrap our own VP8 frames in Matroska with a PCM audio track that
+// must be converted for WebM. No camera, encoder install or network.
+async function cameraClip(webm) {
+  const {Input, BufferSource, WEBM, Output, MkvOutputFormat, BufferTarget,
+    EncodedAudioPacketSource, EncodedVideoPacketSource, EncodedPacketSink, EncodedPacket} = await import("mediabunny");
+  const input = new Input({formats:[WEBM], source:new BufferSource(webm)});
+  const track = await input.getPrimaryVideoTrack();
+  const target = new BufferTarget();
+  const output = new Output({format:new MkvOutputFormat(), target});
+  const video = new EncodedVideoPacketSource("vp8");
+  const audio = new EncodedAudioPacketSource("pcm-s16");
+  output.addVideoTrack(video);
+  output.addAudioTrack(audio);
+  await output.start();
+  const decoderConfig = await track.getDecoderConfig();
+  for await (const packet of new EncodedPacketSink(track).packets()) {
+    await video.add(packet, {decoderConfig});
+    await audio.add(new EncodedPacket(new Uint8Array(4096),"key",packet.timestamp,0.256),
+      {decoderConfig:{codec:"pcm-s16", sampleRate:8000, numberOfChannels:1}});
+  }
+  await output.finalize();
+  input.dispose();
+  return Buffer.from(target.buffer);
+}
+
 test("Chat videos play inline from the verified download and release the source on close", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(8000);
@@ -428,8 +453,9 @@ test("Chat videos play inline from the verified download and release the source 
   async function attach(name, buffer) {
     await button("Attach files").tap();
     const chooser = page.waitForEvent("filechooser");
-    await button("Choose files").tap();
-    await (await chooser).setFiles({name, mimeType:"video/webm", buffer});
+    const camera = name.endsWith(".MKV");
+    await button(camera ? "Photos and videos" : "Choose files").tap();
+    await (await chooser).setFiles({name, mimeType:camera ? "video/x-matroska" : "video/webm", buffer});
     await button("Remove " + name).waitFor();
     await button("Send message").tap();
     const card = page.locator(".chat .card").filter({hasText:name});
@@ -455,9 +481,45 @@ test("Chat videos play inline from the verified download and release the source 
   await card.getByRole("button",{name:"Watch here"}).tap();
   await player.waitFor();
   await button("Close video").tap();
+  // Simulate a webview rejecting the original container. The local fallback
+  // must play real frames and leave the download pointing to the original.
+  const mkv = await attach("Phone.MKV", await cameraClip(clip));
+  await mkv.getByRole("button",{name:"Watch here"}).tap();
+  const movie = mkv.locator("video");
+  await movie.waitFor({state:"attached"});
+  const original = await mkv.getByRole("link",{name:"Download"}).getAttribute("href");
+  // Native controls may also be visible when only audio failed.
+  assert.ok(await button("Try compatible preview").isVisible());
+  await movie.evaluate(v => v.dispatchEvent(new Event("error")));
+  await button("Try compatible preview").tap();
+  await movie.waitFor();
+  await page.waitForFunction(src => {
+    const v = document.querySelector(".chat video");
+    return v && v.src !== src && v.videoWidth === 240;
+  }, original);
+  assert.equal(await mkv.getByRole("link",{name:"Download"}).getAttribute("href"), original);
+  await movie.evaluate(v => v.play());
+  await page.waitForFunction(() => document.querySelector(".chat video").currentTime > 0.05);
+  const [remuxed, bytes] = await movie.evaluate(async v => [v.src, Array.from(new Uint8Array(await (await fetch(v.src)).arrayBuffer()))]);
+  const {Input, BufferSource, WEBM} = await import("mediabunny");
+  const converted = new Input({formats:[WEBM], source:new BufferSource(new Uint8Array(bytes))});
+  assert.equal(await (await converted.getPrimaryVideoTrack()).getCodec(), "vp8");
+  assert.equal(await (await converted.getPrimaryAudioTrack()).getCodec(), "opus");
+  converted.dispose();
+  await button("Use original video").tap();
+  assert.equal(await movie.evaluate(v => v.src), original);
+  await button("Close video").tap();
+  await movie.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(src => fetch(src).then(() => true, () => false), remuxed), false);
   const bad = await attach("Broken.webm", Buffer.from("not a video"));
   await bad.getByRole("button",{name:"Watch here"}).tap();
   await bad.getByRole("alert").waitFor();
+  await button("Try compatible preview").tap();
+  await bad.getByRole("alert").filter({hasText:"another player"}).waitFor();
   assert.ok(await bad.getByRole("link",{name:"Download"}).isVisible());
+  await button("Close video").tap();
+  await button("Details").tap();
+  await button("Media").tap();
+  await page.locator("article .card").filter({hasText:"Phone.MKV"}).waitFor();
   assert.deepEqual(errors, []);
 });

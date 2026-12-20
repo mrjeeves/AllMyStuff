@@ -92,7 +92,7 @@
 </script>
 
 <svelte:document onvisibilitychange={() => { if (document.hidden && live) close(); }}/>
-<input type="file" accept="image/*" multiple hidden bind:this={library} onchange={() => picked(library)} />
+<input type="file" accept="image/*,video/*" multiple hidden bind:this={library} onchange={() => picked(library)} />
 <input type="file" accept="image/*" capture="environment" hidden bind:this={native} onchange={() => picked(native)} />
 <input type="file" multiple hidden bind:this={files} onchange={() => picked(files)} />
 
@@ -112,7 +112,7 @@
       <button onclick={() => error || !navigator.mediaDevices?.getUserMedia ? choose(native) : start()}>
         <Icon name="camera" size={21}/>{error ? "Use phone camera" : "Take photo"}
       </button>
-      <button onclick={() => choose(library)}><Icon name="photos" size={21}/>Photo library</button>
+      <button onclick={() => choose(library)}><Icon name="photos" size={21}/>Photos and videos</button>
       <button onclick={() => choose(files)}><Icon name="files" size={21}/>Choose files</button>
       <button class="cancel" onclick={close}>Cancel</button>
     </div>

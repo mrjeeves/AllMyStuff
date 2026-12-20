@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { videoMime } from "../chat-video";
   import { onMount, untrack } from "svelte";
   import { app } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
@@ -3085,7 +3086,7 @@
     const ext = item.name.split(".").pop()?.toLowerCase();
     if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext ?? "")) return "🖼️";
     if (ext === "pdf") return "📕";
-    if (["mp4", "mov", "mkv", "webm"].includes(ext ?? "")) return "🎬";
+    if (videoMime(item.name)) return "🎬";
     if (["mp3", "wav", "flac", "m4a"].includes(ext ?? "")) return "🎵";
     if (["zip", "7z", "tar", "gz"].includes(ext ?? "")) return "🗜️";
     return "📄";

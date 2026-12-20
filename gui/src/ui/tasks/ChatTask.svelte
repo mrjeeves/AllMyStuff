@@ -270,7 +270,7 @@
       // conversation or account just because it became active in the meantime.
       if(target.drafts!==drafts)return;
       if(items.length)drafts[target.thread]=[...(drafts[target.thread]??[]),...items];
-      if(failed.length)error="Couldn’t read "+failed.join(", ")+". Try choosing those photos again.";
+      if(failed.length)error="Couldn’t read "+failed.join(", ")+". Try choosing those files again.";
     } catch {
       error="Couldn’t add the selection. Try choosing the files again.";
     } finally {preparing="";}

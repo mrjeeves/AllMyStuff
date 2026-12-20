@@ -40,18 +40,15 @@ impl Players {
 }
 
 fn verify(owner: String, path: &Path, size: u64, sha256: &str) -> Result<Video, String> {
-    let mime = match path
+    static TYPES: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(allmystuff_node::files::CHAT_VIDEO_TYPES).expect("bundled video types")
+    });
+    let mime = path
         .extension()
         .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "mp4" | "m4v" => "video/mp4",
-        "webm" => "video/webm",
-        "mov" => "video/quicktime",
-        _ => return Err("Unsupported video format.".into()),
-    };
+        .and_then(|ext| TYPES.get(&ext.to_ascii_lowercase()))
+        .ok_or("Unsupported video format.")?
+        .as_str();
     let changed = "This video has changed since it was downloaded.";
     if size == 0 || sha256.len() != 64 || !path.is_file() {
         return Err("The video is missing or empty.".into());
@@ -193,19 +190,45 @@ fn serve(video: &Video, request: &Request<Vec<u8>>) -> Result<Reply, StatusCode>
             .status(StatusCode::PARTIAL_CONTENT)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
-    let mut file = video.file.lock();
-    let meta = file.metadata().map_err(|_| StatusCode::GONE)?;
-    if meta.len() != size || meta.modified().ok() != video.modified {
-        return Err(StatusCode::GONE);
-    }
-    let mut bytes = vec![0; (end - start + 1) as usize];
-    file.seek(SeekFrom::Start(start))
-        .and_then(|_| file.read_exact(&mut bytes))
-        .map_err(|_| StatusCode::GONE)?;
+    let bytes = read_bytes(video, start, end + 1)?;
     Ok(response
         .header(header::CONTENT_LENGTH, bytes.len())
         .body(bytes)
         .unwrap())
+}
+
+// The compatibility reader uses the same handle as the native player.
+// Avoid cross-origin fetch permissions or exposing paths to the browser.
+fn read_bytes(video: &Video, start: u64, end: u64) -> Result<Vec<u8>, StatusCode> {
+    if end <= start || end > video.size || end - start > CHUNK {
+        return Err(StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+    let mut file = video.file.lock();
+    let meta = file.metadata().map_err(|_| StatusCode::GONE)?;
+    if meta.len() != video.size || meta.modified().ok() != video.modified {
+        return Err(StatusCode::GONE);
+    }
+    let mut bytes = vec![0; (end - start) as usize];
+    file.seek(SeekFrom::Start(start))
+        .and_then(|_| file.read_exact(&mut bytes))
+        .map_err(|_| StatusCode::GONE)?;
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn read_chat_video(
+    window: tauri::WebviewWindow,
+    players: tauri::State<'_, Players>,
+    id: String,
+    start: u64,
+    end: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let video = players.lookup(window.label(), &id).ok_or("Video closed.")?;
+    tauri::async_runtime::spawn_blocking(move || read_bytes(&video, start, end))
+        .await
+        .map_err(|err| err.to_string())?
+        .map(tauri::ipc::Response::new)
+        .map_err(|_| "Couldn’t read the video.".to_string())
 }
 
 #[cfg(test)]
@@ -237,6 +260,9 @@ mod tests {
             )
             .unwrap()
         };
+        assert_eq!(read_bytes(&player, 3, 6).unwrap(), b"345");
+        assert!(read_bytes(&player, 6, 3).is_err());
+        assert!(read_bytes(&player, 0, 11).is_err());
         let first = read("bytes=0-1");
         assert_eq!(first.status(), 206);
         assert_eq!(first.headers()[header::CONTENT_RANGE], "bytes 0-1/10");

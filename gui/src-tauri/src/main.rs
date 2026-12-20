@@ -6369,6 +6369,7 @@ fn main() {
             local_file_preview,
             chat_image,
             chat_video::open_chat_video,
+            chat_video::read_chat_video,
             chat_video::close_chat_video,
             local_file_open,
             local_file_context_menu,

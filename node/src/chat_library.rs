@@ -20,7 +20,8 @@ pub(super) fn page(db: &Connection, b: &Book, args: &Value) -> anyhow::Result<Va
     let before = args["before"].as_i64().unwrap_or(i64::MAX);
     let filter=match args["tab"].as_str(){
         Some("Media")=>"json_extract(body,'$.attachment.preview') IS NOT NULL OR
-            EXISTS(SELECT 1 FROM json_each('[\"png\",\"jpeg\",\"jpg\",\"gif\",\"webp\",\"mp4\",\"mov\",\"webm\",\"heic\",\"m4v\"]') WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||value)",
+            EXISTS(SELECT 1 FROM json_each('[\"png\",\"jpeg\",\"jpg\",\"gif\",\"webp\",\"avif\",\"heic\",\"heif\"]') WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||value) OR
+            EXISTS(SELECT 1 FROM json_each(?4) WHERE lower(json_extract(lines.body,'$.attachment.name')) LIKE '%.'||key)",
         Some("Files")=>"json_extract(body,'$.attachment') IS NOT NULL",
         Some("Links")=>"json_extract(body,'$.text') LIKE '%https://%' OR json_extract(body,'$.text') LIKE '%http://%'",
         Some("Resources")=>"json_extract(body,'$.card') IS NOT NULL",
@@ -32,7 +33,16 @@ pub(super) fn page(db: &Connection, b: &Book, args: &Value) -> anyhow::Result<Va
         AND json_extract(body,'$.withdrawn') IS NULL AND ({filter})
         AND NOT EXISTS(SELECT 1 FROM chat_changes c WHERE c.space=?1 AND c.thread=?2 AND c.target=lines.id AND c.kind='delete')
         ORDER BY rowid DESC"))?;
-    let mut rows = q.query(params![b.space, thread, before])?;
+    let mut rows = if args["tab"] == "Media" {
+        q.query(params![
+            b.space,
+            thread,
+            before,
+            crate::files::CHAT_VIDEO_TYPES
+        ])?
+    } else {
+        q.query(params![b.space, thread, before])?
+    };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
         let line: Line = serde_json::from_str(&row.get::<_, String>(1)?)?;
@@ -54,6 +64,25 @@ pub(super) fn page(db: &Connection, b: &Book, args: &Value) -> anyhow::Result<Va
 mod tests {
     use super::super::tests::{book, database, line};
     use super::*;
+
+    #[test]
+    fn media_includes_video_types_without_embedded_previews() -> anyhow::Result<()> {
+        let mut db = database();
+        let b = book("a", &[("b", "fleet:ab")]);
+        for (i, name) in [(1, "Clip.MKV"), (2, "Camera.3gp"), (3, "Info.mkv.txt")] {
+            let mut m = line(i, "b");
+            m.attachment = Some(serde_json::from_value(json!({
+                "name":name, "size":42, "sha256":"a".repeat(64)
+            }))?);
+            store(&mut db, &b, &m, "b")?;
+        }
+        let query = json!({"thread":"fleet:ab","tab":"Media"});
+        let media = page(&db, &b, &query)?;
+        assert_eq!(media.as_array().unwrap().len(), 2);
+        assert_eq!(media[0]["attachment"]["name"], "Camera.3gp");
+        assert_eq!(media[1]["attachment"]["name"], "Clip.MKV");
+        Ok(())
+    }
 
     #[test]
     fn collections_page_past_the_recent_window_without_exporting_keys() -> anyhow::Result<()> {

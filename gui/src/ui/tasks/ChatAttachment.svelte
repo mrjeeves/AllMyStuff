@@ -223,7 +223,7 @@
   {:else}
     <div class="card" class:expanded={large || expanded || playing} class:playing>
       {#if playing}
-        <ChatVideo id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl}/>
+        <ChatVideo id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl} body={videoBody}/>
       {:else if file.preview && !video}
         <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
           aria-expanded={large ? undefined : expanded} onclick={() => enlarge(large)}>

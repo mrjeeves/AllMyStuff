@@ -1364,6 +1364,10 @@ pub fn start_transfer_walk(
     Ok(rx)
 }
 
+/// The same extensions drive both Chat archives, the file icons and the
+/// native video protocol. Actual decoder availability varies by platform.
+pub const CHAT_VIDEO_TYPES: &str = include_str!("chat-video-types.json");
+
 /// Read a verified Chat original in the viewer's OS session. This helper
 /// isn't a remote file command. Binary IPC avoids base64 copies of photos.
 pub fn read_chat_image(path: &str, size: u64, sha256: &str) -> Result<Vec<u8>, String> {

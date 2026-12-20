@@ -1,11 +1,7 @@
-// Match the video types in the Chat media library. The platform decoder
-// still determines whether a particular audio/video codec can play.
-export function videoMime(name: string) {
-  switch (name.match(/\.(\w+)$/)?.[1].toLowerCase()) {
-    case "mp4":
-    case "m4v": return "video/mp4";
-    case "webm": return "video/webm";
-    case "mov": return "video/quicktime";
-    default: return "";
-  }
+import types from "../../node/src/chat-video-types.json" with { type: "json" };
+
+// Keep the Media tab, file icons and both attachment readers in sync.
+export function videoMime(name: string): string {
+  const ext = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  return ext && Object.hasOwn(types, ext) ? types[ext as keyof typeof types] : "";
 }

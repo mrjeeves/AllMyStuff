@@ -4,7 +4,7 @@ import type { PendingAttachment } from "../chat";
 // selection is fresh, before the input is reset, without decoding a batch
 // of full-resolution images at once. Keep the original bytes for download.
 export async function preparePhotos(
-  selection: FileList | File[], photosOnly: boolean,
+  selection: FileList | File[], fromLibrary: boolean,
   preview: (item: PendingAttachment) => Promise<void>,
   progress: (index: number, count: number) => void,
 ) {
@@ -14,7 +14,10 @@ export async function preparePhotos(
   for (const [index, file] of files.entries()) {
     const name = file.name || "Photo-" + (index + 1);
     progress(index + 1, files.length);
-    if (!photosOnly && !file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp|gif|avif)$/i.test(name)) {
+    // Phone libraries may return a mix of photos and large videos. Never
+    // feed a video into the still-image decoder or buffer the whole file.
+    if (!file.type.startsWith("image/") && !/\.(heic|heif|jpe?g|png|webp|gif|avif)$/i.test(name) &&
+        !(fromLibrary && !file.type && !name.includes("."))) {
       items.push({ name, blob: file });
       continue;
     }

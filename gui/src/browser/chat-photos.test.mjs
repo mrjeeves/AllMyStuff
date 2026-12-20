@@ -32,6 +32,15 @@ test("one unavailable photo does not discard its neighbors or copy a large non-p
   assert.equal(items[1].blob, doc);
 });
 
+test("phone library videos keep their original file without photo decoding", async () => {
+  for (const type of ["video/quicktime", ""]) {
+    const clip = new File(["video"], "Phone.MOV", { type });
+    const {items,failed} = await preparePhotos([clip], true, () => assert.fail("decoded as photo"), () => {});
+    assert.deepEqual(failed, []);
+    assert.equal(items[0].blob, clip);
+  }
+});
+
 test("a camera with no frame cannot attach a blank image", async () => {
   await assert.rejects(takePhoto({videoWidth:0,videoHeight:0,readyState:0}), /Wait for the camera/);
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from "../../store.svelte";
   import { identifying, labels, permissionReason, type Permission, type ReviewRow } from "../../app-permissions";
   import type { Installation } from "../../fleet-apps";
   import GrantDuration from "../settings/GrantDuration.svelte";
@@ -15,6 +16,7 @@
     remember: boolean;
     blocked?: boolean;
   } = $props();
+  const hostLabel = (id: string) => (app.isMe(id) ? "this device" : id);
   const answers = ["Later", "Block", "Allow"] as const;
 </script>
 
@@ -29,8 +31,8 @@
         >
       </div>
       <p>
-        {#if identifying(row.permission)}<q>{permissionReason(record, row.permission)}</q
-          >{:else}{permissionReason(record, row.permission)}{/if}
+        {#if identifying(row.permission)}<q>{permissionReason(record, row.permission, hostLabel)}</q
+          >{:else}{permissionReason(record, row.permission, hostLabel)}{/if}
       </p>
       {#if blocked}
         <small>Blocked by device policy</small>

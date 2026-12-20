@@ -47,7 +47,7 @@ async function view(mobile) {
     await page
       .locator("nav[aria-label=Tasks] button")
       .evaluateAll((nodes) => nodes.map((b) => b.getAttribute("aria-label"))),
-    ["Overview", "Apps", "Devices", "Sharing"]
+    ["Home", "Apps", "Devices", "Sharing"]
   );
   return page;
 }
@@ -173,7 +173,7 @@ async function checkLayout(mobile) {
   await install(p, { format: "ams.app/v1", id: "studio.sheet", name: "Studio notes", view: "checklist" });
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
-  const bg = p.getByRole("dialog", { name: "Apps background" });
+  const bg = p.getByRole("dialog", { name: "AllMyStuff background" });
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
     "Files & drives",
@@ -218,8 +218,13 @@ async function checkLayout(mobile) {
   await bg.waitFor({ state: "hidden" });
   await p.reload();
   await group.waitFor();
-  await p.locator(".canvas > [data-preset=Sunset]").waitFor();
+  await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await screenshot(p, "groups-" + label);
+  for (const name of ["Home","Devices","Sharing","Apps"]){
+    await click(p,name);
+    await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
+    if(name!=="Devices")assert.equal(await p.locator(".tasks").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+  }
   await group.click();
   await screenshot(p, "inside-" + label);
   await click(p, "Edit");
@@ -248,7 +253,7 @@ async function checkLayout(mobile) {
     .setInputFiles({ name: "private-name.png", mimeType: "image/png", buffer: file });
   await bg.locator(".preview img").waitFor();
   await click(p, "Cancel");
-  await p.locator(".canvas > [data-preset=Sunset]").waitFor();
+  await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await click(p, "Background");
   await bg
     .locator("input[type=file]")
@@ -256,9 +261,9 @@ async function checkLayout(mobile) {
   await bg.locator(".preview img").waitFor();
   await click(p, "Use for fleet");
   await p.reload();
-  await p.locator(".canvas > img").waitFor();
+  await p.locator(".workspace-wallpaper > img").waitFor();
   assert.ok(
-    await p.locator(".canvas > img").evaluate(async (el) => {
+    await p.locator(".workspace-wallpaper > img").evaluate(async (el) => {
       await el.decode();
       return el.naturalWidth > 0 && el.src.startsWith("data:image/jpeg;base64,");
     })
@@ -268,13 +273,78 @@ async function checkLayout(mobile) {
   await click(p, "Default");
   await click(p, "Use for fleet");
   await bg.waitFor({ state: "hidden" });
-  assert.equal(await p.locator(".canvas > img").count(), 0);
+  assert.equal(await p.locator(".workspace-wallpaper > img").count(), 0);
   assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes(":launcher/photo/"))));
   await p.context().close();
   console.log("Verified grouping and backgrounds on " + label);
 }
 
 // Use a demo service. The test never opens it or creates a real grant.
+async function checkClientKinds() {
+  const p = await view(false);
+  const dialog = p.locator("dialog[open]").last();
+  for (const [kind, server] of [
+    ["Browser", false],
+    ["Binary", false],
+    ["Binary", true],
+    ["Browser", true],
+  ]) {
+    const title = kind + (server ? " client + binary server" : "");
+    const name = kind + (server ? " clock" : " standalone");
+    await click(p, "Create app");
+    await dialog.getByRole("radio", { name: title, exact: true }).check();
+    await dialog.getByLabel("App name").fill(name);
+    if (server) await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
+    if (kind === "Browser" && !server)
+      await dialog.getByLabel("Website", { exact: true }).fill("https://studio.example.org");
+    if (kind === "Binary") await dialog.getByLabel("Program name").fill("Clock");
+    if (server && kind === "Browser") {
+      await dialog.getByLabel("Chat links (optional)").fill("cue");
+      await dialog.getByLabel("App ID for links (optional)").fill("studio.clock");
+    }
+    await click(dialog, "Review app");
+    if (server) await click(dialog.getByRole("group", { name: "Use this server", exact: true }), "Allow");
+    if (kind === "Binary")
+      await click(dialog.getByRole("group", { name: "Launch a local program", exact: true }), "Block");
+    await dialog.getByLabel("Open after creating").check();
+    await click(dialog, "Create & open");
+    await p.locator(".connection").waitFor();
+    if (kind === "Browser") await button(p, "Open in browser ↗").waitFor();
+    else assert.equal(await button(p, "Launch program").count(), 0);
+    await click(p, "Back");
+  }
+  await open(p, "Chat");
+  await click(p, "Share app in Chat");
+  await dialog.locator(".choice").filter({ hasText: "Browser clock" }).click();
+  await dialog.locator(".choice").filter({ hasText: "Install the client" }).click();
+  const payload = await dialog.locator("textarea").inputValue();
+  assert.equal(JSON.parse(payload).app.id, "studio.clock");
+  await click(dialog, "Send to Chat");
+  await button(p, "Review app").waitFor();
+  await p.context().close();
+  const phone = await view(true);
+  await open(phone, "Chat");
+  if (!(await phone.getByLabel("Message", { exact: true }).isVisible()))
+    await phone.locator("button").filter({ hasText: "My devices" }).first().click();
+  const message = phone.getByLabel("Message", { exact: true });
+  await message.fill("AMS app · Browser clock\n" + payload);
+  await click(phone, "Send message");
+  await click(phone, "Review app");
+  const install = phone.locator("dialog[open]").last();
+  await click(install.getByRole("group", { name: "Use this server", exact: true }), "Allow");
+  await install.getByLabel("Open after installing").check();
+  await click(install, "Install & open");
+  await phone.getByLabel("Item ID").fill("break");
+  await phone.getByLabel("Choose a chat").selectOption({ index: 1 });
+  await click(phone, "Send to Chat");
+  await phone.locator(".app-link").last().click();
+  await phone.getByText("From Chat · cue/break").waitFor();
+  await button(phone, "Open in browser ↗").waitFor();
+  assert.equal(phone.context().pages().length, 1);
+  assert.equal(await phone.getByLabel("Item ID").inputValue(), "break");
+  await phone.context().close();
+}
+
 async function checkService(p) {
   await click(p, "Create app");
   const form = p.getByRole("dialog", { name: "Create app", exact: true });
@@ -345,7 +415,7 @@ async function checkSeparateFlows(mobile) {
   await click(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 3);
+  assert.equal(await create.getByRole("radio").count(), 7);
   const tip = create.getByRole("tooltip");
   const hint = button(create, "About the main window");
   if (mobile) await hint.tap();
@@ -553,6 +623,7 @@ async function checkPermissionSync() {
 }
 try {
   await checkPages(true);
+  await checkClientKinds();
   await checkPages(false);
   await checkSeparateFlows(false);
   await checkSeparateFlows(true);
@@ -564,6 +635,7 @@ try {
   const a = await view(false),
     b = await view(true);
   await click(a, "Create app");
+  await a.getByRole("radio", { name: "Shared checklist" }).check();
   await a.getByLabel("App name").fill("Studio notes");
   await click(a, "Review app");
   await click(a.getByRole("dialog", { name: "Create app" }), "Create app");

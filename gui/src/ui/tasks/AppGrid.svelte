@@ -5,7 +5,6 @@
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   import AppBackground from "./AppBackground.svelte";
-  import AppWallpaper from "./AppWallpaper.svelte";
   import { appDrag, type Drag } from "./app-drag";
   type Tile = {
     key: string;
@@ -142,7 +141,7 @@
     return () => clearTimeout(timer);
   });
 
-  const custom = $derived(!("preset" in library.background) || library.background.preset !== "Default");
+  const custom = $derived(library.customBackground);
   let arranging = $state(false),
     moving = $state(""),
     notice = $state("");
@@ -246,7 +245,6 @@
 
 <svelte:window bind:innerHeight={height} onkeydown={pageKey} />
 <section class="canvas" class:custom>
-  {#if custom}<AppWallpaper value={library.background} />{/if}
   <div
     class="launcher"
     use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}

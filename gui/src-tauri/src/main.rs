@@ -53,6 +53,7 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
+mod app_client;
 mod backend_recovery;
 mod chat_files;
 mod chat_video;
@@ -6426,6 +6427,7 @@ fn main() {
             traffic_capture,
             open_performance_window,
             launch_app_view,
+            app_client::local_client,
             resize_performance_window,
             open_performance_destination,
             fleetfiles_logical_list,

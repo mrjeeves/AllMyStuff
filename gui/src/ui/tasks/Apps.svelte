@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { sharedFolders } from "../../app-folders";
+  import SendApp from "./SendApp.svelte";
   import AppHelp from "./AppHelp.svelte";
   import CreateApp from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
@@ -12,12 +14,17 @@
     subject,
     type ReviewRow,
   } from "../../app-permissions";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
+    clientTitle,
+    offersBrowser,
+    usesServer,
+    chatInvitation,
+    readChatInvitation,
     modeNames,
     parsePackage,
     sharePackage,
@@ -63,6 +70,38 @@
     busy = $state(false),
     confirmRemove = $state(false);
   let server = $state("");
+  let folderKey = $state(""),
+    thread = $state("");
+  const folders = $derived(sharedFolders());
+  const folder = $derived(folders.find((f) => f.key === folderKey)?.ref);
+  $effect(() => {
+    const { page, filter, selected } = app.taskLocation;
+    if (
+      page !== "apps" ||
+      !selected ||
+      !["install", "share", "create-service", "create-folder"].includes(filter ?? "") ||
+      busy ||
+      !library.ready
+    )
+      return;
+    untrack(() => {
+      app.taskLocation = { page: "apps" };
+      if (filter === "create-service" || filter === "create-folder") {
+        void show("Create app");
+        if (filter === "create-service") server = selected;
+        else folderKey = selected;
+      } else if (filter === "share") {
+        void show("Share app");
+        thread = selected;
+      } else {
+        const entry = readChatInvitation(selected);
+        if (entry) {
+          void show("Install app");
+          review(entry);
+        }
+      }
+    });
+  });
   let invitation = $state.raw<ReturnType<typeof sharePackage>>();
   const output = $derived(invitation ? JSON.stringify(invitation) : "");
   const record = $derived(library.installed.find((entry) => entry.app.id === selected));
@@ -79,7 +118,11 @@
         ? { host: canonicalNodeId(target.node.id), site: target.site.id }
         : undefined
   );
-  const ownedBinding = $derived(record?.binding && app.isMyDevice(record.binding.host));
+  const ownedBinding = $derived(
+    record &&
+      (usesServer(record.app) ? record.binding && app.isMyDevice(record.binding.host) : !!record.folder) &&
+      (!record.folder || app.isMyDevice(record.folder.host))
+  );
   let installedInstance = $state("");
   const duplicate = $derived(
     !installedInstance && incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id)
@@ -97,6 +140,7 @@
 
   async function show(next: typeof screen) {
     session++;
+    thread = folderKey = "";
     installedInstance = "";
     rows = [];
     openAfter = false;
@@ -193,23 +237,37 @@
       problem = String(error);
     }
   }
-  function reviewSharing() {
-    const server = invitation?.binding;
-    if (!server || !app.isMyDevice(server.host)) return;
+  function reviewSharing(resource: "folder" | "service") {
+    const ref = resource === "folder" ? invitation?.folder : invitation?.binding;
+    if (!ref || !app.isMyDevice(ref.host)) return;
     if (app.browserWorkspace) {
       dialog?.close();
       app.openTask("sharing");
       return;
     }
-    const sender = app.isMe(server.host) ? app.localId : app.machineByAnyId(server.host)?.id;
-    const site = sender && app.availableShareSites(sender).find((s) => s.id === server.site);
-    if (!sender || !site) {
-      problem = "This service is unavailable. Check the host in Services before granting access.";
+    const sender = app.isMe(ref.host) ? app.localId : app.machineByAnyId(ref.host)?.id;
+    if (!sender) {
+      problem = "The host is unavailable.";
       return;
     }
+    if ("site" in ref) {
+      const site = app.availableShareSites(sender).find((s) => s.id === ref.site);
+      if (!site) {
+        problem = "This service is unavailable. Check the host in Services first.";
+        return;
+      }
+      app.openShareFlow(sender, null, ["sites"]);
+      app.shareFlowSites = [site];
+    } else {
+      const shared = folders.find((f) => f.ref.host === ref.host && f.ref.id === ref.id);
+      if (!shared) {
+        problem = "This folder is unavailable. Check its share first.";
+        return;
+      }
+      app.openShareFlow(sender, null, ["files"]);
+      app.shareFlowFolders = [{ id: shared.ref.id, label: shared.label, path: "" }];
+    }
     dialog?.close();
-    app.openShareFlow(sender, null, ["sites"]);
-    app.shareFlowSites = [site];
   }
   function launch(id: BuiltIn) {
     remember("feature:" + (id === "remote" ? "remote-control" : id));
@@ -227,7 +285,7 @@
     ...userApps.map((item) => ({
       key: memberKey(item.userApp!),
       title: item.title,
-      icon: item.userApp!.app.view,
+      icon: item.userApp!.app.client?.kind ?? item.userApp!.app.view,
       detail: item.status,
       run: () => go(item, true),
     })),
@@ -255,6 +313,7 @@
 <dialog
   bind:this={dialog}
   aria-label={screen}
+  class:creating={creating && !incoming}
   class:review={!!incoming}
   oncancel={(e) => {
     if (busy) e.preventDefault();
@@ -267,7 +326,16 @@
   {#if creating || screen === "Install app"}
     {#key session}
       {#if creating}
-        <CreateApp {review} reviewing={!!incoming} {binding} {chooseServer} fleet={!!app.fleetNetworkId} />
+        <CreateApp
+          initialService={target}
+          {review}
+          {chooseFolder}
+          {folder}
+          reviewing={!!incoming}
+          {binding}
+          {chooseServer}
+          fleet={!!app.fleetNetworkId}
+        />
       {:else}
         <InstallApp {review} reviewing={!!incoming} />
       {/if}
@@ -275,18 +343,20 @@
     {#if incoming}
       {@const def = incoming.app}
       <div class="identity">
-        <AppIcon id={def.view} size={46} />
+        <AppIcon id={def.client?.kind ?? def.view} size={46} />
         <div>
           <h3>{def.name}</h3>
           {#if creating}
             <small
-              >{def.view === "room"
-                ? "Public chat room"
-                : def.view === "service"
-                  ? "Service client"
-                  : app.fleetNetworkId
-                    ? "Shared checklist"
-                    : "Checklist"} · {def.desktop === "window"
+              >{def.client
+                ? clientTitle(def.client)
+                : def.view === "room"
+                  ? "Public chat room"
+                  : def.view === "service"
+                    ? "Service client"
+                    : app.fleetNetworkId
+                      ? "Shared checklist"
+                      : "Checklist"} · {def.desktop === "window"
                 ? "Separate desktop window"
                 : "Main window when open"}</small
             >
@@ -297,6 +367,19 @@
         </div>
       </div>
       {#if def.description && !creating}<p class="description">{def.description}</p>{/if}
+      {#if def.client}
+        <p class="description">
+          {#if !creating}{clientTitle(def.client)} ·
+          {/if}
+          {#if def.client.url}{def.client.url}{/if}
+          {#if incoming.binding}Service {app.isMe(incoming.binding.host)
+              ? "on this device"
+              : incoming.binding.host} · {incoming.binding.site}. Check access separately in Sharing.
+          {:else if def.client.server}Choose your own service in Manage apps.{/if}
+          {#if def.client.routes}
+            Accepts Chat links for {def.client.routes.join(", ")}.{/if}
+        </p>
+      {/if}
       {#if duplicate}
         <p role="alert">This ID is already installed. Manage the existing app first.</p>
       {:else if stale}
@@ -347,8 +430,8 @@
             {#each appAccess(incoming) as action}<li>{action}</li>{/each}
           </ul>
           <small
-            >Only AMS code runs. This app can’t browse files, read other apps, use the terminal or control
-            devices. Approved names appear only in this app on this device.</small
+            >AMS runs no code from the package. External programs run with your normal system access. Approved
+            names appear only in the AMS view on this device.</small
           >
         </details>
         <AppHelp
@@ -401,13 +484,16 @@
         class="choice"
         onclick={() => {
           selected = item.userApp!.app.id;
+          const ref = item.userApp!.folder;
+          folderKey = ref ? ref.host + ":" + ref.id : "";
           invitation = undefined;
           confirmRemove = false;
           problem = "";
           server = "";
         }}
       >
-        <AppIcon id={item.userApp!.app.view} size={36} /><span>{item.title}<small>{item.detail}</small></span
+        <AppIcon id={item.userApp!.app.client?.kind ?? item.userApp!.app.view} size={36} /><span
+          >{item.title}<small>{item.detail}</small></span
         ><Icon name="next" />
       </button>
     {/each}
@@ -422,31 +508,47 @@
       }}>← All apps</button
     >
     <h3>{def.name}</h3>
-    <p>{def.id} · v{def.version} · {def.view}</p>
-    {@render access(record)}
+    <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
+    {#if screen === "Share app"}<details class="limits">
+        <summary>App details & privacy</summary>{@render access(record)}
+      </details>{:else}{@render access(record)}{/if}
     {#if screen === "Share app"}
       {#if !canPublish}<p>Ask the server owner to share this app.</p>
       {:else}
         {#if ownedBinding}
-          <button class="choice" onclick={() => share("hosted")}
-            ><Icon name="sites" /><span>Use mine<small>Use the service through AMS.</small></span></button
-          >
-          <button class="choice" onclick={() => share("client")}
+          {#if record.binding && (!def.client || offersBrowser(record))}<button
+              class="choice"
+              aria-pressed={invitation?.type === "hosted"}
+              onclick={() => share("hosted")}
+              ><Icon name="sites" /><span>Use mine<small>Use the service through AMS.</small></span></button
+            >
+          {/if}<button class="choice" aria-pressed={invitation?.type === "client"} onclick={() => share("client")}
             ><Icon name="device" /><span
-              >Install the client, use my server<small>Keep a local draft and connect separately.</small></span
+              >{record.binding ? "Install the client, use my server" : "Install with my folder"}<small
+                >{record.binding
+                  ? "Keep the server and data on your device."
+                  : "Include the folder reference. Grant access separately."}</small
+              ></span
             ></button
           >
         {/if}
-        <button class="choice" onclick={() => share("copy")}
+        <button class="choice" aria-pressed={invitation?.type === "copy"} onclick={() => share("copy")}
           ><Icon name="copy" /><span
             >Install a copy<small>Definition only. No saved content or server grants.</small></span
           ></button
         >
         {#if output && invitation?.app.id === def.id}
-          <label>Invitation<textarea readonly rows="5" value={output}></textarea></label>
+          {#if invitation}
+            <SendApp message={chatInvitation(invitation)} {thread} sent={() => dialog?.close()} />
+          {/if}
+          <details class="limits">
+            <summary>View invitation</summary><label
+              >Invitation<textarea readonly rows="4" value={output}></textarea></label
+            >
+          </details>
           <div class="actions">
             <button
-              class="btn primary"
+              class="btn"
               onclick={async () => {
                 try {
                   await navigator.clipboard.writeText(output);
@@ -457,19 +559,25 @@
               }}>Copy invitation</button
             >
             {#if invitation?.binding}
-              <button class="btn" onclick={reviewSharing}>Review Sharing</button>
+              <button class="btn" onclick={() => reviewSharing("service")}>Review Sharing</button>
+            {/if}
+            {#if invitation.folder}
+              <button class="btn" onclick={() => reviewSharing("folder")}>Review folder share</button>
             {/if}
           </div>
-          {#if invitation?.binding}<p>
-              Grant only {invitation.binding.site} to the intended fleet in Sharing. A Site grants access to the whole
-              service. The invitation alone grants nothing.
+          {#if invitation.binding || invitation.folder}
+            <p>
+              Invitations grant no access. Review each share before sending.
+              {#if invitation.binding}Sharing {invitation.binding.site} exposes the whole service.{/if}
+              {#if invitation.folder}
+                Folder {invitation.folder.id} needs its own grant.{/if}
             </p>{/if}
         {/if}
       {/if}
     {:else}
       <p>{def.desktop === "window" ? "Opens in a window" : "Uses main window when open"}</p>
       {#if def.view === "checklist"}<p>Uses existing fleet sync.</p>
-      {:else}
+      {:else if usesServer(def) || def.view === "room"}
         <h3>Connections</h3>
         {#if def.network.supported.length === 1}
           <p>{modeNames[record.mode]} · Required{def.view === "service" ? " for this server" : ""}</p>
@@ -489,7 +597,7 @@
           </div>
         {/if}
         {#if record.binding}<p>Server {record.binding.host} · {record.binding.site}</p>{/if}
-        {#if def.view === "service" && canPublish}
+        {#if usesServer(def) && canPublish}
           {@render chooseServer()}
           <button
             class="btn"
@@ -497,6 +605,14 @@
             onclick={() => commit(() => library.save({ ...record, binding }))}>Use selected service</button
           >
         {/if}
+      {/if}
+      {#if def.client && canPublish}
+        {@render chooseFolder()}
+        <button
+          class="btn"
+          disabled={busy || (!!folderKey && !folder)}
+          onclick={() => commit(() => library.save({ ...record, folder }))}>Save folder choice</button
+        >
       {/if}
       <hr />
       {#if confirmRemove}<p>
@@ -513,6 +629,22 @@
   {/if}
   {#if problem && !incoming}<p role="alert">{problem}</p>{/if}
 </dialog>
+
+{#snippet chooseFolder()}
+  <AppHelp
+    label="the shared folder"
+    tip="Use an existing Files share. AMS checks access again when opening the folder. Sharing an app never grants folder access."
+  >
+    <label
+      >Shared folder (optional)<select bind:value={folderKey}>
+        <option value="">No shared folder</option>
+        {#each folders as item}<option value={item.key}>{item.label}</option>{/each}
+        {#if folderKey && !folder}<option value={folderKey}>Share unavailable</option>{/if}
+      </select></label
+    >
+  </AppHelp>
+  {#if !folders.length}<small>Share a folder in Files &amp; drives to list it here.</small>{/if}
+{/snippet}
 
 {#snippet chooseServer()}
   <AppHelp
@@ -545,12 +677,15 @@
       </div>
     {/each}
     <small class="boundary"
-      >Only AMS code runs. This app can’t browse files, read other apps, use the terminal or control devices.</small
+      >No executable is included. A native program runs outside AMS with your account’s normal access.</small
     >
   </section>
 {/snippet}
 
 <style>
+  dialog.creating {
+    width: min(44rem, 94vw);
+  }
   dialog.review {
     padding: 1.1rem 1.2rem 0;
     max-height: 94dvh;
@@ -724,6 +859,11 @@
     color: inherit;
     text-align: left;
     font: inherit;
+  }
+  .choice[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    border-radius: 0.7em;
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .choice span {
     flex: 1;

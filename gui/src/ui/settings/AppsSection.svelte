@@ -2,7 +2,7 @@
   import { app, type SettingsTab } from "../../store.svelte";
   import { isMobile } from "../../tauri";
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
-  import { appKey, appAccess, modeNames, type Mode } from "../../fleet-apps";
+  import { clientTitle, offersBinary, appKey, appAccess, modeNames, type Mode } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import { appOptions, builtInKey } from "../../app-options.svelte";
@@ -53,7 +53,11 @@
     <Icon name="next" size={17} />
   </button>
 {/snippet}
-{#snippet toggle(label: string, field: "recent" | "attention" | "inline" | "completed", fallback = true)}
+{#snippet toggle(
+  label: string,
+  field: "recent" | "attention" | "inline" | "completed" | "native",
+  fallback = true
+)}
   <label class="row"
     ><span>{label}</span>
     <input
@@ -167,6 +171,31 @@
         <div class="row">
           <span>Public coordinator<small>{record.app.signal} {record.app.stun ?? ""}</small></span>
         </div>
+      {:else if record.app.client}
+        {@const client = record.app.client}
+        <div class="row">
+          <span>{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small></span>
+        </div>
+        {#if client.alternative && offersBinary(record)}{@render toggle(
+            "Prefer the native client",
+            "native",
+            client.kind === "binary"
+          )}{/if}
+        {#if client.server}<div class="row">
+            <span
+              >Service<small
+                >{record.binding
+                  ? record.binding.host + " · " + record.binding.site
+                  : "Choose a server in Manage apps"}</small
+              ></span
+            >
+          </div>{/if}
+        {#if record.folder}<div class="row">
+            <span>Shared folder<small>{record.folder.host} · {record.folder.id}</small></span>
+          </div>{/if}
+        {#if client.routes}<div class="row">
+            <span>Chat links<small>{client.routes.join(", ")}</small></span>
+          </div>{/if}
       {:else if record.app.view === "service"}
         <div class="row">
           <span

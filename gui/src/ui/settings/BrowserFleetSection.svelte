@@ -32,7 +32,7 @@
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop claiming</button>
   {:else if status.phonePin}
     <strong>Linking to your PC</strong>
-    <p>Enter the six digits shown on Overview into the PC you scanned.</p>
+    <p>Enter the six digits shown on Home into the PC you scanned.</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("home"); }}>Back to setup</button>
     <button class="btn small" onclick={() => app.browserFleet?.cancelClaim()}>Stop linking</button>
   {:else if status.code}

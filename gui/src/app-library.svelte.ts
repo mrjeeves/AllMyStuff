@@ -45,6 +45,7 @@ export class AppLibrary {
     return this.apply(moveTile(this.layout, keys, from, to, inside));
   }
   background = $derived(readBackground(this.layout));
+  customBackground = $derived(!("preset" in this.background) || this.background.preset !== "Default");
   ready = $state(false);
   error = $state("");
   private generation = 0;

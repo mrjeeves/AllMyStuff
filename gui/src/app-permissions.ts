@@ -4,6 +4,8 @@ export const labels = {
   "device.name": "Device name",
   "fleet.mesh": "One private fleet mesh",
   "service.use": "Use this server",
+  "binary.launch": "Launch a local program",
+  "folder.use": "Open a shared folder",
   "room.connect": "Public room connections",
 } as const;
 export type Permission = keyof typeof labels;
@@ -62,7 +64,15 @@ export interface Preferences {
 // its installation, source, network endpoints, permissions and binding.
 // No choice is ever serialized into an invitation or fleet app document.
 export function subject(record: Installation, device: string, fleet: string | null) {
-  return JSON.stringify([device, fleet, record.instance, record.source, record.binding, record.app]);
+  return JSON.stringify([
+    device,
+    fleet,
+    record.instance,
+    record.source,
+    record.binding,
+    record.app,
+    ...(record.folder ? [record.folder] : []),
+  ]);
 }
 export function declared(record: Installation, p: Permission) {
   switch (p) {
@@ -74,7 +84,11 @@ export function declared(record: Installation, p: Permission) {
     case "room.connect":
       return record.app.view === "room";
     case "service.use":
-      return record.app.view === "service" && !!record.binding;
+      return (record.app.view === "service" || !!record.app.client?.server) && !!record.binding;
+    case "binary.launch":
+      return !!record.app.client?.program && record.source !== "hosted";
+    case "folder.use":
+      return !!record.folder;
     default:
       return false;
   }
@@ -138,7 +152,15 @@ export function reviewChoices(
 export function matchesReview(reviewed: Installation, installed: Installation, instance: string) {
   const comparable = (r: Installation) => {
     const { requests, ...rest } = r.app;
-    return JSON.stringify([r.source, r.binding, r.mode, rest, requests["fleet.name"], requests["device.name"]]);
+    return JSON.stringify([
+      r.source,
+      r.binding,
+      r.folder,
+      r.mode,
+      rest,
+      requests["fleet.name"],
+      requests["device.name"],
+    ]);
   };
   return installed.instance === instance && comparable(reviewed) === comparable(installed);
 }
@@ -153,6 +175,8 @@ export function appRequests(record: Installation, inFleet: boolean): Permission[
   const required = requiredAccess(record, inFleet);
   const requests: Permission[] = required ? [required] : [];
   if (declared(record, "service.use")) requests.push("service.use");
+  if (declared(record, "binary.launch")) requests.push("binary.launch");
+  if (declared(record, "folder.use")) requests.push("folder.use");
   if (declared(record, "fleet.name")) requests.push("fleet.name");
   if (declared(record, "device.name")) requests.push("device.name");
   return requests;
@@ -166,7 +190,11 @@ export function startReview(requests: Permission[], prefs: Preferences, remember
   }));
 }
 
-export function permissionReason(record: Installation, p: Permission) {
+export function permissionReason(
+  record: Installation,
+  p: Permission,
+  hostLabel: (id: string) => string = (id) => id
+) {
   const def = record.app;
   switch (p) {
     case "device.name":
@@ -181,13 +209,27 @@ export function permissionReason(record: Installation, p: Permission) {
         (def.stun ? " and " + def.stun : "") +
         ". The coordinator and peers can learn network addresses. This grants no fleet access."
       );
+    case "binary.launch":
+      return (
+        "Choose your own installed copy of " +
+        def.client?.program +
+        ". This runs outside AMS with your account’s normal access. No program is included."
+      );
+    case "folder.use":
+      return (
+        "Open folder “" +
+        record.folder?.id +
+        "” on " +
+        hostLabel(record.folder?.host ?? "") +
+        " in Files. A separate share is required. AMS keeps the path private."
+      );
     case "service.use":
       return (
-        "Use only " +
-        record.binding?.host +
-        " · " +
-        record.binding?.site +
-        ". Mapping a port is a separate action. Review active mappings in Services."
+        "Connect to " +
+        hostLabel(record.binding?.host ?? "") +
+        " on port " +
+        record.binding?.site.slice(4) +
+        ". Map the port separately in Services."
       );
   }
 }

@@ -1,4 +1,4 @@
-const primaryPages = { home: "Overview", apps: "Apps", devices: "Devices", sharing: "Sharing" };
+const primaryPages = { home: "Home", apps: "Apps", devices: "Devices", sharing: "Sharing" };
 const builtIns = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control",
@@ -46,7 +46,7 @@ function validFilter(task: TaskDestination, filter?: string | null) {
   return browserTaskFilters[task]?.includes(filter) ? filter : undefined;
 }
 
-// 0.4.2 starts every existing profile on Overview once. Only a mode saved
+// 0.4.2 starts every existing profile on Home once. Only a mode saved
 // after this reset can restore a task, even if a previous task is still stored.
 const modeKey = "allmystuff.uiMode.v2";
 const taskKey = "allmystuff.task.v1";

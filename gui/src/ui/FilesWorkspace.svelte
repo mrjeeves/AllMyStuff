@@ -1,6 +1,8 @@
 <script lang="ts">
   import { videoMime } from "../chat-video";
-  import { onMount, untrack } from "svelte";
+  import { getContext, onMount, untrack } from "svelte";
+  import { AppLibrary } from "../app-library.svelte";
+  import AppBackground from "./tasks/AppBackground.svelte";
   import { app } from "../store.svelte";
   import { humanBytes, type FileEntry, type FileEvent } from "../types";
   import { webFleetFiles } from "../browser/browser-fleetfiles";
@@ -327,6 +329,7 @@
   let nativeIconOrder: string[] = [];
   let placesWidth = $state(224);
   let previewWidth = $state(288);
+  const library = getContext<AppLibrary | undefined>(AppLibrary);
   let wallpaperPath = $state("");
   let wallpaper = $state("");
   let canvasWidth = $state(1280);
@@ -4899,8 +4902,9 @@ function newTransferId(): string {
       {/if}
     </section>
     <div class="background-control">
-      <button onclick={chooseWallpaper}>{#if task}<Icon name="picture" size={16}/>{:else}<span>▧</span>{/if}Background</button>
-      {#if wallpaperPath}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
+      {#if library}<AppBackground {library} fleet={!!app.fleetNetworkId} />
+      {:else}<button onclick={chooseWallpaper}>{#if task}<Icon name="picture" size={16}/>{:else}<span>▧</span>{/if}Background</button>{/if}
+      {#if wallpaperPath && !library?.customBackground}<button class="clear-background" title="Clear background" onclick={clearWallpaper}>×</button>{/if}
     </div>
     {/if}
   </div>
@@ -5084,7 +5088,7 @@ function newTransferId(): string {
     {/if}
   </aside>
 
-  <main class="browser" class:local-copies={localCopiesView} use:measureCanvas style={wallpaper ? `--files-wallpaper:url("${wallpaper.replaceAll('"', '%22')}")` : ""}>
+  <main class="browser" class:local-copies={localCopiesView} use:measureCanvas style={wallpaper && !library?.customBackground ? `--files-wallpaper:url("${wallpaper.replaceAll('"', '%22')}")` : ""}>
     {#if nativeDropTargetLabel}<div class="native-drop-hint">Copy to <b>{nativeDropTargetLabel}</b></div>{/if}
     {#if localCopiesView && localCopiesSource}
       <div class="local-copies-banner" role="status">
@@ -5704,7 +5708,7 @@ function newTransferId(): string {
     min-height: 0;
     display: grid;
     grid-template: auto minmax(0, 1fr) / var(--navigator-track) minmax(0, 1fr) var(--preview-track);
-    background: var(--bg);
+    background: var(--workspace-bg,var(--bg));
     overflow: hidden;
     container-type: inline-size;
   }
@@ -5730,7 +5734,7 @@ function newTransferId(): string {
   .switch { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
   .switch button { border: 0; background: transparent; min-height: 1.65rem; }
   .switch button.active { background: var(--accent-soft); color: var(--accent-ink); }
-  .places, .preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--surface); padding: 0; }
+  .places, .preview { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--workspace-panel,var(--surface)); padding: 0; }
   .places { display: flex; flex-direction: column; border-right: 1px solid var(--line); }
   .preview { border-left: 1px solid var(--line); }
   .sidebar-head { flex: 0 0 auto; min-height: 2.65rem; display: flex; align-items: center; justify-content: space-between; gap: .4rem; padding: .45rem .55rem; border-bottom: 1px solid var(--line); color: var(--ink-soft); font-size: calc(.76 * var(--ui-font-unit, 1rem)); white-space: nowrap; }
@@ -5795,7 +5799,7 @@ function newTransferId(): string {
   .computer-tree > button.offline, .file-tile.offline, .detail-row.offline { opacity: .52; }
   .navigator-content p { color: var(--ink-faint); font-size: calc(.72 * var(--ui-font-unit, 1rem)); padding: 0 .5rem; line-height: 1.4; }
   .background-control { display: flex; gap: .25rem; margin-top: auto; padding-top: .9rem; border-top: 1px solid var(--line); }.background-control button { display: flex; align-items: center; gap: .6rem; flex: 1; padding: .48rem .55rem; border: 0; border-radius: 7px; background: transparent; color: var(--ink-soft); text-align: left; }.background-control button:hover { background: var(--surface-2); color: var(--ink); }.background-control .clear-background { flex: 0 0 auto; width: 2rem; justify-content: center; }
-  .browser { min-width: 0; min-height: 0; position: relative; overflow: hidden; background-color: var(--bg); background-image: var(--files-wallpaper, none); background-position: center; background-repeat: no-repeat; background-size: cover; }
+  .browser { min-width: 0; min-height: 0; position: relative; overflow: hidden; background-color: var(--workspace-bg,var(--bg)); background-image: var(--files-wallpaper, none); background-position: center; background-repeat: no-repeat; background-size: cover; }
   .local-copies-banner { position: absolute; z-index: 105; inset: 0 0 auto 0; min-height: 3.7rem; box-sizing: border-box; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; padding: .62rem .85rem; border-bottom: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line)); background: color-mix(in oklab, var(--surface) 92%, var(--accent-soft)); box-shadow: var(--shadow-sm); }
   .local-copies-mark { display: grid; place-items: center; width: 1.9rem; height: 1.9rem; border: 1px solid var(--accent); border-radius: 50%; color: var(--accent-ink); background: var(--accent-soft); font-weight: 900; }
   .local-copies-banner div { min-width: 0; display: grid; gap: .12rem; }
@@ -5832,7 +5836,7 @@ function newTransferId(): string {
   .zoom-menu button:hover, .zoom-menu button.active { background: var(--accent-soft); }
   .zoom-menu hr { width: 100%; border: 0; border-top: 1px solid var(--line); }
   .canvas-page-sentinel { position: absolute; width: 2px; height: var(--file-tile-height, 5rem); pointer-events: none; }
-  .details { position: absolute; inset: 0; overflow: auto; background: var(--surface); }.detail-head, .detail-row { box-sizing: border-box; display: grid; grid-template-columns: minmax(12rem, 1fr) 12rem 7rem 6rem; align-items: center; width: 100%; height: 36px; min-height: 36px; padding: 0 .8rem; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink-soft); text-align: left; font-size: calc(.76 * var(--ui-font-unit, 1rem)); }.detail-head { position: sticky; top: 0; z-index: 2; background: var(--surface-2); color: var(--ink-faint); font-weight: 700; }.detail-row:hover, .detail-row.selected { background: var(--accent-soft); color: var(--ink); }.detail-name { display: flex; align-items: center; gap: .6rem; min-width: 0; }.detail-name i { flex: 0 0 auto; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; font-style: normal; font-size: calc(1.2 * var(--ui-font-unit, 1rem)); }.detail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.detail-row.selected .detail-label { overflow: visible; white-space: normal; overflow-wrap: anywhere; }.detail-rename-input { min-width: 0; flex: 1; padding: .18rem .3rem; border: 1px solid var(--accent); border-radius: 2px; background: white; color: #111; user-select: text; }.shell-icon { width: 100%; height: 100%; object-fit: contain; }
+  .details { position: absolute; inset: 0; overflow: auto; background: var(--workspace-bg,var(--surface)); }.detail-head, .detail-row { box-sizing: border-box; display: grid; grid-template-columns: minmax(12rem, 1fr) 12rem 7rem 6rem; align-items: center; width: 100%; height: 36px; min-height: 36px; padding: 0 .8rem; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink-soft); text-align: left; font-size: calc(.76 * var(--ui-font-unit, 1rem)); }.detail-head { position: sticky; top: 0; z-index: 2; background: var(--surface-2); color: var(--ink-faint); font-weight: 700; }.detail-row:hover, .detail-row.selected { background: var(--accent-soft); color: var(--ink); }.detail-name { display: flex; align-items: center; gap: .6rem; min-width: 0; }.detail-name i { flex: 0 0 auto; display: grid; place-items: center; width: 1.4rem; height: 1.4rem; font-style: normal; font-size: calc(1.2 * var(--ui-font-unit, 1rem)); }.detail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.detail-row.selected .detail-label { overflow: visible; white-space: normal; overflow-wrap: anywhere; }.detail-rename-input { min-width: 0; flex: 1; padding: .18rem .3rem; border: 1px solid var(--accent); border-radius: 2px; background: white; color: #111; user-select: text; }.shell-icon { width: 100%; height: 100%; object-fit: contain; }
   .detail-spacer { width: 1px; pointer-events: none; }
   .details-page-sentinel { min-height: 1px; display: grid; place-items: center; color: var(--ink-faint); font-size: calc(.68 * var(--ui-font-unit, 1rem)); }
   .details-page-sentinel:not(:empty) { min-height: 1.8rem; }
@@ -5892,7 +5896,7 @@ function newTransferId(): string {
   .local-places :global(meter) { grid-column:2/-1; }
   .local-places .volume { margin-top:.24em; }
   .task-browser .browser { container:files-area / inline-size; isolation:isolate; }
-  .task-browser .details { background:var(--bg); }
+  .task-browser .details { background:var(--workspace-bg,var(--bg)); }
   .task-browser .detail-head { color:var(--ink-soft); background:var(--surface); }
   .task-browser .detail-row .detail-name { color:var(--ink); font-weight:550; padding-right:.5em; }
   /* The details list virtualizes fixed-height rows. Keep long labels inside their row. */

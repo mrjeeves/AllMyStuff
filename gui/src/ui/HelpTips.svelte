@@ -13,10 +13,10 @@
   const browser = !!app.browserWorkspace;
   const topics = [
     {
-      id:"home", icon:"devices", title:"Connect my devices", action:"Open Overview", image:devices,
+      id:"home", icon:"devices", title:"Connect my devices", action:"Open Home", image:devices,
       alt:"Add device offers Phone or tablet and Other device.",
       steps:[
-        "On your computer, open Overview and choose Add device.",
+        "On your computer, open Home and choose Add device.",
         "For a phone, choose Phone or tablet. Follow the Home Screen steps, open the new icon and name the phone. Scan the PC code, then enter the six digits on the PC.",
         "For another computer, choose Other device. On the new computer, choose Join my fleet and make it claimable. Check its name before you approve."
       ],

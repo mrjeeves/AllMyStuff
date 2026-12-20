@@ -6,12 +6,12 @@ import { app, canonicalNodeId } from "./store.svelte";
 import type { AppLibrary, Entry } from "./app-library.svelte";
 import type { Item } from "./ui/tasks/catalog";
 import type { Permission } from "./app-permissions";
-import type { Installation } from "./fleet-apps";
+import { usesServer, type Installation } from "./fleet-apps";
 import { connectRoom, type Action, type RoomState } from "./app-room";
 
 export function resolveAppService(record: Installation, resources: Item[]) {
   const bound = record.binding;
-  if (record.app.view !== "service" || !bound) return;
+  if (!usesServer(record.app) || !bound) return;
   return resources.find((item) => {
     if (item.page !== "sites") return false;
     if (app.isMe(bound.host)) return item.filter === "Hosted" && item.portId === bound.site;
@@ -30,6 +30,19 @@ export function resolveAppService(record: Installation, resources: Item[]) {
       (canonicalNodeId(mapping.node) === bound.host && mapping.site === bound.site && mapping.port === site.port)
     );
   });
+}
+
+export function serviceEndpoint(record: Installation, resources: Item[]) {
+  const service = resolveAppService(record, resources);
+  if (!service?.live) return;
+  const local =
+    service.portId &&
+    app.myExposedSites.find((s) => s.id === service.portId && s.online && "tcp:" + s.port === service.portId);
+  const port = local ? local.port : service.mapping?.localPort;
+  const scheme = local ? local.scheme : service.mapping?.scheme;
+  if (!port || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  const protocol = scheme === "https" || scheme === "http" ? scheme : "tcp";
+  return { port, scheme: protocol, address: protocol + "://127.0.0.1:" + port };
 }
 
 function draftStore(key: string, check: () => void) {
@@ -113,7 +126,7 @@ export function appSurface(
 
   const service = resolveAppService(record, resources());
   const draft =
-    record.source === "hosted"
+    def.client || record.source === "hosted"
       ? undefined
       : draftStore(
           "ams.app.draft.v1:" + JSON.stringify([local, fleet, def.id, def.publisher, record.binding]),

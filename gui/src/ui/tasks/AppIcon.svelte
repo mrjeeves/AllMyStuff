@@ -35,6 +35,14 @@
   <span style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#26bcdc,#2260b5)">
     <svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="38" height="28" rx="6"/><path d="m20 15 11 7-11 7Z" fill="white" stroke="none"/><path d="m16 36-3 6 12-6"/></svg>
   </span>
+{:else if id === "browser" || id === "browser-server" || id === "connection"}
+  <span style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(145deg,#1dc7b6,#1062ba)">
+    <svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="2.6" aria-hidden="true"><circle cx="24" cy="24" r="17"/><ellipse cx="24" cy="24" rx="8" ry="17"/><path d="M8 18h32M8 30h32"/></svg>
+  </span>
+{:else if id === "binary" || id === "binary-server"}
+  <span style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(145deg,#b279ff,#5944c1)">
+    <svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="9" width="36" height="30" rx="5"/><path d="M6 17h36M18 23l-5 5 5 5m12-10 5 5-5 5"/></svg>
+  </span>
 {:else if id === "checklist"}
   <span style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#fbc259,#cc6800)">
     <svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="5" width="30" height="38" rx="4"/><path d="M16 16h16M16 23h16M16 30h9"/></svg>

@@ -21,8 +21,14 @@
   import type { Item } from "./catalog";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import ConnectedApp from "./ConnectedApp.svelte";
   import UserApp from "./UserApp.svelte";
-  let { record, library, resources }: { record: Installation; library: AppLibrary; resources: Item[] } = $props();
+  let {
+    record,
+    library,
+    resources,
+    link,
+  }: { link?: string; record: Installation; library: AppLibrary; resources: Item[] } = $props();
   const def = $derived(record.app);
   const key = $derived(subject(record, app.localId, app.fleetNetworkId));
   const firstSession = untrack(() => permissions.takeFirstSession(key));
@@ -98,6 +104,10 @@
     {#if access(needed) === "deny"}<span>{labels[needed]} blocked.</span>
     {:else}{@render reviewButton()}{/if}
   </div>
+{:else if def.client}
+  <ConnectedApp {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
+    {#if requests.length}{@render reviewButton()}{/if}
+  </ConnectedApp>
 {:else}
   <UserApp {record} {surface} {settings}>
     {#snippet serviceRequest()}

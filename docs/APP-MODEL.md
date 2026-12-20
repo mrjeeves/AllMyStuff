@@ -1,8 +1,7 @@
 # AllMyStuff Apps as interfaces
 
-**Design proposal for the Apps launcher.** The [current implementation](APPS.md)
-supports a smaller, declarative format. This proposal describes where that
-format needs to go.
+[Create, install and share an app](APPS.md) covers the user flow, the
+definition format and the runnable Studio clock example.
 
 An app is a named interface to a task. Its definition tells AMS what to open
 on this device, what it needs to connect to and which resources it can ask
@@ -45,11 +44,10 @@ to a native app does not create a second app, duplicate its data or change
 the owner of its server. A device can remember its preferred compatible
 client. If none is available, show what is missing.
 
-When a server is required, offer **Choose from Services**. If the web and
-native clients use different protocols, associate each client with the
-right service endpoint on that server. Then offer **Add a file or folder**
-from Files & drives. Show which client or server will use it. **Review
-Sharing** shows the owner who needs a grant for each resource.
+Select one existing service on the host. The two clients must understand
+that same endpoint. Choose an optional folder from existing Files shares.
+The share stays independent of the service. The owner can review each
+resource separately before sending the invitation.
 
 A checklist, chat room or media library is a **template**. A template can
 preselect a client and describe what it needs. A browser client can be a
@@ -61,7 +59,7 @@ AMS form. A native AMS window around a form does not turn it into a binary app.
 
 | Owner | Responsibility |
 | --- | --- |
-| Apps | Stable identity, client choices, launch behavior, settings, Overview cards, requested resources and the reason for each request |
+| Apps | Stable identity, client choices, launch behavior, settings, Home cards, requested resources and the reason for each request |
 | Services | Find the selected server on its host, check availability and resolve a usable endpoint for this device. The server might already be running. |
 | Files & drives | Find a particular file or shared folder by its owner and stable resource ID. Resolve local access on the device that needs it. |
 | Sharing | Decide which recipient may use each service or named share. The app invitation can identify a resource, but carries no authority to use it. |
@@ -107,18 +105,23 @@ make it the app’s data server. Hub, Ring and Full Mesh apply when an app
 actually forms a peer network. A client connecting to one service needs no
 topology picker.
 
-## Where the current PR stops
+## Implementation boundaries
 
-The v1 package reader accepts only the built-in checklist, service and room
-views. The checklist demonstrates an app defined without a binary. The
-service view binds one host and TCP service and uses the existing AMS
-controls. The room demonstrates separate public signaling. General web and
-native client loading remain outside v1.
+The v1 connection view supports all four combinations. The example checklist,
+service draft and Public room continue to work. A service connection resolves
+one TCP endpoint. Protocol conversion and provisioning a new server are
+outside this format. Websites open in the external browser. A native program
+is chosen through the desktop picker, pinned by file digest and started only
+by explicit action. The user may need to configure the endpoint in an older
+client that does not read the AMS environment variables.
 
-The next implementation step is to separate client choice and resource
-requirements from the example views. Start with an existing Services entry
-and a separately authorized named folder. Verify the same app on two devices
-with different clients, then revoke the folder and confirm the service still
-works. An approved native client resolver, isolated web content and
-app-scoped file access are still needed. Keep the v1 decoder strict while
-those features are under development.
+A folder reference opens an existing share through Files. There is no file
+API for external programs and no automatic mounting. A native drive mapping
+is an OS resource visible outside AMS. Review its actual permissions in
+Sharing and remove the mapping in Files when finished.
+
+Chat transports the invitation as data. Links can select only a declared
+route of an installed app. The final action remains with the recipient.
+An ID matches the installed definition but does not prove who published it.
+The browser workspace can check remote HTTP services, but lacks the native
+listener needed to map a private service to a local browser address.

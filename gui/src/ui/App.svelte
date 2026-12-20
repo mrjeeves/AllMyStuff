@@ -2,7 +2,7 @@
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
-  import { onMount, untrack } from "svelte";
+  import { onMount, setContext, untrack } from "svelte";
   import { notifications, startNotifications } from "../notifications.svelte";
   import { unreadIndicators } from "../browser/browser-notifications";
   import NotificationBell from "./NotificationBell.svelte";
@@ -10,7 +10,7 @@
   import { watchChatViewport } from "../chat-viewport";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
-  import { isMobile, isTauri } from "../tauri";
+  import { isMobile, isTauri, onOwned, ownedRoster } from "../tauri";
   import { usePerformanceMonitor } from "../performance-monitor.svelte";
   import { connectPerformanceSettings, performancePreferences } from "../performance-settings.svelte";
 
@@ -41,6 +41,7 @@
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
   import {appOptions} from "../app-options.svelte";
+  import AppWallpaper from "./tasks/AppWallpaper.svelte";
   import {AppLibrary} from "../app-library.svelte";
   import { permissions } from "../app-permissions.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
@@ -110,9 +111,10 @@
     }
   });
   onMount(() => mainWindow ? startNotifications() : undefined);
-  onMount(() => mainWindow || appTarget === "rooms" ? inbox.connect() : undefined);
+  const usesInbox = mainWindow || appTarget === "rooms" || appTarget === "userApp";
+  onMount(() => usesInbox ? inbox.connect() : undefined);
   $effect(() => {
-    if (!mainWindow && appTarget !== "rooms") return;
+    if (!usesInbox) return;
     void app.backendConnected;
     void app.localId;
     void app.fleetNetworkId;
@@ -122,7 +124,40 @@
   monitorToolbox(mainWindow);
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
-  const library=new AppLibrary();
+  const library=setContext(AppLibrary,new AppLibrary());
+  // Performance deliberately skips app.init(). Follow the roster without
+  // starting hardware discovery or opening a second full session there.
+  let performanceScope = $state<string>();
+  onMount(()=>{
+    if(!performanceTarget)return;
+    let disposed=false, version=0;
+    const refresh=()=>{
+      const current=++version;
+      void ownedRoster().then(roster=>{
+        if(!disposed && version===current)performanceScope=roster?.network_id?.trim()??"";
+      });
+    };
+    const stop=onOwned(refresh);
+    void stop.then(refresh,refresh);
+    window.addEventListener("focus",refresh);
+    return ()=>{
+      disposed=true;
+      window.removeEventListener("focus",refresh);
+      void stop.then(remove=>remove(),()=>{});
+    };
+  });
+  $effect(() => {
+    if(performanceTarget) {
+      const scope=performanceScope;
+      if(scope!==undefined)return untrack(()=>library.connect(scope,false));
+      return;
+    }
+    const scope = app.fleetNetworkId ?? "";
+    const browser = !!app.browserWorkspace;
+    if ((isTauri() && !app.backendConnected) || ((browser || isTauri()) && app.localId === "this")) return;
+    return untrack(() => library.connect(scope,browser));
+  });
+
   $effect(()=>permissions.watchExpiry());
   onMount(frame.connect);
   onMount(() => {
@@ -328,6 +363,12 @@
     app.openTask("support");
   }
 }} />
+
+{#if library.customBackground}
+  <div class="workspace-wallpaper" class:subdued={taskPage !== "apps"} aria-hidden="true">
+    <AppWallpaper value={library.background} />
+  </div>
+{/if}
 
 {#if standaloneBar}
   <WindowBar />
@@ -568,6 +609,26 @@
     flex-direction: column;
     height: 100vh;
     min-height: 0;
+  }
+  :global(#app):has(> .workspace-wallpaper) {
+    isolation: isolate;
+    --workspace-bg: transparent;
+    --workspace-panel: color-mix(in srgb,var(--surface) 78%,transparent);
+    --ink-soft: #dedbe9;
+    --ink-faint: #c8c4d8;
+  }
+  .workspace-wallpaper {
+    position:fixed;
+    inset:0;
+    z-index:-1;
+    pointer-events:none;
+    overflow:hidden;
+  }
+  .workspace-wallpaper.subdued::after {
+    content:"";
+    position:absolute;
+    inset:0;
+    background:color-mix(in srgb,var(--bg) 47%,transparent);
   }
   .shell.mobile-chat {
     position: fixed;

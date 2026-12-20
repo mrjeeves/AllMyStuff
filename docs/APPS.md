@@ -1,8 +1,7 @@
 # AllMyStuff Apps
 
-This guide covers the current launcher and its three example views. See
-[Apps as interfaces](APP-MODEL.md) for the proposed browser and binary
-clients, server connections and file shares.
+See [Apps as interfaces](APP-MODEL.md) for the four launch choices,
+server connections and independent Files shares.
 
 Open **Apps** in the sidebar. Built-in apps, installed apps and groups share
 the same pages. Swipe sideways, click a page dot or use the arrows to see
@@ -18,20 +17,34 @@ Adding its tile does not start a server or copy its data.
 
 ## Create your own app
 
-Choose **Create app** to start from a template. Choose
+Choose **Create app** to describe the client or start from a template. Choose
 **Install app** when you already have an app file or invitation. On narrow
 screens the buttons read **Install**, **Create** and **Share**.
 Hover over an option, focus its **?** button or tap **?** to see what it
 does. Press Escape to dismiss an explanation.
 
-1. In **Create app**, pick **Shared checklist**, **Service client** or **Public chat room**.
+| What to choose | What to supply | What happens when opened |
+| --- | --- | --- |
+| Browser | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open your browser |
+| Binary | Display name of the local program | On each computer, choose the program and launch it explicitly |
+| Browser client + binary server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
+| Binary client + binary server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
+
+For a server app, enable the second client if both understand the same
+service. Set a preference under **Settings → Apps** or switch in the app.
+You can also start from **Create app from service** in Services or the
+Apps button beside a shared folder in Files & drives. An optional folder
+must already exist in Files shares. Manage it later under
+**Manage apps**. A template can also provide the complete interface.
+
+1. Pick **Shared checklist**, **Service client** or **Public chat room**.
    Try a **Shared checklist**. Name it and choose **Use the main window when open**
    if you want it beside the sidebar on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
-2. Add an item. Open Overview to see the app under **Recent** and its open
+2. Add an item. Open Home to see the app under **Recent** and its open
    count under **Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
@@ -43,6 +56,25 @@ Outside a fleet the library is local. Joining a fleet selects a different
 library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
+
+## Try a real service
+
+1. Run `node gui/examples/studio-clock/server.mjs` on a development computer.
+   It serves a countdown at `http://127.0.0.1:5489/`. It has no login or
+   sensitive data. In **Services**, expose only this listener if you want
+   other devices to use it. Stop the example with Ctrl+C.
+2. Choose **Create app → Browser client + binary server**. Name it Studio
+   clock, select that service, enter `cue` under **Chat links** and
+   `studio.clock` under **App ID for links**. Alternatively, install
+   [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
+   and select the service under **Manage apps**. The sample describes both
+   clients to exercise the picker. Only the web client is supplied.
+3. Allow the service on this device. Open Studio clock, map the service if
+   needed and select **Open in browser**. Choose **Break**, then **Start**.
+   Timers run independently in each browser.
+4. In the clock, choose **Copy Chat link** and paste it into Chat. On
+   another device with the same app, click the link and review the target.
+   Opening the browser selects Break. It does not start the timer.
 
 ## Install an existing app
 
@@ -89,7 +121,8 @@ Each app has one place in the launcher. Groups cannot contain other groups.
 
 Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
 photo, then select **Use for fleet**. **Default** restores the original
-background. This changes only the Apps page. Cancelling keeps the
+background. The same image appears behind Home, Apps, Devices, Sharing,
+Networking, This Device and the built-in app views. Cancelling keeps the
 previous background. AMS resizes photos locally and shares a compressed
 JPEG without the original filename or photo metadata. Choose something
 everyone in the fleet can see. Replacing a photo cannot recall a copy a
@@ -103,14 +136,14 @@ default. Invitations never include layout or consent choices.
 
 ## App permissions
 
-User apps are declarative. Only AMS code runs. The renderer has a separate
+User apps are declarative. Only bundled AMS code runs inside AMS. The renderer has a separate
 interface for each view. It receives no shell, command dispatcher, file API,
 device list, credentials or general network client. No app definition can
 supply its own permission decision. This design does not provide a sandbox
 for arbitrary executable packages.
 
 Open **Settings → Apps** to see built-in and installed apps together.
-Choose a name to adjust its launch behavior, Overview visibility and
+Choose a name to adjust its launch behavior, Home visibility and
 app-specific options. User apps also list their requested access, current
 decisions and expiry dates. These settings belong to this device. The
 network mode shown for a Public room belongs to the fleet installation.
@@ -121,7 +154,7 @@ Use **Settings → Apps → App permissions** to choose how this device responds
   session, or remember the choice on this device.
 - **Ask every session** disables remembered decisions.
 - **Block requests** denies names and connections. Local client drafts remain
-  available. AMS still synchronizes its own library and Overview summaries.
+  available. AMS still synchronizes its own library and Home summaries.
 
 After installation, AMS groups outstanding requests in one review. On a later launch it opens when
 a checklist or room needs permission to start. Service clients let you
@@ -157,24 +190,48 @@ A decision to allow enables controls. Opening a port, contacting a coordinator
 or joining peers requires further deliberate action.
 
 A remembered decision is tied to the device, fleet, installation, exact
-definition, source and server binding. A new release, different server,
+definition, source, server and folder bindings. A new release, different server,
 new purpose or reinstall requires fresh review. Use **Forget** to withdraw
 a choice or **Reset all app permissions** to clear all choices and end
 one-time access. Changing the policy resets those choices. Existing service
 mappings and server grants remain separately managed.
 
+## Share in Chat
+
+Choose **Share app**, select an app, pick a distribution option, then
+choose a conversation and **Send to Chat**. You can also start in Chat
+using **Send an AllMyStuff resource → App** or the app icon. Everyone in
+the chat can see the definition, including its declared endpoints and any
+resource IDs. Do not put secrets in it. A card opens **Review app** in the
+same installer used for files. A recipient can paste the complete message
+in Install on a client that supports this format.
+
+Declare up to eight lowercase link names. Enter a stable app ID if the
+program creates its own links. The app view can copy or send a link using
+one of those names and an optional item ID. For example,
+`ams://app/studio.clock/cue/break` resolves the installed `studio.clock`
+definition and its `cue` route. The route starts with a letter and accepts
+lowercase letters, digits, hyphens and underscores up to 32 characters.
+Item IDs accept ASCII letters, digits, hyphens and underscores up to 80
+characters. No query, external destination, file path or command arguments
+are accepted. Treat the item as untrusted input even after user review.
+
+Chat uses ordinary message delivery. An app cannot read history, enumerate
+recipients or send on its own. A link never installs a missing app. The
+recipient must open the browser or launch the local program explicitly.
+
 ## Share a service
 
 Expose the intended service in **Apps → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
-choose **Service client**, give it a name and select the service on one of
+choose a server-backed client or the **Service client** template, give it a name and select the service on one of
 your devices. Choose **Review app** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.
 
 | Choice | Recipient gets | What stays with the sender |
 | --- | --- | --- |
 | Use mine | A hosted shortcut and service access controls | The server and its data |
-| Install the client, use my server | An AMS-rendered client with a private draft on each device and a separate option to use the server | The server and its data |
+| Install the client, use my server | Client description and the specific server reference | The server and its data |
 | Install a copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
@@ -187,18 +244,45 @@ AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
 requests access and shows the current service controls. Mapping a port and opening a site are
-separate user actions. Draft text only leaves the editor when the user
+separate user actions. In the Service client template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
 revoke access in Sharing. The local draft remains available. A hosted
 reference or client invitation cannot be reissued from the recipient’s tile.
 
+An optional folder uses its own host and ID. **Review folder share** opens
+the folder grant separately. For standalone clients, **Install with my folder**
+can include just that reference. A copy strips both references. Incoming
+shares require both the exact active Files grant and local app approval.
+Opening or mapping a share is a separate action. The app never receives the
+folder path from AMS. Revoke provider grants in Sharing and remove any OS
+mappings separately.
+
 ## Write a definition
 
 Paste JSON or choose a UTF-8 JSON or .amsapp file up to 6 KiB. This first
-format accepts only built-in views. It rejects extra fields. Publishers and
+format accepts only the four bundled views. It rejects extra fields. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
 There is no executable plugin loader, automatic update or download on open.
+
+Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
+or `binary` and `server` to a boolean. Use `url` for a standalone website.
+Use `program` for the native program’s display name. With a server, optional
+`alternative: true` offers the other client too. Optional `routes` lists Chat
+link names. Server and folder references live on the installation or
+invitation, separate from the definition.
+
+The browser receives the selected route as a fragment such as `#cue/break`.
+The desktop picker stores the selected executable and its SHA-256 digest
+locally. Changed files require a new choice. The launcher uses no shell
+or app-supplied arguments. It sets `AMS_SERVICE_URL` for a mapped or hosted
+service (`http`, `https` or `tcp` on 127.0.0.1) and `AMS_APP_LINK` for the
+route, such as `cue/break`. A client that ignores these variables can use
+the endpoint shown in AMS for manual configuration. Native programs run
+with the user’s OS access. Revoking an AMS choice does not stop a process
+already running. Only select installed software you trust.
+
+The following checklist uses the original AMS-rendered view.
 
 ```json
 {
@@ -230,7 +314,7 @@ The `main-if-open` preference uses the visible main window or opens a separate
 one when hidden. Services also follows this rule from the tray. Performance
 uses its own native window. Browsers and phones keep a single main view.
 
-Overview defaults to Recent and Needs attention enabled. A checklist reports
+Home defaults to Recent and Needs attention enabled. A checklist reports
 incomplete items, a service reports missing or unavailable hosts, and a room
 has no background alerts. AMS supplies live counts and status. Quick access
 uses the large label for the Spotlight lead slot and Grid, and the small

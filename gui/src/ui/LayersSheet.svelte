@@ -101,7 +101,7 @@
         <div class="questions">
           <details>
             <summary>How do I add a computer on the same network? <span aria-hidden="true"></span></summary>
-            <p>On the new computer, choose <strong>Join my fleet</strong> and make it claimable. On the computer you already own, choose <strong>Add device</strong> in Overview, then <strong>Other device</strong>. Check the name before you claim it. <button class="guide-link inline" onclick={openSetup}>Open Fleet setup</button></p>
+            <p>On the new computer, choose <strong>Join my fleet</strong> and make it claimable. On the computer you already own, choose <strong>Add device</strong> in Home, then <strong>Other device</strong>. Check the name before you claim it. <button class="guide-link inline" onclick={openSetup}>Open Fleet setup</button></p>
           </details>
           <details>
             <summary>What do the connection servers do? <span aria-hidden="true"></span></summary>

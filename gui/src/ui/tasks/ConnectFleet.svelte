@@ -100,7 +100,7 @@
     <button class="btn primary" onclick={() => { dialog.close(); proceed(id); }}>{caption}</button>
   {:else}
     {#if !app.direct.requests.length}
-      <p>Ask for the nine digits on their Overview or Support screen. This won’t start a support session.</p>
+      <p>Ask for the nine digits on their Home or Support screen. This won’t start a support session.</p>
       <form onsubmit={e => {
         e.preventDefault();
         if (canConnect && digits.length === 9 && digits !== number.raw) void act({ action: "invite", number: digits });

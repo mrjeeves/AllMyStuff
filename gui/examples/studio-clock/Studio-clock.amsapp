@@ -1,0 +1,21 @@
+{
+  "format": "ams.app/v1",
+  "id": "studio.clock",
+  "name": "Studio clock",
+  "publisher": "AMS examples",
+  "description": "Start a countdown for a recording or a break. Open a saved cue directly from Chat.",
+  "view": "connection",
+  "client": {
+    "kind": "browser",
+    "server": true,
+    "alternative": true,
+    "program": "Studio Clock",
+    "routes": [
+      "cue"
+    ]
+  },
+  "overview": {
+    "small": "Open clock",
+    "large": "Choose a cue and start a studio countdown."
+  }
+}

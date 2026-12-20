@@ -1,23 +1,47 @@
 <script lang="ts">
+  import type { Item } from "./catalog";
+  import { untrack } from "svelte";
+  import { app } from "../../store.svelte";
+  import { siteIsWeb } from "../../types";
   import type { Snippet } from "svelte";
-  import { readInstallation, type Binding, type Installation } from "../../fleet-apps";
+  import { readInstallation, type FolderRef, type Binding, type Installation } from "../../fleet-apps";
   import AppHelp from "./AppHelp.svelte";
   import AppIcon from "./AppIcon.svelte";
 
   let {
+    initialService,
     review,
     reviewing,
     chooseServer,
+    chooseFolder,
+    folder,
     binding,
     fleet,
   }: {
+    initialService?: Item;
     review: (entry: Installation) => void;
     reviewing: boolean;
     chooseServer: Snippet;
+    chooseFolder: Snippet;
+    folder?: FolderRef;
     binding?: Binding;
     fleet: boolean;
   } = $props();
   const templates = $derived([
+    { id: "browser", title: "Browser", description: "Open a secure website.", placeholder: "Project dashboard" },
+    { id: "binary", title: "Binary", description: "Use an installed program.", placeholder: "Photo editor" },
+    {
+      id: "browser-server",
+      title: "Browser client + binary server",
+      description: "Open a service in a browser.",
+      placeholder: "Studio library",
+    },
+    {
+      id: "binary-server",
+      title: "Binary client + binary server",
+      description: "Connect a local program to a service.",
+      placeholder: "Studio player",
+    },
     {
       id: "checklist",
       title: fleet ? "Shared checklist" : "Checklist",
@@ -37,10 +61,24 @@
       placeholder: "Studio lounge",
     },
   ] as const);
-  let kind = $state<(typeof templates)[number]["id"]>("checklist");
+  const initial = untrack(() => initialService);
+  const site =
+    initial?.site ?? (initial?.portId ? app.myExposedSites.find((s) => s.id === initial.portId) : undefined);
+  let kind = $state<(typeof templates)[number]["id"]>(
+    initial ? (site && siteIsWeb(site) ? "browser-server" : "binary-server") : "browser"
+  );
+  let program = $state(""),
+    url = $state(""),
+    links = $state(""),
+    alternative = $state(false);
+  const connected = $derived(kind === "browser-server" || kind === "binary-server");
+  const browser = $derived(kind === "browser" || kind === "browser-server");
+  const custom = $derived(browser || kind === "binary" || kind === "binary-server");
+  const needsProgram = $derived(!browser || (connected && alternative));
   const template = $derived(templates.find((t) => t.id === kind)!);
   const id = "local." + crypto.randomUUID();
-  let name = $state(""),
+  let linkId = $state("");
+  let name = $state(initial?.title.slice(0, 48) ?? ""),
     signal = $state(""),
     stun = $state(""),
     problem = $state("");
@@ -50,7 +88,7 @@
     expanded = $state(false);
 
   function prepare() {
-    if (kind === "service" && !binding) {
+    if ((connected || kind === "service") && !binding) {
       problem = "Choose a service exposed to your fleet first.";
       return;
     }
@@ -58,14 +96,30 @@
       const entry = readInstallation({
         source: "own",
         mode: "hubs",
-        binding: kind === "service" ? binding : undefined,
+        binding: connected || kind === "service" ? binding : undefined,
+        folder: custom ? folder : undefined,
         app: {
           format: "ams.app/v1",
-          id,
+          id: custom && links.trim() && linkId.trim() ? linkId.trim() : id,
           name,
-          view: kind,
-          description:
-            kind === "checklist" ? "Shared checklist" : kind === "room" ? "Public room" : "Fleet service",
+          view: custom ? "connection" : kind,
+          client: custom
+            ? {
+                kind: browser ? "browser" : "binary",
+                server: connected,
+                alternative: connected && alternative ? true : undefined,
+                url: kind === "browser" ? url : undefined,
+                program: needsProgram ? program : undefined,
+                routes: links.trim() ? links.split(",").map((l) => l.trim()) : undefined,
+              }
+            : undefined,
+          description: custom
+            ? template.title
+            : kind === "checklist"
+              ? "Shared checklist"
+              : kind === "room"
+                ? "Public room"
+                : "Fleet service",
           requests: {
             ...(askFleet ? { "fleet.name": "Show which fleet this app belongs to." } : {}),
             ...(askDevice ? { "device.name": "Show which device you are using." } : {}),
@@ -99,8 +153,9 @@
     <fieldset>
       <legend>What do you want to create?</legend>
       <div class="templates">
-        {#each templates as option}
-          <label class:selected={kind === option.id}>
+        {#each templates as option, i}
+          {#if i === 4}<strong class="divider">Or start with an AMS template</strong>{/if}
+          <label class:selected={kind === option.id} class:preset={i >= 4} title={option.description}>
             <input
               type="radio"
               name="template"
@@ -109,7 +164,7 @@
               value={option.id}
               bind:group={kind}
             />
-            <AppIcon id={option.id} size={38} />
+            <AppIcon id={option.id} size={32} />
             <span
               ><strong>{option.title}</strong><small id={"template-" + option.id}>{option.description}</small
               ></span
@@ -119,7 +174,56 @@
       </div>
     </fieldset>
     <label>App name<input required maxlength="48" bind:value={name} placeholder={template.placeholder} /></label>
-    {#if kind === "service"}
+    {#if custom}
+      {#if kind === "browser"}
+        <AppHelp
+          label="the website"
+          tip="Use an HTTPS address without a login, query string or fragment. AMS opens the website in your browser."
+          ><label
+            >Website<input required maxlength="512" bind:value={url} placeholder="https://example.org" /></label
+          ></AppHelp
+        >
+      {/if}
+      {#if connected}
+        {@render chooseServer()}
+        <AppHelp
+          label="another client"
+          tip="Offer both clients for the same service. Each device can remember which one to use. The service must also have a web interface."
+        >
+          <label class="check"
+            ><input type="checkbox" bind:checked={alternative} />{browser
+              ? "Also offer a native client"
+              : "Also offer a browser client"}</label
+          >
+        </AppHelp>
+      {/if}
+      {#if needsProgram}
+        <AppHelp
+          label="the program"
+          tip="Only the display name is shared. Each user chooses a trusted program on their computer before they can launch it."
+        >
+          <label
+            >Program name<input required maxlength="64" bind:value={program} placeholder="Studio Player" /></label
+          >
+        </AppHelp>
+      {/if}
+      {@render chooseFolder()}
+      <AppHelp
+        label="Chat links"
+        tip="List the link names your app understands, separated by commas. For example, album lets Chat open a link to album/42. The browser receives a URL fragment and native clients receive AMS_APP_LINK."
+      >
+        <label>Chat links (optional)<input maxlength="270" bind:value={links} placeholder="album, track" /></label
+        >
+      </AppHelp>
+      {#if links.trim()}
+        <AppHelp
+          label="the link ID"
+          tip="If the app already makes Chat links, enter its published ID. Otherwise AMS creates a unique ID. Everyone who opens a link needs an installed app with that ID."
+        >
+          <label>App ID for links (optional)<input maxlength="80" bind:value={linkId} placeholder={id} /></label>
+        </AppHelp>
+      {/if}
+    {:else if kind === "service"}
       {@render chooseServer()}
     {:else if kind === "room"}
       <AppHelp
@@ -173,8 +277,11 @@
     <button
       type="submit"
       class="btn primary"
-      disabled={!name.trim() || (kind === "room" && !signal.trim()) || (kind === "service" && !binding)}
-      >Review app</button
+      disabled={!name.trim() ||
+        (kind === "room" && !signal.trim()) ||
+        ((connected || kind === "service") && !binding) ||
+        (kind === "browser" && !url.trim()) ||
+        (custom && needsProgram && !program.trim())}>Review app</button
     >
   </form>
 {/if}
@@ -190,8 +297,18 @@
     padding: 0;
     margin-bottom: 0.75em;
   }
+  .divider {
+    grid-column: 1/-1;
+    margin: 0.5em 0 0.2em;
+    font-size: 0.92em;
+    color: var(--ink-soft);
+  }
+  .templates label.preset:last-child {
+    grid-column: 1/-1;
+  }
   .templates {
     display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5em;
     margin-bottom: 1rem;
   }
@@ -204,8 +321,8 @@
     border: 1px solid var(--line);
     border-radius: 0.9em;
     margin: 0;
-    padding: 0.75em;
-    gap: 0.8em;
+    padding: 0.65em;
+    gap: 0.6em;
     cursor: pointer;
   }
   .templates label::after {
@@ -291,7 +408,10 @@
   .check input {
     flex-shrink: 0;
   }
-  @media (max-width: 480px) {
+  @media (max-width: 570px) {
+    .templates {
+      grid-template-columns: 1fr;
+    }
     .templates label {
       font-size: 0.95em;
       gap: 0.65em;

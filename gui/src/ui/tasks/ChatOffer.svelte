@@ -36,6 +36,7 @@
   <div class="row"><strong>Send to {conversation.title}</strong><button class="btn small" onclick={close}>Cancel</button></div>
   <p>From {local}</p>
   <div class="choices">
+    <button onclick={()=>{close();app.openTask("apps","share",conversation.key);}}><Icon name="apps"/>App</button>
     {#each Object.entries(resourceKinds).filter(([id])=>!app.browserWorkspace || ["device","screen","support"].includes(id)) as [id,entry]}
       <button aria-pressed={id===kind} onclick={()=>{kind=id as ResourceKind;item=error="";}}><Icon name={entry.icon}/>{entry.title}</button>
     {/each}

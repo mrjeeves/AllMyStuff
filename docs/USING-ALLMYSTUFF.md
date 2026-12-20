@@ -37,8 +37,8 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 ## The main view
 
-The sidebar has **Overview**, **Apps**, **Devices** and **Sharing**. Press **/**
-on Overview to search. At the bottom, hover over **Networking** for quick
+The sidebar has **Home**, **Apps**, **Devices** and **Sharing**. Press **/**
+on Home to search. At the bottom, hover over **Networking** for quick
 mesh switches or open **This Device** to rename this computer and check its connections.
 
 Open **Apps** to see built-in and installed apps on the same pages. Swipe
@@ -52,16 +52,17 @@ use the title bar’s **Back** button to return.
 
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
-Choose **Background** to preview a preset or photo. Groups and the Apps
-background follow your fleet.
+In Apps, choose **Background** to preview a preset or photo for all of
+AllMyStuff. Groups and the background follow your fleet.
 
 In **Settings → Apps**, pick an app to change its settings or review access.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-Choose **Create app** to start a checklist, attach a service or create a
-public chat room. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
-or paste an invitation. Both let you choose access on this device before
+Choose **Create app** to connect a website, installed program or service,
+or start from a checklist, service client or public room template. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
+or paste an invitation. You can also send an app or an item link in Chat.
+Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
@@ -158,7 +159,7 @@ Keep the PC and phone open together. The first QR code opens the web app.
 The second links your phone to your fleet and should stay private.
 
 1. **On the PC**, choose **Start a fleet** during setup. If you already have
-   a fleet, open **Overview → Add device → Phone or tablet** on an owner or manager device.
+   a fleet, open **Home → Add device → Phone or tablet** on an owner or manager device.
    Select **iPhone** (also for iPad) or **Android** to see the right install steps.
 2. **On the phone**, scan the first code with your camera or open
    [allmystuff.works/app](https://allmystuff.works/app/). Choose **Add to
@@ -196,7 +197,7 @@ its data. Closing the app ends live sessions.
 ## Add a computer to your fleet
 
 On an owner or manager device, open **Add device → Other device** from
-Overview or Remote control. Leave the discovery window open while you set
+Home or Remote control. Leave the discovery window open while you set
 up the new computer. If you don't have a fleet, claiming the first device
 creates one. **Start with just this computer** lets you create it now.
 
@@ -209,7 +210,7 @@ Open **Set up the other device** for the download link and illustrated steps.
    **Make claimable** on its own card in **Devices**.
 4. Back in the guide, choose **Review** beside the new computer, verify the
    name and destination fleet, then choose **Claim**. You can also start the
-   review from **Overview → Needs attention**.
+   review from **Home → Needs attention**.
 
 If you’re claiming from a browser, Wi-Fi alone won’t show nearby computers.
 Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
@@ -233,7 +234,7 @@ mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
    trust everyone who can join.
 2. Choose **Offer for 5 minutes**. The offer ends after one claim or five
    minutes. Choose **Stop offering** in Fleet settings to end it early.
-3. On the other computer, select the device under **Overview → Needs
+3. On the other computer, select the device under **Home → Needs
    attention** and choose **Claim**. If prompted, verify the name and
    choose **Allow once and claim**.
 
@@ -428,7 +429,7 @@ amst Studio-PC --attach term-3
 
 On the computer you want to reach, open the desktop app and choose
 **Settings → Always On** or select the **Always On** reminder on
-**Tasks → Overview**. If both the service and app startup are off, the
+**Tasks → Home**. If both the service and app startup are off, the
 default Agents tile turns into a red Always On reminder. Yellow means part
 of the setup needs attention. Agents returns when both options are on.
 
@@ -595,7 +596,7 @@ destroying later history. History defaults to 30 days, keeps current files
 first, and uses available allocated space beyond the retention target when it
 can.
 
-If protected space runs low, look under **Overview → Needs attention** or
+If protected space runs low, look under **Home → Needs attention** or
 open **Files & drives → Browse**. Choose **Manage storage** to review
 contributions and copy settings. **Dismiss** hides the current warning
 on this device. A changed warning or a recurrence after recovery can
@@ -657,7 +658,7 @@ in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
 Disconnected drives stay listed in **Drives**. To see an alert for a specific
 mapping, open **Manage** (the gear on a mounted drive) and turn on **Notify
 when offline**. This is off by default and applies only to this computer.
-The alert appears under **Overview → Needs attention** and clears when the
+The alert appears under **Home → Needs attention** and clears when the
 drive reconnects.
 
 Use **Refresh mapping** on a mapped drive to retry the connection without
@@ -773,7 +774,7 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
   can find one another. Access comes from fleet membership, a share, a call,
   or support consent.
 - **Fleet** is the private mesh for your personal devices to find each other
-  across venues. Use **Overview → Add device** to claim another computer.
+  across venues. Use **Home → Add device** to claim another computer.
 
 **Venues & meshes** lists each mesh under every venue. Local discovery
 stays separate. A venue switch pauses discovery there on this device
@@ -1026,7 +1027,7 @@ paired a tab instead, you may need to link the Home Screen app separately.
 
 1. Keep a trusted fleet computer online with [Always On](#always-on)
    running so it can receive Chat when its desktop window is closed.
-2. In the web app, open **Overview → Notifications** or **Settings →
+2. In the web app, open **Home → Notifications** or **Settings →
    Notifications**. Enable notifications and allow the browser or system
    prompt. If you previously blocked alerts, allow them in system or
    browser settings first.

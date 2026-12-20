@@ -19,7 +19,7 @@ function workspaceStorage(mode, feature) {
   };
 }
 
-test("0.4.2 resets every previous view to Tasks Overview only once", () => {
+test("0.4.2 resets every previous view to Tasks Home only once", () => {
   for (const mode of [undefined, "normal", "files", "features", "advanced", "devices", "tasks"]) {
     for (const task of ["performance", "drives", "support", "files", "rooms"]) {
       const storage = workspaceStorage(mode, "agents");
@@ -250,7 +250,7 @@ test("four displays use the host's two-by-two positions, preserving selection or
   assert.equal(screenLayout(screens.map(() => ({}))), null);
 });
 
-test("Apps follows Overview and Devices remains restorable", () => {
+test("Apps follows Home and Devices remains restorable", () => {
   assert.deepEqual(primaryTasks, ["home", "apps", "devices", "sharing"]);
   const storage = workspaceStorage();
   saveWorkspace(storage, "tasks", "devices");

@@ -14,6 +14,41 @@ import {
 } from "./app-permissions.ts";
 import { readInstallation, parsePackage, sharePackage, readApp } from "./fleet-apps.ts";
 
+test("server, program and folder decisions are separate and scoped to the installation", () => {
+  const r = readInstallation({
+    app: {
+      format: "ams.app/v1",
+      name: "Clock",
+      id: "studio.clock",
+      view: "connection",
+      client: { kind: "binary", server: true, program: "Clock", alternative: true },
+    },
+    mode: "hubs",
+    source: "own",
+    instance: "11111111-2222-3333-4444-aaaaaaaaaaaa",
+    binding: { host: "studio", site: "tcp:5489" },
+    folder: { host: "studio", id: "exports" },
+  });
+  assert.deepEqual(appRequests(r, true), ["service.use", "binary.launch", "folder.use"]);
+  const key = subject(r, "here", "ours");
+  const prefs = { mode: "ask", choices: [] };
+  const rows = startReview(appRequests(r, true), prefs, true);
+  rows[0].answer = "Allow";
+  rows[1].answer = "Block";
+  prefs.choices = reviewChoices(prefs, r, key, rows).saved;
+  assert.equal(decision(prefs, r, key, "service.use"), "allow");
+  assert.equal(decision(prefs, r, key, "binary.launch"), "deny");
+  assert.equal(decision(prefs, r, key, "folder.use"), "ask");
+  const changed = { ...r, folder: { ...r.folder, id: "other" } };
+  assert.equal(matchesReview(r, changed, r.instance), false);
+  assert.equal(decision(prefs, changed, subject(changed, "here", "ours"), "service.use"), "ask");
+  assert.deepEqual(appRequests(parsePackage(JSON.stringify(sharePackage(r, "hosted"))), true), [
+    "service.use",
+    "folder.use",
+  ]);
+  assert.deepEqual(appRequests(parsePackage(JSON.stringify(sharePackage(r, "copy"))), true), ["binary.launch"]);
+});
+
 test("remembered permission terms use calendar months, including month ends and leap years", () => {
   assert.equal(durationOf(undefined), 6);
   assert.deepEqual(

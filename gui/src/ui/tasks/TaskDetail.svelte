@@ -92,6 +92,9 @@
       <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
     </div>
   {:else if item.page === "sites"}
+    {#if item.filter === "Hosted" || (item.site && node && app.isMyDevice(node.id))}
+      <div class="buttons"><button class="btn small" onclick={() => app.openTask("apps", "create-service", item.key)}>Create app from service</button></div>
+    {/if}
     {#if app.browserWorkspace}
       {#if node && item.site?.scheme === "http"}
         {#key item.key}<ServicePreview {node} site={item.site} />{/key}

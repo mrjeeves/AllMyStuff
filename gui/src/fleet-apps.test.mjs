@@ -3,14 +3,113 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { serve } from "../examples/app-rooms/server.mjs";
-import { readApp, parsePackage, readInstallation, sharePackage, neighbors, modes } from "./fleet-apps.ts";
+import {
+  appLink,
+  readLink,
+  chatInvitation,
+  readChatInvitation,
+  offersBrowser,
+  offersBinary,
+  usesServer,
+  readApp,
+  parsePackage,
+  readInstallation,
+  sharePackage,
+  neighbors,
+  modes,
+} from "./fleet-apps.ts";
 
 const app = { format: "ams.app/v1", id: "studio.notes", name: "Notes", view: "checklist" };
 const room = { ...app, view: "room", signal: "wss://rooms.example.org" };
 const binding = { host: "device", site: "tcp:3000" };
 const parse = (value) => parsePackage(JSON.stringify(value));
+const web = { kind: "browser", server: false, url: "https://studio.example.org/start" };
+const dual = { kind: "binary", server: true, alternative: true, program: "Clock", routes: ["cue", "show"] };
+const connection = (client) => ({ ...app, view: "connection", client });
+const folder = { host: "device", id: "f12" };
+const clock = readInstallation({ app: connection(dual), source: "own", mode: "hubs", binding, folder });
 
-test("a user app declares its desktop placement and Overview contributions", () => {
+test("four launch combinations and a device-selectable second client round trip", () => {
+  for (const client of [
+    web,
+    { kind: "binary", program: "Clock", server: false },
+    { kind: "browser", server: true },
+    { ...dual, alternative: undefined },
+    dual,
+  ]) {
+    const entry = parse(connection(client));
+    assert.equal(usesServer(entry.app), client.server);
+    assert.equal(offersBrowser(entry), client.kind === "browser" || !!client.alternative);
+    assert.equal(offersBinary(entry), client.kind === "binary");
+    assert.deepEqual(readInstallation(JSON.parse(JSON.stringify(entry))), entry);
+    assert.throws(() => sharePackage(entry, "hosted"));
+  }
+  assert.equal(offersBinary(parse(sharePackage(clock, "hosted"))), false);
+  const onlyNative = { ...clock, app: readApp(connection({ ...dual, alternative: undefined })) };
+  assert.throws(() => sharePackage(onlyNative, "hosted"));
+  assert.throws(() => parse({ ...sharePackage(onlyNative, "client"), type: "hosted" }));
+});
+test("invites use exact resource references and cannot smuggle grants, paths or commands", () => {
+  for (const type of ["hosted", "client", "copy"]) {
+    const invite = sharePackage(clock, type);
+    const msg = chatInvitation(invite);
+    const result = readChatInvitation(msg);
+    assert.deepEqual(result, parse(invite));
+    assert.deepEqual(result.binding, type === "copy" ? undefined : binding);
+    assert.deepEqual(result.folder, type === "copy" ? undefined : folder);
+    assert.equal(readChatInvitation(msg.replace("AMS app · Notes", "AMS app · Other")), undefined);
+    assert.equal(readChatInvitation(msg + "!"), undefined);
+    assert.throws(() => parse({ ...invite, folder: { ...folder, path: "/etc" } }));
+    assert.throws(() => parse({ ...invite, folder: { ...folder, id: "../outside" } }));
+    assert.throws(() => parse({ ...invite, allowed: true }));
+  }
+  assert.throws(() => parse({ ...sharePackage(clock, "copy"), folder }));
+  const local = { ...clock, app: readApp(connection(web)), binding: undefined };
+  assert.deepEqual(parse(sharePackage(local, "client")).folder, folder);
+  assert.throws(() => parse({ ...sharePackage(local, "client"), binding }));
+  assert.throws(() => parse({ ...sharePackage(clock, "client"), binding: undefined }));
+});
+test("connection decoder accepts no executable, injected endpoint or privileged website", () => {
+  for (const client of [
+    { ...dual, path: "C:/app" },
+    { ...dual, args: ["open"] },
+    { ...dual, url: web.url },
+    { ...dual, program: "../script" },
+    { ...web, server: "false" },
+    { ...web, alternative: true },
+    { ...dual, routes: ["cue", "cue"] },
+    { ...dual, routes: ["../item"] },
+    { ...dual, routes: ["open", ""] },
+  ]) {
+    assert.throws(() => parse(connection(client)));
+  }
+  for (const url of [
+    "javascript:alert(1)",
+    "file:///etc/passwd",
+    "http://example.org",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://printer.local",
+    "https://user@example.org",
+    "https://example.org?a=b",
+    "https://example.org/#login",
+  ]) {
+    assert.throws(() => parse(connection({ ...web, url })));
+  }
+  assert.throws(() => parse({ ...app, client: web }));
+});
+test("Chat routes bind only to the installed ID and declared name, with one opaque item", () => {
+  const link = appLink(clock.app, "cue", "break");
+  assert.deepEqual(readLink(link, clock.app), { id: "studio.notes", path: "cue/break" });
+  assert.equal(readLink(link, app), undefined);
+  assert.equal(readLink(link, { ...clock.app, id: "other" }), undefined);
+  assert.equal(appLink(clock.app, "delete", "one"), "");
+  for (const suffix of ["?cmd=run", "#fragment", "/extra", "%2Fetc", "\\x", "..", " "])
+    assert.equal(readLink(link + suffix, clock.app), undefined);
+  assert.equal(appLink(clock.app, "cue", "a".repeat(81)), "");
+});
+
+test("a user app declares its desktop placement and Home contributions", () => {
   const a = parse({
     ...app,
     desktop: "main-if-open",

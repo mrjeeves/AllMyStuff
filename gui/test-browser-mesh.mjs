@@ -79,14 +79,14 @@ test("mobile Networking opens the picker first, then the page from either button
   await networking.tap();
   await heading.waitFor();
   assert.equal(await menu.count(),0);
-  await button("Overview").tap();
+  await button("Home").tap();
   await networking.tap();
   await manage.tap();
   await heading.waitFor();
   assert.equal(await menu.count(),0);
 });
 
-test("phone naming fits above the keyboard and resumes at Link after leaving Overview", async t => {
+test("phone naming fits above the keyboard and resumes at Link after leaving Home", async t => {
   const { page, button } = await homeScreen(t, { skipSetup: false });
   page.setDefaultTimeout(8000);
   const setup = page.getByRole("region", { name: "Set up AllMyStuff" });

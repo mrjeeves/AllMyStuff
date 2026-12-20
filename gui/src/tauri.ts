@@ -1607,6 +1607,14 @@ export function appWindowTarget(): string | null {
   return isTauri() && !isMobile() ? new URLSearchParams(window.location.search).get("ams-app") : null;
 }
 
+export type AppProgram = { path: string; digest: string };
+export function localClient(request: {
+  subject: string; action: "choose" | "read" | "forget" | "launch";
+  port?: number; scheme?: string; route?: string; expected?: string;
+}) {
+  return requiredInvoke<AppProgram | null>("local_client", request);
+}
+
 export function launchAppView(page: string, filter?: string, selected?: string, inline = false) {
   return requiredInvoke<void>("launch_app_view", { page, filter, selected, inline });
 }

@@ -51,14 +51,14 @@
 >
 <dialog
   bind:this={dialog}
-  aria-label="Apps background"
+  aria-label="AllMyStuff background"
   onclose={() => {
     revision++;
     busy = false;
     draft = { preset: "Default" };
   }}
 >
-  <h2>Apps background</h2>
+  <h2>AllMyStuff background</h2>
   <div class="preview"><AppWallpaper value={draft} /></div>
   <div class="options">
     {#each backgrounds as preset}
@@ -85,7 +85,7 @@
     ><Icon name="photos" size={16} />Choose photo</button
   >
   <p>
-    {fleet ? "Applies to Apps on every device in this fleet." : "Applies to Apps on this device."}
+    {fleet ? "Use this background throughout AllMyStuff on every device in this fleet." : "Use this background throughout AllMyStuff on this device."}
     {#if "photo" in draft}
       {fleet
         ? "Your fleet receives a resized copy without the original file name or photo metadata."

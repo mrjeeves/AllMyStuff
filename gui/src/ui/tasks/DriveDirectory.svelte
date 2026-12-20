@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { app } from "../../store.svelte";
+  import { app, canonicalNodeId } from "../../store.svelte";
   import type { FilesDriveList } from "../../files-drive-list.svelte";
   import { mappedDrivePath } from "../../files-mapped-drives";
   import { fleetGroupForDevice, fleetGroupForDeviceId } from "../../fleet-groups";
@@ -10,6 +10,13 @@
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Icon from "./Icon.svelte";
 
+  function appFolder(item:Item) {
+    if(item.folderId && item.node)return canonicalNodeId(item.node.id)+":"+item.folderId;
+    if(!item.partner || !item.grant)return;
+    const cap=app.sharedDriveGrants.find(({person,grant})=>person.id===item.partner && grant.id===item.grant)?.grant.capability;
+    const [host,id]=cap?.split(":folder:")??[];
+    return host && id ? canonicalNodeId(host)+":"+id : undefined;
+  }
   let { items, drives, remember, browse, onShare, query = $bindable(""), expanded = $bindable(""), filter = $bindable("All") }: {
     items: Item[];
     drives: FilesDriveList;
@@ -159,6 +166,7 @@
                   {/if}
                 </button>
               {:else}
+                {@const folderKey=appFolder(item)}
                 <article class:expanded={isOpen}>
                   <div class="line">
                     <button class="primary-action" title={item.detail} disabled={!item.directory && !item.partner && !manageable}
@@ -173,6 +181,9 @@
                         <span class="link">{item.directory ? "Open" : item.partner ? "View share" : isOpen ? "Close" : app.browserWorkspace ? "Browse" : item.node ? "Map" : "Manage"}</span>
                       {/if}
                     </button>
+                    {#if folderKey}
+                      <button class="icon" title="Create app with folder" aria-label={"Create app with " + item.title} onclick={() => app.openTask("apps","create-folder",folderKey)}><Icon name="apps" size={16}/></button>
+                    {/if}
                     {#if item.open}
                       <button class="icon" title="Browse remote files" aria-label={"Browse " + item.title} onclick={() => open(item)}><Icon name="popout" size={16}/></button>
                     {/if}
@@ -201,7 +212,7 @@
                               <label class="notify">
                                 <input type="checkbox" checked={app.offlineDriveAlerts.has(drive.id)}
                                   onchange={event => app.setDriveOfflineAlert(drive.id, event.currentTarget.checked)} />
-                                <span>Notify when offline<small>Show in Needs attention on this computer’s Overview.</small></span>
+                                <span>Notify when offline<small>Show in Needs attention on this computer’s Home.</small></span>
                               </label>
                             {/if}
                             <button class="btn small danger" onclick={() => confirm = item.key}>Unmap drive</button>

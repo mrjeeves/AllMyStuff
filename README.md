@@ -65,7 +65,7 @@ startup file or Windows user `PATH`. Review the [Unix](scripts/install.sh) or
 
 ## Connect your browser
 
-1. On your computer, choose **Start a fleet** during setup or **Overview → Add device → Phone or tablet** in an existing fleet.
+1. On your computer, choose **Start a fleet** during setup or **Home → Add device → Phone or tablet** in an existing fleet.
 2. On your phone, open [allmystuff.works/app](https://allmystuff.works/app/). If you want a Home Screen icon, add it and open it **before pairing**. A browser tab can have a separate identity.
 3. Follow the [pairing steps](docs/USING-ALLMYSTUFF.md#connect-a-phone). Scan the private PC code inside AllMyStuff, then enter the six digits from the phone on your computer.
 

@@ -161,6 +161,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -174,6 +175,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trash",
+ "uuid",
  "windows 0.61.3",
  "windows-sys 0.60.2",
 ]

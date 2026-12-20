@@ -37,7 +37,7 @@ async function access(options: {key?: string; image?: Blob; limits?: PreviewLimi
   const update = async () => {
     const limits: PreviewLimits = options.limits ?? await read(preferences.get("limits")) ?? {count:100, mib:384, days:7};
     if (options.limits) preferences.put(limits, "limits");
-    if (image && key) {
+    if (image && key && image.size <= limits.mib * 1048576 && limits.count > 0) {
       images.put(image, key);
       index.put({key, bytes:image.size, accessed:now}, key);
     }
@@ -70,7 +70,7 @@ export async function browserPreviewSettings(limits?: PreviewLimits, clear?: boo
 }
 
 // Private mode and quota exhaustion must not break opening or saving.
-export async function browserPhoto(key:string, image?:Blob) {
+export async function browserMedia(key:string, image?:Blob) {
   try { return (await access({key, image})).hit; }
   catch { return undefined; }
 }

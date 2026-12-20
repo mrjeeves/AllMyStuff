@@ -158,14 +158,18 @@ dependencies = [
  "ed25519-dalek",
  "myownmesh",
  "myownmesh-core",
+ "parking_lot",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
  "tauri-plugin-shell",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

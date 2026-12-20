@@ -13,7 +13,7 @@
   let busy = $state(false);
   let error = $state("");
   const fields = [
-    {key:"count", label:"Photos", options:[10,25,50,100,200,500,1000], unit:""},
+    {key:"count", label:app.browserWorkspace ? "Files" : "Photos", options:[10,25,50,100,200,500,1000], unit:""},
     {key:"mib", label:"Space", options:[64,128,256,384,512,1024,2048,4096], unit:" MiB"},
     {key:"days", label:"Keep for", options:[1,3,7,14,30,60,90], unit:" days"},
   ] as const;
@@ -54,10 +54,10 @@
     </label>
   {/if}
   <div class="row divider">
-    <strong>Photo preview cache</strong>
-    {#if cache}<span role="status">{cache.count} {cache.count === 1 ? "photo" : "photos"} · {humanBytes(cache.bytes)}</span>{/if}
+    <strong>{app.browserWorkspace ? "Media" : "Photo"} preview cache</strong>
+    {#if cache}<span role="status">{cache.count} {cache.count === 1 ? "file" : "files"} · {humanBytes(cache.bytes)}</span>{/if}
   </div>
-  <p>Enlarging a photo keeps a temporary copy here. Download reuses it. Older previews go first when either limit is reached.</p>
+  <p>{app.browserWorkspace ? "This browser keeps temporary copies of enlarged photos and downloaded videos." : "Enlarging a photo keeps a temporary copy here."} Download reuses it. Older previews go first when either limit is reached.</p>
   {#if cache}
     <div class="limits">
       {#each fields as field}

@@ -5,6 +5,8 @@
   import type { ChatLine, Conversation } from "../../chat";
   import { chatDestination } from "../../chat-previews";
   import { humanBytes } from "../../types";
+  import ChatVideo from "./ChatVideo.svelte";
+  import { videoMime } from "../../chat-video";
   import ChatImageViewer from "./ChatImageViewer.svelte";
   import { fleetfilesMaterialize, localFileOpen, chatImage } from "../../tauri";
   let { line, conversation, large = false }: {line:ChatLine;conversation:Conversation;large?:boolean} = $props();
@@ -33,6 +35,28 @@
   let busy = $state(false);
   let error = $state("");
 
+  const video = $derived(videoMime(line.attachment?.name ?? ""));
+  const removed = $derived(!!line.removed);
+  let watching = $state(false);
+  let videoBody = $state.raw<Blob>();
+  let videoUrl = $state("");
+  const playing = $derived(!!video && watching &&
+    (app.browserWorkspace ? !!videoUrl : home || saved?.state === "done"));
+  $effect(() => {
+    // A history refresh can replace the line object during playback.
+    // Only a new file, withdrawal or closing the player retires its URL.
+    if (!videoBody || removed) return;
+    const url = URL.createObjectURL(videoBody.slice(0, videoBody.size, video));
+    videoUrl = url;
+    return () => {
+      URL.revokeObjectURL(url);
+      videoUrl = "";
+    };
+  });
+  function closeVideo() {
+    watching = false;
+    videoBody = undefined;
+  }
   let expanded = $state(false);
   let viewing = $state(false);
   let original = $state("");
@@ -132,7 +156,7 @@
     };
   });
 
-  async function open(){
+  async function open(watch = false){
     const file=line.attachment;
     if(!file || busy || line.removed)return;
     busy=true;error="";
@@ -141,7 +165,13 @@
         const download=browserCommand("chat_attachment");
         if(!download)throw Error("Chat is starting.");
         controller=new AbortController();done=0;
-        await download({id:line.id,peer:host,signal:controller.signal,progress:(n:number)=>done=n});
+        const body=await download({id:line.id,peer:host,signal:controller.signal,preview:watch,progress:(n:number)=>done=n});
+        if(video && body instanceof Blob && !line.removed){
+          videoBody=body;
+          watching=true;
+        }
+      }else if(watch && video && (home || saved?.state==="done")){
+        watching=true;
       }else if(home){
         const result=await fleetfilesMaterialize("Desktop/Attachments/"+line.id+"--"+file.name);
         if(!result.path) throw Error("This attachment isn’t available in Fleetfiles yet.");
@@ -151,6 +181,7 @@
         const folder = await chatDestination();
         if (folder === null || line.removed) return;
         if (preview?.state !== "done") usingPreview = false;
+        if(video) watching=true;
         await app.downloadSharedFile(host,{token,name:file.name,size:file.size},
           file.preview && imageType(file.name) && file.size <= maxPhoto ? "save" : undefined, folder);
       }
@@ -187,11 +218,13 @@
 {/snippet}
 {#if line.attachment}
   {@const file=line.attachment}
-  {#if line.removed}
+  {#if removed}
     <small>Attachment removed · {file.name}</small>
   {:else}
-    <div class="card" class:expanded={large || expanded}>
-      {#if file.preview}
+    <div class="card" class:expanded={large || expanded || playing} class:playing>
+      {#if playing}
+        <ChatVideo id={line.id} {file} path={saved?.state==="done" ? saved.note : undefined} source={videoUrl}/>
+      {:else if file.preview && !video}
         <button class="thumbnail" aria-label={large ? "Enlarge image" : expanded ? "Collapse image preview" : "Expand image preview"}
           aria-expanded={large ? undefined : expanded} onclick={() => enlarge(large)}>
           <img src={image} alt={file.name} />
@@ -224,7 +257,16 @@
         <div>{humanBytes(download.done)} <button onclick={()=>app.cancelSharedDownload(download!.token)}>Cancel</button></div>
       {:else}
         <div>
-          <button disabled={busy || (!!app.browserWorkspace && !!phase)} onclick={open}>{action}</button>
+          {#if playing}
+            <button onclick={closeVideo}>Close video</button>
+          {:else if video && (app.browserWorkspace || home || saved?.state==="done")}
+            <button class="watch" disabled={busy} onclick={()=>open(true)}><span aria-hidden="true">▶</span> Watch here</button>
+          {/if}
+          {#if playing && videoUrl}
+            <a href={videoUrl} download={file.name}>Download</a>
+          {:else}
+            <button disabled={busy || (!!app.browserWorkspace && !!phase)} onclick={()=>open()}>{action}</button>
+          {/if}
           {#if sender}<button disabled={busy} onclick={()=>confirming=true}>Remove</button>{/if}
         </div>
       {/if}
@@ -235,7 +277,12 @@
 
 <style>
   .card{display:grid;gap:.62em;width:min(17em,100%);min-width:min(12em,100%);font-size:.94em;white-space:normal;padding:.25em 0}
-  .card.expanded { width:min(32em,100%); }
+  .card.expanded { width:min(32em,100%); grid-template-columns:minmax(0,1fr); }
+  .card.playing .title { grid-row:1; }
+  .card.playing :is(button,a) { padding-inline:.62em; }
+  .card .watch { background:#ffffff25; }
+  .watch span { font-size:.82em; margin-right:.15em; }
+  .card .title > div { min-width:0; overflow-wrap:anywhere; }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   .image-progress {
     position:absolute; z-index:1; left:50%; bottom:min(.85rem,8%); transform:translateX(-50%);
@@ -258,7 +305,7 @@
   .title svg{flex:none;opacity:.9}
   small{font-size:.85em;display:block;opacity:.9}
   img{width:100%;max-height:11em;object-fit:contain;border-radius:.6em;background:#0002}
-  button{cursor:pointer;color:inherit;font:inherit;font-weight:600;font-size:.9em;background:#ffffff14;border:1px solid #ffffff38;border-radius:1em;padding:.32em .85em}
-  button:hover{background:#ffffff30}
+  button,a{text-decoration:none;cursor:pointer;color:inherit;font:inherit;font-weight:600;font-size:.9em;background:#ffffff14;border:1px solid #ffffff38;border-radius:1em;padding:.32em .85em}
+  button:hover,a:hover{background:#ffffff30}
   progress{width:100%;accent-color:#62e1c2;height:.5em}
 </style>

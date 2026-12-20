@@ -399,6 +399,15 @@ export async function watchLocalDirectory(
   };
 }
 
+export async function chatVideo(path: string, size: number, sha256: string) {
+  const { convertFileSrc } = await import("@tauri-apps/api/core");
+  const id = await requiredInvoke<string>("open_chat_video", {path, size, sha256});
+  return {
+    url: convertFileSrc(id, "ams-video"),
+    release: () => void requiredInvoke("close_chat_video", {id}).catch(() => {}),
+  };
+}
+
 export async function chatImage(path: string, size: number, sha256: string, id?: string): Promise<Blob> {
   const bytes = await requiredInvoke<ArrayBuffer>("chat_image", {path, size, sha256, id});
   return new Blob([bytes]);

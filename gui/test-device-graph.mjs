@@ -131,6 +131,67 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   assert.deepEqual(errors,[]);
 });
 
+test("This Device includes active drive and Site routes without picker capabilities", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({
+      fleet_storage_status: () => ({
+        profiles: [
+          {peer:"desk", availability:0.975, observedHours:80, disconnects:2, successes:7, failures:1, averageLatencyMs:25, throughputMbps:41},
+          {peer:"kvm", availability:0.85, observedHours:0, disconnects:0, successes:0, failures:0},
+        ],
+        plan:{policy:{value:{}},allocations:[],deviceIntents:[]},
+      }),
+    });
+    app.ownedFleet.network_id = "home";
+    app.backendConnected = true;
+    const me = app.localId;
+    const mapping = {node:"kvm-ABCDE", port:443, site:"tcp:443", active:true};
+    app.siteMappings = [
+      {...mapping, node:"other", localPort:40001},
+      {...mapping, port:5432, localPort:40002, active:false},
+      {...mapping, localPort:47000},
+    ];
+    app.catalog.routes = [
+      {id:"drive", media:"storage", from:"desk-ABCDE:drive-map:01", to:me+":storage-in", drive:{mount:"Z:",label:"Media"}},
+      {id:"site", media:"generic", from:"kvm:site:tcp:443", to:me+":site-view:443-ab-12"},
+      {id:"closed", media:"generic", from:"kvm:site:tcp:5432", to:me+":site-view:5432-ab-13"},
+      {id:"other", media:"storage", from:"desk:drive-map:02", to:"kvm:storage-in"},
+    ];
+    app.routeStates = {drive:{state:"active"},site:{state:"active"},closed:{state:"closed"}};
+    app.openTask("device");
+    window.dispatchEvent(new Event("focus"));
+  });
+  const card = page.getByRole("region",{name:"Network",exact:true});
+  const drive = card.locator("details").filter({hasText:"Mapped drive · Z:"});
+  await drive.getByText("97.5%").waitFor();
+  await card.getByText("Site · localhost:47000").waitFor();
+  await card.getByText("Not yet measured").waitFor();
+  assert.equal(await card.locator("summary").count(),2);
+  await drive.locator("summary").click();
+  for (const text of ["25 ms","41.0 Mbps","7 of 8"]) await drive.getByText(text,{exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:790});
+  assert.ok(await card.evaluate(el => el.scrollWidth<=el.clientWidth + 1));
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const me = app.localId;
+    app.catalog.routes = [
+      {id:"shared",media:"storage",from:me+":drive-map:03",to:"desk:storage-in"},
+      {id:"host",media:"generic",from:me+":site:tcp:80",to:"desk:site-view:80-a-b"},
+      {id:"term",media:"generic",from:"desk:terminal",to:me+":term-view:1"},
+    ];
+  });
+  for (const label of ["Shared drive","Exposed site · Port 80","Terminal · Receiving"]) {
+    await card.getByText(label,{exact:true}).waitFor();
+  }
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.catalog.routes = []; });
+  await card.getByText("No active connections.").waitFor();
+  assert.deepEqual(errors,[]);
+});
+
 test("mobile task lists expand one detail immediately after the selected row", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(4200);

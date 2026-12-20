@@ -5,6 +5,7 @@
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
+  import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
@@ -33,12 +34,13 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
+  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
     navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
+    peerProfiles: FleetServiceProfile[];
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
@@ -552,7 +554,7 @@
           </section>
         </div>
       {:else if page === "device"}
-        <ThisDeviceTask />
+        <ThisDeviceTask {performanceMonitor} {peerProfiles} />
       {:else if page === "networking"}
         <NetworkingTask />
       {:else if page === "performance"}

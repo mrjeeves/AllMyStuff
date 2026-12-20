@@ -16,6 +16,7 @@
 
   let {
     series, end, ceiling, compact = false, span = performanceHistoryWindow, thermal, scrubber,
+    selectedTime = $bindable<number | null>(null),
   }: {
     series: readonly Series[];
     end: number;
@@ -24,12 +25,12 @@
     span?: number;
     thermal?: Thermal;
     scrubber?: Scrubber;
+    selectedTime?: number | null;
   } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
   let width = $state(0);
   let height = $state(0);
-  let selectedTime = $state<number | null>(null);
   let queuedX = 0;
   let pointerFrame = 0;
   const inset = $derived(compact ? 2 : performanceChartGrid.inset);
@@ -58,7 +59,7 @@
   ].join(", ") : undefined);
 
   function scrub(event: PointerEvent) {
-    if (event.pointerType === "touch") return;
+    if (!compact && event.pointerType === "touch") return;
     queuedX = event.offsetX;
     if (pointerFrame) return;
     pointerFrame = requestAnimationFrame(() => {
@@ -81,14 +82,14 @@
     if (!canvas || !width || !height || ceiling <= 0) return;
     // Hover only updates the overlay. Sensor and usage events that land in
     // the same frame share one canvas paint.
-    const plot = { canvas, width, height, ceiling, compact, end, span, series, thermal, padding: inset };
+    const plot = { canvas, width, height, ceiling, compact, end, span, series, thermal, padding: inset, markers:compact && !!scrubber };
     const frame = requestAnimationFrame(() => paint(plot));
     return () => cancelAnimationFrame(frame);
   });
 
-  function paint({ canvas, width, height, ceiling, compact, end, span, series, thermal, padding }: {
+  function paint({ canvas, width, height, ceiling, compact, end, span, series, thermal, padding, markers }: {
     canvas: HTMLCanvasElement; width: number; height: number; ceiling: number; compact: boolean;
-    end: number; span: number; series: readonly Series[]; thermal?: Thermal; padding: number;
+    end: number; span: number; series: readonly Series[]; thermal?: Thermal; padding: number; markers: boolean;
   }) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -168,6 +169,9 @@
       drawTemperatures();
     }
     for (const { points, color } of series) {
+      // In the small interactive plot, leave a quiet channel at zero
+      // in the legend rather than covering other low readings at the floor.
+      if (markers && !points.some(point => point.value)) continue;
       ctx.strokeStyle = ctx.fillStyle = color;
       ctx.lineWidth = compact ? 1.15 : 1.65;
       ctx.lineJoin = "round";
@@ -192,6 +196,13 @@
           ctx.globalAlpha = compact ? 0.13 : 0.09;
           ctx.fill();
           ctx.globalAlpha = 1;
+          if (markers && points.length * 8 < width) {
+            for (const point of segment) {
+              ctx.beginPath();
+              ctx.arc(point.x, point.y, 2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
         }
         segment = [];
       };
@@ -215,7 +226,7 @@
 <span class="surface" bind:clientWidth={width} bind:clientHeight={height}>
   <canvas bind:this={canvas} aria-hidden="true"></canvas>
   {#if scrubber && samples.length}
-    <span class="scrub-hit" onpointermove={scrub} onpointerleave={clearScrub} aria-hidden="true"></span>
+    <span class="scrub-hit" class:compact onpointerdown={scrub} onpointermove={scrub} onpointerleave={clearScrub} aria-hidden="true"></span>
     <input class="scrub-input" type="range" min="0" max={samples.length - 1} step="1"
       value={selected ? selectedIndex : samples.length - 1} aria-label="Inspect graph samples"
       aria-valuetext={accessibleReadout}
@@ -224,16 +235,18 @@
       onblur={clearScrub} />
     {#if selected}
       <i class="scrub-guide" style:left={selectedX + "px"} aria-hidden="true"></i>
-      <span class="scrub-readout" class:before={selectedX > width / 2}
-        style:--cursor={selectedX + "px"} aria-live="off">
-        <time datetime={new Date(selected.sampledAt).toISOString()}>{selectedLabel}</time>
-        {#each usageReadout as line}
-          <span><i style:background={line.color}></i>{line.label}<b>{line.value}</b></span>
-        {/each}
-        {#if thermal}
-          <span>{temperatureLabel}<b style:color={selectedTemperature?.color}>{temperatureValue}</b></span>
-        {/if}
-      </span>
+      {#if !compact}
+        <span class="scrub-readout" class:before={selectedX > width / 2}
+          style:--cursor={selectedX + "px"} aria-live="off">
+          <time datetime={new Date(selected.sampledAt).toISOString()}>{selectedLabel}</time>
+          {#each usageReadout as line}
+            <span><i style:background={line.color}></i>{line.label}<b>{line.value}</b></span>
+          {/each}
+          {#if thermal}
+            <span>{temperatureLabel}<b style:color={selectedTemperature?.color}>{temperatureValue}</b></span>
+          {/if}
+        </span>
+      {/if}
     {/if}
   {/if}
 </span>
@@ -242,6 +255,7 @@
   .surface { position: relative; display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
   canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
   .scrub-hit { position: absolute; inset: 0; cursor: crosshair; }
+  .scrub-hit.compact { touch-action:pan-y; }
   .scrub-input { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; pointer-events: none; }
   .surface:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
   .scrub-guide { position: absolute; inset-block: 0; width: 1px; background: var(--ink-soft); opacity: 0.44; pointer-events: none; }

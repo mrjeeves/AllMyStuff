@@ -92,7 +92,7 @@
     </button>
     <small class="permissions"><Icon name="lock" size={15}/>Files and remote control still require permission.</small>
   {:else if page === "mesh" && finder}
-    <FleetMesh {...finder} {caption} bind:selected={selectedMesh}/>
+    <FleetMesh {finder} {caption} bind:selected={selectedMesh}/>
   {:else if connected}
     <h3>Connected to {connected.remote.name}</h3>
     <p>You can chat and see each other in Devices. Choose what to share in Sharing.</p>

@@ -45,7 +45,7 @@
     <div>
       <div class="caption"><strong>Enable claiming</strong><span class="example ready"><i></i>Ready to claim</span></div>
       {#if browser}
-        <p>Use the remote ID steps below to <b>Make claimable</b>. Already on a shared mesh? Choose <b>On different networks?</b> to review a temporary offer.</p>
+        <p>Use the remote ID instructions to <b>Make claimable</b>. Already on a shared mesh? Choose <b>On different networks?</b> to review a temporary offer.</p>
       {:else}
         <p>On the same trusted network, select <b>Make claimable</b> and leave the app open.</p>
       {/if}

@@ -8,8 +8,11 @@
   import { PUBLIC_VENUE_ID } from "../../venues";
   import Icon from "./Icon.svelte";
 
-  let { selected = $bindable(), fleets, open, destination, caption }:
-    FleetFinder & { selected: string; caption: string } = $props();
+  // Chat and Sharing drill into fleet results. During device discovery,
+  // stay in the picker and let the live claim list show incoming offers.
+  let { selected = $bindable(""), finder, caption }: {
+    selected?: string; finder?: FleetFinder; caption?: string;
+  } = $props();
 
   let name = $state("");
   let venue = $state(PUBLIC_VENUE_ID);
@@ -17,9 +20,9 @@
   let error = $state("");
   let status = $state<HTMLElement>();
   const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
-  const saved = $derived(app.meshRows.filter(m => !m.fleet));
+  const saved = $derived(app.discoveryMeshes);
   const mesh = $derived(saved.find(m => m.key === selected && m.on));
-  const results = $derived(mesh ? fleetsOnMesh(fleets, mesh, id => app.machineByAnyId(id)?.networks) : []);
+  const results = $derived(mesh && finder ? fleetsOnMesh(finder.fleets, mesh, id => app.machineByAnyId(id)?.networks) : []);
 
   $effect(() => {
     if (isTauri() && !app.backendConnected) return;
@@ -30,7 +33,7 @@
     });
   });
   $effect(() => {
-    if (selected) status?.focus();
+    if (selected && finder) status?.focus();
   });
 
   async function connect(existing?: typeof saved[number]) {
@@ -76,9 +79,9 @@
   }
 </script>
 
-{#if selected}
+{#if selected && finder}
   <p tabindex="-1" bind:this={status} role="status">
-    {#if mesh}<strong>{mesh.label}</strong> is on. {results.length ? `These fleets are visible in ${destination}.` : "No other fleets are visible yet."}
+    {#if mesh}<strong>{mesh.label}</strong> is on. {results.length ? `These fleets are visible in ${finder.destination}.` : "No other fleets are visible yet."}
     {:else}Waiting for the mesh to come online…{/if}
   </p>
   {#if results.length}
@@ -87,23 +90,23 @@
         <div class="row">
           <span class="initials">{fleet.title.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()}</span>
           <div><strong>{fleet.title}{fleet.hint ? ' · ' + fleet.hint : ''}</strong><small>{fleet.peers.length} {fleet.peers.length === 1 ? "device" : "devices"}</small></div>
-          <button class="btn small" onclick={() => open(fleet.key)}>{caption}</button>
+          <button class="btn small" onclick={() => finder?.open(fleet.key)}>{caption}</button>
         </div>
       {/each}
     </div>
   {/if}
   <small>Still missing someone? Check that they’re online and using the same mesh.</small>
 {:else}
-  <p>Use the same mesh name and venue as the other fleet.</p>
+  <p>Use the same mesh name and venue as the other {finder ? "fleet" : "device"}, or paste an invite.</p>
   {#if saved.length}
     <h3>Saved meshes</h3>
     <div class="list">
       {#each saved as row (row.key)}
-        <button class="row" disabled={!ready || busy} onclick={() => connect(row)}>
+        <button class="row" class:current={!finder && row.on} disabled={!ready || busy || (!finder && row.on)} onclick={() => connect(row)}>
           <Icon name="mesh" size={20}/>
           <span><strong>{row.label}</strong><small>{row.local ? "On this network" :
             app.venuesForNetwork(row.key).map(v => v.label).join(", ") || "Custom servers"}</small></span>
-          {#if row.on}<span class="on"><span aria-hidden="true">●</span> On <Icon name="next" size={15}/></span>
+          {#if row.on}<span class="on"><span aria-hidden="true">●</span> On {#if finder}<Icon name="next" size={15}/>{/if}</span>
           {:else}<span class="btn small">Turn on</span>{/if}
         </button>
       {/each}
@@ -128,6 +131,9 @@
       <button class="btn primary" disabled={busy || !ready || !name.trim()}>Join mesh</button>
     </div>
   </form>
+  {#if !finder && mesh && !busy && !error}
+    <p role="status">{mesh.label} is on. Make the new device claimable there.</p>
+  {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if !ready || busy}<p role="status">{busy ? "Connecting to the mesh…" : "Waiting for AllMyStuff to connect…"}</p>{/if}
   <small class="note"><Icon name="eye" size={15}/>Others on the mesh can see your device.</small>
@@ -146,8 +152,9 @@
   button.row {background:transparent;border:0;font-family:inherit}
   button.row:disabled {opacity:.65;cursor:wait}
   .row + .row {border-top:1px solid var(--line-strong)}
-  button.row:hover,button.row:focus-visible {background:var(--surface-2)}
-  .row > :nth-child(2) {flex:1;min-width:0;color:var(--ink)}
+  button.row.current {opacity:1;cursor:default}
+  button.row:enabled:hover,button.row:focus-visible {background:var(--surface-2)}
+  .row > :nth-child(2) {flex:1;min-width:0;color:var(--ink);overflow-wrap:anywhere}
   .initials {border-radius:11px;background:#53e1ce19;display:grid;place-items:center;width:2.4em;height:2.4em;font-weight:bold}
   .on {font-size:.86em;color:var(--ok);gap:4px}
   .divider {margin-block:1.1em}

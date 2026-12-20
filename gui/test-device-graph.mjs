@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 
-test("drag-to-share folds the existing graph, restores it and targets the selected fleet", async t => {
+async function desktopDemo(t) {
   const server = await createServer({
     root: fileURLToPath(new URL(".", import.meta.url)),
     server: { host: "127.0.0.1", port: 0, strictPort: false },
@@ -21,6 +21,43 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
     JSON.stringify([{id:"room:this:legacy", name:"Legacy room", owner:"this", members:["this"]}])));
   await page.goto(server.resolvedUrls.local[0]);
+  return {page, errors, server, browser};
+}
+
+test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
+  const { page, errors } = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.getByRole("button", {name:"Add device", exact:true}).first().waitFor();
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    const { LOCAL_CLAIM_NETWORK_ID } = await import("/src/types.ts");
+    // Simulate a connected node with no current offers, as on a quiet LAN.
+    app.backendConnected = true;
+    app.networks = [{ network_id:LOCAL_CLAIM_NETWORK_ID, config_id:"local" }];
+    for (const device of app.catalog.nodes) device.claimable = false;
+  });
+  await page.getByRole("button", {name:"Add device", exact:true}).first().click();
+  await page.getByRole("button", {name:/Other device/}).click();
+  const guide = page.getByRole("dialog", {name:"Link another computer"});
+  await guide.getByText("Looking for devices to claim…").waitFor();
+  await guide.getByText("Local network").waitFor();
+  assert.equal(await page.locator("#fleet-owner-name").count(), 0);
+  await guide.getByText("Use a remote claim ID").click();
+  await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
+  await page.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    for (const device of app.catalog.nodes) {
+      if (device.id === "nuc" || device.id === "kvm-pro") device.claimable = true;
+    }
+  });
+  await guide.getByRole("button", {name:/Spare NUC.*Review/}).click();
+  await page.getByText("A device is ready to claim", {exact:true}).waitFor();
+  assert.equal(await page.locator(".who-name").innerText(), "Spare NUC");
+  assert.deepEqual(errors, []);
+});
+
+test("drag-to-share folds the existing graph, restores it and targets the selected fleet", async t => {
+  const { page, errors, server, browser } = await desktopDemo(t);
   await page.locator('button[title="Devices"]').click();
 
   const graph = page.locator(".device-map .scroller");

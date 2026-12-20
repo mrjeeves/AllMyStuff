@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from "../../store.svelte";
   import { displayName } from "../../types";
+  import FleetMesh from "./FleetMesh.svelte";
   import ComputerSteps from "./ComputerSteps.svelte";
   import AddPhone from "./AddPhone.svelte";
   import Icon from "./Icon.svelte";
@@ -24,6 +25,13 @@
   let busy = $state(false);
   let startedHere = $state(false);
   let remote = $state(false);
+  let help = $state(false);
+  const local = $derived(!app.browserWorkspace && app.discoveryMeshes.some(mesh => mesh.local && mesh.on));
+  const shared = $derived(app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
+
+  $effect(() => {
+    if (guide && app.backendConnected) untrack(() => void app.refreshNetworkLists());
+  });
   const canSave = $derived(!busy && connected && !!name.trim() && !app.inFleet);
   const canReview = $derived(!busy && app.canClaimDevice && (!nameRequired || (canSave && !offering)));
   const ready = $derived(app.inFleet && !!(app.browserWorkspace ? app.fleetNetworkId : app.ownedFleet?.key));
@@ -177,47 +185,75 @@
           {/if}
         {/if}
       {:else if page === "computer"}
-        <ComputerSteps browser={!!app.browserWorkspace} />
-        <h3><span>4</span> Claim it here</h3>
-        {#if !app.inFleet && app.browserWorkspace}
-          <p>This browser will own the fleet. Clearing site data removes its owner identity.</p>
-        {:else if nameRequired && nearby.length}
-          {@render deviceName()}
-        {/if}
         {#if offering}
-          <p role="status">Stop offering this computer for claiming before adding another device.</p>
+          <p role="status">This computer is waiting to be claimed. Stop offering it before adding another device.</p>
+          <button class="btn wide" disabled={busy} onclick={stopOffer}>Stop offering</button>
         {:else if app.addDeviceBlockReason && !app.browserFleetStatus.progress}
           <p role="status">{app.addDeviceBlockReason}</p>
         {:else}
-          {#if nearby.length}
-            <div class="nearby">
-              {#each nearby as device (device.id)}
-                <button class="choice" disabled={!canReview} onclick={() => review(device.id)}>
-                  <span class="symbol"><Icon name="remote" size={20}/></span>
-                  <span><strong>{displayName(device)}</strong><small>Ready to claim</small></span>
-                  <b>Review <Icon name="next" size={14}/></b>
-                </button>
-              {/each}
+          <div class="discovery" class:found={nearby.length > 0} role="status">
+            <span class="signal" class:looking={!nearby.length && (local || shared.length > 0)}>
+              <Icon name={nearby.length ? "claim" : "search"} size={22}/>
+            </span>
+            <div>
+              <strong>{nearby.length ? "Ready to claim" : local || shared.length ? "Looking for devices to claim…" : "Choose a mesh or use an ID"}</strong>
+              {#if nearby.length}
+                <small>Review the device name before you claim it.</small>
+              {:else if local || shared.length}
+                <small>{[...(local ? ["Local network"] : []), ...shared.map(mesh => mesh.label)].join(" · ")}</small>
+              {:else}
+                <small>{app.browserWorkspace ? "Browsers can’t discover computers over Wi-Fi alone." : "Local discovery is off. See the connection options below."}</small>
+              {/if}
             </div>
-            <p>Check the name, then choose <strong>Claim</strong>.</p>
-          {:else if !app.browserWorkspace}
-            <div class="note" role="status"><Icon name="host" size={23}/><span>Waiting for a device on your network. When it appears, review its name and choose <strong>Claim</strong>.</span></div>
+          </div>
+          {#if !app.inFleet}
+            <p>Your first claim starts a fleet. {app.browserWorkspace ? "This browser will be its owner. Clearing site data removes that identity." : "You can also set one up before adding devices."}</p>
+            {#if nameRequired && nearby.length}{@render deviceName()}{/if}
           {/if}
+          {#each nearby as device (device.id)}
+            <button class="choice" disabled={!canReview} onclick={() => review(device.id)}>
+              <span class="symbol"><Icon name="remote" size={20}/></span>
+              <span><strong>{displayName(device)}</strong><small>{device.id.slice(0, 12)}…</small></span>
+              <b>Review <Icon name="next" size={14}/></b>
+            </button>
+          {:else}
+            <p>On the new computer, choose <strong>Join my fleet</strong>, give it a name and select <strong>Make claimable</strong>. Keep it open.</p>
+          {/each}
+          {#if !app.inFleet}
+            <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}>Start with just this computer <Icon name="next" size={15}/></button>
+          {/if}
+          <details open={initial !== "computer"}>
+            <summary>Set up the other device</summary>
+            <ComputerSteps browser={!!app.browserWorkspace} />
+          </details>
           {#if app.browserWorkspace}
-            {#if !nearby.length}<p>Wi-Fi alone won’t show devices in a browser. Use a shared mesh or a remote claim ID.</p>{/if}
             <RemoteClaimForm onclaimed={close} />
           {/if}
           <details bind:open={remote}>
-            <summary>{app.browserWorkspace ? "Where do I find the ID?" : "On a different network? Use a remote claim ID"}</summary>
-            <p>On the new computer, close setup and open <strong>Settings → Fleet</strong>. Review <strong>Allow claiming over the public mesh</strong> and only enable it if you trust everyone on those meshes.</p>
-            <p>Choose <strong>Make claimable</strong> on its card in Devices, then copy its remote claim ID from Fleet settings. Keep the ID private and turn public claiming off again when you’re done.</p>
-            {#if remote && !app.browserWorkspace}
-              <RemoteClaimForm onclaimed={close} />
+            <summary>{app.browserWorkspace ? "Where do I find the ID?" : "Use a remote claim ID"}</summary>
+            {#if remote}
+              <p>On the new computer, choose <strong>Settings → Fleet → Allow claiming over the public mesh</strong> only if you trust everyone on those meshes. This setting stays on until you turn it off.</p>
+              <p>Choose <strong>Make claimable</strong> on its card in Devices, then copy its remote claim ID from Fleet settings. Keep the ID private and turn public claiming off again when you’re done.</p>
+              {#if !app.browserWorkspace}<RemoteClaimForm onclaimed={close} />{/if}
             {/if}
           </details>
-        {/if}
-        {#if !app.inFleet}
-          <button class="btn wide" disabled={busy || !connected} onclick={() => show("solo")}><span>or</span> Start with just this computer <Icon name="next" size={15}/></button>
+          <details bind:open={help}>
+            <summary>Don’t see the device you’re looking for?</summary>
+            {#if help}
+              {#if !app.browserWorkspace}
+                <strong>On the same network</strong>
+                <p>Turn on Local on both computers, then choose <strong>Make claimable</strong> on the new one. A device already in a fleet can’t be claimed again.</p>
+              {:else}
+                <p>Browsers need a shared mesh or a remote claim ID. Being on the same Wi-Fi isn’t enough.</p>
+              {/if}
+              <h3>Connect to the same mesh</h3>
+              <FleetMesh />
+              <h3>Offer the new computer for five minutes</h3>
+              <p>On the <strong>new computer</strong>, open <strong>Settings → Fleet → Offer on joined meshes…</strong>.
+                Anyone on those meshes can claim it. If you trust everyone there, choose <strong>Offer for 5 minutes</strong>.
+                The offer ends after one claim or five minutes. Permanent public claiming can stay off.</p>
+            {/if}
+          </details>
         {/if}
       {:else}
         <h2 id="fleet-heading">Start with this computer</h2>
@@ -243,12 +279,22 @@
   .computer header { position:sticky; top:0; gap:.8em; background:var(--surface); z-index:1; }
   .computer header h2 { font-size:1.25em; }
   .computer section { padding-top:1em; }
-  .computer .note,.computer .choice { margin-top:.75em; }
-  .computer .note { padding:.8em; }
-  h3 { display:flex; align-items:center; gap:.65em; margin:1.15em 0 0; padding-top:1em; border-top:1px solid var(--line); font-size:1.1em; }
-  h3 span { display:grid; place-items:center; width:1.85em; height:1.85em; border-radius:50%; font-size:.85em; color:var(--accent-ink); background:var(--accent-soft); }
-  details { margin-top:1em; font-size:.92em; }
-  summary { color:var(--accent-ink); cursor:pointer; font-weight:600; }
+  .computer .choice { margin-top:.75em; }
+  .discovery { display:flex; align-items:center; gap:1.1em; padding:1.2em; border:1px solid var(--line); border-radius:1em;
+    background:linear-gradient(115deg,var(--accent-soft),var(--surface-2)); overflow-wrap:anywhere; }
+  .signal { flex:none; display:grid; place-items:center; width:2.8em; height:2.8em; border-radius:50%;
+    color:var(--accent-ink); background:var(--surface); position:relative; }
+  .found .signal { color:var(--ok); }
+  @media (prefers-reduced-motion: no-preference) {
+    .signal.looking::after { content:""; position:absolute; inset:0; border-radius:50%; border:1px solid currentColor;
+      animation:searching 2.4s ease-out infinite; }
+  }
+  @keyframes searching { from { opacity:.7; } to { opacity:0; transform:scale(1.55); } }
+  h3 { font-size:1em; margin:1.3em 0 .4em; }
+  details { margin-top:.8em; font-size:.92em; border-top:1px solid var(--line); }
+  summary { color:var(--accent-ink); cursor:pointer; font-weight:600; padding:1em 0 .25em; }
+  details[open] summary { padding-bottom:1em; }
+  summary:hover { color:var(--ink); }
   dialog::backdrop { background:#05040dcc; }
   header,.choice,.symbol,.note,.back,b { display:flex; align-items:center; }
   header { padding:.85em 1.5em; justify-content:space-between; border-bottom:1px solid var(--line); }
@@ -275,13 +321,11 @@
   .success { margin-bottom:1em; }
   b,.note :global(svg) { color:var(--accent-ink); flex:none; }
   .note { background:var(--surface-2); padding:1em; gap:.85em; border-radius:.85em; font-size:.94em; margin-top:1.2em; overflow-wrap:anywhere; }
-  .nearby { max-height:34vh; overflow:auto; }
   label { display:block; font-weight:600; margin-top:1.15em; }
   input { display:block; box-sizing:border-box; margin-top:.4em; padding:.7em; width:100%; font:inherit;
     color:var(--ink); background:var(--bg); border-radius:.65em; border:1px solid var(--line); }
   input:focus { outline:2px solid var(--accent); }
   .wide { justify-content:center; margin-top:1.35em; width:100%; min-height:2.8em; }
-  .wide span { color:var(--ink-soft); font-weight:500; }
   @media(max-width:520px) {
     .computer { max-width:calc(100vw - 1rem); width:calc(100vw - 1rem); }
     .computer header,.computer section { padding:.85em; }

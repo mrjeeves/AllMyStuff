@@ -3,6 +3,7 @@
   let { label, tip, children }: { label: string; tip: string; children: Snippet } = $props();
   const id = $props.id();
   let row: HTMLDivElement;
+  let trigger: HTMLButtonElement;
   let visible = $state(false);
   let delay: ReturnType<typeof setTimeout> | undefined;
   function hide() {
@@ -23,7 +24,16 @@
     }
     position();
     window.addEventListener("resize", position, { signal });
-    window.addEventListener("scroll", hide, { capture: true, signal });
+    // Tabbing into the help button can scroll its dialog after focus.
+    // Keep keyboard help anchored while the button is still visible.
+    function scrolled(event: Event) {
+      if (!trigger.matches(":focus-visible")) return hide();
+      const bounds = event.target instanceof Element ? event.target.getBoundingClientRect() : null;
+      const button = trigger.getBoundingClientRect();
+      if (button.bottom <= (bounds?.top ?? 0) || button.top >= (bounds?.bottom ?? innerHeight)) return hide();
+      position();
+    }
+    window.addEventListener("scroll", scrolled, { capture: true, signal });
     window.addEventListener(
       "pointerdown",
       (e) => {
@@ -61,6 +71,7 @@
   <div>{@render children()}</div>
   <button
     type="button"
+    bind:this={trigger}
     aria-label={"About " + label}
     aria-describedby={visible ? id : undefined}
     onfocus={(e) => {

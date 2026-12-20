@@ -67,10 +67,10 @@
   const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
   const current = $derived(folder?.group);
   let strip = $state<HTMLDivElement>();
-  let width = $state(0),
-    height = $state(0);
+  let width = $state(0);
+  let area = $state<DOMRectReadOnly>();
   let page = $state(0);
-  const layout = $derived(pageLayout(width, height));
+  const layout = $derived(pageLayout(area?.width ?? 0, area?.height ?? 0));
   const count = $derived(Math.max(1, Math.ceil(cards.length / layout.size)));
   const pages = $derived(
     Array.from({ length: count }, (_, i) => cards.slice(i * layout.size, (i + 1) * layout.size))
@@ -97,7 +97,7 @@
   }
   // Keep the same app in view across rotation and when returning from an app.
   $effect(() => {
-    if (!width || !library.ready) return;
+    if (!width || !area || !library.ready) return;
     const key = library.reveal;
     const target = key ? cards.findIndex((t) => t.key === key) : -1;
     if (target >= 0) {
@@ -243,8 +243,8 @@
   }
 </script>
 
-<svelte:window bind:innerHeight={height} onkeydown={pageKey} />
-<section class="canvas" class:custom>
+<svelte:window onkeydown={pageKey} />
+<section class="canvas" class:custom bind:contentRect={area}>
   <div
     class="launcher"
     use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}
@@ -284,6 +284,7 @@
         <div
           class="grid"
           style:--columns={layout.columns}
+          style:--rows={layout.size / layout.columns}
           role="group"
           aria-label={"Page " + (i + 1) + " of " + count}
           inert={i !== page}
@@ -561,8 +562,12 @@
     opacity: 1;
     cursor: default;
   }
+  /* Measure the available content box independently of the page count.
+     The workspace can still scroll for larger text or arrangement controls. */
   .canvas {
-    min-height: 100%;
+    container: launcher / size;
+    height: 100%;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     position: relative;
     isolation: isolate;
   }
@@ -879,9 +884,34 @@
       gap: 0.45em;
     }
   }
-  @container tasks (max-width:31em) {
-    .grid:not(.inside) {
-      gap: 0.35em;
+  @container launcher (width < 500px) or (height < 550px) {
+    .launcher {
+      --gutter: clamp(4px, 2cqh, 10px);
+      display: flex;
+      flex-direction: column;
+      min-height: 100%;
+      padding: var(--gutter) clamp(8px, 3.5cqw, 16px);
+    }
+    .launcher .head {
+      margin-bottom: min(8px, var(--gutter));
+      gap: 4px;
+    }
+    h1 {
+      font-size: clamp(20px, 16cqw - 17px, 1.95em);
+    }
+    .pages {
+      flex: 1 0 auto;
+    }
+    .pages .grid {
+      grid-template-rows: repeat(var(--rows), minmax(max-content, 1fr));
+      gap: 0 4px;
+      padding-block: 4px;
+    }
+    .page-controls {
+      margin-top: min(6px, var(--gutter));
+    }
+    .page-controls button {
+      height: 40px;
     }
     .actions {
       gap: 0.4em;
@@ -892,18 +922,21 @@
     .tile small {
       display: none;
     }
-    .head {
-      margin-bottom: 0.75em;
-    }
     .app-actions {
-      margin-top: 0.85em;
+      margin-top: min(8px, var(--gutter));
     }
     .pages .tile strong {
+      max-width: 100%;
+      text-wrap: balance;
       font-size: 0.92em;
       line-height: 1.2;
     }
     .pages .tile {
-      padding-inline: 0.1em;
+      padding: 6px 4px;
+      gap: 6px;
+    }
+    .pages .art {
+      margin-bottom: 0;
     }
     .art {
       margin-bottom: 0.35em;
@@ -912,14 +945,19 @@
   .inside.pair {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  @container tasks (max-width:22em) {
+  @container tasks (width < 360px) {
     .tools {
-      gap: 0.25rem;
+      gap: 4px;
     }
     .tools button,
     .tools :global(button[title="Background"]) {
-      width: 2.15rem;
-      height: 2.15rem;
+      width: 40px;
+      height: 40px;
+    }
+  }
+  @container tasks (width < 250px) {
+    .tools {
+      gap: 2px;
     }
   }
   @media (max-width: 445px) {

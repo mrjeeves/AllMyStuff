@@ -68,8 +68,13 @@ test("first custom folder preserves Tools while existing groups and manually pos
 test("page capacity adapts to width and height, without changing the mixed order", () => {
   const list = Array.from({ length: 28 }, (_, i) => String(i));
   for (const [w, h, cols, size] of [
-    [250, 568, 2, 4],
-    [305, 844, 3, 9],
+    [235, 418, 2, 4],
+    [661, 323, 6, 6],
+    [566, 525, 5, 15],
+    [257, 603, 3, 12],
+    [256, 757, 3, 15],
+    [305, 790, 3, 15],
+    [330, 845, 3, 18],
     [850, 780, 4, 12],
     [1000, 1000, 4, 16],
   ]) {

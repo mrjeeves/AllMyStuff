@@ -884,13 +884,25 @@
     border-radius: 0.6em;
     font: inherit;
   }
+  @container launcher (width < 500px) or (height < 550px) {
+    .user-action {
+      min-height: 40px;
+    }
+  }
   @container tasks (max-width: 35em) {
     .user-action .suffix {
       display: none;
     }
     .user-action {
+      min-width: 0;
       justify-content: center;
-      padding-inline: 0.7em;
+      padding-inline: 0.25em;
+      gap: 0.3em;
+    }
+  }
+  @container tasks (width < 16em) {
+    .user-action :global(svg) {
+      display: none;
     }
   }
   .check input {

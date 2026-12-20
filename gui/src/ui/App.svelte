@@ -660,7 +660,7 @@
     grid-template-columns: minmax(1.5rem, 1fr) auto minmax(max-content, 1fr);
     column-gap: var(--header-gap);
   }
-  .browser-topbar .brand { container: browser-brand / inline-size; }
+  .browser-topbar .brand { container: wordmark / inline-size; }
   .browser-topbar .actions {
     /* Wrap only after leaving room for the logo, install action and gutters. */
     --install-space: 12rem;
@@ -670,10 +670,10 @@
   }
   .browser-topbar:not(:has(.desktop-download)) .actions { --install-space: 0px; }
   .browser-topbar .tools { flex: none; }
-  @container browser-brand (width < 14rem) {
+  @container wordmark (width < 14rem) {
     .brandtext .tag, .brandtext .ver { display: none; }
   }
-  @container browser-brand (width < 8rem) {
+  @container wordmark (width < 8rem) {
     .brandtext { display: none; }
   }
 
@@ -965,49 +965,38 @@
     }
   }
 
-  /* Phone-width windows: compact the header — no tagline, tighter gaps,
-     safe-area padding so it stays out from under the notch / status bar
-     (zero everywhere that has neither). */
+  /* Give the notices and tools their natural width. Only show the wordmark
+     when the space left beside them is wide enough for it. */
   @media (max-width: 700px) {
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      row-gap: 0.4rem;
-      padding: 0.5rem 0.75rem;
-      padding-top: calc(0.5rem + var(--safe-top));
-    }
-    .brand {
-      flex: 1 1 17rem;
-      flex-wrap: nowrap;
-    }
-    .actions {
-      margin-left: auto;
-    }
-  }
-
-  /* Keep the touch targets intact while the space around them shrinks. */
-  @media (max-width: 700px) {
-    .topbar.browser-topbar {
-      --tap: clamp(36px, 10vw, 42px);
-      display: grid;
+    .topbar:not(.framed) {
+      --tap: clamp(40px, 11vw, 44px);
       --header-gap: clamp(4px, 1.4vw, 10px);
-      row-gap: 4px;
+      gap: 4px var(--header-gap);
       padding: calc(5px + var(--safe-top)) clamp(5px, 1.8vw, 12px) 5px;
     }
-    .browser-topbar .brand { min-width: 0; flex-wrap: nowrap; gap: .3rem; }
-    .browser-topbar .tag { display: none; }
-    .browser-topbar .name { font-size: clamp(14px, 4vw, 1rem); }
-    .browser-topbar .actions, .browser-topbar .tools { gap: clamp(2px, .8vw, 5px); }
-    .browser-topbar .actions { margin-left: 0; }
-    .browser-topbar .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
-    .browser-topbar .nudge { padding: .3rem .5rem; gap: .3rem; }
-    .browser-topbar .tools .btn, .browser-topbar .desktop-download {
+    .topbar:not(.framed, .browser-topbar) {
+      --brand-space: 1.5rem;
+      grid-template-columns: minmax(var(--brand-space), 1fr) auto;
+    }
+    .topbar:has(.restore-rail) { --brand-space: var(--tap); }
+    .topbar:not(.framed) .restore-rail { width: var(--tap); height: var(--tap); }
+    .topbar:not(.framed, .browser-topbar) .actions {
+      min-width: 0;
+      max-width: calc(100cqw - var(--brand-space) - var(--header-gap));
+    }
+    .topbar.browser-topbar { --tap: clamp(36px, 10vw, 42px); }
+    .topbar:not(.framed) .brand { container: wordmark / inline-size; gap: .3rem; }
+    .topbar:not(.framed) .name { font-size: clamp(14px, 4vw, 1rem); }
+    .topbar:not(.framed) :is(.actions, .tools) { gap: clamp(3px, 1vw, 5px); }
+    .topbar:not(.framed) .tools { flex: none; }
+    .topbar:not(.framed) .notices .btn { padding-inline: .6rem; font-size: .8rem; white-space: nowrap; }
+    .topbar:not(.framed) .nudge { padding: 0 .45em; gap: .3em; min-height: var(--tap); font-size: .74rem; }
+    .topbar:not(.framed) .tools .btn, .browser-topbar .desktop-download {
       height: var(--tap);
       padding-block: 0;
       justify-content: center;
     }
-    .browser-topbar .tools button {
+    .topbar:not(.framed) .tools button {
       width: var(--tap);
       padding-inline: 0;
       font-size: 1.05rem;
@@ -1021,19 +1010,15 @@
   }
 
   @container toolbar (width < 28rem) {
-    .browser-topbar .notices:has(button + button) .claim-label,
-    .browser-topbar .skew-label { display: none; }
+    .notices:has(button + button) .claim-label,
+    .skew-label { display: none; }
   }
-  @container toolbar (width < 18rem) {
-    .browser-topbar .claim-label { display: none; }
+  @container toolbar (width < 300px) or (width < 17rem) {
+    .claim-label { display: none; }
   }
 
-  /* Phone header: the version tag is noise there — About in Settings
-     owns it (and the App Store owns updates). */
-  @media (max-width: 700px) {
-    .ver {
-      display: none;
-    }
+  @container toolbar (width < 340px) {
+    .browser-topbar .claim-label, .brand:has(.restore-rail) ~ .actions .claim-label { display: none; }
   }
 
 </style>

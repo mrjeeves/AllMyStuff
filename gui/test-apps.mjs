@@ -66,18 +66,37 @@ async function checkPages(mobile) {
   const shown = strip.locator(".grid:not([inert])");
   const names = () =>
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
-  const size = mobile ? 9 : 12;
-  for (let i = 0; i < size - 3; i++) {
-    await install(p, { format: "ams.app/v1", id: "test.page" + i, name: "List " + i, view: "checklist" });
+  const size = mobile ? 15 : 12;
+  const ids = Array.from({ length: size - 3 }, (_, i) => String(i).padStart(2, "0"));
+  for (const id of ids) {
+    await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
   await button(p, "Previous page").waitFor();
-  const last = "List " + (size - 4);
+  const last = "List " + ids.at(-1);
   await button(shown, last).waitFor();
   assert.equal(await strip.locator(".grid").count(), 2);
   assert.equal(await shown.locator(".tile").count(), 1);
   await click(p, "Go to page 1");
   await button(shown, "Chat").waitFor();
   if (mobile) {
+    // A narrow window used to stack the claim notice, tools, title and
+    // launcher controls into five lines and show only six icons.
+    await p.setViewportSize({ width: 319, height: 808 });
+    await p.waitForFunction(() => document.querySelector(".canvas").clientWidth < 260);
+    const bounds = await p.evaluate(() => {
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const viewport = document.querySelector(".viewport");
+      return {
+        header: box(".topbar").height,
+        title: box(".launcher .head").height,
+        footer: box(".app-actions").bottom,
+        overflow: viewport.scrollWidth - viewport.clientWidth,
+      };
+    });
+    assert.ok(bounds.header <= 60 && bounds.title <= 48, JSON.stringify(bounds));
+    assert.ok(bounds.footer >= 790 && bounds.footer <= 808, JSON.stringify(bounds));
+    assert.equal(bounds.overflow, 0);
+    assert.equal(await shown.locator(".tile").count(), size);
     const client = await p.context().newCDPSession(p);
     const rect = await strip.boundingBox();
     const touch = (type, x) =>
@@ -110,7 +129,10 @@ async function checkPages(mobile) {
   const tail = manual.at(-1);
   await button(shown, tail).waitFor();
   await p.setViewportSize({ width: 844, height: 390 });
+  await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 6);
   await button(shown, tail).waitFor();
+  const viewport = p.locator(".viewport");
+  assert.ok(await viewport.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
   assert.deepEqual(await names(), manual);
   await p.context().close();
 }
@@ -220,10 +242,14 @@ async function checkLayout(mobile) {
   await group.waitFor();
   await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await screenshot(p, "groups-" + label);
-  for (const name of ["Home","Devices","Sharing","Apps"]){
-    await click(p,name);
+  for (const name of ["Home", "Devices", "Sharing", "Apps"]) {
+    await click(p, name);
     await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
-    if(name!=="Devices")assert.equal(await p.locator(".tasks").evaluate(el=>getComputedStyle(el).backgroundColor),"rgba(0, 0, 0, 0)");
+    if (name !== "Devices")
+      assert.equal(
+        await p.locator(".tasks").evaluate((el) => getComputedStyle(el).backgroundColor),
+        "rgba(0, 0, 0, 0)"
+      );
   }
   await group.click();
   await screenshot(p, "inside-" + label);
@@ -428,6 +454,14 @@ async function checkSeparateFlows(mobile) {
   await create.getByRole("radio", { name: "Public chat room" }).check();
   await create.getByLabel("STUN server (optional)").press("Tab");
   await tip.waitFor();
+  if (mobile) {
+    // The browser can deliver the dialog scroll after Tab has focused help.
+    await create.evaluate(async (el) => {
+      el.scrollBy(0, el.scrollTop ? -1 : 1);
+      await new Promise(requestAnimationFrame);
+    });
+    assert.ok(await tip.isVisible());
+  }
   assert.match(await tip.innerText(), /public network address/);
   await p.keyboard.press("Escape");
 

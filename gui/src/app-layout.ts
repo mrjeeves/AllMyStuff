@@ -100,8 +100,17 @@ export function editLauncherGroup(
 
 // Devices share one ordering. Each screen can fit a different number of icons.
 export function pageLayout(width: number, height: number) {
-  const columns = width < 270 ? 2 : width < 620 ? 3 : 4;
-  const rows = height < 670 ? 2 : height < 960 ? 3 : 4;
+  if (width < 500 || height < 550) {
+    // Reserve space for both toolbars and the pager even while hidden, so
+    // adding an app or going into Arrange never changes the page boundaries.
+    // A row fits a 58px icon and two lines, with extra room for narrow labels.
+    const columns = width < 250 ? 2 : Math.min(8, Math.max(3, Math.floor(width / 110)));
+    const rowHeight = columns === 2 ? 120 : 108;
+    const rows = Math.max(1, Math.floor((height - 170) / rowHeight));
+    return { columns, size: columns * rows };
+  }
+  const columns = width < 670 ? 3 : 4;
+  const rows = height < 600 ? 2 : height < 890 ? 3 : 4;
   return { columns, size: columns * rows };
 }
 

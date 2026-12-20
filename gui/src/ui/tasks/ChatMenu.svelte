@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { watchChatViewport } from "../../chat-viewport";
   import { clipboardWrite } from "../../tauri";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
@@ -19,12 +19,13 @@
   $effect(()=>{
     void mode;void error;
     if(!panel.open)panel.showModal();
-    void tick().then(()=>{
-      if(!panel.open)return;
+    panel.querySelector<HTMLInputElement>("input")?.focus({preventScroll:true});
+    return watchChatViewport((height, top) => {
       const w=panel.offsetWidth,h=panel.offsetHeight;
+      const bottom=top+height;
+      const y=anchor.bottom+5+h>bottom ? anchor.top-h-5 : anchor.bottom+5;
       panel.style.left=Math.max(8,Math.min(innerWidth-w-8,anchor.right-w))+"px";
-      panel.style.top=Math.max(8,Math.min(innerHeight-h-8,anchor.bottom+5+h>innerHeight?anchor.top-h-5:anchor.bottom+5))+"px";
-      panel.querySelector<HTMLInputElement>("input")?.focus();
+      panel.style.top=Math.max(top+8,Math.min(bottom-h-8,y))+"px";
     });
   });
   async function run(fn:()=>Promise<unknown>){
@@ -101,7 +102,7 @@
 </dialog>
 
 <style>
-  dialog{position:fixed;inset:auto;margin:0;padding:0;width:min(18em,calc(100vw - 16px));max-height:calc(100vh - 16px);border:1px solid var(--line-strong);border-radius:1em;background:var(--surface);color:var(--ink);font-size:inherit;box-shadow:0 1em 3em #0008;overflow:auto}
+  dialog{position:fixed;inset:auto;margin:0;padding:0;width:min(18em,calc(100vw - 16px));max-height:calc(var(--chat-height,100vh) - 16px);border:1px solid var(--line-strong);border-radius:1em;background:var(--surface);color:var(--ink);font-size:inherit;box-shadow:0 1em 3em #0008;overflow:auto}
   dialog::backdrop{background:#05061426}
   .sheet{padding:.45em;display:grid;grid-template-columns:minmax(0,1fr)}
   button,input{border:0;font:inherit;color:inherit;border-radius:.65em;padding:.62em .8em;background:none;text-align:left;cursor:pointer;overflow-wrap:anywhere}

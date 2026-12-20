@@ -216,6 +216,111 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   await button("Add device").waitFor();
 });
 
+test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
+  const { page, button } = await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await button("Chat").tap();
+  await button("New group").tap();
+  const message = page.getByRole("textbox", {name:"Message", exact:true});
+  const emoji = page.getByRole("dialog", {name:"Emoji", exact:true});
+  const files = page.getByRole("dialog", {name:"Add to message"});
+  const input = "Could you look at the attached notes?";
+  await message.fill(input);
+
+  // iOS pans the visible rectangle without necessarily resizing the window.
+  async function keyboard(height, top, event = "resize") {
+    await page.evaluate(({height, top, event}) => {
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: top },
+      });
+      visualViewport.dispatchEvent(new Event(event));
+    }, {height, top, event});
+    await docked();
+  }
+  async function docked() {
+    await page.waitForFunction(() => {
+      const rect = document.querySelector(".shell").getBoundingClientRect();
+      return Math.abs(rect.top - visualViewport.offsetTop) < 1 &&
+        Math.abs(rect.height - visualViewport.height) < 1 &&
+        Math.abs(document.querySelector(".chat footer").getBoundingClientRect().bottom -
+          (visualViewport.offsetTop + visualViewport.height)) < 1;
+    });
+  }
+  async function visible(locator) {
+    await locator.waitFor();
+    assert.ok(await locator.evaluate(el => {
+      const r = el.getBoundingClientRect(), v = visualViewport;
+      return r.height > 0 && r.top >= v.offsetTop - 1 && r.bottom <= v.offsetTop + v.height + 1 &&
+        r.left >= -1 && r.right <= v.width + 1;
+    }), String(locator));
+  }
+
+  // WebKit can settle after focus without delivering a final resize event.
+  await message.evaluate(el => {
+    el.blur();
+    el.focus();
+    requestAnimationFrame(() => Object.defineProperties(visualViewport, {
+      height: {configurable:true, value:470}, offsetTop:{configurable:true, value:37}
+    }));
+  });
+  await page.waitForFunction(() => visualViewport.height === 470);
+  await docked();
+  assert.ok(await message.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16));
+  await keyboard(440, 0);
+  assert.equal(await page.locator(".shell .topbar").isVisible(), false);
+  await visible(message);
+  await button("Choose emoji").tap();
+  await visible(emoji);
+  await keyboard(420, 68);
+  await keyboard(420, 92, "scroll");
+  await visible(emoji);
+  await page.getByRole("searchbox", {name:"Search emoji"}).fill("smile");
+  const face = emoji.locator(".results button").first();
+  await visible(face);
+  await face.tap();
+  assert.ok((await message.inputValue()).length > input.length);
+  await button("Choose emoji").tap();
+
+  await button("Attach files").tap();
+  await visible(files);
+  await keyboard(395, 50);
+  await visible(files);
+  const chooser = page.waitForEvent("filechooser");
+  await button("Choose files").tap();
+  await (await chooser).setFiles({name:"Notes.txt", mimeType:"text/plain", buffer:Buffer.from("test")});
+  const remove = button("Remove Notes.txt");
+  await visible(remove);
+  await message.tap();
+  await visible(message);
+  await button("Choose emoji").tap();
+  await visible(emoji);
+  await visible(remove);
+  assert.ok(await emoji.evaluate(e => e.getBoundingClientRect().bottom <=
+    document.querySelector(".pending").getBoundingClientRect().top));
+  await page.setViewportSize({width:844,height:390});
+  await keyboard(165, 60);
+  await visible(emoji);
+  await visible(face);
+  await button("Choose emoji").tap();
+  await visible(message);
+  await visible(remove);
+  await visible(button("Send message"));
+  await button("Attach files").tap();
+  await visible(files);
+  await visible(button("Choose files"));
+  await button("Cancel").tap();
+
+  await page.setViewportSize({width:390,height:844});
+  await keyboard(844, 0);
+  assert.equal(await page.locator(".shell .topbar").isVisible(), true);
+  await visible(message);
+  await visible(remove);
+  await button("Overview").tap();
+  await page.waitForFunction(() => !document.querySelector(".mobile-chat"));
+  assert.equal(await page.locator(".shell").evaluate(el => el.style.getPropertyValue("--chat-height")), "");
+});
+
 test("an upgraded socket is not a join, and an empty mesh backs off through short connections", async t => {
   const { host, relay, browser } = await fixture(t);
   const page = await browser.newPage();

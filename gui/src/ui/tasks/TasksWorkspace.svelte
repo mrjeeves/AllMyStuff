@@ -698,6 +698,8 @@
     .pair { display:none; }
   }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
+  /* Focus scrolling belongs to the conversation, never its outer frame. */
+  :global(.mobile-chat) .viewport.filing { overflow:clip; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
   .head>div:first-child { margin-right:auto; }
   h1,.body :global(h2),h3,p { margin:0; }

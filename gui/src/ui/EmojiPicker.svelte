@@ -18,11 +18,15 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { searchEmoji } from "../chat-emoji";
+  import { isMobile } from "../tauri";
+  import { watchChatViewport } from "../chat-viewport";
 
-  let { input, disabled = false }: {
+  let { input, avoid, disabled = false }: {
     input: HTMLTextAreaElement | HTMLInputElement | undefined;
+    avoid?: HTMLElement;
     disabled?: boolean;
   } = $props();
+  const mobile = isMobile();
   let trigger: HTMLButtonElement;
   let search = $state<HTMLInputElement>();
   let results = $state<HTMLDivElement>();
@@ -42,6 +46,15 @@
     return searchEmoji(emojis, term);
   });
 
+  // Keep a touch on a picker button from blurring the draft or search
+  // field and moving the picker between pointerdown and click.
+  function keepKeyboard(event: PointerEvent) {
+    if (mobile && (event.target as Element).closest("button") &&
+        (document.activeElement === input || document.activeElement === search)) {
+      event.preventDefault();
+    }
+  }
+
   async function toggle() {
     open = !open;
     if (!open) return;
@@ -51,7 +64,7 @@
     query = "";
     failed = false;
     await tick();
-    search?.focus({ preventScroll:true });
+    if (!mobile) search?.focus({ preventScroll:true });
     if (!catalog) {
       try {
         // Splits the local catalog into its own chunk. No CDN or network lookup.
@@ -71,18 +84,26 @@
     input.dispatchEvent(new Event("input", { bubbles:true }));
     recent = [emoji.id, ...recent.filter(id => id !== emoji.id)].slice(0, 8);
     // Keep the panel open for a run of emoji. Enter in the composer still sends.
-    input.focus({ preventScroll:true });
+    if (!mobile || document.activeElement === search) input.focus({ preventScroll:true });
   }
 
   function popup(panel: HTMLDivElement) {
     // The top layer escapes the narrow call sidebar and the scrolling chat log.
     panel.showPopover?.();
-    function position() {
+    function position(height: number, top: number) {
       const rect = trigger.getBoundingClientRect();
+      const anchor = avoid?.getBoundingClientRect() ?? rect;
+      const edge = Math.min(top + height - 8, anchor.top - (mobile ? 6 : 18));
+      // Allow the panel to overlap the composer only when there isn't
+      // space for a search field and at least one row of results.
+      const minimum = innerWidth >= 510 ? 96 : 130;
+      const bottom = mobile ? Math.min(top + height - 8, Math.max(top + minimum, edge)) : edge;
+      const available = Math.max(mobile ? 0 : 100, bottom - top - 10);
+      panel.classList.toggle("compact", mobile && available < 205);
       const left = Math.min(rect.right - panel.offsetWidth / 2, innerWidth - panel.offsetWidth - 10);
       panel.style.left = Math.max(10, left) + "px";
-      panel.style.bottom = Math.max(8, innerHeight - rect.top + 18) + "px";
-      panel.style.maxHeight = Math.max(100, rect.top - 28) + "px";
+      panel.style.bottom = (innerHeight - bottom) + "px";
+      panel.style.maxHeight = available + "px";
     }
     function outside(e: Event) {
       const node = e.target as Node;
@@ -109,13 +130,12 @@
         else buttons[next]?.focus();
       }
     }
-    position();
-    window.addEventListener("resize", position);
+    const stop = watchChatViewport(position, avoid);
     document.addEventListener("pointerdown", outside,true);
     document.addEventListener("focusin", outside,true);
     document.addEventListener("keydown", keydown,true);
     return { destroy() {
-      window.removeEventListener("resize", position);
+      stop();
       document.removeEventListener("pointerdown", outside,true);
       document.removeEventListener("focusin", outside,true);
       document.removeEventListener("keydown", keydown,true);
@@ -124,13 +144,13 @@
 </script>
 
 <button type="button" bind:this={trigger} class="smile" aria-label="Choose emoji" title="Choose emoji"
-  {disabled} aria-expanded={open} aria-haspopup="dialog" onclick={toggle}>
+  {disabled} onpointerdown={keepKeyboard} aria-expanded={open} aria-haspopup="dialog" onclick={toggle}>
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
     <circle cx="12" cy="12" r="9.25"/><path d="M8.5 10v.5m7-.5v.5M8 14a4.6 4.6 0 0 0 8 0"/>
   </svg>
 </button>
 {#if open}
-  <div class="picker" role="dialog" aria-label="Emoji" popover="manual" use:popup>
+  <div class="picker" role="dialog" tabindex="-1" aria-label="Emoji" popover="manual" use:popup onpointerdown={keepKeyboard}>
     <div class="find">
       <input type="search" aria-label="Search emoji" placeholder="Search emoji" bind:this={search}
         bind:value={query} oninput={()=>{if(results)results.scrollTop=0;}}
@@ -192,10 +212,21 @@
   }
   .find { display:flex;align-items:center;gap:.4em; }
   input { min-width:0;flex:1;border-radius:.65em;border:1px solid var(--line-strong);background:var(--bg);font:inherit;font-size:.92em;padding:.58em .8em;color:var(--ink); }
+  :global(.mobile-chat) .find input { font-size:max(1em,16px); }
   input:focus { outline:none;border-color:var(--accent); }
   .results { overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;flex:1;min-height:0; }
   .grid { display:grid;grid-template-columns:repeat(8,minmax(0,1fr)); }
   .categories { padding:.4em 0;border-bottom:1px solid var(--line); }
+  .picker:global(.compact) { padding:.32em; }
+  .picker:global(.compact) .categories { padding:.1em 0; }
+  .picker:global(.compact) .results h4 { display:none; }
+  .picker:global(.compact) .find input { padding:.3em .55em; }
+  @media (min-width:510px) {
+    .picker:global(.compact) { width:min(33em,100vw - 20px);display:grid;grid-template-columns:minmax(0,1fr) auto;
+      grid-template-rows:auto minmax(0,1fr);column-gap:.45em; }
+    .picker:global(.compact) .categories { grid-template-columns:repeat(8,2.2em);border:0; }
+    .picker:global(.compact) .results { grid-column:1/-1; }
+  }
   .glyph { font:1.42em/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;min-height:1.65em;border-radius:.45em; }
   .categories .glyph { font-size:1.18em; }
   .glyph:hover,.glyph[aria-pressed=true] { background:var(--accent-soft); }

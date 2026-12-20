@@ -7,6 +7,7 @@
   import { unreadIndicators } from "../browser/browser-notifications";
   import NotificationBell from "./NotificationBell.svelte";
   import { inbox } from "../chat.svelte";
+  import { watchChatViewport } from "../chat-viewport";
   import { app } from "../store.svelte";
   import { FilesStorageAttentionState, type FilesStorageAttention } from "../files-storage-attention";
   import { isMobile, isTauri } from "../tauri";
@@ -145,6 +146,23 @@
   const filesStorageNotices = new FilesStorageAttentionState();
   let filesStorageAttention = $state<FilesStorageAttention | null>(null);
   const taskPage = $derived(app.taskLocation.page);
+  let shell = $state<HTMLDivElement>();
+  $effect(() => {
+    const host = shell;
+    if (!host || !isMobile() || taskPage !== "rooms") return;
+    const stop = watchChatViewport((height, top) => {
+      host.style.setProperty("--chat-height", height + "px");
+      host.style.setProperty("--chat-top", top + "px");
+      host.style.setProperty("--chat-bottom", Math.max(0, innerHeight - height - top) + "px");
+      host.classList.toggle("typing-chat", height < 540 && height < innerHeight - 80);
+      host.classList.toggle("short-chat", height < 320 || (height < 365 && height < innerHeight - 40));
+    });
+    return () => {
+      stop();
+      host.classList.remove("short-chat", "typing-chat");
+      for (const name of ["--chat-top", "--chat-bottom", "--chat-height"]) host.style.removeProperty(name);
+    };
+  });
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
@@ -316,7 +334,7 @@
   <CecChatWindow peer={chatTarget} />
   <Toasts />
 {:else}
-<div class="shell" class:with-frame={frame.visible}>
+<div class="shell" bind:this={shell} class:mobile-chat={isMobile() && taskPage === "rooms"} class:with-frame={frame.visible}>
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
       {#if navHidden}<button class="btn restore-rail" title="Show navigation" aria-label="Show navigation" onclick={() => navHidden = false}>↓</button>{/if}
@@ -527,6 +545,14 @@
     height: 100vh;
     min-height: 0;
   }
+  .shell.mobile-chat {
+    position: fixed;
+    inset: var(--chat-top, 0px) 0 auto;
+    height: var(--chat-height, 100dvh);
+    overflow: clip;
+  }
+  .shell.mobile-chat:global(.typing-chat) .topbar,
+  .shell.mobile-chat:global(.short-chat) .topbar { display: none; }
   .topbar {
     position: relative;
     display: grid;

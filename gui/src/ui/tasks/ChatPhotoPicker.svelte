@@ -120,7 +120,7 @@
 </dialog>
 
 <style>
-  dialog{padding:0;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:1.3rem;max-height:calc(100dvh - 2rem);width:min(24rem,calc(100vw - 2rem));margin:auto auto max(1rem,env(safe-area-inset-bottom));box-shadow:0 .75rem 3rem #0008}
+  dialog{position:fixed;top:var(--chat-top,0px);bottom:var(--chat-bottom,0px);overflow:auto;overscroll-behavior:contain;padding:0;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:1.3rem;max-height:calc(var(--chat-height,100dvh) - 2rem);width:min(24rem,calc(100vw - 2rem));margin:auto auto max(1rem,env(safe-area-inset-bottom),min(4.5rem,var(--chat-height,100dvh) - 19rem));box-shadow:0 .75rem 3rem #0008}
   dialog::backdrop{background:#050511ac}
   .sheet{display:grid;gap:.35rem;padding:.8rem}
   strong{padding:.35rem .6rem .65rem}
@@ -130,7 +130,11 @@
   button :global(svg){color:var(--accent-ink)}
   button.cancel{justify-content:center;background:none;color:var(--ink-soft)}
   dialog.live{width:min(36rem,calc(100vw - 1rem));margin:auto;background:#08080f;color:white}
-  video{display:block;width:100%;object-fit:contain;height:min(125vw,calc(100dvh - 9rem));background:black}
+  video{display:block;width:100%;object-fit:contain;height:min(125vw,calc(var(--chat-height,100dvh) - 9rem));background:black}
+  :global(.short-chat) dialog:not(.live){margin:auto;max-height:calc(var(--chat-height) - 12px);width:min(30rem,100vw - 1rem)}
+  :global(.short-chat) .sheet{grid-template-columns:1fr 1fr;padding:.4rem}
+  :global(.short-chat) .sheet :is(strong,p){grid-column:1/-1;padding:.1em .4em}
+  :global(.short-chat) .sheet button{padding:.55rem}
   .controls{display:grid;align-items:center;grid-template-columns:1fr auto 1fr;padding:.8rem}
   .controls button{background:none;justify-self:start;padding:.75rem}
   .controls button:last-child{justify-self:end}

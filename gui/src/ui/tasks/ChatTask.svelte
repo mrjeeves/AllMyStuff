@@ -33,6 +33,7 @@
   let busy = $state(false);
   let error = $state("");
   let input = $state<HTMLTextAreaElement>();
+  let composer = $state<HTMLElement>();
   let log = $state<HTMLDivElement>();
   let layoutWidth = $state(0);
   let logHeight = $state(0);
@@ -116,7 +117,7 @@
     if(mode==="edit"){editing=m;editText=m.text;}
     else replying=m;
     detailsOpen=false;
-    void tick().then(()=>input?.focus());
+    void tick().then(()=>input?.focus({preventScroll:true}));
   }
   function write(value:string){
     if(editing)editText=value;
@@ -139,7 +140,7 @@
   }
   function scrolled(){
     if(!log || fetching)return;
-    follow=log.scrollHeight-log.scrollTop-log.clientHeight<64;
+    follow=!shown.length || log.scrollHeight-log.scrollTop-log.clientHeight<64;
     showLatest=!follow;
     if(log.scrollTop<80 && !follow && inbox.hasOlder && !detailsOpen)void older();
   }
@@ -215,7 +216,7 @@
     if(t.key===inbox.selected && inbox.around)await inbox.jump();
     showLatest=false;offering=detailsOpen=menu=group=false; expanded=true;error="";follow=true;
     await inbox.select(t);
-    input?.focus();
+    input?.focus({preventScroll:true});
   }
   let pane = $state<HTMLElement>();
   let dragging = $state(false);
@@ -238,7 +239,7 @@
     if(!canAttach || busy || key!==conversation || !items.length)return;
     detailsOpen=false;error="";
     drafts[key]=[...pending,...items];
-    input?.focus();
+    input?.focus({preventScroll:true});
   }
   function paths(files:string[],conversation=key){
     queue(files.map(path=>({path,name:path.split(/[\\/]/).pop()||"File"})),conversation);
@@ -384,7 +385,7 @@
       await tick();
       if(log)log.scrollTop=log.scrollHeight;
     }catch(e){error=String(e);}
-    finally {busy=false;copying="";input?.focus();}
+    finally {busy=false;copying="";input?.focus({preventScroll:true});}
   }
   async function older(){
     if(!log||fetching)return;
@@ -630,7 +631,7 @@
       {#if (showLatest || inbox.around) && !detailsOpen}
         <button class="latest btn small" onclick={()=>jump()}>↓ Latest{inbox.unread[key]?" · "+inbox.unread[key]+" new":""}</button>
       {/if}
-      <footer>
+      <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
             <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{(editing??replying)?.text}</span></div>
@@ -692,11 +693,11 @@
               <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M20 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.2-8.2"/></svg>
             </button>
           {/if}
-          <textarea onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
+          <textarea enterkeyhint="send" onpaste={paste} rows="1" bind:this={input} aria-label="Message" placeholder={group?"First message":"Message"} value={draft}
             oninput={e=>write(e.currentTarget.value)}
             onkeydown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.isComposing){e.preventDefault();void send();}}}></textarea>
-          {#key key}<EmojiPicker {input} disabled={busy}/>{/key}
-          <button class="send" aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
+          {#key key}<EmojiPicker {input} avoid={isMobile() ? composer : undefined} disabled={busy}/>{/key}
+          <button class="send" onpointerdown={e=>{if(isMobile() && document.activeElement===input)e.preventDefault();}} aria-label={editing?"Save edit":"Send message"} disabled={busy||(isTauri()&&!inbox.encryptedChat)||(!draft.trim()&&(!pending.length||!!editing))} onclick={send}><Icon name="up" size={20}/></button>
         </div>
         {/if}
       </footer>
@@ -875,6 +876,22 @@
     header button{min-height:2.4rem}
     header button.icon{min-width:2.4rem}
   }
+  /* Keep the draft and attachments above the keyboard. Let longer status
+     messages and history scroll independently. */
+  :global(.mobile-chat) .chat{grid-template-rows:minmax(0,1fr)}
+  :global(.mobile-chat) footer{display:flex;flex-direction:column;min-height:0;gap:.45em;padding:.5em .65em}
+  :global(.mobile-chat) footer > :not(.pending,.compose,dialog){min-height:0;overflow:auto;overscroll-behavior:contain}
+  :global(.mobile-chat) .pending,:global(.mobile-chat) .compose{flex:none}
+  :global(.mobile-chat) .compose{padding:.26em .35em .26em .55em;gap:.35em}
+  :global(.mobile-chat) textarea{font-size:max(1em,16px);max-height:min(7em, max(2.4em, var(--chat-height) * .19))}
+  :global(.mobile-chat) .log{overscroll-behavior:contain}
+  :global(.short-chat) header{padding:.2em .55em;max-height:3.5em;overflow:auto;flex:none}
+  :global(.short-chat) header .avatar{display:none}
+  :global(.short-chat) .new,:global(.short-chat) .log{padding-block:0}
+  :global(.short-chat) footer{padding-block:.2em;gap:.15em}
+  :global(.short-chat) .pending button{padding:.1em .5em}
+  :global(.short-chat) .pending img{display:block;height:2em}
+  :global(.short-chat) section:has(.pending) header{max-height:min(3.5em, max(0px, var(--chat-height) - 6.4em))}
   @container tasks (max-width:24rem){
     h2{font-size:1.07em}
     header{gap:.4em}

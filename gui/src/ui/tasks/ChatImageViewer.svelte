@@ -98,7 +98,7 @@
 </dialog>
 
 <style>
-  dialog { width:100vw; height:100dvh; max-width:none; max-height:none; border:0; margin:0;
+  dialog { width:100vw; top:var(--chat-top,0px); height:var(--chat-height,100dvh); max-width:none; max-height:none; border:0; margin:0;
     padding:var(--safe-top,0) 0 var(--safe-bottom,0); background:#090911; color:#fbf9ff; }
   dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; }
   header,footer { display:flex; align-items:center; gap:.65rem; padding:.75rem 1rem; background:#11111e; }

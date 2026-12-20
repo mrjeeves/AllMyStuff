@@ -50,7 +50,10 @@
 #ams-inline-sharing .stats b.cyan{color:var(--sea)}
 #ams-inline-sharing .dot{flex:none;border-radius:100%;height:7px;width:7px;display:inline-block;background:#77768e}
 #ams-inline-sharing .on{background:var(--mint);box-shadow:0 0 0 3px #54eb8d12}
-#ams-inline-sharing .sidebutton{display:none}
+#ams-inline-sharing .body.inline{grid-template-columns:minmax(0,1fr)}
+#ams-inline-sharing .inline .directory{padding:0;border:none}
+#ams-inline-sharing .inline button.person{scroll-margin-top:.55em}
+#ams-inline-sharing .inline .panel{margin:0 0 14px}
 #ams-inline-sharing .panel{background:var(--panel);border-radius:16px;border:1px solid var(--edge);overflow:hidden}
 #ams-inline-sharing .who{padding:16px var(--hpad);background:linear-gradient(115deg,#20192f,#141322 68%);border-bottom:1px solid var(--line);flex-wrap:wrap}
 #ams-inline-sharing .who h2{font-size:1.429em;letter-spacing:-.035em;font-weight:750;line-height:1.2}
@@ -146,11 +149,6 @@
   #ams-inline-sharing .stats{gap:1px 5px}
 }
 @container ams-share (max-width:701px){
-  #ams-inline-sharing .body{grid-template-columns:minmax(0,1fr)}
-  #ams-inline-sharing .directory{padding:0;border:none}
-  #ams-inline-sharing .sidebutton{width:100%;display:flex;justify-content:space-between;color:var(--soft);background:var(--panel);padding:9px 13px;border:1px solid var(--edge);border-radius:10px}
-  #ams-inline-sharing .directory:not(.opened) .navContent{display:none}
-  #ams-inline-sharing .navContent{margin-top:10px}
   #ams-inline-sharing .number{order:3}
   #ams-inline-sharing .bar{gap:7px 15px}
 }

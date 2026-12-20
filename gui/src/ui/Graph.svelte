@@ -12,7 +12,7 @@
   import { systemLabel } from "../device-map";
   import { deviceBands, fleetGrid, gridMargin as GRID_MARGIN, type StatusBand } from "../fleet-grid";
   import DevicePicker from "./DevicePicker.svelte";
-  import DeviceArt from "./DeviceArt.svelte";
+  import DeviceCardFace from "./DeviceCardFace.svelte";
   import { compareFleetDevices, fleetGroupForDevice, graphFleetDevices, groupFleetRows, type FleetGroup } from "../fleet-groups";
   import { app } from "../store.svelte";
   import { performancePreferences } from "../performance-settings.svelte";
@@ -951,20 +951,6 @@
   {/if}
 {/snippet}
 
-{#snippet roleBadge(role: FleetRole)}
-  <span class="role-badge" class:owner={role === "owner"} class:manager={role === "manager"}>
-    {#if role === "owner"}
-      <svg viewBox="0 0 20 18" aria-hidden="true"><path d="m2 4 4 4 4-6 4 6 4-4-2 10H4zM5 17h10"/></svg>
-    {:else if role === "manager"}
-      <svg viewBox="0 0 20 20" aria-hidden="true">
-        <rect x="6.5" y="1.5" width="7" height="4" rx="1.4"/>
-        <path d="M6 3H4.5A1.5 1.5 0 0 0 3 4.5V17a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 17 17V4.5A1.5 1.5 0 0 0 15.5 3H14M6.5 10h7m-7 4h4"/>
-      </svg>
-    {/if}
-    {role === "owner" ? "Owner" : role === "manager" ? "Manager" : "Member"}
-  </span>
-{/snippet}
-
 {#snippet deviceCard(n: MeshNode, placed: Placed | null)}
   <!-- One derived standing drives every visual + affordance, so the node
        never shows contradictory state (e.g. "unclaimed" while wearing a
@@ -974,7 +960,6 @@
   {@const art = deviceArt(n)}
   {@const st = bar.st}
   {@const role = roleFor(n)}
-  {@const status = n.online ? "Online" : n.needsTurn ? "Needs relay" : "Offline"}
   {@const host = app.isKvm(n) ? app.kvmTargetNode(n) : undefined}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
@@ -1021,79 +1006,54 @@
     tabindex="0"
     aria-label={displayName(n)}
   >
-    <div class="node-top">
-      <div class="node-id">
-        {#if st.self && renamingSelf}
-          <input
-            class="node-label-input"
-            aria-label="This device name"
-            maxlength={app.browserWorkspace ? 64 : undefined}
-            bind:value={selfNameDraft}
-            bind:this={selfNameInput}
-            disabled={selfNameSaving}
-            onclick={(e) => e.stopPropagation()}
-            onblur={() => void saveSelfRename(n)}
-            onkeydown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void saveSelfRename(n);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                renamingSelf = false;
-              }
-            }}
-          />
-        {:else if st.self}
-          <button
-            class="node-label-edit"
-            aria-label={"Rename " + displayName(n)}
-            data-tip={"Rename " + displayName(n)}
-            onclick={(e) => {
-              e.stopPropagation();
-              beginSelfRename(n);
-            }}
-          ><span class="node-label">{displayName(n)}</span><Icon name="edit" size={14} /></button>
-        {:else}
-          <div class="node-label" title={displayName(n)}>{displayName(n)}</div>
-        {/if}
-      </div>
-      <span class="presence" class:live={n.online} class:relay={!n.online && n.needsTurn}
-        role="img" aria-label={status}
-        title={n.needsTurn && !n.online ? "Direct connection failed. Add a TURN server to the mesh venue." : status}></span>
-    </div>
-    <div class="node-meta">
-      {#if bar.targets.palette}
-        <button class="avatar" data-tip="Customize icon and colors" aria-label="Customize icon for {displayName(n)}"
-          onclick={e => { e.stopPropagation(); appearance.editing = n; }}>
-          <DeviceArt {art}/>
-        </button>
+    {#snippet rename()}
+      {#if renamingSelf}
+        <input
+          class="node-label-input"
+          aria-label="This device name"
+          maxlength={app.browserWorkspace ? 64 : undefined}
+          bind:value={selfNameDraft}
+          bind:this={selfNameInput}
+          disabled={selfNameSaving}
+          onclick={(e) => e.stopPropagation()}
+          onblur={() => void saveSelfRename(n)}
+          onkeydown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void saveSelfRename(n);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              renamingSelf = false;
+            }
+          }}
+        />
       {:else}
-        <span class="avatar"><DeviceArt {art}/></span>
+        <button
+          class="node-label-edit"
+          aria-label={"Rename " + displayName(n)}
+          data-tip={"Rename " + displayName(n)}
+          onclick={(e) => {
+            e.stopPropagation();
+            beginSelfRename(n);
+          }}
+        ><span class="node-label">{displayName(n)}</span><Icon name="edit" size={14} /></button>
       {/if}
-      <div class="node-info">
-        <div class="node-sub" title={host ? "Controls " + displayName(host) : n.summary?.cpu}>
-          {#if host}KVM · {displayName(host)}
-          {:else}{st.self ? "This device" : !st.app ? "Mesh only" : app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}{/if}
-        </div>
-        {#if st.inFleet}
-          <button class="fleet-trigger" data-tip="Manage fleet" aria-label="{displayName(n)} fleet options"
-            aria-haspopup="menu" aria-expanded={menus?.active().fleet === n.id} onclick={e => menus?.openFleetMenu(e, n.id)}>
-            {@render roleBadge(role ?? "member")}
-          </button>
-        {:else if role}
-          {@render roleBadge(role)}
-        {:else if !n.online && n.needsTurn}
-          <span>Needs relay</span>
-        {:else}
-          <span>{st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}</span>
-        {/if}
-      </div>
+    {/snippet}
+    <DeviceCardFace label={displayName(n)} {art} online={n.online} needsTurn={n.needsTurn}
+      nameControl={st.self ? rename : undefined}
+      subtitle={host ? "KVM · " + displayName(host) : st.self ? "This device" : !st.app ? "Mesh only" :
+        app.isKvm(n) ? "Hardware KVM" : systemLabel(n.summary?.os) || "Device"}
+      hint={host ? "Controls " + displayName(host) : n.summary?.cpu}
+      {role} fallback={st.shared ? "Shared" : st.claimable ? "Claimable" : st.kind === "free" ? "Unclaimed" : st.mine ? "Yours" : ""}
+      customize={bar.targets.palette ? e => { e.stopPropagation(); appearance.editing = n; } : undefined}
+      manage={st.inFleet ? e => menus?.openFleetMenu(e, n.id) : undefined}
+      expanded={st.inFleet && menus?.active().fleet === n.id}>
       {#if bar.hasMenu}
         <button class="cbtn node-gear" class:touch={menuOnly} data-tip="Settings and more actions"
           aria-label="Settings for {displayName(n)}" aria-haspopup="menu" aria-expanded={menus?.active().node === n.id}
           onclick={e => menus?.openNodeMenu(e, n.id)}>{@render cicon("gear")}</button>
       {/if}
-    </div>
+    </DeviceCardFace>
     {#if !menuOnly}
     <div class="node-consoles" aria-busy={menus?.busy(n.id)} data-bar={n.id} use:measureBar>
       {#each bar.visible as key (key)}
@@ -1870,7 +1830,6 @@
   .scroller.sharing, .scroller.sharing .node { cursor: grabbing; }
   .node.offline { background:#141321; }
   .node.tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
-  .offline .avatar { filter:grayscale(.86);opacity:.65; }
   .node.armed {
     cursor: pointer;
   }
@@ -1880,17 +1839,6 @@
   .node.armed:hover {
     border-color: var(--ok);
     box-shadow: 0 0 0 3px oklch(0.8 0.17 150 / 0.18), var(--shadow-lg);
-  }
-  .node-top { display:flex; align-items:flex-start; gap:7px; }
-  .avatar {
-    flex:none; width:clamp(32px,calc(2.65 * var(--ui-font-unit)),54px); aspect-ratio:1.12;
-    border:0; background:transparent; border-radius:6px; padding:0; cursor:pointer;
-  }
-  span.avatar { display:block; cursor:inherit; }
-  button.avatar:hover { background:var(--accent-soft); outline:1px solid var(--accent); }
-  .node-id {
-    min-width: 0;
-    flex: 1;
   }
   .node-label {
     font:inherit; font-size:calc(.9 * var(--ui-font-unit)); font-weight:700;
@@ -1929,30 +1877,6 @@
     line-height: 1.2;
     outline: 2px solid var(--accent-soft);
   }
-  .node-sub {
-    font-size: calc(0.72 * var(--ui-font-unit, 1rem));
-    color:var(--ink-soft);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .node-meta {
-    display:flex; gap:8px; align-items:center; color:var(--ink-soft);
-    font-size:calc(.73 * var(--ui-font-unit)); line-height:1.4;
-  }
-  .node-info { min-width:0; }
-  .presence {
-    box-sizing:border-box; flex:none; width:8px; height:8px; margin:calc(.54 * var(--ui-font-unit) - 4px) 1px 0 0;
-    border-radius:50%; border:1.5px solid #9291ab;
-  }
-  .presence.live { background:#5ae7b6; border-color:#5ae7b6; box-shadow:0 0 0 3px #5ae7b616; }
-  .presence.relay { background:#f6b34e; border-color:#f6b34e; }
-  .fleet-trigger { display:flex; color:inherit; font:inherit; cursor:pointer; padding:0; background:transparent; border:none; }
-  .role-badge { display:flex; align-items:center; gap:4px; }
-  .role-badge svg { width:1.08em; height:1.08em; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; fill:none; }
-  .role-badge.owner { color:#f4cb81; }
-  .role-badge.manager { color:#9ccaff; }
-  .fleet-trigger:hover .role-badge,.fleet-trigger[aria-expanded=true] .role-badge { color:var(--accent); }
   .node-consoles {
     display:flex; align-items:center; gap:2px; margin-top:auto; padding-top:5px;
     border-top:1px solid #323145; min-width:0;

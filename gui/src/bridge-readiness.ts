@@ -1,3 +1,6 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { canonicalNodeId, CONNECTED_STATUSES } from "./device-presence";
+import type { PeerInfo } from "./types";
 import type { Link } from "./claim-destinations";
 import type { ManagedPage } from "./managed-controls.svelte";
 import { isOlderVersion } from "./types";
@@ -54,4 +57,18 @@ export function canConfirmMove(current: BridgeHost, other: BridgeHost, target: B
   };
   return !!target && target.id !== current.id && allowed(current, legacySource) &&
     allowed(other, legacySigner) && allowed(target);
+}
+
+// Mirror Link::network in mesh/management/bridge.rs. A move rotates the
+// private mesh without changing the grant ID. Roster and shared routes
+// to the same computer say nothing about this bridge's connectivity.
+export function bridgeNetwork(link: Link): string | undefined {
+  if (link.moving || (link.bridge ?? "on") !== "on") return;
+  const key = "ams-mgr-" + (link.pin?.epoch ?? link.id);
+  const bytes = sha256(new TextEncoder().encode(key)).subarray(0, 24);
+  return "ams-mgr-" + btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
+}
+
+export function connectedBridgePeer(link: Link, peers: PeerInfo[]) {
+  return peers.some(p => canonicalNodeId(p.device_id) === link.contact.peer && CONNECTED_STATUSES.has(p.status));
 }

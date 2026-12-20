@@ -130,7 +130,7 @@ async function signedFleet() {
   return { secret, network, first, second, change };
 }
 
-test("a signed manager can admit members, without gaining owner operations", async () => {
+test("a signed manager can manage members and other managers but cannot change an owner or itself", async () => {
   const { network, first, change } = await signedFleet();
   const key = await crypto.subtle.importKey("pkcs8", bob.pkcs8, "Ed25519", false, ["sign"]);
   async function asBob(proof, action, target = other.id) {
@@ -144,9 +144,21 @@ test("a signed manager can admit members, without gaining owner operations", asy
   assert.equal(added.roles[bob.id], "controller");
   const verified = browser_verify_fleet(network, bob.id, undefined, JSON.stringify(added.proof));
   assert.equal(JSON.parse(verified).roles[other.id], "member");
-  assert.equal(await asBob(added.proof, "promote"), undefined);
-  assert.equal(await asBob(added.proof, "remove"), undefined);
-  assert.equal(await asBob(await change(promoted, "demote", bob.id), "admit"), undefined);
+  const managed = JSON.parse(await asBob(added.proof, "promote"));
+  assert.equal(managed.roles[other.id], "controller");
+  for (const action of ["promote", "demote", "remove"]) {
+    assert.equal(await asBob(managed.proof, action, alice.id), undefined);
+    assert.equal(await asBob(managed.proof, action, bob.id), undefined);
+  }
+  const demoted = JSON.parse(await asBob(managed.proof, "demote"));
+  assert.equal(demoted.roles[other.id], "member");
+  const removed = JSON.parse(await asBob(demoted.proof, "remove"));
+  assert.equal(removed.roles[other.id], undefined);
+  assert.ok(removed.removed.includes(other.id));
+  const revoked = await change(added.proof, "demote", bob.id, 300);
+  for (const action of ["admit", "promote", "demote", "remove"]) {
+    assert.equal(await asBob(revoked, action), undefined);
+  }
 });
 
 test("an immediate removal and re-admission converge across stale fleet snapshots", async () => {

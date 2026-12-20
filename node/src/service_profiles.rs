@@ -3,7 +3,10 @@
 //! This is scheduling evidence, not a user-activity log. It records only
 //! lifecycle and operation outcomes that the node already observes. Samples
 //! are aggregated into hourly buckets, retained for one week, and capped by
-//! peer count. There is no network timer or active probing here.
+//! peer count. A separate local runtime sample never enters peer history.
+//! There is no network timer or active probing here.
+
+pub(crate) mod availability;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -115,7 +118,10 @@ impl ServiceProfiles {
                    PRIMARY KEY(peer, bucket)
                  );
                  CREATE INDEX IF NOT EXISTS peer_service_recent
-                   ON peer_service_buckets(bucket, peer);",
+                   ON peer_service_buckets(bucket, peer);
+                 CREATE TABLE IF NOT EXISTS node_runtime (
+                   slot INTEGER PRIMARY KEY, first_ms INTEGER NOT NULL
+                 );",
             )
             .map_err(|error| format!("initialize service-profile database: {error}"))?;
         Ok(Self {
@@ -169,6 +175,20 @@ impl ServiceProfiles {
         );
     }
 
+    /// A deliberately pruned link no longer tells us whether the other device
+    /// is online. Close the observation without inventing downtime or a drop.
+    pub fn end_observation(&self, peer: &str) {
+        self.end_observation_at(peer, unix_millis());
+    }
+
+    fn end_observation_at(&self, peer: &str, now_ms: i64) {
+        let peer = bounded_peer(peer);
+        let previous = self.live.lock().remove(&peer);
+        if let Some(previous) = previous {
+            self.add_interval(&peer, previous.online, previous.since_ms, now_ms);
+        }
+    }
+
     /// Record a real request/response outcome. Callers measure traffic they
     /// already needed; this component never emits a probe.
     pub fn note_request(&self, peer: &str, elapsed: Duration, succeeded: bool) {
@@ -214,6 +234,27 @@ impl ServiceProfiles {
         self.snapshot_at(unix_millis())
     }
 
+    /// Local, on-demand hint for diversifying hub choices. Keep the normal
+    /// placement snapshots cheap and never send a peer's history to the fleet.
+    pub fn disconnect_hours(&self) -> HashMap<String, Vec<i64>> {
+        self.disconnect_hours_at(unix_millis()).unwrap_or_default()
+    }
+
+    fn disconnect_hours_at(&self, now_ms: i64) -> rusqlite::Result<HashMap<String, Vec<i64>>> {
+        let last = now_ms.div_euclid(BUCKET_MS);
+        let connection = self.connection.lock();
+        let mut statement = connection.prepare(
+            "SELECT peer, bucket FROM peer_service_buckets
+             WHERE bucket BETWEEN ?1 AND ?2 AND disconnects > 0 ORDER BY bucket",
+        )?;
+        let mut rows = statement.query(params![last - RETAIN_BUCKETS + 1, last])?;
+        let mut hours = HashMap::<String, Vec<i64>>::new();
+        while let Some(row) = rows.next()? {
+            hours.entry(row.get(0)?).or_default().push(row.get(1)?);
+        }
+        Ok(hours)
+    }
+
     fn snapshot_at(&self, now_ms: i64) -> Vec<ServiceProfile> {
         let live = self.live.lock().clone();
         let cutoff_bucket = now_ms.div_euclid(BUCKET_MS) - RETAIN_BUCKETS + 1;
@@ -228,7 +269,7 @@ impl ServiceProfiles {
                         SUM(transfer_bytes), SUM(transfer_ms),
                         SUM(successes), SUM(failures)
                  FROM peer_service_buckets
-                 WHERE bucket >= ?1
+                 WHERE bucket BETWEEN ?1 AND ?2
                  GROUP BY peer",
             ) {
                 Ok(statement) => statement,
@@ -237,23 +278,26 @@ impl ServiceProfiles {
                     return Vec::new();
                 }
             };
-            let rows = match statement.query_map(params![cutoff_bucket], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    Aggregate {
-                        observed_ms: sql_u64(row.get(1)?),
-                        online_ms: sql_u64(row.get(2)?),
-                        connections: sql_u64(row.get(3)?),
-                        disconnects: sql_u64(row.get(4)?),
-                        latency_samples: sql_u64(row.get(5)?),
-                        latency_sum_ms: sql_u64(row.get(6)?),
-                        transfer_bytes: sql_u64(row.get(7)?),
-                        transfer_ms: sql_u64(row.get(8)?),
-                        successes: sql_u64(row.get(9)?),
-                        failures: sql_u64(row.get(10)?),
-                    },
-                ))
-            }) {
+            let rows = match statement.query_map(
+                params![cutoff_bucket, now_ms.div_euclid(BUCKET_MS)],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        Aggregate {
+                            observed_ms: sql_u64(row.get(1)?),
+                            online_ms: sql_u64(row.get(2)?),
+                            connections: sql_u64(row.get(3)?),
+                            disconnects: sql_u64(row.get(4)?),
+                            latency_samples: sql_u64(row.get(5)?),
+                            latency_sum_ms: sql_u64(row.get(6)?),
+                            transfer_bytes: sql_u64(row.get(7)?),
+                            transfer_ms: sql_u64(row.get(8)?),
+                            successes: sql_u64(row.get(9)?),
+                            failures: sql_u64(row.get(10)?),
+                        },
+                    ))
+                },
+            ) {
                 Ok(rows) => rows,
                 Err(error) => {
                     tracing::warn!("query service profiles failed: {error}");
@@ -266,7 +310,8 @@ impl ServiceProfiles {
         }
 
         for (peer, observation) in &live {
-            let elapsed = now_ms.saturating_sub(observation.since_ms).max(0) as u64;
+            let since = observation.since_ms.max(cutoff_bucket * BUCKET_MS);
+            let elapsed = now_ms.saturating_sub(since).max(0) as u64;
             let aggregate = aggregates.entry(peer.clone()).or_default();
             aggregate.observed_ms = aggregate.observed_ms.saturating_add(elapsed);
             if observation.online {
@@ -297,7 +342,8 @@ impl ServiceProfiles {
         if end_ms <= start_ms {
             return;
         }
-        let mut cursor = start_ms;
+        let first = end_ms.div_euclid(BUCKET_MS) - RETAIN_BUCKETS + 1;
+        let mut cursor = start_ms.max(first * BUCKET_MS);
         let connection = self.connection.lock();
         while cursor < end_ms {
             let bucket = cursor.div_euclid(BUCKET_MS);
@@ -408,7 +454,7 @@ impl ServiceProfiles {
     }
 
     #[cfg(test)]
-    fn memory() -> Self {
+    pub(crate) fn memory() -> Self {
         Self::open(None).unwrap()
     }
 }
@@ -525,6 +571,28 @@ mod tests {
         profiles.note_state_at("peer-a", true, (RETAIN_BUCKETS + 2) * BUCKET_MS);
         let recent = profiles.snapshot_at((RETAIN_BUCKETS + 2) * BUCKET_MS);
         assert_eq!(recent[0].connections, 1);
+    }
+
+    #[test]
+    fn topology_pruning_pauses_observation_without_recording_a_drop() {
+        let profiles = ServiceProfiles::memory();
+        profiles.note_state_at("pc", true, BUCKET_MS);
+        profiles.end_observation_at("pc", 2 * BUCKET_MS);
+        let state = &profiles.snapshot_at(4 * BUCKET_MS)[0];
+        assert_eq!(state.state, "unknown");
+        assert_eq!(state.observed_hours, 1.0);
+        assert_eq!(state.availability, 1.0);
+        assert_eq!(state.disconnects, 0);
+        profiles.note_state_at("pc", true, 4 * BUCKET_MS);
+        profiles.note_state_at("pc", false, 5 * BUCKET_MS);
+        profiles.note_state_at("pc", true, 5 * BUCKET_MS + 1);
+        profiles.note_state_at("pc", false, 5 * BUCKET_MS + 2);
+        let hours = profiles.disconnect_hours_at(6 * BUCKET_MS).unwrap();
+        assert_eq!(hours["pc"], [5]);
+        assert!(profiles
+            .disconnect_hours_at((5 + RETAIN_BUCKETS) * BUCKET_MS)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

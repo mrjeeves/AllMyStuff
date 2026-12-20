@@ -1,6 +1,10 @@
 <script lang="ts">
   let { name, size = 18 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
+    shield: "M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5z M8.5 11.5l2.5 2.5 5-5",
+    always: "M12 12C9 7 8 6 6 6a5 5 0 0 0 0 12c2 0 3-1 6-6s4-6 6-6a5 5 0 0 1 0 12c-2 0-3-1-6-6",
+    leave: "M10 4H4v16h6m0-8h11m-5-5 5 5-5 5",
+    users: "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 3.5a4 4 0 0 1 0 7.5 M17 14q5 .5 5 7",
     home: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     bell: "M18 9a6 6 0 1 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0M12 2v1",
     rooms: "M3 4h18v13H9l-6 4z M7 9h10 M7 13h6",
@@ -34,6 +38,8 @@
     Services: "M3 6a9 4 0 1 0 18 0A9 4 0 1 0 3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0",
     offer: "M3 3h14v12H7l-4 4z M20 9h2v13l-4-4h-7",
     host: "M12 9v12 M6 5q-6 6 0 12 M18 5q6 6 0 12 M9 8q-3 3 0 6 M15 8q3 3 0 6",
+    pin: "M7 3h10l-2 2v5l4 4v1H5v-1l4-4V5z M12 15v7",
+    exclude: "M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M6 6l12 12",
     mesh: "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6z M5 16v-4h14v4M12 8v4",
     search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
     edit: "M4 15L17 2l5 5-13 13-6 1z M14 5l5 5",

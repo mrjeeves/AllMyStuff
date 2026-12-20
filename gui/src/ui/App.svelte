@@ -27,6 +27,7 @@
     filesWindowTarget,
     filesWorkspaceWindowTarget,
     fleetStorageStatus,
+    type FleetServiceProfile,
     isCecWindow,
     onFleetStorage,
     onPerformanceDestination,
@@ -164,6 +165,9 @@
     };
   });
   const performanceMonitor = usePerformanceMonitor(mainWindow, () => taskPage === "performance");
+  // The storage health response already includes local peer history. Reuse it
+  // without querying the fleet or switching Performance into foreground mode.
+  let peerProfiles = $state.raw<FleetServiceProfile[]>([]);
   let filesStorageReady = $state(false);
   let storageRefreshVersion = 0;
   // Respect earlier dismissals, including those from the old tour.
@@ -206,6 +210,7 @@
     const scope = filesStorageScope;
     if (!filesStorageReady) return;
     storageRefreshVersion++;
+    peerProfiles = [];
     filesStorageNotices.setScope(scope);
     filesStorageAttention = filesStorageNotices.visible;
     if (scope) void refreshFleetStorageHealth();
@@ -223,6 +228,7 @@
     try {
       const status = await fleetStorageStatus();
       if (!filesStorageReady || version !== storageRefreshVersion || scope !== filesStorageScope) return;
+      peerProfiles = status.profiles ?? [];
       filesStorageNotices.update(scope, status);
       filesStorageAttention = filesStorageNotices.visible;
     } catch {
@@ -298,6 +304,7 @@
     };
   });
 
+  let taskWorkspace = $state<TasksWorkspace>();
 </script>
 
 <svelte:window onkeydown={(event) => {
@@ -419,8 +426,8 @@
   </header>
 
   <main class="stage">
-    <TasksWorkspace bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
-      {performanceMonitor}>
+    <TasksWorkspace bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+      {performanceMonitor} {peerProfiles}>
       {#snippet devices()}
         <div class="workspace">
           <Graph />
@@ -436,10 +443,10 @@
   {/if}
 
   {#if app.settingsOpen}
-    <SettingsPanel />
+    <SettingsPanel addDevice={() => taskWorkspace?.addDevice()} />
   {/if}
   {#if app.publicReview}
-    <PublicClaimReview mode={app.publicReview} />
+    <PublicClaimReview />
   {/if}
   {#if app.claimSheet}
     <ClaimSheet />

@@ -1389,11 +1389,10 @@ impl Mesh {
 
     fn manager_claimables(&self) -> Vec<String> {
         let state = self.state.lock();
-        let public = self.ownership.public_claims_allowed();
         state
             .peer_claimable_networks
             .keys()
-            .filter(|key| claim_route(&state.peer_claimable_networks, key, public, None).is_ok())
+            .filter(|key| claim_route(&state.peer_claimable_networks, key, None).is_ok())
             .cloned()
             .collect()
     }

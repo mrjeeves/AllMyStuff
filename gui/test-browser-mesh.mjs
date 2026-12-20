@@ -66,6 +66,26 @@ async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
   return { page, origin, assets, server, button };
 }
 
+test("mobile Networking opens the picker first, then the page from either button", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  const menu = page.getByRole("menu", {name:"Your meshes"});
+  const networking = button("Networking");
+  const heading = page.getByRole("heading", {name:"Networking",exact:true});
+  await networking.tap();
+  const manage = menu.getByRole("button",{name:"Manage Networking"});
+  await manage.waitFor();
+  assert.equal(await heading.count(),0);
+  await networking.tap();
+  await heading.waitFor();
+  assert.equal(await menu.count(),0);
+  await button("Overview").tap();
+  await networking.tap();
+  await manage.tap();
+  await heading.waitFor();
+  assert.equal(await menu.count(),0);
+});
+
 test("phone naming fits above the keyboard and resumes at Link after leaving Overview", async t => {
   const { page, button } = await homeScreen(t, { skipSetup: false });
   page.setDefaultTimeout(8000);
@@ -138,13 +158,17 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await count.press("Space");
   await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.locator("summary").filter({hasText:"Device claiming"}).click();
+  await settings.getByLabel("Remote claim ID").waitFor();
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
   await button("Settings").click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
-async function seedTestFleet(page, manager) {
-  await page.evaluate(async manager => {
+async function seedTestFleet(page, manager, withMember = false) {
+  await page.evaluate(async ({manager, withMember}) => {
     const sdk = await import("/app/runtime/ams-browser.js");
     const core = await import("/app/runtime/ams-browser-core.js");
     await core.default();
@@ -154,8 +178,13 @@ async function seedTestFleet(page, manager) {
     const key = "bc".repeat(32);
     const network = core.browser_fleet_network(key);
     let proof;
-    for (const action of manager ? ["found", "admit", "promote"] : ["found", "admit"]) {
-      const target = action === "found" ? "" : me.id;
+    const changes = [["found",""], ["admit",me.id]];
+    if (manager) changes.push(["promote",me.id]);
+    if (withMember) {
+      const member = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      changes.push(["admit",(await sdk.describeBrowserIdentity(member)).id]);
+    }
+    for (const [action,target] of changes) {
       const data = core.browser_fleet_payload(network, action, target);
       const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
       proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
@@ -170,9 +199,62 @@ async function seedTestFleet(page, manager) {
       };
       db.onerror = () => reject(db.error);
     });
-  }, manager);
+  }, {manager, withMember});
   await page.reload();
 }
+
+test("phone Fleet locks explain access and a signed manager can manage another manager", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(7500);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  async function openFleet() {
+    await button("Settings").click();
+    await settings.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Fleet"}).click();
+    await settings.getByText("3 devices in your fleet", {exact:true}).click();
+    await settings.locator(".members li").first().waitFor();
+  }
+  await seedTestFleet(page, false, true);
+  await button("Networking").tap();
+  await button("Manage Networking").tap();
+  const fleet = page.getByRole("region", {name:"Fleet", exact:true});
+  await fleet.getByText("1 of 3 online").waitFor();
+  await fleet.locator("button.identity").tap();
+  const connectionLock = settings.getByRole("button", {name:"Connection type locked"});
+  await connectionLock.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  assert.ok(await connectionLock.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().top >= 0));
+  await page.keyboard.press("Escape"); // dismiss the role hint
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
+  assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
+  await openFleet();
+  const locked = settings.getByRole("button", {name:"Device claiming locked"});
+  await locked.scrollIntoViewIfNeeded();
+  const box = await locked.boundingBox();
+  await page.touchscreen.tap(box.x + box.width - 20, box.y + box.height / 2);
+  await locked.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
+  assert.equal(await settings.locator(".manage, .options .discovery").count(), 0);
+  await seedTestFleet(page, true, true);
+  await button("Networking").tap();
+  await button("Networking").tap();
+  await page.getByRole("region", {name:"Device claiming"}).getByLabel("Remote claim ID").waitFor();
+  await openFleet();
+  await settings.locator("summary").filter({hasText:"Device claiming"}).waitFor();
+  assert.equal(await settings.getByRole("button", {name:"Manage", exact:true}).count(), 1);
+  await button("Manage").click();
+  await button("Make manager").click();
+  await button("Confirm manager?").click();
+  await button("Make member").waitFor();
+  await page.reload();
+  await openFleet();
+  await button("Manage").click();
+  await button("Make member").click();
+  await button("Confirm demotion?").click();
+  await button("Make manager").waitFor();
+  await button("Remove").click();
+  await button("Confirm removal?").click();
+  await settings.getByText("2 devices in your fleet", {exact:true}).waitFor();
+  assert.equal(await settings.locator(".manage").count(), 0);
+});
 
 test("Add device shows both options on mobile and honors signed fleet roles", async t => {
   const { page, button } = await homeScreen(t);
@@ -228,6 +310,69 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   await button("Add device").waitFor();
 });
 
+test("Networking remembers an independent venue after reloading the web app", async t => {
+  const { page, button } = await homeScreen(t, {desktop:true});
+  page.setDefaultTimeout(6500);
+  await button("Networking").click();
+  await button("+ Add venue").click();
+  await page.getByLabel("Venue name").fill("Studio");
+  await page.getByLabel("Signaling relay").fill("wss://studio.example");
+  await button("Add venue").click();
+  await page.getByRole("textbox", {name:"Mesh name or invite"}).fill("project-lab");
+  await button("Join mesh").click();
+  const studio = page.getByRole("button",{name:"Sync Lock for project-lab at Studio"});
+  const switches = page.getByRole("switch",{name:"project-lab mesh"});
+  await studio.click();
+  await button("Unlock").click();
+  await switches.first().click();
+  await page.locator('button[role=switch][aria-label="project-lab mesh"][aria-checked=false]').waitFor();
+  await page.reload();
+  await button("Networking").click();
+  await studio.waitFor();
+  assert.equal(await studio.getAttribute("aria-pressed"),"false");
+  assert.equal(await switches.count(),2);
+  assert.equal(await switches.first().getAttribute("aria-checked"),"false");
+  assert.equal(await switches.last().getAttribute("aria-checked"),"true");
+});
+
+test("a browser owner can review Fleet switches without losing the last venue", async t => {
+  const {page, button} = await homeScreen(t,{desktop:true});
+  page.setDefaultTimeout(6500);
+  await button("Add device").click();
+  await page.getByRole("button",{name:/Other device/}).click();
+  await button("Start with just this computer").click();
+  await page.getByLabel("This computer’s name").fill("Office");
+  await page.getByLabel("Your name",{exact:true}).fill("Casey");
+  await button("Start my fleet").click();
+  await button("Done").click();
+  await button("Networking").click();
+  await page.getByRole("region", {name:"Fleet",exact:true}).locator("button.identity").click();
+  const section = page.locator("details[open]").filter({hasText:"Compare how devices connect"});
+  await section.getByText(/Use the desktop app on an owner device/).waitFor();
+  assert.equal(await section.getByText("Checking…").count(), 0);
+  await page.keyboard.press("Escape");
+  await button("+ Add venue").click();
+  await page.getByLabel("Venue name").fill("Studio");
+  await page.getByLabel("Signaling relay").fill("wss://studio.example");
+  await button("Add venue").click();
+  const studio = page.getByRole("switch",{name:/fleet at Studio/});
+  const pub = page.getByRole("switch",{name:/fleet at Public/});
+  await studio.click();
+  await page.getByText(/Make your fleet discoverable at Studio/).waitFor();
+  assert.equal(await studio.getAttribute("aria-checked"),"false");
+  await button("Continue").click();
+  await page.getByRole("switch",{name:/fleet at Studio/,checked:true}).waitFor();
+  await pub.click();
+  await page.getByText(/may disappear from view/).waitFor();
+  await button("Continue").click();
+  await page.getByRole("switch",{name:/fleet at Public/,checked:false}).waitFor();
+  await page.reload();
+  await button("Networking").click();
+  await studio.click();
+  await page.getByText(/Keep one Fleet Venue on/).waitFor();
+  assert.equal(await pub.getAttribute("aria-checked"),"false");
+});
+
 test("desktop Add device offers a first fleet and keeps discovery open for an existing owner", async t => {
   const { page, button } = await homeScreen(t, { desktop:true });
   page.setDefaultTimeout(6000);
@@ -254,7 +399,7 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
   await invite.fill("office-lab");
   await guide.getByRole("button", {name:"Join mesh"}).click();
   await guide.getByText(/is on. Make the new device claimable/).waitFor();
-  await guide.getByText("Looking for devices to claim…").waitFor();
+  await guide.getByText("Looking for devices to claim").waitFor();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
   await button("Close setup").click();
 });

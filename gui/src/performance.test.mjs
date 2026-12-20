@@ -125,6 +125,14 @@ test("mesh app and background rates stay distinct and reset independently", () =
     app: { received: 10, sent: null }, background: { received: 1, sent: 0 },
   });
   assert.equal(meshTrafficRate(second, undefined, 30).app.received, null);
+  const read = (time, traffic) => ({time,sampledAt:time,sample:null,networks:[{config_id:"a",traffic}]});
+  const initial = read(0, first);
+  const {point} = summarizePerformance(read(30_000, second), initial);
+  assert.equal(summarizePerformance(initial).point.applicationTraffic, null);
+  assert.equal(point.applicationTraffic, 10);
+  assert.equal(point.backgroundTraffic, 1);
+  assert.equal(point.ams.network, null);
+  assert.equal(point.network, 11);
 });
 
 test("the chart keeps one minute of two-second readings and drops stale points after a pause", () => {

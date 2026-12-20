@@ -39,8 +39,8 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 AllMyStuff opens on **Overview** the first time and remembers the last page
 you used. Press **/** on Overview to search. The Tasks sidebar stays with
-you on **Devices** too. At the bottom, open **Meshes** for quick switches
-or **This Device** to rename this computer and check its connections.
+you on **Devices** too. At the bottom, hover over **Networking** for quick
+mesh switches or open **This Device** to rename this computer and check its connections.
 
 - **Quick access** shows your Connect Number and a Performance preview.
   On desktop, the third shortcut opens **Settings → Agents** or reminds you
@@ -51,7 +51,7 @@ or **This Device** to rename this computer and check its connections.
   monitor and session mode before connecting. If the remembered monitor is
   gone, AllMyStuff selects the first available display.
 - **Needs attention** lists computers ready to claim first. It also flags
-  public claiming on this device, Toolbox alerts, and drive mappings you
+  active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
 Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
@@ -212,26 +212,97 @@ mesh at the same venue. A browser needs a shared mesh or a remote claim ID.
    minutes. Choose **Stop offering** in Fleet settings to end it early.
 3. On the other computer, select the device under **Overview → Needs
    attention** and choose **Claim**. If prompted, verify the name and
-   choose **Allow once and claim**. Both computers can leave their saved
-   public-claiming settings off.
+   choose **Allow once and claim**.
 
-**If you need a remote claim ID**, use this separate path.
+**To use a private ID**
 
-1. On the new computer, open **Settings → Fleet** and enable **Allow claiming
-   over the public mesh**. This setting persists and applies to meshes you
-   join later. Review the warning before enabling it.
-2. Choose **Make claimable** on this computer's card in **Devices**. Return
-   to Fleet settings and copy **This device's remote claim ID**. Share it
-   privately with the person claiming this computer.
-3. On the claiming device, open **Add device → Other device** and expand
-   **Use a remote claim ID** if needed. Enter the ID, choose **Claim device**,
-   then **Allow once and claim** if prompted. A successful claim consumes the ID.
-4. Turn off **Allow claiming over the public mesh** on the new computer
-   when finished. **Overview → Needs attention** links to this setting.
+1. On the new computer, choose **Settings → Fleet → Create private ID**.
+   On a browser, choose **Make claimable** or **Use a remote ID**.
+2. Keep the ID private. Anyone who knows it can take control of the device.
+   The offer expires after one claim or five minutes. Use **Stop offering**
+   to cancel it early.
+3. On the owner or manager device, go to **Add device → Other device**
+   or **Settings → Fleet → Device claiming**. Expand **Use a remote claim ID**
+   if needed, enter the ID, check the destination fleet and confirm the claim.
 
 A remote claim ID adds a computer to your fleet. To work with someone
 else's computer while they keep ownership, use [Sharing](#share-with-another-person)
 or [Support](#support) with their nine-digit Connect Number.
+
+### Fleet settings by role
+
+Open **Settings → Fleet** to see this device’s role. Hover over a lock,
+focus the row with the keyboard or tap it to see who has access.
+
+- **Members** can view the device list and leave the fleet.
+- **Managers** can claim devices and manage members and other managers.
+  On desktop they can also use Fleet security and manage other fleets
+  that have explicitly included managers.
+- **Owners** can also change ownership and grant external access.
+  Only owners can change Fleet Venues and Connection type.
+
+In the browser, make a manager a member before removing it.
+
+### Fleet connections
+
+Your devices can find each other across multiple venues in the same private
+fleet. In **Networking**, an owner can switch the fleet on or off under each
+venue. Review the change and choose **Continue** to apply it across the fleet.
+To change several together, use **Settings → Fleet → Fleet Venues**.
+
+**Turn on a replacement venue before removing the old one.** Devices that
+depend on the old venue may disappear from view and lose remote access.
+The fleet must keep at least one venue. Roles and permissions stay the same.
+
+**Networking** shows your fleet’s current connection type and how many
+devices are online. Owners and managers can also claim devices there.
+Expand **Fleet manager bridges** to see which private links are online
+or paused. A device reachable through another mesh can still have an
+offline bridge. Pausing a bridge keeps its grant in place.
+
+**Connection type** controls which connections stay open. Select a diagram
+to compare estimated direct links for the devices online now. Active sessions
+and temporary fallback connections can change the actual count. Only an owner
+can apply changes.
+
+- **Full Mesh** keeps a direct connection between each pair of devices.
+- **Ring** links neighbors and uses shortcuts. Devices pass messages along.
+- **Hub** connects every hub to every other hub. Other members connect to
+  two hubs by default. Change that number under **Advanced**.
+
+Count each pair once. With four devices online, each has three direct
+links. That makes six links across the fleet (4 × 3 ÷ 2). The default Ring
+also reaches every device at this size. At six online devices, Ring plans
+12 links and Full Mesh plans 15.
+
+For a large fleet, choose computers that stay online. On each card, **Always**
+pins a hub, **Never** excludes it, and **Auto** updates the preview as you
+edit. Each Hub card shows availability and hours observed, including when
+the device is offline. A device with no history shows **Not yet measured**. Each card shows **Will be: Hub** or **Will be: User** for the
+proposed plan. For Full Mesh and Ring, open **Connections by device** to
+see the same comparison. A hardware KVM stays next to its offline computer.
+
+Choose **Apply** and review **Implications of this change**. **Cancel** keeps
+your draft. **Continue** requests an authenticator code if required and
+applies the change. Devices may briefly reconnect.
+
+**Available** shows how often this computer could reach each device during
+the hours it observed over the past week. For its own card, this computer
+asks up to three regularly online fleet devices how often they could reach
+it. Each sends only hourly totals for this computer. AMS averages each hour
+by time observed and counts the longest observation in that hour once.
+Opening Connection type reuses those summaries for 15 minutes.
+
+If no other device can report yet, **Runtime** estimates how often AMS was
+running here from local five-minute samples. Runtime alone cannot confirm
+reachability. Auto uses Always On as a starting point until other devices
+have observed this computer for six hours.
+
+Auto favors a mix of devices that stayed available at different times.
+You can still pick hubs manually. Preferences stay on this device. The
+approved hub list is shared across the fleet until an owner changes it.
+
+Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 
@@ -664,10 +735,14 @@ stays view-only. Names alone never identify who gets access.
 
 ## Meshes
 
-Open **Meshes** to switch a mesh on or off without leaving your current
-page. Choose **Manage Meshes** to open **Networking**. The join form is
-always visible at the top. Enter a mesh name and choose a venue, paste an
-invite that includes the venue, or choose **Import from file**. To create
+Hover over **Networking** to switch meshes on or off without leaving your
+current page. With the button focused, press ↑ or ↓ to open the switches
+and Escape to close them. Click **Networking** to open the full page.
+On a phone or tablet, tap **Networking** to open the mesh picker. Tap it
+again or choose **Manage Networking** to open the full page.
+At the top, enter a mesh name and select one or more venues. All are
+preselected. Deselect any where you don't want this device to appear.
+You can also paste an invite with its own venues or choose **Import from file**. To create
 a mesh with a generated name, leave the name blank and select **Join mesh**.
 
 - **Venue** is a virtual place for devices to gather and signal to each other.
@@ -677,8 +752,15 @@ a mesh with a generated name, leave the name blank and select **Join mesh**.
 - **Fleet** is the private mesh for your personal devices to find each other
   across venues. Use **Overview → Add device** to claim another computer.
 
-Choose **Edit venues** or **Edit meshes** to reveal settings for each
-entry. Open **Settings → Fleet** to manage your own fleet.
+**Venues & meshes** lists each mesh under every venue. Local discovery
+stays separate. A venue switch pauses discovery there on this device
+without changing the saved switches or the fleet's shared settings.
+
+**Sync Lock** starts on for the venues you joined. Hover over a lock to
+see the linked switches. Changing one changes the others for that mesh.
+To switch independently, click the lock and confirm **Unlock**.
+Re-locking follows the linked group. A venue you skipped stays off until
+you opt in. Choose **Edit venues** or **Edit meshes** for advanced settings.
 
 To run your own connection servers, follow the
 [MyOwnMesh hosting guide](https://github.com/mrjeeves/MyOwnMesh/blob/main/docs/SERVICES.md).

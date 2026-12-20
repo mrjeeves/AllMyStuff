@@ -83,6 +83,30 @@ impl DisabledNetworks {
         })
     }
 
+    /// Retarget a paused mesh before rejoining. Never briefly announce it on
+    /// its old servers. Preserve the parked identity, policy and opaque fields.
+    pub fn update_transport(&self, update: &Value) -> Result<bool, String> {
+        let ids = ids_of(update);
+        if ids.0.is_empty() || ids.1.is_empty() {
+            return Ok(false);
+        }
+        let mut inner = self.inner.lock();
+        let Some(idx) = inner.disabled.iter().position(|c| ids_of(c) == ids) else {
+            return Ok(false);
+        };
+        let old = inner.disabled[idx].clone();
+        for field in ["signaling", "stun_servers", "turn_servers"] {
+            if let Some(value) = update.get(field) {
+                inner.disabled[idx][field] = value.clone();
+            }
+        }
+        if !persist(&self.path, &inner) {
+            inner.disabled[idx] = old;
+            return Err("Could not save the disabled mesh's servers".into());
+        }
+        Ok(true)
+    }
+
     /// Take a parked config back out (for re-enable). `key` may be either
     /// the local config id or the wire-level network id.
     pub fn take(&self, key: &str) -> Option<Value> {
@@ -169,6 +193,29 @@ mod tests {
         assert_eq!(back["label"], "Home");
         assert!(store.list().is_empty());
         assert!(store.take("net_1").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn retarget_parked_mesh_preserves_identity_and_rolls_back_failed_write() {
+        let dir = std::env::temp_dir().join(format!("ams-retarget-{}", std::process::id()));
+        let mut store = memory();
+        store.path = Some(dir.join("networks.json"));
+        let cfg =
+            json!({"id":"net", "network_id":"work", "policy":42, "signaling":{"servers":["a"]}});
+        assert!(store.park(cfg.clone()));
+        let mut update =
+            json!({"id":"net", "network_id":"other", "policy":99, "signaling":{"servers":["b"]}});
+        assert!(!store.update_transport(&update).unwrap());
+        update["network_id"] = json!("work");
+        store.path = None;
+        assert!(store.update_transport(&update).is_err());
+        assert_eq!(store.list(), vec![cfg]);
+        store.path = Some(dir.join("networks.json"));
+        assert!(store.update_transport(&update).unwrap());
+        let saved = store.take("net").unwrap();
+        assert_eq!(saved["signaling"], update["signaling"]);
+        assert_eq!(saved["policy"], 42);
         let _ = std::fs::remove_dir_all(dir);
     }
 

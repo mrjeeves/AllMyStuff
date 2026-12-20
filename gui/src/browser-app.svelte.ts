@@ -121,7 +121,12 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     const venues = { ...app.networkVenues };
     for (const address of addresses) {
       const ids = [...new Set((address.relays ?? [address.relay]).map(relay => venueFor({ ...address, relay })))];
-      venues[address.mesh] = venues[browserMeshKey(address)] = ids;
+      // The runtime only knows the active relay subset. Preserve inactive
+      // assignments too, including after reconnecting or reloading the app.
+      const saved = venues[address.mesh];
+      const membership = address !== fleetAddress && saved?.length && ids.every(id => saved.includes(id))
+        ? saved : ids;
+      venues[address.mesh] = venues[browserMeshKey(address)] = membership;
     }
     app.networkVenues = venues;
     app.networkConfigs = addresses.map(appConfig);
@@ -641,8 +646,12 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       await configure(meshAddress(config, history.meshes.find(address => address.mesh === config.network_id)), true);
     },
     async updateNetwork(config: NetworkConfigFull) {
+      if (fleetAddress && config.network_id === fleetAddress.mesh && app.browserFleet) {
+        return app.browserFleet.setVenues(config);
+      }
       const prior = savedMesh(config.id);
-      if (prior) await configure(meshAddress(config, prior), history.enabled.some(address => browserMeshKey(address) === config.id));
+      if (!prior) throw new Error("This mesh is no longer saved.");
+      await configure(meshAddress(config, prior), history.enabled.some(address => browserMeshKey(address) === config.id));
     },
     async toggle(id: string, enabled: boolean) {
       if (id === LOCAL_CLAIM_NETWORK_ID) {

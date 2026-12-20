@@ -5,6 +5,7 @@
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
+  import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
@@ -33,12 +34,13 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, devices }: {
+  let { navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
     navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
     performanceMonitor: PerformanceMonitor;
+    peerProfiles: FleetServiceProfile[];
   } = $props();
   const storageNotice = $derived(storageAttention?.message);
 
@@ -54,7 +56,8 @@
   let locations = $state<LocalFileLocation[]>([]);
   let field = $state<HTMLInputElement>();
   let viewport = $state<HTMLElement>();
-  let details = $state<HTMLElement>();
+  let taskWidth = $state(0);
+  const inline = $derived(isMobile() || (taskWidth > 0 && taskWidth <= 760));
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   import { storage } from "../../browser/browser-health.svelte";
   import { notifications } from "../../notifications.svelte";
@@ -86,7 +89,21 @@
     page !== "remote" || filter === option || available.some(item => item.filter === option)));
   const filtered = $derived(available.filter(item => filter === "All" || item.filter === filter));
   const visible = $derived(filtered.slice(0, limit));
-  const active = $derived(visible.find(item => item.key === selected) ?? visible[0]);
+  const active = $derived(visible.find(item => item.key === selected) ?? (inline ? undefined : visible[0]));
+
+  async function selectRow(item: Item, row: HTMLButtonElement) {
+    if (inline && selected === item.key) {
+      selected = "";
+      return;
+    }
+    selected = item.key;
+    if (item.page !== "terminal") remember(item.key);
+    if (inline) {
+      // Wait until the previous panel has left the list before positioning this one.
+      await tick();
+      row.scrollIntoView({block:"start", inline:"nearest"});
+    }
+  }
   const alerts = $derived(items.filter(item => item.warning));
   const toolboxAlert = $derived.by(() => {
     const [first, ...others] = toolbox.alerts;
@@ -94,7 +111,7 @@
     return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
   });
   const alertCount = $derived(
-    app.claimables.length + Number(app.publicClaims || app.publicOffer) + alerts.length
+    app.claimables.length + Number(app.publicOffer) + alerts.length
       + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
   );
 
@@ -203,9 +220,9 @@
   async function reviewPublicClaiming() {
     app.openSettings("fleet");
     await tick();
-    const toggle = document.getElementById("public-claiming");
-    toggle?.focus({ preventScroll: true });
-    toggle?.scrollIntoView({ block: "center" });
+    const offer = document.getElementById("stop-claim-offer");
+    offer?.focus({ preventScroll: true });
+    offer?.scrollIntoView({ block: "center" });
   }
 
   let showPhone = $state(false);
@@ -214,7 +231,7 @@
   let picker: HTMLDialogElement;
   const addBlocked = $derived(app.addDeviceBlockReason);
 
-  function addDevice() {
+  export function addDevice() {
     picker.showModal();
   }
 
@@ -225,6 +242,40 @@
       return;
     }
     setupPage = "computer";
+  }
+
+  let meshButton: HTMLButtonElement;
+  let meshHover = $state(false);
+  $effect(() => {
+    if (!meshHover) return;
+    // Give a direct click time to navigate without flashing the switches.
+    const timer = setTimeout(() => app.netMenuOpen = true, 220);
+    return () => clearTimeout(timer);
+  });
+
+  function closeMeshes() {
+    meshHover = false;
+    app.netMenuOpen = false;
+  }
+
+  function openNetworking() {
+    closeMeshes();
+    navigate("networking");
+  }
+
+  function pressNetworking() {
+    meshHover = false;
+    if (isMobile() && !app.netMenuOpen) app.netMenuOpen = true;
+    else openNetworking();
+  }
+
+  async function meshKey(event: KeyboardEvent) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    meshHover = false;
+    app.netMenuOpen = true;
+    await tick();
+    meshButton.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
   }
 
   // Only gestures starting on the compact icon rail can pull out labels.
@@ -298,6 +349,12 @@
   }
 
   function keyboard(e: KeyboardEvent) {
+    if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
+      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton.focus();
+      closeMeshes();
+      e.preventDefault();
+      return;
+    }
     if (expanded && e.key === "Escape") {
       expanded = false;
       e.preventDefault();
@@ -311,7 +368,7 @@
   }
 </script>
 
-<svelte:window onkeydown={keyboard} />
+<svelte:window onkeydown={keyboard} onblur={closeMeshes} />
 
 {#if expanded}
   <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
@@ -344,14 +401,24 @@
       </button>
     {/each}
   </nav>
-  <div class="meshes">
-    <button class="chip net" aria-label="Meshes" title="Meshes" aria-current={page === "networking" ? "page" : undefined}
-      aria-expanded={app.netMenuOpen} aria-haspopup="menu"
-      onclick={() => app.netMenuOpen = !app.netMenuOpen}>
-      <Icon name="mesh" /><span>Meshes<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
+  <div class="meshes" role="group" aria-label="Mesh controls"
+    onpointerenter={e => { if (e.pointerType !== "touch" && !e.buttons) meshHover = true; }}
+    onpointerleave={e => {
+      // Touch sends pointerleave at the end of each tap, including inside the picker.
+      if (e.pointerType === "touch") return;
+      meshHover = false;
+      if (!e.currentTarget.querySelector(".net-menu :focus-visible")) app.netMenuOpen = false;
+    }}
+    onfocusout={e => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) closeMeshes(); }}>
+    <button bind:this={meshButton} class="chip net" aria-label={pages.networking} aria-current={page === "networking" ? "page" : undefined}
+      aria-expanded={app.netMenuOpen} aria-haspopup="menu" aria-keyshortcuts="ArrowUp ArrowDown"
+      onkeydown={meshKey} onclick={pressNetworking}>
+      <Icon name="mesh" /><span>{pages.networking}<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
       <Icon name="next" size={14} />
     </button>
-    {#if app.netMenuOpen}<NetworkMenu onManage={() => navigate("networking")} />{/if}
+    {#if app.netMenuOpen}
+      <div class="mesh-preview"><NetworkMenu onManage={openNetworking} /></div>
+    {/if}
   </div>
   <button class="local" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
     onclick={() => navigate("device")}>
@@ -382,7 +449,7 @@
         <BrowserSetup workspace={app.browserWorkspace} startFleet={() => setupPage = "phone"} />
       </div>
     {:else}
-    <div class="body">
+    <div class="body" bind:clientWidth={taskWidth}>
       {#if page !== "sharing"}
       <div class="head">
         <div>
@@ -461,9 +528,7 @@
                 {@render alert(displayName(device), "Ready to claim", () => app.openClaim(device.id), "claim")}
               {/each}
               {#if app.publicOffer}
-                {@render alert("Temporary public claiming is on", "Review or stop the offer on joined meshes", reviewPublicClaiming)}
-              {:else if app.publicClaims}
-                {@render alert("Public claiming is on", "Review this device’s public mesh setting", reviewPublicClaiming)}
+                {@render alert(app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on", "Review or stop this offer", reviewPublicClaiming)}
               {/if}
               {#if inbox.attention.chats}
                 {@render alert("Chat", inbox.attention.label, openUnreadChat, "rooms")}
@@ -489,7 +554,7 @@
           </section>
         </div>
       {:else if page === "device"}
-        <ThisDeviceTask />
+        <ThisDeviceTask {performanceMonitor} {peerProfiles} />
       {:else if page === "networking"}
         <NetworkingTask />
       {:else if page === "performance"}
@@ -498,19 +563,23 @@
         <div class="terminals">
           {#each visible as item, i (item.key)}
             {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
-            <button class="row" disabled={!item.open} onclick={() => go(item, true)}>
+            <button class="row" class:selected={inline && item === active}
+              aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
+              onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
               <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
-              <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
+              {@render rowDescription(item)}
               <small class:live={item.live}>{item.status}</small>
-              {#if item.open}<span class="open-terminal">Open ↗</span>{/if}
+              {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>
+              {:else if item.open}<span class="open-terminal">Open ↗</span>{/if}
             </button>
+            {#if inline && item === active}{@render detail(item)}{/if}
           {:else}
             <p>{query ? "No matching hosts." : "Computers with terminal access will appear here."}</p>
           {/each}
           {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
       {:else if page === "sharing"}
-        <SharingTask initial={resolve(selected)} />
+        <SharingTask initial={resolve(selected)} {inline} />
       {:else if page === "support"}
         {#if app.browserWorkspace}
           <div class="support" class:offer={filter === "Offer"}>
@@ -521,7 +590,7 @@
           <SupportWorkspace directoryOpen />
         {/if}
       {:else}
-        <div class="split">
+        <div class="split" class:inline>
           <section class="index">
             {@render search("Search " + pages[page].toLowerCase())}
             <div class="task-filters">
@@ -538,17 +607,20 @@
                 {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
                   <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
                 {/if}
-                <button class="row" class:selected={item === active} aria-pressed={item === active}
+                <button class="row" class:selected={item === active}
+                  aria-pressed={inline ? undefined : item === active} aria-expanded={inline ? item === active : undefined}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
-                  onclick={() => { selected = item.key; remember(item.key); if (viewport && viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
+                  onclick={e => selectRow(item, e.currentTarget)}>
                   {#if page === "remote" && item.node}
                     <span class="remote-art"><DeviceArt art={deviceArt(item.node)} /></span>
                   {:else}
                     <span data-kind={item.kind}><Icon name={item.kind} size={23} /></span>
                   {/if}
-                  <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
+                  {@render rowDescription(item)}
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+                  {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
                 </button>
+                {#if inline && item === active}{@render detail(item)}{/if}
               {:else}
                 <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
                 {#if filter !== "All" || query}
@@ -560,13 +632,7 @@
               {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
             </div>
           </section>
-          <!-- The first row is selected automatically. Count it only when
-               the user acts on it, including nested share controls. -->
-          <div class="details" bind:this={details} onclickcapture={e => {
-            if (active && (e.target as Element).closest("button")) remember(active.key);
-          }}>
-            {#if active}{#key active.key}<TaskDetail item={active} />{/key}{/if}
-          </div>
+          {#if !inline && active}{@render detail(active)}{/if}
         </div>
       {/if}
       {#if app.browserWorkspace && page !== "device" && page !== "networking"}
@@ -579,6 +645,21 @@
 {:else}
   {@render devices()}
 {/if}
+
+{#snippet rowDescription(item: Item)}
+  <span class="description">
+    <strong>{item.title}</strong>
+    <small>{item.detail}{#if inline && item === active && item.group?.label} · {item.group.label}{/if}</small>
+  </span>
+{/snippet}
+
+{#snippet detail(item: Item)}
+  <div class="details" class:inline onclickcapture={e => {
+    if ((e.target as Element).closest("button")) remember(item.key);
+  }}>
+    {#key item.key}<TaskDetail {item} {inline} />{/key}
+  </div>
+{/snippet}
 
 {#snippet search(placeholder: string)}
   <label class="search">
@@ -676,8 +757,8 @@
   .meshes { position:relative; }
   .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
   .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
-  .meshes :global(.net-menu) { left:0; top:auto; bottom:calc(100% + .4rem); right:auto;
-    width:min(19rem,85vw); max-height:max(7rem,calc(100dvh - 17rem)); }
+  /* Padding keeps the gap between the button and its menu inside the hover target. */
+  .mesh-preview { position:absolute; left:0; bottom:100%; padding-bottom:.4rem; z-index:60; }
   .local span:not(.rail-art),.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent); }
@@ -751,6 +832,13 @@
   .terminals .row { background:var(--surface); border-color:var(--line); padding:1em; margin-bottom:.5em; }
   .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
   .terminals .row:disabled { cursor:default; }
+  .split.inline { grid-template-columns:minmax(0,1fr); gap:0; }
+  .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
+  .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }
+  .row[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); }
+  .row[aria-expanded=true] .description :is(strong,small) { white-space:normal; overflow-wrap:anywhere; }
+  .chevron { display:flex; color:var(--ink-soft); flex:none; }
+  .chevron.expanded { color:var(--accent-ink); transform:rotate(90deg); }
   .open-terminal { font-weight:650; color:var(--accent-ink); }
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
@@ -760,9 +848,7 @@
   .assist { padding:1em; }
   .offer .assist { order:-1; }
   @container tasks (max-width: 50em) {
-    .below,.support,.support.offer,.split { grid-template-columns:minmax(0,1fr); }
-    .details { position:static; max-height:none; }
-    .rows { max-height:35dvh; overflow:auto; }
+    .below,.support,.support.offer { grid-template-columns:minmax(0,1fr); }
   }
   @media (max-width:800px) {
     aside.hidden { display:none; }

@@ -102,6 +102,8 @@ export type PerformanceReading = PerformancePreviewReading & {
   sampledAt: number;
   ams: ResourceValues;
   mesh: ResourceValues;
+  applicationTraffic: number | null;
+  backgroundTraffic: number | null;
   gpuAdapters: GpuAdapter[];
 };
 export type ChartPoint = { time: number; value: number | null };
@@ -432,7 +434,9 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const applications = sumTraffic("app");
   const background = sumTraffic("background");
   const amsTraffic = transferTotal(liveMedia);
-  const meshTraffic = sumReadings([transferTotal(applications), transferTotal(background)]);
+  const applicationTraffic = transferTotal(applications);
+  const backgroundTraffic = transferTotal(background);
+  const meshTraffic = sumReadings([applicationTraffic, backgroundTraffic]);
   const privateResidentMemory = hasPrivateResidentMemory(sample);
   const ams = sumUsage(allMyStuff, privateResidentMemory);
   const mesh = sumUsage(myOwnMesh, privateResidentMemory);
@@ -440,6 +444,7 @@ export function summarizePerformance(current: PerformanceObservation, previous?:
   const point: PerformanceReading = {
     time: current.time,
     sampledAt: current.sampledAt,
+    applicationTraffic, backgroundTraffic,
     ams: { cpu: ams.cpu, memory: ams.memory, gpu: gpuPercent(ams.gpu), network: amsTraffic },
     mesh: { cpu: mesh.cpu, memory: mesh.memory, gpu: gpuPercent(mesh.gpu), network: meshTraffic },
     cpu: sumReadings([ams.cpu, mesh.cpu]),

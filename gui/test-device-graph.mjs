@@ -21,8 +21,691 @@ async function desktopDemo(t) {
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
     JSON.stringify([{id:"room:this:legacy", name:"Legacy room", owner:"this", members:["this"]}])));
   await page.goto(server.resolvedUrls.local[0]);
+  // Let a cold Vite start finish before tests set shorter interaction timeouts.
+  await page.getByRole("button", {name:"Settings", exact:true}).first().waitFor();
   return {page, errors, server, browser};
 }
+
+test("Networking previews mesh switches on hover and navigates on click", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const contact = (id, name, bridge) => ({id, contact:{name, peer:id, fleet:"dev-demo"}, bridge});
+    const grants = [contact("original", "Studio", "on")];
+    const destinations = [contact("desk", "Workshop", "off"), contact("spare", "Laptop", "on")];
+    registerBrowserBackend({
+      fleet_management: ({input}) => {
+        if (input.kind === "settings") grants[0].bridge = input.edit.state;
+        return {grants, destinations};
+      },
+      mesh_peers: () => ({peers:[{device_id:"original-ABCDE",status:"active"}]}),
+    });
+    app.networks = [{network_id:"studio",config_id:"studio",label:"Studio"}];
+  });
+  const button = page.getByRole("button", {name:"Networking", exact:true});
+  const menu = page.getByRole("menu", {name:"Your meshes"});
+  await button.hover();
+  await menu.waitFor();
+  await menu.getByRole("button",{name:"Manage Networking"}).waitFor();
+  const rect = await button.boundingBox();
+  await page.mouse.move(rect.x + rect.width/2, rect.y - 2);
+  const toggle = menu.getByRole("switch", {name:"Disable Studio"});
+  await toggle.click();
+  await menu.getByRole("switch", {name:"Enable Studio"}).waitFor();
+  assert.equal(await button.getAttribute("aria-current"),null);
+  await page.mouse.move(750,300);
+  await menu.waitFor({state:"hidden"});
+  await button.press("ArrowUp");
+  await menu.waitFor();
+  assert.ok(await menu.evaluate(el => el.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await menu.waitFor({state:"hidden"});
+  assert.ok(await button.evaluate(el => el === document.activeElement));
+  await button.hover();
+  await menu.waitFor();
+  await button.click();
+  await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
+  assert.equal(await button.getAttribute("aria-current"), "page");
+  const fleet = page.getByRole("region", {name:"Fleet",exact:true});
+  await fleet.getByText("Full Mesh", {exact:true}).waitFor();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.ownedFleet.topology = {kind:"ring", n_preferred:3};
+    for (const node of app.catalog.nodes) node.online = node.id !== "desk";
+  });
+  await fleet.getByText("Ring", {exact:true}).waitFor();
+  await fleet.getByText("4 of 5 online").waitFor();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n => n.id === "desk").online = true;
+  });
+  await fleet.getByText("5 of 5 online").waitFor();
+  const region = name => page.getByRole("region", {name,exact:true});
+  await region("Device claiming").getByText("Use a remote claim ID").waitFor();
+  const bridges = region("Fleet manager bridges");
+  const summary = bridges.locator("summary");
+  await summary.getByText("1 / 3 online").waitFor();
+  assert.equal(await bridges.locator("details").getAttribute("open"), null);
+  for (const [left, right] of [["Join a mesh","Device claiming"],["Venues","Fleet"]]) {
+    const l = await region(left).boundingBox(), r = await region(right).boundingBox();
+    assert.ok(l.x < r.x && Math.abs(l.y - r.y) < 1, left + " next to " + right);
+  }
+  const right = await region("Fleet").boundingBox(), next = await bridges.boundingBox();
+  assert.ok(Math.abs(right.x - next.x) < 1 && next.y > right.y + right.height);
+  await summary.click();
+  for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
+  await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
+  await summary.getByText("0 / 3 online").waitFor();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  async function expectSection(name) {
+    const title = settings.locator("details[open] > summary").filter({hasText:name});
+    await title.waitFor();
+    await page.waitForFunction(name => {
+      const row = document.activeElement;
+      return row?.matches("summary") && row.textContent.includes(name)
+        && row.getBoundingClientRect().top >= 0 && row.getBoundingClientRect().bottom <= innerHeight;
+    }, name);
+    assert.ok(await settings.locator(".content").evaluate(el => el.scrollTop > 0));
+    await page.keyboard.press("Escape");
+    await settings.waitFor({state:"hidden"});
+  }
+  await page.setViewportSize({width: 1080, height: 560});
+  await bridges.getByRole("button", {name:"Fleet settings",exact:true}).first().click();
+  await expectSection("External managers");
+  await fleet.getByRole("button", {name:/Ring/}).click();
+  await expectSection("Connection type");
+  await fleet.getByRole("button", {name:"Fleet settings",exact:true}).click();
+  await settings.waitFor();
+  assert.equal(await settings.locator("details[open]").count(),0);
+  await page.keyboard.press("Escape");
+  await summary.click();
+  assert.equal(await menu.count(),0);
+  await page.mouse.move(750,300);
+  await button.click();
+  // A quick click must also cancel the pending hover.
+  await page.waitForTimeout(350);
+  assert.equal(await menu.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("This Device includes active drive and Site routes without picker capabilities", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    registerBrowserBackend({
+      fleet_storage_status: () => ({
+        profiles: [
+          {peer:"desk", availability:0.975, observedHours:80, disconnects:2, successes:7, failures:1, averageLatencyMs:25, throughputMbps:41},
+          {peer:"kvm", availability:0.85, observedHours:0, disconnects:0, successes:0, failures:0},
+        ],
+        plan:{policy:{value:{}},allocations:[],deviceIntents:[]},
+      }),
+    });
+    app.ownedFleet.network_id = "home";
+    app.backendConnected = true;
+    const me = app.localId;
+    const mapping = {node:"kvm-ABCDE", port:443, site:"tcp:443", active:true};
+    app.siteMappings = [
+      {...mapping, node:"other", localPort:40001},
+      {...mapping, port:5432, localPort:40002, active:false},
+      {...mapping, localPort:47000},
+    ];
+    app.catalog.routes = [
+      {id:"drive", media:"storage", from:"desk-ABCDE:drive-map:01", to:me+":storage-in", drive:{mount:"Z:",label:"Media"}},
+      {id:"site", media:"generic", from:"kvm:site:tcp:443", to:me+":site-view:443-ab-12"},
+      {id:"closed", media:"generic", from:"kvm:site:tcp:5432", to:me+":site-view:5432-ab-13"},
+      {id:"other", media:"storage", from:"desk:drive-map:02", to:"kvm:storage-in"},
+    ];
+    app.routeStates = {drive:{state:"active"},site:{state:"active"},closed:{state:"closed"}};
+    app.openTask("device");
+    window.dispatchEvent(new Event("focus"));
+  });
+  const card = page.getByRole("region",{name:"Network",exact:true});
+  const drive = card.locator("details").filter({hasText:"Mapped drive · Z:"});
+  await drive.getByText("97.5%").waitFor();
+  await card.getByText("Site · localhost:47000").waitFor();
+  await card.getByText("Not yet measured").waitFor();
+  assert.equal(await card.locator("summary").count(),2);
+  await drive.locator("summary").click();
+  for (const text of ["25 ms","41.0 Mbps","7 of 8"]) await drive.getByText(text,{exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:790});
+  assert.ok(await card.evaluate(el => el.scrollWidth<=el.clientWidth + 1));
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const me = app.localId;
+    app.catalog.routes = [
+      {id:"shared",media:"storage",from:me+":drive-map:03",to:"desk:storage-in"},
+      {id:"host",media:"generic",from:me+":site:tcp:80",to:"desk:site-view:80-a-b"},
+      {id:"term",media:"generic",from:"desk:terminal",to:me+":term-view:1"},
+    ];
+  });
+  for (const label of ["Shared drive","Exposed site · Port 80","Terminal · Receiving"]) {
+    await card.getByText(label,{exact:true}).waitFor();
+  }
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.catalog.routes = []; });
+  await card.getByText("No active connections.").waitFor();
+  assert.deepEqual(errors,[]);
+});
+
+test("mobile task lists expand one detail immediately after the selected row", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(4200);
+  await page.setViewportSize({width:390,height:750});
+  const visit = task => page.evaluate(async task => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.openTask(task);
+  }, task);
+  for (const task of ["remote","sites","terminal","sharing"]) {
+    await visit(task);
+    const share = task === "sharing";
+    const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
+    const panel = share ? ".panel" : ".details";
+    await rows.first().waitFor();
+    const count = await rows.count();
+    const chosen = rows.nth(count > 2 ? 1 : 0);
+    await chosen.click();
+    const below = chosen.locator("xpath=following-sibling::*[1]");
+    assert.ok(await below.evaluate((el,selector) => el.matches(selector), panel), task);
+    if (!share) assert.equal(await below.locator(".detail > header").count(), 0, task);
+    assert.equal(await chosen.getAttribute("aria-expanded"), "true", task);
+    if (task === "terminal") {
+      await below.getByRole("button",{name:"Open terminal"}).waitFor();
+    }
+    assert.ok(await page.locator(".tasks .viewport").evaluate(v => v.scrollWidth <= v.clientWidth + 1),task);
+    if (count > 1) {
+      await rows.last().click();
+      assert.equal(await chosen.getAttribute("aria-expanded"), "false", task);
+    }
+    await rows.last().click();
+    assert.equal(await page.locator(".tasks " + panel).count(),0,task);
+  }
+  await page.setViewportSize({width:1320,height:825});
+  await visit("remote");
+  await page.locator(".split > .details").waitFor();
+  assert.equal(await page.locator(".rows .details").count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Networking joins selected venues and preserves independent presence on pause and resume", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const {registerBrowserBackend} = await import("/src/browser/browser-backend.ts");
+    const venue = id => ({id,label:id,signaling:["wss://" + id + ".example"],stun:[],turn:[]});
+    app.venues = [app.venues[0], venue("studio"), venue("lab"), venue("home")];
+    app.networks = app.networkConfigs = app.disabledNets = [];
+    app.backendConnected = true;
+    app.syncMeshGraph = async () => {};
+    window.routes = [];
+    let saved, live;
+    function refresh() {
+      app.networkConfigs = live ? [saved] : [];
+      app.disabledNets = live ? [] : [saved];
+      app.networks = live ? [{config_id:saved.id,network_id:saved.network_id}] : [];
+      window.routes.push(live ? [...saved.signaling.servers] : []);
+    }
+    registerBrowserBackend({
+      mesh_network_add: ({config}) => { saved = config; live = true; refresh(); },
+      mesh_network_update: ({config}) => { saved = config; refresh(); },
+      network_set_enabled: ({enabled}) => { live = enabled; refresh(); },
+    });
+  });
+  await page.getByRole("button", {name:"Networking",exact:true}).click();
+  const join = page.getByRole("region", {name:"Join a mesh"});
+  await join.getByRole("button",{name:/Public/}).click();
+  await join.getByRole("textbox").fill("fieldtrip");
+  await join.getByRole("button",{name:"Join mesh"}).click();
+  const card = page.getByRole("region",{name:"Venues",exact:true});
+  const copy = name => card.locator("article.venue").filter({has:page.getByRole("switch",{name:name+" venue"})});
+  const lock = name => copy(name).getByRole("button",{name:/Sync Lock/});
+  const toggle = name => copy(name).getByRole("switch",{name:"fieldtrip mesh"});
+  const venue = name => copy(name).getByRole("switch",{name:name+" venue"});
+  const routes = () => page.evaluate(() => window.routes.at(-1));
+  const all = ["wss://studio.example", "wss://lab.example", "wss://home.example"];
+  await lock("lab").waitFor();
+  assert.deepEqual(await routes(),all);
+  const pub = card.locator("article.venue").filter({has:page.getByRole("switch",{name:/Public .* venue/})});
+  const publicMesh = pub.getByRole("switch",{name:"fieldtrip mesh"});
+  assert.equal(await publicMesh.getAttribute("aria-checked"),"false");
+  assert.equal(await card.locator(".sync.linked").count(),3);
+  await lock("lab").hover();
+  assert.equal(await card.locator(".related").count(),2);
+  await lock("lab").click();
+  await card.getByText(/could stay visible/).waitFor();
+  await card.getByRole("button",{name:"Cancel"}).click();
+  assert.equal(await lock("lab").getAttribute("aria-pressed"),"true");
+  await lock("lab").click();
+  await card.getByRole("button",{name:"Unlock",exact:true}).click();
+  await toggle("studio").click();
+  assert.deepEqual(await routes(),[all[1]]);
+  assert.equal(await toggle("home").getAttribute("aria-checked"),"false");
+  await venue("lab").click();
+  assert.deepEqual(await routes(),[]);
+  assert.equal(await toggle("lab").getAttribute("aria-checked"),"true");
+  await toggle("home").click();
+  assert.deepEqual(await routes(),[all[0],all[2]]);
+  assert.deepEqual(await page.evaluate(() => window.routes.slice(-2)),[[],[all[0],all[2]]]);
+  await venue("lab").click();
+  assert.deepEqual(await routes(), all);
+  await toggle("lab").click();
+  assert.deepEqual(await routes(),[all[0],all[2]]);
+  const prefs = await page.evaluate(async () => (await import("/src/venues.ts")).loadMeshSwitches().fieldtrip);
+  assert.deepEqual(prefs,{unlocked:["lab"],off:["lab"],paused:false});
+  await lock("lab").click();
+  assert.deepEqual(await routes(),all);
+  assert.equal(await card.locator(".sync.linked").count(),3);
+  assert.equal(await publicMesh.getAttribute("aria-checked"),"false");
+  await publicMesh.click();
+  assert.deepEqual(await routes(),[...all,"wss://myownmesh.com"]);
+  assert.equal(await card.locator(".sync.linked").count(),4);
+  assert.deepEqual(errors,[]);
+});
+
+test("Fleet switches at every venue require an owner and confirm global changes inline", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const mesh = app.ownedFleet.network_id;
+    const pub = app.venues[0];
+    app.venues = [pub,{id:"work",label:"Work",signaling:["wss://work.example"],stun:[],turn:[]}];
+    app.networks = [{network_id:"aaa",config_id:"another",label:"AAA"},{network_id:mesh,config_id:"fleet"}];
+    app.networkConfigs = [{network_id:mesh,id:"fleet",signaling:{servers:pub.signaling}}];
+    window.changes = [];
+    app.updateNetworkServers = async (id, servers) => {
+      window.changes.push(servers.signaling);
+      app.networkConfigs[0].signaling.servers = servers.signaling;
+      return true;
+    };
+  });
+  await page.getByRole("button", {name:"Networking",exact:true}).click();
+  const card = page.getByRole("region",{name:"Venues",exact:true});
+  const pub = card.getByRole("switch",{name:/ at Public/});
+  const work = card.getByRole("switch",{name:/ at Work/});
+  const changes = () => page.evaluate(() => window.changes);
+  for (const name of [/Public/, "Work"]) {
+    const venue = card.getByRole("article",{name});
+    const nested = venue.getByRole("article");
+    assert.match(await nested.first().getAttribute("aria-label"), /fleet/i);
+    assert.equal(await nested.last().getAttribute("aria-label"), "AAA");
+  }
+  assert.equal(await work.getAttribute("aria-checked"),"false");
+  await pub.click();
+  await card.getByText(/Keep one Fleet Venue on/).waitFor();
+  await work.click();
+  await card.getByText(/Make your fleet discoverable at Work/).waitFor();
+  assert.deepEqual(await changes(),[]);
+  await card.getByRole("button",{name:"Continue"}).click();
+  assert.equal(await work.getAttribute("aria-checked"),"true");
+  await pub.click();
+  await card.locator("b").filter({hasText:"lose remote access"}).waitFor();
+  await card.getByRole("button",{name:"Cancel"}).click();
+  assert.equal((await changes()).length,1);
+  await pub.click();
+  await card.getByRole("button",{name:"Continue"}).click();
+  assert.deepEqual((await changes())[1],["wss://work.example"]);
+  assert.equal(await pub.getAttribute("aria-checked"),"false");
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+    await app.setNetworkVenues("fleet", [app.venues[0].id]);
+  });
+  assert.ok(await work.isDisabled());
+  assert.equal((await changes()).length,2);
+  assert.deepEqual(errors,[]);
+});
+
+test("Fleet Venues keeps multiple choices together and reconnects only on save", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.getByRole("button", {name:"Settings",exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet",exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    const mesh = app.ownedFleet.network_id;
+    const pub = app.venues.find(v => v.builtin);
+    app.venues = [pub, {id:"office",label:"Office",signaling:["wss://office.example"],stun:pub.stun,turn:[]}];
+    app.networks = [{network_id:mesh,config_id:"test-fleet",label:"My fleet"}];
+    app.networkConfigs = [{network_id:mesh,id:"test-fleet",signaling:{servers:pub.signaling}}];
+    window.changes = [];
+    app.updateNetworkServers = async (id, servers) => {
+      window.changes.push({id, servers});
+      if (window.changes.length === 1) return false;
+      app.networkConfigs[0].signaling.servers = servers.signaling;
+      return true;
+    };
+  });
+  const summary = settings.locator("summary").filter({hasText:"Fleet Venues"});
+  await summary.click();
+  const venues = settings.locator(".servers.fleet");
+  const pub = venues.getByRole("button", {name:/Public/});
+  const office = venues.getByRole("button", {name:"Office"});
+  const save = venues.getByRole("button", {name:"Save & reconnect"});
+  await pub.click();
+  assert.ok(await save.isDisabled());
+  await venues.getByRole("button", {name:"Cancel",exact:true}).click();
+  await office.click();
+  assert.equal(await pub.getAttribute("aria-pressed"),"true");
+  assert.equal(await office.getAttribute("aria-pressed"),"true");
+  assert.equal(await page.evaluate(() => window.changes.length),0);
+  const proceed = venues.getByRole("button", {name:"Continue"});
+  await save.click();
+  await venues.getByText(/Make your fleet discoverable/).waitFor();
+  assert.equal(await page.evaluate(() => window.changes.length),0);
+  await proceed.click();
+  assert.match(await summary.innerText(), /Public/);
+  assert.ok(await save.isEnabled());
+  await save.click();
+  await proceed.click();
+  await summary.getByText("2 venues").waitFor();
+  const calls = await page.evaluate(() => window.changes);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].id,"test-fleet");
+  assert.deepEqual(calls[1].servers.signaling,["wss://myownmesh.com","wss://office.example"]);
+  assert.equal(calls[1].servers.stun.length,1);
+  await pub.click();
+  await save.click();
+  await venues.getByText(/Remove Public .* from the fleet/).waitFor();
+  await venues.locator("b").filter({hasText:"lose remote access"}).waitFor();
+  await venues.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await page.evaluate(() => window.changes.length),2);
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+  });
+  const locked = settings.getByRole("button", {name:"Fleet Venues locked"});
+  await locked.waitFor();
+  assert.equal(await venues.count(),0);
+  await locked.locator(".arrow").hover();
+  await locked.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  await locked.press("Enter");
+  assert.equal(await venues.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Connection previews group KVMs with offline hosts and count only online endpoints", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.catalog.nodes.find(n => n.id === "desk").online = false;
+    app.ownedFleet.members.push(...[1,2,3,4].map(n => ({device:"away"+n,label:"Away "+n,role:"member"})));
+  });
+  const section = settings.locator(".connections");
+  await settings.locator("summary").filter({hasText:"Connection type"}).click();
+  await section.locator(".mode").filter({hasText:"Hub"}).click();
+  const impact = section.locator(".impact");
+  await impact.getByText("Impact on 4 online devices").waitFor();
+  assert.equal(await section.locator(".band").count(), 3);
+  const pair = section.locator(".paired .hub-device");
+  assert.equal(await pair.count(),2);
+  assert.match(await pair.first().innerText(), /^Desk PC/);
+  assert.match(await pair.last().innerText(), /^KVM-Desk PC/);
+  const offline = section.getByRole("button", {name:/Offline · 4/});
+  assert.equal(await offline.getAttribute("aria-expanded"),"false");
+  await offline.click();
+  assert.equal(await section.locator(".hub-device").count(),9);
+  assert.equal(await section.getByText("Not yet measured · 0 h observed", {exact:true}).count(),9);
+  const computers = section.locator(".band").first().locator(".hub-device");
+  await computers.first().getByRole("radio",{name:"Always"}).check();
+  await computers.nth(1).getByRole("radio",{name:"Always"}).check();
+  assert.equal(await computers.first().locator(".outcome").innerText().then(s => s.replace(/\s+/g," ")), "Will be: Hub");
+  assert.match(await pair.last().locator(".outcome").innerText(), /Will be:\s+User/);
+  assert.match(await impact.locator(".comparison").innerText(), /6 links[\s\S]*5 links/);
+  await page.setViewportSize({width:390,height:844});
+  const a = await pair.first().boundingBox(), b = await pair.last().boundingBox();
+  assert.ok(a.x === b.x && b.y >= a.y + a.height);
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.catalog.nodes.find(n => n.id === "desk").online = true; });
+  await impact.getByText("Impact on 5 online devices").waitFor();
+  assert.equal(await pair.count(),0);
+  assert.match(await impact.locator(".comparison").innerText(), /10 links[\s\S]*7 links/);
+  await section.locator(".mode").filter({hasText:"Ring"}).click();
+  await impact.getByText(/saves links starting at 6/).waitFor();
+  assert.match(await impact.innerText(), /Each device connects to 4\s+others/);
+  await section.getByText("Connections by device").click();
+  await section.locator(".outcome strong").first().waitFor();
+  assert.equal(await section.locator(".outcome strong").filter({hasText:"User"}).count(),9);
+  assert.equal(await section.getByRole("radio").count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Hub choices stay local until approval and re-open with the approved plan", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(7000);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  const openFleet = async () => {
+    await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+    await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+    await settings.locator("summary").filter({hasText:"Connection type"}).click();
+  };
+  const ids = await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.serviceInfo = { running:true, installed:true };
+    app.ownedFleet.network_id = "test-hubs";
+    app.fleetMfaEnrolled = true;
+    const self = app.ownedFleet.members.find(m => app.isMe(m.device));
+    const rest = app.ownedFleet.members.filter(m => m !== self);
+    app.ownedFleet.members = [self, ...rest];
+    return app.ownedFleet.members.map(m => m.device);
+  });
+  await openFleet();
+  await settings.locator(".mode").filter({hasText:"Hub"}).click();
+  const cards = settings.locator(".hub-device");
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  await cards.first().getByRole("radio", {name:"Never"}).check();
+  assert.equal(await settings.locator(".hub-device.selected").count(),0);
+  await cards.first().getByRole("radio", {name:"Auto"}).check();
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  await cards.nth(1).getByRole("radio", {name:"Always"}).check();
+  await cards.nth(2).getByRole("radio", {name:"Never"}).check();
+  assert.equal(await settings.getByRole("button", {name:"Use recommended hubs"}).count(),0);
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  assert.equal(await settings.locator(".hub-device.selected").count(), 2);
+  const apply = settings.getByRole("button", {name:"Apply Hub"});
+  const review = page.getByRole("dialog", {name:"Implications of this change"});
+  const proceed = review.getByRole("button", {name:"Continue",exact:true});
+  const approval = page.locator(".scrim").filter({has: page.getByPlaceholder("6-digit code or a recovery code")}).last();
+  const saved = () => page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("allmystuff.hubs.v1.")));
+  await apply.click();
+  await review.getByText("Full Mesh → Hub").waitFor();
+  // An Auto pick disappeared during review. Never sign a different list.
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.serviceInfo.running = false; });
+  await review.waitFor({state:"hidden"});
+  assert.equal(await settings.locator(".hub-device.selected").count(),1);
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.serviceInfo.running = true; });
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  await apply.click();
+  await review.getByText("Full Mesh → Hub").waitFor();
+  assert.equal(await approval.count(),0);
+  await review.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await saved(),false);
+  assert.equal(await settings.locator(".hub-device.selected").count(),2);
+  await apply.click();
+  await proceed.click();
+  await approval.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await saved(),false);
+  await apply.click();
+  await proceed.click();
+  // The demo has no node. Simulate the next signed roster after the prompt.
+  await approval.getByRole("textbox").fill("123456");
+  await approval.getByRole("button", {name:"Confirm",exact:true}).click();
+  await approval.waitFor({state:"detached"});
+  assert.equal(await saved(),true);
+  await page.evaluate(async ids => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.topology = {kind:"hubs", hubs:ids.slice(0,2), spoke_redundancy:2};
+    app.settingsOpen = false;
+  }, ids);
+  await settings.waitFor({state:"detached"});
+  await openFleet();
+  assert.ok(await cards.first().getByRole("radio", {name:"Auto"}).isChecked());
+  assert.ok(await cards.nth(1).getByRole("radio", {name:"Always"}).isChecked());
+  assert.ok(await cards.nth(2).getByRole("radio", {name:"Never"}).isChecked());
+  assert.equal(await settings.locator(".hub-device.selected").count(),2);
+  assert.equal(await apply.count(),0);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.ownedFleet.is_owner = false; });
+  const locked = settings.getByRole("button", {name:"Connection type locked"});
+  await locked.focus();
+  await locked.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  assert.equal(await cards.count(), 0);
+  assert.equal(await settings.locator(".connections").count(), 0);
+  assert.deepEqual(errors,[]);
+});
+
+test("Fleet settings keep the overview light and expose only the current role's actions", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.ownedFleet.members.push({device:"office", label:"Office desktop", role:"member"});
+  });
+  const option = title => settings.locator("summary").filter({hasText:title});
+  const roster = settings.locator(".fleet-members > summary").filter({hasText:"devices in your fleet"});
+  await roster.waitFor();
+  assert.equal(await settings.locator("details[open]").count(), 0);
+  assert.equal(await settings.locator(".claim-code-row").count(), 0);
+  assert.equal(await settings.locator(".restricted").count(),0);
+  await option("Device claiming").click();
+  assert.equal(await settings.locator("#public-claiming").count(), 0);
+  await settings.getByText("Use a remote claim ID").click();
+  const id = settings.getByLabel("Remote claim ID");
+  await id.fill("test-claim");
+  await option("Device claiming").click();
+  await option("Device claiming").click();
+  assert.equal(await id.inputValue(), "test-claim");
+  await option("Device claiming").click();
+  await option("Fleet security").click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.fleetExternallyManaged = true;
+    app.fleetMfaEnrolled = false;
+  });
+  await settings.getByText("Managed externally", {exact:true}).waitFor();
+  assert.ok(await settings.locator(".auth-choice button").first().isDisabled());
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.fleetMfaEnrolled = true;
+  });
+  await settings.getByRole("button", {name:"Remove authenticator"}).waitFor();
+  await settings.getByRole("button", {name:"Reveal"}).click();
+  await settings.locator("code.revealed").waitFor();
+  await option("Fleet security").click();
+  await settings.locator("code.revealed").waitFor({state:"detached"});
+  await option("Connection type").click();
+  await option("Fleet Venues").waitFor();
+  await settings.locator(".connections .mode").first().waitFor();
+  assert.equal(await settings.locator(".connections .mode").count(), 3);
+  await settings.locator(".mode").filter({hasText:"Ring"}).click();
+  await settings.getByRole("button", {name:"Apply Ring"}).click();
+  await page.getByRole("dialog", {name:"Implications of this change"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", {name:"Implications of this change"}).waitFor({state:"hidden"});
+  await settings.getByRole("button", {name:"Apply Ring"}).waitFor();
+  await settings.locator(".connections .actions").getByText("Cancel").click();
+  await settings.locator(".mode").filter({hasText:"Hub"}).click();
+  assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isDisabled());
+  const devices = settings.locator(".hub-device");
+  const first = devices.first();
+  assert.equal(await devices.count(), await page.evaluate(async () => (await import("/src/store.svelte.ts")).app.ownedFleet.members.length));
+  assert.equal(await first.getByRole("radio").count(), 3);
+  assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
+  await first.getByRole("radio", {name:"Always"}).check();
+  assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isEnabled());
+  await devices.nth(1).getByRole("radio", {name:"Never"}).check();
+  assert.equal(await settings.locator(".hub-device.selected").count(), 1);
+  assert.equal(await settings.getByRole("button", {name:"Use recommended hubs"}).count(),0);
+  assert.ok(await first.getByRole("radio", {name:"Always"}).isChecked());
+  assert.ok(await devices.nth(1).getByRole("radio", {name:"Never"}).isChecked());
+  await option("Connection type").click();
+  await option("Unsaved").waitFor();
+  await option("Connection type").click();
+  await settings.locator(".connections .actions").getByText("Cancel").click();
+  await settings.locator(".mode").filter({hasText:"Hub"}).click();
+  assert.ok(await first.getByRole("radio", {name:"Auto"}).isChecked());
+  assert.ok(await devices.nth(1).getByRole("radio", {name:"Auto"}).isChecked());
+  await settings.locator(".connections .actions").getByText("Cancel").click();
+  await option("Connection type").click();
+  await roster.click();
+  const search = settings.getByLabel("Find a device");
+  await search.fill("office");
+  assert.equal(await settings.locator(".members li").count(), 1);
+  await settings.getByText("Manage", {exact:true}).click();
+  await settings.getByText("Make owner", {exact:true}).waitFor();
+  await settings.getByText("Make manager", {exact:true}).waitFor();
+  await settings.getByText("Remove", {exact:true}).waitFor();
+  await search.fill("");
+  const kvm = settings.locator(".members li").filter({hasText:"KVM-Desk PC"});
+  await kvm.getByText("Manage", {exact:true}).click();
+  await kvm.getByText("Remove", {exact:true}).waitFor();
+  assert.equal(await kvm.locator(".role-actions button").count(), 1);
+  await search.fill("office");
+  const changeRole = role => page.evaluate(async role => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+    app.ownedFleet.members.find(m => app.isMe(m.device)).role = role;
+  }, role);
+  await changeRole("controller");
+  await settings.getByText("Manage", {exact:true}).click();
+  await settings.getByText("Make manager", {exact:true}).waitFor();
+  assert.equal(await settings.getByText("Make owner", {exact:true}).count(), 0);
+  assert.equal(await settings.locator("#fleet-owner-name,.hub-device input").count(), 0);
+  await option("External managers").waitFor();
+  assert.equal(await settings.locator(".restricted").count(),2);
+  const locked = title => settings.getByRole("button", {name:title + " locked"});
+  for (const title of ["Fleet Venues","Connection type"]) {
+    await locked(title).focus();
+    await locked(title).getByRole("tooltip", {name:"Owners only"}).waitFor();
+  }
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.members.find(m => m.device === "office").role = "controller";
+  });
+  await settings.getByText("Make member", {exact:true}).waitFor();
+  await settings.getByText("Remove", {exact:true}).waitFor();
+  await option("Fleet security").click();
+  await settings.getByRole("button", {name:"Reveal"}).click();
+  await settings.locator("code.revealed").waitFor();
+  await changeRole("member");
+  await settings.locator(".manage").waitFor({state:"detached"});
+  assert.equal(await settings.locator(".restricted").count(),5);
+  assert.equal(await settings.locator(".key-block,.mfa-block,.connections,.discovery").count(),0);
+  for (const title of ["Device claiming","External managers","Fleet security"]) {
+    const row = locked(title);
+    await row.locator(".arrow").hover();
+    await row.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
+    assert.ok(await row.isDisabled());
+  }
+  await changeRole("controller");
+  await option("Fleet security").waitFor();
+  assert.equal(await settings.locator("code.revealed").count(),0);
+  assert.equal(await settings.locator(".options details[open]").count(),0);
+  await changeRole("member");
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await settings.getByRole("button", {name:"Add device", exact:true}).click();
+  const picker = page.getByRole("dialog", {name:"Add device"});
+  await picker.getByText(/Use an owner or manager/).waitFor();
+  assert.equal(await picker.locator("button.choice:disabled").count(), 2);
+  assert.deepEqual(errors, []);
+});
 
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
@@ -39,8 +722,25 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   await page.getByRole("button", {name:"Add device", exact:true}).first().click();
   await page.getByRole("button", {name:/Other device/}).click();
   const guide = page.getByRole("dialog", {name:"Link another computer"});
-  await guide.getByText("Looking for devices to claim…").waitFor();
+  await guide.getByText("Looking for devices to claim").waitFor();
   await guide.getByText("Local network").waitFor();
+  // The waiting dots used to wrap vertically when the animation narrowed their box.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  const dots = guide.locator(".discovery .dots");
+  const phases = await dots.evaluate(el => {
+    const animation = el.getAnimations()[0];
+    animation.pause();
+    return [0.1, 0.5, 0.9].map(fraction => {
+      animation.currentTime = fraction * animation.effect.getTiming().duration;
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return {box:[x,y,width,height], clip:getComputedStyle(el).clipPath};
+    });
+  });
+  assert.deepEqual(phases[0].box, phases[1].box);
+  assert.deepEqual(phases[0].box, phases[2].box);
+  assert.equal(new Set(phases.map(p => p.clip)).size, 3);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await dots.evaluate(el => getComputedStyle(el).clipPath), "none");
   assert.equal(await page.locator("#fleet-owner-name").count(), 0);
   await guide.getByText("Use a remote claim ID").click();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();

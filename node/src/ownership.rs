@@ -64,14 +64,8 @@ struct Persisted {
     /// membership from the signed roster itself. Not gossiped.
     #[serde(default)]
     fleet_members: Vec<OwnedMember>,
-    /// Whether this device participates in claiming **over the public
-    /// mesh** (claim-code rendezvous over remote signaling). Off by
-    /// default — claiming is LAN-local unless deliberately enabled.
-    /// STRICTLY DEVICE-LOCAL policy: set only here (or via the
-    /// `ALLMYSTUFF_PUBLIC_CLAIMS` env), never synced from the fleet and
-    /// never settable by a remote peer — a remote system must not be
-    /// able to open a device to public claiming.
-    #[serde(default)]
+    /// Read only to retire the legacy permanent permission on upgrade.
+    #[serde(default, skip_serializing)]
     public_claims: bool,
     /// The device's current claim code (claimee side): the random
     /// rendezvous secret behind its `amsclaim-<code>` network while it
@@ -98,7 +92,6 @@ struct Inner {
     fleet_name: String,
     fleet_version: u64,
     fleet_members: Vec<OwnedMember>,
-    public_claims: bool,
     claim_code: Option<String>,
 }
 
@@ -134,7 +127,6 @@ impl Inner {
         Self {
             pending_revocation: self.pending_revocation,
             claim_code: self.claim_code.clone(),
-            public_claims: self.public_claims,
             ..Self::default()
         }
     }
@@ -170,7 +162,10 @@ impl Ownership {
     /// `ALLMYSTUFF_CLAIMABLE` flag seeds claim mode for this run, but only
     /// while the device is still unowned.
     pub fn load() -> Self {
-        let path = store_path();
+        Self::load_from(store_path())
+    }
+
+    fn load_from(path: Option<PathBuf>) -> Self {
         // Missing file → blank record; corrupt file → quarantined aside +
         // blank, loudly (never silently: a blank record here means "unowned",
         // and an owner forgotten without a trace is how a device ends up
@@ -196,9 +191,13 @@ impl Ownership {
             fleet_name: persisted.fleet_name,
             fleet_version: persisted.fleet_version,
             fleet_members: persisted.fleet_members,
-            public_claims: persisted.public_claims,
             claim_code: persisted.claim_code,
         };
+        // The runtime never honors a stored grant, even on a read-only
+        // disk. Retry the migration on next start if the write fails.
+        if persisted.public_claims && !persist(&path, &inner) {
+            tracing::warn!("could not retire legacy public claiming on disk");
+        }
         Ownership {
             path,
             inner: Mutex::new(inner),
@@ -232,7 +231,8 @@ impl Ownership {
 
     pub(crate) fn offer_once(&self, networks: Vec<String>, until: std::time::Instant) -> bool {
         let mut i = self.inner.lock();
-        if i.owner.is_some() || i.fleet_key.is_some() || networks.is_empty() || i.public_claims {
+        if i.owner.is_some() || i.fleet_key.is_some() || networks.is_empty() || i.offer().is_some()
+        {
             return false;
         }
         i.public_offer = Some((until, networks));
@@ -241,6 +241,12 @@ impl Ownership {
 
     pub(crate) fn offering_publicly(&self) -> bool {
         self.inner.lock().offer().is_some()
+    }
+
+    /// A private ID does not grant permission to every neighbour on the LAN.
+    pub(crate) fn offering_locally(&self) -> bool {
+        let i = self.inner.lock();
+        i.claim_mode && i.claimable()
     }
 
     pub(crate) fn offered_on(&self, network: &str) -> bool {
@@ -260,41 +266,31 @@ impl Ownership {
         true
     }
 
-    // ---- public-mesh claiming policy (strictly device-local) -------------
-    //
-    // Claiming is LAN-local by default: claimable presence and inbound
-    // claims ride the well-known mDNS-only claim network and nothing
-    // else. "Claims over the public mesh" — the claim-code rendezvous
-    // over remote signaling — must be deliberately enabled **on this
-    // device** (this setting, or `ALLMYSTUFF_PUBLIC_CLAIMS` for a
-    // headless box). It is never synced from a fleet and never settable
-    // by a remote peer: no remote system may open a device to public
-    // claiming.
-
-    /// The persisted device-local public-claims setting.
-    pub fn public_claims(&self) -> bool {
-        self.inner.lock().public_claims
+    /// The private rendezvous is a temporary offer confined to its
+    /// own network. A LAN or shared-mesh offer never opens this path.
+    pub(crate) fn offer_id(&self, until: std::time::Instant) -> bool {
+        let mut i = self.inner.lock();
+        if i.owner.is_some()
+            || i.fleet_key.is_some()
+            || i.offer().is_some()
+            || i.claim_code.is_some()
+        {
+            return false;
+        }
+        let mut next = i.clone();
+        let code = new_claim_code();
+        let network = allmystuff_protocol::claim_code_network_id(&code);
+        next.claim_mode = false;
+        next.claim_code = Some(code);
+        next.public_offer = Some((until, vec![network]));
+        self.commit(&mut i, next)
     }
 
-    /// Whether public-mesh claiming is allowed on this device right
-    /// now: the persisted setting, or the deploy-time env escape hatch
-    /// for headless claimees.
-    pub fn public_claims_allowed(&self) -> bool {
-        self.public_claims() || env_public_claims_flag()
-    }
-
-    /// Flip the device-local public-claims setting. Bumps the fleet
-    /// version so GUI snapshots refresh. Returns whether the durable
-    /// write succeeded.
-    pub fn set_public_claims(&self, on: bool) -> bool {
-        // Keep the live policy, any one-time offer and the advertised version
-        // consistent with what the caller was told we saved.
-        let mut current = self.inner.lock();
-        let mut next = current.clone();
-        next.public_offer = None;
-        next.public_claims = on;
-        next.fleet_version = current.fleet_version.saturating_add(1);
-        self.commit(&mut current, next)
+    pub(crate) fn active_claim_code(&self) -> Option<String> {
+        let i = self.inner.lock();
+        let code = i.claim_code.as_ref()?;
+        let network = allmystuff_protocol::claim_code_network_id(code);
+        (i.claimable() && i.offer()?.contains(&network)).then(|| code.clone())
     }
 
     /// Publish edits only after their durable write, under the same lock.
@@ -312,24 +308,7 @@ impl Ownership {
         self.inner.lock().claim_code.clone()
     }
 
-    /// The claim code, minting (and persisting) a fresh one if absent.
-    /// The code is the rendezvous secret behind the device's
-    /// `amsclaim-<code>` network while it sits claimable with public
-    /// claims enabled.
-    pub fn ensure_claim_code(&self) -> String {
-        let mut i = self.inner.lock();
-        if let Some(code) = &i.claim_code {
-            return code.clone();
-        }
-        let code = new_claim_code();
-        i.claim_code = Some(code.clone());
-        let _ = persist(&self.path, &i);
-        code
-    }
-
-    /// Discard the claim code so the next [`Self::ensure_claim_code`]
-    /// mints a fresh one. Called after a successful claim — a code that
-    /// has admitted someone is spent.
+    /// Retire a completed or cancelled rendezvous so it cannot be reused.
     pub fn rotate_claim_code(&self) {
         let mut i = self.inner.lock();
         if i.claim_code.take().is_some() {
@@ -810,7 +789,7 @@ fn persist(path: &Option<PathBuf>, inner: &Inner) -> bool {
         fleet_name: inner.fleet_name.clone(),
         fleet_version: inner.fleet_version,
         fleet_members: inner.fleet_members.clone(),
-        public_claims: inner.public_claims,
+        public_claims: false,
         claim_code: inner.claim_code.clone(),
     };
     match serde_json::to_string_pretty(&persisted) {
@@ -840,14 +819,6 @@ fn store_path() -> Option<PathBuf> {
 /// The start-time claim flag: `ALLMYSTUFF_CLAIMABLE` set to a truthy value.
 fn env_claim_flag() -> bool {
     env_truthy("ALLMYSTUFF_CLAIMABLE")
-}
-
-/// The deploy-time public-claims escape hatch for headless claimees:
-/// `ALLMYSTUFF_PUBLIC_CLAIMS` set to a truthy value. Same parsing as
-/// [`env_claim_flag`]; a deployed-software setting, per the rule that
-/// public claiming is only ever enabled on the device itself.
-fn env_public_claims_flag() -> bool {
-    env_truthy("ALLMYSTUFF_PUBLIC_CLAIMS")
 }
 
 fn env_truthy(var: &str) -> bool {
@@ -889,10 +860,10 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(300);
         assert!(o.offer_once(vec!["studio".into()], until));
         assert!(o.claimable() && o.offered_on("studio"));
-        assert!(!o.public_claims() && !o.offered_on("other"));
+        assert!(!o.offered_on("other"));
         assert!(!o.expire_offer(until));
         o.try_accept_claim("owner").unwrap();
-        assert!(!o.offering_publicly() && !o.public_claims() && !o.claimable());
+        assert!(!o.offering_publicly() && !o.claimable());
         assert!(!o.offer_once(vec!["studio".into()], until));
     }
 
@@ -914,39 +885,45 @@ mod tests {
         assert!(o.claimable() && !o.offering_publicly());
     }
 
-    /// Public-mesh claiming is off unless deliberately enabled on this
-    /// device — the load-bearing default.
     #[test]
-    fn failed_public_claims_write_preserves_policy_version_and_offer() {
-        let mut o = memory();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
-        assert!(o.offer_once(vec!["studio".into()], deadline));
-        let version = o.fleet_version();
-        // A regular file cannot be the parent of the ownership file.
-        let blocked = std::env::current_exe().unwrap().join("ownership.json");
-        o.path = Some(blocked.clone());
-        assert!(!o.set_public_claims(true));
-        assert!(!o.public_claims());
-        assert!(o.offered_on("studio"));
-        assert_eq!(o.fleet_version(), version);
-
-        o.path = None;
-        assert!(o.set_public_claims(true));
-        assert!(!o.offering_publicly());
-        o.path = Some(blocked);
-        assert!(!o.set_public_claims(false));
-        assert!(o.public_claims());
-        assert_eq!(o.fleet_version(), version + 1);
+    fn upgrade_retires_permanent_permission_without_losing_fleet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ownership.json");
+        std::fs::write(
+            &path,
+            r#"{"owner":"boss","fleet_key":"k","public_claims":true}"#,
+        )
+        .unwrap();
+        let o = Ownership::load_from(Some(path.clone()));
+        assert!(!o.claimable());
+        assert_eq!(o.fleet_key().as_deref(), Some("k"));
+        let saved: Persisted = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(!saved.public_claims);
+        assert_eq!(saved.owner.as_deref(), Some("boss"));
     }
 
     #[test]
-    fn public_claims_defaults_off_and_flips_locally() {
+    fn private_offer_is_bounded_exclusive_and_never_publishes_to_other_meshes() {
+        use std::time::{Duration, Instant};
         let o = memory();
-        assert!(!o.public_claims());
-        assert!(o.set_public_claims(true));
-        assert!(o.public_claims());
-        assert!(o.set_public_claims(false));
-        assert!(!o.public_claims());
+        let expired = Instant::now();
+        assert!(o.offer_id(expired));
+        assert!(o.active_claim_code().is_none());
+        assert!(o.expire_offer(expired));
+        o.rotate_claim_code();
+        let until = Instant::now() + Duration::from_secs(300);
+        assert!(o.offer_id(until));
+        let code = o.active_claim_code().unwrap();
+        assert!(o.offered_on(&allmystuff_protocol::claim_code_network_id(&code)));
+        assert!(!o.offered_on("studio"));
+        assert!(!o.offer_id(until));
+        o.set_claim_mode(false);
+        assert!(!o.claimable());
+        assert!(o.active_claim_code().is_none());
+        let mut blocked = memory();
+        blocked.path = Some(std::env::current_exe().unwrap().join("ownership.json"));
+        assert!(!blocked.offer_id(until));
+        assert!(!blocked.claimable());
     }
 
     /// An old ownership file (no new fields) loads with the policy off
@@ -964,12 +941,23 @@ mod tests {
     fn claim_code_mints_persists_and_rotates() {
         let o = memory();
         assert!(o.claim_code().is_none());
-        let first = o.ensure_claim_code();
+        o.set_claim_mode(true);
+        assert!(o.offering_locally());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        assert!(o.offer_id(until));
+        assert!(!o.offering_locally());
+        let first = o.active_claim_code().unwrap();
         assert_eq!(first.len(), 26, "16 bytes of base32");
-        assert_eq!(o.ensure_claim_code(), first, "stable until rotated");
+        assert_eq!(
+            o.active_claim_code().unwrap(),
+            first,
+            "stable until rotated"
+        );
+        o.set_claim_mode(false);
         o.rotate_claim_code();
         assert!(o.claim_code().is_none());
-        let second = o.ensure_claim_code();
+        assert!(o.offer_id(until));
+        let second = o.active_claim_code().unwrap();
         assert_ne!(second, first, "rotation mints a fresh secret");
     }
 

@@ -12,7 +12,7 @@
   import { consoleChannels } from "../../device-map";
   import { displayChoice, connectDisplay, type Item } from "./catalog";
 
-  let { item }: { item: Item } = $props();
+  let { item, inline = false }: { item: Item; inline?: boolean } = $props();
   let source = $state<string>();
   let viewOnly = $state(false);
   let name = $derived(item.filter === "Hosted" ? item.title : "");
@@ -31,15 +31,17 @@
 </script>
 
 <section class="detail" aria-label="Details">
-  <header>
-    {#if item.page === "remote" && node}
-      <span class="remote-art"><DeviceArt art={deviceArt(node)} /></span>
-    {:else}
-      <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
-    {/if}
-    <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
-    {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
-  </header>
+  {#if !inline}
+    <header>
+      {#if item.page === "remote" && node}
+        <span class="remote-art"><DeviceArt art={deviceArt(node)} /></span>
+      {:else}
+        <span class="symbol" data-kind={item.kind}><Icon name={item.kind} size={30} /></span>
+      {/if}
+      <div><h2>{item.title}</h2><small>{[item.detail, item.group?.label].filter(Boolean).join(" · ")}</small></div>
+      {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+    </header>
+  {/if}
   {#if item.page === "remote" && node}
     {#if access.remote}
       {#if streams.length}<small class="live">Streaming here · {streams.join(", ")}</small>{/if}
@@ -84,6 +86,11 @@
         <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
       </div>
     {/if}
+  {:else if item.page === "terminal" && node}
+    <div class="buttons">
+      <button class="btn primary" disabled={!item.open} onclick={item.open}>Open terminal</button>
+      <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
+    </div>
   {:else if item.page === "sites"}
     {#if app.browserWorkspace}
       {#if node && item.site?.scheme === "http"}

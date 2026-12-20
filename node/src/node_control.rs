@@ -1224,12 +1224,15 @@ pub async fn dispatch(
             let networks = try_arg!(arg(a, "public_meshes"));
             json_result(mesh.offer_public_once(networks).await)
         }
+        "offer_claim_id" => json_result(mesh.offer_claim_id().await),
+        // Older clients may still try to change the retired preference.
         "set_public_claims" => {
-            // This device's public-mesh claiming policy — strictly local
-            // (see `Mesh::set_public_claims`); there is deliberately no
-            // remote/fleet-synced path to flip it.
             let on: bool = try_arg!(arg(a, "on"));
-            json_result(mesh.set_public_claims(on).await)
+            json_result(if on {
+                Err("Use a temporary claim ID or a five-minute offer instead".to_string())
+            } else {
+                Ok(false)
+            })
         }
         "claim_via_code" => {
             // Remote claim by the code shown on the claimee device.
@@ -1488,7 +1491,7 @@ pub async fn dispatch(
             let id: String = try_arg!(arg(a, "id"));
             DispatchOut::Json(Value::Bool(mesh.file_operation_dismiss(&id)))
         }
-        "fleet_service_profiles" => DispatchOut::Json(mesh.fleet_service_profiles()),
+        "fleet_service_profiles" => DispatchOut::Json(mesh.fleet_service_profiles().await),
         "fleet_storage_status" => DispatchOut::Json(mesh.fleet_storage_status()),
         "fleetfiles_logical_list" => {
             let parent: String = try_arg!(arg(a, "parent"));
@@ -1730,6 +1733,10 @@ pub async fn dispatch(
             let code: Option<String> = try_arg!(opt(a, "code"));
             json_result(mesh.fleet_revoke_role(device, code).await)
         }
+        "fleet_set_ring" => {
+            let code = try_arg!(opt(a, "code"));
+            json_result(mesh.fleet_set_ring(code).await)
+        }
         "fleet_set_hubs" => {
             let hubs: Vec<String> = try_arg!(arg(a, "hubs"));
             let redundancy: Option<u32> = try_arg!(opt(a, "redundancy"));
@@ -1814,6 +1821,24 @@ pub async fn dispatch(
                      mDNS passthrough for claiming and local pairing"
                         .into(),
                 );
+            }
+            // Both identifiers can target a daemon config. A fleet edit must
+            // unambiguously name this fleet and come from an owner.
+            let config_id = config.get("id").and_then(Value::as_str);
+            if [config_id, target.as_deref()]
+                .into_iter()
+                .flatten()
+                .any(|id| mesh.is_fleet_network(id))
+            {
+                if target.as_deref() != config_id || !mesh.can_edit_fleet_venues().await {
+                    return DispatchOut::Err("Only owners can change Fleet Venues.".into());
+                }
+            } else {
+                match disabled.update_transport(&config) {
+                    Ok(true) => return DispatchOut::Json(Value::Null),
+                    Ok(false) => {}
+                    Err(error) => return DispatchOut::Err(error),
+                }
             }
             let out = sync_after(
                 mesh,
@@ -2187,6 +2212,9 @@ pub async fn dispatch(
                 return DispatchOut::Err(
                     "Use Fleet manager bridges in Networking to change this mesh.".into(),
                 );
+            }
+            if mesh.is_fleet_network(&network) {
+                return DispatchOut::Err("Use Fleet Venues to change fleet connectivity.".into());
             }
             let enabled: bool = try_arg!(arg(a, "enabled"));
             network_set_enabled(mesh, client, disabled, network, enabled).await

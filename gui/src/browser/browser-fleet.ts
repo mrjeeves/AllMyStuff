@@ -13,7 +13,7 @@ import {
 const canonical = (id: string) => id.split("-")[0];
 type Role = "owner" | "controller" | "member";
 type Proof = { transitions: unknown[]; member_log: unknown[] };
-export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[] };
+export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[]; topology?: OwnedRoster["topology"] };
 type Identity = BrowserIdentity & BrowserIdentityInfo & { capabilities?: BrowserDevice["capabilities"] };
 export type Credential = { revision?: string; owner: string; key?: string; name?: string; venue?: string; code?: string; proof?: Proof; labels?: Record<string, string> };
 type RosterFrame = { kind: string; transitions?: unknown[]; member_log?: unknown[]; entries?: { device_id: string; label: string }[] };
@@ -248,7 +248,9 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
 
   async function memberChange(peer: string, action: "admit" | "remove" | "promote" | "demote" | "depart", label?: string) {
     if (action === "admit") checkCanClaim();
-    else if (!isOwner()) throw new Error("Only the owner can change this fleet.");
+    else if (!inFleet() || !isAuthority(identity.id) || proof?.roles[peer] === "owner") {
+      throw new Error("Only owners and managers can manage members and other managers.");
+    }
     if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;
@@ -292,14 +294,16 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     }),
   });
 
-  async function rename(name: string) {
-    if (!isOwner() || !credential) throw new Error("Only the fleet owner can rename this fleet.");
-    await save({ ...credential, name: cleanName(name) });
+  async function updateFleet(change: { name: string } | { venue: string }) {
+    if (!isOwner() || !credential) throw new Error("Only the fleet owner can change these settings.");
+    await save({ ...credential, ...change });
     revision++;
     for (const peer of peers) {
       if (allowed(peer.id)) fleetLink?.sendChannel(peer.id, control, message("fleet_key"));
     }
-    publish();
+    // Hand the new servers to authorized members over the existing link.
+    if ("venue" in change) connectFleet();
+    else publish();
   }
 
   function inFleet() {
@@ -336,7 +340,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     const roster: OwnedRoster | null = inFleet() && proof && credential
       ? {
           key: "", in_fleet: true, is_owner: isOwner(), name: credential.name || "",
-          version: revision, network_id: currentAddress?.mesh,
+          version: revision, network_id: currentAddress?.mesh, topology: proof.topology,
           members: Object.entries(proof.roles).map(([device, role]) => ({
             device, role, label: device === identity.id ? identity.name : credential?.labels?.[device] || device.slice(0, 10) + "…",
           })),
@@ -621,7 +625,17 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
       return undefined;
     },
     start: (name: string) => command(() => found(cleanName(name))),
-    rename: (name: string) => command(() => rename(name)),
+    rename: (name: string) => command(() => updateFleet({ name: cleanName(name) })),
+    setVenues: (config: NetworkConfigFull) => command(async () => {
+      if (!credential?.key || config.network_id !== protocol.network(credential.key)) {
+        throw new Error("The selected fleet has changed.");
+      }
+      const { signaling, stun_servers, turn_servers } = config;
+      const venue = JSON.stringify({ signaling, stun_servers, turn_servers });
+      if (!signaling?.servers?.length || venue.length > 16_384) throw new Error("Check the fleet’s venue servers.");
+      addressFor(config.network_id, venue);
+      await updateFleet({ venue });
+    }),
     setManager: (peer: string, enabled: boolean) => command(() => memberChange(peer, enabled ? "promote" : "demote")),
     remove: (peer: string) => command(() => memberChange(peer, "remove")),
     claim(source: string | ClaimTarget) {

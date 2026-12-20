@@ -606,24 +606,14 @@ export interface OwnedRoster {
    *  fleet. Everything that asks "am I in a fleet" (the drawer, the settings
    *  pane, the leave control) reads this one flag so they can't disagree. */
   in_fleet?: boolean;
-  /** Whether **this device** participates in claiming over the public mesh
-   *  (claim-code rendezvous over remote signaling). Strictly device-local:
-   *  set only on this machine, never synced from the fleet, never settable
-   *  by a remote peer. Off (absent) = LAN-local claiming only — the default. */
+  /** Read for compatibility with a pre-migration desktop node. */
   public_claims?: boolean;
   /** An unsaved, time-limited offer on reviewed meshes. */
   public_offer?: boolean;
   claimable?: boolean;
-  /** This device's formatted remote claim ID while it is both claimable and
-   *  participating in public-mesh claiming. Local IPC only: it is never part
-   *  of fleet governance or peer presence. */
+  /** Private rendezvous for a five-minute offer. Never included in fleet gossip. */
   claim_code?: string | null;
-  /** Governed topology (daemon ≥ 0.2.36): the owner-signed, network-wide
-   *  shape the fleet mesh runs — `hubs` once infra hubs are designated,
-   *  `full_mesh` after an explicit reset. Null/absent when ungoverned (the
-   *  pre-hubs default) or when the local daemon predates governed topology.
-   *  Every member's daemon converges onto this via the signed log; it is
-   *  read-only here except through the owner's hub toggles. */
+  /** Signed fleet policy. Older daemons omit this field. */
   topology?:
     | { kind: "hubs"; hubs: string[]; spoke_redundancy: number | null }
     | { kind: "full_mesh" }

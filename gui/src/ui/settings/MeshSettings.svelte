@@ -48,8 +48,8 @@
     <button class="btn small" onclick={copyInvite}>{copied ? "Copied ✓" : "Copy invite"}</button>
     {#if !isMobile()}<button class="btn small" onclick={exportMesh}>{exported ? "Exported ✓" : "Export"}</button>{/if}
   </div>
+  <NetworkServers configId={mesh.configId} />
   {#if mesh.on}
-    <NetworkServers configId={mesh.configId} />
     <details bind:open={expanded}>
       <summary>Members{app.rosterNetwork === mesh.configId && !loading ? " · " + app.roster.length : ""}</summary>
       {#if loading || app.rosterNetwork !== mesh.configId}
@@ -75,7 +75,7 @@
       {/if}
     </details>
   {:else}
-    <p>Turn this mesh on to edit its servers or view members.</p>
+    <p>Turn this mesh on to view members.</p>
   {/if}
 </div>
 

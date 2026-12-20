@@ -148,7 +148,7 @@ attachments and cached information confer no access. Keep checks against
 the signed roster, authenticated peer and grants in the node.
 
 **Claiming.** On the receiving computer, `Ownership` tracks the owner,
-the local public-claim policy and temporary offers. Claim mode is transient.
+LAN claim mode and temporary offers. Claim mode is transient.
 A device that already belongs to a fleet cannot offer itself for adoption.
 
 - Local discovery uses mDNS on `allmystuff-local-claim-v1`. The claiming
@@ -156,14 +156,13 @@ A device that already belongs to a fleet cannot offer itself for adoption.
 - `Mesh::offer_public_once` limits the offer to reviewed, joined meshes
   for up to five minutes. The node checks the deadline when advertising
   and processing claims. A successful claim consumes the offer.
-- The persistent public-claim setting belongs to this device. Fleet settings
-  save it in the ownership store before changing the live policy. A headless
-  deployment can also opt in with `ALLMYSTUFF_PUBLIC_CLAIMS`. When enabled,
-  a claimable computer can issue a remote claim ID for a temporary
-  `amsclaim-<code>` rendezvous.
-- The claiming computer can approve a public claim for one attempt, by
-  device or remote ID, without changing its saved setting. Approval on
-  that computer cannot put the other device into claim mode.
+- A private ID creates a distinct `amsclaim-<code>` rendezvous for a single
+  claim or five minutes. Generating it closes local claim mode. The stored
+  code lets the node retire the network after restart or key handoff.
+  A restart never reactivates the offer. The former persistent public
+  opt-in is ignored and removed on migration.
+- The claiming computer confirms one attempt by device or ID. Approval
+  there cannot put another device into claim mode.
 
 See [the claim walkthrough](docs/USING-ALLMYSTUFF.md#claim-a-remote-computer)
 for the two remote workflows.

@@ -592,7 +592,7 @@
               {st.offering ? "🔓 Stop offering" : "🔒 Make claimable"}
             </button>
             {#if app.publicOffer}
-              <p class="hint">Offering on joined meshes for up to five minutes.</p>
+              <p class="hint">{app.ownedFleet?.claim_code ? "Private claim ID active for up to five minutes." : "Offering on joined meshes for up to five minutes."}</p>
             {:else if !app.publicClaims && app.backendConnected}
               <button class="btn small" onclick={() => app.publicReview = "once"}>Offer on joined meshes…</button>
             {/if}

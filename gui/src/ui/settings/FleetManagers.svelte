@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FleetOption from "./FleetOption.svelte";
   import { onMount, tick } from "svelte";
   import { browseFleet, connectManagedDevice, rememberRoute, takeManagedTarget, type ManagedPage as Page } from "../../managed-controls.svelte";
   import { app } from "../../store.svelte";
@@ -38,7 +39,7 @@
   let adding = $state(false);
   let removing = $state("");
   let open = $state(false);
-  let panel: HTMLDetailsElement;
+  let panel = $state<HTMLDetailsElement>();
   onMount(() => {
     const target = takeManagedTarget();
     if (!target) return;
@@ -72,10 +73,16 @@
     return {id, label:host?.label ?? hostName(id), role:host?.role, online:host?.online ?? false,
       version: policies.find(p => p.home.peer === id)?.host_version};
   }
+  let { externalGrant = $bindable(false), checkingGrants = $bindable(false) }: {
+    externalGrant?: boolean; checkingGrants?: boolean;
+  } = $props();
+  export function checkGrants() {
+    if (!checking && !busy && owner) void list();
+  }
   let policies = $state<Policy[]>([]);
   let missing = $state<string[]>([]);
   let loaded = $state(false);
-  let checking = $state(false);
+  const checking = $derived(checkingGrants);
   let revision = 0;
   const grants = $derived(policies.flatMap(p=>p.grants.map(link=>({ link, host:p.home.peer, inactive:p.inactive.includes(link.id) }))));
   const destinations = $derived(policies.flatMap(p=>p.destinations.map(link=>({ link, host:p.home.peer, inactive:false }))));
@@ -91,7 +98,7 @@
   async function list() {
     const ticket = ++revision;
     const queue = hosts.filter(h => h.online);
-    checking = true;
+    checkingGrants = true;
     missing = [];
     policies = [];
     loaded = false;
@@ -112,7 +119,8 @@
     await Promise.all(Array.from({length:Math.min(3,queue.length)},next));
     if (ticket === revision) {
       loaded = true;
-      checking = false;
+      checkingGrants = false;
+      externalGrant = grants.length > 0;
       if (details && !route.length) { await tick(); scrollToDetails(); }
     }
   }
@@ -269,20 +277,15 @@
   }
 </script>
 
-<details class="managers" bind:this={panel} bind:open ontoggle={(e) => {
-  if (!e.currentTarget.open) securityCode = "";
-  if (e.currentTarget.open && !busy && !route.length) {
-    loaded = false;
-    select(mode);
-  }
-}}>
-  <summary>
-    <span class="symbol"><Icon name="devices" size={23}/></span>
-    <span class="title">External managers
-      <small>{owner ? "Manage another fleet or choose who can manage yours." : "Open devices in fleets that trust your managers."}</small>
-    </span>
-    <span class="chevron"><Icon name="next" size={20}/></span>
-  </summary>
+<FleetOption section="managers" icon="users" title="External managers"
+  description={owner ? "Manage other fleets and choose who can manage yours." : "Access fleets that trust your managers."}
+  bind:panel bind:open ontoggle={expanded => {
+    if (!expanded) securityCode = "";
+    if (expanded && !busy && !route.length) {
+      loaded = false;
+      select(mode);
+    }
+  }}>
   {#if open}
     <div class="body">
       {#if route.length && current}
@@ -585,31 +588,13 @@
       <div aria-live="polite">{busy ? operation || "Checking fleet access…" : checking && !route.length ? "Checking available hosts…" : note}</div>
     </div>
   {/if}
-</details>
+</FleetOption>
 
 <style>
-  .managers {
-    margin: 12px 0; border-radius: 15px; color: var(--ink); overflow-wrap:anywhere;
-    background: linear-gradient(112deg, var(--violet-soft), transparent 75%) var(--surface);
-    border: 1px solid color-mix(in srgb, var(--violet) 46%,var(--line));
-    scroll-margin: 10px; container-type:inline-size;
-  }
-  .managers[open] {background:var(--surface)}
-  .managers > summary {
-    list-style:none; display:flex; gap:12px; cursor:pointer; align-items:center;
-    padding:15px; border-radius:14px; transition:background .15s;
-  }
-  .managers > summary::-webkit-details-marker {display:none}
-  .managers > summary:hover {background:var(--violet-soft)}
-  .symbol,.chevron,.down {display:grid;place-items:center}
-  .symbol {color:#c8a6ff; height:40px; width:40px; flex:none; border-radius:12px; background:var(--violet-soft);border:1px solid #7045a2}
-  .title {flex:1;min-width:0;font-size:1.17em;font-weight:700}
-  .title small {font-size:.82em;margin-top:3px}
-  .chevron {color:var(--accent-ink);transition:transform .16s}
-  [open] > summary .chevron, .down {transform:rotate(90deg)}
+  .down { display:grid; place-items:center; transform:rotate(90deg) }
   [aria-expanded=true] .down {transform:rotate(-90deg)}
   .body,.entry,.sub {display:grid; gap:11px; min-width:0;grid-template-columns:minmax(0,1fr)}
-  .body {padding:0 14px 14px}
+  .body {font-size:.9rem}
   .entry,.callout {padding:13px; border-radius:12px; border:1px solid var(--line-strong); background:var(--bg)}
   .callout {background:var(--surface-2)}
   .selected {border-color:#6a5197}

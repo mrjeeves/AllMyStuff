@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import BrowserShares from "./BrowserShares.svelte";
   import { app, canonicalNodeId as canon } from "../../store.svelte";
   import { clipboardWrite, sharingConnection, pickDriveFolder, shareFolderFrom } from "../../tauri";
@@ -16,13 +17,13 @@
   import ConnectFleet from "./ConnectFleet.svelte";
 
   let connecting = $state<"find" | "requests" | null>(null);
-  let { initial }: { initial?: Item } = $props();
+  let { initial, inline }: { initial?: Item; inline: boolean } = $props();
   const number = useSupportNumber();
   const fleetRequest = $derived(app.taskLocation.selected?.startsWith("share-fleet:")
     ? app.taskLocation.selected.slice("share-fleet:".length) : undefined);
   let selected = $state("");
   let searching = $state("");
-  let opened = $state(false);
+  let folded = $state(false);
   let more = $state("");
   let expanded = $state("");
   let pending = $state(false);
@@ -45,7 +46,7 @@
   const received = (c:Connection) => dismissed ? c.dismissed : c.incoming;
   function showDismissed(value:boolean) {
     archive=value;
-    opened=false;
+    folded=false;
     searching="";
     more=expanded=notice="";
     removing=false;
@@ -120,6 +121,7 @@
     if (request !== lastInitial) {
       lastInitial = request;
       selected = searching = "";
+      folded = false;
       archive=false;
     }
     if (lastFleet !== (current?.id ?? "")) {
@@ -130,6 +132,19 @@
       picking = undefined;
     }
   });
+  async function selectFleet(c: Connection, row: HTMLButtonElement) {
+    if (showInline && current?.id === c.id) {
+      if (!dirty) folded = true;
+      return;
+    }
+    selected = c.id;
+    folded = false;
+    if (inline) {
+      await tick();
+      row.scrollIntoView({block:"start", inline:"nearest"});
+    }
+  }
+
   const online = (c: Connection) => c.devices.filter(d => d.node?.online).length;
   const routes = $derived.by(() => {
     const active = new Set(app.normalNetworks.map(n => app.meshLabel(n)));
@@ -167,6 +182,7 @@
   const changes = $derived(Object.values(drafts).map(diffSelection).filter(d => d.changes.length));
   const total = $derived(changes.reduce((n,d) => n + d.changes.length,0));
   const dirty = $derived(total > 0 || pending || !!picking);
+  const showInline = $derived(inline && !folded && !!(dirty || (selected ? current?.id === selected : fleetRequest || initial)));
   function toggle(row:Draft,key:string) {
     drafts[row.sender] = toggleChoice(row,key);
     notice = "";
@@ -268,11 +284,8 @@
   </header>
   {#if app.browserWorkspace && !dismissed}<BrowserShares />{/if}
 
-  <div class="body">
-    <nav class="directory" class:opened aria-label="Fleets">
-      <button class="sidebutton" aria-expanded={opened} onclick={()=>opened=!opened}>
-        {current ? directory.title(current.id,current.name) : "Choose a fleet"} {@render caret()}
-      </button>
+  <div class="body" class:inline>
+    <nav class="directory" aria-label="Fleets">
       <div class="navContent">
         <div class="navTitle spread">{dismissed ? "DISMISSED" : "FLEETS"} <span class="count">{filtered.length}</span></div>
         <label class="lookup hrow"><Icon name="search" />
@@ -281,8 +294,10 @@
         {#each filtered as c (c.id)}
           {@const out = dismissed ? 0 : itemCount(c.outgoing)}
           {@const inc = itemCount(received(c))}
-          <button class="person" aria-current={current?.id===c.id} disabled={dirty && current?.id!==c.id}
-            title={dirty ? "Apply or discard your changes first" : c.audience} onclick={()=>{selected=c.id;opened=false}}>
+          {@const expandedHere = showInline && current?.id === c.id}
+          <button class="person" aria-current={inline ? expandedHere : current?.id===c.id}
+            aria-expanded={inline ? expandedHere : undefined} disabled={dirty && current?.id!==c.id}
+            title={dirty ? "Apply or discard your changes first" : c.audience} onclick={e=>selectFleet(c,e.currentTarget)}>
             <span class="avatar" style:--tint={colors[connections.indexOf(c)%colors.length]}>{initials(c.name)}</span>
             <span class="contact"><strong>{c.name}</strong>
               {#if directory.hints.has(c.id)}<em>{directory.hints.get(c.id)}</em>{/if}
@@ -293,15 +308,16 @@
               </span>
             </span>
             {#if online(c)}{@render dot(true)}{/if}
+            {#if inline}{@render caret()}{/if}
           </button>
+          {#if expandedHere}{@render connection(c)}{/if}
         {:else}
           <div class="nothing">{searching ? "No matching fleets" : "No other fleets yet"}</div>
         {/each}
       </div>
     </nav>
 
-    {#if current}
-      {@const c = current}
+    {#snippet connection(c: Connection)}
       {@const name = c.name.split(" ")[0]}
       {@const hint = directory.hints.get(c.id)}
       <article class="panel">
@@ -510,7 +526,10 @@
           {/each}
         </section>
       </article>
-    {:else}
+    {/snippet}
+    {#if !inline && current}
+      {@render connection(current)}
+    {:else if !inline}
       <div class="nothing">{searching ? "Try a different name or item." : "Use their Connect Number or join a mesh you both use."}</div>
     {/if}
   </div>

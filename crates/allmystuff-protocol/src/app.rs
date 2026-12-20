@@ -728,6 +728,14 @@ pub enum SiteControl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppControl {
+    /// Authenticated fleet only. The requester can ask only about itself.
+    HubObservationRequest { request: u64 },
+    /// UTC hour of the last bucket and up to seven days of hourly totals.
+    HubObservation {
+        request: u64,
+        last_hour: i64,
+        hours: String,
+    },
     /// A typed Toolbox request, admitted by the receiving device's existing
     /// Remote Control permission.
     Toolbox {

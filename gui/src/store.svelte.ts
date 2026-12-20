@@ -30,7 +30,7 @@ import { reconcileMeshCapabilities, retainCatalogEntries, sameMeshSnapshot } fro
 import { sharingRecords, shareChanges } from "./device-shares";
 import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
-import { advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
+import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
@@ -43,6 +43,11 @@ import {
   venuesFromEnvelope,
 } from "./network-settings";
 import {
+  assignedSwitches,
+  changeMeshSwitch,
+  loadMeshSwitches,
+  saveMeshSwitches,
+  type MeshSwitches,
   loadInactiveVenues,
   loadNetworkVenues,
   loadVenues,
@@ -96,7 +101,7 @@ import {
   fleetStart,
   fleetGrantRole,
   fleetRevokeRole,
-  fleetSetHubs,
+  fleetSetTopology,
   fleetMfaStatus,
   isMobile,
   isTauri,
@@ -410,14 +415,25 @@ function demoWifiNetworks(): KvmWifiNetwork[] {
 }
 
 /** A short, readable device id for labels when no friendly name is known. */
+// WebSocket URLs in browser history include a slash even for a bare host.
+// Normalize the URL, leaving non-root paths and query strings significant.
+function serverKey(server: string): string {
+  if (/^wss?:\/\//i.test(server)) {
+    try { return new URL(server).href; } catch { /* compare as entered */ }
+  }
+  return server;
+}
+
 /** Order-insensitive equality of two server lists — how an invite's venue
  *  is matched against one already here, so re-joining doesn't mint dupes. */
 function sameServerSet(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
-  const sa = [...a].sort();
-  const sb = [...b].sort();
+  const sa = a.map(serverKey).sort();
+  const sb = b.map(serverKey).sort();
   return sa.every((x, i) => x === sb[i]);
 }
+
+type MeshRow = { key: string; configId: string; on: boolean; local: boolean; fleet: boolean };
 
 export { canonicalNodeId, consoleVideoLayoutKey };
 
@@ -430,15 +446,6 @@ function sameMachine(a: string, b: string): boolean {
 
 let seq = 0;
 
-
-/** Daemon peer statuses that mean "reachable right now". `active` is the
- *  obvious one; `shelved` is the topology selector parking a healthy link
- *  to bound connection count — its data channel stays open (heartbeats,
- *  routes and consoles all still ride it), so painting the machine
- *  offline would be wrong. Everything else is either transient
- *  (`sighted` / `handshaking` / `reconnecting`) or terminal
- *  (`offline` / `error`). */
-const CONNECTED_STATUSES = new Set(["active", "shelved"]);
 
 /** How long a node refresh may spin before we stop waiting. A reachable node's
  *  re-learn round-trip lands in a second or two (then the spinner clears the
@@ -757,6 +764,7 @@ class AppStore {
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
   settingsTab = $state<SettingsTab>("fleet");
+  fleetSettingsTarget = $state<"connections" | "managers">();
   // ---- CEC Support (technician-side remote help desk) --------------
   //
   /** The technician's Agent Name — what a customer sees in the connect prompt.
@@ -1178,6 +1186,7 @@ class AppStore {
   venues = $state<Venue[]>(loadVenues());
   /** network_id → the venue ids that mesh uses (effective servers = union). */
   networkVenues = $state<Record<string, string[]>>(loadNetworkVenues());
+  meshSwitches = $state(loadMeshSwitches());
   /** Networks switched *off* but kept — their full parked configs. The
    *  pill menu lists these under the live ones; enabling re-joins. */
   disabledNets = $state<NetworkConfigFull[]>([]);
@@ -1186,13 +1195,8 @@ class AppStore {
   /** The venues pill's dropdown — the master on/off for each venue, the sibling
    *  of the meshes pill. */
   venueMenuOpen = $state(false);
-  /** Venues the user has switched **off** (by id). An off-list, so venues are
-   *  on by default; only the user adds to it, while driving a mesh can only
-   *  remove from it. */
+  /** Local venue switches do not change membership or fleet policy. */
   inactiveVenues = $state<string[]>(loadInactiveVenues());
-  /** Briefly true right after driving a mesh turned a venue back on, so the
-   *  venues pill can shimmer to say "something here changed". */
-  venuePillShimmer = $state(false);
   private restartFlow = $state<RefreshFlow | null>(null);
   refreshProgress = $derived(this.restartFlow && summarizeRefresh(this.restartFlow));
   refreshing = $derived(this.refreshProgress?.busy ?? false);
@@ -1231,11 +1235,12 @@ class AppStore {
    *  managers and members, a member on no one. */
   myFleetRole = $derived.by(() => this.fleetRoleOf(this.localId));
 
-  /** Whether this device is the fleet owner (founder / key-holder). Only the
-   *  owner can rename the fleet, grant/withdraw roles, or evict a device — the
-   *  backend enforces it; the UI gates to match so members aren't shown
-   *  actions that would fail. */
+  /** The node includes both the founding owner and additional signed owners. */
   isFleetOwner = $derived.by(() => this.ownedFleet?.is_owner ?? false);
+  canManageFleet = $derived(this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager");
+  onlineFleetIds = $derived((this.ownedFleet?.members ?? [])
+    .filter(m => this.isMe(m.device) ? this.backendConnected : this.machineByAnyId(m.device)?.online)
+    .map(m => canonicalNodeId(m.device)));
 
   /** The fleet's closed-network id (the word-salad mesh name), if any. The
    *  meshes list uses it to lock the fleet mesh. */
@@ -1526,13 +1531,17 @@ class AppStore {
     await this.runFleetGov("Withdraw role", (code) => fleetRevokeRole(device, code));
   }
 
-  /** Designate the fleet's infra hubs (owner-only; daemon ≥ 0.2.36 — the
-   *  backend enforces authority and may need the MFA code). Pass the FULL
-   *  hub set; an empty set signs the fleet back to full mesh. */
-  async setFleetHubs(hubs: string[], redundancy?: number) {
+  /** The daemon checks owner authority and any required authenticator code. */
+  async setFleetTopology(mode: "hubs" | "ring" | "full_mesh", hubs: string[], redundancy?: number, onApplied?: () => void) {
+    if (mode === "hubs" && !hubs.length) throw new Error("Choose at least one hub.");
     await this.runFleetGov(
-      hubs.length ? "Set infra hubs" : "Reset to full mesh",
-      (code) => fleetSetHubs(hubs, redundancy, code),
+      "Change fleet connection type",
+      async code => {
+        await fleetSetTopology(mode === "ring", mode === "hubs" ? hubs : [], mode === "hubs" ? redundancy : undefined, code);
+        // runFleetGov can return before the authenticator prompt is answered.
+        onApplied?.();
+        await this.loadOwnedFleet();
+      },
     );
   }
 
@@ -7443,7 +7452,7 @@ class AppStore {
    *  owned payload. Device-local — never synced from a fleet. */
   publicClaims = $derived.by(() => this.ownedFleet?.public_claims === true);
   publicOffer = $derived(this.ownedFleet?.public_offer === true);
-  publicReview = $state<"once" | "always" | "start" | null>(null);
+  publicReview = $state<"once" | null>(null);
 
   /** Flip this device's public-claims setting (the Fleet pane toggle).
    *  Return true only when the requested setting has been applied. */
@@ -7457,10 +7466,7 @@ class AppStore {
         return false;
       }
     }
-    if (isTauri() && !this.backendConnected) {
-      this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
-      return false;
-    }
+    if (on) return false;
     if (this.backendConnected) {
       try {
         const now = await setPublicClaims(on);
@@ -7491,7 +7497,7 @@ class AppStore {
   // A first claim founds a fleet. After that, admission follows the signed
   // role, including managers and owners who didn't found the fleet.
   get canAddToFleet() {
-    return !this.inFleet || this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager";
+    return !this.inFleet || this.canManageFleet;
   }
 
   get addDeviceBlockReason(): string | null {
@@ -7531,7 +7537,7 @@ class AppStore {
 
   /** Put *this* device into (or out of) claim mode so another of your
    *  machines can adopt it. */
-  async setLocalClaimable(on: boolean, publicMeshes?: string[], reviewed = false) {
+  async setLocalClaimable(on: boolean, publicMeshes?: string[], privateId = false) {
     if (this.browserWorkspace) {
       if (on) {
         this.browserFleet?.startClaim();
@@ -7546,10 +7552,7 @@ class AppStore {
       this.toast("warn", "Wait for this device to reconnect before changing claim settings.");
       return false;
     }
-    if (on && !reviewed && this.publicClaims && this.backendConnected) {
-      this.publicReview = "start";
-      return false;
-    }
+    if (on && this.publicClaims && this.backendConnected && !await this.setPublicClaims(false)) return false;
     // Resolve the *actual* local node (by its definitive marker, not just an id
     // match) so the optimistic flip lands on the node the graph is showing.
     const me =
@@ -7560,9 +7563,9 @@ class AppStore {
         // The backend is the authority: it refuses claim mode for a device
         // already in a fleet, so `now` is what actually took — report *that*,
         // not what was asked, so the toast can't claim something untrue.
-        const now = await setClaimable(on, publicMeshes);
+        const now = await setClaimable(on, publicMeshes, privateId);
         if (now === null) throw new Error("The node did not confirm claim mode.");
-        if (publicMeshes || this.publicOffer) await this.loadOwnedFleet();
+        if (privateId || publicMeshes || this.publicOffer) await this.loadOwnedFleet();
         if (me) me.claimable = now;
         if (on && !now && publicMeshes) {
           this.toast("warn", "Couldn’t start a temporary public offer. Check your joined meshes.");
@@ -8934,21 +8937,21 @@ class AppStore {
    *  error anywhere. The venue part is base64url of the same envelopes the
    *  Export/Import files use (`decodeInviteVenues` on the way in). */
   meshInvite(networkId: string): string {
-    const extra = this.venuesForNetwork(networkId).filter((v) => !v.builtin);
-    if (extra.length === 0) return networkId;
+    const extra = this.venuesForNetwork(networkId);
+    if (!extra.some(v => !v.builtin)) return networkId;
     return `${networkId}#${encodeInviteVenues(extra)}`;
   }
 
-  async joinNetwork(rawName: string, venueIds: string[] = [PUBLIC_VENUE_ID]): Promise<boolean> {
+  async joinNetwork(rawName: string, venueIds: string[] = this.venues.map(v => v.id)): Promise<boolean> {
     let typed = rawName.trim();
     // A compound invite carries the venue(s) the mesh calls out at: adopt
     // them (deduped against venues already here), fetch any remote one so
     // its servers are real before the join, and use exactly that venue set —
     // the whole point is landing on the sender's relays, not the picker's.
     const hash = typed.indexOf("#");
-    if (hash > 0) {
+    if (hash >= 0) {
       const envs = decodeInviteVenues(typed.slice(hash + 1));
-      if (envs) {
+      if (hash && envs?.length) {
         typed = typed.slice(0, hash).trim();
         const ids: string[] = [];
         const added: Venue[] = [];
@@ -8983,8 +8986,8 @@ class AppStore {
         }
         venueIds = ids;
       } else {
-        this.toast("warn", "That invite's venue part didn't parse: joining by name alone");
-        typed = typed.slice(0, hash).trim();
+        this.toast("warn", "This invite looks incomplete. Paste the full invite again.");
+        return false;
       }
     }
     const id = typed ? canonicalNetworkId(typed) : generateNetworkPhrase();
@@ -8994,13 +8997,21 @@ class AppStore {
     }
     // Compile the chosen venue(s) into the mesh's servers (union); remember
     // the choice so it shows in the Venue pane and survives edits.
-    const venues = venueIds.map((v) => this.venueById(v)).filter((v): v is Venue => !!v);
-    const s = unionServers(venues);
+    if (this.meshRows.some(row => row.key === id)) {
+      this.toast("info", "This mesh is already saved. Edit its venues in Networking.");
+      return false;
+    }
+    const venues = this.venues.filter(v => venueIds.includes(v.id));
+    const active = venues.filter(v => this.isVenueActive(v.id));
+    if (!active.length || active.some(v => !unionServers([v]).signaling.length)) {
+      this.toast("warn", "Choose at least one active venue and check its signaling servers.");
+      return false;
+    }
+    const s = unionServers(active);
     try {
       const config = buildNetworkConfig({ networkId: id, signaling: s.signaling, stun: s.stun, turn: s.turn });
       await meshNetworkAdd(config);
-      this.networkVenues[id] = venues.map((v) => v.id);
-      this.persistNetworkVenues();
+      this.rememberMesh(id, venues, { off: [], unlocked: [], paused: false });
       await Promise.all([this.refreshNetworks(), this.loadNetworkConfigs()]);
       return true;
     } catch (e) {
@@ -9101,6 +9112,11 @@ class AppStore {
     }
     try {
       await meshNetworkRemove(configId);
+      delete this.networkVenues[target.network_id];
+      delete this.networkVenues[configId];
+      delete this.meshSwitches[target.network_id];
+      this.persistNetworkVenues();
+      saveMeshSwitches(this.meshSwitches);
       this.closeRoster(configId);
       // No toast — the mesh's row leaves the Meshes list (and its nodes drop
       // from the graph).
@@ -9159,25 +9175,24 @@ class AppStore {
       this.demoToggleNetwork(key, on);
       return;
     }
+    const mesh = this.meshRows.find(row => row.configId === key || row.key === key);
+    if (mesh && !mesh.local && this.meshVenuesForRow(mesh).length) {
+      const venues = this.meshVenuesForRow(mesh);
+      const state = this.switchesFor(mesh);
+      const allOff = venues.every(v => state.off.includes(v.id));
+      if (on && !venues.some(v => this.isVenueActive(v.id) && (allOff || !state.off.includes(v.id)))) {
+        this.toast("info", "Turn on a venue for this mesh in Networking first.");
+        return;
+      }
+      await this.applyMeshSwitches(mesh, venues, { ...state, paused: !on, off: on && allOff ? [] : state.off });
+      return;
+    }
     try {
       await setNetworkEnabled(key, on);
-      // No toast — the mesh's switch flips and its row moves between the live
-      // and disabled lists. Refresh both lists in one tick so the row is never
-      // caught in both at once mid-swap (that duplicate key crashes the menu).
       await this.refreshNetworkLists();
-      // Driving a mesh on turns its venues back on if any were off, and shimmers
-      // the venues pill so the change is seen. Disabling never touches a venue —
-      // other meshes may still ride it, and turning one off is the user's call.
-      if (on) {
-        const net = this.networks.find((n) => n.config_id === key || n.network_id === key);
-        if (net && this.reactivateVenuesFor(net.network_id)) {
-          await this.applyNetworkVenuesByWireId(net.network_id);
-          this.shimmerVenuePill();
-        }
-      }
       await this.syncMeshGraph();
     } catch (e) {
-      this.toast("warn", `Couldn't ${on ? "enable" : "disable"} the network: ${errMsg(e)}`);
+      this.toast("warn", "Couldn't change the network. " + errMsg(e));
     }
   }
 
@@ -9325,7 +9340,7 @@ class AppStore {
     configId: string,
     servers: { signaling: string[]; stun: string[]; turn: TurnEntry[] },
   ): Promise<boolean> {
-    const cfg = this.networkConfig(configId);
+    const cfg = this.disabledNets.find(c => c.id === configId) ?? this.networkConfig(configId);
     if (!cfg) {
       this.toast("warn", "That network isn't loaded: reopen Settings");
       return false;
@@ -9335,7 +9350,7 @@ class AppStore {
     // venues editor included) lets a non-owner change the fleet mesh's servers
     // — the owner's next broadcast would just overwrite it anyway.
     if (this.isFleetMesh(cfg) && !this.isFleetOwner) {
-      this.toast("warn", "The fleet's venue is set by the fleet owner: you ride the owner's choice.");
+      this.toast("warn", "Only a fleet owner can change Fleet Venues.");
       return false;
     }
     // The local claiming mesh has no servers to set — it's the LAN-only mDNS
@@ -9381,8 +9396,8 @@ class AppStore {
   /** The venues a mesh uses, by its wire id. Defaults to Public when unmapped
    *  (matching the daemon defaults a fresh mesh already gets). */
   venuesForNetwork(networkId: string, configId?: string): Venue[] {
-    const ids = (configId && this.browserWorkspace ? this.networkVenues[configId] : undefined)
-      ?? this.networkVenues[networkId];
+    const ids = this.networkVenues[networkId] ??
+      (configId && this.browserWorkspace ? this.networkVenues[configId] : undefined);
     if (!ids || ids.length === 0) {
       const pub = this.venueById(PUBLIC_VENUE_ID);
       return pub ? [pub] : [];
@@ -9427,54 +9442,107 @@ class AppStore {
     return { on, total: all.length };
   });
 
-  /** Turn venues **on** — the single place the off-list shrinks. The pill, the
-   *  venues library and assigning a venue to a mesh all route through it, so
-   *  they're one system. Returns whether anything changed. */
-  private activateVenues(ids: string[]): boolean {
-    const set = new Set(ids);
-    const next = this.inactiveVenues.filter((x) => !set.has(x));
-    if (next.length === this.inactiveVenues.length) return false;
-    this.inactiveVenues = next;
-    saveInactiveVenues(this.inactiveVenues);
-    return true;
+  meshVenuesForRow(mesh: MeshRow): Venue[] {
+    if (mesh.local) return [];
+    const cfg = this.networkConfig(mesh.configId) ?? this.disabledNets.find(c => c.id === mesh.configId);
+    if (cfg && (mesh.fleet || !this.networkVenues[mesh.key])) return this.fleetVenues(cfg);
+    return this.venuesForNetwork(mesh.key, mesh.configId);
   }
 
-  /** Turn a venue **off** (add to the off-list) — only ever the user's action,
-   *  never a side effect of driving a mesh. */
-  private deactivateVenue(id: string) {
-    if (this.inactiveVenues.includes(id)) return;
-    this.inactiveVenues = [...this.inactiveVenues, id];
-    saveInactiveVenues(this.inactiveVenues);
+  switchesFor(mesh: MeshRow): MeshSwitches {
+    // An older, already parked mesh must stay off until explicitly enabled.
+    return this.meshSwitches[mesh.key] ?? { off: [], unlocked: [], paused: !mesh.on };
   }
 
-  /** Flip a venue on or off across every mesh that uses it. Turning one off is
-   *  the user's call (driving a mesh never does it); turning one on re-applies
-   *  its servers. Re-deriving each affected mesh skips the fleet mesh unless
-   *  you own it — its venue is owner-defined. */
-  async toggleVenue(id: string, on: boolean) {
-    if (on) this.activateVenues([id]);
-    else this.deactivateVenue(id);
-    // Re-apply to every live mesh that references this venue.
-    for (const n of Array.isArray(this.networks) ? this.networks : []) {
-      if (this.venuesForNetwork(n.network_id).some((v) => v.id === id)) {
-        if (this.isFleetMesh(n) && !this.isFleetOwner) continue;
-        await this.applyNetworkVenuesByWireId(n.network_id);
+  private rememberMesh(key: string, venues: Venue[], switches: MeshSwitches) {
+    this.networkVenues[key] = venues.map(v => v.id);
+    this.meshSwitches[key] = switches;
+    this.persistNetworkVenues();
+    saveMeshSwitches(this.meshSwitches);
+  }
+
+  async changeMeshVenue(key: string, id: string, action: "toggle" | "lock" | "unlock") {
+    const mesh = this.meshRows.find(row => row.key === key);
+    if (!mesh || mesh.local || mesh.fleet || key.startsWith("amsclaim-")) return;
+    const venues = this.meshVenuesForRow(mesh);
+    const ids = venues.map(v => v.id);
+    const state = this.switchesFor(mesh);
+    if (!ids.includes(id)) {
+      // Every venue shows a switch. A venue the user never chose must
+      // stay outside the linked group until they explicitly opt in here.
+      const venue = this.venueById(id);
+      if (!venue || !ids.length || action === "unlock") return;
+      const othersOff = state.paused ? ids : state.off;
+      const follow = ids.find(v => !state.unlocked.includes(v));
+      const independent = action === "toggle" && follow && othersOff.includes(follow);
+      const off = action === "lock" && follow && othersOff.includes(follow) ? [...othersOff, id] : othersOff;
+      const unlocked = independent ? [...state.unlocked, id] : state.unlocked;
+      await this.applyMeshSwitches(mesh, [...venues, venue], { off, unlocked, paused: false });
+      return;
+    }
+    const next = changeMeshSwitch(state, ids, id, action);
+    if (action !== "toggle" && state.off.includes(id) === next.off.includes(id)) {
+      this.rememberMesh(key, venues, next);
+      return;
+    }
+    await this.applyMeshSwitches(mesh, venues, next);
+  }
+
+  /** Write the actual relay set once for the whole group. With no route we
+   * must park the config: an empty server list can dial default servers. */
+  private async applyMeshSwitches(mesh: MeshRow, venues: Venue[], state: MeshSwitches, force = false): Promise<boolean> {
+    if (mesh.local || mesh.fleet || mesh.key.startsWith("amsclaim-")) return false;
+    const live = venues.filter(v => !state.paused && !state.off.includes(v.id) && this.isVenueActive(v.id));
+    const servers = unionServers(live);
+    if (live.some(v => !v.signaling.some(url => url.trim()))) {
+      this.toast("warn", "Check the venue’s signaling servers before connecting.");
+      return false;
+    }
+    try {
+      if (this.backendConnected || this.browserWorkspace) {
+        const cfg = this.disabledNets.find(c => c.id === mesh.configId) ?? this.networkConfig(mesh.configId);
+        if (live.length && (force || !sameServerSet(cfg?.signaling?.servers ?? [], servers.signaling))) {
+          // A parked mesh must be retargeted before it first advertises.
+          if (!await this.updateNetworkServers(mesh.configId, servers)) return false;
+        }
+        if (mesh.on !== !!live.length) {
+          await setNetworkEnabled(mesh.configId, !!live.length);
+          await Promise.all([this.refreshNetworkLists(), this.loadNetworkConfigs()]);
+          await this.syncMeshGraph();
+        }
+      } else if (mesh.on !== !!live.length) {
+        this.demoToggleNetwork(mesh.configId, !!live.length);
       }
+      this.rememberMesh(mesh.key, venues, state);
+      return true;
+    } catch (error) {
+      this.toast("warn", "Couldn’t change mesh presence. " + errMsg(error));
+      return false;
     }
   }
 
-  /** Driving a mesh on turns its venues back on if any were off (the user's
-   *  off-switch is the only thing that turns one off). Returns whether anything
-   *  was re-activated, so the caller can shimmer the venues pill. */
-  private reactivateVenuesFor(networkId: string): boolean {
-    return this.activateVenues(this.venuesForNetwork(networkId).map((v) => v.id));
-  }
-
-  /** Shimmer the venues pill briefly — used when driving a mesh re-activated a
-   *  venue, so the change is visible without a toast. */
-  private shimmerVenuePill() {
-    this.venuePillShimmer = true;
-    setTimeout(() => (this.venuePillShimmer = false), 1100);
+  /** A local master masks the selected routes. Never broadcast a change to
+   * every fleet member as a side effect of pausing discovery here. */
+  async toggleVenue(id: string, on: boolean) {
+    if (!this.venueById(id) || on === this.isVenueActive(id)) return;
+    const before = this.inactiveVenues;
+    const rows = this.discoveryMeshes.map(mesh => ({
+      mesh, venues: this.meshVenuesForRow(mesh), state: this.switchesFor(mesh),
+    })).filter(({venues, state}) => venues.some(v => v.id === id) && !state.paused && !state.off.includes(id));
+    this.inactiveVenues = on ? before.filter(v => v !== id) : [...before, id];
+    const applied: typeof rows = [];
+    for (const row of rows) {
+      if (!await this.applyMeshSwitches(row.mesh, row.venues, row.state)) {
+        this.inactiveVenues = before;
+        for (const prior of applied.reverse()) {
+          const current = this.meshRows.find(m => m.key === prior.mesh.key);
+          if (current) await this.applyMeshSwitches(current, prior.venues, prior.state);
+        }
+        return;
+      }
+      applied.push(row);
+    }
+    saveInactiveVenues(this.inactiveVenues);
   }
 
   private persistVenues() {
@@ -9494,25 +9562,19 @@ class AppStore {
     await this.reapplyVenue(v.id);
   }
 
-  /** Delete a venue (never the built-in Public one). Meshes that used it fall
-   *  back to Public, re-applied. */
+  /** Deleting a local venue must never move a private mesh to Public,
+   * or implicitly publish a different fleet policy. */
   async deleteVenue(id: string) {
     const v = this.venueById(id);
     if (!v || v.builtin || id === PUBLIC_VENUE_ID) return;
-    this.venues = this.venues.filter((x) => x.id !== id);
-    this.persistVenues();
-    const affected: string[] = [];
-    for (const [nid, ids] of Object.entries(this.networkVenues)) {
-      if (ids.includes(id)) {
-        const next = ids.filter((x) => x !== id);
-        if (next.length) this.networkVenues[nid] = next;
-        else delete this.networkVenues[nid];
-        affected.push(nid);
-      }
+    if (this.meshRows.some(m => this.meshVenuesForRow(m).some(v => v.id === id))) {
+      this.toast("warn", "Move the meshes using this venue or leave them before removing it.");
+      return;
     }
-    this.persistNetworkVenues();
-    for (const nid of affected) await this.applyNetworkVenuesByWireId(nid);
-    // No toast — the venue's row leaves the Venues list.
+    this.venues = this.venues.filter(x => x.id !== id);
+    this.inactiveVenues = this.inactiveVenues.filter(x => x !== id);
+    saveInactiveVenues(this.inactiveVenues);
+    this.persistVenues();
   }
 
   /** Re-fetch a remote venue's servers from its url, cache them, and re-apply
@@ -9531,46 +9593,50 @@ class AppStore {
     }
   }
 
-  /** Point a mesh at a set of venues: write the union of their servers to the
-   *  daemon (reconnecting it) and remember the choice. */
-  async setNetworkVenues(configId: string, venueIds: string[]) {
-    const cfg = this.networkConfig(configId);
+  /** Venue names are local. Other fleet devices receive the combined servers,
+   *  so don't label an unknown or manually edited set as the public venue. */
+  fleetVenues(config: NetworkConfigFull): Venue[] {
+    const known = this.venuesForNetwork(config.network_id, config.id);
+    const servers = config.signaling?.servers ?? [];
+    if (!servers.length) return known;
+    const matches = (venues: Venue[]) => sameServerSet(unionServers(venues).signaling, servers);
+    if (matches(known)) return known;
+    const endpoints = new Set(servers.map(serverKey));
+    const candidates = this.venues.filter(v =>
+      v.signaling.length && v.signaling.every(server => endpoints.has(serverKey(server))));
+    return matches(candidates) ? candidates : [];
+  }
+
+  /** Persist the choice only after the node accepts the combined servers. */
+  async setNetworkVenues(configId: string, venueIds: string[]): Promise<boolean> {
+    const cfg = this.disabledNets.find(c => c.id === configId) ?? this.networkConfig(configId);
     if (!cfg || this.isLocalClaimMesh(cfg) || this.isManagedCecMesh(cfg)
-        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return;
-    const venues = venueIds.map((id) => this.venueById(id)).filter((v): v is Venue => !!v);
-    this.networkVenues[cfg.network_id] = venues.map((v) => v.id);
-    this.persistNetworkVenues();
-    // Assigning a venue to a mesh turns it on — the same off-list the pill
-    // drives, so settings and the pill are one system — then apply through the
-    // single active-filtered path (not a separate raw write) so both agree.
-    this.activateVenues(venues.map((v) => v.id));
-    await this.applyNetworkVenuesByWireId(cfg.network_id);
-  }
-
-  /** Re-apply a venue to every live mesh that uses it (after an edit). */
-  private async reapplyVenue(venueId: string) {
-    for (const [nid, ids] of Object.entries(this.networkVenues)) {
-      if (ids.includes(venueId)) await this.applyNetworkVenuesByWireId(nid);
+        || (this.isFleetMesh(cfg) && !this.isFleetOwner)) return false;
+    const ids = [...new Set(venueIds)];
+    const venues = ids.map(id => this.venueById(id)).filter((v): v is Venue => !!v);
+    if (!venues.length || venues.length !== ids.length) return false;
+    if (venues.some(v => !v.signaling.some(url => url.trim()))) return false;
+    if (this.isFleetMesh(cfg)) {
+      if (!await this.updateNetworkServers(configId, unionServers(venues))) return false;
+      this.networkVenues[cfg.network_id] = ids;
+      this.persistNetworkVenues();
+      return true;
     }
+    const mesh = this.discoveryMeshes.find(m => m.configId === configId);
+    if (!mesh) return false;
+    const previous = this.meshVenuesForRow(mesh).map(v => v.id);
+    return this.applyMeshSwitches(mesh, venues, assignedSwitches(this.switchesFor(mesh), ids, previous), true);
   }
 
-  /** Recompute + write a mesh's union, found by wire id. Only the **active**
-   *  venues contribute — a venue the user switched off drops out of the union —
-   *  but if that would leave the mesh with no servers at all, fall back to its
-   *  full venue set rather than strand it offline. */
-  private async applyNetworkVenuesByWireId(networkId: string) {
-    // The local claiming mesh rides no venue — every venue sweep (toggles,
-    // edits, drive-mesh reactivation) skips it silently. Without this, the
-    // unmapped-defaults-to-Public rule would try to write Public's servers
-    // onto it and the node would refuse with an error toast.
-    const mesh = { network_id: networkId };
-    if (this.isLocalClaimMesh(mesh) || this.isManagedCecMesh(mesh)
-        || (this.isFleetMesh(mesh) && !this.isFleetOwner)) return;
-    const cfg = this.networkConfigs.find((c) => c.network_id === networkId);
-    if (!cfg) return;
-    const all = this.venuesForNetwork(networkId);
-    const active = all.filter((v) => this.isVenueActive(v.id));
-    await this.updateNetworkServers(cfg.id, unionServers(this.browserWorkspace ? all : active.length ? active : all));
+  private async reapplyVenue(venueId: string) {
+    if (!this.isVenueActive(venueId)) return;
+    for (const mesh of this.discoveryMeshes) {
+      const venues = this.meshVenuesForRow(mesh);
+      const state = this.switchesFor(mesh);
+      if (mesh.on && !state.off.includes(venueId) && venues.some(v => v.id === venueId)) {
+        await this.applyMeshSwitches(mesh, venues, state, true);
+      }
+    }
   }
 
   /** Save a mesh's current inline servers as a new named venue and switch the
@@ -9591,8 +9657,7 @@ class AppStore {
     };
     this.venues = [...this.venues, v];
     this.persistVenues();
-    this.networkVenues[cfg.network_id] = [v.id];
-    this.persistNetworkVenues();
+    this.rememberMesh(cfg.network_id, [v], { off: [], unlocked: [], paused: false });
     return v;
   }
 
@@ -9633,7 +9698,8 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  openSettings(tab: SettingsTab = "fleet") {
+  openSettings(tab: SettingsTab = "fleet", section?: "connections" | "managers") {
+    this.fleetSettingsTarget = tab === "fleet" ? section : undefined;
     if (this.browserWorkspace && tab === "always_on") {
       this.openTask("device");
       return;
@@ -10396,7 +10462,7 @@ class AppStore {
     await restartApp();
   }
 
-  /** Evict a member from the fleet (owner-only). Routes through the governance
+  /** Owners and managers can evict a member or manager. Routes through the governance
    *  helper, so it prompts for the custody code when fleet MFA is enrolled. */
   async kickFleetMember(device: string) {
     if (this.isMe(device)) {

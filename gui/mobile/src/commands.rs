@@ -133,12 +133,15 @@ pub async fn refresh_node(
 pub async fn set_claimable(
     state: tauri::State<'_, crate::engine::EngineState>,
     claimable: bool,
+    private_id: Option<bool>,
     public_meshes: Option<Vec<String>>,
 ) -> Result<bool, String> {
     let v = state
         .engine()?
         .request(
-            if claimable && public_meshes.is_some() {
+            if claimable && private_id == Some(true) {
+                "offer_claim_id"
+            } else if claimable && public_meshes.is_some() {
                 "offer_public_once"
             } else {
                 "set_claimable"
@@ -822,6 +825,7 @@ pub async fn fleet_revoke_role(
 #[tauri::command]
 pub async fn fleet_set_hubs(
     state: tauri::State<'_, crate::engine::EngineState>,
+    ring: Option<bool>,
     hubs: Vec<String>,
     redundancy: Option<u32>,
     code: Option<String>,
@@ -829,7 +833,7 @@ pub async fn fleet_set_hubs(
     state
         .engine()?
         .request(
-            "fleet_set_hubs",
+            if ring == Some(true) { "fleet_set_ring" } else { "fleet_set_hubs" },
             json!({ "hubs": hubs, "redundancy": redundancy, "code": code }),
         )
         .await?;

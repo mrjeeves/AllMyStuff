@@ -35,7 +35,8 @@
 
 <style>
   .toolbox-card {
-    --alert-breath: 4.4s ease-in-out infinite;
+    /* Signal a new alert once. The dot and label keep their warning colors. */
+    --alert-breath: 4.4s ease-in-out;
     display: grid; gap: 0.8rem; min-width: 0; padding: 0.84rem 0.9rem;
     background: color-mix(in oklab, var(--surface-2) 58%, var(--surface));
     border: 1px solid var(--line-strong); border-radius: var(--r-lg);

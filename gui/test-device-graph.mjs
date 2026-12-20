@@ -26,6 +26,24 @@ async function desktopDemo(t) {
   return {page, errors, server, browser};
 }
 
+test("Idle device discovery lets its animations finish while it keeps looking", async t => {
+  const {page, errors} = await desktopDemo(t);
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    for (const node of app.catalog.nodes) if (node.claimable) node.claimable = false;
+    app.openTask("networking");
+  });
+  const discovery = page.getByRole("region", {name:"Device claiming"}).getByRole("status")
+    .filter({hasText:"Looking for devices"});
+  await discovery.waitFor({timeout:5000});
+  // Include the icon's pseudo-element without sleeping through the intro.
+  assert.ok(await discovery.evaluate(el => el.getAnimations({subtree:true})
+    .every(animation => Number.isFinite(animation.effect.getComputedTiming().endTime))));
+  assert.deepEqual(errors,[]);
+});
+
 test("Networking previews mesh switches on hover and navigates on click", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(5000);

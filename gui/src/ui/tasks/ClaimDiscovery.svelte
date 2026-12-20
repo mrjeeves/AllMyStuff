@@ -102,10 +102,11 @@
 
 <style>
   .ending { white-space:nowrap; }
-  /* Keep all three dots on the text baseline and reveal them without changing layout. */
+  /* Discovery may stay open for hours. Let the intro settle on the full
+     ellipsis without asking the GPU to composite a ring on every frame. */
   .dots { display:inline-block; }
   @media (prefers-reduced-motion: no-preference) {
-    .dots { animation:waiting 2.4s step-end infinite; }
+    .dots { animation:waiting 2.4s step-end 2; }
   }
   @keyframes waiting {
     0% { clip-path:inset(0 66.667% 0 0); }
@@ -119,7 +120,7 @@
   .found .signal { color:var(--ok); }
   @media (prefers-reduced-motion: no-preference) {
     .signal.looking::after { content:""; position:absolute; inset:0; border-radius:50%; border:1px solid currentColor;
-      animation:searching 2.4s ease-out infinite; }
+      opacity:0; animation:searching 2.4s ease-out 2; }
   }
   @keyframes searching { from { opacity:.7; } to { opacity:0; transform:scale(1.55); } }
   h3 { font-size:1em; margin:1.3em 0 .4em; }

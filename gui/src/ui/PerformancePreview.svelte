@@ -14,9 +14,9 @@
     scope?: PerformanceScope;
   } = $props();
   const metrics = {
-    cpu: { label: "CPU", title: "AllMyStuff and MyOwnMesh CPU", color: "#94a9ff", minimum: 0.2 },
-    gpu: { label: "GPU", title: "AllMyStuff and MyOwnMesh GPU", color: "#69c3fb", minimum: 0.2 },
-    memory: { label: "RAM", title: "AllMyStuff and MyOwnMesh resident memory", color: "#bf9dfb", minimum: 8 * 1024 ** 2 },
+    cpu: { label: "CPU", title: "CPU", color: "#94a9ff", minimum: 0.2 },
+    gpu: { label: "GPU", title: "GPU", color: "#69c3fb", minimum: 0.2 },
+    memory: { label: "RAM", title: "Resident memory", color: "#bf9dfb", minimum: 8 * 1024 ** 2 },
     network: { label: "Traffic", title: "MyOwnMesh frames and AllMyStuff live media sent and received", color: "#65d7c2", minimum: 64 },
   };
 
@@ -29,8 +29,8 @@
     const text = value === null ? "—" : key === "cpu" || key === "gpu" ? performancePercent(value)
       : key === "network" ? `${humanBytes(value)}/s` : ramUsage(value, latest?.systemMemoryTotal);
     const sensor = key === "network" ? undefined : performanceTemperature(temperatures, key);
-    const source = key === "memory" && latest?.privateResidentMemory
-      ? "AllMyStuff and MyOwnMesh private resident RAM" : title;
+    const metric = key === "memory" && latest?.privateResidentMemory ? "Private resident RAM" : title;
+    const source = key === "network" ? title : `${metric} · AllMyStuff, MyOwnMesh and support apps combined`;
     return {
       key, label, title: system ? `System ${label}` : source, color, value, text, series: [{ points, color }],
       sensor,

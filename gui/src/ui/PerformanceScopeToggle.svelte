@@ -10,7 +10,8 @@
 
 <div class="scope-toggle" class:compact role="group" aria-label="Performance scope">
   <button type="button" aria-pressed={scope === "system"} onclick={() => onChange("system")}>System</button>
-  <button type="button" aria-pressed={scope === "allmystuff"} onclick={() => onChange("allmystuff")}>AllMyStuff</button>
+  <button type="button" aria-pressed={scope === "allmystuff"} onclick={() => onChange("allmystuff")}
+    title="Combined usage of AllMyStuff, MyOwnMesh and support apps, including their webviews and services">AllMyStuff</button>
 </div>
 
 <style>

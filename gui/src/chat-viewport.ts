@@ -3,20 +3,24 @@
 // coordinates, so follow both the height and the origin, once per frame.
 export function watchChatViewport(update: (height: number, top: number) => void, anchor?: HTMLElement) {
   const viewport = window.visualViewport;
+  const editing = () => document.activeElement?.matches(":read-write") ?? false;
+  let followKeyboard = editing();
   let frame = 0;
   let settleUntil = 0;
   let lastHeight = -1;
   let lastTop = -1;
+  let lastLayoutHeight = -1;
   function measure() {
     frame = 0;
     // Let the browser pan a zoomed page normally.
-    const visible = viewport && viewport.scale <= 1.01 ? viewport : null;
+    const visible = followKeyboard && viewport && viewport.scale <= 1.01 ? viewport : null;
     const height = visible?.height || innerHeight;
     const top = Math.max(0, visible?.offsetTop ?? 0);
-    if (anchor || height !== lastHeight || top !== lastTop) {
+    if (anchor || height !== lastHeight || top !== lastTop || innerHeight !== lastLayoutHeight) {
       update(height, top);
       lastHeight = height;
       lastTop = top;
+      lastLayoutHeight = innerHeight;
     }
     if (performance.now() < settleUntil) schedule();
   }
@@ -29,8 +33,25 @@ export function watchChatViewport(update: (height: number, top: number) => void,
     settleUntil = performance.now() + 550;
     schedule();
   }
+  function focusIn() {
+    // Keep following the keyboard while focus moves through emoji and file pickers.
+    followKeyboard ||= editing();
+    settle();
+  }
+  function resume() {
+    if (document.visibilityState === "hidden") return;
+    // iOS can restore the keyboard's old height and pan even after a scroll.
+    // Start fresh and ignore that rectangle until a field has focus again.
+    followKeyboard = editing();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    settle();
+  }
   measure();
-  document.addEventListener("focusin", settle);
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pageshow", resume);
+  window.addEventListener("focus", resume);
+  document.addEventListener("focusin", focusIn);
   document.addEventListener("focusout", settle);
   window.addEventListener("scroll", schedule);
   viewport?.addEventListener("scrollend", schedule);
@@ -42,7 +63,10 @@ export function watchChatViewport(update: (height: number, top: number) => void,
   viewport?.addEventListener("resize", schedule);
   viewport?.addEventListener("scroll", schedule);
   return () => {
-    document.removeEventListener("focusin", settle);
+    document.removeEventListener("visibilitychange", resume);
+    window.removeEventListener("pageshow", resume);
+    window.removeEventListener("focus", resume);
+    document.removeEventListener("focusin", focusIn);
     document.removeEventListener("focusout", settle);
     window.removeEventListener("scroll", schedule);
     viewport?.removeEventListener("scrollend", schedule);

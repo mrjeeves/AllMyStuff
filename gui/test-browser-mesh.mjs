@@ -404,6 +404,60 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
   await button("Close setup").click();
 });
 
+test("Chat fills the Home Screen again after switching apps with the keyboard up", async t => {
+  const { page, button } = await homeScreen(t);
+  page.setDefaultTimeout(6000);
+  await button("Chat").tap();
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await search.fill("Laptop");
+  await page.evaluate(() => {
+    Object.defineProperties(visualViewport, {
+      height: { configurable: true, value: 470 },
+      offsetTop: { configurable: true, value: 37 },
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  const header = page.locator(".shell .topbar");
+  await header.waitFor({ state: "hidden" });
+
+  // The keyboard disappears in the background. WebKit can retain its last
+  // panned rectangle on return, even through a subsequent scroll event.
+  await search.evaluate(el => {
+    const visibility = state => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    visibility("hidden");
+    el.blur();
+    visibility("visible");
+    visualViewport.dispatchEvent(new Event("scroll"));
+  });
+  await header.waitFor();
+  await page.waitForFunction(() => {
+    const rect = document.querySelector(".shell").getBoundingClientRect();
+    return rect.top === 0 && rect.bottom === innerHeight;
+  });
+  assert.equal(await search.inputValue(), "Laptop");
+
+  // A new tap can open the keyboard at exactly the same size as before.
+  await search.tap();
+  await page.waitForFunction(() => {
+    const rect = document.querySelector(".shell").getBoundingClientRect();
+    return rect.top === 37 && rect.height === 470;
+  });
+
+  // A restored page can keep focus but lose the keyboard without a resize.
+  // Let the ordinary focus animation finish so only pageshow can repair it.
+  await page.waitForTimeout(650);
+  await page.evaluate(() => {
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await header.waitFor();
+  assert.equal(await search.evaluate(el => document.activeElement === el), true);
+});
+
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);

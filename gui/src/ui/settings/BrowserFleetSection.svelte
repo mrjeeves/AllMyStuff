@@ -71,7 +71,7 @@
     <p>Name this browser to add it to a fleet.</p>
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("device"); }}>Name this device</button>
   {/if}
-  {#if app.browserFleet && !status.offering && !status.joining && app.canAddToFleet}
+  {#if app.browserFleet && !status.offering && !status.joining}
     {#snippet discovery()}
       <section class="discovery" aria-label="Fleet setup">
         <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }}>
@@ -92,7 +92,7 @@
           {#if discoveryVisited}{@render discovery()}{/if}
         </FleetOption>
       </div>
-    {:else}
+    {:else if app.canAddToFleet}
       {@render discovery()}
     {/if}
   {/if}

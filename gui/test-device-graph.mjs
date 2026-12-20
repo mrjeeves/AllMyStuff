@@ -21,6 +21,8 @@ async function desktopDemo(t) {
   await page.addInitScript(() => localStorage.setItem("allmystuff.rooms.v1",
     JSON.stringify([{id:"room:this:legacy", name:"Legacy room", owner:"this", members:["this"]}])));
   await page.goto(server.resolvedUrls.local[0]);
+  // Let a cold Vite start finish before tests set shorter interaction timeouts.
+  await page.getByRole("button", {name:"Settings", exact:true}).first().waitFor();
   return {page, errors, server, browser};
 }
 
@@ -72,7 +74,12 @@ test("Fleet Venues keeps multiple choices together and reconnects only on save",
     const {app} = await import("/src/store.svelte.ts");
     app.ownedFleet.is_owner = false;
   });
-  await settings.getByText("Only a fleet owner can change Fleet Venues.").waitFor();
+  const locked = settings.getByRole("button", {name:"Fleet Venues locked"});
+  await locked.waitFor();
+  assert.equal(await venues.count(),0);
+  await locked.locator(".arrow").hover();
+  await locked.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  await locked.press("Enter");
   assert.equal(await venues.count(),0);
   assert.deepEqual(errors,[]);
 });
@@ -189,9 +196,11 @@ test("Hub choices stay local until approval and re-open with the approved plan",
   await page.setViewportSize({width:390,height:844});
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.ownedFleet.is_owner = false; });
-  await settings.getByText("Current hubs").waitFor();
-  assert.equal(await cards.count(), 2);
-  assert.equal(await cards.getByRole("radio").count(), 0);
+  const locked = settings.getByRole("button", {name:"Connection type locked"});
+  await locked.focus();
+  await locked.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  assert.equal(await cards.count(), 0);
+  assert.equal(await settings.locator(".connections").count(), 0);
   assert.deepEqual(errors,[]);
 });
 
@@ -211,6 +220,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await roster.waitFor();
   assert.equal(await settings.locator("details[open]").count(), 0);
   assert.equal(await settings.locator(".claim-code-row").count(), 0);
+  assert.equal(await settings.locator(".restricted").count(),0);
   await option("Device claiming").click();
   assert.equal(await settings.locator("#public-claiming").count(), 0);
   await settings.getByText("Use a remote claim ID").click();
@@ -296,9 +306,36 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.equal(await settings.getByText("Make owner", {exact:true}).count(), 0);
   assert.equal(await settings.locator("#fleet-owner-name,.hub-device input").count(), 0);
   await option("External managers").waitFor();
+  assert.equal(await settings.locator(".restricted").count(),2);
+  const locked = title => settings.getByRole("button", {name:title + " locked"});
+  for (const title of ["Fleet Venues","Connection type"]) {
+    await locked(title).focus();
+    await locked(title).getByRole("tooltip", {name:"Owners only"}).waitFor();
+  }
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.members.find(m => m.device === "office").role = "controller";
+  });
+  await settings.getByText("Make member", {exact:true}).waitFor();
+  await settings.getByText("Remove", {exact:true}).waitFor();
+  await option("Fleet security").click();
+  await settings.getByRole("button", {name:"Reveal"}).click();
+  await settings.locator("code.revealed").waitFor();
   await changeRole("member");
   await settings.locator(".manage").waitFor({state:"detached"});
-  assert.equal(await option("External managers").count(), 0);
+  assert.equal(await settings.locator(".restricted").count(),5);
+  assert.equal(await settings.locator(".key-block,.mfa-block,.connections,.discovery").count(),0);
+  for (const title of ["Device claiming","External managers","Fleet security"]) {
+    const row = locked(title);
+    await row.locator(".arrow").hover();
+    await row.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
+    assert.ok(await row.isDisabled());
+  }
+  await changeRole("controller");
+  await option("Fleet security").waitFor();
+  assert.equal(await settings.locator("code.revealed").count(),0);
+  assert.equal(await settings.locator(".options details[open]").count(),0);
+  await changeRole("member");
   await page.setViewportSize({width:390,height:844});
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await settings.getByRole("button", {name:"Add device", exact:true}).click();

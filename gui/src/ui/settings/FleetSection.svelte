@@ -192,7 +192,14 @@
   let mfaDisableOpen = $state(false);
 
   $effect(() => {
-    if (!app.fleetMfaEnrolled) {
+    if (!app.isFleetOwner) connectionDirty = false;
+    if (!app.canManageFleet) {
+      revealed = false;
+      mfaError = null;
+      externalGrant = false;
+      checkingGrants = false;
+    }
+    if (!app.canManageFleet || !app.fleetMfaEnrolled) {
       mfaEnrollResult = null;
       mfaDisableOpen = false;
       mfaDisableCode = "";
@@ -375,9 +382,7 @@
               {@const isManager = role === "manager"}
               {@const memberNode = isSelf ? app.localNode ?? undefined : app.machineByAnyId(m.device)}
               {@const isKvm = app.isKvm(memberNode)}
-              {@const iOwn = browser ? app.isFleetOwner : app.myFleetRole === "owner"}
-              {@const iManage = iOwn || (!browser && app.myFleetRole === "manager")}
-              {@const editable = !isSelf && (isOwner ? iOwn && !browser && !isKvm : iManage)}
+              {@const editable = !isSelf && (isOwner ? app.isFleetOwner && !browser && !isKvm : app.canManageFleet)}
               <li>
                 <div class="m-id-wrap">
                   <span class="m-avatar"><DeviceArt art={memberNode ? deviceArt(memberNode) : {icon:"desktop"}} /></span>
@@ -410,7 +415,7 @@
                         onclick={() => demoteToManager(m.device)}>Make manager</button>
                     {:else}
                       {#if !isKvm}
-                        {#if iOwn && !browser}
+                        {#if app.isFleetOwner && !browser}
                           <button class="role-btn" class:armed={armed === m.device + ":owner"}
                             title="Give this device full authority alongside existing owners"
                             onclick={() => confirmThen(m.device + ":owner", () => promoteToOwner(m.device))}>
@@ -442,9 +447,9 @@
               <li>{query ? "No matching devices" : "Waiting for the device list…"}</li>
             {/each}
           </ul>
-          {#if browser && app.isFleetOwner && members.some(m => m.role === "controller")}
+          {#if browser && app.canManageFleet && members.some(m => m.role === "controller")}
             <p class="hint">Make a manager a member before removing it.</p>
-          {:else if !browser && app.myFleetRole === "manager"}
+          {:else if app.myFleetRole === "manager"}
             <p class="hint">
               You can admit devices, change managers and remove members or managers.
               Only direct owners can change ownership or grant external access.
@@ -467,10 +472,14 @@
           status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
           {@render claimingBlock()}
         </FleetOption>
-        {#if hasKey && (app.myFleetRole === "owner" || app.myFleetRole === "manager")}
+        {#if hasKey && app.canManageFleet}
           {#key app.localId + ":" + fleet?.key + ":" + app.myFleetRole}
             <FleetManagers bind:this={managers} bind:externalGrant bind:checkingGrants />
           {/key}
+        {:else}
+          <FleetOption icon="users" title="External managers" description="Manage access between fleets.">
+            <p class="hint">Waiting for the shared fleet key.</p>
+          </FleetOption>
         {/if}
         <FleetOption icon="shield" title="Fleet security" description="Authenticator and shared fleet key."
           status={security} warn={!!conflict || !!mfaEnrollResult || !hasKey} active={app.fleetMfaEnrolled}
@@ -585,17 +594,16 @@
             </section>
           {/if}
         </FleetOption>
-        <FleetOption icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
+        <FleetOption ownerOnly icon="sites" title="Fleet Venues" description="Devices in your fleet can find each other across multiple venues."
           status={venueStatus}
           ontoggle={open => { if (open && fleetMesh && !config) void app.loadNetworkConfigs(); }}>
-          {#if app.isFleetOwner && fleetMesh}
+          {#if fleetMesh}
             {#key fleetMesh.configId}<NetworkServers configId={fleetMesh.configId} />{/key}
           {:else}
-            {#if fleetVenues.length > 1}<p>{fleetVenues.map(v => v.label).join(" · ")}</p>{/if}
-            <p class="hint">{fleetMesh ? "Only a fleet owner can change Fleet Venues." : "Connect to your fleet to view its venues."}</p>
+            <p class="hint">Connect to your fleet to view its venues.</p>
           {/if}
         </FleetOption>
-        <FleetOption icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
+        <FleetOption ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
           ontoggle={open => { if (open) connectionsVisited = true; }}
           status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
           {#if connectionsVisited}

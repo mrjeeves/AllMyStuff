@@ -248,7 +248,9 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
 
   async function memberChange(peer: string, action: "admit" | "remove" | "promote" | "demote" | "depart", label?: string) {
     if (action === "admit") checkCanClaim();
-    else if (!isOwner()) throw new Error("Only the owner can change this fleet.");
+    else if (!inFleet() || !isAuthority(identity.id) || proof?.roles[peer] === "owner") {
+      throw new Error("Only owners and managers can manage members and other managers.");
+    }
     if (!credential?.key || !proof || peer === identity.id) throw new Error("Invalid fleet change.");
     const prior = action === "depart" && proof.roles[peer] === "controller"
       ? await sign(credential.key, proof.proof, "demote", peer) : proof;

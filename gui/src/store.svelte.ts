@@ -1231,11 +1231,9 @@ class AppStore {
    *  managers and members, a member on no one. */
   myFleetRole = $derived.by(() => this.fleetRoleOf(this.localId));
 
-  /** Whether this device is the fleet owner (founder / key-holder). Only the
-   *  owner can rename the fleet, grant/withdraw roles, or evict a device — the
-   *  backend enforces it; the UI gates to match so members aren't shown
-   *  actions that would fail. */
+  /** The node includes both the founding owner and additional signed owners. */
   isFleetOwner = $derived.by(() => this.ownedFleet?.is_owner ?? false);
+  canManageFleet = $derived(this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager");
 
   /** The fleet's closed-network id (the word-salad mesh name), if any. The
    *  meshes list uses it to lock the fleet mesh. */
@@ -7492,7 +7490,7 @@ class AppStore {
   // A first claim founds a fleet. After that, admission follows the signed
   // role, including managers and owners who didn't found the fleet.
   get canAddToFleet() {
-    return !this.inFleet || this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager";
+    return !this.inFleet || this.canManageFleet;
   }
 
   get addDeviceBlockReason(): string | null {
@@ -10406,7 +10404,7 @@ class AppStore {
     await restartApp();
   }
 
-  /** Evict a member from the fleet (owner-only). Routes through the governance
+  /** Owners and managers can evict a member or manager. Routes through the governance
    *  helper, so it prompts for the custody code when fleet MFA is enrolled. */
   async kickFleetMember(device: string) {
     if (this.isMe(device)) {

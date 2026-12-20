@@ -229,6 +229,20 @@ A remote claim ID adds a computer to your fleet. To work with someone
 else's computer while they keep ownership, use [Sharing](#share-with-another-person)
 or [Support](#support) with their nine-digit Connect Number.
 
+### Fleet settings by role
+
+Open **Settings → Fleet** to see this device’s role. Hover over a lock,
+focus the row with the keyboard or tap it to see who has access.
+
+- **Members** can view the device list and leave the fleet.
+- **Managers** can claim devices and manage members and other managers.
+  On desktop they can also use Fleet security and manage other fleets
+  that have explicitly included managers.
+- **Owners** can also change ownership and grant external access.
+  Only owners can change Fleet Venues and Connection type.
+
+In the browser, make a manager a member before removing it.
+
 ### Fleet connections
 
 Your devices can find each other across multiple venues in the same private

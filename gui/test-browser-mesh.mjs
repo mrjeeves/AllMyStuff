@@ -147,8 +147,8 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
-async function seedTestFleet(page, manager) {
-  await page.evaluate(async manager => {
+async function seedTestFleet(page, manager, withMember = false) {
+  await page.evaluate(async ({manager, withMember}) => {
     const sdk = await import("/app/runtime/ams-browser.js");
     const core = await import("/app/runtime/ams-browser-core.js");
     await core.default();
@@ -158,8 +158,13 @@ async function seedTestFleet(page, manager) {
     const key = "bc".repeat(32);
     const network = core.browser_fleet_network(key);
     let proof;
-    for (const action of manager ? ["found", "admit", "promote"] : ["found", "admit"]) {
-      const target = action === "found" ? "" : me.id;
+    const changes = [["found",""], ["admit",me.id]];
+    if (manager) changes.push(["promote",me.id]);
+    if (withMember) {
+      const member = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      changes.push(["admit",(await sdk.describeBrowserIdentity(member)).id]);
+    }
+    for (const [action,target] of changes) {
       const data = core.browser_fleet_payload(network, action, target);
       const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
       proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
@@ -174,9 +179,47 @@ async function seedTestFleet(page, manager) {
       };
       db.onerror = () => reject(db.error);
     });
-  }, manager);
+  }, {manager, withMember});
   await page.reload();
 }
+
+test("phone Fleet locks explain access and a signed manager can manage another manager", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(7500);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  async function openFleet() {
+    await button("Settings").click();
+    await settings.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Fleet"}).click();
+    await settings.getByText("3 devices in your fleet", {exact:true}).click();
+    await settings.locator(".members li").first().waitFor();
+  }
+  await seedTestFleet(page, false, true);
+  await openFleet();
+  const locked = settings.getByRole("button", {name:"Device claiming locked"});
+  await locked.scrollIntoViewIfNeeded();
+  const box = await locked.boundingBox();
+  await page.touchscreen.tap(box.x + box.width - 20, box.y + box.height / 2);
+  await locked.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
+  assert.equal(await settings.locator(".manage, .options .discovery").count(), 0);
+  await seedTestFleet(page, true, true);
+  await openFleet();
+  await settings.locator("summary").filter({hasText:"Device claiming"}).waitFor();
+  assert.equal(await settings.getByRole("button", {name:"Manage", exact:true}).count(), 1);
+  await button("Manage").click();
+  await button("Make manager").click();
+  await button("Confirm manager?").click();
+  await button("Make member").waitFor();
+  await page.reload();
+  await openFleet();
+  await button("Manage").click();
+  await button("Make member").click();
+  await button("Confirm demotion?").click();
+  await button("Make manager").waitFor();
+  await button("Remove").click();
+  await button("Confirm removal?").click();
+  await settings.getByText("2 devices in your fleet", {exact:true}).waitFor();
+  assert.equal(await settings.locator(".manage").count(), 0);
+});
 
 test("Add device shows both options on mobile and honors signed fleet roles", async t => {
   const { page, button } = await homeScreen(t);

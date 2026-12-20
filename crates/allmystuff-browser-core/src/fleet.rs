@@ -183,14 +183,14 @@ pub fn browser_fleet_commit(
             Proof::default(),
             serde_json::from_str(&previous?).ok()?,
         )?;
-        // A signed manager can enroll ordinary members. This does not extend
-        // the browser's owner-only role changes or removal operations.
-        let authorized = match verified.roles.get(signer) {
-            Some(Role::Owner) => true,
-            Some(Role::Controller) => action == "admit",
-            _ => false,
-        };
-        if !authorized || target == signer {
+        // Match closed-fleet governance. Managers may administer members
+        // and other managers. The target check below excludes owners.
+        if target == signer
+            || !matches!(
+                verified.roles.get(signer),
+                Some(Role::Owner | Role::Controller)
+            )
+        {
             return None;
         }
         match (action, verified.roles.get(target)) {

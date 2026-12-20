@@ -9,6 +9,7 @@ export type Definition = {
   id: string;
   name: string;
   publisher: string;
+  requests: Partial<Record<"fleet.name" | "device.name", string>>;
   version: string;
   description: string;
   desktop: "window" | "main-if-open";
@@ -24,6 +25,7 @@ export type Installation = {
   app: Definition;
   mode: Mode;
   source: Share | "own";
+  instance?: string;
   binding?: Binding;
 };
 export type Invitation = { format: "ams.invite/v1"; type: Share; app: Definition; binding?: Binding };
@@ -55,6 +57,35 @@ function flag(value: unknown) {
   if (value === undefined) return true;
   return typeof value === "boolean" ? value : invalid("overview flag");
 }
+// Manifests cannot request extra capabilities. This fixed table is shared
+// by review, management and the AMS host. All capabilities are app-scoped.
+export function appAccess(record: Installation) {
+  switch (record.app.view) {
+    case "checklist":
+      return ["Read and edit this app’s fleet checklist"];
+    case "room":
+      return ["Connect to the displayed coordinator after approval", "Exchange text with admitted room peers"];
+    case "service":
+      return [
+        ...(record.source === "hosted"
+          ? []
+          : ["Save a draft on this device", "Copy that draft when you press Copy"]),
+        "Use one approved service after confirmation",
+      ];
+  }
+}
+
+function publicHost(name: string) {
+  // Reject literal IPs, single-label names and local namespaces. This is a
+  // syntax policy only. The user must still approve and trust the operator.
+  return (
+    name.length <= 253 &&
+    name.split(".").every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part)) &&
+    /\.[a-z]{2,}$/i.test(name) &&
+    !/\.(local|localhost|internal|lan|home|arpa)$/i.test(name)
+  );
+}
+
 export function readApp(raw: unknown): Definition {
   const a = fields(raw, [
     "format",
@@ -63,6 +94,7 @@ export function readApp(raw: unknown): Definition {
     "description",
     "version",
     "publisher",
+    "requests",
     "desktop",
     "view",
     "overview",
@@ -70,6 +102,8 @@ export function readApp(raw: unknown): Definition {
     "signal",
     "stun",
   ]);
+  const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
+  for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
   const id = label(a.id, 80, "id");
   if (a.format !== "ams.app/v1" || !appIdPattern.test(id)) return invalid("format or id");
   const view = a.view;
@@ -98,7 +132,7 @@ export function readApp(raw: unknown): Definition {
   if (view === "room") {
     const url = new URL(label(a.signal, 384, "signaling address"));
     if (
-      (url.protocol !== "wss:" &&
+      (!(url.protocol === "wss:" && publicHost(url.hostname) && !url.port) &&
         !(url.protocol === "ws:" && ["localhost", "127.0.0.1"].includes(url.hostname))) ||
       url.username ||
       url.password ||
@@ -109,10 +143,7 @@ export function readApp(raw: unknown): Definition {
     signal = url.href;
   } else if (a.signal !== undefined) return invalid("signaling address");
   const stun = a.stun === undefined ? undefined : label(a.stun, 260, "STUN address");
-  if (
-    stun &&
-    (view !== "room" || !/^stun:[a-z0-9.-]+:[1-9]\d{0,4}$/i.test(stun) || Number(stun.split(":")[2]) > 65535)
-  )
+  if (stun && (view !== "room" || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1])))
     return invalid("STUN address");
   const publisher = label(a.publisher, 80, "publisher", true);
   const version = label(a.version ?? "1.0.0", 40, "version");
@@ -121,6 +152,7 @@ export function readApp(raw: unknown): Definition {
     format: "ams.app/v1",
     id,
     publisher,
+    requests: { ...requests },
     version,
     name: label(a.name, 48, "name"),
     description: label(a.description, 180, "description", true),
@@ -141,18 +173,27 @@ function readBinding(value: unknown) {
   const b = fields(value, ["host", "site"]);
   const host = label(b.host, 256, "host"),
     site = label(b.site, 40, "service");
+  if (!/^[a-zA-Z0-9_-]+$/.test(host)) return invalid("host");
   if (!/^tcp:[1-9]\d{0,4}$/.test(site) || Number(site.slice(4)) > 65535) return invalid("service");
   return { host, site };
 }
 export function readInstallation(raw: unknown): Installation {
-  const { app, mode, source, binding } = fields(raw, ["app", "mode", "source", "binding"]);
+  const { app, mode, source, binding, instance } = fields(raw, ["app", "mode", "source", "binding", "instance"]);
+  if (instance !== undefined && (typeof instance !== "string" || !/^[a-f0-9-]{36}$/.test(instance)))
+    return invalid("installation");
   const entry = readApp(app);
   if (!entry.network.supported.includes(mode as Mode)) return invalid("mode");
   if (source !== "own" && source !== "hosted" && source !== "client" && source !== "copy")
     return invalid("source");
   if ((source === "hosted" || source === "client") && !binding) return invalid("missing server");
   if (binding && entry.view !== "service") return invalid("unexpected server");
-  return { app: entry, mode: mode as Mode, source, binding: binding ? readBinding(binding) : undefined };
+  return {
+    app: entry,
+    mode: mode as Mode,
+    source,
+    instance,
+    binding: binding ? readBinding(binding) : undefined,
+  };
 }
 export function sharePackage(record: Installation, type: Share): Invitation {
   if (record.source === "hosted" || record.source === "client") throw Error("Ask the host to share this app.");

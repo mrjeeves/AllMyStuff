@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { modeNames, type Installation } from "../../fleet-apps";
-  import { connectRoom, type Action, type RoomState } from "../../app-room";
-  let { record }: { record: Installation } = $props();
+  import type { connectRoom, Action, RoomState } from "../../app-room";
+  import type { AppSurface } from "../../app-host";
+  let { record, startRoom }: { record: Installation; startRoom: Extract<AppSurface, { kind: "room" }>["start"] } =
+    $props();
   let session: ReturnType<typeof connectRoom> | undefined;
   let room = $state.raw<RoomState>(),
     code = $state(""),
@@ -14,13 +16,13 @@
     error = "";
     active = record;
     try {
-      session = connectRoom(record, action, code, (s) => {
+      session = startRoom(action, code, (s) => {
         room = s;
         if (s.ended) active = undefined;
       });
-    } catch {
+    } catch (err) {
       active = undefined;
-      error = "This browser cannot open the signaling server.";
+      error = String(err);
     }
   }
   onDestroy(() => session?.leave());

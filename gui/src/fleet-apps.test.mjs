@@ -102,7 +102,7 @@ async function fixture(t, timeout) {
     server.close();
   });
   return async (type, extra = {}) => {
-    const ws = new WebSocket("ws://127.0.0.1:" + server.address().port);
+    const ws = new WebSocket("ws://127.0.0.1:" + server.address().port, "ams-room-v1");
     const queue = [],
       pending = [];
     ws.on("message", (raw) => {

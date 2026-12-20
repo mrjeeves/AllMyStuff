@@ -10,7 +10,12 @@ const send = (p, data) => {
 };
 
 export function serve(port = 8787, timeout = 45_000) {
-  const server = new WebSocketServer({ host: "127.0.0.1", port, maxPayload: 32768 });
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port,
+    maxPayload: 32768,
+    verifyClient: ({ req }) => req.headers["sec-websocket-protocol"] === "ams-room-v1",
+  });
   const rooms = new Map(),
     queue = new Map();
 

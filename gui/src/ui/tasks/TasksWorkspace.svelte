@@ -1,10 +1,13 @@
 <script lang="ts">
   import Apps from "./Apps.svelte";
-  import UserApp from "./UserApp.svelte";
+  import AppSession from "./AppSession.svelte";
+  import {permissions} from "../../app-permissions.svelte";
   import { AppLibrary } from "../../app-library.svelte";
-  import { appKey, type Installation } from "../../fleet-apps";
+  import { appKey } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
-  import { app, canonicalNodeId } from "../../store.svelte";
+  import { app } from "../../store.svelte";
+  import { resolveAppService } from "../../app-host";
+  import { setWindowTitle } from "../../tauri";
   import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
@@ -87,16 +90,10 @@
     return untrack(() => library.connect(scope,browser));
   });
   const resources = $derived(catalog(locations));
-  function service(record:Installation) {
-    const bound = record.binding;
-    if (!bound) return;
-    return resources.find(item => item.page === "sites" && (app.isMe(bound.host)
-      ? item.filter === "Hosted" && item.portId === bound.site
-      : item.node && canonicalNodeId(item.node.id) === bound.host && item.site?.id === bound.site));
-  }
+
   const userApps = $derived(library.installed.map((record): Item => {
     const {app:def} = record;
-    const source = service(record);
+    const source = resolveAppService(record,resources);
     const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
     const status = def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
@@ -108,6 +105,9 @@
   const items = $derived([...resources,...userApps]);
   const launched = $derived(userApps.find(item=>item.userApp?.app.id===selected)?.userApp);
   const standalone = !!app.appWindow;
+  $effect(()=>{
+    if(standalone && launched) void setWindowTitle(launched.app.name+" · AllMyStuff");
+  });
   const inApp = $derived(appPage(page));
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
@@ -512,7 +512,9 @@
       {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {remember} {go}/>{/key}
     {:else if page === "userApp"}
       {#if launched}
-        {#key JSON.stringify([app.fleetNetworkId, launched.app, launched.source, launched.binding])}<UserApp {library} record={launched} service={service(launched)}/>{/key}
+        {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding])}
+          <AppSession record={launched} {library} {resources}/>
+        {/key}
       {:else}
         <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
       {/if}

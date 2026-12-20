@@ -104,6 +104,10 @@ export class AppLibrary {
       if (epoch === this.generation && token === this.revision) this.read(records);
     }
   }
+  install(value: Installation) {
+    if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
+    return this.save({ ...value, instance: crypto.randomUUID() });
+  }
   save(value: Installation) {
     return this.write(value.app.id, readInstallation(value));
   }

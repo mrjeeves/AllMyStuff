@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app, type SettingsTab } from "../store.svelte";
   import { isMobile } from "../tauri";
+  import AppPermissionsSection from "./settings/AppPermissionsSection.svelte";
   import AgentsWorkspace from "./AgentsWorkspace.svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
@@ -23,6 +24,7 @@
     { id: "devices", label: "Devices", icon: "devices" },
     { id: "files", label: "Files", icon: "files" },
     { id: "chat", label: "Chat", icon: "rooms" },
+    { id: "app_permissions", label: "App permissions", icon: "apps" },
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "agents", label: "Agents", icon: "agents" },
     { id: "font_size", label: "Font Size", icon: "type" },
@@ -34,6 +36,7 @@
     ...(!isMobile() ? [{ id: "files" as SettingsTab, label: "Files", icon: "files" }] : []),
     { id: "devices", label: "Devices", icon: "devices" },
     { id: "chat", label: "Chat", icon: "rooms" },
+    { id: "app_permissions", label: "App permissions", icon: "apps" },
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "agents", label: "Agents", icon: "agents" },
     // "Always On" is desktop-only: it manages an OS background service
@@ -86,6 +89,8 @@
     <section class="content">
       {#if app.settingsTab === "font_size"}
         <FontSizeSection />
+      {:else if app.settingsTab === "app_permissions"}
+        <AppPermissionsSection />
       {:else if app.settingsTab === "agents"}
         <AgentsWorkspace />
       {:else if app.settingsTab === "fleet"}

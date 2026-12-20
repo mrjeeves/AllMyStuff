@@ -1,35 +1,47 @@
 <script lang="ts">
-  import { untrack } from "svelte";
-  import { app } from "../../store.svelte";
-  import { setWindowTitle } from "../../tauri";
-  import type { AppLibrary } from "../../app-library.svelte";
+  import { onDestroy, untrack, type Snippet } from "svelte";
+  import type { AppSurface } from "../../app-host";
   import type { Installation } from "../../fleet-apps";
-  import type { Item } from "./catalog";
   import AppIcon from "./AppIcon.svelte";
-  import TaskDetail from "./TaskDetail.svelte";
   import AppRoom from "./AppRoom.svelte";
 
-  let { library, record, service }: { library: AppLibrary; record: Installation; service?: Item } = $props();
+  let {
+    record,
+    surface,
+    serviceApproved,
+    details,
+    serviceRequest,
+  }: {
+    record: Installation;
+    surface: AppSurface;
+    serviceApproved: boolean;
+    details: Snippet;
+    serviceRequest: Snippet;
+  } = $props();
   const def = $derived(record.app);
-  const rows = $derived(library.lists.get(def.id) ?? []);
   let input = $state(""),
     error = $state(""),
     busy = $state(false);
-  const draftKey = untrack(() => "ams.app.draft.v1:" + JSON.stringify([app.localId, app.fleetNetworkId, def.id]));
-  function readDraft() {
+  let draft = $state(untrack(() => surface.draft?.read() ?? ""));
+  let saved = $state(false),
+    preview = $state("");
+  const abort = new AbortController();
+  onDestroy(() => abort.abort());
+  async function useService() {
+    if (!serviceApproved || !surface.service?.action || busy) return;
+    busy = true;
+    error = "";
     try {
-      return localStorage.getItem(draftKey) ?? "";
-    } catch {
-      return "";
+      preview = await surface.service.use(abort.signal);
+    } catch (err) {
+      error = String(err);
+    } finally {
+      busy = false;
     }
   }
-  let draft = $state(readDraft());
-  let saved = $state(false);
-  let approved = $state(false);
   async function copyDraft() {
     try {
-      await navigator.clipboard.writeText(draft);
-      app.toast("ok", "Draft copied");
+      await surface.draft?.copy();
     } catch {
       error = "Select the draft and copy it manually.";
     }
@@ -37,7 +49,7 @@
   function updateDraft(text: string) {
     draft = text;
     try {
-      localStorage.setItem(draftKey, text);
+      surface.draft?.write(text);
       saved = true;
       error = "";
     } catch {
@@ -45,14 +57,11 @@
       error = "Could not save this draft on this device.";
     }
   }
-  $effect(() => {
-    if (app.appWindow) void setWindowTitle(def.name + " · AllMyStuff");
-  });
   async function edit(id: string, value: { text: string; done: boolean } | null, adding = false) {
     busy = true;
     error = "";
     try {
-      await library.edit(def.id, id, value);
+      if (surface.kind === "checklist") await surface.edit(id, value);
       if (adding) input = "";
     } catch (err) {
       error = String(err);
@@ -70,7 +79,8 @@
       <small>{def.description}</small>
     </div>
   </header>
-  {#if def.view === "checklist"}
+  {@render details()}
+  {#if surface.kind === "checklist"}
     <form
       onsubmit={(event) => {
         event.preventDefault();
@@ -86,7 +96,7 @@
       />
       <button class="btn primary" disabled={busy || !input.trim()}>Add</button>
     </form>
-    {#each rows as row (row.id)}
+    {#each surface.rows as row (row.id)}
       <div class="entry">
         <label class:done={row.done}
           ><input
@@ -104,39 +114,34 @@
         >
       </div>
     {:else}<p>Your fleet’s list is empty.</p>{/each}
-  {:else if def.view === "room"}
-    <AppRoom {record} />
+  {:else if surface.kind === "room"}
+    <AppRoom {record} startRoom={surface.start} />
   {:else}
-    {#if record.source !== "hosted"}
+    {#if surface.draft}
       <label
         >Draft on this device
-        <textarea rows="6" value={draft} oninput={(e) => updateDraft(e.currentTarget.value)}></textarea>
+        <textarea rows="6" maxlength="65536" value={draft} oninput={(e) => updateDraft(e.currentTarget.value)}
+        ></textarea>
       </label>
       <button class="btn small" disabled={!draft} onclick={copyDraft}>Copy draft</button>
       <small>{saved ? "Saved locally. " : ""}Your draft stays here until you copy it into the service.</small>
     {/if}
     <h2>Server</h2>
     {#if record.binding}<p>{record.binding.host} · {record.binding.site}</p>{/if}
-    {#if service && !approved && (record.source === "client" || record.source === "hosted")}
-      <p>{service.title} · {service.detail} · {service.status}</p>
-      <p>
-        Use this server for this session? Mapping a service in AMS is a separate action and can persist after the
-        app closes.
-      </p>
-      <button class="btn primary" disabled={!service.live && !service.mapping} onclick={() => (approved = true)}
-        >Use this server</button
-      >
-    {:else if service}
+    {#if surface.service}
+      {@const service = surface.service}
       <strong>{service.title}</strong>
       <p>{service.detail} · {service.status}</p>
-      {#if service.portId}
-        {#if service.open}<button class="btn" onclick={service.open}>Open service ↗</button>{/if}
+      {#if !serviceApproved}
+        {@render serviceRequest()}
+      {:else if service.action}
+        <button class="btn primary" disabled={busy} onclick={useService}>{service.action}</button>
+        {#if preview}<p>{preview}</p>{/if}
       {:else}
-        <TaskDetail item={service} inline />
+        <p>Service unavailable on this device.</p>
       {/if}
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
-      <button class="btn" onclick={() => app.openTask("sharing")}>Review Sharing</button>
     {:else}
       <p>Choose a service in Apps → Manage apps.</p>
     {/if}

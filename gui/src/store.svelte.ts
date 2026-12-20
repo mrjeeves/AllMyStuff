@@ -336,6 +336,7 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 
 /** Which pane the settings panel is showing. */
 export type SettingsTab =
+  | "app_permissions"
   | "notifications"
   | "agents"
   | "chat"

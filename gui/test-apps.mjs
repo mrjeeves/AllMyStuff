@@ -53,6 +53,8 @@ try {
   await click(a, "Review app");
   await click(a, "Add to User apps");
   await open(a, "Studio notes");
+  await click(a, "Use fleet mesh");
+  await click(a, "Allow on this device");
   await a.getByLabel("New item").fill("Check the lights");
   await click(a, "Add");
   await a.getByText("Check the lights").waitFor();
@@ -89,9 +91,51 @@ try {
   await click(a, "Back");
   await install(b, copy);
   await open(b, "Studio notes");
+  await click(b, "Use fleet mesh");
+  await click(b, "Allow once");
   await b.getByText("Your fleet’s list is empty.").waitFor();
   await b.goBack();
   await b.locator(".tile").first().waitFor();
+  const privateApp = {
+    format: "ams.app/v1",
+    id: "test.private",
+    name: "Studio labels",
+    view: "checklist",
+    requests: {
+      "fleet.name": "Show which fleet this list belongs to.",
+      "device.name": "Show this device’s name.",
+    },
+  };
+  await install(a, privateApp);
+  await open(a, privateApp.name);
+  await click(a, "Use fleet mesh");
+  await click(a, "Allow once");
+  await click(a, "Show fleet name");
+  await button(a, "Allow once").waitFor();
+  await screenshot(a, "permission");
+  await click(a, "Don’t allow");
+  await a.getByText("Fleet name blocked.").waitFor();
+  await click(a, "Show device name");
+  await click(a, "Allow once");
+  await a.getByText(/^Device name ·/).waitFor();
+  await click(a, "Back");
+  await open(a, privateApp.name);
+  await click(a, "Use fleet mesh");
+  await click(a, "Allow once");
+  await click(a, "Show device name");
+  await click(a, "Allow on this device");
+  await click(a, "Back");
+  await open(a, privateApp.name);
+  await click(a, "Use fleet mesh");
+  await click(a, "Allow once");
+  await a.getByText(/^Device name ·/).waitFor();
+  await click(a, "Settings");
+  await click(a, "App permissions");
+  await screenshot(a, "settings");
+  await a.getByRole("button", { name: "Forget", exact: true }).last().click();
+  await a.locator(".panel .x").click();
+  await button(a, "Show device name").waitFor();
+  await click(a, "Back");
   const binding = { host: "offline-host", site: "tcp:3000" };
   for (const type of ["client", "hosted"]) {
     const service = { format: "ams.app/v1", id: "studio." + type, name: "Studio " + type, view: "service" };
@@ -122,6 +166,9 @@ try {
   for (const page of [a, b]) {
     await install(page, room);
     await open(page, room.name);
+    assert.equal(await button(page, "Find a match").count(), 0);
+    await click(page, "Review connections");
+    await click(page, "Allow once");
     await click(page, "Find a match");
   }
   await click(a, "Accept");

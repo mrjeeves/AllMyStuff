@@ -23,6 +23,44 @@ library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
 
+## App permissions
+
+User apps are declarative. Only AMS code runs. The renderer has a separate
+interface for each view. It receives no shell, command dispatcher, file API,
+device list, credentials or general network client. No app definition can
+supply its own permission decision. This design does not provide a sandbox
+for arbitrary executable packages.
+
+Use **Settings → App permissions** to choose how this device responds.
+
+- **Ask before allowing** lets you allow or deny a request for the current
+  session, or remember the choice on this device.
+- **Ask every session** disables remembered decisions.
+- **Block requests** denies names and connections. Local client drafts remain
+  available. AMS still synchronizes its own library and Overview summaries.
+
+An app must declare a reason for each optional name. Select **Show fleet
+name** or **Show device name** to review it. The AMS prompt identifies the
+app, its version and its request. Denying a name leaves the rest usable.
+Approved labels are rendered locally and never added to invitations,
+checklist rows or signaling by AMS. Every device makes its own decisions.
+
+Network capabilities follow the built-in view. A fleet checklist requests
+one private mesh. AMS binds all its edits to this app on the current fleet’s
+authenticated channel. It cannot enumerate meshes, obtain keys, change
+topology or fall back to public networking. A service client requests the
+single bound service. A Public room requests its displayed signaling and
+peer connections. Public sessions never receive a fleet mesh handle.
+A decision to allow enables controls. Opening a port, contacting a coordinator
+or joining peers requires further deliberate action.
+
+A remembered decision is tied to the device, fleet, installation, exact
+definition, source and server binding. A new release, different server,
+new purpose or reinstall requires fresh review. Use **Forget** to withdraw
+a choice or **Reset all app permissions** to clear all choices and end
+one-time access. Changing the policy resets those choices. Existing service
+mappings and server grants remain separately managed.
+
 ## Share a service
 
 Expose the intended service in **Apps → Services** first. In **Install app**
@@ -44,7 +82,7 @@ authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
-shows the current service controls. Mapping a port and opening a site are
+requests access and shows the current service controls. Mapping a port and opening a site are
 separate user actions. Draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
@@ -66,6 +104,10 @@ There is no executable plugin loader, automatic update or download on open.
   "publisher": "Studio",
   "version": "1.0.0",
   "description": "Before recording",
+  "requests": {
+    "device.name": "Show which device is displaying the list.",
+    "fleet.name": "Label the checklist with the current fleet."
+  },
   "view": "checklist",
   "desktop": "main-if-open",
   "overview": {
@@ -139,8 +181,9 @@ media access, terminal access or fleet enrollment.
 
 For a remote test use a trusted WSS endpoint, a TLS proxy with origin and
 rate controls and optionally a reviewed `stun` value such as
-`stun:stun.example.org:3478`. Unencrypted signaling is restricted to localhost
-and 127.0.0.1. No public coordinator or TURN relay is bundled. Restrictive
+`stun:stun.example.org:3478`. WSS uses a DNS hostname on port 443. The optional STUN host uses port
+3478. The coordinator must negotiate the `ams-room-v1` WebSocket protocol.
+Loopback signaling is for local development previews only. No public coordinator or TURN relay is bundled. Restrictive
 networks may prevent a connection. This is independent of CEC Silent meshes.
 
 ## Implementation and verification

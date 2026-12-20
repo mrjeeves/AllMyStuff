@@ -20,7 +20,14 @@ export function connectRoom(
   code: string,
   changed: (state: RoomState) => void
 ) {
-  const ws = new WebSocket(record.app.signal!);
+  const endpoint = new URL(record.app.signal!);
+  if (
+    endpoint.protocol !== "wss:" &&
+    !(import.meta.env.DEV && ["127.0.0.1", "localhost"].includes(location.hostname))
+  ) {
+    throw Error("Loopback rooms are only available in local development.");
+  }
+  const ws = new WebSocket(endpoint, "ams-room-v1");
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
   const links = new Map<string, Link>(),
     seen = new Set<string>();
@@ -125,7 +132,8 @@ export function connectRoom(
     state.status = members.length > 1 ? "Room open" : "Waiting for a peer…";
     update();
   }
-  ws.onopen = () => signal({ type: action, app: record.app.id, mode: record.mode, code });
+  ws.onopen = () =>
+    signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined });
   ws.onclose = () => close("Session ended or unavailable. Check the app, mode and number.");
   ws.onerror = () => close("Could not reach the signaling server.");
   ws.onmessage = async (event) => {

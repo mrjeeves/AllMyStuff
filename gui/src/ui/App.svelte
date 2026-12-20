@@ -40,6 +40,7 @@
   import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
+  import { permissions } from "../app-permissions.svelte";
   import SettingsPanel from "./SettingsPanel.svelte";
   import ClaimSheet from "./ClaimSheet.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
@@ -120,6 +121,10 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   onMount(frame.connect);
+  onMount(() => {
+    window.addEventListener("storage",permissions.sync);
+    return ()=>window.removeEventListener("storage",permissions.sync);
+  });
   $effect(() => {
     document.documentElement.classList.toggle("mac-titlebar", frame.trafficLights);
   });

@@ -3,6 +3,7 @@
   import { inbox } from "../../chat.svelte";
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
+    appAccess,
     maxPackage,
     modeNames,
     parsePackage,
@@ -69,7 +70,10 @@
   );
   const ownedBinding = $derived(record?.binding && app.isMyDevice(record.binding.host));
   const duplicate = $derived(incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id));
+  let askDevice = $state(false),
+    askFleet = $state(false);
   function show(next: typeof screen) {
+    askDevice = askFleet = false;
     screen = next;
     selected = "";
     title = "";
@@ -132,6 +136,10 @@
         format: "ams.app/v1",
         id: "local." + crypto.randomUUID(),
         name: title,
+        requests: {
+          "fleet.name": askFleet ? "Show which fleet this app belongs to." : undefined,
+          "device.name": askDevice ? "Show which device you are using." : undefined,
+        },
         view: kind,
         description:
           kind === "checklist" ? "Shared checklist" : kind === "room" ? "Public room" : "Fleet service",
@@ -239,6 +247,7 @@
           ? "Fleet sync"
           : modeNames[incoming.mode]}
       </p>
+      {@render access(incoming)}
       {#if def.signal}<p>
           Public signaling via {def.signal}
           {def.stun ?? ""}. Connecting discloses your network address to the operator and peers.
@@ -273,7 +282,7 @@
         <button
           class="btn primary"
           disabled={busy || duplicate || !library.ready}
-          onclick={() => commit(() => library.save(incoming!))}
+          onclick={() => commit(() => library.install(incoming!))}
         >
           {incoming.source === "client"
             ? "Install client"
@@ -300,6 +309,15 @@
             placeholder="stun:example.org:3478"
           /></label
         >{/if}
+      <details>
+        <summary>Optional app requests</summary>
+        <label class="check"><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
+        >
+        <label class="check"
+          ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
+        >
+        <p>Each device decides separately. The app can work without these names.</p>
+      </details>
       <label class="check"><input type="checkbox" bind:checked={primary} />Use the main window when open</label>
       <button class="btn" disabled={!title.trim()} onclick={create}>Review app</button>
       <h3>From someone else</h3>
@@ -342,6 +360,7 @@
     >
     <h3>{def.name}</h3>
     <p>{def.id} · v{def.version} · {def.view}</p>
+    {@render access(record)}
     {#if screen === "Share app"}
       {#if !canPublish}<p>Ask the server owner to share this app.</p>
       {:else}
@@ -442,7 +461,37 @@
   {#if !servers.length}<p>Expose a service in Services first.</p>{/if}
 {/snippet}
 
+{#snippet access(installation: Installation)}
+  <section class="permissions">
+    <strong>What this app can do</strong>
+    <ul>
+      {#each appAccess(installation) as action}<li>{action}</li>{/each}
+    </ul>
+    {#if installation.app.view === "checklist"}<p>
+        Uses one private fleet mesh when in a fleet. No mesh credentials are exposed.
+      </p>{/if}
+    {#each Object.entries(installation.app.requests) as [name, reason]}
+      <p>Optional · {name === "device.name" ? "Device name" : "Fleet name"} — {reason}</p>
+    {/each}
+    <small
+      >AMS renders this definition. It cannot run code, read your other apps, browse files, use the terminal or
+      control devices.</small
+    >
+  </section>
+{/snippet}
+
 <style>
+  .permissions {
+    padding: 1em;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 0.7em;
+    margin: 1em 0;
+  }
+  .permissions ul {
+    padding-left: 1.3em;
+    line-height: 1.5;
+  }
   .launcher {
     max-width: 82em;
     margin: auto;

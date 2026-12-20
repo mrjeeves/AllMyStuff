@@ -134,6 +134,7 @@ async function checkPages(mobile) {
   assert.equal(await position(), top);
   await click(shown, last);
   assert.equal(await position(), top);
+  assert.ok(await p.locator(".hint strong").evaluate((el) => el.scrollWidth <= el.clientWidth));
   await click(p, "Cancel move");
   assert.equal(await position(), top);
   await click(shown, last);

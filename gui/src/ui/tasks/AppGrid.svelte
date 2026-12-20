@@ -187,10 +187,13 @@
     if (shortcutTarget) return "Replace " + shortcutTarget.title;
     if (edge) return "Hold to turn the page";
     if (drag && !arranging) {
-      if (!dropTarget) return "Drop on an app to group";
+      if (!dropTarget) return "Drop to group apps";
       return "group" in dropTarget ? "Add to " + dropTarget.title : "Group with " + dropTarget.title;
     }
-    if (movingCard) return "group" in movingCard ? "Choose a new position" : "Choose a spot or shortcut";
+    if (movingCard) {
+      if ("group" in movingCard) return "Choose a new spot";
+      return drag ? "Drop to move or pin" : "Tap a spot or shortcut";
+    }
     if (library.automatic) return "Tap a shortcut to edit";
     return "Tap an app or shortcut";
   });
@@ -956,6 +959,7 @@
     padding: 0;
   }
   .page-controls.guidance {
+    padding-inline: 0;
     grid-column: 1/-1;
     width: min(100%, 23rem);
     justify-self: center;

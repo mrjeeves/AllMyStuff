@@ -204,6 +204,8 @@
     app.openSettings("fleet");
     await tick();
     const toggle = document.getElementById("public-claiming");
+    const group = toggle?.closest("details");
+    if (group) group.open = true;
     toggle?.focus({ preventScroll: true });
     toggle?.scrollIntoView({ block: "center" });
   }
@@ -214,7 +216,7 @@
   let picker: HTMLDialogElement;
   const addBlocked = $derived(app.addDeviceBlockReason);
 
-  function addDevice() {
+  export function addDevice() {
     picker.showModal();
   }
 

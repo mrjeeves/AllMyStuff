@@ -138,6 +138,10 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await count.press("Space");
   await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.locator("summary").filter({hasText:"Device claiming"}).click();
+  await settings.getByLabel("Remote claim ID").waitFor();
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
   await button("Settings").click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");

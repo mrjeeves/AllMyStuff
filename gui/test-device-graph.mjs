@@ -24,6 +24,78 @@ async function desktopDemo(t) {
   return {page, errors, server, browser};
 }
 
+test("Fleet settings keep the overview light and expose only the current role's actions", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6000);
+  await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.ownedFleet.members.push({device:"office", label:"Office desktop", role:"member"});
+  });
+  const option = title => settings.locator("summary").filter({hasText:title});
+  const roster = option("devices in your fleet");
+  await roster.waitFor();
+  assert.equal(await settings.locator("details[open]").count(), 0);
+  assert.equal(await settings.locator(".claim-code-row").count(), 0);
+  await option("Device claiming").click();
+  const id = settings.getByLabel("Remote claim ID");
+  await id.fill("test-claim");
+  await option("Device claiming").click();
+  await option("Device claiming").click();
+  assert.equal(await id.inputValue(), "test-claim");
+  await option("Device claiming").click();
+  await option("Fleet security").click();
+  await settings.getByRole("button", {name:"Reveal"}).click();
+  await settings.locator("code.revealed").waitFor();
+  await option("Fleet security").click();
+  await settings.locator("code.revealed").waitFor({state:"detached"});
+  await option("Connections").click();
+  await settings.locator(".hub-toggle").first().click();
+  await option("Connections").click();
+  await option("Unsaved").waitFor();
+  await option("Connections").click();
+  await settings.locator(".hub-apply").getByText("Cancel").click();
+  await option("Connections").click();
+  await roster.click();
+  const search = settings.getByLabel("Find a device");
+  await search.fill("office");
+  assert.equal(await settings.locator(".members li").count(), 1);
+  await settings.getByText("Manage", {exact:true}).click();
+  await settings.getByText("Make owner", {exact:true}).waitFor();
+  await settings.getByText("Make manager", {exact:true}).waitFor();
+  await settings.getByText("Remove", {exact:true}).waitFor();
+  await search.fill("");
+  const kvm = settings.locator(".members li").filter({hasText:"KVM-Desk PC"});
+  await kvm.getByText("Manage", {exact:true}).click();
+  await kvm.getByText("Remove", {exact:true}).waitFor();
+  assert.equal(await kvm.locator(".role-actions button").count(), 1);
+  await search.fill("office");
+  const changeRole = role => page.evaluate(async role => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.ownedFleet.is_owner = false;
+    app.ownedFleet.members.find(m => app.isMe(m.device)).role = role;
+  }, role);
+  await changeRole("controller");
+  await settings.getByText("Manage", {exact:true}).click();
+  await settings.getByText("Make manager", {exact:true}).waitFor();
+  assert.equal(await settings.getByText("Make owner", {exact:true}).count(), 0);
+  assert.equal(await settings.locator("#fleet-owner-name,.hub-toggle").count(), 0);
+  await option("External managers").waitFor();
+  await changeRole("member");
+  await settings.locator(".manage").waitFor({state:"detached"});
+  assert.equal(await option("External managers").count(), 0);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
+  await settings.getByRole("button", {name:"Add device", exact:true}).click();
+  const picker = page.getByRole("dialog", {name:"Add device"});
+  await picker.getByText(/Use an owner or manager/).waitFor();
+  assert.equal(await picker.locator("button.choice:disabled").count(), 2);
+  assert.deepEqual(errors, []);
+});
+
 test("Add device waits for an offer on desktop and reviews only the selected device", async t => {
   const { page, errors } = await desktopDemo(t);
   page.setDefaultTimeout(6000);

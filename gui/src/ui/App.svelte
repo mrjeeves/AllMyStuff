@@ -298,6 +298,7 @@
     };
   });
 
+  let taskWorkspace = $state<TasksWorkspace>();
 </script>
 
 <svelte:window onkeydown={(event) => {
@@ -419,7 +420,7 @@
   </header>
 
   <main class="stage">
-    <TasksWorkspace bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+    <TasksWorkspace bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor}>
       {#snippet devices()}
         <div class="workspace">
@@ -436,7 +437,7 @@
   {/if}
 
   {#if app.settingsOpen}
-    <SettingsPanel />
+    <SettingsPanel addDevice={() => taskWorkspace?.addDevice()} />
   {/if}
   {#if app.publicReview}
     <PublicClaimReview mode={app.publicReview} />

@@ -3,10 +3,12 @@
   import { clipboardWrite } from "../../tauri";
 
   import RemoteClaimForm from "./RemoteClaimForm.svelte";
+  import FleetOption from "./FleetOption.svelte";
   import BrowserLan from "./BrowserLan.svelte";
   import { displayName, LOCAL_CLAIM_NETWORK_ID } from "../../types";
   let changingOffer = $state(false);
 
+  let discoveryVisited = $state(false);
   const fleet = $derived(app.ownedFleet);
   const status = $derived(app.browserFleetStatus);
 
@@ -71,25 +73,38 @@
     <button class="btn small" onclick={() => { app.settingsOpen = false; app.openTask("device"); }}>Name this device</button>
   {/if}
   {#if app.browserFleet && !status.offering && !status.joining && app.canAddToFleet}
-    <section class="discovery" aria-label="Fleet setup">
-      <strong>Ready to claim</strong>
-      {#each app.claimables as device (device.id)}
-        {@const name = displayName(device)}
-        {@const sending = app.isSendingClaim(device.id)}
-        <div class="row">
-          <span>{name} · {(device.networks ?? []).map(id => id === LOCAL_CLAIM_NETWORK_ID ? "Local" : id).join(", ")}</span>
-          <button class="btn small primary" aria-label={"Claim " + name} disabled={!app.canClaimDevice || sending}
-            onclick={() => app.claim(device.id)}>{sending ? "Sending…" : "Claim"}</button>
-        </div>
-      {:else}
-        <p>Choose Make claimable on the device you want to add.</p>
-      {/each}
-      <RemoteClaimForm />
-      <details open={app.browserLan.phase !== "idle"}>
-        <summary>Find devices on the local network</summary>
-        <BrowserLan />
-      </details>
-    </section>
+    {#snippet discovery()}
+      <section class="discovery" aria-label="Fleet setup">
+        <strong>Ready to claim</strong>
+        {#each app.claimables as device (device.id)}
+          {@const name = displayName(device)}
+          {@const sending = app.isSendingClaim(device.id)}
+          <div class="row">
+            <span>{name} · {(device.networks ?? []).map(id => id === LOCAL_CLAIM_NETWORK_ID ? "Local" : id).join(", ")}</span>
+            <button class="btn small primary" aria-label={"Claim " + name} disabled={!app.canClaimDevice || sending}
+              onclick={() => app.claim(device.id)}>{sending ? "Sending…" : "Claim"}</button>
+          </div>
+        {:else}
+          <p>Choose Make claimable on the device you want to add.</p>
+        {/each}
+        <RemoteClaimForm />
+        <details open={app.browserLan.phase !== "idle"}>
+          <summary>Find devices on the local network</summary>
+          <BrowserLan />
+        </details>
+      </section>
+    {/snippet}
+    {#if fleet?.in_fleet}
+      <div class="options">
+        <FleetOption icon="claim" title="Device claiming" description="Find a device on your network or claim it by ID."
+          status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}
+          ontoggle={open => { if (open) discoveryVisited = true; }}>
+          {#if discoveryVisited}{@render discovery()}{/if}
+        </FleetOption>
+      </div>
+    {:else}
+      {@render discovery()}
+    {/if}
   {/if}
   {#if status.error}<p class="error" role="status">{status.error}</p>{/if}
   {#if app.browserWorkspace && !status.joining && !status.offering}
@@ -104,6 +119,8 @@
 
 <style>
   .discovery { display: grid; gap: .75rem; border-top: 1px solid var(--line); padding-top: .8rem; }
+  .options { background:var(--bg); border:1px solid var(--line-strong); border-radius:1rem; overflow:clip; }
+  .options .discovery { border-top:none; padding-top:0; }
   .browser-fleet { margin-top: 0.75rem; font-size: .85rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
   .public-offer { display: flex; align-items: center; gap: 0.5rem; }
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }

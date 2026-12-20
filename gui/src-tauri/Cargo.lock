@@ -176,6 +176,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "uuid",
+ "webview2-com",
  "windows 0.61.3",
  "windows-sys 0.60.2",
 ]

@@ -250,6 +250,9 @@ fleet. In **Settings → Fleet → Fleet Venues**, a fleet owner can select one
 or more venues and choose **Save & reconnect**. Add new venues in **Networking**.
 Changing venues preserves membership, roles and access.
 
+**Networking** shows your fleet’s current connection type and how many
+devices are online. Owners and managers can also claim devices there.
+
 **Connection type** controls which connections stay open. Select a diagram
 to compare estimated direct links for the devices online now. Active sessions
 and temporary fallback connections can change the actual count. Only an owner
@@ -260,9 +263,15 @@ can apply changes.
 - **Hub** connects every hub to every other hub. Other members connect to
   two hubs by default. Change that number under **Advanced**.
 
+Count each pair once. With four devices online, each has three direct
+links. That makes six links across the fleet (4 × 3 ÷ 2). The default Ring
+also reaches every device at this size. At six online devices, Ring plans
+12 links and Full Mesh plans 15.
+
 For a large fleet, choose computers that stay online. On each card, **Always**
-pins a hub, **Never** excludes it, and **Auto** lets **Use recommended hubs**
-consider it. Each card shows **Will be: Hub** or **Will be: User** for the
+pins a hub, **Never** excludes it, and **Auto** updates the preview as you
+edit. Each Hub card shows availability and hours observed, including when
+the device is offline. A device with no history shows **Not yet measured**. Each card shows **Will be: Hub** or **Will be: User** for the
 proposed plan. For Full Mesh and Ring, open **Connections by device** to
 see the same comparison. A hardware KVM stays next to its offline computer.
 

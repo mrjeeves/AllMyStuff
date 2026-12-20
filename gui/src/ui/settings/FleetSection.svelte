@@ -242,16 +242,16 @@
   let managing = $state("");
   let rosterOpen = $state(false);
   let connectionsVisited = $state(false);
+  let connectionsOpen = $state(false);
   // ClaimFleet checks remote destinations on mount. Defer that work but
   // preserve an in-progress ID or a pending review across collapses.
   let claimVisited = $state(false);
   const query = $derived(search.trim().toLowerCase());
   const visible = $derived(!query ? members : members.filter(member =>
     [memberName(member), member.device, app.fleetRoleOf(member.device)].some(value => value?.toLowerCase().includes(query))));
-  function online(id: string) {
-    return app.isMe(id) ? app.backendConnected : !!app.machineByAnyId(id)?.online;
-  }
-  const onlineIds = $derived(members.filter(member => online(member.device)).map(m => canonicalNodeId(m.device)));
+  const onlineIds = $derived(app.onlineFleetIds);
+  const onlineSet = $derived(new Set(onlineIds));
+  const online = (id: string) => onlineSet.has(canonicalNodeId(id));
   const connected = $derived(onlineIds.length);
   const conflict = $derived(managed && app.fleetMfaEnrolled);
   const security = $derived(!hasKey ? "Waiting for key" : conflict ? "Review access" :
@@ -604,11 +604,11 @@
           {/if}
         </FleetOption>
         <FleetOption ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
-          ontoggle={open => { if (open) connectionsVisited = true; }}
+          bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
           status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
           {#if connectionsVisited}
             {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
-              <FleetConnections {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
+              <FleetConnections open={connectionsOpen} {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
             {/key}
           {/if}
         </FleetOption>

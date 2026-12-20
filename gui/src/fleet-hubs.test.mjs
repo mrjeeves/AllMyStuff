@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialModes, hubPlan, peerPlan, recommendHubs } from "./fleet-hubs.ts";
+import { connectionType, hubHistoryLabel, initialModes, hubPlan, peerPlan, recommendHubs } from "./fleet-hubs.ts";
 
 const observed = {
   observedHours: 86, confidence: .8, availability: .99, disconnects: 2,
@@ -8,12 +8,31 @@ const observed = {
 };
 const device = (id, extra = {}) => ({ id, online: true, computer: true, mode: "auto", profile: observed, ...extra });
 
+test("each Hub card distinguishes a real zero from missing measurements", () => {
+  assert.equal(hubHistoryLabel(undefined), "Not yet measured · 0 h observed");
+  assert.equal(hubHistoryLabel({observedHours:0, availability:.5}), "Not yet measured · 0 h observed");
+  assert.equal(hubHistoryLabel(undefined,"Unavailable"), "Unavailable · 0 h observed");
+  assert.equal(hubHistoryLabel({observedHours:101, availability:.981}), "98% available · 101 h observed");
+  assert.equal(hubHistoryLabel({observedHours:.02, availability:0}), "0% available · <0.1 h observed");
+});
+
+test("the fleet overview and selector agree on signed and legacy policies", () => {
+  assert.equal(connectionType(undefined).label, "Full Mesh");
+  assert.equal(connectionType({kind:"ring"}).label, "Ring");
+  assert.equal(connectionType({kind:"hubs"}).label, "Hub");
+  assert.equal(connectionType({kind:"star"}).label, "Hub");
+});
+
 test("online link estimates count each pair once, including incoming Ring shortcuts", () => {
   const ids = Array.from({length:16}, (_, i) => String(i));
   assert.equal(peerPlan(ids).total, 120);
   assert.equal(peerPlan(ids, 3).total, 32);
   assert.equal(peerPlan(ids, 2).total, 16);
   assert.equal(peerPlan(ids.slice(0, 4), 3).total, 6);
+  assert.equal(peerPlan(ids.slice(0, 4), 3).links.get("0"), 3);
+  assert.equal(peerPlan(ids.slice(0, 5), 3).total, 10);
+  assert.equal(peerPlan(ids.slice(0, 6), 3).total, 12);
+  assert.equal(peerPlan(ids.slice(0, 6)).total, 15);
   assert.equal(peerPlan([]).total, 0);
   assert.equal(peerPlan(["solo"], 3).links.get("solo"), 0);
   assert.equal(hubPlan(ids, ids.slice(0, 4), 2).total, 30);

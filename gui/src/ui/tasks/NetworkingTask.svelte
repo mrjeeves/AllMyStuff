@@ -4,6 +4,10 @@
   import { isTauri } from "../../tauri";
   import { newVenueId, PUBLIC_VENUE_ID, type Venue } from "../../venues";
   import Icon from "./Icon.svelte";
+  import { connectionType } from "../../fleet-hubs";
+  import { fleetLabel } from "../../claim-destinations";
+  import FleetDiagram from "../FleetDiagram.svelte";
+  import ClaimDiscovery from "./ClaimDiscovery.svelte";
   import ManagerMeshes from "../settings/ManagerMeshes.svelte";
   import MeshSettings from "../settings/MeshSettings.svelte";
   import VenueSettings from "../settings/VenueSettings.svelte";
@@ -136,81 +140,120 @@
 </section>
 
 <div class="columns">
-  <section aria-label="Meshes">
-    <header>
-      <h2><Icon name="mesh" size={20}/>Meshes <span>{app.meshRows.length}</span></h2>
-      {@render manageButton("mesh")}
-    </header>
-    <p>Devices on the same mesh can find each other at a shared venue.</p>
-    {#each app.meshRows as mesh (mesh.key)}
-      {@const detail = mesh.local ? "Local discovery and claiming" : mesh.fleet ? "Private fleet mesh" :
-        app.venuesForNetwork(mesh.key).map(v => v.label).join(", ") || "Custom servers"}
-      <article class:muted={!mesh.on}>
-        <div class="row">
-          <span class="symbol" class:fleet={mesh.fleet}><Icon name={mesh.local ? "device" : mesh.fleet ? "sharing" : "mesh"}/></span>
-          <div class="title"><strong>{mesh.label}</strong><p title={detail}>{detail}</p></div>
-          {@render controls("mesh", mesh.configId, mesh.label, mesh.on, () => app.toggleNetworkEnabled(mesh.configId, !mesh.on),
-            mesh.local ? "local" : mesh.fleet ? "fleet" : null)}
-        </div>
-        {#if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === mesh.configId}
-          <div class="panel">
-            {#if editors.mesh.remove}
-              {@render confirm("mesh", mesh.label, "This device will forget the mesh. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
-            {:else}
-              {#key mesh.on}<MeshSettings {mesh} />{/key}
-            {/if}
+  <div class="stack">
+    <section aria-label="Meshes">
+      <header>
+        <h2><Icon name="mesh" size={20}/>Meshes <span>{app.meshRows.length}</span></h2>
+        {@render manageButton("mesh")}
+      </header>
+      <p>Devices on the same mesh can find each other at a shared venue.</p>
+      {#each app.meshRows as mesh (mesh.key)}
+        {@const detail = mesh.local ? "Local discovery and claiming" : mesh.fleet ? "Private fleet mesh" :
+          app.venuesForNetwork(mesh.key).map(v => v.label).join(", ") || "Custom servers"}
+        <article class:muted={!mesh.on}>
+          <div class="row">
+            <span class="symbol" class:fleet={mesh.fleet}><Icon name={mesh.local ? "device" : mesh.fleet ? "sharing" : "mesh"}/></span>
+            <div class="title"><strong>{mesh.label}</strong><p title={detail}>{detail}</p></div>
+            {@render controls("mesh", mesh.configId, mesh.label, mesh.on, () => app.toggleNetworkEnabled(mesh.configId, !mesh.on),
+              mesh.local ? "local" : mesh.fleet ? "fleet" : null)}
           </div>
-        {/if}
-      </article>
-    {:else}
-      <p>No meshes configured on this device.</p>
-    {/each}
-  </section>
+          {#if ready && !mesh.local && !mesh.fleet && editors.mesh?.id === mesh.configId}
+            <div class="panel">
+              {#if editors.mesh.remove}
+                {@render confirm("mesh", mesh.label, "This device will forget the mesh. You’ll need its name or invite to rejoin.", () => app.leaveNetwork(mesh.configId))}
+              {:else}
+                {#key mesh.on}<MeshSettings {mesh} />{/key}
+              {/if}
+            </div>
+          {/if}
+        </article>
+      {:else}
+        <p>No meshes configured on this device.</p>
+      {/each}
+    </section>
 
-  {#if !app.browserWorkspace && app.backendConnected && (app.myFleetRole==="owner" || app.myFleetRole==="manager")}
-    {#key app.localId + ":" + app.ownedFleet?.key}<ManagerMeshes/>{/key}
-  {/if}
-
-  <section aria-label="Venues" class="venues">
-    <header>
-      <h2><Icon name="sites" size={20}/>Venues <span>{app.venues.length}</span></h2>
-      <button class="btn small" aria-expanded={!!newVenue} onclick={() => {
-        newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
-      }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
-      {@render manageButton("venue")}
-    </header>
-    <p>Venues are virtual places where devices meet and signal to each other.</p>
-    {#if newVenue}
-      <div class="panel"><VenueSettings venue={newVenue} creating onClose={() => newVenue = null} /></div>
+    <section aria-label="Venues" class="venues">
+      <header>
+        <h2><Icon name="sites" size={20}/>Venues <span>{app.venues.length}</span></h2>
+        <button class="btn small" aria-expanded={!!newVenue} onclick={() => {
+          newVenue = newVenue ? null : { id:newVenueId(), label:"", signaling:[""], stun:[], turn:[] };
+        }}>{newVenue ? "Cancel" : "+ Add venue"}</button>
+        {@render manageButton("venue")}
+      </header>
+      <p>Venues are virtual places where devices meet and signal to each other.</p>
+      {#if newVenue}
+        <div class="panel"><VenueSettings venue={newVenue} creating onClose={() => newVenue = null} /></div>
+      {/if}
+      {#each app.venues as venue (venue.id)}
+        {@const builtin = !!venue.builtin || venue.id === PUBLIC_VENUE_ID}
+        {@const enabled = app.isVenueActive(venue.id)}
+        {@const names = app.meshRows.filter(m => !m.local && app.venuesForNetwork(m.key).some(v => v.id === venue.id)).map(m => m.label).join(", ")}
+        <article class:muted={!enabled}>
+          <div class="row">
+            <span class="symbol"><Icon name="sites"/></span>
+            <div class="title"><strong>{venue.label}</strong><p title={names}>{names || "No meshes assigned"}</p></div>
+            {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
+          </div>
+          {#if editors.venue?.id === venue.id}
+            <div class="panel">
+              {#if editors.venue.remove && !builtin}
+                {@render confirm("venue", venue.label, "Meshes using only this venue will reconnect through Public (MyOwnMesh).", async () => {
+                  await app.deleteVenue(venue.id);
+                  if (joinVenue === venue.id) joinVenue = PUBLIC_VENUE_ID;
+                })}
+              {:else}
+                <VenueSettings {venue} onClose={() => editors.venue = null} />
+              {/if}
+            </div>
+          {/if}
+        </article>
+      {/each}
+    </section>
+  </div>
+  <div class="stack">
+    {#if app.canAddToFleet && !app.publicOffer && (app.browserWorkspace
+      ? app.browserFleet && !app.browserFleetStatus.offering && !app.browserFleetStatus.joining
+      : app.backendConnected && app.ownedFleet)}
+      <section class="claim" aria-label="Device claiming">
+        <h2><Icon name="claim" size={20}/>Device claiming</h2>
+        <ClaimDiscovery review={id => app.openClaim(id)} refreshMeshes={false} />
+      </section>
     {/if}
-    {#each app.venues as venue (venue.id)}
-      {@const builtin = !!venue.builtin || venue.id === PUBLIC_VENUE_ID}
-      {@const enabled = app.isVenueActive(venue.id)}
-      {@const names = app.meshRows.filter(m => !m.local && app.venuesForNetwork(m.key).some(v => v.id === venue.id)).map(m => m.label).join(", ")}
-      <article class:muted={!enabled}>
-        <div class="row">
-          <span class="symbol"><Icon name="sites"/></span>
-          <div class="title"><strong>{venue.label}</strong><p title={names}>{names || "No meshes assigned"}</p></div>
-          {@render controls("venue", venue.id, venue.label, enabled, () => app.toggleVenue(venue.id, !enabled), builtin ? "builtin" : null)}
-        </div>
-        {#if editors.venue?.id === venue.id}
-          <div class="panel">
-            {#if editors.venue.remove && !builtin}
-              {@render confirm("venue", venue.label, "Meshes using only this venue will reconnect through Public (MyOwnMesh).", async () => {
-                await app.deleteVenue(venue.id);
-                if (joinVenue === venue.id) joinVenue = PUBLIC_VENUE_ID;
-              })}
-            {:else}
-              <VenueSettings {venue} onClose={() => editors.venue = null} />
-            {/if}
+    <section aria-label="Fleet">
+      <header>
+        <h2><Icon name="sharing" size={20}/>Fleet</h2>
+        <button class="btn small" onclick={() => app.openSettings("fleet")}>Fleet settings</button>
+      </header>
+      {#if app.ownedFleet?.in_fleet}
+        {@const type = connectionType(app.ownedFleet.topology)}
+        <div class="fleet-overview" style:--tone={type.color}>
+          <div class="diagram"><FleetDiagram mode={type.id} /></div>
+          <div>
+            <p>{fleetLabel(app.fleetName)}</p>
+            <strong>{type.label}</strong>
+            <p class="online">{app.onlineFleetIds.length} of {app.ownedFleet.members.length} online</p>
           </div>
-        {/if}
-      </article>
-    {/each}
-  </section>
+        </div>
+      {:else}
+        <p>{ready ? "Claim another device to start your fleet or join an existing fleet in settings." : "Waiting for fleet information…"}</p>
+      {/if}
+    </section>
+
+    {#if !app.browserWorkspace && app.backendConnected && (app.myFleetRole==="owner" || app.myFleetRole==="manager")}
+      {#key app.localId + ":" + app.ownedFleet?.key}<ManagerMeshes/>{/key}
+    {/if}
+  </div>
 </div>
 
 <style>
+  .stack,.claim { display:grid; grid-template-columns:minmax(0,1fr); gap:1.1em; min-width:0; }
+  .claim { gap:.8em; }
+  .fleet-overview { display:flex; align-items:center; gap:1em; margin-top:.85em; padding:1em;
+    background:radial-gradient(ellipse at left,color-mix(in srgb,var(--tone) 11%,transparent),transparent 80%),var(--bg);
+    border:1px solid color-mix(in srgb,var(--tone) 25%,var(--line)); border-radius:.85em; overflow-wrap:anywhere; }
+  .diagram { flex:none; width:min(38%,9em); aspect-ratio:100/92; }
+  .fleet-overview strong { display:block; font-size:1.5em; color:var(--tone); margin:.15em 0; }
+  .online { color:var(--ink); font-variant-numeric:tabular-nums; }
   .columns { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); gap:1.1em; align-items:start; margin-top:1.1em; }
   section { --color:var(--accent-ink); padding:1.2em; background:var(--surface); min-width:0;
     border:1px solid var(--line-strong); border-radius:1.1em; }

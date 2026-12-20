@@ -1,5 +1,37 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { FleetServiceProfile } from "./tauri";
+import type { OwnedRoster } from "./types";
+
+export const connectionTypes = [
+  { id: "full_mesh", label: "Full Mesh", color: "#66dbc4", summary: "Every device connects directly.",
+    detail: "Each device keeps a direct link to every other device. This gives small fleets short paths, but adds more connections as the fleet grows." },
+  { id: "ring", label: "Ring", color: "#b9a2ff", summary: "Neighbors pass traffic along.",
+    detail: "Devices connect to their neighbors and take shortcuts across the ring. Each device helps pass messages along, so growing fleets can keep fewer links open." },
+  { id: "hubs", label: "Hub", color: "#ff80c3", summary: "Hubs form a full mesh.",
+    detail: "For larger fleets with dependable computers. Hubs connect to each other and forward traffic. Each user device connects to two hubs by default." },
+] as const;
+export type ConnectionMode = typeof connectionTypes[number]["id"];
+
+export function connectionType(topology: OwnedRoster["topology"]) {
+  if (topology?.kind === "ring") return connectionTypes[1];
+  if (topology?.kind === "star" || topology?.kind === "hubs") return connectionTypes[2];
+  return connectionTypes[0];
+}
+
+// Each link counts once across the fleet, but shows up at both ends.
+export function ringCapacity(preferred: number) {
+  return 2 * Math.ceil(Math.max(2, preferred) / 2);
+}
+
+export function hubHistoryLabel(profile: FleetServiceProfile | undefined, missing = "Not yet measured") {
+  if (!profile || !Number.isFinite(profile.observedHours) || profile.observedHours <= 0) {
+    return missing + " · 0 h observed";
+  }
+  const hours = profile.observedHours < .1 ? "<0.1" : String(+profile.observedHours.toFixed(1));
+  const availability = Number.isFinite(profile.availability)
+    ? Math.round(profile.availability * 100) + "% available" : "Unavailable";
+  return availability + " · " + hours + " h observed";
+}
 
 export type HubMode = "auto" | "always" | "never";
 export type HubPreferences = Record<string, HubMode>;
@@ -33,7 +65,7 @@ export function peerPlan(online: string[], ringPreferred?: number) {
   // Three preferred neighbors therefore give up to four links per device.
   const max = Math.max(0, online.length - 1);
   const degree = ringPreferred === undefined ? max :
-    Math.min(max, 2 * Math.ceil(Math.max(2, ringPreferred) / 2));
+    Math.min(max, ringCapacity(ringPreferred));
   return { total: online.length * degree / 2, links: new Map(online.map(id => [id, degree])) };
 }
 

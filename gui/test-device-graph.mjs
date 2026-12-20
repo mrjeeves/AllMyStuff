@@ -56,6 +56,22 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await button.click();
   await page.getByRole("heading", {name:"Networking",exact:true}).waitFor();
   assert.equal(await button.getAttribute("aria-current"), "page");
+  const fleet = page.getByRole("region", {name:"Fleet",exact:true});
+  await fleet.getByText("Full Mesh", {exact:true}).waitFor();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.ownedFleet.topology = {kind:"ring", n_preferred:3};
+    for (const node of app.catalog.nodes) node.online = node.id !== "desk";
+  });
+  await fleet.getByText("Ring", {exact:true}).waitFor();
+  await fleet.getByText("4 of 5 online").waitFor();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.catalog.nodes.find(n => n.id === "desk").online = true;
+  });
+  await fleet.getByText("5 of 5 online").waitFor();
+  await page.getByRole("region", {name:"Device claiming"}).getByText("Use a remote claim ID").waitFor();
   assert.equal(await menu.count(),0);
   await page.mouse.move(750,300);
   await button.click();
@@ -149,6 +165,7 @@ test("Connection previews group KVMs with offline hosts and count only online en
   assert.equal(await offline.getAttribute("aria-expanded"),"false");
   await offline.click();
   assert.equal(await section.locator(".hub-device").count(),9);
+  assert.equal(await section.getByText("Not yet measured · 0 h observed", {exact:true}).count(),9);
   const computers = section.locator(".band").first().locator(".hub-device");
   await computers.first().getByRole("radio",{name:"Always"}).check();
   await computers.nth(1).getByRole("radio",{name:"Always"}).check();
@@ -163,6 +180,8 @@ test("Connection previews group KVMs with offline hosts and count only online en
   assert.equal(await pair.count(),0);
   assert.match(await impact.locator(".comparison").innerText(), /10 links[\s\S]*7 links/);
   await section.locator(".mode").filter({hasText:"Ring"}).click();
+  await impact.getByText(/saves links starting at 6/).waitFor();
+  assert.match(await impact.innerText(), /Each device connects to 4\s+others/);
   await section.getByText("Connections by device").click();
   await section.locator(".outcome strong").first().waitFor();
   assert.equal(await section.locator(".outcome strong").filter({hasText:"User"}).count(),9);
@@ -193,9 +212,14 @@ test("Hub choices stay local until approval and re-open with the approved plan",
   await openFleet();
   await settings.locator(".mode").filter({hasText:"Hub"}).click();
   const cards = settings.locator(".hub-device");
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
+  await cards.first().getByRole("radio", {name:"Never"}).check();
+  assert.equal(await settings.locator(".hub-device.selected").count(),0);
+  await cards.first().getByRole("radio", {name:"Auto"}).check();
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
   await cards.nth(1).getByRole("radio", {name:"Always"}).check();
   await cards.nth(2).getByRole("radio", {name:"Never"}).check();
-  await settings.getByRole("button", {name:"Use recommended hubs"}).click();
+  assert.equal(await settings.getByRole("button", {name:"Use recommended hubs"}).count(),0);
   await cards.first().getByText("Hub", {exact:true}).waitFor();
   assert.equal(await settings.locator(".hub-device.selected").count(), 2);
   const apply = settings.getByRole("button", {name:"Apply Hub"});
@@ -203,6 +227,14 @@ test("Hub choices stay local until approval and re-open with the approved plan",
   const proceed = review.getByRole("button", {name:"Continue",exact:true});
   const approval = page.locator(".scrim").filter({has: page.getByPlaceholder("6-digit code or a recovery code")}).last();
   const saved = () => page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("allmystuff.hubs.v1.")));
+  await apply.click();
+  await review.getByText("Full Mesh → Hub").waitFor();
+  // An Auto pick disappeared during review. Never sign a different list.
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.serviceInfo.running = false; });
+  await review.waitFor({state:"hidden"});
+  assert.equal(await settings.locator(".hub-device.selected").count(),1);
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.serviceInfo.running = true; });
+  await cards.first().getByText("Hub", {exact:true}).waitFor();
   await apply.click();
   await review.getByText("Full Mesh → Hub").waitFor();
   assert.equal(await approval.count(),0);
@@ -308,7 +340,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   assert.ok(await settings.getByRole("button", {name:"Apply Hub"}).isEnabled());
   await devices.nth(1).getByRole("radio", {name:"Never"}).check();
   assert.equal(await settings.locator(".hub-device.selected").count(), 1);
-  await settings.getByRole("button", {name:"Use recommended hubs"}).click();
+  assert.equal(await settings.getByRole("button", {name:"Use recommended hubs"}).count(),0);
   assert.ok(await first.getByRole("radio", {name:"Always"}).isChecked());
   assert.ok(await devices.nth(1).getByRole("radio", {name:"Never"}).isChecked());
   await option("Connection type").click();

@@ -201,6 +201,10 @@ test("phone Fleet locks explain access and a signed manager can manage another m
     await settings.locator(".members li").first().waitFor();
   }
   await seedTestFleet(page, false, true);
+  await button("Networking").tap();
+  const fleet = page.getByRole("region", {name:"Fleet", exact:true});
+  await fleet.getByText("1 of 3 online").waitFor();
+  assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
   await openFleet();
   const locked = settings.getByRole("button", {name:"Device claiming locked"});
   await locked.scrollIntoViewIfNeeded();
@@ -209,6 +213,8 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await locked.getByRole("tooltip", {name:"Owners and managers"}).waitFor();
   assert.equal(await settings.locator(".manage, .options .discovery").count(), 0);
   await seedTestFleet(page, true, true);
+  await button("Networking").tap();
+  await page.getByRole("region", {name:"Device claiming"}).getByLabel("Remote claim ID").waitFor();
   await openFleet();
   await settings.locator("summary").filter({hasText:"Device claiming"}).waitFor();
   assert.equal(await settings.getByRole("button", {name:"Manage", exact:true}).count(), 1);

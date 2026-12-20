@@ -13,7 +13,7 @@
   } = $props();
   const group = $props.id();
   const options = [
-    { value: "auto", label: "Auto", icon: "agents", title: "Let AMS consider this device when you ask for recommendations" },
+    { value: "auto", label: "Auto", icon: "agents", title: "Let AMS choose based on availability and connection history" },
     { value: "always", label: "Always", icon: "pin", title: "Always include this device as a hub" },
     { value: "never", label: "Never", icon: "exclude", title: "Never use this device as a hub" },
   ] as const;

@@ -5,16 +5,17 @@
   import { displayName } from "../../types";
   import FleetMesh from "./FleetMesh.svelte";
   import ComputerSteps from "./ComputerSteps.svelte";
+  import BrowserLan from "../settings/BrowserLan.svelte";
   import RemoteClaimForm from "../settings/RemoteClaimForm.svelte";
 
-  let { review, canReview = app.canClaimDevice, stepsOpen = false, onclaimed, beforeList, afterList, localOptions }: {
+  let { review, canReview = app.canClaimDevice, stepsOpen = false, onclaimed, beforeList, afterList, refreshMeshes = true }: {
     review: (id: string) => void;
     canReview?: boolean;
     stepsOpen?: boolean;
     onclaimed?: () => void;
     beforeList?: Snippet;
     afterList?: Snippet;
-    localOptions?: Snippet;
+    refreshMeshes?: boolean;
   } = $props();
   const nearby = $derived(app.claimables.filter(device => device.kind !== "this" && !app.isMe(device.id)));
   let remote = $state(false);
@@ -23,7 +24,7 @@
   const shared = $derived(app.discoveryMeshes.filter(mesh => !mesh.local && mesh.on));
 
   $effect(() => {
-    if (app.backendConnected) untrack(() => void app.refreshNetworkLists());
+    if (refreshMeshes && app.backendConnected) untrack(() => void app.refreshNetworkLists());
   });
 </script>
 
@@ -75,7 +76,12 @@
     {#if !app.browserWorkspace}<RemoteClaimForm {onclaimed} />{/if}
   {/if}
 </details>
-{@render localOptions?.()}
+{#if app.browserWorkspace}
+  <details open={app.browserLan.phase !== "idle"}>
+    <summary>Find devices on the local network</summary>
+    <BrowserLan />
+  </details>
+{/if}
 <details bind:open={help}>
   <summary>Don’t see the device you’re looking for?</summary>
   {#if help}

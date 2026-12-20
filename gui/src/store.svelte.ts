@@ -1234,6 +1234,9 @@ class AppStore {
   /** The node includes both the founding owner and additional signed owners. */
   isFleetOwner = $derived.by(() => this.ownedFleet?.is_owner ?? false);
   canManageFleet = $derived(this.isFleetOwner || this.myFleetRole === "owner" || this.myFleetRole === "manager");
+  onlineFleetIds = $derived((this.ownedFleet?.members ?? [])
+    .filter(m => this.isMe(m.device) ? this.backendConnected : this.machineByAnyId(m.device)?.online)
+    .map(m => canonicalNodeId(m.device)));
 
   /** The fleet's closed-network id (the word-salad mesh name), if any. The
    *  meshes list uses it to lock the fleet mesh. */

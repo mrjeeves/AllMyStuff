@@ -4,7 +4,6 @@
 
   import ClaimDiscovery from "../tasks/ClaimDiscovery.svelte";
   import FleetOption from "./FleetOption.svelte";
-  import BrowserLan from "./BrowserLan.svelte";
   let changingOffer = $state(false);
 
   let discoveryVisited = $state(false);
@@ -74,14 +73,7 @@
   {#if app.browserFleet && !status.offering && !status.joining}
     {#snippet discovery()}
       <section class="discovery" aria-label="Fleet setup">
-        <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }}>
-          {#snippet localOptions()}
-            <details open={app.browserLan.phase !== "idle"}>
-              <summary>Find devices on the local network</summary>
-              <BrowserLan />
-            </details>
-          {/snippet}
-        </ClaimDiscovery>
+        <ClaimDiscovery review={id => { app.openClaim(id); if (app.claimSheet) app.settingsOpen = false; }} />
       </section>
     {/snippet}
     {#if fleet?.in_fleet}
@@ -115,7 +107,6 @@
   .public-offer { display: flex; align-items: center; gap: 0.5rem; }
   .row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
   .online { color: var(--ok); }
-  details summary { cursor:pointer; color:var(--accent-ink); padding-block:.45rem; font-weight:600; }
   p { margin: 0; color: var(--ink-soft); line-height: 1.45; }
   code { font-size: 0.85em; overflow-wrap: anywhere; user-select: all; }
   button { justify-self: start; }

@@ -13,7 +13,7 @@ import {
 const canonical = (id: string) => id.split("-")[0];
 type Role = "owner" | "controller" | "member";
 type Proof = { transitions: unknown[]; member_log: unknown[] };
-export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[] };
+export type Verdict = { proof: Proof; roles: Record<string, Role>; removed: string[]; topology?: OwnedRoster["topology"] };
 type Identity = BrowserIdentity & BrowserIdentityInfo & { capabilities?: BrowserDevice["capabilities"] };
 export type Credential = { revision?: string; owner: string; key?: string; name?: string; venue?: string; code?: string; proof?: Proof; labels?: Record<string, string> };
 type RosterFrame = { kind: string; transitions?: unknown[]; member_log?: unknown[]; entries?: { device_id: string; label: string }[] };
@@ -338,7 +338,7 @@ export async function createBrowserFleet(identity: Identity, protocol: FleetBind
     const roster: OwnedRoster | null = inFleet() && proof && credential
       ? {
           key: "", in_fleet: true, is_owner: isOwner(), name: credential.name || "",
-          version: revision, network_id: currentAddress?.mesh,
+          version: revision, network_id: currentAddress?.mesh, topology: proof.topology,
           members: Object.entries(proof.roles).map(([device, role]) => ({
             device, role, label: device === identity.id ? identity.name : credential?.labels?.[device] || device.slice(0, 10) + "…",
           })),

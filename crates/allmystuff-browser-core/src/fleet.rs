@@ -24,6 +24,7 @@ struct Verified {
     proof: Proof,
     roles: BTreeMap<String, Role>,
     removed: Vec<String>,
+    topology: Option<myownmesh_protocol::config::TopologyMode>,
 }
 
 #[wasm_bindgen]
@@ -107,6 +108,7 @@ fn check(network: &str, claimer: &str, previous: Proof, incoming: Proof) -> Opti
         }
     }
     Some(Verified {
+        topology: governance.topology,
         removed,
         proof: Proof {
             transitions,
@@ -350,6 +352,38 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&replay).unwrap()["roles"][&id],
             "member"
         );
+    }
+
+    #[test]
+    fn fleet_summary_uses_the_verified_connection_type() {
+        let network = "fleet-test";
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        let found = sign(
+            network,
+            &owner,
+            TransitionVariant::KindChange {
+                to: NetworkKind::Closed,
+            },
+            1,
+        );
+        let ring = sign(
+            network,
+            &owner,
+            TransitionVariant::TopologyChange {
+                to: myownmesh_protocol::config::TopologyMode::Ring {
+                    n_preferred: Some(3),
+                },
+            },
+            2,
+        );
+        let proof = Proof {
+            transitions: vec![found, ring],
+            ..Proof::default()
+        };
+        let result = check(network, &public(&owner), Proof::default(), proof).unwrap();
+        let summary = serde_json::to_value(result).unwrap();
+        assert_eq!(summary["topology"]["kind"], "ring");
+        assert_eq!(summary["topology"]["n_preferred"], 3);
     }
 
     #[test]

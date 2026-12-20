@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pairingDigits, phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
+import { suggestedPhone, pairingDigits, phoneId, phoneInvite, readInvite, phonePin, claimFor, lifetime } from "./phone-setup.ts";
+
+test("phone instructions follow the setup device, including desktop-mode iPads", () => {
+  for (const [userAgent, platform, expected] of [
+    ["iPhone OS 18_3 like Mac OS X", "iPhone", "iphone"],
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", "MacIntel", "iphone"],
+    ["Mobile", "MacIntel", "iphone"],
+    ["Linux; Android 15; Mobile", "Linux armv8l", "android"],
+    ["Windows NT 10.0", "Win32", "android"],
+  ]) assert.equal(suggestedPhone({userAgent, platform}), expected);
+});
 
 const now = 1800000000000;
 const owner = "a".repeat(52);

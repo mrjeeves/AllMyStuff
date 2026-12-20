@@ -3,6 +3,14 @@
 // Keep the payload out of URLs, logs and browser history.
 export const lifetime = 5 * 60_000;
 
+// Before pairing we only know the platform running setup. iPadOS can
+// present a desktop Mac user agent. Keep this guess editable in the UI.
+export function suggestedPhone(client: Pick<Navigator, "userAgent" | "platform">): "iphone" | "android" {
+  if (/Android/i.test(client.userAgent)) return "android";
+  return /iPhone|iPad|iPod|Macintosh|MacIntel/i.test(client.userAgent + " " + client.platform)
+    ? "iphone" : "android";
+}
+
 export function phoneInvite(owner: string, now = Date.now()) {
   if (!/^[a-z2-7]{52}$/.test(owner)) throw new Error("Wait for this PC to connect.");
   const random = crypto.getRandomValues(new Uint8Array(16));

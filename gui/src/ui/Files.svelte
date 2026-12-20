@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { videoMime } from "../chat-video";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   // The finder-like file manager for one remote machine — its real disk on
@@ -155,7 +156,7 @@
     if (e.dir) return e.symlink ? "🔗" : "📁";
     const ext = extOf(e.name);
     if (ext in IMAGE_EXT) return "🖼";
-    if (["mp4", "mov", "mkv", "webm", "avi"].includes(ext)) return "🎬";
+    if (videoMime(e.name)) return "🎬";
     if (["mp3", "wav", "flac", "ogg", "m4a"].includes(ext)) return "🎵";
     if (["zip", "tar", "gz", "xz", "7z", "rar", "bz2"].includes(ext)) return "🗜";
     if (["pdf"].includes(ext)) return "📕";

@@ -1,3 +1,4 @@
+import { videoMime } from "../chat-video";
 import type { ChatLine,ChatHit } from "../chat";
 
 export type Change = {revision?:string;kind:string;target:string;line:ChatLine};
@@ -280,7 +281,8 @@ function records(tx: IDBTransaction, space: string) {
       for(let entry=await read(cursor);entry;entry=await read(cursor)){
         const row:Row=entry.value;
         if(!row.deleted && !row.removed && !row.withdrawn && (
-          (tab==="Media" && (row.attachment?.preview || /[.](png|jpe?g|gif|webp|mp4|mov|webm|heic|m4v)$/i.test(row.attachment?.name??""))) ||
+          (tab==="Media" && row.attachment && (row.attachment.preview ||
+            videoMime(row.attachment.name) || /[.](png|jpe?g|gif|webp|avif|heic|heif)$/i.test(row.attachment.name))) ||
           (tab==="Files" && row.attachment) || (tab==="Links" && /https?:\/\//i.test(row.text)) ||
           (tab==="Resources" && row.card) || (tab==="Saved" && row.bookmarked)
         )){

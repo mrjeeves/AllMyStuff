@@ -136,6 +136,37 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
+async function seedTestFleet(page, manager) {
+  await page.evaluate(async manager => {
+    const sdk = await import("/app/runtime/ams-browser.js");
+    const core = await import("/app/runtime/ams-browser-core.js");
+    await core.default();
+    const me = await sdk.describeBrowserIdentity(await sdk.loadBrowserIdentity());
+    const signer = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const owner = (await sdk.describeBrowserIdentity(signer)).id;
+    const key = "bc".repeat(32);
+    const network = core.browser_fleet_network(key);
+    let proof;
+    for (const action of manager ? ["found", "admit", "promote"] : ["found", "admit"]) {
+      const target = action === "found" ? "" : me.id;
+      const data = core.browser_fleet_payload(network, action, target);
+      const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
+      proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
+    }
+    await new Promise((resolve, reject) => {
+      const db = indexedDB.open("allmystuff-browser");
+      db.onsuccess = () => {
+        const tx = db.result.transaction("identity", "readwrite");
+        tx.objectStore("identity").put({ owner, key, proof }, ["browser-fleet", me.id]);
+        tx.oncomplete = () => { db.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+      db.onerror = () => reject(db.error);
+    });
+  }, manager);
+  await page.reload();
+}
+
 test("Add device shows both options on mobile and honors signed fleet roles", async t => {
   const { page, button } = await homeScreen(t);
   const picker = page.getByRole("dialog", { name: "Add device" });
@@ -149,34 +180,7 @@ test("Add device shows both options on mobile and honors signed fleet roles", as
   // Seed a fresh, signed roster in this isolated browser. Reload through
   // the real verification path, without connecting to any external venue.
   for (const manager of [false, true]) {
-    await page.evaluate(async manager => {
-      const sdk = await import("/app/runtime/ams-browser.js");
-      const core = await import("/app/runtime/ams-browser-core.js");
-      await core.default();
-      const me = await sdk.describeBrowserIdentity(await sdk.loadBrowserIdentity());
-      const signer = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
-      const owner = (await sdk.describeBrowserIdentity(signer)).id;
-      const key = "bc".repeat(32);
-      const network = core.browser_fleet_network(key);
-      let proof;
-      for (const action of manager ? ["found", "admit", "promote"] : ["found", "admit"]) {
-        const target = action === "found" ? "" : me.id;
-        const data = core.browser_fleet_payload(network, action, target);
-        const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", signer.privateKey, data));
-        proof = JSON.parse(core.browser_fleet_commit(network, owner, JSON.stringify(proof), action, target, 100, signature)).proof;
-      }
-      await new Promise((resolve, reject) => {
-        const db = indexedDB.open("allmystuff-browser");
-        db.onsuccess = () => {
-          const tx = db.result.transaction("identity", "readwrite");
-          tx.objectStore("identity").put({ owner, key, proof }, ["browser-fleet", me.id]);
-          tx.oncomplete = () => { db.result.close(); resolve(); };
-          tx.onabort = () => reject(tx.error);
-        };
-        db.onerror = () => reject(db.error);
-      });
-    }, manager);
-    await page.reload();
+    await seedTestFleet(page, manager);
     await button("Add device").click();
     await picker.waitFor();
     if (!manager) {
@@ -409,4 +413,113 @@ test("a saved fleet keeps its retry history through short-lived admissions", { t
   assert.equal(attempts.length, 3);
   assert.ok(attempts[1] - attempts[0] >= 1650);
   assert.ok(attempts[2] - attempts[1] >= 3350, "the second retry should keep the 4s backoff");
+});
+
+// Wrap our own VP8 frames in Matroska with a PCM audio track that
+// must be converted for WebM. No camera, encoder install or network.
+async function cameraClip(webm) {
+  const {Input, BufferSource, WEBM, Output, MkvOutputFormat, BufferTarget,
+    EncodedAudioPacketSource, EncodedVideoPacketSource, EncodedPacketSink, EncodedPacket} = await import("mediabunny");
+  const input = new Input({formats:[WEBM], source:new BufferSource(webm)});
+  const track = await input.getPrimaryVideoTrack();
+  const target = new BufferTarget();
+  const output = new Output({format:new MkvOutputFormat(), target});
+  const video = new EncodedVideoPacketSource("vp8");
+  const audio = new EncodedAudioPacketSource("pcm-s16");
+  output.addVideoTrack(video);
+  output.addAudioTrack(audio);
+  await output.start();
+  const decoderConfig = await track.getDecoderConfig();
+  for await (const packet of new EncodedPacketSink(track).packets()) {
+    await video.add(packet, {decoderConfig});
+    await audio.add(new EncodedPacket(new Uint8Array(4096),"key",packet.timestamp,0.256),
+      {decoderConfig:{codec:"pcm-s16", sampleRate:8000, numberOfChannels:1}});
+  }
+  await output.finalize();
+  input.dispose();
+  return Buffer.from(target.buffer);
+}
+
+test("Chat videos play inline from the verified download and release the source on close", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(8000);
+  await seedTestFleet(page, true);
+  await button("Chat").tap();
+  await page.locator(".chat .person").first().tap();
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  // Four solid colors, 240 × 136, VP8, just over one second.
+  const clip = await readFile(new URL("./test-fixtures/chat-colors.webm", import.meta.url));
+  async function attach(name, buffer) {
+    await button("Attach files").tap();
+    const chooser = page.waitForEvent("filechooser");
+    const camera = name.endsWith(".MKV");
+    await button(camera ? "Photos and videos" : "Choose files").tap();
+    await (await chooser).setFiles({name, mimeType:camera ? "video/x-matroska" : "video/webm", buffer});
+    await button("Remove " + name).waitFor();
+    await button("Send message").tap();
+    const card = page.locator(".chat .card").filter({hasText:name});
+    await card.waitFor();
+    return card;
+  }
+  const card = await attach("Clip.webm", clip);
+  const player = card.locator("video");
+  assert.equal(await player.count(), 0);
+  const download = page.waitForEvent("download");
+  await card.getByRole("button",{name:"Download"}).tap();
+  assert.deepEqual(await readFile(await (await download).path()), clip);
+  await player.waitFor();
+  await page.waitForFunction(() => document.querySelector(".chat video")?.videoWidth === 240);
+  const url = await player.evaluate(v => v.src);
+  assert.ok(await player.evaluate(v => v.paused && v.controls && v.playsInline &&
+    v.getBoundingClientRect().right <= window.innerWidth && v.clientWidth >= 190));
+  await player.evaluate(v => v.play());
+  await page.waitForFunction(() => document.querySelector(".chat video").currentTime > 0.05);
+  await button("Close video").tap();
+  await player.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(src => fetch(src).then(() => true, () => false), url), false);
+  await card.getByRole("button",{name:"Watch here"}).tap();
+  await player.waitFor();
+  await button("Close video").tap();
+  // Simulate a webview rejecting the original container. The local fallback
+  // must play real frames and leave the download pointing to the original.
+  const mkv = await attach("Phone.MKV", await cameraClip(clip));
+  await mkv.getByRole("button",{name:"Watch here"}).tap();
+  const movie = mkv.locator("video");
+  await movie.waitFor({state:"attached"});
+  const original = await mkv.getByRole("link",{name:"Download"}).getAttribute("href");
+  // Native controls may also be visible when only audio failed.
+  assert.ok(await button("Try compatible preview").isVisible());
+  await movie.evaluate(v => v.dispatchEvent(new Event("error")));
+  await button("Try compatible preview").tap();
+  await movie.waitFor();
+  await page.waitForFunction(src => {
+    const v = document.querySelector(".chat video");
+    return v && v.src !== src && v.videoWidth === 240;
+  }, original);
+  assert.equal(await mkv.getByRole("link",{name:"Download"}).getAttribute("href"), original);
+  await movie.evaluate(v => v.play());
+  await page.waitForFunction(() => document.querySelector(".chat video").currentTime > 0.05);
+  const [remuxed, bytes] = await movie.evaluate(async v => [v.src, Array.from(new Uint8Array(await (await fetch(v.src)).arrayBuffer()))]);
+  const {Input, BufferSource, WEBM} = await import("mediabunny");
+  const converted = new Input({formats:[WEBM], source:new BufferSource(new Uint8Array(bytes))});
+  assert.equal(await (await converted.getPrimaryVideoTrack()).getCodec(), "vp8");
+  assert.equal(await (await converted.getPrimaryAudioTrack()).getCodec(), "opus");
+  converted.dispose();
+  await button("Use original video").tap();
+  assert.equal(await movie.evaluate(v => v.src), original);
+  await button("Close video").tap();
+  await movie.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(src => fetch(src).then(() => true, () => false), remuxed), false);
+  const bad = await attach("Broken.webm", Buffer.from("not a video"));
+  await bad.getByRole("button",{name:"Watch here"}).tap();
+  await bad.getByRole("alert").waitFor();
+  await button("Try compatible preview").tap();
+  await bad.getByRole("alert").filter({hasText:"another player"}).waitFor();
+  assert.ok(await bad.getByRole("link",{name:"Download"}).isVisible());
+  await button("Close video").tap();
+  await button("Details").tap();
+  await button("Media").tap();
+  await page.locator("article .card").filter({hasText:"Phone.MKV"}).waitFor();
+  assert.deepEqual(errors, []);
 });

@@ -270,7 +270,7 @@
       // conversation or account just because it became active in the meantime.
       if(target.drafts!==drafts)return;
       if(items.length)drafts[target.thread]=[...(drafts[target.thread]??[]),...items];
-      if(failed.length)error="Couldn’t read "+failed.join(", ")+". Try choosing those photos again.";
+      if(failed.length)error="Couldn’t read "+failed.join(", ")+". Try choosing those files again.";
     } catch {
       error="Couldn’t add the selection. Try choosing the files again.";
     } finally {preparing="";}
@@ -566,8 +566,8 @@
             {/if}
             <div class="msg" data-id={m.id} class:mine class:first class:highlighted={highlighted===m.id}
               role="group" aria-label={m.name}
-              oncontextmenu={e=>{if((e.target as Element).closest("dialog"))return;if(full&&!current?.inactive&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
-              onpointerdown={e=>{if(e.pointerType==="touch"){const el=e.currentTarget;holding=setTimeout(()=>options(el,m),550);}}}
+              oncontextmenu={e=>{if((e.target as Element).closest("dialog,video"))return;if(full&&!current?.inactive&&!m.deleted&&!window.getSelection()?.toString()){e.preventDefault();options(e.currentTarget,m);}}}
+              onpointerdown={e=>{if(e.pointerType==="touch" && !(e.target as Element).closest("video")){const el=e.currentTarget;holding=setTimeout(()=>options(el,m),550);}}}
               onpointerup={()=>clearTimeout(holding)} onpointercancel={()=>clearTimeout(holding)} onpointermove={()=>clearTimeout(holding)}>
               {#if first}<div class="by">{mine?"You":m.name}{m.device?" · "+m.device:""}</div>{/if}
               <div class="cluster">
@@ -853,6 +853,9 @@
     button.back{display:grid}
     header,.log,footer{padding:.8em}
     .msg{max-width:90%}
+    .msg:has(:global(video)){max-width:100%;width:100%}
+    .msg:has(:global(video)) .cluster{width:100%;align-items:flex-start}
+    .msg:has(:global(video)) .bubble{padding-inline:.6em;flex:1}
     header .btn{flex:none}
   }
   @container tasks (max-width:32rem){

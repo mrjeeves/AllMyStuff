@@ -25,6 +25,8 @@ tauri-build = { version = "2", features = [] }
 # `tray-icon` powers the notification-area / menu-bar icon and its menu — the
 # home AllMyStuff keeps while "Always On" hides its window to the tray.
 tauri = { version = "2", features = ["tray-icon"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"

@@ -40,6 +40,11 @@ use tauri::Manager as _;
 // processes every other platform separates into one.
 #[cfg(feature = "mesh")]
 mod commands;
+// The installed phone app uses the same verified, seekable attachment
+// handles as desktop. Only the source of the downloaded file differs.
+#[cfg(feature = "mesh")]
+#[path = "../../src-tauri/src/chat_video.rs"]
+mod chat_video;
 #[cfg(feature = "mesh")]
 pub mod engine;
 #[cfg(feature = "mesh")]
@@ -151,7 +156,7 @@ pub fn run() {
     // → node engine → presence) on a background task so the UI comes up
     // immediately, and answer the desktop's full command surface from it.
     #[cfg(feature = "mesh")]
-    let builder = builder
+    let builder = chat_video::register(builder)
         .manage(engine::EngineState::default())
         .setup(|app| {
             // Route the stack's `tracing` diagnostics (daemon bring-up, mDNS
@@ -196,6 +201,9 @@ pub fn run() {
             commands::kvm_mesh_remove,
             commands::chat_action,
             commands::chat_image,
+            chat_video::open_chat_video,
+            chat_video::read_chat_video,
+            chat_video::close_chat_video,
             commands::sharing_connection,
             commands::share_grant,
             commands::share_revoke,

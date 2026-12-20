@@ -247,13 +247,14 @@ pub async fn chat_image(
     sha256: String,
 ) -> Result<tauri::ipc::Response, String> {
     if let Some(id) = id {
-        return state.engine()?
+        return state
+            .engine()?
             .request_bytes("chat_preview", json!({ "id": id }))
             .await
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string());
     }
-    tokio::task::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         allmystuff_node::files::read_chat_image(&path, size, &sha256).map(tauri::ipc::Response::new)
     })
     .await

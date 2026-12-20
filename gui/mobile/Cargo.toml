@@ -59,6 +59,9 @@ mesh = [
     "dep:data-encoding",
     "dep:tracing",
     "dep:tracing-subscriber",
+    "dep:parking_lot",
+    "dep:sha2",
+    "dep:uuid",
 ]
 
 [dependencies]
@@ -69,6 +72,9 @@ tauri-plugin-shell = "2"
 tauri-plugin-notification = "=2.4.0"
 
 serde_json = "1"
+parking_lot = { version = "0.12", optional = true }
+sha2 = { version = "0.10", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
 
 # The phone's transport-agnostic brain: its capability model and the
 # client-side media planes. Pure Rust, no native deps — it gives us a real
@@ -113,4 +119,5 @@ tracing-subscriber = { version = "0.3", optional = true }
 # The engine-boot integration test drives the real embedded daemon + node
 # over the real control socket on the host; it needs its own runtime.
 [dev-dependencies]
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }

@@ -4,7 +4,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { SecureChat } from "./browser-chat-keys";
 import type { ChatBook } from "./browser-chat";
-import { browserPhoto } from "./preview-cache";
+import { browserMedia } from "./preview-cache";
+import { videoMime } from "../chat-video";
 import { archive } from "./browser-chat-db";
 import type { ChatLine } from "../chat";
 
@@ -169,10 +170,11 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
     const peer=host.split("-")[0];
     let body:Blob|undefined;
     if(line.author===scope.me)body=await archive(scope.space,"readonly",db=>db.body(id));
-    const cacheKey = line.author!==scope.me && line.attachment.preview && line.attachment.size<=64*1024*1024
+    const video = videoMime(line.attachment.name);
+    const cacheKey = line.author!==scope.me && (video || (line.attachment.preview && line.attachment.size<=64*1024*1024))
       ? JSON.stringify([scope.space,scope.me,id,line.attachment.sha256]) : undefined;
     if(cacheKey) {
-      body = await browserPhoto(cacheKey);
+      body = await browserMedia(cacheKey);
       if(body && (body.size!==line.attachment.size || await digest(body)!==line.attachment.sha256)) body=undefined;
     }
     const cached = !!cacheKey && !!body;
@@ -185,13 +187,14 @@ export function attachmentTransfers(current:()=>ChatBook,secure:(book:ChatBook)=
     }
     if(!body || body.size!==line.attachment.size || (!cached && await digest(body)!==line.attachment.sha256))throw Error("The attachment failed verification.");
     signal.throwIfAborted();
-    if(scope.space!==current().space || (await archive(scope.space,"readonly",db=>db.get(id)))?.removed!==line.removed)throw Error("Attachment unavailable.");
-    if (preview) {
-      if (!cached && cacheKey) await browserPhoto(cacheKey, body);
-      signal.throwIfAborted();
-      return body;
-    }
-    return save(body,line.attachment.name);
+    if ((preview || video) && !cached && cacheKey) await browserMedia(cacheKey, body);
+    const latest = await archive(scope.space,"readonly",db=>db.get(id));
+    if (scope.space!==current().space || scope.me!==current().me || !latest || latest.removed ||
+        latest.attachment?.sha256 !== line.attachment.sha256) throw Error("Attachment unavailable.");
+    signal.throwIfAborted();
+    if (!preview) save(body,line.attachment.name);
+    // The download and the inline player share the same verified bytes.
+    return preview || video ? body : undefined;
   }
   return {receive,download};
 }

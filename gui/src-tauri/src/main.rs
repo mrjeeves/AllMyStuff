@@ -55,6 +55,7 @@ use tauri_plugin_autostart::ManagerExt;
 mod agent_skills;
 mod backend_recovery;
 mod chat_files;
+mod chat_video;
 mod console_window;
 #[allow(dead_code)] // parsers for the other desktop OSes are exercised by this module's tests
 mod host_wifi;
@@ -6215,7 +6216,7 @@ fn main() {
         frame.configure_main(window);
     }
 
-    tauri::Builder::default()
+    chat_video::register(tauri::Builder::default())
         .append_invoke_initialization_script(frame.init_script())
         .manage(frame)
         // Keep AllMyStuff to one running copy. A second launch (the user
@@ -6367,6 +6368,9 @@ fn main() {
             local_file_icon,
             local_file_preview,
             chat_image,
+            chat_video::open_chat_video,
+            chat_video::read_chat_video,
+            chat_video::close_chat_video,
             local_file_open,
             local_file_context_menu,
             local_file_mkdir,

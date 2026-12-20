@@ -3,6 +3,7 @@
   import { app } from "../../store.svelte";
   import { inbox } from "../../chat.svelte";
   import type { ChatLine, Conversation } from "../../chat";
+  import { videoMime } from "../../chat-video";
   import ChatAttachment from "./ChatAttachment.svelte";
   import ChatResource from "./ChatResource.svelte";
   import ChatText from "../ChatText.svelte";
@@ -46,7 +47,7 @@
   let device=$state("");
   let fleet=$state("");
   let generation=0;
-  const previewable=$derived(rows.filter(m=>m.attachment?.preview));
+  const previewable=$derived(rows.filter(m=>m.attachment?.preview && !videoMime(m.attachment.name)));
   const preview=$derived(previewable[selected]);
   const actionName:Record<string,string>={invite:"Invite fleet",remove:"Remove device",remove_fleet:"Remove fleet",transfer:"Transfer ownership",leave:"Leave group",rename:"Rename group"};
   function stage(action:string,id="",fleetKey=""){
@@ -176,7 +177,7 @@
       <div class:media={tab==="Media"}>
         {#each rows as row (row.id)}
           <article>
-            {#if row.attachment?.preview && tab==="Media"}
+            {#if row.attachment?.preview && !videoMime(row.attachment.name) && tab==="Media"}
               <button class="thumb" onclick={()=>selected=previewable.indexOf(row)}><img loading="lazy" alt={row.attachment.name} src={"data:image/jpeg;base64,"+row.attachment.preview}/></button>
             {:else if row.attachment}
               <ChatAttachment line={row} {conversation}/>
@@ -218,6 +219,7 @@
   .security,.confirm{margin-top:1.3em;background:#36e2c109;border:1px solid #42dcb32b;border-radius:1em;padding:1em}
   .confirm{position:sticky;top:0;z-index:2;background:var(--surface-2);border-color:var(--line-strong)}
   .confirm input{margin:.55em 0;width:100%;box-sizing:border-box}
+  .media article:has(:global(video)){grid-column:1/-1}
   .media{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(10em,100%),1fr));gap:.65em}
   .viewer{position:sticky;top:0;background:var(--surface);padding:.6em 0;z-index:1}
   .thumb,.thumb img{width:100%;display:block;border-radius:.85em;aspect-ratio:1;object-fit:cover}

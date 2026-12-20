@@ -14,13 +14,17 @@ export function watchChatViewport(update: (height: number, top: number) => void,
     frame = 0;
     // Let the browser pan a zoomed page normally.
     const visible = followKeyboard && viewport && viewport.scale <= 1.01 ? viewport : null;
-    const height = visible?.height || innerHeight;
-    const top = Math.max(0, visible?.offsetTop ?? 0);
-    if (anchor || height !== lastHeight || top !== lastTop || innerHeight !== lastLayoutHeight) {
+    // A negative CSS height becomes auto, which lets a long conversation
+    // push the composer offscreen. WebKit can also update height and pan on
+    // separate frames. Keep the entire rectangle inside the layout viewport.
+    const layoutHeight = innerHeight > 0 ? innerHeight : document.documentElement.clientHeight;
+    const height = visible && visible.height > 0 ? Math.min(visible.height, layoutHeight) : layoutHeight;
+    const top = Math.min(layoutHeight - height, Math.max(0, visible?.offsetTop || 0));
+    if (layoutHeight > 0 && (anchor || height !== lastHeight || top !== lastTop || layoutHeight !== lastLayoutHeight)) {
       update(height, top);
       lastHeight = height;
       lastTop = top;
-      lastLayoutHeight = innerHeight;
+      lastLayoutHeight = layoutHeight;
     }
     if (performance.now() < settleUntil) schedule();
   }

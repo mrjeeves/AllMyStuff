@@ -573,6 +573,7 @@
     position: fixed;
     inset: var(--chat-top, 0px) 0 auto;
     height: var(--chat-height, 100dvh);
+    max-height: calc(100dvh - var(--chat-top, 0px));
     overflow: clip;
   }
   .shell.mobile-chat:global(.typing-chat) .topbar,

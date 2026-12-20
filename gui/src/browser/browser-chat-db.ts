@@ -275,14 +275,15 @@ function records(tx: IDBTransaction, space: string) {
       }
       return hits;
     },
-    async library(thread:string,tab:string,before?:number) {
-      const cursor=lines.index("arrival").openCursor(IDBKeyRange.bound([space,thread],[space,thread,before??[]],false,true),"prev");
+    async library(thread:string,tab:string,before?:number,after?:number) {
+      const range = IDBKeyRange.bound([space,thread,after ?? 0],[space,thread,before ?? []],true,true);
+      const cursor = lines.index("arrival").openCursor(range, after == null ? "prev" : "next");
       const items:ChatLine[]=[];
       for(let entry=await read(cursor);entry;entry=await read(cursor)){
         const row:Row=entry.value;
         if(!row.deleted && !row.removed && !row.withdrawn && (
           (tab==="Media" && row.attachment && (row.attachment.preview ||
-            videoMime(row.attachment.name) || /[.](png|jpe?g|gif|webp|avif|heic|heif)$/i.test(row.attachment.name))) ||
+            videoMime(row.attachment.name) || /[.](png|jpe?g|gif|webp|bmp|avif|heic|heif)$/i.test(row.attachment.name))) ||
           (tab==="Files" && row.attachment) || (tab==="Links" && /https?:\/\//i.test(row.text)) ||
           (tab==="Resources" && row.card) || (tab==="Saved" && row.bookmarked)
         )){

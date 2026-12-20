@@ -3,7 +3,8 @@
   import type { ChatLine } from "../../chat";
   import { chatVideo, fleetfilesMaterialize } from "../../tauri";
 
-  let { id, file, source, body, path }: {
+  let { id, file, source, body, path, large = false }: {
+    large?: boolean;
     id: string;
     file: NonNullable<ChatLine["attachment"]>;
     source?: string;
@@ -89,7 +90,7 @@
 </script>
 
 <!-- svelte-ignore a11y_media_has_caption (Shared files may include embedded captions, but have no separate caption track.) -->
-<video bind:this={player} controls playsinline preload="metadata"
+<video class:large bind:this={player} controls playsinline preload="metadata"
   hidden={!url || !!error || progress !== undefined} aria-label={file.name}
   onerror={failed} onloadedmetadata={()=>{if (!player.videoWidth) failed();}}></video>
 {#if progress !== undefined}
@@ -113,5 +114,6 @@
   button.secondary { font-size:.82em; padding:.24em .1em; background:none; text-decoration:underline;
     text-underline-offset:.21em; text-decoration-color:#ffffff77; border-color:transparent; }
   button:hover { background:#ffffff30; }
+  video.large { height:100%; min-height:0; max-height:none; }
   video { width:100%; min-width:0; max-height:min(48dvh,26em); background:#05050b; border-radius:.65em; }
 </style>

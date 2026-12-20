@@ -11,7 +11,8 @@
   import ChatDetails from "./ChatDetails.svelte";
   import ChatOffer from "./ChatOffer.svelte";
   import ChatResource from "./ChatResource.svelte";
-  import ChatImageViewer from "./ChatImageViewer.svelte";
+  import ChatGallery from "./ChatGallery.svelte";
+  import { ChatMedia, setChatMedia } from "../../chat-media.svelte";
   import ChatAttachment from "./ChatAttachment.svelte";
   import ChatPhotoPicker from "./ChatPhotoPicker.svelte";
   import { preparePhotos } from "../../browser/chat-photos";
@@ -22,6 +23,7 @@
   import ConnectFleet from "./ConnectFleet.svelte";
   import { chatChoices } from "../../fleet-finder";
 
+  const media = setChatMedia(new ChatMedia());
   let connecting = $state<"find" | "number" | null>(null);
   let query = $state("");
   let openDevices = $state("");
@@ -146,6 +148,7 @@
   }
   $effect(()=>{
     void key;
+    media.close();media.last="";
     resetComposer();popup=undefined;highlighted="";showLatest=false;offering=detailsOpen=false;
   });
   const lines = $derived(inbox.messages);
@@ -665,8 +668,8 @@
         {#if preparing}<small role="status">{preparing}</small>{/if}
         {#if canAttach && pending.length}
           {#if pendingImage && pending.includes(pendingImage)}
-            <ChatImageViewer name={pendingImage.name} status="Attachment preview" close={() => pendingImage = undefined}
-              src={pendingImage.preview ? "data:image/jpeg;base64,"+pendingImage.preview : "data:image/png;base64,"+pendingImage.png}/>
+            <ChatGallery close={() => pendingImage = undefined} draft={{name:pendingImage.name,
+              src:pendingImage.preview ? "data:image/jpeg;base64,"+pendingImage.preview : "data:image/png;base64,"+pendingImage.png}}/>
           {/if}
           <div class="pending">
             {#each pending as item,i}
@@ -703,6 +706,9 @@
       </footer>
       {#if current && !group}
         {#key current.key}
+          {#if media.current?.thread === current.key}
+            <ChatGallery conversation={current} close={() => media.close()}/>
+          {/if}
           {#if detailsOpen}
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
@@ -827,6 +833,11 @@
   .day{margin:.5em auto .3em;color:var(--ink-soft);font-weight:600;font-size:.88em}
   .msg{align-self:flex-start;max-width:min(78%,43em);display:flex;flex-direction:column;align-items:flex-start;gap:.22em;margin-top:.35em}
   .msg.mine{align-self:flex-end;align-items:flex-end}
+  /* The bubble normally shrink-wraps its contents. Give the expanded
+     card a definite width even when all it has is a tiny thumbnail. */
+  .msg:has(:global(.card.expanded)){width:min(100%,36em);max-width:100%}
+  .msg:has(:global(.card.expanded)) .cluster{width:100%;align-items:flex-start}
+  .msg:has(:global(.card.expanded)) .bubble{padding-inline:.6em;flex:1}
   .msg.first{margin-top:.65em}
   .msg time{margin:.08em .55em;font-size:.78em}
   .by{font-weight:650;margin:0 .55em .1em}
@@ -854,9 +865,6 @@
     button.back{display:grid}
     header,.log,footer{padding:.8em}
     .msg{max-width:90%}
-    .msg:has(:global(video)){max-width:100%;width:100%}
-    .msg:has(:global(video)) .cluster{width:100%;align-items:flex-start}
-    .msg:has(:global(video)) .bubble{padding-inline:.6em;flex:1}
     header .btn{flex:none}
   }
   @container tasks (max-width:32rem){

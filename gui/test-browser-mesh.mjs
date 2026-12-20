@@ -36,14 +36,14 @@ async function fixture(t) {
   return { host, relay, browser };
 }
 
-async function homeScreen(t, { skipSetup = true } = {}) {
+async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
   const { host, browser } = await fixture(t);
   const origin = "http://" + host;
-  const page = await browser.newPage({
+  const page = await browser.newPage(desktop ? {viewport:{width:1200,height:830}} : {
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
   });
-  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  if (!desktop) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
   await page.routeWebSocket("**/*", () => {});
   const assets = new Set();
   const server = { next: false, offline: false };
@@ -646,4 +646,118 @@ test("Chat videos play inline from the verified download and release the source 
   await button("Media").tap();
   await page.locator("article .card").filter({hasText:"Phone.MKV"}).waitFor();
   assert.deepEqual(errors, []);
+});
+
+for (const desktop of [false,true]) test("Chat gallery follows mixed media on " + (desktop ? "desktop" : "mobile"), async t => {
+  const { page, button } = await homeScreen(t, {desktop});
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.setDefaultTimeout(5000);
+  await seedTestFleet(page,true);
+  const click = element => desktop ? element.click() : element.tap();
+  await click(button("Chat"));
+  await click(page.locator(".chat .person").first());
+  const clip = await readFile(new URL("./test-fixtures/chat-colors.webm", import.meta.url));
+  const pixels = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 8; canvas.height = 4;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#016087"; ctx.fillRect(0,0,8,4);
+    ctx.fillStyle = "#34eadc"; ctx.fillRect(1,1,3,2);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const photo = name => ({name,mimeType:"image/png",buffer:Buffer.from(pixels,"base64")});
+  const chooser = page.waitForEvent("filechooser");
+  await click(button("Attach files"));
+  if (!desktop) await click(button("Choose files"));
+  await (await chooser).setFiles([photo("First.png"), {name:"Notes.txt",mimeType:"text/plain",buffer:Buffer.from("skip")},
+    {name:"Movie.webm",mimeType:"video/webm",buffer:clip}, photo("Last.png")]);
+  await button("Remove Last.png").waitFor();
+  await click(button("Send message"));
+  const thumb = page.locator(".msg .thumbnail").filter({has:page.getByAltText("Last.png")});
+  await thumb.waitFor();
+  const dialog = page.locator("dialog[open]").filter({has:page.getByRole("navigation",{name:"Gallery"})});
+  const at = name => dialog.locator("header strong").filter({hasText:name}).waitFor();
+  const previous = button("Previous media"), next = button("Next media");
+  // Hold the original just before display. The thumbnail and tracker must
+  // survive small -> medium -> gallery -> small without a second decode.
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    const wait = new Promise(resolve => window.finishPhoto = resolve);
+    window.decodes = 0;
+    HTMLImageElement.prototype.decode = async function() {
+      if (this.src.startsWith("blob:")) { window.decodes++; await wait; }
+      return decode.call(this);
+    };
+  });
+  const small = await thumb.boundingBox();
+  const thumbURL = await thumb.locator("img").getAttribute("src");
+  await click(thumb);
+  await thumb.locator(".image-progress").waitFor();
+  const medium = await thumb.boundingBox();
+  assert.ok(medium.width > small.width && medium.height > small.height, "tiny photo expands before decoding");
+  await click(thumb);
+  await at("Last.png");
+  await dialog.locator(".image-progress").waitFor();
+  assert.ok((await dialog.locator(".stage").boundingBox()).width > medium.width);
+  assert.equal(await dialog.locator(".stage img").getAttribute("src"), thumbURL);
+  await click(dialog.locator(".stage"));
+  await dialog.waitFor({state:"hidden"});
+  assert.equal(await thumb.getAttribute("aria-expanded"), "false");
+  await thumb.locator(".image-progress").waitFor();
+  await page.evaluate(() => window.finishPhoto());
+  await thumb.locator(".image-progress").waitFor({state:"hidden"});
+  const full = await thumb.locator("img").getAttribute("src");
+  assert.match(full,/^blob:/);
+  await thumb.scrollIntoViewIfNeeded();
+  const box = await thumb.boundingBox();
+  if (desktop) await thumb.dblclick();
+  else for (let i=0;i<2;i++) await page.touchscreen.tap(box.x+box.width/2, box.y+box.height/2);
+  await at("Last.png");
+  assert.equal(await dialog.locator(".stage img").getAttribute("src"), full);
+  assert.equal(await page.evaluate(()=>window.decodes),1);
+  await click(previous);
+  await at("Movie.webm");
+  await dialog.locator("video").waitFor();
+  await click(next);
+  await at("Last.png");
+  assert.equal(await dialog.locator("video").count(),0);
+  if (desktop) {
+    // At the end Chromium can blur the now-disabled Next button.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("ArrowLeft");
+    await at("Movie.webm");
+    await page.keyboard.press("ArrowLeft");
+  } else {
+    const cdp = await page.context().newCDPSession(page);
+    const swipe = async (x1,x2) => {
+      for (const [type,x] of [["touchStart",x1],["touchMove",(x1+x2)/2],["touchMove",x2],["touchEnd",x2]]) {
+        await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x,y:320}]});
+        await page.evaluate(() => new Promise(requestAnimationFrame));
+      }
+    };
+    await click(button("Zoom in"));
+    await swipe(65,325);
+    await at("Last.png");
+    await click(button("Fit"));
+    await dialog.locator("output").filter({hasText:"100%"}).waitFor();
+    await swipe(65,325);
+    await at("Movie.webm");
+    await dialog.locator("video").waitFor();
+    await swipe(65,325);
+  }
+  await at("First.png");
+  assert.ok(await previous.isDisabled());
+  await click(button("Close gallery"));
+  await click(button("Details"));
+  await click(button("Media"));
+  const tile = page.locator("article .thumbnail").filter({has:page.getByAltText("First.png")});
+  await click(tile); await click(tile);
+  await at("First.png");
+  await click(next);
+  await at("Movie.webm");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state:"hidden"});
+  assert.ok(await button("Media").isVisible());
+  assert.deepEqual(errors,[]);
 });

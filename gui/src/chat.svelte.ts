@@ -199,8 +199,8 @@ class Inbox {
   async compareKeys(device:string){
     return request<string>({action:"compare_keys",device});
   }
-  async library(thread:string,tab:string,before?:number){
-    return request<ChatLine[]>({action:"library",thread,tab,before});
+  async library(thread:string,tab:string,before?:number,after?:number){
+    return request<ChatLine[]>({action:"library",thread,tab,before,after});
   }
   async groupAction(thread:string,operation:string,device:string,fleet:string,title:string){
     await request({action:"group",thread,operation,device,fleet,title});

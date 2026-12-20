@@ -277,7 +277,7 @@
   }
 </script>
 
-<FleetOption icon="users" title="External managers"
+<FleetOption section="managers" icon="users" title="External managers"
   description={owner ? "Manage other fleets and choose who can manage yours." : "Access fleets that trust your managers."}
   bind:panel bind:open ontoggle={expanded => {
     if (!expanded) securityCode = "";

@@ -474,9 +474,23 @@
           {/if}
         </FleetOption>
     {/snippet}
+    {#snippet connectionsOption()}
+      <FleetOption section="connections" ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
+        bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
+        status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
+        {#if connectionsOpen || connectionsVisited}
+          {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
+            <FleetConnections open={connectionsOpen} {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
+          {/key}
+        {/if}
+      </FleetOption>
+    {/snippet}
     {#if browser}
       {@render claimingBlock()}
-      <div class="options">{@render fleetVenuesOption()}</div>
+      <div class="options">
+        {@render fleetVenuesOption()}
+        {@render connectionsOption()}
+      </div>
     {:else}
       <div class="options">
         <FleetOption icon="claim" title="Device claiming" description="Discover nearby devices or claim one by ID."
@@ -489,7 +503,7 @@
             <FleetManagers bind:this={managers} bind:externalGrant bind:checkingGrants />
           {/key}
         {:else}
-          <FleetOption icon="users" title="External managers" description="Manage access between fleets.">
+          <FleetOption section="managers" icon="users" title="External managers" description="Manage access between fleets.">
             <p class="hint">Waiting for the shared fleet key.</p>
           </FleetOption>
         {/if}
@@ -607,15 +621,7 @@
           {/if}
         </FleetOption>
         {@render fleetVenuesOption()}
-        <FleetOption ownerOnly icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
-          bind:open={connectionsOpen} ontoggle={open => { if (open) connectionsVisited = true; }}
-          status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
-          {#if connectionsVisited}
-            {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
-              <FleetConnections open={connectionsOpen} {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
-            {/key}
-          {/if}
-        </FleetOption>
+        {@render connectionsOption()}
       </div>
     {/if}
     {#if !browser || !app.isFleetOwner || members.length === 1}

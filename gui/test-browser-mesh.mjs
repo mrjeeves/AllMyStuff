@@ -218,6 +218,13 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await button("Manage Networking").tap();
   const fleet = page.getByRole("region", {name:"Fleet", exact:true});
   await fleet.getByText("1 of 3 online").waitFor();
+  await fleet.locator("button.identity").tap();
+  const connectionLock = settings.getByRole("button", {name:"Connection type locked"});
+  await connectionLock.getByRole("tooltip", {name:"Owners only"}).waitFor();
+  assert.ok(await connectionLock.evaluate(el => el.matches(":focus") && el.getBoundingClientRect().top >= 0));
+  await page.keyboard.press("Escape"); // dismiss the role hint
+  await page.keyboard.press("Escape");
+  await settings.waitFor({state:"hidden"});
   assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
   await openFleet();
   const locked = settings.getByRole("button", {name:"Device claiming locked"});
@@ -339,6 +346,11 @@ test("a browser owner can review Fleet switches without losing the last venue", 
   await button("Start my fleet").click();
   await button("Done").click();
   await button("Networking").click();
+  await page.getByRole("region", {name:"Fleet",exact:true}).locator("button.identity").click();
+  const section = page.locator("details[open]").filter({hasText:"Compare how devices connect"});
+  await section.getByText(/Use the desktop app on an owner device/).waitFor();
+  assert.equal(await section.getByText("Checking…").count(), 0);
+  await page.keyboard.press("Escape");
   await button("+ Add venue").click();
   await page.getByLabel("Venue name").fill("Studio");
   await page.getByLabel("Signaling relay").fill("wss://studio.example");

@@ -69,7 +69,7 @@
         {/if}
       {/snippet}
       <p>Pausing a bridge keeps other routes open. To end access, remove the grant in
-        <button onclick={() => app.openSettings("fleet")}>Fleet settings</button>.</p>
+        <button onclick={() => app.openSettings("fleet", "managers")}>Fleet settings</button>.</p>
       {#each rows as {link, network} (link.id)}
         {@const state = link.moving ? "Moving" : link.bridge === "deleted" ? "Removed"
           : link.bridge === "off" ? "Paused" : network && status.get(network) || "Checking…"}
@@ -80,7 +80,7 @@
           </header>
           <small>{links.grants.includes(link) ? "Manages us" : "We manage"} · {link.contact.fleet.slice(0,8)}</small>
           {#if link.moving}
-            <p>An owner can finish the move in <button onclick={() => app.openSettings("fleet")}>Fleet settings</button>.</p>
+            <p>An owner can finish the move in <button onclick={() => app.openSettings("fleet", "managers")}>Fleet settings</button>.</p>
           {:else}
             <ManagerBridge {link} {busy} change={refresh}/>
           {/if}

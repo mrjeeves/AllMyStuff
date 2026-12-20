@@ -99,6 +99,28 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
   await summary.getByText("0 / 3 online").waitFor();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  async function expectSection(name) {
+    const title = settings.locator("details[open] > summary").filter({hasText:name});
+    await title.waitFor();
+    await page.waitForFunction(name => {
+      const row = document.activeElement;
+      return row?.matches("summary") && row.textContent.includes(name)
+        && row.getBoundingClientRect().top >= 0 && row.getBoundingClientRect().bottom <= innerHeight;
+    }, name);
+    assert.ok(await settings.locator(".content").evaluate(el => el.scrollTop > 0));
+    await page.keyboard.press("Escape");
+    await settings.waitFor({state:"hidden"});
+  }
+  await page.setViewportSize({width: 1080, height: 560});
+  await bridges.getByRole("button", {name:"Fleet settings",exact:true}).first().click();
+  await expectSection("External managers");
+  await fleet.getByRole("button", {name:/Ring/}).click();
+  await expectSection("Connection type");
+  await fleet.getByRole("button", {name:"Fleet settings",exact:true}).click();
+  await settings.waitFor();
+  assert.equal(await settings.locator("details[open]").count(),0);
+  await page.keyboard.press("Escape");
   await summary.click();
   assert.equal(await menu.count(),0);
   await page.mouse.move(750,300);
@@ -106,6 +128,44 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   // A quick click must also cancel the pending hover.
   await page.waitForTimeout(350);
   assert.equal(await menu.count(),0);
+  assert.deepEqual(errors,[]);
+});
+
+test("mobile task lists expand one detail immediately after the selected row", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(4200);
+  await page.setViewportSize({width:390,height:750});
+  const visit = task => page.evaluate(async task => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.openTask(task);
+  }, task);
+  for (const task of ["remote","sites","terminal","sharing"]) {
+    await visit(task);
+    const share = task === "sharing";
+    const rows = page.locator(share ? "#ams-inline-sharing button.person" : ".tasks .row");
+    const panel = share ? ".panel" : ".details";
+    await rows.first().waitFor();
+    const count = await rows.count();
+    const chosen = rows.nth(count > 2 ? 1 : 0);
+    await chosen.click();
+    const below = chosen.locator("xpath=following-sibling::*[1]");
+    assert.ok(await below.evaluate((el,selector) => el.matches(selector), panel), task);
+    assert.equal(await chosen.getAttribute("aria-expanded"), "true", task);
+    if (task === "terminal") {
+      await below.getByRole("button",{name:"Open terminal"}).waitFor();
+    }
+    assert.ok(await page.locator(".tasks .viewport").evaluate(v => v.scrollWidth <= v.clientWidth + 1),task);
+    if (count > 1) {
+      await rows.last().click();
+      assert.equal(await chosen.getAttribute("aria-expanded"), "false", task);
+    }
+    await rows.last().click();
+    assert.equal(await page.locator(".tasks " + panel).count(),0,task);
+  }
+  await page.setViewportSize({width:1320,height:825});
+  await visit("remote");
+  await page.locator(".split > .details").waitFor();
+  assert.equal(await page.locator(".rows .details").count(),0);
   assert.deepEqual(errors,[]);
 });
 

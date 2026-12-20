@@ -328,14 +328,15 @@
     </header>
     {#if app.ownedFleet?.in_fleet}
       {@const type = connectionType(app.ownedFleet.topology)}
-      <div class="identity" style:--tone={type.color}>
-        <div class="diagram"><FleetDiagram mode={type.id} /></div>
-        <div>
-          <p>{fleetLabel(app.fleetName)}</p>
+      <button class="identity" style:--tone={type.color} onclick={() => app.openSettings("fleet", "connections")}>
+        <span class="diagram"><FleetDiagram mode={type.id} /></span>
+        <span class="overview">
+          <span>{fleetLabel(app.fleetName)}</span>
           <strong>{type.label}</strong>
-          <p class="online">{app.onlineFleetIds.length} of {app.ownedFleet.members.length} online</p>
-        </div>
-      </div>
+          <span class="online">{app.onlineFleetIds.length} of {app.ownedFleet.members.length} online</span>
+        </span>
+        <Icon name="next" size={18}/>
+      </button>
     {:else}
       <p>{ready ? "Claim another device to start your fleet or join an existing fleet in settings." : "Waiting for fleet information…"}</p>
     {/if}
@@ -412,7 +413,10 @@
   .wide { grid-column:1/-1; }
   .join, .fleet-overview { align-self:stretch; }
   .fleet-overview { display:flex; flex-direction:column; }
-  .identity { flex:1; }
+  .identity { flex:1; width:100%; font:inherit; color:var(--ink-soft); text-align:left; cursor:pointer; }
+  .identity .overview { min-width:0; flex:1; }
+  .identity:hover, .identity:focus-visible { color:var(--ink); border-color:var(--tone); }
+  .identity:focus-visible { outline:2px solid var(--tone); outline-offset:2px; }
   .columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.1em; align-items:start; }
   section { --color:var(--accent-ink); padding:1.2em; background:var(--surface); min-width:0;
     border:1px solid var(--line-strong); border-radius:1.1em; }

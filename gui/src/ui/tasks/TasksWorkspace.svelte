@@ -54,7 +54,8 @@
   let locations = $state<LocalFileLocation[]>([]);
   let field = $state<HTMLInputElement>();
   let viewport = $state<HTMLElement>();
-  let details = $state<HTMLElement>();
+  let taskWidth = $state(0);
+  const inline = $derived(isMobile() || (taskWidth > 0 && taskWidth <= 760));
   let quick = $state.raw<ReturnType<typeof QuickAccess>>();
   import { storage } from "../../browser/browser-health.svelte";
   import { notifications } from "../../notifications.svelte";
@@ -86,7 +87,21 @@
     page !== "remote" || filter === option || available.some(item => item.filter === option)));
   const filtered = $derived(available.filter(item => filter === "All" || item.filter === filter));
   const visible = $derived(filtered.slice(0, limit));
-  const active = $derived(visible.find(item => item.key === selected) ?? visible[0]);
+  const active = $derived(visible.find(item => item.key === selected) ?? (inline ? undefined : visible[0]));
+
+  async function selectRow(item: Item, row: HTMLButtonElement) {
+    if (inline && selected === item.key) {
+      selected = "";
+      return;
+    }
+    selected = item.key;
+    if (item.page !== "terminal") remember(item.key);
+    if (inline) {
+      // Wait until the previous panel has left the list before positioning this one.
+      await tick();
+      row.scrollIntoView({block:"start", inline:"nearest"});
+    }
+  }
   const alerts = $derived(items.filter(item => item.warning));
   const toolboxAlert = $derived.by(() => {
     const [first, ...others] = toolbox.alerts;
@@ -432,7 +447,7 @@
         <BrowserSetup workspace={app.browserWorkspace} startFleet={() => setupPage = "phone"} />
       </div>
     {:else}
-    <div class="body">
+    <div class="body" bind:clientWidth={taskWidth}>
       {#if page !== "sharing"}
       <div class="head">
         <div>
@@ -546,19 +561,23 @@
         <div class="terminals">
           {#each visible as item, i (item.key)}
             {#if item.group && visible[i-1]?.group?.key !== item.group.key}<h3>{item.group.label}</h3>{/if}
-            <button class="row" disabled={!item.open} onclick={() => go(item, true)}>
+            <button class="row" class:selected={inline && item === active}
+              aria-expanded={inline ? item === active : undefined} disabled={!inline && !item.open}
+              onclick={e => inline ? selectRow(item, e.currentTarget) : go(item, true)}>
               <span data-kind={item.kind}><Icon name="terminal" size={22} /></span>
               <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
               <small class:live={item.live}>{item.status}</small>
-              {#if item.open}<span class="open-terminal">Open ↗</span>{/if}
+              {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>
+              {:else if item.open}<span class="open-terminal">Open ↗</span>{/if}
             </button>
+            {#if inline && item === active}{@render detail(item)}{/if}
           {:else}
             <p>{query ? "No matching hosts." : "Computers with terminal access will appear here."}</p>
           {/each}
           {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
         </div>
       {:else if page === "sharing"}
-        <SharingTask initial={resolve(selected)} />
+        <SharingTask initial={resolve(selected)} {inline} />
       {:else if page === "support"}
         {#if app.browserWorkspace}
           <div class="support" class:offer={filter === "Offer"}>
@@ -569,7 +588,7 @@
           <SupportWorkspace directoryOpen />
         {/if}
       {:else}
-        <div class="split">
+        <div class="split" class:inline>
           <section class="index">
             {@render search("Search " + pages[page].toLowerCase())}
             <div class="task-filters">
@@ -586,9 +605,10 @@
                 {#if page === "remote" && filter === "All" && !query && item.subgroup && (newGroup || visible[i-1]?.subgroup !== item.subgroup)}
                   <h4>{item.subgroup === "Phones" ? "Phones & tablets" : item.subgroup}</h4>
                 {/if}
-                <button class="row" class:selected={item === active} aria-pressed={item === active}
+                <button class="row" class:selected={item === active}
+                  aria-pressed={inline ? undefined : item === active} aria-expanded={inline ? item === active : undefined}
                   class:nested={item.parent && visible.some(other => other.key === item.parent)}
-                  onclick={() => { selected = item.key; remember(item.key); if (viewport && viewport.clientWidth < 700) details?.scrollIntoView({block:"nearest"}); }}>
+                  onclick={e => selectRow(item, e.currentTarget)}>
                   {#if page === "remote" && item.node}
                     <span class="remote-art"><DeviceArt art={deviceArt(item.node)} /></span>
                   {:else}
@@ -596,7 +616,9 @@
                   {/if}
                   <span class="description"><strong>{item.title}</strong><small>{item.detail}</small></span>
                   {#if item.status}<small class:live={item.live}>{item.status}</small>{/if}
+                  {#if inline}<span class="chevron" class:expanded={item === active}><Icon name="next" size={15}/></span>{/if}
                 </button>
+                {#if inline && item === active}{@render detail(item)}{/if}
               {:else}
                 <p>{query ? "Nothing matches this search." : "Nothing here yet."}</p>
                 {#if filter !== "All" || query}
@@ -608,13 +630,7 @@
               {#if filtered.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
             </div>
           </section>
-          <!-- The first row is selected automatically. Count it only when
-               the user acts on it, including nested share controls. -->
-          <div class="details" bind:this={details} onclickcapture={e => {
-            if (active && (e.target as Element).closest("button")) remember(active.key);
-          }}>
-            {#if active}{#key active.key}<TaskDetail item={active} />{/key}{/if}
-          </div>
+          {#if !inline && active}{@render detail(active)}{/if}
         </div>
       {/if}
       {#if app.browserWorkspace && page !== "device" && page !== "networking"}
@@ -627,6 +643,14 @@
 {:else}
   {@render devices()}
 {/if}
+
+{#snippet detail(item: Item)}
+  <div class="details" class:inline onclickcapture={e => {
+    if ((e.target as Element).closest("button")) remember(item.key);
+  }}>
+    {#key item.key}<TaskDetail {item} />{/key}
+  </div>
+{/snippet}
 
 {#snippet search(placeholder: string)}
   <label class="search">
@@ -799,6 +823,12 @@
   .terminals .row { background:var(--surface); border-color:var(--line); padding:1em; margin-bottom:.5em; }
   .terminals .row:enabled:hover { border-color:var(--accent); background:var(--surface-2); }
   .terminals .row:disabled { cursor:default; }
+  .split.inline { grid-template-columns:minmax(0,1fr); gap:0; }
+  .details.inline { position:static; max-height:none; overflow:visible; margin:.35em 0 1em; }
+  .row[aria-expanded] { min-height:44px; scroll-margin-top:.55em; }
+  .row[aria-expanded=true] { border-color:var(--accent); background:var(--accent-soft); }
+  .chevron { display:flex; color:var(--ink-soft); flex:none; }
+  .chevron.expanded { color:var(--accent-ink); transform:rotate(90deg); }
   .open-terminal { font-weight:650; color:var(--accent-ink); }
   .selected { border-color:var(--accent); background:var(--accent-soft); }
   .nested { width:calc(100% - 2em); margin-left:2em; position:relative; }
@@ -808,9 +838,7 @@
   .assist { padding:1em; }
   .offer .assist { order:-1; }
   @container tasks (max-width: 50em) {
-    .below,.support,.support.offer,.split { grid-template-columns:minmax(0,1fr); }
-    .details { position:static; max-height:none; }
-    .rows { max-height:35dvh; overflow:auto; }
+    .below,.support,.support.offer { grid-template-columns:minmax(0,1fr); }
   }
   @media (max-width:800px) {
     aside.hidden { display:none; }

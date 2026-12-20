@@ -84,6 +84,11 @@
         <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
       </div>
     {/if}
+  {:else if item.page === "terminal" && node}
+    <div class="buttons">
+      <button class="btn primary" disabled={!item.open} onclick={item.open}>Open terminal</button>
+      <button class="btn small" onclick={() => app.focusNode(node.id)}>Show in Devices</button>
+    </div>
   {:else if item.page === "sites"}
     {#if app.browserWorkspace}
       {#if node && item.site?.scheme === "http"}

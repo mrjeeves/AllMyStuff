@@ -22,7 +22,7 @@
 
   const active = $derived(connectionType(topology).id);
   const links = $derived(topology?.kind === "hubs" ? topology.spoke_redundancy ?? 2 : 2);
-  const owner = $derived(app.isFleetOwner);
+  const owner = $derived(app.isFleetOwner && !app.browserWorkspace);
   let exploring = $state<Mode>();
   const selected = $derived(exploring ?? active);
   const choice = $derived(choices.find(c => c.id === selected)!);
@@ -43,7 +43,7 @@
   let history = $state.raw<Awaited<ReturnType<typeof fleetServiceProfiles>>>();
   let failed = $state(false);
   const profiles = $derived(new Map(history?.profiles.map(p => [canon(p.peer), p])));
-  const reading = $derived(!history && !failed);
+  const reading = $derived(owner && !history && !failed);
   const missing = $derived(reading ? "Checking…" : failed ? "Unavailable" : "Not yet measured");
 
   const observers = $derived(history?.selfObservers);
@@ -82,6 +82,7 @@
   const preferencesChanged = $derived(ids.some(id => mode(id) !== initial[id]));
   // A new observation must never turn a saved Hub setup into an unsaved edit.
   const hubs = $derived.by(() => {
+    if (!owner) return live;
     if (active === "hubs" && !preferencesChanged && (requested ?? links) === links) return live;
     const candidates = members.map(m => {
       const id = canon(m.device);
@@ -128,7 +129,7 @@
   const labels = $derived({
     full_mesh: linkText(full.total) + " total",
     ring: linkText(ring.total) + " total",
-    hubs: hubPreview ? linkText(hubPreview.total) + " total" : reading ? "Checking…" : "Choose hubs",
+    hubs: hubPreview ? linkText(hubPreview.total) + " total" : !owner ? "No hubs configured" : reading ? "Checking…" : "Choose hubs",
   });
   const outcome = $derived(selected === "hubs" ? "The selected hubs will forward traffic for other devices."
     : selected === "ring" ? "Devices will forward traffic for their neighbors."
@@ -323,7 +324,9 @@
         {#if showDevices}{@render deviceCards(false)}{/if}
       </details>
     {/if}
-    {#if !owner}
+    {#if app.browserWorkspace}
+      <p>Use the desktop app on an owner device to change the connection type.</p>
+    {:else if !owner}
       <p>Only a fleet owner can change the connection type.</p>
     {:else if changed}
       <div class="actions">

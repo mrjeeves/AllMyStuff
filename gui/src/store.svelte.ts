@@ -764,6 +764,7 @@ class AppStore {
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
   settingsTab = $state<SettingsTab>("fleet");
+  fleetSettingsTarget = $state<"connections" | "managers">();
   // ---- CEC Support (technician-side remote help desk) --------------
   //
   /** The technician's Agent Name — what a customer sees in the connect prompt.
@@ -9697,7 +9698,8 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  openSettings(tab: SettingsTab = "fleet") {
+  openSettings(tab: SettingsTab = "fleet", section?: "connections" | "managers") {
+    this.fleetSettingsTarget = tab === "fleet" ? section : undefined;
     if (this.browserWorkspace && tab === "always_on") {
       this.openTask("device");
       return;

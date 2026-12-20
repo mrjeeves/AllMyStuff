@@ -4,15 +4,33 @@
   import Icon from "../tasks/Icon.svelte";
 
   let {
-    icon, title, description, ownerOnly = false, status = "", warn = false, active = false,
+    icon, title, description, section, ownerOnly = false, status = "", warn = false, active = false,
     open = $bindable(false), panel = $bindable(), ontoggle, children,
   }: {
+    section?: typeof app.fleetSettingsTarget;
     icon: string; title: string; description: string | Snippet; status?: string;
     ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement;
     ontoggle?: (expanded: boolean) => void; children: Snippet;
   } = $props();
   const locked = $derived(ownerOnly ? !app.isFleetOwner : !app.canManageFleet);
   const hintId = $props.id();
+  let restricted = $state<HTMLButtonElement>();
+
+  // Consume a Networking deep link once, after the requested row is mounted.
+  // A restricted row stays locked and shows its normal role hint on focus.
+  $effect(() => {
+    if (!section || app.fleetSettingsTarget !== section) return;
+    const row = locked ? restricted : panel?.querySelector("summary");
+    if (!row) return;
+    if (!locked) open = true;
+    const frame = requestAnimationFrame(() => {
+      if (!row.isConnected || app.fleetSettingsTarget !== section) return;
+      app.fleetSettingsTarget = undefined;
+      row.focus({preventScroll:true});
+      (locked ? row : panel)?.scrollIntoView({block:"start", inline:"nearest"});
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   $effect(() => {
     if (locked && open) {
       open = false;
@@ -40,7 +58,7 @@
   <!-- Stay focusable so keyboard and touch users can discover the required roles.
        Never mount the restricted content or start its requests. -->
   <div class="restricted">
-    <button type="button" class="row" aria-label="{title} locked" aria-disabled="true" aria-describedby={hintId}
+    <button type="button" bind:this={restricted} class="row" aria-label="{title} locked" aria-disabled="true" aria-describedby={hintId}
       onclick={e => e.currentTarget.focus({preventScroll:true})}
       onkeydown={e => { if (e.key === "Escape") { e.stopPropagation(); e.currentTarget.blur(); } }}>
       {@render heading()}

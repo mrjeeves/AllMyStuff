@@ -93,10 +93,10 @@ impl Viewers {
                             .iter()
                             .any(|f| f == allmystuff_protocol::FEATURE_VIEWER_FEEDBACK)
                     });
-                    let view = self
-                        .0
-                        .entry(route_id.clone())
-                        .or_insert(Viewer { seen: now, expects_feedback });
+                    let view = self.0.entry(route_id.clone()).or_insert(Viewer {
+                        seen: now,
+                        expects_feedback,
+                    });
                     view.seen = now;
                     // A freshly started window must not inherit an older
                     // console's feedback contract when an ID is reused.
@@ -195,7 +195,9 @@ impl Mesh {
             else {
                 return;
             };
-            if viewers.0.is_empty() { return; }
+            if viewers.0.is_empty() {
+                return;
+            }
             if !daemon_lost && viewers.needs_presence(session, now) {
                 networks.clone()
             } else {
@@ -286,7 +288,12 @@ mod tests {
         }
         fn desktop(&mut self) {
             for (id, from, to, kind) in [
-                ("screen", "host-0A307:screen:3", "phone-83BFF:display-in", Display),
+                (
+                    "screen",
+                    "host-0A307:screen:3",
+                    "phone-83BFF:display-in",
+                    Display,
+                ),
                 ("sound", "host:system-audio", "phone:audio-out", Audio),
                 ("keys", "phone:keyboard-mouse", "host:control", Input),
                 ("clip", "phone:clipboard", "host:clipboard", Clipboard),
@@ -384,9 +391,30 @@ mod tests {
             host.offer("phone", id, from, to, kind, id == "call");
         }
         host.now += VIEWER_TIMEOUT;
-        host.offer("other", "another", "host:screen:3", "other:display", Display, false);
-        host.offer("phone", "app", "host:application:logs", "phone:display", Display, false);
-        host.offer("phone", "input", "phone:keyboard-mouse", "host:app-control:logs", Input, false);
+        host.offer(
+            "other",
+            "another",
+            "host:screen:3",
+            "other:display",
+            Display,
+            false,
+        );
+        host.offer(
+            "phone",
+            "app",
+            "host:application:logs",
+            "phone:display",
+            Display,
+            false,
+        );
+        host.offer(
+            "phone",
+            "input",
+            "phone:keyboard-mouse",
+            "host:app-control:logs",
+            Input,
+            false,
+        );
         assert_eq!(host.reap(false), ["clip", "keys", "screen", "sound"]);
         host.now += VIEWER_TIMEOUT;
         host.feedback("other", "another");

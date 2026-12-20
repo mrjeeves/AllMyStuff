@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialModes, plannedLinks, recommendHubs } from "./fleet-hubs.ts";
+import { initialModes, hubPlan, peerPlan, recommendHubs } from "./fleet-hubs.ts";
 
 const observed = {
   observedHours: 86, confidence: .8, availability: .99, disconnects: 2,
@@ -8,11 +8,27 @@ const observed = {
 };
 const device = (id, extra = {}) => ({ id, online: true, computer: true, mode: "auto", profile: observed, ...extra });
 
-test("planned connections include every hub pair and clamp to available hubs", () => {
-  assert.equal(plannedLinks(16, 4, 2), 30);
-  assert.equal(plannedLinks(16, 1, 2), 15);
-  assert.equal(plannedLinks(16, 16, 2), 120);
-  assert.equal(plannedLinks(16, 0, 2), 0);
+test("online link estimates count each pair once, including incoming Ring shortcuts", () => {
+  const ids = Array.from({length:16}, (_, i) => String(i));
+  assert.equal(peerPlan(ids).total, 120);
+  assert.equal(peerPlan(ids, 3).total, 32);
+  assert.equal(peerPlan(ids, 2).total, 16);
+  assert.equal(peerPlan(ids.slice(0, 4), 3).total, 6);
+  assert.equal(peerPlan([]).total, 0);
+  assert.equal(peerPlan(["solo"], 3).links.get("solo"), 0);
+  assert.equal(hubPlan(ids, ids.slice(0, 4), 2).total, 30);
+  assert.equal(hubPlan(ids, ["0"], 2).total, 15);
+  assert.equal(hubPlan(ids, ids, 2).total, 120);
+});
+
+test("assign hubs before checking presence, never counting a missing endpoint", () => {
+  const plan = hubPlan(["a","b","x","y","z","u"], ["a","b","c"], 2);
+  assert.equal(plan.available, 2);
+  assert.equal(plan.total, 8);
+  assert.deepEqual(Object.fromEntries(plan.links), {a:5,b:4,x:1,y:2,z:2,u:2});
+  const missing = hubPlan(["x","y"], ["c"], 1);
+  assert.equal(missing.total, 0);
+  assert.equal(missing.isolated, 2);
 });
 
 test("honor manual choices while keeping offline, unobserved and unsuitable peers out of Auto", () => {

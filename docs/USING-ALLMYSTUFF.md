@@ -236,8 +236,9 @@ fleet. In **Settings → Fleet → Fleet Venues**, a fleet owner can select one
 or more venues and choose **Save & reconnect**. Add new venues in **Networking**.
 Changing venues preserves membership, roles and access.
 
-**Connection type** controls which
-connections stay open. Select a diagram to explore it. Only a fleet owner
+**Connection type** controls which connections stay open. Select a diagram
+to compare estimated direct links for the devices online now. Active sessions
+and temporary fallback connections can change the actual count. Only an owner
 can apply changes.
 
 - **Full Mesh** keeps a direct connection between each pair of devices.
@@ -247,8 +248,13 @@ can apply changes.
 
 For a large fleet, choose computers that stay online. On each card, **Always**
 pins a hub, **Never** excludes it, and **Auto** lets **Use recommended hubs**
-consider it. The **Hub** badge identifies the devices in the proposed plan.
-Review the plan and choose **Apply Hub** to make it active.
+consider it. Each card shows **Will be: Hub** or **Will be: User** for the
+proposed plan. For Full Mesh and Ring, open **Connections by device** to
+see the same comparison. A hardware KVM stays next to its offline computer.
+
+Choose **Apply** and review **Implications of this change**. **Cancel** keeps
+your draft. **Continue** requests an authenticator code if required and
+applies the change. Devices may briefly reconnect.
 
 Recommendations use connection history observed on this device over the past
 week and its own Always On status. Repeated disconnects in the same hours

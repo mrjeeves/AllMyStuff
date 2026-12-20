@@ -1,3 +1,4 @@
+import { sha256 } from "@noble/hashes/sha2.js";
 import type { FleetServiceProfile } from "./tauri";
 
 export type HubMode = "auto" | "always" | "never";
@@ -25,8 +26,50 @@ export function initialModes(ids: string[], current: string[], raw: string | nul
   }));
 }
 
-export function plannedLinks(devices: number, hubs: number, perDevice: number) {
-  return hubs * (hubs - 1) / 2 + (devices - hubs) * Math.min(perDevice, hubs);
+// Count planned pairs for the same set of online devices in every preview.
+// Pinned sessions, failed links and temporary fallback routes can differ.
+export function peerPlan(online: string[], ringPreferred?: number) {
+  // MoM keeps a Ring shortcut when either endpoint prefers the other.
+  // Three preferred neighbors therefore give up to four links per device.
+  const max = Math.max(0, online.length - 1);
+  const degree = ringPreferred === undefined ? max :
+    Math.min(max, 2 * Math.ceil(Math.max(2, ringPreferred) / 2));
+  return { total: online.length * degree / 2, links: new Map(online.map(id => [id, degree])) };
+}
+
+const encoder = new TextEncoder();
+
+// Same rendezvous order as myownmesh-protocol/topology/hubs.rs. Rank the
+// configured hubs first. An offline choice is a missing link, not an automatic
+// assignment to whichever hub is still online.
+function assignedHubs(id: string, hubs: string[], count: number): string[] {
+  if (count >= hubs.length) return hubs;
+  return hubs.map(hub => {
+    const hash = sha256(encoder.encode(id + ":" + hub));
+    return { hub, score: new DataView(hash.buffer, hash.byteOffset).getBigUint64(0, true) };
+  }).sort((a, b) => a.score === b.score ? (a.hub < b.hub ? -1 : 1) : a.score > b.score ? -1 : 1)
+    .slice(0, count).map(item => item.hub);
+}
+
+export function hubPlan(online: string[], hubs: string[], perDevice: number) {
+  const configured = new Set(hubs);
+  const available = online.filter(id => configured.has(id));
+  const links = new Map(available.map(id => [id, available.length - 1]));
+  let total = available.length * (available.length - 1) / 2;
+  let isolated = 0;
+  for (const id of online) {
+    if (configured.has(id)) continue;
+    let degree = 0;
+    for (const hub of assignedHubs(id, hubs, Math.max(1, perDevice))) {
+      if (!links.has(hub)) continue;
+      links.set(hub, links.get(hub)! + 1);
+      degree++;
+    }
+    if (!degree) isolated++;
+    links.set(id, degree);
+    total += degree;
+  }
+  return { total, links, isolated, available: available.length };
 }
 
 // Only rank observed peers. A local running service is a useful fallback

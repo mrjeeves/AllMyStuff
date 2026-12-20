@@ -33,7 +33,13 @@
   </span>
   <div>
     <strong>
-      {#if nearby.length}Ready to claim{:else if local || shared.length}Looking for devices to claim<span class="dots" aria-hidden="true">...</span>{:else}Choose a mesh or use an ID{/if}
+      {#if nearby.length}
+        Ready to claim
+      {:else if local || shared.length}
+        Looking for devices to <span class="ending">claim<span class="dots" aria-hidden="true">...</span></span>
+      {:else}
+        Choose a mesh or use an ID
+      {/if}
     </strong>
     {#if nearby.length}
       <small>Review the device name before you claim it.</small>
@@ -89,11 +95,17 @@
 </details>
 
 <style>
-  .dots { display:inline-block; width:3ch; overflow:hidden; font-family:monospace; vertical-align:bottom; }
+  .ending { white-space:nowrap; }
+  /* Keep all three dots on the text baseline and reveal them without changing layout. */
+  .dots { display:inline-block; }
   @media (prefers-reduced-motion: no-preference) {
-    .dots { animation:waiting 2.4s steps(3, end) infinite; }
+    .dots { animation:waiting 2.4s step-end infinite; }
   }
-  @keyframes waiting { from { width:1ch; } to { width:4ch; } }
+  @keyframes waiting {
+    0% { clip-path:inset(0 66.667% 0 0); }
+    33.333% { clip-path:inset(0 33.333% 0 0); }
+    66.667%, 100% { clip-path:inset(0); }
+  }
   .discovery { display:flex; align-items:center; gap:1.1em; padding:1.2em; border:1px solid var(--line); border-radius:1em;
     background:linear-gradient(115deg,var(--accent-soft),var(--surface-2)); overflow-wrap:anywhere; }
   .signal { flex:none; display:grid; place-items:center; width:2.8em; height:2.8em; border-radius:50%;

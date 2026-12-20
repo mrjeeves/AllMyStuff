@@ -2,14 +2,16 @@
   import { app } from "../../store.svelte";
   import type { OwnedMember, OwnedRoster } from "../../types";
   import { canonicalNodeId as canon } from "../../device-presence";
+  import { deviceBands } from "../../fleet-grid";
   import { deviceCategory } from "../../device-map";
   import { fleetServiceProfiles } from "../../tauri";
-  import { initialModes, plannedLinks, recommendHubs, type HubMode, type HubPreferences } from "../../fleet-hubs";
+  import { initialModes, hubPlan, peerPlan, recommendHubs, type HubMode, type HubPreferences } from "../../fleet-hubs";
   import HubCard from "./HubCard.svelte";
 
-  let { topology, members, memberName, governedHubs, dirty = $bindable(false) }: {
+  let { topology, members, memberName, onlineIds, governedHubs, dirty = $bindable(false) }: {
     topology: OwnedRoster["topology"];
     members: OwnedMember[];
+    onlineIds: string[];
     memberName: (member: OwnedMember) => string;
     governedHubs: string[];
     dirty?: boolean;
@@ -17,11 +19,11 @@
 
   const choices = [
     { id: "full_mesh", label: "Full Mesh", color: "#66dbc4", summary: "Every device connects directly.",
-      detail: "Best for small fleets. Each pair keeps its own connection, so traffic takes the shortest path. More devices mean more open connections." },
+      detail: "Each device keeps a direct link to every other device. This gives small fleets short paths, but adds more connections as the fleet grows." },
     { id: "ring", label: "Ring", color: "#b9a2ff", summary: "Neighbors pass traffic along.",
-      detail: "A middle ground for growing fleets. Each device connects to nearby members in the ring and can take shortcuts. Messages may travel through another device." },
+      detail: "Devices connect to their neighbors and take shortcuts across the ring. Each device helps pass messages along, so growing fleets can keep fewer links open." },
     { id: "hubs", label: "Hub", color: "#ff80c3", summary: "Hubs form a full mesh.",
-      detail: "For larger fleets with computers that stay online. The hubs all connect to each other. Every other device connects to two hubs by default, and AMS spreads those connections across the hubs." },
+      detail: "For larger fleets with dependable computers. Hubs connect to each other and forward traffic. Each user device connects to two hubs by default." },
   ] as const;
   type Mode = typeof choices[number]["id"];
   const points = [[50,8],[86,27],[86,65],[50,84],[14,65],[14,27]];
@@ -57,8 +59,62 @@
     live.length !== hubs.length || live.some(id => !picked.has(id)) || count !== Math.min(links, live.length)
   )));
   const changed = $derived(topologyChanged || (selected === "hubs" && ids.some(id => mode(id) !== initial[id])));
+  // Coalesce presence refreshes that leave the set of online devices unchanged.
+  const onlineKey = $derived([...new Set(onlineIds)].sort().join(","));
+  const online = $derived(onlineKey ? onlineKey.split(",") : []);
+  const full = $derived(peerPlan(online));
+  const ring = $derived(peerPlan(online, topology?.kind === "ring" ? topology.n_preferred ?? 3 : 3));
+  const approved = $derived(hubPlan(online, live, links));
+  const current = $derived(active === "full_mesh" ? full : active === "ring" ? ring : approved);
+  const currentName = $derived(choices.find(c => c.id === active)!.label);
+  const hubPreview = $derived(!count ? null : !topologyChanged && active === "hubs" ? approved : hubPlan(online, hubs, count));
+  const proposal = $derived(selected === "full_mesh" ? full : selected === "ring" ? ring : hubPreview);
+  const exampleHubs = $derived(Math.min(2, online.length));
+  const exampleTotal = $derived(exampleHubs === 2 ? 1 + 2 * (online.length - 2) : 0);
+  const total = $derived(proposal?.total ?? exampleTotal);
+  const delta = $derived(total - current.total);
+  const hubWarning = $derived.by(() => {
+    if (selected !== "hubs" || !hubPreview) return "";
+    if (!hubPreview.available) return "None of the selected hubs are online. Devices may need fallback connections.";
+    if (hubPreview.isolated) return hubPreview.isolated === 1
+      ? "One device has no assigned hub online and may need a fallback connection."
+      : hubPreview.isolated + " devices have no assigned hub online and may need fallback connections.";
+    if (hubPreview.available === 1 && online.length > 1) return "Only one hub is online. If it disconnects, devices may need fallback connections.";
+    if (hubPreview.available < hubs.length) return "Some selected hubs are offline. Devices may open extra connections while they recover.";
+    return "";
+  });
+  const selfId = $derived(canon(app.localId));
+  const localLinks = $derived(current.links.get(selfId));
+  const nextLinks = $derived(proposal?.links.get(selfId));
+  const linkText = (n: number) => n.toLocaleString() + (n === 1 ? " link" : " links");
+  const labels = $derived({
+    full_mesh: linkText(full.total),
+    ring: linkText(ring.total),
+    hubs: hubPreview ? linkText(hubPreview.total) : "Example · " + linkText(exampleTotal),
+  });
+  const outcome = $derived(selected === "hubs" ? "The selected hubs will forward traffic for other devices."
+    : selected === "ring" ? "Devices will forward traffic for their neighbors."
+    : "Every pair of online devices will try to connect directly.");
+  let confirmation: HTMLDialogElement;
   let busy = $state(false);
   let reading = $state(false);
+  let showDevices = $state(false);
+  let expandedOffline = $state(false);
+  const bands = $derived.by(() => {
+    const rows = members.map(member => ({id: canon(member.device), member}))
+      .filter(({id}) => selected !== "hubs" || owner || live.includes(id));
+    const attached = new Map<string, string>();
+    for (const node of app.catalog.nodes) {
+      if (app.isKvm(node) && node.kvm?.attachedTo) attached.set(canon(node.id), canon(node.kvm.attachedTo));
+    }
+    const hosts = new Set(attached.values());
+    return deviceBands(rows, {
+      online: row => full.links.has(row.id),
+      attachedTo: row => attached.get(row.id),
+      hasKvm: row => hosts.has(row.id),
+      expanded: expandedOffline,
+    });
+  });
   let notice = $state("");
   let evidence = $state<Record<string, string>>({});
   $effect(() => { dirty = owner && changed; });
@@ -110,6 +166,11 @@
     notice = "";
     evidence = {};
   }
+  function review() {
+    if (topologyChanged) confirmation.showModal();
+    else void apply();
+  }
+
   async function apply() {
     if (busy || reading || !owner || !changed || (selected === "hubs" && !count)) return;
     const key = scope;
@@ -128,6 +189,36 @@
     finally { busy = false; }
   }
 </script>
+
+{#snippet deviceCards(configure: boolean)}
+  {#each bands as band (band.label)}
+    <section class="band" aria-label={band.label}>
+      <div class="band-heading">
+        {#if band.collapsible}
+          <button aria-expanded={!band.collapsed} onclick={() => expandedOffline = !expandedOffline}>
+            <span aria-hidden="true">{band.collapsed ? "▸" : "▾"}</span> {band.label} · {band.count}
+          </button>
+        {:else}
+          {band.label} · {band.count}
+        {/if}
+      </div>
+      {#if !band.collapsed}
+        <div class="hub-list" class:paired={band.pairAcross}>
+          {#each band.hosts as host (host[0].id)}
+            <div class="host">
+              {#each host as {id, member} (id)}
+                <HubCard device={member.device} name={memberName(member)} selected={configure && picked.has(id)}
+                  before={current.links.get(id)} after={proposal?.links.get(id)}
+                  mode={mode(id)} disabled={busy || reading} evidence={configure && owner ? evidence[id] : undefined}
+                  choose={configure && owner ? value => choose(id, value) : undefined} />
+              {/each}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/each}
+{/snippet}
 
 <div class="connections">
   <div class="choices">
@@ -162,6 +253,7 @@
         </svg>
         <strong>{item.label}</strong>
         <span>{item.summary}</span>
+        <b class="estimate">{labels[item.id]}</b>
         <small>{item.id === active ? "✓ In use" : exploring === item.id ? "Preview" : "Click to learn more"}</small>
       </button>
     {/each}
@@ -169,14 +261,34 @@
   <div class="explanation" style:--tone={choice.color}>
     <h4>{choice.label}</h4>
     <p>{choice.detail}</p>
-    {#if selected !== "full_mesh"}
-      <p>When a preferred connection fails, devices can try more peers until the usual path recovers. Access permissions stay the same.</p>
-    {/if}
+    <section class="impact" aria-label="Connection impact">
+      <header>
+        <h4>Impact on {online.length} online {online.length === 1 ? "device" : "devices"}</h4>
+        {#if online.length > 1 && proposal && !hubWarning}
+          <b class="difference">{delta === 0 ? "Same link count" : Math.abs(delta).toLocaleString() + (delta < 0 ? " fewer" : " more")}</b>
+        {/if}
+      </header>
+      <div class="comparison">
+        <div><span>Now · {currentName}</span><strong>{linkText(current.total)}</strong></div>
+        <span aria-hidden="true">→</span>
+        <div><span>{proposal ? "Preview · " + choice.label : "Example · " + exampleHubs + (exampleHubs === 1 ? " hub" : " hubs")}</span><strong>{linkText(total)}</strong></div>
+      </div>
+      {#if online.length < 2}
+        <p>At least two devices need to be online to connect.</p>
+      {:else if !proposal}
+        <p>Choose hubs below to replace this two-hub example with your plan.</p>
+      {:else if localLinks !== undefined && nextLinks !== undefined}
+        <p class="local-impact">This device · {localLinks} → {linkText(nextLinks)}
+          <span>Will be: <b>{selected === "hubs" && picked.has(selfId) ? "Hub" : "User"}</b></span></p>
+      {/if}
+      {#if hubWarning}<p class="warn">{hubWarning}</p>{/if}
+      <p class="note">Estimates for online devices. Active sessions and fallback routes can add links.</p>
+    </section>
     {#if selected === "hubs"}
       <div class="plan">
         <div>
           <h4>{owner ? "Choose hubs" : "Current hubs"}</h4>
-          <p>{hubs.length} of {ids.length} devices{#if count} · {plannedLinks(ids.length, hubs.length, count)} planned connections{/if}</p>
+          <p>{hubs.length} selected · {hubPreview?.available ?? 0} online</p>
         </div>
         {#if owner}
           <button class="btn small" disabled={busy || reading} onclick={recommend}>
@@ -188,20 +300,11 @@
         <p>Choose Auto for recommendations, Always to pin a hub, or Never to exclude it.</p>
         {#if notice}<p role="status">{notice}</p>{/if}
       {/if}
-      <div class="hub-list">
-        {#each members.filter(m => owner || live.includes(canon(m.device))) as m (m.device)}
-          {@const id = canon(m.device)}
-          <HubCard device={m.device} name={memberName(m)} selected={picked.has(id)}
-            mode={mode(id)} disabled={busy || reading} evidence={owner ? evidence[id] : undefined}
-            choose={owner ? value => choose(id, value) : undefined} />
-        {/each}
-      </div>
+      {@render deviceCards(true)}
       {#if !count}
         <p>{owner ? "Select Always on a device or use recommended hubs to start." : "No hubs configured."}</p>
       {:else}
-        {#if hubs.length === 1}
-          <p class="warn">Only one hub selected. Choose another for a backup.</p>
-        {:else if hubs.length === ids.length}
+        {#if hubs.length === ids.length}
           <p class="warn">Every device is a hub. Full Mesh gives you the same connections.</p>
         {/if}
         <details class="advanced">
@@ -215,17 +318,41 @@
           <p>More links give devices additional paths if a hub goes offline.</p>
         </details>
       {/if}
+    {:else}
+      <details class="breakdown" bind:open={showDevices}>
+        <summary>Connections by device</summary>
+        {#if showDevices}{@render deviceCards(false)}{/if}
+      </details>
     {/if}
     {#if !owner}
       <p>Only a fleet owner can change the connection type.</p>
     {:else if changed}
       <div class="actions">
-        <button class="btn small primary" disabled={busy || reading || (selected === "hubs" && !count)} onclick={apply}>{topologyChanged ? "Apply " + choice.label : "Save preferences"}</button>
+        <button class="btn small primary" disabled={busy || reading || (selected === "hubs" && !count)} onclick={review}>{topologyChanged ? "Apply " + choice.label : "Save preferences"}</button>
         <button class="btn small" disabled={busy || reading} onclick={cancel}>Cancel</button>
       </div>
     {/if}
   </div>
 </div>
+
+<dialog bind:this={confirmation} aria-labelledby="implications-title" aria-describedby="implications"
+  onkeydown={event => event.stopPropagation()}>
+  <h2 id="implications-title">Implications of this change</h2>
+  <div id="implications">
+    <strong>{selected === active ? "Update hub connections" : currentName + " → " + choice.label}</strong>
+    <p>{online.length} online {online.length === 1 ? "device" : "devices"} · {current.total} → {linkText(total)} estimated</p>
+    {#if selected === "hubs"}
+      <p>{hubs.length} {hubs.length === 1 ? "hub" : "hubs"} selected · {count} per user device</p>
+    {/if}
+    <p>{outcome} Connections may briefly drop while devices reconnect. Roles and access stay the same.</p>
+    {#if hubWarning}<p class="warn">{hubWarning}</p>{/if}
+  </div>
+  <footer>
+    <button class="btn" onclick={() => confirmation.close()}>Cancel</button>
+    <button class="btn primary" disabled={!topologyChanged || !owner || busy || reading || !proposal}
+      onclick={() => { confirmation.close(); void apply(); }}>Continue</button>
+  </footer>
+</dialog>
 
 <style>
   .connections { container-type:inline-size; }
@@ -239,6 +366,30 @@
   svg { width:100%; height:4.65rem; color:var(--tone); margin-bottom:.2rem; }
   span, p, label { color:var(--ink-soft); font-size:.88rem; line-height:1.45; }
   small { color:var(--tone); font-size:.8rem; margin-top:auto; font-weight:600; padding-top:.25rem; }
+  .estimate { font-size:.9rem; line-height:1.25; font-variant-numeric:tabular-nums; }
+  .impact { margin-top:.85rem; padding:.8rem .95rem; background:var(--surface); border:1px solid var(--line);
+    border-radius:.85rem; font-variant-numeric:tabular-nums; }
+  .impact header, .local-impact, footer { display:flex; align-items:center; justify-content:space-between; gap:.4rem; flex-wrap:wrap; }
+  .impact h4 { font-size:.9rem; }
+  .difference { font-size:.8rem; color:var(--tone); }
+  .comparison { display:grid; grid-template-columns:1fr auto 1fr; gap:.8rem; align-items:center; margin:.65rem 0; }
+  .comparison div { display:grid; gap:.15rem; }
+  .comparison div:last-child { text-align:right; color:var(--tone); }
+  .comparison strong { font-size:1.35rem; line-height:1.2; }
+  .comparison span, .local-impact span { font-size:.8rem; }
+  .comparison > span { font-size:1.25rem; }
+  .local-impact { border-top:1px solid var(--line); padding-top:.5rem; color:var(--ink); }
+  .local-impact b { color:var(--tone); }
+  .note { font-size:.76rem; }
+  .breakdown { margin-top:.8rem; }
+  dialog { color:var(--ink); background:var(--surface); width:min(26rem,calc(100vw - 2rem)); max-height:90dvh;
+    padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem; box-sizing:border-box;
+    box-shadow:0 24px 70px #0007; }
+  dialog::backdrop { background:#050411ac; }
+  dialog h2 { font-size:1.1rem; line-height:1.25; margin:0 0 1rem; }
+  dialog strong { color:var(--accent-ink); }
+  dialog p { margin:.55rem 0 0; }
+  footer { justify-content:flex-end; gap:.55rem; margin-top:1.2rem; }
   .explanation { margin-top:1rem; padding-left:1rem; border-left:2px solid var(--tone); }
   h4, p { margin:0; }
   p { margin-top:.32rem; }
@@ -249,6 +400,14 @@
   .plan p { margin-top:.15rem; }
   p[role=status] { color:var(--ink); }
   .warn { color:var(--warn); }
+  .band { margin-top:.85rem; }
+  .band-heading { display:flex; gap:.6rem; align-items:center; color:var(--ink-soft); font-size:.82rem; font-weight:650; }
+  .band-heading::after { content:""; flex:1; height:1px; background:var(--line); }
+  .band-heading button { background:none; border:0; color:inherit; font:inherit; cursor:pointer; padding:.3rem 0; }
+  .band-heading button:hover { color:var(--accent-ink); }
+  .host { display:contents; }
+  .paired .host { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.55rem; grid-column:1/-1; }
+  @container (max-width: 28rem) { .paired .host { grid-template-columns:1fr; } }
   .hub-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,12.3rem),1fr)); gap:.55rem; margin:.75rem 0; }
   .advanced { margin-top:.8rem; }
   summary { cursor:pointer; color:var(--ink-soft); font-size:.84rem; }
@@ -257,7 +416,10 @@
   @container (max-width: 28rem) {
     .choices { grid-template-columns:1fr; }
     .mode { display:grid; grid-template-columns:3.65rem 1fr; gap:.18rem .85rem; text-align:left; padding:.7rem; }
-    svg { grid-row:1/4; height:3.4rem; }
+    svg { grid-row:1/5; height:3.4rem; }
+    .impact { padding:.7rem; }
+    .comparison { gap:.32rem; }
+    .comparison strong { font-size:1.12rem; }
     small { padding-top:0; }
   }
 </style>

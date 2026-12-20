@@ -6,9 +6,10 @@
   import DeviceCardFace from "../DeviceCardFace.svelte";
   import Icon from "../tasks/Icon.svelte";
 
-  let { device, name, selected, mode, disabled, choose, evidence }: {
+  let { device, name, selected, mode, disabled, choose, evidence, before, after }: {
     device: string; name: string; selected: boolean; mode: HubMode; disabled: boolean;
     choose?: (value: HubMode) => void; evidence?: string;
+    before?: number; after?: number;
   } = $props();
   const group = $props.id();
   const options = [
@@ -28,8 +29,11 @@
   <DeviceCardFace label={name} {online} {art} needsTurn={node?.needsTurn}
     subtitle={self ? "This device" : kvm ? "Hardware KVM" : systemLabel(node?.summary?.os) || "Device"}
     role={app.fleetRoleOf(device) ?? "member"}>
-    {#if selected}<span class="tag"><Icon name="mesh" size={13}/>Hub</span>{/if}
+    <span class="outcome">Will be: <strong>{selected ? "Hub" : "User"}</strong></span>
   </DeviceCardFace>
+  {#if before !== undefined && after !== undefined}
+    <div class="link-count">Direct links <b>{before} → {after}</b></div>
+  {/if}
   {#if evidence}<small>{evidence}</small>{/if}
   {#if choose}
     <fieldset {disabled} aria-label={"Hub preference for " + name}>
@@ -53,8 +57,12 @@
   .offline { background:#141321; }
   .tinted { background:linear-gradient(110deg,color-mix(in srgb,var(--tint) 18%,var(--surface)),var(--surface-2)); }
   .selected { border-color:color-mix(in srgb,var(--accent) 64%,var(--line)); }
-  .tag { display:flex; align-items:center; gap:.24rem; margin-left:auto; color:var(--accent-ink);
-    background:var(--accent-soft); font-size:.73rem; font-weight:650; border-radius:1rem; padding:.14rem .43rem; }
+  .outcome { margin-left:auto; flex:none; color:var(--ink-soft); font-size:.7rem; text-align:center; line-height:1.25; }
+  .outcome strong { display:block; margin-top:.12rem; padding:.12rem .47rem; border-radius:1rem;
+    font-size:.76rem; color:#c7bdff; background:#a892ff20; }
+  .selected .outcome strong { color:var(--accent-ink); background:var(--accent-soft); }
+  .link-count { display:flex; justify-content:space-between; color:var(--ink-soft); font-size:.75rem; }
+  .link-count b { color:var(--ink); font-variant-numeric:tabular-nums; }
   small { color:var(--ink-soft); line-height:1.35; font-size:.74rem; }
   fieldset { margin:auto 0 0; min-width:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.2rem;
     padding:3px; border-radius:.67rem; background:var(--surface); border:1px solid var(--line); }

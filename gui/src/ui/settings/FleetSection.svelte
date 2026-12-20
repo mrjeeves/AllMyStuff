@@ -234,6 +234,7 @@
   let search = $state("");
   let managing = $state("");
   let rosterOpen = $state(false);
+  let connectionsVisited = $state(false);
   // ClaimFleet checks remote destinations on mount. Defer that work but
   // preserve an in-progress ID or a pending review across collapses.
   let claimVisited = $state(false);
@@ -243,7 +244,8 @@
   function online(id: string) {
     return app.isMe(id) ? app.backendConnected : !!app.machineByAnyId(id)?.online;
   }
-  const connected = $derived(members.filter(member => online(member.device)).length);
+  const onlineIds = $derived(members.filter(member => online(member.device)).map(m => canonicalNodeId(m.device)));
+  const connected = $derived(onlineIds.length);
   const conflict = $derived(managed && app.fleetMfaEnrolled);
   const security = $derived(!hasKey ? "Waiting for key" : conflict ? "Review access" :
     mfaEnrollResult ? "Save codes" : app.fleetExternallyManaged === null ? "Check status" :
@@ -594,10 +596,13 @@
           {/if}
         </FleetOption>
         <FleetOption icon="mesh" title="Connection type" description="Compare how devices connect across your fleet."
+          ontoggle={open => { if (open) connectionsVisited = true; }}
           status={connectionDirty ? "Unsaved" : governedHubs.length ? "Hub" : topology?.kind === "ring" ? "Ring" : "Full Mesh"} warn={connectionDirty}>
-          {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
-            <FleetConnections {memberName} {members} {topology} {governedHubs} bind:dirty={connectionDirty} />
-          {/key}
+          {#if connectionsVisited}
+            {#key [app.localId, fleet?.network_id, app.isFleetOwner].join(":")}
+              <FleetConnections {memberName} {members} {onlineIds} {topology} {governedHubs} bind:dirty={connectionDirty} />
+            {/key}
+          {/if}
         </FleetOption>
       </div>
     {/if}

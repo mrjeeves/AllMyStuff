@@ -77,6 +77,53 @@ test("Fleet Venues keeps multiple choices together and reconnects only on save",
   assert.deepEqual(errors,[]);
 });
 
+test("Connection previews group KVMs with offline hosts and count only online endpoints", async t => {
+  const {page, errors} = await desktopDemo(t);
+  page.setDefaultTimeout(6500);
+  await page.getByRole("button", {name:"Settings", exact:true}).first().click();
+  const settings = page.getByRole("dialog", {name:"Settings"});
+  await settings.getByRole("button", {name:"Fleet", exact:true}).click();
+  await page.evaluate(async () => {
+    const {app} = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+    app.catalog.nodes.find(n => n.id === "desk").online = false;
+    app.ownedFleet.members.push(...[1,2,3,4].map(n => ({device:"away"+n,label:"Away "+n,role:"member"})));
+  });
+  const section = settings.locator(".connections");
+  await settings.locator("summary").filter({hasText:"Connection type"}).click();
+  await section.locator(".mode").filter({hasText:"Hub"}).click();
+  const impact = section.locator(".impact");
+  await impact.getByText("Impact on 4 online devices").waitFor();
+  assert.equal(await section.locator(".band").count(), 3);
+  const pair = section.locator(".paired .hub-device");
+  assert.equal(await pair.count(),2);
+  assert.match(await pair.first().innerText(), /^Desk PC/);
+  assert.match(await pair.last().innerText(), /^KVM-Desk PC/);
+  const offline = section.getByRole("button", {name:/Offline · 4/});
+  assert.equal(await offline.getAttribute("aria-expanded"),"false");
+  await offline.click();
+  assert.equal(await section.locator(".hub-device").count(),9);
+  const computers = section.locator(".band").first().locator(".hub-device");
+  await computers.first().getByRole("radio",{name:"Always"}).check();
+  await computers.nth(1).getByRole("radio",{name:"Always"}).check();
+  assert.equal(await computers.first().locator(".outcome").innerText().then(s => s.replace(/\s+/g," ")), "Will be: Hub");
+  assert.match(await pair.last().locator(".outcome").innerText(), /Will be:\s+User/);
+  assert.match(await impact.locator(".comparison").innerText(), /6 links[\s\S]*5 links/);
+  await page.setViewportSize({width:390,height:844});
+  const a = await pair.first().boundingBox(), b = await pair.last().boundingBox();
+  assert.ok(a.x === b.x && b.y >= a.y + a.height);
+  await page.evaluate(async () => { (await import("/src/store.svelte.ts")).app.catalog.nodes.find(n => n.id === "desk").online = true; });
+  await impact.getByText("Impact on 5 online devices").waitFor();
+  assert.equal(await pair.count(),0);
+  assert.match(await impact.locator(".comparison").innerText(), /10 links[\s\S]*7 links/);
+  await section.locator(".mode").filter({hasText:"Ring"}).click();
+  await section.getByText("Connections by device").click();
+  await section.locator(".outcome strong").first().waitFor();
+  assert.equal(await section.locator(".outcome strong").filter({hasText:"User"}).count(),9);
+  assert.equal(await section.getByRole("radio").count(),0);
+  assert.deepEqual(errors,[]);
+});
+
 test("Hub choices stay local until approval and re-open with the approved plan", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(7000);
@@ -106,12 +153,22 @@ test("Hub choices stay local until approval and re-open with the approved plan",
   await cards.first().getByText("Hub", {exact:true}).waitFor();
   assert.equal(await settings.locator(".hub-device.selected").count(), 2);
   const apply = settings.getByRole("button", {name:"Apply Hub"});
+  const review = page.getByRole("dialog", {name:"Implications of this change"});
+  const proceed = review.getByRole("button", {name:"Continue",exact:true});
   const approval = page.locator(".scrim").filter({has: page.getByPlaceholder("6-digit code or a recovery code")}).last();
   const saved = () => page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("allmystuff.hubs.v1.")));
   await apply.click();
+  await review.getByText("Full Mesh → Hub").waitFor();
+  assert.equal(await approval.count(),0);
+  await review.getByRole("button", {name:"Cancel",exact:true}).click();
+  assert.equal(await saved(),false);
+  assert.equal(await settings.locator(".hub-device.selected").count(),2);
+  await apply.click();
+  await proceed.click();
   await approval.getByRole("button", {name:"Cancel",exact:true}).click();
   assert.equal(await saved(),false);
   await apply.click();
+  await proceed.click();
   // The demo has no node. Simulate the next signed roster after the prompt.
   await approval.getByRole("textbox").fill("123456");
   await approval.getByRole("button", {name:"Confirm",exact:true}).click();
@@ -182,8 +239,13 @@ test("Fleet settings keep the overview light and expose only the current role's 
   await settings.locator("code.revealed").waitFor({state:"detached"});
   await option("Connection type").click();
   await option("Fleet Venues").waitFor();
+  await settings.locator(".connections .mode").first().waitFor();
   assert.equal(await settings.locator(".connections .mode").count(), 3);
   await settings.locator(".mode").filter({hasText:"Ring"}).click();
+  await settings.getByRole("button", {name:"Apply Ring"}).click();
+  await page.getByRole("dialog", {name:"Implications of this change"}).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", {name:"Implications of this change"}).waitFor({state:"hidden"});
   await settings.getByRole("button", {name:"Apply Ring"}).waitFor();
   await settings.locator(".connections .actions").getByText("Cancel").click();
   await settings.locator(".mode").filter({hasText:"Hub"}).click();
@@ -263,6 +325,23 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
   const guide = page.getByRole("dialog", {name:"Link another computer"});
   await guide.getByText("Looking for devices to claim").waitFor();
   await guide.getByText("Local network").waitFor();
+  // The waiting dots used to wrap vertically when the animation narrowed their box.
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  const dots = guide.locator(".discovery .dots");
+  const phases = await dots.evaluate(el => {
+    const animation = el.getAnimations()[0];
+    animation.pause();
+    return [0.1, 0.5, 0.9].map(fraction => {
+      animation.currentTime = fraction * animation.effect.getTiming().duration;
+      const {x,y,width,height} = el.getBoundingClientRect();
+      return {box:[x,y,width,height], clip:getComputedStyle(el).clipPath};
+    });
+  });
+  assert.deepEqual(phases[0].box, phases[1].box);
+  assert.deepEqual(phases[0].box, phases[2].box);
+  assert.equal(new Set(phases.map(p => p.clip)).size, 3);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  assert.equal(await dots.evaluate(el => getComputedStyle(el).clipPath), "none");
   assert.equal(await page.locator("#fleet-owner-name").count(), 0);
   await guide.getByText("Use a remote claim ID").click();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();

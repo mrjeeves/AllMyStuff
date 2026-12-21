@@ -415,7 +415,9 @@ async fn launch_app_view(
         "support" => ("Support", AUMID_CEC),
         "terminal" => ("Terminal", AUMID_TERMINAL),
         "userApp" => ("User app", "works.allmystuff.apps"),
-        "home" | "apps" | "devices" | "sharing" | "networking" | "device" => ("", ""),
+        "home" | "apps" | "devices" | "sharing" | "networking" | "device" | "agents" | "security" => {
+            ("", "")
+        }
         _ => return Err("Unknown app".into()),
     };
     let mut label = format!("ams-app-{page}");

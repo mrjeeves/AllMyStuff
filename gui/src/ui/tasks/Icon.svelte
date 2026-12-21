@@ -17,6 +17,7 @@
     users: "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M16 3.5a4 4 0 0 1 0 7.5 M17 14q5 .5 5 7",
     home: "M3 11l9-8 9 8v10h-6v-7H9v7H3z",
     apps: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    trash: "M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
     bell: "M18 9a6 6 0 1 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8M10 20a2.5 2.5 0 0 0 4 0M12 2v1",
     rooms: "M3 4h18v13H9l-6 4z M7 9h10 M7 13h6",
     terminal: "M2 4h20v16H2z M6 9l3 3-3 3m6 0h5",

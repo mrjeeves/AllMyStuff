@@ -3,7 +3,7 @@
   import { takePhoto } from "../../browser/chat-photos";
   import Icon from "./Icon.svelte";
 
-  let { selected }: { selected: (files: File[], photos: boolean) => Promise<void> } = $props();
+  let { selected, shareApp }: { shareApp?:()=>void; selected: (files: File[], photos: boolean) => Promise<void> } = $props();
   let dialog: HTMLDialogElement;
   let library: HTMLInputElement, files: HTMLInputElement, native: HTMLInputElement;
   let video = $state<HTMLVideoElement>();
@@ -114,6 +114,9 @@
       </button>
       <button onclick={() => choose(library)}><Icon name="photos" size={21}/>Photos and videos</button>
       <button onclick={() => choose(files)}><Icon name="files" size={21}/>Choose files</button>
+      {#if shareApp}
+        <button onclick={()=>{close();shareApp?.()}}><Icon name="apps" size={21}/>Share app</button>
+      {/if}
       <button class="cancel" onclick={close}>Cancel</button>
     </div>
   {/if}

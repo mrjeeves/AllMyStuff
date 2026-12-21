@@ -164,16 +164,19 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   server.offline = false;
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
-  const rail = page.getByRole("navigation", { name: "Settings sections" });
-  assert.equal(await rail.getByRole("button").count(), 10);
-  await rail.getByRole("button", { name: "Danger Zone" }).click();
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  await button("Settings menu").click();
+  assert.equal(await sections.getByRole("button").count(), 9);
+  await sections.getByRole("button", { name: "Danger Zone" }).click();
   await page.getByText("Purge Apps tombstones", {exact:true}).waitFor();
   assert.equal(await page.getByText("Factory reset",{exact:true}).count(),0);
-  await rail.getByRole("button", { name: "This Device", exact:true }).click();
-  assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"),"This Device");
-  await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
-  assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
-  await rail.getByRole("button", { name: "Updates" }).click();
+  await button("Settings menu").click();
+  await sections.getByRole("button", { name: "This Device", exact:true }).click();
+  await button("Settings menu").click();
+  assert.equal(await sections.locator(".tab[aria-current]").getAttribute("aria-label"),"This Device");
+  await sections.getByRole("button", { name: "Apps", exact: true }).waitFor();
+  assert.ok(await sections.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await sections.getByRole("button", { name: "Updates" }).click();
   await page.getByText("You’re on the latest browser build.").waitFor();
   assert.equal(page.url(), origin + "/app/");
   assert.deepEqual(await saved(), before);
@@ -181,7 +184,8 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
     "ams-chat-v2.js", "ams-chat-v2_bg.wasm"]) assert.ok(assets.has(file), file);
 
   // Use the same settings form as desktop, with the browser's signed roster.
-  await rail.getByRole("button", { name: "Fleet" }).click();
+  await button("Settings menu").click();
+  await sections.getByRole("button", { name: "Fleet" }).click();
   await page.locator("#new-fleet-owner").fill("Sample");
   await button("Start fleet").click();
   await page.locator("#fleet-owner-name").waitFor();
@@ -200,7 +204,8 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
   await button("Settings").click();
-  await rail.getByRole("button", { name: "Fleet" }).click();
+  await button("Settings menu").click();
+  await sections.getByRole("button", { name: "Fleet" }).click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
@@ -246,6 +251,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   const settings = page.getByRole("region", {name:"Settings"});
   async function openFleet() {
     await button("Settings").click();
+    await button("Settings menu").click();
     await settings.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Fleet"}).click();
     await settings.getByText("3 devices in your fleet", {exact:true}).click();
     await settings.locator(".members li").first().waitFor();
@@ -441,6 +447,37 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
   await guide.getByText("Looking for devices to claim").waitFor();
   await guide.getByRole("textbox", {name:"Remote claim ID"}).waitFor();
   await button("Close setup").click();
+});
+
+test("phone Chat sends local app shortcuts without installing or granting access", async t => {
+  const {page,button}=await homeScreen(t);
+  page.setDefaultTimeout(8000);
+  await seedTestFleet(page,true);
+  await button("Chat").tap();
+  await page.locator(".chat .person").first().tap();
+  const picker = page.getByRole("dialog",{name:"Add to message"});
+  const share = page.getByRole("dialog",{name:"Share app",exact:true});
+  for(const name of ["Remote control", "Settings"]){
+    await button("Attach files").tap();
+    await picker.getByRole("button",{name:"Photos and videos"}).waitFor();
+    await picker.getByRole("button",{name:"Share app"}).tap();
+    await share.getByRole("button",{name, exact:true}).tap();
+    if(name==="Settings") await share.getByLabel("Open at").selectOption("fleet");
+    await button("Send to Chat").tap();
+    await share.waitFor({state:"hidden"});
+    await button(name==="Settings"?"Open Settings › Fleet":"Open Remote control").waitFor();
+  }
+  await button("Open Remote control").tap();
+  await page.locator(".app-title strong").filter({hasText:"Remote control"}).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(),0);
+  await page.locator(".app-title").getByRole("button",{name:"Back"}).tap();
+  await button("Open Settings › Fleet").tap();
+  await page.locator(".panel header strong").filter({hasText:"Fleet"}).waitFor();
+  await button("Back").tap();
+  await button("Open Remote control").waitFor();
+  await button("Send an AllMyStuff resource").tap();
+  await button("App").tap();
+  await share.getByText("Built-in shortcuts").waitFor();
 });
 
 test("Chat fills the Home Screen again after switching apps with the keyboard up", async t => {

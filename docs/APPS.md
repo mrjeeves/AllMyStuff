@@ -11,12 +11,13 @@ its layout allows.
 
 **Quick launch** starts with **Chat**, **Devices**, **Settings**, **Remote control**
 and **Support**. The page indicator stays above the shortcuts even with one page.
-Open the menu to the left of **Home** for **Install app**, **Create app** and **Share app**.
+Open the top-right menu beside **Add device** for **Install app**, **Create app** and **Share app**.
 The same menu has **Arrange**, **Add widget**, **New group**
 and **Background**.
 
-**Settings** opens to **This Device**, followed by **Fleet**. Use the menu
-button or pull the icon strip to see section names. Open **Settings → Apps**
+**Settings** opens to **This Device**. Choose a panel from the labeled sidebar
+on desktop. On phones and in narrow windows, use the top-right menu or tap
+**Settings** in the breadcrumb. Open **Settings → Apps**
 to browse **Quick launch**, **Home**, your launcher groups and any remaining
 **User apps**. Each app has its own preferences, including **Agents**, **Chat**
 and **Performance**. On computers, find **Auto-Hide Mouse** in **Remote control**. Use **Back** to return. The header opens **Networking**, **Notifications**
@@ -32,6 +33,55 @@ and leaves saved data and service grants in place. Revoke access in **Sharing**.
 
 Use the pink **Add device** button above the grid to connect another device.
 In a short window, use the search button beside the pager to reveal search.
+
+### Saved layouts
+
+Choose **Home menu → Layouts → Save current layout**. Give it a name such
+as Studio or Travel. This device switches to the new copy. Pick another
+layout to make it the default on this device only. Everyone who chooses the
+same layout sees its app order, groups, widgets, Quick launch and background
+change together. Installations, permissions and app data are separate from
+layout choices. Use the pencil to rename a saved layout or the trash icon to
+delete it for everyone. Devices using a deleted layout return to **Home**.
+
+### Share a built-in shortcut
+
+In Chat, select the sharing button and choose **App**. On a phone, you can
+also choose **Share app** from the paperclip. Choose a built-in app or
+**Settings** and a destination, then **Send to Chat**. The recipient opens
+that screen on their own device. A Remote control shortcut opens their
+computer list. Starting a connection or granting access is a separate step.
+Older clients show the shortcut as text. An installed user app uses its
+usual invitation and permission review.
+
+### Security
+
+Open **Security → Set up PIN**. Owners and managers can set a fleet PIN of
+4 to 12 digits. Download the recovery file and select the saved file to
+confirm it before the PIN takes effect. Keep it somewhere private. Anyone
+with it can unlock AMS. A replacement PIN creates a new recovery file.
+
+The default is 30 minutes since your last action in an AMS window on this
+device. Screen sleep and switching apps do not trigger a lock. To change the
+delay or turn it off, open **Settings → Apps → Security**. You can also
+change the number of tries and lockout duration. **Lock now** works even
+with automatic locking off. A valid recovery file can unlock the device
+during a lockout. This protects AMS windows on updated clients. It leaves
+the operating system, background services and external programs running.
+
+Choose a failed unlock in **Notifications** to inspect it in **Security**.
+Reports include the time, device, lockout and connection or Support activity
+visible to AMS. The latest 16 reports per device sync through the fleet.
+Offline reports sync when the device reconnects.
+
+Screen and camera stills are optional. When requested, a dot on Security
+and an item in **Needs attention** tell you which local sources need setup.
+With everyone’s consent, choose **Allow screen** or **Allow camera** in
+Security or its app settings. Sources stay live in the approving window
+until stopped or closed. A failed attempt can sample the selected screen
+and up to three cameras. Larger stills stay on that device. Small previews
+go to fleet members. No permission prompt appears at unlock. If the system
+cannot supply a source, the report still works without it.
 
 ### Quick access widgets
 
@@ -59,8 +109,7 @@ Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. The starter **Tools** group contains
-**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**
-and **Agents** launch from the grid. Custom groups and
+**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**, **Agents** and **Security** launch from the grid. Custom groups and
 saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
@@ -325,7 +374,7 @@ in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
-Open the menu to the left of **Home** and choose **Arrange**. Tap an app or
+Open the top-right Home menu and choose **Arrange**. Tap an app or
 group. Its name and **Cancel** appear in the header. The pager shows
 where you can move it. Tap a destination, using the arrows to change
 pages if needed. You can also drag an icon and hold it at the edge of the

@@ -53,6 +53,27 @@ enum Message {
     },
 }
 
+const SECURITY_POLICY: &str = ":security/policy";
+const INCIDENT: &str = ":security/failure/";
+
+// The transport authenticates the peer. A forwarded canvas stamp by itself
+// cannot authorize a PIN change or attribute an incident to another device.
+fn security_allowed(id: &str, actor: &str, peer: &str, manager: bool) -> bool {
+    if id == SECURITY_POLICY {
+        return manager;
+    }
+    if let Some(path) = id.strip_prefix(INCIDENT) {
+        return path.split_once('/').is_some_and(|(source, slot)| {
+            source == actor
+                && (manager || source == peer)
+                && slot
+                    .parse::<u8>()
+                    .is_ok_and(|n| n < 16 && slot == n.to_string())
+        });
+    }
+    true
+}
+
 const MAX_SAFE: u64 = 1 << 53;
 
 impl Mesh {
@@ -70,6 +91,19 @@ impl Mesh {
                 return Err("Invalid app record".into());
             }
             let actor = self.local_node_id().ok_or("Device identity unavailable")?;
+            let manager = changes.iter().any(|m| m.id == SECURITY_POLICY)
+                && (scope.is_empty()
+                    || matches!(
+                        self.fleet_signed_role(&scope).await.as_deref(),
+                        Some("owner" | "controller")
+                    ));
+            if self.ownership.fleet_network_id().unwrap_or_default() != scope
+                || changes.iter().any(|m| {
+                    !security_allowed(&m.id, pubkey_part(&actor), pubkey_part(&actor), manager)
+                })
+            {
+                return Err("Only a fleet owner or manager can change the fleet PIN.".into());
+            }
             let batch = doc.apply_local_batch(pubkey_part(&actor), changes)?;
             self.apps_changed(&scope);
             self.send_apps(None, &scope, batch.epoch, &batch.records, true)
@@ -197,7 +231,7 @@ impl Mesh {
         match message {
             Message::Patch {
                 epoch,
-                records,
+                mut records,
                 live,
             } => {
                 let current = doc.epoch();
@@ -209,6 +243,15 @@ impl Mesh {
                         .all(|r| r.kind == "preference" && r.stamp.counter < MAX_SAFE)
                 {
                     return;
+                }
+                if records.iter().any(|r| r.id.starts_with(":security/")) {
+                    let manager = self.fleet_peer_may_manage(network, from).await;
+                    if !self.is_fleet_network(network) {
+                        return;
+                    }
+                    records.retain(|r| {
+                        security_allowed(&r.id, &r.stamp.actor, pubkey_part(from), manager)
+                    });
                 }
                 let advancing = epoch > current;
                 if advancing
@@ -264,6 +307,30 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_requires_authenticated_authority_and_failures_have_an_origin() {
+        assert!(!security_allowed(SECURITY_POLICY, "owner", "member", false));
+        assert!(security_allowed(SECURITY_POLICY, "owner", "owner", true));
+        let report = ":security/failure/phone/15";
+        assert!(security_allowed(report, "phone", "phone", false));
+        assert!(security_allowed(report, "phone", "owner", true));
+        assert!(!security_allowed(report, "phone", "member", false));
+        assert!(!security_allowed(report, "member", "member", false));
+        assert!(!security_allowed(
+            ":security/failure/phone/16",
+            "phone",
+            "phone",
+            false
+        ));
+        assert!(!security_allowed(
+            ":security/failure/phone/00",
+            "phone",
+            "phone",
+            false
+        ));
+        assert!(security_allowed(":layouts/x", "phone", "phone", false));
+    }
 
     #[test]
     fn legacy_apps_patches_and_digests_start_before_any_purge() {

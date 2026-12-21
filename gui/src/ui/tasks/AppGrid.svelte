@@ -15,6 +15,7 @@
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import SavedLayouts from "./SavedLayouts.svelte";
   import AppBackground from "./AppBackground.svelte";
   import QuickLaunch from "./QuickLaunch.svelte";
   import { appDrag, type Drag } from "./app-drag";
@@ -195,13 +196,14 @@
   let menuHost = $state<HTMLDivElement>();
   let menuButton = $state<HTMLButtonElement>();
   let menuOpen = $state(false);
+  let layoutsOpen = $state(false);
   function outsideMenu(event: Event) {
     if (menuOpen && menuHost && !event.composedPath().includes(menuHost)) menuOpen = false;
   }
-  function choose(action: () => void) {
+  function choose(action?: () => void) {
     menuOpen = false;
     menuButton?.focus({ preventScroll: true });
-    action();
+    action?.();
   }
   function goTo(index: number, restore = false) {
     if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
@@ -448,6 +450,10 @@
     }}
   >
     <div class="head" class:active>
+      <h1>Home</h1>
+      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
+        {@render actions?.(wide)}
+      </div>
       {#if !active}
         <div class="more" bind:this={menuHost}>
           <button
@@ -456,12 +462,15 @@
             aria-label="Launcher menu"
             title="Launcher menu"
             aria-expanded={menuOpen}
-            onclick={() => (menuOpen = !menuOpen)}
+            onclick={() => { layoutsOpen=false; menuOpen = !menuOpen; }}
           >
             <Icon name={menuOpen ? "close" : "menu"} size={21} />
           </button>
           {#if menuOpen}
-            <div class="tools" role="group" aria-label="Launcher controls">
+            <div class="tools" class:flyout={layoutsOpen} role="group" aria-label="Launcher controls">
+              {#if layoutsOpen}
+                <SavedLayouts {library} close={() => layoutsOpen=false} dismiss={() => choose()} />
+              {:else}
               <button class="btn small" onclick={() => choose(() => show("Install app"))}>
                 <Icon name="download" size={18} />Install app
               </button>
@@ -472,6 +481,9 @@
                 <Icon name="sharing" size={18} />Share app
               </button>
               <hr />
+              <button class="btn small" disabled={!library.ready || busy} onclick={() => layoutsOpen=true}>
+                <Icon name="apps" size={18} />Layouts <Icon name="next" size={15}/>
+              </button>
               {@render arrangeButton()}
               {#if board}
                 <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
@@ -488,14 +500,11 @@
               <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
                 <Icon name="picture" size={18} />Background
               </button>
+              {/if}
             </div>
           {/if}
         </div>
       {/if}
-      <h1>Home</h1>
-      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
-        {@render actions?.(wide)}
-      </div>
       {#if active}
         {#if placing}
           <div class="move-title">
@@ -765,7 +774,10 @@
           {:else}
             <AppIcon id={card.icon} size={58} />
           {/if}
-          {#if card.badge}<b>{card.badge}</b>{/if}
+          {#if card.badge}
+            {#if card.key==="security"}<b class="alert-dot" aria-label="Needs attention"></b>
+            {:else}<b>{card.badge}</b>{/if}
+          {/if}
         </span>
         <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
       </span>
@@ -1347,7 +1359,7 @@
   .tools {
     position: absolute;
     top: calc(100% + 6px);
-    left: 0;
+    right: 0;
     z-index: 4;
     display: grid;
     padding: 5px;
@@ -1359,6 +1371,8 @@
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-lg);
   }
+  .art b.alert-dot { width:14px; min-width:14px; height:14px; padding:0; background:var(--accent); border:2px solid var(--surface); }
+  .tools.flyout { width: min(20rem, 91cqw); }
   .tools button {
     background: none;
     color: var(--ink);

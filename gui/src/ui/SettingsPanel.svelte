@@ -4,7 +4,7 @@
   import type { Item } from "./tasks/catalog";
   import type { AppLibrary } from "../app-library.svelte";
   import AppsSection from "./settings/AppsSection.svelte";
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import UpdatesSection from "./settings/UpdatesSection.svelte";
   import FleetSection from "./settings/FleetSection.svelte";
   import Icon from "./tasks/Icon.svelte";
@@ -55,78 +55,51 @@
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "terminal" }] : []),
   ]);
 
-  const compact = matchMedia("(max-width: 800px)");
-  let expanded = $state(!compact.matches);
+  const menuId = $props.id();
+  let expanded = $state(false);
+  let sidebar = $state(false);
+  // Leave space for both a full column of labels and a usable settings form.
+  // Observe the heading too so changing AMS font size can switch layouts.
+  function fitSidebar(panel: HTMLElement) {
+    if (isMobile()) return;
+    const fit = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      sidebar = panel.clientWidth >= (13 + 37) * rem;
+      if (sidebar) expanded = false;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(panel);
+    observer.observe(panel.querySelector("h1")!);
+    fit();
+    return { destroy: () => observer.disconnect() };
+  }
+  let header: HTMLElement;
+  let sections = $state<HTMLElement>();
+  let trigger: HTMLButtonElement;
+  async function toggle(event: MouseEvent) {
+    trigger = event.currentTarget as HTMLButtonElement;
+    expanded = !expanded;
+    if (expanded) {
+      await tick();
+      sections?.querySelector<HTMLButtonElement>("[aria-current]")?.focus();
+    }
+  }
+  function outside(event: Event) {
+    if (expanded && !event.composedPath().includes(header) &&
+        !sections?.contains(event.target as Node)) expanded = false;
+  }
+  function closeMenu() {
+    expanded = false;
+    trigger?.focus({ preventScroll: true });
+  }
   function escape(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || app.netMenuOpen ||
         document.querySelector("dialog[open],.scrim,.flyout")) return;
-    if (expanded && compact.matches) expanded = false;
+    if (expanded) closeMenu();
     else back();
   }
-  let pull = $state<number | null>(null);
-
-  function pullNavigation(rail: HTMLElement) {
-    let start: { id: number; x: number; y: number; width: number } | undefined;
-    let dragged = false;
-
-    function down(e: PointerEvent) {
-      if (!e.isPrimary || e.button !== 0) return;
-      dragged = false;
-      if (!compact.matches) return;
-      start = { id: e.pointerId, x: e.clientX, y: e.clientY, width: rail.getBoundingClientRect().width };
-      if (e.pointerType === "mouse") (e.target as Element).setPointerCapture(e.pointerId);
-    }
-    function move(e: PointerEvent) {
-      if (start?.id !== e.pointerId) return;
-      const dx = e.clientX - start.x;
-      if (!dragged) {
-        const dy = Math.abs(e.clientY - start.y);
-        if (Math.max(Math.abs(dx), dy) < 9) return;
-        if (Math.abs(dx) < dy * 1.3) { start = undefined; return; }
-        dragged = true;
-      }
-      pull = start.width + dx;
-    }
-    function finish(e: PointerEvent) {
-      if (start?.id !== e.pointerId) return;
-      if (dragged && e.type === "pointerup") {
-        const dx = e.clientX - start.x;
-        if (Math.abs(dx) >= 28) expanded = dx > 0;
-      }
-      start = undefined;
-      pull = null;
-    }
-    function click(e: MouseEvent) {
-      if (dragged && e.detail) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (compact.matches && e.target instanceof Element && e.target.closest(".tab")) {
-        expanded = false;
-      }
-      dragged = false;
-    }
-    function reset() {
-      start = undefined;
-      pull = null;
-      expanded = !compact.matches;
-    }
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    compact.addEventListener("change", reset, { signal });
-    // Consume only a confirmed sideways pull. A native fling can swallow
-    // the tap that follows it. Leave vertical scroll and pinch zoom alone.
-    rail.addEventListener("touchmove", e => {
-      if (start && dragged && e.touches.length === 1 && e.cancelable) e.preventDefault();
-    }, { passive: false, signal });
-    rail.addEventListener("pointerdown", down, { signal });
-    rail.addEventListener("pointermove", move, { signal });
-    rail.addEventListener("pointerup", finish, { signal });
-    rail.addEventListener("pointercancel", finish, { signal });
-    rail.addEventListener("lostpointercapture", finish, { signal });
-    rail.addEventListener("click", click, { capture: true, signal });
-    return { destroy: () => listeners.abort() };
-  }
   function select(tab: SettingsTab) {
+    if (expanded) closeMenu();
     app.appSettingsTarget = "";
     app.deviceSettingsTarget = "";
     app.settingsTab = tab;
@@ -134,23 +107,26 @@
   }
 </script>
 
-<svelte:window onkeydown={escape} />
+<svelte:window onkeydown={escape} onpointerdown={outside} onfocusin={outside} />
 
-<section class="panel" aria-label="Settings">
-  <header>
+<section class="panel" use:fitSidebar aria-label="Settings">
+  <header bind:this={header}>
     <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
-    <h1>Settings</h1>
+    <h1>{#if sidebar}Settings{:else}<button class="crumb" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined}
+      onclick={toggle}>Settings</button>{/if}</h1>
     <Icon name="next" size={14}/>
     <strong>{tabs.find(tab => tab.id === app.settingsTab)?.label}</strong>
+    {#if !sidebar}
+    <button class="btn toggle" aria-label="Settings menu" title="Settings menu"
+      class:available={browser && !!app.browserUpdate} aria-expanded={expanded}
+      aria-controls={expanded ? menuId : undefined} onclick={toggle}>
+      <Icon name="menu" size={19} />
+    </button>
+    {/if}
   </header>
   <div class="workspace">
-    {#if expanded}<button class="dismiss" aria-label="Close settings navigation" onclick={() => expanded = false}></button>{/if}
-    <div class="rail-host" class:expanded>
-    <nav class="rail" aria-label="Settings sections" use:pullNavigation class:dragging={pull !== null} style:--pull={pull+"px"}>
-      <button class="toggle" aria-label={expanded ? "Hide labels" : "Show labels"} title={expanded ? "Hide labels" : "Show labels"}
-        aria-expanded={expanded} onclick={() => expanded = !expanded}>
-        <Icon name="menu" size={18} /><span>Settings</span>
-      </button>
+    {#if sidebar || expanded}
+    <nav class:sidebar id={menuId} bind:this={sections} aria-label="Settings sections">
       {#each tabs as t (t.id)}
         <button class="tab" class:active={app.settingsTab === t.id} aria-current={app.settingsTab === t.id ? "page" : undefined}
           class:available={browser && t.id === "updates" && !!app.browserUpdate} title={t.label} aria-label={t.label} onclick={() => select(t.id)}>
@@ -159,7 +135,7 @@
         </button>
       {/each}
     </nav>
-    </div>
+    {/if}
     {#key app.settingsTab === "apps" ? "apps:" + app.appSettingsTarget : app.settingsTab}
     <section class="content" class:device={app.settingsTab === "device"}>
       {#if app.settingsTab === "device"}
@@ -196,39 +172,46 @@
     flex:1; min-width:0; display:flex; flex-direction:column; background:var(--workspace-bg,var(--bg));
     --selected: color-mix(in srgb, var(--accent) 12%, transparent);
   }
-  header { display:flex; gap:.7rem; align-items:center; padding:.5rem .8rem; background:var(--surface); border-bottom:1px solid var(--line); }
-  header button { min-height:2.55rem; }
-  header h1,header strong { margin:0; font-size:1rem; }
-  header strong { color:var(--ink-soft); font-weight:500; }
-  .workspace { display:flex; flex:1; min-height:0; position:relative; }
-  .rail-host { --narrow:3.5rem; --wide: min(14rem, 78vw); flex:none; width:var(--narrow); }
-  .rail-host.expanded { width:var(--wide); }
-  .rail {
-    display:flex; flex-direction:column; gap:.2rem; background:var(--surface); height:100%;
-    padding:.4rem .3rem max(.4rem,env(safe-area-inset-bottom)); overflow:auto; overflow-x:hidden; border-right:1px solid var(--line);
-    touch-action:pan-y pinch-zoom;
+  header {
+    display:flex; gap:.6rem; align-items:center; padding:.45rem .8rem; position:relative; z-index:3;
+    background:var(--surface); border-bottom:1px solid var(--line);
   }
-  .rail button {
+  header button { min-height:44px; flex:none; }
+  header h1,header strong { margin:0; font-size:1rem; white-space:nowrap; }
+  header strong { color:var(--ink-soft); font-weight:500; overflow:hidden; text-overflow:ellipsis; }
+  header :global(svg) { flex:none; }
+  .crumb { color:inherit; font:inherit; background:none; border:0; padding:0 .15rem; }
+  .crumb:hover,.crumb[aria-expanded=true] { color:var(--accent-ink); }
+  .toggle { position:relative; margin-left:auto; width:44px; padding:0; justify-content:center; }
+  .toggle[aria-expanded=true] { border-color:var(--accent); }
+  .workspace { display:flex; flex:1; min-height:0; position:relative; }
+  nav {
+    padding:.4rem; overflow:auto; overscroll-behavior:contain;
+    display:flex; flex-direction:column; gap:.15rem; background:var(--surface);
+  }
+  nav.sidebar {
+    flex:none; min-width:13rem; width:max-content; border-right:1px solid var(--line);
+  }
+  nav:not(.sidebar) {
+    position:absolute; z-index:2; top:.3rem; right:.55rem; width:min(16rem,calc(100% - 1.1rem));
+    max-height:calc(100% - .7rem - env(safe-area-inset-bottom)); border:1px solid var(--line-strong);
+    border-radius:1rem; box-shadow:0 .65rem 2rem #0005;
+  }
+  nav button {
     display:flex; align-items:center; flex:none; gap:.75rem; padding:0 .78rem; min-height:44px;
     white-space:nowrap; overflow:hidden; background:none; border:1px solid transparent;
     border-radius:var(--r-sm); font-size:.9rem; font-weight:550; color:var(--ink-soft); position:relative;
   }
-  .rail button :global(*) { flex:none; pointer-events:none; }
-  .rail-host:not(.expanded) .rail:not(.dragging) button span { display:none; }
-  .rail button:hover { background:var(--surface-2); }
-  .rail .active { background:var(--selected); color:var(--accent-ink); border-color:color-mix(in srgb,var(--accent) 45%,transparent); }
-  .dismiss { display:none; }
+  nav button:hover { background:var(--surface-2); }
+  nav .active { background:var(--selected); color:var(--accent-ink); border-color:color-mix(in srgb,var(--accent) 45%,transparent); }
   .content { overflow:auto; flex:1; min-width:0; padding:clamp(.8rem,3vw,2rem); overscroll-behavior:contain; }
   .content > :global(*) { max-width:58rem; margin-inline:auto; }
   .content.device { container:tasks / inline-size; }
   .content.device > :global(.device) { max-width:86em; }
-  @media (max-width:800px) {
-    .rail-host.expanded { width:var(--narrow); }
-    .rail { position:absolute; inset:0 auto 0 0; width:var(--narrow); z-index:2; }
-    .expanded .rail { width:var(--wide); }
-    .rail.dragging { width:clamp(var(--narrow),var(--pull),var(--wide)); }
-    .dismiss { display:block; position:absolute; inset:0; border:0; background:#08071680; z-index:1; }
-    @media (prefers-reduced-motion:no-preference) { .rail:not(.dragging) { transition:width .17s ease-out; } }
+  @media (max-width:410px) {
+    header { padding-inline:.4rem; gap:.3rem; }
+    header h1,header strong { font-size:.91rem; }
+    header .small { padding-inline:.55rem; }
   }
   @media (pointer:coarse) { header { padding-top:calc(.5rem + var(--safe-top)); } }
   .available::after {

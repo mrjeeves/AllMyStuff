@@ -1,3 +1,4 @@
+import { policyId, failurePrefix } from "../security";
 import { useIdentityStore } from "./browser-identity.mjs";
 import { mergeCanvasRecords, compareStamp, type CanvasStamp, type CanvasRecord } from "../files-canvas";
 import type { CanvasMutation } from "../tauri";
@@ -148,6 +149,21 @@ export function createBrowserApps(
             error = "Invalid app record.";
             return;
           }
+          // Match native checks at the authenticated sender boundary.
+          const sender = incoming?.peer ?? device;
+          const manager = !scope || managers.has(sender);
+          const allowed = patch.filter(r => {
+            if (r.id === policyId) return manager;
+            if (!r.id.startsWith(failurePrefix)) return true;
+            const [source, slot, ...extra] = r.id.slice(failurePrefix.length).split("/");
+            return !extra.length && /^(?:[0-9]|1[0-5])$/.test(slot) && source === r.stamp.actor &&
+              (manager || source === sender);
+          });
+          if (!incoming && allowed.length !== patch.length) {
+            error = "Only a fleet owner or manager can change the fleet PIN.";
+            return;
+          }
+          patch = allowed;
           const merged = mergeCanvasRecords(records, patch);
           result = { epoch, records: merged.records };
           changed ||= merged.changed;

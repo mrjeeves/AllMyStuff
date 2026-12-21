@@ -11,6 +11,7 @@
     apps: null,
     settings: null,
     agents: null,
+    security: null,
     userApp: null,
     remote: {
       image: "remote-control", left: 0.16, top: 0.092,

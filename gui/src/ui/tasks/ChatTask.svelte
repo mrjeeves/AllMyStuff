@@ -4,6 +4,17 @@
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
   import AppIcon from "./AppIcon.svelte";
+  import {readShortcut, shortcutPreview, shortcutTitle, type AppShortcut} from "../../task-navigation";
+  function openShortcut(target: AppShortcut) {
+    if (target.page !== "settings") return app.openTask(target.page);
+    if (target.settingsFor) return app.openAppSettings(builtInKey(target.settingsFor));
+    if ((target.panel === "always_on" && (isMobile() || app.browserWorkspace)) ||
+        (target.panel === "files" && isMobile() && !app.browserWorkspace)) {
+      app.toast("warn", "That settings panel is available on desktop. Opening Settings.");
+      return app.openSettings();
+    }
+    app.openSettings(target.panel);
+  }
   import {readChatInvitation,readLink,sameInvitation,appIcon,visibilityLabel,audienceMatches} from "../../fleet-apps";
   import type {AppLibrary} from "../../app-library.svelte";
   let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
@@ -247,7 +258,7 @@
   const drafts = $derived(inbox.attachments);
   let pendingImage = $state.raw<PendingAttachment>();
   const pending = $derived(drafts[key] ?? []);
-  const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || (isTauri() && !isMobile())) && !!key && (group || (!current?.unavailable)));
+  const canAttach = $derived((group || !current?.inactive) && !editing && (app.browserWorkspace || isTauri()) && !!key && (group || !current?.unavailable || current.viaFleet));
   const space = $derived(error.match(/attachment-space:(\d+):(\d+)/));
   const shown = $derived(lines.filter(m=>!m.withdrawn));
 
@@ -263,7 +274,7 @@
   }
   async function pick(){
     const conversation=key;
-    if(app.browserWorkspace){
+    if(app.browserWorkspace || isMobile()){
       selection={thread:conversation,drafts};
       if(photoPicker)photoPicker.open();
       else if(fileInput) {fileInput.value="";fileInput.click();}
@@ -299,7 +310,7 @@
     if(!file)return;
     event.preventDefault();
     const conversation=key;
-    if(app.browserWorkspace){queue([{name:"Screenshot.png",blob:file}],conversation);return;}
+    if(app.browserWorkspace || isMobile()){queue([{name:"Screenshot.png",blob:file}],conversation);return;}
     const reader=new FileReader();
     reader.onload=()=>queue([{name:"Screenshot.png",png:String(reader.result).split(",")[1]}],conversation);
     reader.onerror=()=>error="Couldn’t read the screenshot. Try pasting again.";
@@ -452,9 +463,9 @@
   <ConnectFleet caption="Open chat" close={()=>connecting=null} proceed={id=>openFleetChat("fleet:"+id)}
     finder={connecting==="find" ? {destination:"Chat", fleets:chatChoices(fleets), open:openFleetChat} : undefined}/>
 {/if}
-{#if app.browserWorkspace}
+{#if app.browserWorkspace || isTauri()}
   {#if isMobile()}
-    <ChatPhotoPicker bind:this={photoPicker} selected={selectedFiles}/>
+    <ChatPhotoPicker bind:this={photoPicker} selected={selectedFiles} shareApp={current && !group ? ()=>chatApp("share",key) : undefined}/>
   {:else}
     <input hidden type="file" multiple bind:this={fileInput} onchange={event=>selectedFiles(Array.from(event.currentTarget.files??[]),false)}/>
   {/if}
@@ -502,7 +513,7 @@
             <span class="name">
               <span class="line"><strong>{t.title}</strong>{#if inbox.quiet(t.key)}<small>{inbox.prefs[t.key]?.block==="1"?"Blocked":"Muted"}</small>{/if}{#if line}<time>{stamp(line.at)}</time>{/if}</span>
               <small>{t.hint||label(t)} · {#if t.unavailable==="upgrade"}Update needed{:else if t.viaFleet}Via your fleet{:else if t.unavailable==="offline"}Offline{:else}{t.peers.length+ (t.kind==="fleet" && t.key!=="own" ? 0 : 1)} {t.peers.length+(t.kind==="fleet" && t.key!=="own" ? 0 : 1)===1?"device":"devices"}{/if}</small>
-              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{readChatInvitation(line.text)?.app.name ? line.text.split("\n")[0] : callPreview(line.text)}</span>{/if}
+              {#if inbox.drafts[t.key]}<span class="preview"><em>Draft</em> {inbox.drafts[t.key]}</span>{:else if line}<span class="preview">{readChatInvitation(line.text)?.app.name ? line.text.split("\n")[0] : shortcutPreview(line.text) ?? callPreview(line.text)}</span>{/if}
             </span>
             {#if unread}<b aria-label={unread+" unread"} class="badge">{unread>99?"99+":unread}</b>{/if}
           </button>
@@ -528,7 +539,7 @@
         {#each hits as hit (hit.id)}
           <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
             <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
-            <small>{stamp(hit.at)}</small><span>{readChatInvitation(hit.text)?.app.name ?? hit.text}</span>
+            <small>{stamp(hit.at)}</small><span>{readChatInvitation(hit.text)?.app.name ?? shortcutPreview(hit.text) ?? hit.text}</span>
           </button>
         {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
@@ -578,6 +589,7 @@
             {@const prev=shown[i-1]}
             {@const mine=isMine(m)}
             {@const invite = invitedRoom(m)}
+            {@const shortcut = !m.deleted && !m.attachment && readShortcut(m.text)}
             {@const first=!prev || prev.name!==m.name || prev.device!==m.device || isMine(prev)!==mine || m.at-prev.at>300000}
             {#if !prev || new Date(prev.at).toDateString()!==new Date(m.at).toDateString()}
               <div class="day">{new Date(m.at).toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</div>
@@ -596,7 +608,7 @@
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
-                      <span>{readChatInvitation(m.quote?.text??"")?.app.name ?? m.quote?.text??""}</span>
+                      <span>{readChatInvitation(m.quote?.text??"")?.app.name ?? shortcutPreview(m.quote?.text??"") ?? m.quote?.text??""}</span>
                     </button>
                   {/if}
                   {#if invite}
@@ -617,6 +629,16 @@
                     </div>
                   {:else if m.card && !m.deleted}
                     <ChatResource card={m.card}/>
+                  {:else if shortcut}
+                    <button class="shortcut" aria-label={"Open "+shortcutTitle(shortcut)} onclick={()=>openShortcut(shortcut)}>
+                      {#if shortcut.page==="home" || shortcut.page==="networking"}
+                        <Icon name={shortcut.page==="home"?"apps":"mesh"} size={36}/>
+                      {:else}
+                        <AppIcon id={shortcut.settingsFor ?? shortcut.page} size={42}/>
+                      {/if}
+                      <span><strong>{shortcutTitle(shortcut)}</strong><small>Open on this device</small></span>
+                      <Icon name="next" size={18}/>
+                    </button>
                   {:else if !m.deleted && !m.attachment && readChatInvitation(m.text)}
                     {@const entry=readChatInvitation(m.text)!}
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
@@ -669,7 +691,7 @@
       <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
-            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{readChatInvitation((editing??replying)?.text??"")?.app.name ?? (editing??replying)?.text}</span></div>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{readChatInvitation((editing??replying)?.text??"")?.app.name ?? shortcutPreview((editing??replying)?.text??"") ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
           <div class="space" role="alert">
@@ -691,7 +713,7 @@
           <small class="update">Update the Always On node to enable encrypted Chat.</small>
         {/if}
         {#if !group && current?.viaFleet}
-          <small>Replies queue until one of your devices can reach this fleet.</small>
+          <small>Replies queue until one of your devices can reach this fleet.{#if pending.length} Originals need a connection to this device.{/if}</small>
         {/if}
         {#if !group && needsUpdate.length}
           <small class="update">{needsUpdate.map(p=>p.label).join(", ")} · Waiting for a secure connection. Update AMS on both devices if this continues.</small>
@@ -764,6 +786,11 @@
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
   .invitation small { display:block; margin-top:.25em; line-height:1.35; }
+  .shortcut {display:flex;align-items:center;text-align:left;gap:.7em;max-width:100%;padding:.5em;
+    background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:1em;font:inherit;cursor:pointer}
+  .shortcut:hover {border-color:var(--accent)}
+  .shortcut > span {min-width:0;overflow-wrap:anywhere;white-space:normal}
+  .shortcut small {display:block;color:var(--ink-soft);margin-top:.18em}
   .app-invite { gap:.65em; padding:.55em; overflow-wrap:anywhere; }
   .app-invite button { flex:1 0 100%; justify-content:center; min-height:2.65em; }
   .app-invite strong { font-size:1.08em; }

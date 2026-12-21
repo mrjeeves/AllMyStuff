@@ -106,7 +106,7 @@
         <div class="row" class:unread={!item.read}>
           <button class="open" onclick={() => { close(); alerts.open(item); }}>
             <span class="glyph" class:chat class:test={item.kind === "test"}>
-              <Icon name={chat ? "rooms" : item.kind === "test" ? "bell" : "support"} size={17}/>
+              <Icon name={chat ? "rooms" : item.kind === "test" ? "bell" : item.kind === "security" ? "shield" : "support"} size={17}/>
             </span>
             <span class="message">
               <span class="meta">

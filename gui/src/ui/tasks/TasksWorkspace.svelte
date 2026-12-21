@@ -1,6 +1,10 @@
 <script lang="ts">
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
+  import Security from "../Security.svelte";
+  import FleetOption from "../settings/FleetOption.svelte";
+  import ClaimDiscovery from "./ClaimDiscovery.svelte";
+  import { deviceLock } from "../../device-lock.svelte";
   import {appOptions, builtInKey} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -118,6 +122,7 @@
     performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
     remote: "Computers & KVMs",
     agents: "Skills & setup",
+    security: "Fleet PIN & activity",
     devices: totals.online + " of " + totals.total + " online",
     sharing: "People & access",
     settings: "Fleet, apps & preferences",
@@ -132,7 +137,7 @@
       title: pages[id],
       icon: id,
       detail: appDetails[id],
-      badge: id === "rooms" ? inbox.total : 0,
+      badge: id === "rooms" ? inbox.total : id === "security" && deviceLock.missing.length ? 1 : 0,
       run: () => launchBuiltIn(id),
     })),
     ...userApps.map((item) => ({
@@ -147,19 +152,23 @@
   let chat = $state<ReturnType<typeof ChatTask>>();
   let chatDialog = $state<{filter: string; selected: string}>();
   function chatApp(filter:string, selected:string) {
-    if (standalone && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
+    if (standalone && filter!=="share" && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
     else chatDialog = {filter,selected};
   }
   $effect(() => { if (page !== "rooms") chatDialog = undefined; });
   function previousApp() {
-    const returnToChat = page === "userApp" && app.taskHistory.at(-1)?.location.page === "rooms";
+    const returnToChat = app.taskHistory.at(-1)?.location.page === "rooms";
     app.backFromApp();
     if (returnToChat && inbox.selected) app.taskLocation.selected = inbox.selected;
   }
   let browserDepth = 0;
+  function exitSettings() {
+    if (page === "rooms" && inbox.selected) app.taskLocation.selected = inbox.selected;
+    app.settingsOpen = false;
+  }
   function closeSettings() {
     if (browserDepth && history.state?.amsApp === browserDepth) history.back();
-    else app.settingsOpen = false;
+    else exitSettings();
   }
   function back() {
     if (chat?.back()) return;
@@ -186,7 +195,7 @@
     if (!browserDepth || history.state?.amsApp === browserDepth) return;
     if (app.settingsOpen) {
       browserDepth--;
-      app.settingsOpen = false;
+      exitSettings();
       return;
     }
     if (!inApp) return;
@@ -237,6 +246,10 @@
     const rows: Attention[] = app.claimables.map(device => ({
       title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
     }));
+    if (deviceLock.missing.length) rows.push({
+      title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
+      icon:"shield", run:()=>app.openTask("security")
+    });
     if (app.publicOffer) rows.push({
       title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
       message: "Review or stop this offer", run: reviewPublicClaiming,
@@ -268,6 +281,8 @@
     void localFileLocations().then(list => { if (request === id) locations = list; }).catch(() => {});
   }
   const inGraph = $derived(page === "devices");
+  let claimingOpen = $state(false);
+  $effect(()=>{ if (!inGraph) claimingOpen=false; });
   $effect(() => {
     if (inGraph) {
       query = "";
@@ -419,7 +434,9 @@
 {/if}
 {#snippet pageHeading()}
   <h1><strong>{backTitle}</strong>{#if page==="remote"}<RemoteHelp />{/if}</h1>
-  {#if page === "agents"}
+  {#if page === "security"}
+    <button class="btn small" onclick={() => app.openAppSettings(builtInKey("security"))}><Icon name="settings" size={16}/> App settings</button>
+  {:else if page === "agents"}
     <button class="btn small" onclick={() => app.openAppSettings(builtInKey("agents"))}><Icon name="settings" size={16}/> App settings</button>
   {:else if page === "remote"}
     <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" /><span>Add device</span></button>
@@ -442,6 +459,16 @@
     </div>
   {/if}
   {#if page === "devices"}
+    <div class="device-claiming">
+      <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
+        description="Find a nearby device or claim one by ID."
+        status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
+        {#if claimingOpen}
+          {#if addBlocked}<p>{addBlocked}</p>
+          {:else}<ClaimDiscovery review={id=>app.openClaim(id)} onclaimed={()=>claimingOpen=false} />{/if}
+        {/if}
+      </FleetOption>
+    </div>
     {@render devices()}
   {:else}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
@@ -481,7 +508,9 @@
     <div class="body" bind:clientWidth={taskWidth}>
       {#if standalone}<div class="head">{@render pageHeading()}</div>{/if}
 
-      {#if page === "agents"}
+      {#if page === "security"}
+        <Security {library} />
+      {:else if page === "agents"}
         <AgentsWorkspace />
       {:else if page === "networking"}
         <NetworkingTask />
@@ -657,6 +686,12 @@
     .app-title .add-device { width:2.65rem; padding:0; justify-content:center; }
   }
   .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
+  .device-claiming {
+    flex:none; max-height:55dvh; overflow:auto; overscroll-behavior:contain;
+    margin:.65rem .85rem 0; border:1px solid var(--line); border-radius:1rem;
+    background:var(--surface);
+  }
+  .device-claiming :global(summary.row) { padding:.58rem .85rem; }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }

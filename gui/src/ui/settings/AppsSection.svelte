@@ -37,6 +37,7 @@
   import AppIcon from "../tasks/AppIcon.svelte";
   import Icon from "../tasks/Icon.svelte";
   import GrantDuration from "./GrantDuration.svelte";
+  import Security from "../Security.svelte";
   import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ChatSection from "./ChatSection.svelte";
   import PerformanceSection from "./PerformanceSection.svelte";
@@ -319,6 +320,8 @@
   {/if}
   {#if builtin === "rooms"}
     <ChatSection />
+  {:else if builtin === "security"}
+    <Security {library} settings />
   {:else if builtin === "agents"}
     <AgentsWorkspace settings />
   {:else if builtin === "performance" && !isMobile() && !app.browserWorkspace}

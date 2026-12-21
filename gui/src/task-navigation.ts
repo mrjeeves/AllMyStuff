@@ -2,7 +2,7 @@ const windowApps = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control",
 };
-const builtIns = { ...windowApps, agents: "Agents", devices: "Devices", sharing: "Sharing", settings: "Settings" };
+const builtIns = { ...windowApps, agents: "Agents", security: "Security", devices: "Devices", sharing: "Sharing", settings: "Settings" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }
@@ -15,6 +15,41 @@ export type Page = keyof typeof pages;
 export type TaskDestination = Page | "drives";
 export type UiMode = "tasks" | "devices";
 export type TaskLocation = { page: Page; filter?: string; selected?: string };
+
+// An AMS shortcut is only a local navigation target. Labels and icons come
+// from this client. Never interpret a sender's arguments as a device, command,
+// service, executable, permission, or external URL.
+export const shortcutPanels = {
+  device: "This Device", fleet: "Fleet", apps: "Apps", devices: "Devices", files: "Files",
+  notifications: "Notifications", font_size: "Font Size", updates: "Updates", always_on: "Always On"
+} as const;
+export type ShortcutPanel = keyof typeof shortcutPanels;
+export type AppShortcut = { page: BuiltIn | "home" | "networking"; panel?: ShortcutPanel; settingsFor?: BuiltIn };
+export function shortcutTitle({page,panel,settingsFor}: AppShortcut) {
+  return [pages[page], panel && shortcutPanels[panel], settingsFor && pages[settingsFor]].filter(Boolean).join(" › ");
+}
+export function chatShortcut(target: AppShortcut) {
+  const path = [target.page,target.panel,target.settingsFor].filter(Boolean).join("/");
+  return "AMS shortcut · " + shortcutTitle(target) + "\nams://open/" + path;
+}
+export function readShortcut(text: string): AppShortcut | undefined {
+  if (!text.startsWith("AMS shortcut · ") && !text.startsWith("ams://open/")) return;
+  if (text.length > 240) return;
+  const url = text.split("\n").at(-1)!;
+  if (!url.startsWith("ams://open/")) return;
+  const [page, panel, settingsFor] = url.slice("ams://open/".length).split("/");
+  if (!isBuiltIn(page) && page !== "home" && page !== "networking") return;
+  if (panel && (page !== "settings" || !Object.hasOwn(shortcutPanels, panel))) return;
+  if (settingsFor && (panel !== "apps" || !isBuiltIn(settingsFor))) return;
+  const target: AppShortcut = {page, panel: panel as ShortcutPanel|undefined, settingsFor:settingsFor as BuiltIn|undefined};
+  const canonical = chatShortcut(target);
+  return text === canonical || text === canonical.split("\n")[1] ? target : undefined;
+}
+
+export function shortcutPreview(text: string) {
+  const shortcut = readShortcut(text);
+  return shortcut && shortcutTitle(shortcut);
+}
 
 // The picker, Recent and search share the same persisted shortcut IDs.
 export const shortcuts = [
@@ -31,6 +66,7 @@ export const shortcuts = [
   { id: "sharing", title: pages.sharing, detail: "Review access and grants", task: "sharing" },
   { id: "rooms", title: pages.rooms, detail: "Message fleets and groups, or start a call", task: "rooms" },
   { id: "performance", title: pages.performance, detail: "Inspect resource usage", task: "performance" },
+  { id: "security", title: pages.security, detail: "Fleet PIN and unlock activity", task: "security" },
   { id: "agents", title: pages.agents, detail: "Set up the AllMyStuff skill", task: "agents" },
   { id: "this-device", title: pages.device, detail: "Device name, hardware and connections", task: "device" },
   { id: "private-networking", title: pages.networking, detail: "Manage venues and meshes", task: "networking" },

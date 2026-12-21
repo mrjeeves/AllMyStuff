@@ -1,5 +1,6 @@
 // Run with --standalone or against the GUI preview. No native daemon or live fleet.
 import assert from "node:assert/strict";
+import { checkSecurity } from "./test-security.mjs";
 import { chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
@@ -79,7 +80,7 @@ async function view(mobile, emptyGrid = false) {
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 3);
+  assert.equal(await page.locator(".tile").count(), 4);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Chat",
     "Devices",
@@ -331,7 +332,7 @@ async function checkPages(mobile) {
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
   if (mobile) await p.setViewportSize({ width: 319, height: 808 });
   const size = mobile ? 12 : 18;
-  const ids = Array.from({ length: size - 2 }, (_, i) => String(i).padStart(2, "0"));
+  const ids = Array.from({ length: size + 1 - (await names()).length }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
@@ -355,7 +356,7 @@ async function checkPages(mobile) {
         headerActions: box(".home-actions").top < box(".pages").top,
         toolbar:
           box(".pager").bottom <= box(".dock").top &&
-          box(".menu-toggle").right <= box(".launcher h1").left &&
+          box(".menu-toggle").left >= box(".home-actions").right &&
           box(".menu-toggle").bottom <= box(".pages").top,
         overflow: viewport.scrollWidth - viewport.clientWidth,
       };
@@ -547,7 +548,7 @@ async function checkWidgets(mobile) {
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
-  assert.equal(await visible.locator(".tile").count(), 3);
+  assert.equal(await visible.locator(".tile").count(), 4);
   await p.context().close();
 }
 
@@ -581,19 +582,40 @@ async function checkLayout(mobile) {
   await p.keyboard.press("Escape");
   await click(p, "Settings");
   const settings = p.getByRole("region", { name: "Settings", exact: true });
-  const rail = settings.getByRole("navigation", { name: "Settings sections" });
+  const sections = settings.getByRole("navigation", { name: "Settings sections" });
+  if (mobile) {
+    assert.equal(await sections.count(), 0);
+    await click(settings, "Settings menu");
+  } else {
+    await sections.waitFor();
+    assert.equal(await button(settings, "Settings menu").count(), 0);
+    assert.ok(await sections.locator(".tab").evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth)));
+  }
   assert.deepEqual(
-    await rail.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)),
+    await sections.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)),
     ["This Device", "Fleet"]
   );
-  assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
+  assert.equal(await sections.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
   await settings.getByRole("region", { name: "Device name" }).waitFor();
-  for (const app of ["Chat", "Performance", "Agents"]) assert.equal(await button(rail, app).count(), 0);
-  await click(rail, mobile ? "Show labels" : "Hide labels");
-  await button(rail, mobile ? "Hide labels" : "Show labels").waitFor();
-  await click(rail, "Apps");
+  for (const app of ["Chat", "Performance", "Agents"]) assert.equal(await button(sections, app).count(), 0);
+  if (!mobile) {
+    await p.setViewportSize({ width: 620, height: 780 });
+    await button(settings, "Settings menu").waitFor();
+    await click(settings, "Settings menu");
+  }
+  await p.keyboard.press("Escape");
+  assert.equal(await sections.count(), 0);
+  assert.ok(await button(settings, "Settings menu").evaluate(el => el === document.activeElement));
+  await click(settings, "Settings");
+  await click(sections, "Apps");
   await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
-  if (mobile) await p.waitForFunction(() => document.querySelector(".rail").clientWidth < 80);
+  assert.equal(await sections.count(), 0);
+  assert.equal(await settings.locator("header strong").innerText(), "Apps");
+  if (!mobile) {
+    await p.setViewportSize({ width: 1090, height: 780 });
+    await sections.waitFor();
+    assert.equal(await sections.locator("[aria-current]").innerText(), "Apps");
+  }
   await screenshot(p, "settings-home-" + label);
   const content = settings.locator(".content");
   await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
@@ -821,7 +843,7 @@ async function checkLayout(mobile) {
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 8);
+  assert.equal(await p.locator(".tile").count(), 9);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -1681,7 +1703,7 @@ async function checkSeparateFlows(mobile) {
   const menu = p.getByRole("group", { name: "Launcher controls" });
   assert.equal(await button(menu, "Manage apps").count(), 0);
   for (const name of ["Install app", "Create app", "Share app"]) await button(menu, name).waitFor();
-  assert.ok(await button(menu, "Share app").isDisabled());
+  assert.ok(await button(menu, "Share app").isEnabled());
   await p.keyboard.press("Escape");
   const install = p.getByRole("dialog", { name: "Install app", exact: true });
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
@@ -1938,6 +1960,9 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  const securityPage = await view(false);
+  await checkSecurity(securityPage);
+  await securityPage.context().close();
   await checkArtwork();
   await checkFleetChanges();
   await checkWidgets(true);
@@ -2362,6 +2387,41 @@ try {
       if (fleetWidgets(await read("one"))?.length !== 0) throw Error("Stale snapshot resurrected a widget");
       await write("two", toMutations([], [{ ...pin, id: crypto.randomUUID() }]));
       await wait("one", () => library.widgets?.length === 1);
+
+      // Save a full layout. Choosing it stays local. Changes to the named
+      // copy sync independently and deletion falls back to Home.
+      await library.saveLayout("Workshop");
+      const savedId = library.activeLayout;
+      if (!savedId || !library.widgets?.length) throw Error("Missing layout copy");
+      const { savedLayouts, projectHome } = await import("/src/saved-layouts.ts");
+      await wait("two", rs => savedLayouts(rs)[0]?.id === savedId);
+      const before = library.automatic;
+      await library.setAutomatic(!before);
+      await wait("two", rs => layout(projectHome(rs, savedId)).get(":launcher/auto")?.enabled === !before);
+      library.selectLayout("");
+      if (library.automatic !== before) throw Error("Home overwritten");
+      await library.saveLayout("Desk",savedId);
+      await wait("two", rs => savedLayouts(rs)[0]?.name === "Desk");
+      library.selectLayout(savedId);
+      await edit("two", change(":layouts/" + savedId, null));
+      await wait("one", () => !library.activeLayout && library.automatic === before);
+
+      // Only a verified manager can change the PIN. A regular member
+      // can report its own failed unlock and cannot impersonate a peer.
+      const { policyId, initialOptions, createPin, failurePrefix } = await import("/src/security.ts");
+      const { policy } = await createPin("0405", initialOptions);
+      const denied = change => edit("two", change).then(() => false, () => true);
+      if (!await denied(change(policyId, policy))) throw Error("Member changed PIN");
+      await library.savePolicy(policy, null);
+      await wait("two", rs => layout(rs).get(policyId)?.id === policy.id);
+      if (!await denied(change(policyId, null))) throw Error("Member cleared PIN");
+      const incident = { id: crypto.randomUUID(), source: "two", device: "Tablet", at: Date.now(),
+        until: 0, attempts: 1, details: [], evidence: "No images requested", images: [] };
+      if (!await denied(change(failurePrefix + "one/1", incident))) throw Error("Spoofed incident");
+      await edit("two", change(failurePrefix + "two/1", incident));
+      await wait("one", () => library.incidents[0]?.id === incident.id);
+      await library.savePolicy(null, library.policy);
+      await wait("two", rs => rs.some(r => r.id === policyId && r.deleted));
     } finally {
       disconnect();
       registerBrowserBackend({});

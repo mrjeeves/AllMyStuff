@@ -1486,6 +1486,10 @@ async fn open_secondary_window(
         }
     }
 
+    // Only restore on a fresh launch. A second click should focus an existing
+    // app without moving it back to a previously saved position.
+    let placement = consoles.app_placement(app, label, placement);
+
     // Building a webview waits synchronously for the native event loop. Keep
     // that work off the async runtime so other commands keep making progress.
     let build_app = app.clone();

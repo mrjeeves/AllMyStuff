@@ -29,7 +29,7 @@
   import { flushSync, onMount, tick, untrack } from "svelte";
   import { autoHideMouse, saveAutoHideMouse } from "../auto-hide-mouse";
   import { makeKeyForwarder } from "../input-keys";
-  import { chordedMouseButtonDown } from "../input-mouse";
+  import { chordedMouseButtonDown, makeWheelInput } from "../input-mouse";
   import { VideoStageStats } from "../video-stage-stats";
   import { DecodeProgress } from "../decode-progress";
   import { makeRelativeMotionForwarder } from "../relative-motion";
@@ -2066,6 +2066,7 @@
     };
   }
 
+  const wheelInput = makeWheelInput();
   function onWheel(e: WheelEvent) {
     if (!stagePointerActive) {
       // Trackpad pinches arrive as ctrl+wheel — zoom the view with them
@@ -2079,8 +2080,8 @@
     if (!normPoint(e)) return;
     e.preventDefault();
     // Normalize the browser's delta modes to wheel lines.
-    const lines = e.deltaMode === 1 ? 1 : 1 / 40;
-    app.sendConsoleInput({ kind: "wheel", dx: e.deltaX * lines, dy: e.deltaY * lines });
+    const action = wheelInput(e, app.consoleControlLive);
+    if (action) app.sendConsoleInput(action);
   }
 
   // Key forwarding with the bookkeeping combinations need: the physical

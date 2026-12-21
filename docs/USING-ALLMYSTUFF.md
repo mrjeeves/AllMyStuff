@@ -50,8 +50,8 @@ and notification history.
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
 starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
-**Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
-**Support**, **Agents** and **Security** start on the grid.
+**Tools** contains **Services** and **Terminal**.
+**Performance**, **Sharing**, **Support**, **Agents** and **Security** start on the grid.
 To keep a page together in more than one layout, open the Home menu beside
 **Add device**, choose [Sync Page…](APPS.md#sync-a-page-across-layouts)
 and check the layouts. Scroll down in a tall frame to see the remaining apps.
@@ -60,7 +60,9 @@ icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
 
-On a computer, apps usually open in separate windows.
+On a computer, apps usually open in separate windows. AMS remembers each
+app’s monitor, position and size on that computer. If the monitor is
+disconnected, the window opens on an available display.
 Services uses the main window when it is open. On a phone or in the web app,
 use the title bar’s **Back** button to return.
 
@@ -392,6 +394,10 @@ opens, check the error in the main window and select **Remote control** again.
   maximized or fullscreen state, even if you close that popout. In a browser,
   allow popups and screen placement if prompted. Choose **Restore fullscreen**
   if the browser needs another click.
+- On a phone, slide one finger on the picture to move the pointer. Tap
+  **Left** or **Right** to click. Hold **Left** and slide another finger on
+  the picture to drag. Pinch to zoom. Swipe two fingers together to scroll
+  the remote app, even when zoomed in.
 - On desktop, sync clipboard text, images and files or drop a local file
   onto the remote desktop. In the web app, use
   [Files & drives](#files-in-the-web-app) for file transfers.
@@ -1048,8 +1054,9 @@ devices as they sync. Newer messages stay unread. AMS keeps the history
 and asks the operating system to dismiss matching banners where supported.
 Only your own fleet gets these read updates.
 
-The bell shows the newest five notifications. Its dot means you have unread
-alerts. Select **View all notifications** for the full history in **This Device**,
+The bell shows the newest five notifications. A red dot means unread
+alerts. A yellow dot means something **Needs attention**. When both apply,
+yellow peeks out behind red. Select **View all notifications** for the full history in **This Device**,
 50 at a time. Open an alert to read it, or choose **Mark all read**. Dismiss a
 single item with **×** or use **Clear…** to clear read alerts or the entire
 history. These controls leave conversations and Support requests intact.
@@ -1253,7 +1260,7 @@ select the device count to expand the list of members. Owners can edit
 Use **Font Size** for text scaling and **Files** for storage.
 Under **Settings → Apps**, choose **Agents** for skill setup, **Chat** for
 attachments and identity, or **Performance** for sampling and popout
-settings on desktop. Open **Sharing** from **Tools** or **Support** from the dock.
+settings on desktop. Open **Sharing** or **Support** from Home.
 
 On Windows, the desktop and PowerShell installers default to
 `%LOCALAPPDATA%\AllMyStuff`. Choose another folder in the installer or

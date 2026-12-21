@@ -137,7 +137,7 @@
   function onKeyDown(e: KeyboardEvent) {
     if (e.isComposing) return;
     const named =
-      e.key.length > 1 &&
+      [...e.key].length > 1 &&
       ![
         "Enter",
         "Backspace",
@@ -205,6 +205,7 @@
     class="ghost"
     type="text"
     autocapitalize="off"
+    autocorrect="off"
     autocomplete="off"
     spellcheck={false}
     aria-label="Type on the remote machine"

@@ -66,11 +66,11 @@
     },
     {
       id:"remote", icon:"Phones", title:"Use a phone as a mouse", action:"Open Remote Control", image:mouse,
-      alt:"Touch joystick, left and right mouse buttons and Reverse scroll.",
+      alt:"Left and right mouse buttons and Reverse scroll.",
       steps:[
-        "Open a screen in Control mode on your phone. Slide one finger on the picture or steer with the thumb stick.",
-        "Tap Left or Right to click. Hold Left while moving the stick to drag.",
-        "Swipe with two fingers to scroll. Reverse scroll changes the vertical direction. Use the chevron to tuck the controls away."
+        "Open a screen in Control mode on your phone. Slide one finger on the picture to move the pointer.",
+        "Tap Left or Right to click. Hold Left and slide another finger on the picture to drag.",
+        "Pinch to zoom. Swipe with two fingers to scroll, even while zoomed in. Reverse scroll changes the vertical direction. Use the chevron to tuck the controls away."
       ],
     },
   ] as const;

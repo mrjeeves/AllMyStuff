@@ -5,7 +5,7 @@
 // the target you're aiming at), a second tap that stays down and drags
 // is the click-hold-drag, and a long-press is the right button
 // (press-and-hold context menus and right-drags both work). Two fingers
-// leave the remote alone and belong to the VIEW: a pinch zooms the
+// distinguish a pinch from a parallel swipe: a pinch zooms the
 // picture (and pans it while zoomed), a flat two-finger drag is the
 // scroll wheel, and a two-finger tap is a right click. Mice and pens
 // never come through here — a real pointer keeps the direct absolute
@@ -63,16 +63,7 @@ export function setReverseTouchScroll(reverse: boolean) {
   } catch { sessionReverse = reverse; }
 }
 
-// CSS pixels per second. A small dead zone and quadratic ramp give the
-// thumb fine control near the centre without slowing a full-screen sweep.
-export function stickVelocity(x: number, y: number) {
-  const radius = Math.hypot(x, y);
-  const speed = 620 * (Math.max(0, Math.min(radius, 1) - .1) / .9) ** 2;
-  return radius ? {x: speed * x / radius, y: speed * y / radius} : {x: 0, y: 0};
-}
-
 export interface TouchMouse {
-  steer(dx: number, dy: number): void;
   press(button: 0 | 2, down: boolean): void;
   down(e: PointerEvent): void;
   move(e: PointerEvent): void;
@@ -112,6 +103,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   let gLastMidY = 0;
   let gView0: ViewTransform = { scale: 1, x: 0, y: 0 };
   let gMoved = false;
+  let firstPairMove = true;
   let scrollAccX = 0;
   let scrollAccY = 0;
   let reverseY = false;
@@ -149,6 +141,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
     gLastMidX = gMidX0;
     gLastMidY = gMidY0;
     gView0 = host.view();
+    firstPairMove = true;
   };
 
   const dist = (ax: number, ay: number, bx: number, by: number) =>
@@ -171,7 +164,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   };
 
   function down(e: PointerEvent) {
-    if (padHeld !== null) return;
+    if (padHeld !== null && touches.size) return;
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (touches.size === 1) {
@@ -179,8 +172,11 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       downAt = performance.now();
       downX = e.clientX;
       downY = e.clientY;
-      glided = false;
+      // A second hand can steer on the picture while holding a button
+      // on the pad. This finger must never start its own click or hold.
+      glided = padHeld !== null;
       clearLong();
+      if (glided) return;
       if (!host.active()) return; // view-only: a lone finger pans (see move)
       // Tap-then-press within the window: this press IS the drag — the
       // button goes down at the cursor, and every move from here drags.
@@ -218,13 +214,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       mode = "gesture";
       gKind = "pending";
       gStartAt = performance.now();
-      const [a, b] = firstTwo();
-      gDist0 = Math.max(1, dist(a.x, a.y, b.x, b.y));
-      gMidX0 = (a.x + b.x) / 2;
-      gMidY0 = (a.y + b.y) / 2;
-      gLastMidX = gMidX0;
-      gLastMidY = gMidY0;
-      gView0 = host.view();
+      rebaseline();
       gMoved = false;
       scrollAccX = 0;
       scrollAccY = 0;
@@ -272,21 +262,22 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
       // distance flutter by one event's travel — ratio alone would read
       // that as a pinch and hijack the scroll.
       const pinching = Math.abs(Math.log(d / gDist0)) > PINCH_LOG && Math.abs(d - gDist0) > 16;
-      // Zoomed in, any real two-finger motion adjusts the view — but only
-      // past a whisper of movement, so a two-finger TAP (fingers always
-      // wobble a px or two on glass) still reads as the right click.
-      const wiggle = midTravel > 4 || Math.abs(d - gDist0) > 4;
-      if ((gView0.scale > 1.001 && wiggle) || pinching) {
+      // On a fast swipe the first finger can cross BOTH thresholds
+      // before its partner's first event. Wait one sample for the pair.
+      if (firstPairMove) {
+        firstPairMove = false;
+        if (pinching || midTravel > PAN_START) gMoved = true;
+        return;
+      }
+      // Zoom level must not change the meaning of a swipe. Pinching
+      // can still pan around its midpoint, as can view-only dragging.
+      if (pinching) {
         gKind = "zoom";
       } else if (midTravel > PAN_START) {
-        // Flat two-finger drag at 1:1 — the scroll wheel. Without
-        // control there's no wheel to turn, so it pans-by-zoom instead
-        // (which at scale 1 clamps to no-op — harmless).
         gKind = host.active() ? "scroll" : "zoom";
       } else {
         return;
       }
-      gMoved = true;
     }
 
     gMoved = true;
@@ -389,7 +380,7 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
   function cancel(e: PointerEvent) {
     // The OS reclaimed the touch (system gesture, notification pull) —
     // its up is never coming. Lift what's held and forget the finger.
-    touches.delete(e.pointerId);
+    if (!touches.delete(e.pointerId)) return;
     clearLong();
     liftHeld();
     lastTap = null;
@@ -409,11 +400,5 @@ export function makeTouchMouse(host: TouchMouseHost): TouchMouse {
     gKind = "pending";
   }
 
-  return { down, move, up, cancel, reset, press,
-    steer(dx, dy) {
-      if (!host.active() || touches.size) return;
-      lastTap = null;
-      host.moveBy(dx, dy);
-    },
-  };
+  return { down, move, up, cancel, reset, press };
 }

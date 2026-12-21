@@ -29,7 +29,7 @@
   import { ActiveStreamTune } from "../stream-tune";
   import EffectiveReadout from "./EffectiveReadout.svelte";
   import { makeKeyForwarder } from "../input-keys";
-  import { chordedMouseButtonDown } from "../input-mouse";
+  import { chordedMouseButtonDown, makeWheelInput } from "../input-mouse";
   import { makeRelativeMotionForwarder } from "../relative-motion";
   import { app } from "../store.svelte";
   import {
@@ -877,11 +877,12 @@
       send({ kind: "mouse_button", button: e.button, down });
     }
   }
+  const wheelInput = makeWheelInput();
   function onWheel(e: WheelEvent) {
     if (!controlActive || !norm(e)) return;
     e.preventDefault();
-    const lines = e.deltaMode === 1 ? 1 : 1 / 40;
-    send({ kind: "wheel", dx: e.deltaX * lines, dy: e.deltaY * lines });
+    const action = wheelInput(e, controlRoute);
+    if (action) send(action);
   }
   // Key forwarding with the bookkeeping combinations need: the physical
   // `code` rides along, and keys still held when this window loses focus

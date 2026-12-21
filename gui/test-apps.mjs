@@ -80,7 +80,7 @@ async function view(mobile, emptyGrid = false) {
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 4);
+  assert.equal(await page.locator(".tile").count(), 6);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Settings",
     "Files & drives",
@@ -92,7 +92,7 @@ async function view(mobile, emptyGrid = false) {
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Support", "Agents"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Support", "Agents", "Sharing", "Performance"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -374,6 +374,8 @@ async function checkFrame(p) {
   assert.deepEqual(await titles(), changed);
   await tap("Scroll down for more apps");
   await p.waitForFunction(() => document.querySelector(".grid.frame")?.scrollTop > 0);
+  // The six default tiles can now fill more than one scroll step.
+  await frame.evaluate(grid => grid.scrollTo({top: grid.scrollHeight, behavior: "instant"}));
   await btn("Top of page").waitFor();
   await p.setViewportSize({ width: 390, height: 844 });
   await open();
@@ -615,7 +617,7 @@ async function checkWidgets(mobile) {
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
-  assert.equal(await visible.locator(".tile").count(), 4);
+  assert.equal(await visible.locator(".tile").count(), 6);
   await p.context().close();
 }
 
@@ -687,7 +689,9 @@ async function checkLayout(mobile) {
   const content = settings.locator(".content");
   await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
   await button(content.getByRole("region", { name: "Home" }), "Support").waitFor();
-  await button(content.getByRole("region", { name: "Tools" }), "Performance").waitFor();
+  await button(content.getByRole("region", { name: "Tools" }), "Terminal").waitFor();
+  for (const name of ["Performance", "Sharing"])
+    await button(content.getByRole("region", { name: "Home" }), name).waitFor();
   for (const name of ["Chat", "Agents", "Performance", "Remote control"]) {
     await click(content, name);
     await content.getByRole("switch", { name: "Show in Recent" }).waitFor();
@@ -710,7 +714,6 @@ async function checkLayout(mobile) {
   await p.getByRole("button", { name: "Copy setup prompt" }).waitFor();
   await click(p.locator(".app-title"), "Back");
   for (const name of ["Devices", "Sharing", "Chat", "Files & drives", "Remote control", "Support"]) {
-    if (name === "Sharing") await click(p, "Tools group");
     await click(p.locator(".pages,.dock,dialog[open]"), name);
     await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
     assert.equal(await p.locator("h1").filter({ hasText: name }).count(), 1);
@@ -835,7 +838,7 @@ async function checkLayout(mobile) {
   await click(p, "Back");
   assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
   await group.click();
-  await button(p.locator("dialog[open]"), "Performance").waitFor();
+  await button(p.locator("dialog[open]"), "Terminal").waitFor();
   await click(p, "Close group");
   await replaceSlot("Studio notes", "Files & drives");
   await button(p.locator(".pages"), "Studio notes").waitFor();
@@ -843,8 +846,6 @@ async function checkLayout(mobile) {
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
     "Services",
     "Terminal",
-    "Performance",
-    "Sharing",
   ]);
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
@@ -2085,7 +2086,7 @@ try {
     "Performance",
     "Remote control",
   ]) {
-    if (["Services", "Terminal", "Performance"].includes(name)) await click(b, "Tools group");
+    if (["Services", "Terminal"].includes(name)) await click(b, "Tools group");
     await open(b, name);
     await b.locator(".app-title strong").filter({ hasText: name }).waitFor();
     await click(b, "Back");

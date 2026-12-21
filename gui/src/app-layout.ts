@@ -65,7 +65,7 @@ const groupSetup = layoutPrefix + "groups-initialized";
 const tools: AppGroup = {
   id: "ce4d44d9-9355-4699-b61e-5c95173fb390",
   name: "Tools",
-  members: ["sites", "terminal", "performance", "sharing"],
+  members: ["sites", "terminal"],
 };
 function useStarterGroup(layout: ReadonlyMap<string, unknown>) {
   if (layout.has(groupSetup)) return false;

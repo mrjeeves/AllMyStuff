@@ -125,7 +125,8 @@ Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. The starter **Tools** group contains
-**Services**, **Terminal**, **Performance** and **Sharing**. **Support**, **Agents** and **Security** launch from the grid. Custom groups and
+**Services** and **Terminal**. **Performance**, **Sharing**, **Support**,
+**Agents** and **Security** launch from the grid. Custom groups and
 saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.

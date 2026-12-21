@@ -55,6 +55,7 @@
   } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { AppTile, Item } from "./catalog";
+  import type { WidgetBoard } from "../../widget-grid";
   import AppGrid from "./AppGrid.svelte";
   import { memberKey } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
@@ -63,7 +64,8 @@
   let {
     library,
     chatDialog,
-    widgets,
+    utilities,
+    board,
     dismiss,
     resources,
     userApps,
@@ -72,7 +74,8 @@
     go,
   }: {
     library: AppLibrary;
-    widgets?: Snippet;
+    utilities?: Snippet;
+    board?: WidgetBoard;
     chatDialog?: { filter: string; selected: string };
     dismiss?: () => void;
     resources: Item[];
@@ -479,7 +482,7 @@
 </script>
 
 {#if !chatDialog}
-  <AppGrid {widgets} {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
+  <AppGrid {utilities} {board} {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
     {#snippet actions()}
       <button class="btn small user-action" aria-label="Install app" onclick={() => show("Install app")}
         ><Icon name="download" size={16} /><span>Install<span class="suffix">{" app"}</span></span></button

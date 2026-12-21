@@ -2,7 +2,7 @@
 // All operations also have buttons.
 export type Drag = { key: string; x: number; y: number; over: string };
 type Options = {
-  enabled: () => boolean;
+  enabled: (key: string) => boolean;
   paint: (drag: Drag | null) => void;
   drop: (from: string, to: string) => void;
 };
@@ -28,8 +28,10 @@ export function appDrag(grid: HTMLElement, options: Options) {
   }
   function begin(target: EventTarget | null, x: number, y: number) {
     blockClickUntil = 0;
-    const key = target instanceof Element && target.closest<HTMLElement>(".tile[data-app]")?.dataset.app;
-    if (!options.enabled() || !key || start) return false;
+    const key =
+      target instanceof Element &&
+      target.closest<HTMLElement>(".tile[data-app], .widget-move[data-app]")?.dataset.app;
+    if (!key || !options.enabled(key) || start) return false;
     start = { key, x, y, over: "" };
     return true;
   }
@@ -53,7 +55,7 @@ export function appDrag(grid: HTMLElement, options: Options) {
     // immediately dismiss it as a tap outside an open dialog.
     if (drag?.over)
       requestAnimationFrame(() => {
-        if (!signal.aborted && options.enabled()) options.drop(drag.key, drag.over);
+        if (!signal.aborted && options.enabled(drag.key)) options.drop(drag.key, drag.over);
       });
   }
   grid.addEventListener("click", handleClick, { signal, capture: true });

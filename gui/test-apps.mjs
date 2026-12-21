@@ -41,7 +41,7 @@ async function launcherAction(page, name) {
   await click(page, name);
 }
 const open = (page, name) => click(page, name);
-async function view(mobile) {
+async function view(mobile, emptyGrid = false) {
   const context = await browser.newContext(
     mobile
       ? { viewport: { width: 390, height: 844 }, userAgent: "Android Mobile", isMobile: true, hasTouch: true }
@@ -63,6 +63,7 @@ async function view(mobile) {
     console.error(e);
     errors.push(e.message);
   });
+  if (emptyGrid) await page.addInitScript(() => localStorage.setItem("allmystuff.home.widgets.v1", "[]"));
   await page.goto(base);
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
@@ -96,13 +97,13 @@ async function install(page, definition) {
   await click(review, "Install app");
 }
 async function checkPages(mobile) {
-  const p = await view(mobile);
+  const p = await view(mobile, true);
   const strip = p.locator(".pages");
   const shown = strip.locator(".grid:not([inert])");
   const names = () =>
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
   if (mobile) await p.setViewportSize({ width: 319, height: 808 });
-  const size = mobile ? 6 : 16;
+  const size = mobile ? 12 : 18;
   const ids = Array.from({ length: size - 3 }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
@@ -115,8 +116,8 @@ async function checkPages(mobile) {
   await click(p, "Go to page 1");
   await button(shown, "Tools group").waitFor();
   if (mobile) {
-    // Include the widgets while keeping the dock and controls in reach.
-    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 6);
+    // A page without widgets uses the entire grid.
+    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 12);
     const bounds = await p.evaluate(() => {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect();
       const viewport = document.querySelector(".viewport");
@@ -134,7 +135,7 @@ async function checkPages(mobile) {
     assert.ok(bounds.footer >= 790 && bounds.footer <= 808, JSON.stringify(bounds));
     assert.ok(bounds.headerActions && bounds.toolbar);
     assert.equal(bounds.overflow, 0);
-    assert.equal(await shown.locator(".tile").count(), 6);
+    assert.equal(await shown.locator(".tile").count(), size);
     const client = await p.context().newCDPSession(p);
     const rect = await strip.boundingBox();
     const touch = (type, x) =>
@@ -238,18 +239,87 @@ async function checkOrder(p, mobile) {
   await click(p, "Close group");
 }
 
+async function checkWidgets(mobile) {
+  const p = await view(mobile);
+  const visible = p.locator(".pages .grid:not([inert])");
+  const editor = p.locator("dialog[open]");
+  const performance = visible.locator(".widget:has(.performance-link)");
+  const act = async (name) => {
+    const root = name.endsWith(" widget") ? visible : p;
+    return mobile ? button(root, name).tap() : click(root, name);
+  };
+  assert.equal(await visible.locator(".widget").count(), 3);
+  assert.equal(await performance.getAttribute("data-size"), "small");
+  await launcherAction(p, "Add widget");
+  await editor.getByLabel("Find a widget").fill("Performance");
+  await editor.locator(".pick").first().click();
+  await click(editor, "Large");
+  await click(editor, "Choose position");
+  await act("Next page");
+  await act("Place at row 2, column 2");
+  await performance.waitFor();
+  const position = () => performance.evaluate((el) => [el.dataset.size, el.style.gridRow, el.style.gridColumn]);
+  assert.deepEqual(await position(), ["large", "2 / span 2", "2 / span 2"]);
+  assert.equal(await visible.locator(".tile").count(), 0);
+  await p.reload();
+  await button(p, "Tools group").waitFor();
+  assert.equal(await performance.getAttribute("data-size"), "small");
+  await act("Next page");
+  assert.deepEqual(await position(), ["large", "2 / span 2", "2 / span 2"]);
+  await launcherAction(p, "Arrange");
+  await act("Edit Performance widget");
+  await click(editor, "Small");
+  await click(editor, "Save");
+  assert.deepEqual(await position(), ["small", "2 / span 1", "2 / span 2"]);
+  await act("Move Performance widget");
+  await act("Next page");
+  await act("Cancel move");
+  assert.equal(await p.locator(".pages .grid").count(), 2);
+  assert.deepEqual(await position(), ["small", "2 / span 1", "2 / span 2"]);
+  if (mobile) {
+    const client = await p.context().newCDPSession(p);
+    const source = await button(visible, "Move Performance widget").boundingBox();
+    const touch = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", { type, touchPoints });
+    await touch("touchStart", { x: source.x + source.width / 2, y: source.y + source.height / 2 });
+    const target = await button(visible, "Place at row 1, column 1").boundingBox();
+    await touch("touchMove", { x: target.x + target.width / 2, y: target.y + target.height / 2 });
+    await touch("touchEnd");
+    await client.detach();
+  } else {
+    const source = await button(visible, "Move Performance widget").boundingBox();
+    const grid = await visible.boundingBox();
+    await p.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(grid.x + 20, grid.y + 20, { steps: 5 });
+    await button(visible, "Place at row 1, column 1").waitFor();
+    await p.mouse.up();
+  }
+  await p.waitForFunction(
+    () => document.querySelector(".grid:not([inert]) .widget")?.style.gridRow === "1 / span 1"
+  );
+  assert.deepEqual(await position(), ["small", "1 / span 1", "1 / span 2"]);
+  await act("Move Performance widget");
+  await act("Previous page");
+  await act("Place at row 1, column 1");
+  await act("Done");
+  assert.equal(await p.locator(".pages .grid").count(), 1);
+  assert.equal(await performance.count(), 2);
+  assert.equal(await visible.locator(".tile").count(), 4);
+  await p.context().close();
+}
+
 async function checkLayout(mobile) {
   const p = await view(mobile);
   const label = mobile ? "phone" : "desktop";
   const top = p.locator(".topbar");
-  const widgets = button(p, "Quick access");
-  await widgets.click();
-  assert.equal(await widgets.getAttribute("aria-expanded"), "false");
+  // Make room for the extra apps even in the narrow hover test.
+  await launcherAction(p, "Arrange");
+  await click(p, "Edit Performance widget");
+  await click(p.locator("dialog[open]"), "Remove");
+  await click(p, "Done");
   await p.reload();
-  await widgets.waitFor();
-  assert.equal(await widgets.getAttribute("aria-expanded"), "false");
-  await widgets.click();
-  await p.locator(".cards article").first().waitFor();
+  await button(p, "Tools group").waitFor();
+  assert.equal(await p.locator(".grid .widget").count(), 2);
   await top.getByRole("button", { name: /^Notifications/ }).click();
   const alerts = p.getByRole("group", { name: "Needs attention" });
   const firstClaim = alerts.getByRole("button", { name: /Ready to claim/ }).first();
@@ -1479,6 +1549,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkWidgets(true);
+  await checkWidgets(false);
   await checkBrowserBuilder();
   await checkPreparation();
   await checkPages(true);

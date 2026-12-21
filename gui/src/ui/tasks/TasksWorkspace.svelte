@@ -407,7 +407,7 @@
     if (app.settingsOpen) return;
     if (page === "devices" || page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
       || (e.target as Element)?.closest("input, textarea, select, [contenteditable]")
-      || document.querySelector('[aria-modal="true"], .scrim')) return;
+      || document.querySelector('dialog[open], [aria-modal="true"], .scrim')) return;
     e.preventDefault();
     if (!field.getClientRects().length) {
       viewport?.querySelector<HTMLButtonElement>(".widgets-toggle[aria-expanded=false]")?.click();
@@ -441,7 +441,11 @@
       </div>
     {:else if isHome(page)}
       {#key app.fleetNetworkId}
-        <Apps {library} {resources} {userApps} {tiles} {remember} {go} {widgets} />
+        <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query>
+          {#snippet children(board)}
+            <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} />
+          {/snippet}
+        </QuickAccess>
       {/key}
     {:else if page === "userApp"}
       {#if launched}
@@ -580,7 +584,7 @@
   {/if}
 </div>
 
-{#snippet widgets()}
+{#snippet utilities()}
   <div class="widgets">
     {#if firstDevice}
       <button class="first-device" onclick={firstComputer}>
@@ -615,8 +619,6 @@
           {/each}
         </div>
       </section>
-    {:else}
-      <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query />
     {/if}
   </div>
 {/snippet}

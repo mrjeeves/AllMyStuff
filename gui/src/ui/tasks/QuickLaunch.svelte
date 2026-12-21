@@ -9,6 +9,7 @@
     library,
     tiles,
     editing,
+    blocked = false,
     selected,
     over,
     pin: pinSelected,
@@ -17,6 +18,7 @@
     library: AppLibrary;
     tiles: AppTile[];
     editing: boolean;
+    blocked?: boolean;
     selected: string;
     over: string;
     pin: (slot: number, key: string) => void;
@@ -58,7 +60,7 @@
   }
 </script>
 
-<div class="dock" class:editing role="group" aria-label="Quick launch">
+<div inert={blocked} class="dock" class:editing role="group" aria-label="Quick launch">
   {#each order as key, i}
     {@const tile = tiles.find((t) => t.key === key)}
     {#if tile}

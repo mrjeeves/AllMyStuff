@@ -12,7 +12,7 @@ its layout allows.
 **Install**, **Create** and **Share** are at the top right. At the bottom,
 **Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
 and **Support**. The page indicator stays above the shortcuts even with
-one page. The menu to its right contains **Arrange**, **New group**,
+one page. The menu to its right contains **Arrange**, **Add widget**, **New group**,
 **Background** and **Manage apps**.
 
 **Devices**, **Sharing** and **Settings** open in the main window. Use
@@ -21,9 +21,24 @@ strip to see section names. The header opens **Networking**, **Notifications**
 and **This Device**. Open the bell to review a claim, an app that needs
 attention or an unread alert. Clearing history leaves active issues visible.
 
-Search or open **Recent** above the app grid. Tap **Quick access** to show
-or hide widgets on this device. Swipe through the cards on a phone. In a short
-window, use the search button beside the pager to reveal these controls.
+Search or open **Recent** above the app grid. In a short window,
+use the search button beside the pager to reveal these controls.
+
+### Quick access widgets
+
+1. Open the menu beside the page dots and choose **Add widget**. Search
+   for an app, device, folder, drive, service, share or action.
+2. Preview **Small** or **Large**, then tap **Choose position**. Swipe
+   or use the page arrows to reach any page, including a new page at the end.
+   Tap a spot in the grid. Apps move around the widget in their current order.
+3. To change a widget, open **Arrange**. Drag it, or tap **Move** and then
+   a new spot. Hold a drag at the edge to turn the page. Use the pencil to
+   resize, change or remove just that widget. Choose **Done** to exit.
+
+Each device remembers its own widgets, including any local folder or
+display selections. **Auto A–Z** sorts the apps around your widgets.
+Your previous Quick access pins carry over. If you hid a custom layout,
+you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. **Tools** initially shows **Services**, **Terminal**
 and **Performance**. Replacing the Files shortcut returns Files to Tools.
@@ -146,7 +161,7 @@ the app. A template can also provide the complete interface.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
 2. Add an item. Open Home to see the app under **Recent** and its open
-   count under **Notifications → Needs attention**. Use **Edit** in Quick access to pin it.
+   count under **Notifications → Needs attention**. Choose **Add widget** from the Home menu to pin it.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
 4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
@@ -591,9 +606,9 @@ uses its own native window. Browsers and phones keep a single main view.
 
 Recent on Home and Needs attention in Notifications are enabled by default. A checklist reports
 incomplete items, a service reports missing or unavailable hosts, and a room
-has no background alerts. AMS supplies live counts and status. Quick access
-uses the large label for the Spotlight lead slot and Grid, and the small
-label for the other slots. Pins and Recent stay local.
+has no background alerts. AMS supplies live counts and status. A widget uses
+the app's `overview.small` or `overview.large` text according to its own
+size. Widgets and Recent stay local.
 
 ## Connections
 

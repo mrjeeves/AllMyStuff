@@ -103,7 +103,7 @@ test("page capacity adapts to width and height, without changing the mixed order
     [330, 855, 3, 18],
     [390, 541, 4, 12],
     [850, 780, 4, 12],
-    [1000, 1000, 4, 16],
+    [1000, 1000, 6, 24],
   ]) {
     assert.deepEqual(pageLayout(w, h), { columns: cols, size });
   }

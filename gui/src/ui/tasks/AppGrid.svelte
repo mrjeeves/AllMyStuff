@@ -1,5 +1,14 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
+  import {
+    footprint,
+    homePages,
+    origin,
+    placeWidget,
+    type Cell,
+    type Widget,
+    type WidgetBoard,
+  } from "../../widget-grid";
   import type { AppLibrary } from "../../app-library.svelte";
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
@@ -22,9 +31,11 @@
     fleet,
     manage,
     actions,
-    widgets,
+    utilities,
+    board,
   }: {
-    widgets?: Snippet;
+    utilities?: Snippet;
+    board?: WidgetBoard;
     library: AppLibrary;
     tiles: Tile[];
     fleet: boolean;
@@ -75,13 +86,77 @@
   let page = $state(0);
   let showOnShortScreen = $state(false);
   const shortScreen = $derived((area?.height ?? 0) < 570);
-  let widgetHeight = $state(0);
-  const appHeight = $derived((area?.height ?? 0) - widgetHeight);
+  let toolbarHeight = $state(0);
+  const appHeight = $derived((area?.height ?? 0) - toolbarHeight);
   const layout = $derived(pageLayout(area?.width ?? 0, appHeight));
-  const count = $derived(Math.max(1, Math.ceil(cards.length / layout.size)));
-  const pages = $derived(
-    Array.from({ length: count }, (_, i) => cards.slice(i * layout.size, (i + 1) * layout.size))
+  const rows = $derived(layout.size / layout.columns);
+  const packed = $derived(homePages(layout, cards, board?.pins ?? [], board?.starter));
+  let pending = $state.raw<Widget | null>(null);
+  const dragging = $derived(board?.pins.find((w) => drag?.key === "widget:" + w.id));
+  const placing = $derived(dragging ?? pending);
+  // A temporary extra page lets a widget start a page of its own.
+  const pages = $derived(placing ? [...packed, { apps: [], widgets: [] }] : packed);
+  const count = $derived(pages.length);
+  const positions = $derived(
+    Array.from({ length: layout.size }, (_, i) => ({
+      row: Math.floor(i / layout.columns),
+      column: i % layout.columns,
+    }))
   );
+  let hover = $state<Cell | null>(null);
+  function dropCell(key: string): Cell | null {
+    const cells = /^cell:(\d+):(\d+):(\d+)$/.exec(key);
+    return cells ? { page: +cells[1], row: +cells[2], column: +cells[3] } : null;
+  }
+  const targetCell = $derived(drag ? dropCell(drag.over) : hover);
+  const preview = $derived(
+    placing &&
+      targetCell && {
+        ...origin(placing, targetCell, layout),
+        ...footprint(placing, layout),
+      }
+  );
+  function rememberPage(index: number) {
+    const visible = packed[index];
+    if (!visible) return;
+    library.launcherWidget = visible.widgets[0]?.id ?? "";
+    library.launcherOffset = cards.indexOf(visible.apps[0]);
+  }
+  function startPlacement(w: Widget) {
+    notice = moving = "";
+    hover = null;
+    pending = w;
+    void tick().then(() => strip?.querySelector<HTMLButtonElement>(".spot")?.focus({ preventScroll: true }));
+  }
+  function addWidget() {
+    board?.configure(null, startPlacement);
+  }
+  function cancelMove() {
+    moving = "";
+    pending = hover = null;
+    if (page >= packed.length) goTo(packed.length - 1);
+  }
+  async function put(w: Widget, cell: Cell) {
+    if (!board) return;
+    const exists = board.pins.some((pin) => pin.id === w.id);
+    board.save(placeWidget(board.pins, w, cell, layout));
+    library.launcherWidget = w.id;
+    pending = hover = null;
+    notice = exists ? "Widget moved" : "Widget added";
+    await tick();
+    goTo(cell.page, true);
+  }
+  function widgetName(w: Widget) {
+    return board?.name(w) ?? w.pin.title;
+  }
+  function editWidget(w: Widget) {
+    const original = board?.pins.find((p) => p.id === w.id);
+    if (!original || !board) return;
+    board.configure(original, (value) => {
+      void put(value, w);
+      notice = "Widget updated";
+    });
+  }
   let background: ReturnType<typeof AppBackground>;
   let menuHost = $state<HTMLDivElement>();
   let menuButton = $state<HTMLButtonElement>();
@@ -97,7 +172,7 @@
   function goTo(index: number, restore = false) {
     if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
     const next = Math.max(0, Math.min(count - 1, index));
-    if (!restore || next !== index) library.launcherOffset = next * layout.size;
+    if (!restore || next !== index) rememberPage(next);
     page = next;
     strip.scrollLeft = next * strip.getBoundingClientRect().width;
   }
@@ -110,7 +185,7 @@
       Math.min(count - 1, Math.round(strip.scrollLeft / strip.getBoundingClientRect().width))
     );
     if (next !== page) {
-      library.launcherOffset = next * layout.size;
+      rememberPage(next);
       page = next;
     }
   }
@@ -121,18 +196,28 @@
     const target = key ? cards.findIndex((t) => t.key === key) : -1;
     if (target >= 0) {
       library.launcherOffset = target;
+      library.launcherWidget = "";
       library.reveal = "";
     }
-    goTo(Math.floor(library.launcherOffset / layout.size), true);
+    const widgetPage = library.launcherWidget
+      ? packed.findIndex((p) => p.widgets.some((w) => w.id === library.launcherWidget))
+      : -1;
+    const index =
+      widgetPage >= 0
+        ? widgetPage
+        : library.launcherOffset < 0
+          ? 0
+          : packed.findIndex((p) => p.apps.includes(cards[library.launcherOffset]));
+    goTo(index < 0 ? packed.length - 1 : index, index >= 0);
   });
   function pageKey(e: KeyboardEvent) {
     if (
       e.key === "Escape" &&
-      arranging &&
+      (arranging || pending) &&
       !opened &&
       !(e.target instanceof Element && e.target.closest("dialog"))
     ) {
-      if (moving) moving = "";
+      if (moving || pending) cancelMove();
       else setArranging(false);
       return;
     }
@@ -146,19 +231,20 @@
       dialog?.open ||
       !strip ||
       !(e.target instanceof Element) ||
+      e.target.closest("select,input,textarea") ||
       !e.target.closest(".page-controls,.pages")
     )
       return;
     const delta = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!delta || e.altKey || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
-    const tile = e.target.closest(".tile");
+    const tile = e.target.closest(".tile,.spot,.widget-move");
     goTo(page + delta);
     if (tile)
       void tick().then(() =>
         strip
           ?.querySelectorAll<HTMLElement>(".grid")
-          [page]?.querySelector<HTMLButtonElement>("button")
+          [page]?.querySelector<HTMLButtonElement>(pending ? ".spot" : ".tile, .widget-move, article button")
           ?.focus({ preventScroll: true })
       );
   }
@@ -181,7 +267,7 @@
     notice = $state("");
   const contents = $derived(folder?.items ?? []);
   const selected = $derived((opened ? contents : cards).find((t) => t.key === moving));
-  const active = $derived(!opened && (arranging || !!drag));
+  const active = $derived(!opened && (arranging || !!drag || !!pending));
   const movingCard = $derived(drag ? cards.find((c) => c.key === drag?.key) : selected);
   const dropTarget = $derived(drag?.over && cards.find((c) => c.key === drag?.over));
   const shortcutTarget = $derived(
@@ -189,6 +275,10 @@
   );
   const hint = $derived.by(() => {
     if (busy) return "Saving…";
+    if (placing) {
+      if (edge) return "Hold to turn the page";
+      return drag ? "Drop to place" : "Tap a spot or turn page";
+    }
     if (shortcutTarget) return "Replace " + shortcutTarget.title;
     if (edge) return "Hold to turn the page";
     if (drag && !arranging) {
@@ -199,8 +289,8 @@
       if ("group" in movingCard) return "Choose a new spot";
       return drag ? "Drop to move or pin" : "Tap a spot or shortcut";
     }
-    if (library.automatic) return "Tap a shortcut to edit";
-    return "Tap an app or shortcut";
+    if (library.automatic) return "Edit widgets or shortcuts";
+    return "Tap an app or widget";
   });
 
   function pin(index: number, key: string) {
@@ -210,6 +300,7 @@
   }
   function setArranging(on: boolean) {
     moving = notice = error = "";
+    cancelMove();
     arranging = on;
   }
   async function update(change: () => Promise<void>, message: string) {
@@ -286,6 +377,12 @@
     }
   }
   function drop(from: string, to: string) {
+    if (from.startsWith("widget:")) {
+      const widget = board?.pins.find((w) => "widget:" + w.id === from);
+      const cell = dropCell(to);
+      if (widget && cell) void put(widget, cell);
+      return;
+    }
     if (arranging && to.startsWith("dock:")) return pin(Number(to.slice(5)), from);
     if (arranging) return move(from, to);
     const destination = cards.find((t) => t.key === to);
@@ -310,7 +407,11 @@
 <section class="canvas" class:custom bind:contentRect={area}>
   <div
     class="launcher"
-    use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}
+    use:appDrag={{
+      enabled: (key) => !dialog?.open && !pending && (key.startsWith("widget:") ? arranging && !busy : canDrag()),
+      paint: (v) => (drag = v),
+      drop,
+    }}
   >
     <div class="head" class:active>
       <h1>Home</h1>
@@ -318,7 +419,15 @@
         {@render actions()}
       </div>
       {#if active}
-        {#if movingCard}
+        {#if placing}
+          <div class="move-title">
+            <Icon name="transfer" size={20} />
+            <strong>{widgetName(placing)} · {placing.size === "small" ? "Small" : "Large"}</strong>
+            {#if !drag}
+              <button class="btn small" aria-label="Cancel move" onclick={cancelMove}>Cancel</button>
+            {/if}
+          </div>
+        {:else if movingCard}
           <div class="move-title">
             {#if "group" in movingCard}<Icon name="newFolder" size={22} />
             {:else}<AppIcon id={movingCard.icon} size={30} />{/if}
@@ -335,16 +444,18 @@
     <div
       class="widgets"
       hidden={shortScreen && !showOnShortScreen}
-      bind:offsetHeight={widgetHeight}
+      bind:offsetHeight={toolbarHeight}
       inert={active}
     >
-      {@render widgets?.()}
+      {@render utilities?.()}
+      {@render board?.results()}
     </div>
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>{/if}
     <div
       class="pages"
+      style:--page-rows={rows}
       class:compact={appHeight < 550}
       role="region"
       aria-label="App pages"
@@ -356,12 +467,76 @@
         <div
           class="grid"
           style:--columns={layout.columns}
-          style:--rows={Math.min(layout.size / layout.columns, Math.ceil(cards.length / layout.columns))}
+          style:--rows={rows}
+          class:placing={!!placing}
           role="group"
           aria-label={"Page " + (i + 1) + " of " + count}
           inert={i !== page}
         >
-          {@render icons(items)}
+          {#if board}
+            {#each items.widgets as widget (widget.id)}
+              <div
+                class="widget"
+                class:lifted={placing?.id === widget.id}
+                style:grid-column={widget.column + 1 + " / span " + widget.width}
+                style:grid-row={widget.row + 1 + " / span " + widget.height}
+                data-size={widget.size}
+              >
+                <div class="widget-content" inert={active}>
+                  {@render board.render(widget, widget.height === 1)}
+                </div>
+                <!-- Long press must keep its original touch target mounted until touchend. -->
+                {#if arranging && !pending}
+                  <button
+                    class="widget-move"
+                    aria-label={"Move " + widgetName(widget) + " widget"}
+                    data-app={"widget:" + widget.id}
+                    disabled={busy}
+                    onclick={() => startPlacement(widget)}
+                  >
+                    <span><Icon name="transfer" size={15} /> Move</span>
+                  </button>
+                  <button
+                    class="widget-edit"
+                    aria-label={"Edit " + widgetName(widget) + " widget"}
+                    title="Edit widget"
+                    disabled={busy}
+                    onclick={() => editWidget(widget)}
+                  >
+                    <Icon name="edit" size={17} />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+          {@render icons(items.apps)}
+          {#if placing && i === page}
+            {@const w = placing}
+            <div class="targets" role="group" aria-label="Choose widget position">
+              {#each positions as pos}
+                {@const cell = { page: i, ...pos }}
+                <button
+                  class="spot"
+                  data-drop={"cell:" + i + ":" + pos.row + ":" + pos.column}
+                  aria-label={"Place at row " + (pos.row + 1) + ", column " + (pos.column + 1)}
+                  onpointerenter={() => (hover = cell)}
+                  onpointerleave={() => (hover = null)}
+                  onfocus={() => (hover = cell)}
+                  onblur={() => (hover = null)}
+                  onclick={() => put(w, cell)}
+                >
+                  <Icon name="add" size={18} />
+                </button>
+              {/each}
+              {#if preview && preview.page === i}
+                <div
+                  class="footprint"
+                  style:grid-column={preview.column + 1 + " / span " + preview.width}
+                  style:grid-row={preview.row + 1 + " / span " + preview.height}
+                ></div>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -369,8 +544,8 @@
       {#if shortScreen && !active}
         <button
           class="btn widgets-toggle"
-          aria-label="Search and widgets"
-          title="Search and widgets"
+          aria-label="Search and recent"
+          title="Search and recent"
           aria-expanded={showOnShortScreen}
           onclick={async () => {
             showOnShortScreen = !showOnShortScreen;
@@ -389,11 +564,15 @@
           <div class="hint" role="status" aria-atomic="true">
             <span>
               {#if count > 1}{page + 1}/{count} ·
-              {/if}{drag && !arranging
-                ? "Group apps"
-                : movingCard
-                  ? "Move"
-                  : notice || (library.automatic ? "Auto A–Z" : "Arrange apps")}</span
+              {/if}{placing
+                ? page === packed.length
+                  ? "New page"
+                  : "Place widget"
+                : drag && !arranging
+                  ? "Group apps"
+                  : movingCard
+                    ? "Move"
+                    : notice || (library.automatic ? "Auto A–Z" : "Arrange apps")}</span
             >
             <strong>{hint}</strong>
           </div>
@@ -409,8 +588,11 @@
         {:else}
           <span>{page + 1} / {count}</span>
         {/if}
-        <button aria-label="Next page" disabled={page === count - 1} onclick={() => goTo(page + 1)}
-          ><Icon name="next" size={16} /></button
+        <button
+          aria-label="Next page"
+          title={placing && page === packed.length - 1 ? "New page" : undefined}
+          disabled={page === count - 1}
+          onclick={() => goTo(page + 1)}><Icon name="next" size={16} /></button
         >
       </div>
       {#if !active}
@@ -428,6 +610,11 @@
           {#if menuOpen}
             <div class="tools" role="group" aria-label="Launcher controls">
               {@render arrangeButton()}
+              {#if board}
+                <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
+                  <Icon name="add" size={18} />Add widget
+                </button>
+              {/if}
               <button
                 class="btn small"
                 disabled={!library.ready || free.length < 2 || busy}
@@ -447,6 +634,7 @@
       {/if}
     </div>
     <QuickLaunch
+      blocked={!!placing}
       {tiles}
       {library}
       editing={arranging && !opened}
@@ -487,6 +675,13 @@
           </button>
         {/each}
       </div>
+      {#if board && !opened}<button
+          class="btn small"
+          title="Add widget"
+          aria-label="Add widget"
+          disabled={busy}
+          onclick={addWidget}><Icon name="add" size={17} /></button
+        >{/if}
       <button class="btn primary small" disabled={busy} onclick={() => setArranging(false)}>Done</button>
     </div>
     {#if opened}
@@ -515,6 +710,7 @@
       aria-label={"group" in card ? card.title + " group" : card.title}
       aria-describedby={"app-detail-" + card.key}
       data-app={(!arranging || opened) && "group" in card ? undefined : card.key}
+      inert={!!placing}
       disabled={arranging && !opened && (library.automatic || busy)}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
       data-drop={card.key}
@@ -539,7 +735,8 @@
   {#if drag}
     {@const tile = byKey.get(drag.key) ?? cards.find((t) => t.key === drag?.key)}
     <div class="ghost" style:left={drag.x + "px"} style:top={drag.y + "px"}>
-      {#if tile}{#if "group" in tile}{@render folderArt(tile)}{:else}<AppIcon
+      {#if dragging}<span class="widget-ghost"><Icon name="transfer" size={23} />{widgetName(dragging)}</span>
+      {:else if tile}{#if "group" in tile}{@render folderArt(tile)}{:else}<AppIcon
             id={tile.icon}
             size={64}
           />{/if}{/if}
@@ -716,7 +913,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    min-height: 100%;
+    height: 100%;
     max-width: 82em;
     margin: auto;
     padding: clamp(12px, 2cqh, 28px) clamp(1em, 4cqw, 2.6em);
@@ -909,7 +1106,8 @@
   }
   .pages {
     display: flex;
-    flex: 1 0 auto;
+    flex: 1 0 0;
+    min-height: calc(104px * var(--page-rows) + 8px);
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x mandatory;
@@ -924,10 +1122,162 @@
     box-sizing: border-box;
     scroll-snap-align: start;
     scroll-snap-stop: always;
+    position: relative;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--rows), minmax(0, 1fr));
+    row-gap: 4px;
     align-content: start;
     padding: 0.25rem;
     min-width: 0;
+  }
+
+  .pages .tile {
+    container: app-cell / size;
+    justify-content: center;
+  }
+  .pages .tile-face {
+    flex: 0 1 auto;
+    padding: 0.6em 0.4em;
+    width: fit-content;
+    max-width: 100%;
+  }
+  .tile-face small {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  @container app-cell (height < 145px) {
+    .tile-face small {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
+  }
+  @container app-cell (height < 132px) {
+    .tile-face small {
+      display: none;
+    }
+  }
+  @container app-cell (height < 116px) {
+    .pages .tile-face {
+      padding-block: 4px;
+    }
+  }
+  .widget {
+    position: relative;
+    min-height: 0;
+    min-width: 0;
+    margin: 3px;
+    color: var(--ink);
+    text-shadow: none;
+    isolation: isolate;
+  }
+  .widget-content {
+    position: absolute;
+    inset: 0;
+  }
+  .widget-move,
+  .widget-edit,
+  .widget-move span,
+  .widget-ghost {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    font: inherit;
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    border-radius: 2em;
+    box-shadow: var(--shadow-sm);
+  }
+  .widget-move {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border-radius: 1.3em;
+    background: #10092159;
+    border: 1px dashed var(--accent-ink);
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .widget-move span,
+  .widget-ghost {
+    padding: 0.45em 0.8em;
+  }
+  .widget-edit {
+    position: absolute;
+    top: -0.35em;
+    right: -0.2em;
+    width: 36px;
+    height: 36px;
+  }
+  .widget-edit:hover,
+  .widget-move:hover span {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .widget-ghost {
+    max-width: 12em;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .placing > .tile,
+  .placing > .widget {
+    opacity: 0.48;
+    pointer-events: none;
+  }
+  .placing .widget-move,
+  .placing .widget-edit {
+    opacity: 0;
+  }
+  .placing > .lifted {
+    opacity: 0.15;
+  }
+  .targets {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: inherit;
+    grid-template-rows: inherit;
+    padding: inherit;
+    gap: inherit;
+  }
+  .spot {
+    grid-area: auto;
+    min-width: 0;
+    border: 1px dashed color-mix(in srgb, var(--ink) 55%, transparent);
+    background: color-mix(in srgb, var(--surface) 35%, transparent);
+    border-radius: 1em;
+    color: var(--ink);
+    padding: 0;
+    margin: 2px;
+    cursor: crosshair;
+  }
+  .custom .spot {
+    color: white;
+    border-color: #fffb;
+    background: #0d071e55;
+  }
+  .spot :global(svg) {
+    padding: 4px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .footprint {
+    pointer-events: none;
+    position: absolute;
+    inset: 2px;
+    border-radius: 1.1em;
+    border: 2px solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
   }
   .pager {
     display: grid;
@@ -1198,8 +1548,8 @@
 
   @container launcher (width < 500px) or (height < 550px) {
     .pages .grid {
-      grid-template-rows: repeat(var(--rows), minmax(max-content, 1fr));
-      min-height: min-content;
+      grid-template-rows: repeat(var(--rows), minmax(104px, 1fr));
+      min-height: 0;
       max-height: calc(158px * var(--rows));
       gap: 0 4px;
       padding-block: 4px;
@@ -1218,6 +1568,9 @@
       text-wrap: balance;
       font-size: 0.92em;
       line-height: 1.2;
+    }
+    .pages .tile {
+      justify-content: flex-start;
     }
     .pages .tile-face {
       flex: none;

@@ -75,11 +75,10 @@ Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
-- **Quick access** shows your Connect Number and a Performance preview.
-  On desktop, the third shortcut opens **Settings → Agents** or reminds you
-  to finish [Always On](#always-on) setup. In the web app, **Notifications**
-  shows [closed-app alert status](#chat-alerts-for-a-closed-browser).
-  A shortcut you pin there takes priority.
+- **Quick access widgets** sit among your apps on Home. You start with
+  your Connect Number, a Performance preview and a third widget for
+  **Settings → Agents** or [Always On](#always-on) setup. In the web app,
+  **Notifications** shows [closed-app alert status](#chat-alerts-for-a-closed-browser).
 - **Recent** reopens a remote computer in its display chooser. Check the
   monitor and session mode before connecting. If the remembered monitor is
   gone, AllMyStuff selects the first available display.
@@ -87,13 +86,15 @@ hosted access, a client for someone else’s server and an independent copy.
   active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
-Tap **Quick access** to show or hide the widgets. Swipe across them on
-a narrow screen. With limited height, use the search button beside the
-page arrows to reveal the widgets and search. Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
-Compact (six). Choose a slot and search for a device, folder, drive,
-service, app, share, or action. You can pin the same computer twice with
-different displays. Choose **Done** to save on this computer or **Cancel**
-to discard edits. Switching to a smaller layout keeps the hidden slots.
+Open the menu next to the page dots and choose **Add widget**. Find a
+device, folder, drive, service, app, share or action. Choose **Small** or
+**Large** and then **Choose position**. Swipe to any page, or advance past
+the last page to start a new one. Tap where you want the widget to go.
+
+Choose **Arrange** to drag a widget or tap **Move** and select a new spot.
+The pencil lets you change the size, replace the widget or remove it.
+Changes stay on this device. You can add the same computer twice and
+choose a different display on each widget. See [Quick access widgets](APPS.md#quick-access-widgets).
 
 In **Settings**, use the menu button to show or hide section names.
 On a phone you can also drag the icon strip to the right, then tap a section.
@@ -444,8 +445,8 @@ On the computer you want to reach, open the desktop app and choose
 default Agents tile turns into a red Always On reminder. Yellow means part
 of the setup needs attention. Agents returns when both options are on.
 
-Pin **Always On** in Quick access to keep the tile visible even when
-everything is green. Any shortcut you choose for that slot stays there.
+Use **Add widget** on Home to keep **Always On** visible even when
+everything is green.
 
 - **Run as a service** keeps this computer reachable through AllMyStuff
   after you quit, while it’s awake and online. Choose **Install service**

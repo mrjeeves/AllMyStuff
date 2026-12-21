@@ -37,7 +37,8 @@ export class AppLibrary {
   private allGroups = $derived(launcherGroups(this.layout, this.keys));
   groups = $derived(gridGroups(this.allGroups, this.shortcuts));
   // The visible page is local to this screen, independent of fleet order.
-  launcherOffset = 0;
+  launcherOffset = -1;
+  launcherWidget = "";
   reveal = $state("");
   pin(index: number, key: string) {
     if (!this.keys.includes(key)) throw Error("This app is no longer installed.");
@@ -106,7 +107,8 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean) {
-    this.launcherOffset = 0;
+    this.launcherOffset = -1;
+    this.launcherWidget = "";
     this.reveal = "";
     this.scope = scope;
     this.local = !isTauri() && !browser;

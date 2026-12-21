@@ -145,8 +145,8 @@ export function pageLayout(width: number, height: number) {
     const rows = Math.max(1, Math.floor((height - 204) / rowHeight));
     return { columns, size: columns * rows };
   }
-  const columns = width < 670 ? 3 : 4;
-  const rows = height < 600 ? 2 : height < 890 ? 3 : 4;
+  const columns = width < 670 ? 3 : width < 960 ? 4 : 6;
+  const rows = height < 890 ? 3 : 4;
   return { columns, size: columns * rows };
 }
 

@@ -71,6 +71,7 @@ mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
+mod site_mapping;
 mod traffic_capture;
 #[cfg(windows)]
 mod webview_memory;
@@ -3623,16 +3624,11 @@ async fn site_map(
     user_initiated: Option<bool>,
     remember: Option<bool>,
 ) -> Result<Value, String> {
-    let user_initiated = user_initiated.unwrap_or(true);
     state
         .node
         .request(
             "site_map",
-            json!({
-                "node": node, "port": port,
-                "userInitiated": user_initiated,
-                "remember": remember.unwrap_or(user_initiated),
-            }),
+            site_mapping::request(node, port, user_initiated, remember),
         )
         .await
         .map_err(|e| e.to_string())

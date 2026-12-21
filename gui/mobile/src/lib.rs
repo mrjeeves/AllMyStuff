@@ -52,6 +52,9 @@ mod chat_video;
 pub mod engine;
 #[cfg(feature = "mesh")]
 mod logging;
+#[cfg(feature = "mesh")]
+#[path = "../../src-tauri/src/site_mapping.rs"]
+mod site_mapping;
 
 /// A friendly host-OS string for the node card — "Android", "iOS", or the
 /// raw target name on a desktop smoke-test build.

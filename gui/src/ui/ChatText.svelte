@@ -7,7 +7,7 @@
   import type { AppLibrary } from "../app-library.svelte";
   import { app } from "../store.svelte";
   import { appOptions } from "../app-options.svelte";
-  let { text, library }: { text: string; library?:AppLibrary } = $props();
+  let { text, library, getApp }: { text: string; library?:AppLibrary; getApp?:(link:string)=>void } = $props();
   function target(value:string) {
     const link=readLink(value);
     const record=library?.installed.find(r=>r.app.id===link?.id);
@@ -15,7 +15,7 @@
   }
   function follow(value:string){
     const def=target(value);
-    if(!def){app.toast("info","Install the app with this link type first.");return;}
+    if(!def){if(getApp)getApp(value);else app.openTask("apps","install-link",value);return;}
     app.openTask("userApp",value,def.id,appOptions.get("app:"+def.id,"inline",def.desktop==="main-if-open"));
   }
   const lines = $derived(chatLines(text));
@@ -24,7 +24,7 @@
 
 <span class:emoji-only={standalone}>{#each lines as part,i}{#if i}{"\n"}{/if}{#if part.count}<span class="large" class:single={part.count===1} class:short={part.count===2 || part.count===3}>{part.line}</span>{:else}{#each messageParts(part.line) as piece}{#if piece.href}<a href={piece.href} rel="noopener noreferrer" target="_blank" onclick={e=>{if(isTauri()){e.preventDefault();void openExternal(piece.href);}}}>{piece.value}</a>{:else if piece.format==="app" && library && readLink(piece.value)}
   {@const def=target(piece.value)}
-  <button class="app-link" title={piece.value} onclick={()=>follow(piece.value)}>{def?def.name+" · "+readLink(piece.value)?.path+" ↗":piece.value+" · App unavailable"}</button>{:else if piece.format==="code"}<code>{piece.value}</code>{:else if piece.format==="bold"}<strong>{piece.value}</strong>{:else}{piece.value}{/if}{/each}{/if}{/each}</span>
+  <button class="app-link" title={piece.value} onclick={()=>follow(piece.value)}>{def?def.name+" · "+readLink(piece.value)?.path+" ↗":piece.value+" · Get app"}</button>{:else if piece.format==="code"}<code>{piece.value}</code>{:else if piece.format==="bold"}<strong>{piece.value}</strong>{:else}{piece.value}{/if}{/each}{/if}{/each}</span>
 
 <style>
   .app-link {text-align:left;color:inherit;font:inherit;font-weight:600;background:transparent;border:0;padding:0;text-decoration:underline;cursor:pointer;overflow-wrap:anywhere}

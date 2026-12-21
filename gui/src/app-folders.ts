@@ -10,7 +10,7 @@ export function sharedFolders() {
   }
   for (const { grant } of app.sharedDriveGrants) {
     const [host, type, id, extra] = grant.capability?.split(":") ?? [];
-    if (host && type === "folder" && id && !extra && app.isMyDevice(host)) add(host, id, grant.label || id);
+    if (host && type === "folder" && id && !extra && app.isMyDevice(host)) add(host, id, app.sharedFolderLabel(grant));
   }
   for (const node of app.catalog.nodes) {
     for (const folder of app.sharedFoldersFrom(node)) add(node.id, folder.id, folder.label + " · " + node.label);

@@ -4,9 +4,11 @@
   import {appOptions} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { appKey, usesServer, clientTitle } from "../../fleet-apps";
+  import { appKey, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
+  import {appReadiness} from "../../app-readiness";
+  import {decision,subject} from "../../app-permissions";
   import { resolveAppService } from "../../app-host";
   import { setWindowTitle } from "../../tauri";
   import { displayName, deviceTotals } from "../../types";
@@ -91,9 +93,11 @@
     const source = resolveAppService(record,resources);
     const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
-    const status = def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
-      : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server"));
-    const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (usesServer(def) && !source?.live || def.view === "checklist" && remaining > 0) ? status : undefined;
+    const key = subject(record, app.localId, app.fleetNetworkId);
+    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow");
+    const status = issue ?? (def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
+      : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server")));
+    const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (issue || def.view === "checklist" && remaining > 0) ? status : undefined;
     return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
       status, warning, userApp:record, detail:status + (def.description ? " · " + def.description : "") };
   }));
@@ -106,16 +110,27 @@
   const inApp = $derived(appPage(page));
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
+  let chatDialog = $state<{filter: string; selected: string}>();
+  function chatApp(filter:string, selected:string) {
+    if (standalone) app.openTask("apps",filter,selected);
+    else chatDialog = {filter,selected};
+  }
+  $effect(() => { if (page !== "rooms") chatDialog = undefined; });
+  function previousApp() {
+    const returnToChat = page === "userApp" && app.taskHistory.at(-1)?.location.page === "rooms";
+    app.backFromApp();
+    if (returnToChat && inbox.selected) app.taskLocation.selected = inbox.selected;
+  }
   let browserDepth = 0;
   function back() {
     if (chat?.back()) return;
     if (browserDepth && history.state?.amsApp === browserDepth) history.back();
-    else app.backFromApp();
+    else previousApp();
   }
   $effect(() => {
     if (standalone || (!isMobile() && !app.browserWorkspace)) return;
     const depth = app.taskHistory.length;
-    if (depth > browserDepth) {
+    if (depth > browserDepth && history.state?.amsApp !== depth) {
       try { history.pushState({ ...history.state, amsApp: depth }, ""); }
       catch { return; }
     }
@@ -128,7 +143,7 @@
       return;
     }
     browserDepth--;
-    app.backFromApp();
+    previousApp();
   }
   function recentChanged(e:StorageEvent) {
     if (e.key === recentKey || e.key === null) recent = readRecent();
@@ -245,12 +260,12 @@
     }
   }
 
-  function go(item: Item, direct: boolean, source?: string) {
+  function go(item: Item, direct: boolean, source?: string, link?:string) {
     if (item.action) return launch(item.action);
     if (item.userApp) {
       const def = item.userApp.app;
       if (def.overview.recent) remember(item.key);
-      app.openTask("userApp",undefined,def.id,appOptions.get(item.key,"inline",def.desktop === "main-if-open"));
+      app.openTask("userApp",link,def.id,appOptions.get(item.key,"inline",def.desktop === "main-if-open"));
       return;
     }
     remember(item.key);
@@ -516,7 +531,10 @@
         <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
       {/if}
     {:else if page === "rooms"}
-      <ChatTask {library} bind:this={chat} />
+      <ChatTask {library} {chatApp} bind:this={chat} />
+      {#if chatDialog}
+        <Apps {library} {resources} {userApps} {remember} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
+      {/if}
     {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}

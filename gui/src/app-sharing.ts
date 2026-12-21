@@ -1,0 +1,138 @@
+import { app, canonicalNodeId } from "./store.svelte";
+import { inbox } from "./chat.svelte";
+import type { Conversation } from "./chat";
+import { sharedFolders } from "./app-folders";
+import { isAppNode, type Grant } from "./types";
+import { sharePackage, type Installation, type Share } from "./fleet-apps";
+
+type Change = {
+  sender: string;
+  original: Grant[];
+  additions: Grant[];
+};
+type Plan = {
+  receiver: string;
+  route: string;
+  fleet: string;
+  identity: string;
+  scopes: { label: string; host: string; existing: boolean }[];
+  changes: Change[];
+};
+
+// Only Chat's verified directory can associate a conversation with a Sharing
+// route. A group, a display alias and an archived thread are never authority.
+function destination(row: Conversation) {
+  if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;
+  const link = app.direct.links.find((l) => "fleet:" + l.id === row.key);
+  if (link && !link.local.devices.some((d) => canonicalNodeId(d.key) === inbox.me)) return;
+  const visible = inbox.visible.filter((peer) => peer.thread === row.key);
+  const candidates = row.peers.map((peer) => peer.id).sort();
+  if (link && candidates.includes(link.remote.anchor)) candidates.unshift(link.remote.anchor);
+  for (const id of candidates) {
+    const node = app.machineByAnyId(id);
+    if (!node || canonicalNodeId(node.id) !== id || !isAppNode(node) || app.isKvm(node) || app.isMyDevice(id))
+      continue;
+    const route = app.shareRoute(node.id);
+    const mesh = visible.find((peer) => canonicalNodeId(peer.key) === id);
+    if (link ? route !== link.id : !mesh || !row.key.startsWith("fleet:mesh:") || route !== "mesh:" + id)
+      continue;
+    const anchor = link?.remote.anchor ?? id;
+    const fleet = link?.remote.name || mesh?.name || row.title;
+    const identity = JSON.stringify([
+      inbox.me,
+      app.fleetNetworkId,
+      row.key,
+      route,
+      anchor,
+      fleet,
+      link?.remote.devices.map((d) => d.key).sort(),
+    ]);
+    return { receiver: node.id, route, anchor, fleet, identity };
+  }
+  return undefined;
+}
+
+// Rebuild from the publisher's installed record, never from a received
+// message. Use the same scoped grants and optimistic concurrency as Sharing.
+export function planAppShare(record: Installation, type: Share, row: Conversation): Plan {
+  const invite = sharePackage(record, type);
+  if (app.browserWorkspace) throw Error("Use desktop Sharing to grant access.");
+  if (row.kind === "group") throw Error("Use a fleet chat to grant access. A group may include several fleets.");
+  const target = destination(row);
+  if (!target) throw Error("No verified Sharing route for this chat. Check the connection in Sharing.");
+  const { receiver, anchor } = target;
+  const scopes: Plan["scopes"] = [];
+  const changes: Change[] = [];
+  for (const ref of [invite.binding, invite.folder]) {
+    if (!ref) continue;
+    const source = app.machineByAnyId(ref.host);
+    if (!source || canonicalNodeId(source.id) !== ref.host || !app.shareSourceReady(source.id, receiver)) {
+      throw Error("Check that you manage the host and it’s online in Sharing.");
+    }
+    const sender = source.id;
+    let change = changes.find((c) => c.sender === sender);
+    if (!change) {
+      change = { sender, original: app.deviceSelection(sender, receiver), additions: [] };
+      changes.push(change);
+    }
+    const person = "person:" + anchor;
+    let existing: boolean, label: string, grant: Grant;
+    if ("site" in ref) {
+      const site = app.availableShareSites(sender).find((s) => s.id === ref.site && "tcp:" + s.port === ref.site);
+      if (!site) throw Error("This service is no longer exposed. Check Services.");
+      label = "Service · " + site.label + " · " + site.port;
+      existing = app.existingShareSites(sender, receiver).some((s) => s.id === site.id);
+      [grant] = app.shareCapGrants(person, "sites", sender, source.label, [], [site]);
+    } else {
+      const folder = sharedFolders().find((f) => f.ref.host === ref.host && f.ref.id === ref.id);
+      if (!folder) throw Error("This folder is no longer available. Check Files & drives.");
+      label = "Folder · " + folder.label;
+      existing = app.existingShareFolders(sender, receiver).some((f) => f.id === ref.id);
+      [grant] = app.shareCapGrants(
+        person,
+        "files",
+        sender,
+        source.label,
+        [{ id: ref.id, label: folder.label, path: "" }],
+        []
+      );
+    }
+    scopes.push({ label, host: source.label, existing });
+    if (!existing) change.additions.push(grant);
+  }
+  return { ...target, scopes, changes: changes.filter((c) => c.additions.length) };
+}
+
+export async function grantAppShare(review: Plan, current: () => Plan | undefined) {
+  const verify = () => {
+    const next = current();
+    if (
+      !next ||
+      next.scopes.length !== review.scopes.length ||
+      next.identity !== review.identity ||
+      next.receiver !== review.receiver ||
+      next.scopes.some(
+        (scope, i) =>
+          scope.label !== review.scopes[i]?.label ||
+          scope.host !== review.scopes[i]?.host ||
+          (review.scopes[i]?.existing && !scope.existing)
+      )
+    ) {
+      throw Error("The recipient or resources changed. Review again.");
+    }
+    return next;
+  };
+  for (const change of review.changes) {
+    const next = verify().changes.find((c) => c.sender === change.sender);
+    if (JSON.stringify(next) !== JSON.stringify(change)) throw Error("Sharing changed. Review again.");
+    const saved = await app.replaceDeviceShare(
+      change.sender,
+      review.receiver,
+      [...change.original, ...change.additions],
+      change.original.map((g) => g.id),
+      review.route
+    );
+    if (!saved) throw Error("Couldn’t confirm access on the host.");
+  }
+  verify();
+}

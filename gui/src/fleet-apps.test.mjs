@@ -8,6 +8,7 @@ import {
   readLink,
   chatInvitation,
   readChatInvitation,
+  sameInvitation,
   offersBrowser,
   offersBinary,
   usesServer,
@@ -107,6 +108,43 @@ test("Chat routes bind only to the installed ID and declared name, with one opaq
   for (const suffix of ["?cmd=run", "#fragment", "/extra", "%2Fetc", "\\x", "..", " "])
     assert.equal(readLink(link + suffix, clock.app), undefined);
   assert.equal(appLink(clock.app, "cue", "a".repeat(81)), "");
+});
+
+test("a destination is bound to one invitation and never becomes installation data", () => {
+  const invite = { ...sharePackage(clock, "client"), link: appLink(clock.app, "cue", "break") };
+  const reviewed = readChatInvitation(chatInvitation(invite));
+  assert.deepEqual(reviewed, parse(invite));
+  assert.equal(reviewed.link, "ams://app/studio.notes/cue/break");
+  assert.throws(() => readInstallation(reviewed));
+  const { link, ...installed } = reviewed;
+  assert.equal(sameInvitation(installed, reviewed), true);
+  assert.equal(sameInvitation(clock, reviewed), true);
+  assert.equal(sameInvitation(installed, { ...reviewed, link: appLink(clock.app, "cue", "next") }), true);
+  for (const change of [
+    { binding: { ...binding, host: "new" } },
+    { folder: undefined },
+    { source: "hosted" },
+    { app: { ...clock.app, version: "1.2.3" } },
+    { app: { ...clock.app, requests: { "device.name": "Tell me" } } },
+  ]) {
+    assert.equal(sameInvitation({ ...installed, ...change }, reviewed), false);
+  }
+  for (const link of [
+    null,
+    "",
+    {},
+    123,
+    "https://example.org",
+    "ams://app/other/cue/break",
+    "ams://app/studio.notes/delete/break",
+    "ams://app/studio.notes/cue/%2Fact",
+    invite.link + "?x=1",
+  ]) {
+    assert.throws(() => parse({ ...invite, link }));
+    assert.equal(readChatInvitation("AMS app · Notes\n" + JSON.stringify({ ...invite, link })), undefined);
+  }
+  assert.throws(() => parse({ ...invite, grants: [] }));
+  assert.throws(() => parse({ ...app, link: invite.link }));
 });
 
 test("a user app declares its desktop placement and Home contributions", () => {

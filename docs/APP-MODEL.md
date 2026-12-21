@@ -46,8 +46,10 @@ client. If none is available, show what is missing.
 
 Select one existing service on the host. The two clients must understand
 that same endpoint. Choose an optional folder from existing Files shares.
-The share stays independent of the service. The owner can review each
-resource separately before sending the invitation.
+The share stays independent of the service. A single sender review can
+add both grants to an identified fleet using the existing Sharing controls.
+Separate hosts save independently. Recipients approve local use in their own
+install window.
 
 A checklist, chat room or media library is a **template**. A template can
 preselect a client and describe what it needs. A browser client can be a
@@ -120,8 +122,10 @@ API for external programs and no automatic mounting. A native drive mapping
 is an OS resource visible outside AMS. Review its actual permissions in
 Sharing and remove the mapping in Files when finished.
 
-Chat transports the invitation as data. Links can select only a declared
-route of an installed app. The final action remains with the recipient.
-An ID matches the installed definition but does not prove who published it.
+Chat transports the invitation as data. An optional `link` must name the
+included app and a route it declares. AMS keeps the destination out of
+fleet records and local permission grants. The final action remains with
+the recipient. Reopening a card checks the definition and connections.
+An ID alone does not prove who published it.
 The browser workspace can check remote HTTP services, but lacks the native
 listener needed to map a private service to a local browser address.

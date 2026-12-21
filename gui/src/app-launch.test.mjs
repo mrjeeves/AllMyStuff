@@ -36,6 +36,7 @@ async function renderer(t, search = "") {
   const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
   return {
     app,
+    server,
     calls,
     flush: async (count) => {
       for (let i = 0; calls.length < count && i < 100; i++)
@@ -50,7 +51,7 @@ test("desktop dispatch keeps the caller on Apps and preserves deep-link argument
   app.openTask("rooms", undefined, "dm:peer");
   app.openTask("sites");
   app.openTask("drives");
-  app.openTask("userApp", undefined, "studio.editor", true);
+  app.openTask("userApp", "ams://app/studio.editor/project/clip", "studio.editor", true);
   app.openTask("performance");
   await flush(5);
   assert.equal(app.taskLocation.page, "apps");
@@ -60,10 +61,66 @@ test("desktop dispatch keeps the caller on Apps and preserves deep-link argument
   assert.equal(launches.find((a) => a.page === "files").filter, "Drives");
   assert.equal(launches.find((a) => a.page === "sites").inline, true);
   assert.equal(launches.find((a) => a.page === "userApp").inline, true);
+  assert.equal(launches.find((a) => a.page === "userApp").filter, "ams://app/studio.editor/project/clip");
   assert.ok(calls.some((c) => c.name === "open_performance_window"));
   app.showTask({ page: "sites" });
   app.backFromApp();
   assert.equal(app.taskLocation.page, "apps");
+});
+
+test("sharing uses verified routes and aborts if another host or recipient replaces the review", async (t) => {
+  const { app, server } = await renderer(t);
+  const { planAppShare, grantAppShare } = await server.ssrLoadModule("/src/app-sharing.ts");
+  const { inbox } = await server.ssrLoadModule("/src/chat.svelte.ts");
+  const { readInstallation } = await server.ssrLoadModule("/src/fleet-apps.ts");
+  const record = readInstallation({
+    source: "own",
+    mode: "hubs",
+    app: {
+      format: "ams.app/v1",
+      view: "connection",
+      name: "Clock",
+      id: "clock",
+      client: { kind: "browser", server: true },
+    },
+    binding: { host: "source", site: "tcp:5489" },
+    folder: { host: "drive", id: "exports" },
+  });
+  app.localId = "source";
+  const peer = { id: "peer", label: "Friend", online: true, app: true, relationship: { kind: "none" } };
+  const site = { id: "tcp:5489", port: 5489, label: "Clock" };
+  app.catalog.nodes = [peer, { ...peer, id: "source", kind: "this", sites: [site] }, { ...peer, id: "drive" }];
+  const row = { kind: "fleet", key: "fleet:mesh:verified", title: "Alias", peers: [peer] };
+  app.isMyDevice = (id) => id === "source" || id === "drive";
+  app.shareSourceReady = (id) => app.isMyDevice(id);
+  app.sharedDriveGrants = [{ grant: { capability: "drive:folder:exports", label: "Exports" } }];
+  app.deviceSelection = () => [];
+  assert.throws(() => planAppShare(record, "client", row), /verified/);
+  inbox.visible = [{ thread: row.key, key: "peer", name: "Verified fleet" }];
+  for (const change of [
+    { kind: "group" },
+    { unavailable: "offline" },
+    { key: "own" },
+    { peers: [{ ...peer, id: "unknown" }] },
+  ])
+    assert.throws(() => planAppShare(record, "client", { ...row, ...change }));
+  const plan = () => planAppShare(record, "client", row);
+  assert.throws(() => planAppShare({ ...record, source: "client" }, "client", row));
+  const review = plan();
+  assert.equal(review.fleet, "Verified fleet");
+  assert.equal(review.route, "mesh:peer");
+  assert.deepEqual(
+    review.changes.map((c) => c.sender),
+    ["source", "drive"]
+  );
+  const writes = [];
+  app.replaceDeviceShare = async (sender) => {
+    writes.push(sender);
+    inbox.visible = [];
+    return true;
+  };
+  await assert.rejects(grantAppShare(review, plan), /verified/);
+  assert.deepEqual(writes, ["source"]);
 });
 
 test("a secondary window cannot become a different app and refocus retains a selected thread", async (t) => {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { appReadiness, canChooseProgram } from "../../app-readiness";
+  import { resolveAppService } from "../../app-host";
   import { sharedFolders } from "../../app-folders";
   import SendApp from "./SendApp.svelte";
   import AppHelp from "./AppHelp.svelte";
@@ -12,6 +14,7 @@
     matchesReview,
     startReview,
     subject,
+    type Permission,
     type ReviewRow,
   } from "../../app-permissions";
   import { tick, untrack } from "svelte";
@@ -20,13 +23,17 @@
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
+    appLink,
+    readLink,
+    sameInvitation,
+    type AppReview,
     clientTitle,
     offersBrowser,
+    offersBinary,
     usesServer,
     chatInvitation,
     readChatInvitation,
     modeNames,
-    parsePackage,
     sharePackage,
     type Installation,
     type Share,
@@ -40,16 +47,20 @@
 
   let {
     library,
+    chatDialog,
+    dismiss,
     resources,
     userApps,
     remember,
     go,
   }: {
     library: AppLibrary;
+    chatDialog?: { filter: string; selected: string };
+    dismiss?: () => void;
     resources: Item[];
     userApps: Item[];
     remember: (key: string) => void;
-    go: (item: Item, direct: boolean) => void;
+    go: (item: Item, direct: boolean, source?: string, link?: string) => void;
   } = $props();
   const detail = $derived<Record<BuiltIn, string>>({
     rooms: inbox.total ? inbox.total + " unread" : "Conversations & calls",
@@ -74,22 +85,38 @@
     thread = $state("");
   const folders = $derived(sharedFolders());
   const folder = $derived(folders.find((f) => f.key === folderKey)?.ref);
+  let opened = false;
   $effect(() => {
-    const { page, filter, selected } = app.taskLocation;
+    const { page, filter, selected } = chatDialog ? { page: "apps", ...chatDialog } : app.taskLocation;
+    if (chatDialog && opened) return;
     if (
       page !== "apps" ||
       !selected ||
-      !["install", "share", "create-service", "create-folder"].includes(filter ?? "") ||
+      !["install", "install-link", "share", "share-link", "create-service", "create-folder"].includes(
+        filter ?? ""
+      ) ||
       busy ||
       !library.ready
     )
       return;
     untrack(() => {
-      app.taskLocation = { page: "apps" };
+      if (chatDialog) opened = true;
+      else app.taskLocation = { page: "apps" };
       if (filter === "create-service" || filter === "create-folder") {
         void show("Create app");
         if (filter === "create-service") server = selected;
         else folderKey = selected;
+      } else if (filter === "install-link" && readLink(selected)) {
+        void show("Install app");
+        pendingLink = selected;
+      } else if (filter === "share-link") {
+        const destination = readLink(selected);
+        const match = library.installed.find((r) => r.app.id === destination?.id && readLink(selected, r.app));
+        if (!match || !destination) return;
+        void show("Share app");
+        choose(match);
+        [route, itemId = ""] = destination.path.split("/");
+        share(ownedBinding ? "client" : "copy");
       } else if (filter === "share") {
         void show("Share app");
         thread = selected;
@@ -97,12 +124,30 @@
         const entry = readChatInvitation(selected);
         if (entry) {
           void show("Install app");
-          review(entry);
+          review(entry, true);
         }
       }
     });
   });
-  let invitation = $state.raw<ReturnType<typeof sharePackage>>();
+  let delivery = $state<Share>(),
+    route = $state(""),
+    itemId = $state("");
+  let pendingLink = $state(""),
+    link = $state("");
+  const packagePreview = $derived.by(() => {
+    if (!record || !delivery) return;
+    try {
+      const invitation = sharePackage(record, delivery);
+      if (route) {
+        invitation.link = appLink(record.app, route, itemId);
+        if (!invitation.link) throw Error("Use letters, numbers, dashes or underscores in the item ID.");
+      }
+      return { invitation, message: chatInvitation(invitation) };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  const invitation = $derived(packagePreview?.invitation);
   const output = $derived(invitation ? JSON.stringify(invitation) : "");
   const record = $derived(library.installed.find((entry) => entry.app.id === selected));
   const servers = $derived(
@@ -125,8 +170,11 @@
   );
   let installedInstance = $state("");
   const duplicate = $derived(
-    !installedInstance && incoming && library.installed.some((entry) => entry.app.id === incoming?.app.id)
+    !installedInstance && incoming
+      ? userApps.find((item) => item.userApp?.app.id === incoming?.app.id)
+      : undefined
   );
+  const matches = $derived(duplicate?.userApp && incoming && sameInvitation(duplicate.userApp, incoming));
   let openAfter = $state(false);
   let rows = $state<ReviewRow[]>([]);
   let context = $state("");
@@ -138,6 +186,17 @@
   const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
   const launchAfterInstall = $derived(openAfter || sessionOnly);
 
+  const allowed = (p: Permission) =>
+    policy !== "block" && rows.some((r) => r.permission === p && r.answer === "Allow");
+  const shared = $derived(rows.filter((r) => r.permission === "service.use" || r.permission === "folder.use"));
+  let connect = $state(false);
+  const mappable = $derived.by(() => {
+    if (!incoming?.app.client?.server || !launchAfterInstall || app.browserWorkspace || !allowed("service.use"))
+      return;
+    const service = resolveAppService(incoming, resources);
+    return service?.live && service.node && service.site && !service.mapping ? service : undefined;
+  });
+  const issues = $derived(incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable)) : []);
   async function show(next: typeof screen) {
     session++;
     thread = folderKey = "";
@@ -148,16 +207,25 @@
     selected = "";
     problem = "";
     incoming = undefined;
-    invitation = undefined;
+    delivery = undefined;
+    pendingLink = link = route = itemId = "";
     confirmRemove = false;
     server = "";
     await tick();
     dialog?.showModal();
   }
-  function review(entry: Installation) {
+  function review({ link: destination, ...entry }: AppReview, fromChat = false) {
+    if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
+      throw Error("Choose the app and destination from the original Chat link.");
+    link = pendingLink || destination || "";
     incoming = entry;
-    rows = startReview(appRequests(entry, !!app.fleetNetworkId), permissions.preferences, policy === "ask");
-    openAfter = false;
+    connect = false;
+    rows = startReview(
+      appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
+      permissions.preferences,
+      policy === "ask"
+    );
+    openAfter = (!!link || fromChat) && (canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
     context = currentContext;
     problem = "";
     dialog?.scrollTo(0, 0);
@@ -179,6 +247,7 @@
     if (stale || busy) return;
     const open = launchAfterInstall,
       here = sessionOnly || deferred;
+    const mapping = connect ? mappable : undefined;
     const decisions = rows.map((row) => ({ ...row }));
     busy = true;
     problem = "";
@@ -203,15 +272,44 @@
           (creating ? "App created. " : "App installed. ") + "No permissions were applied. " + permissions.error;
         return;
       }
+      const currentService = mapping && resolveAppService(record, resources);
+      if (
+        mapping &&
+        currentService?.node &&
+        currentService.site &&
+        currentService.live &&
+        !currentService.mapping &&
+        mapping.node?.id === currentService.node.id &&
+        mapping.site?.id === currentService.site.id &&
+        mapping.site?.scheme === currentService.site.scheme
+      ) {
+        const revision = permissions.revision;
+        try {
+          await app.mapSite(currentService.node.id, currentService.site, false, true, false);
+        } catch {
+          app.toast("warn", "Installed. Connect to the service from the app when it’s available.");
+        }
+        if (
+          !dialog.open ||
+          incoming !== entry ||
+          permissions.revision !== revision ||
+          !library.installed.includes(record) ||
+          key !== subject(record, app.localId, app.fleetNetworkId)
+        ) {
+          dialog.close();
+          app.toast("warn", "Installed. The device or app changed. Reopen it from Apps.");
+          return;
+        }
+      }
       library.reveal = memberKey(record);
       dialog.close();
       if (!open) return;
       if (here) {
         if (record.app.overview.recent) remember(item.key);
         await permissions.openFirstSession(key, grants, () =>
-          app.showTask({ page: "userApp", selected: record.app.id })
+          app.showTask({ page: "userApp", selected: record.app.id, filter: link || undefined })
         );
-      } else go(item, true);
+      } else go(item, true, undefined, link || undefined);
     } catch (error) {
       problem = String(error);
     } finally {
@@ -222,20 +320,25 @@
     if (installedInstance) return "Retry saving choices";
     if (creating) return launchAfterInstall ? "Create & open" : "Create app";
     if (launchAfterInstall) return "Install & open";
+    if (!canChooseProgram && offersBinary(entry) && !offersBrowser(entry) && app.fleetNetworkId)
+      return "Install for fleet";
     if (entry.source === "client") return "Install client";
     if (entry.source === "hosted") return "Add hosted app";
     return "Install app";
   }
+  function choose(entry: Installation) {
+    selected = entry.app.id;
+    const ref = entry.folder;
+    folderKey = ref ? ref.host + ":" + ref.id : "";
+    delivery = undefined;
+    confirmRemove = false;
+    route = itemId = problem = server = "";
+  }
   function share(type: Share) {
     if (!record || (type !== "copy" && !ownedBinding)) return;
-    try {
-      const next = sharePackage(record, type);
-      parsePackage(JSON.stringify(next));
-      invitation = next;
-      problem = "";
-    } catch (error) {
-      problem = String(error);
-    }
+    delivery = type;
+    dialog?.scrollTo(0, 0);
+    problem = "";
   }
   function reviewSharing(resource: "folder" | "service") {
     const ref = resource === "folder" ? invitation?.folder : invitation?.binding;
@@ -292,27 +395,31 @@
   ]);
 </script>
 
-<AppGrid {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
-  {#snippet actions()}
-    <button class="btn small user-action" aria-label="Install app" onclick={() => show("Install app")}
-      ><Icon name="download" size={16} /><span>Install<span class="suffix">{" app"}</span></span></button
-    >
-    <button class="btn small user-action" aria-label="Create app" onclick={() => show("Create app")}
-      ><Icon name="add" size={16} /><span>Create<span class="suffix">{" app"}</span></span></button
-    >
-    <button
-      class="btn small user-action"
-      aria-label="Share app"
-      disabled={!userApps.length}
-      onclick={() => show("Share app")}
-      ><Icon name="sharing" size={16} /><span>Share<span class="suffix">{" app"}</span></span></button
-    >
-  {/snippet}
-</AppGrid>
+{#if !chatDialog}
+  <AppGrid {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
+    {#snippet actions()}
+      <button class="btn small user-action" aria-label="Install app" onclick={() => show("Install app")}
+        ><Icon name="download" size={16} /><span>Install<span class="suffix">{" app"}</span></span></button
+      >
+      <button class="btn small user-action" aria-label="Create app" onclick={() => show("Create app")}
+        ><Icon name="add" size={16} /><span>Create<span class="suffix">{" app"}</span></span></button
+      >
+      <button
+        class="btn small user-action"
+        aria-label="Share app"
+        disabled={!userApps.length}
+        onclick={() => show("Share app")}
+        ><Icon name="sharing" size={16} /><span>Share<span class="suffix">{" app"}</span></span></button
+      >
+    {/snippet}
+  </AppGrid>
+{/if}
 
 <dialog
+  onclose={dismiss}
   bind:this={dialog}
   aria-label={screen}
+  class:delivering={screen === "Share app" && !!delivery}
   class:creating={creating && !incoming}
   class:review={!!incoming}
   oncancel={(e) => {
@@ -320,7 +427,7 @@
   }}
 >
   <div class="head">
-    <h2>{screen}</h2>
+    <h2>{delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}</h2>
     <button class="btn small" aria-label="Close" disabled={busy} onclick={() => dialog?.close()}>×</button>
   </div>
   {#if creating || screen === "Install app"}
@@ -337,6 +444,10 @@
           fleet={!!app.fleetNetworkId}
         />
       {:else}
+        {#if !incoming && pendingLink}<p>
+            To open <strong>{readLink(pendingLink)?.path}</strong>, choose the app file for {readLink(pendingLink)
+              ?.id} or ask the sender for an invitation.
+          </p>{/if}
         <InstallApp {review} reviewing={!!incoming} />
       {/if}
     {/key}
@@ -366,22 +477,23 @@
           {/if}
         </div>
       </div>
-      {#if def.description && !creating}<p class="description">{def.description}</p>{/if}
-      {#if def.client}
-        <p class="description">
-          {#if !creating}{clientTitle(def.client)} ·
-          {/if}
-          {#if def.client.url}{def.client.url}{/if}
-          {#if incoming.binding}Service {app.isMe(incoming.binding.host)
-              ? "on this device"
-              : incoming.binding.host} · {incoming.binding.site}. Check access separately in Sharing.
-          {:else if def.client.server}Choose your own service in Manage apps.{/if}
-          {#if def.client.routes}
-            Accepts Chat links for {def.client.routes.join(", ")}.{/if}
-        </p>
+      {#if def.description && !creating && (!def.client || def.description !== clientTitle(def.client))}<p
+          class="description"
+        >
+          {def.description}
+        </p>{/if}
+      {#if def.client && !creating}
+        <p class="description">{clientTitle(def.client)} {def.client.url ?? ""}</p>
       {/if}
+      {#if link}<p class="destination">
+          <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
+        </p>{/if}
       {#if duplicate}
-        <p role="alert">This ID is already installed. Manage the existing app first.</p>
+        {#if matches}<p>This app is already installed. Your settings and permissions will stay the same.</p>
+        {:else}<p role="alert">
+            You already have {duplicate.title} with this ID. Its version, definition or connections differ. Nothing
+            was changed.
+          </p>{/if}
       {:else if stale}
         <p role="alert">
           The device or permission policy changed. {installedInstance
@@ -389,16 +501,31 @@
             : "Go back and review the app again."}
         </p>
       {:else}
-        {#if def.view === "service"}
-          <p>
-            {incoming.binding
-              ? "The server requires a separate service grant. You choose when to connect."
-              : "Choose a server in Manage apps after installing."}
-            {incoming.source !== "hosted" ? " You can keep a local draft offline." : ""}
-          </p>
+        {#if !creating && (def.client || incoming.binding || usesServer(def) || required)}
+          <div class="readiness" role="status">
+            <strong
+              >{issues.length
+                ? "Needs setup"
+                : connect && mappable
+                  ? "Will connect when opened"
+                  : "Ready to open"}</strong
+            >
+            {#each issues as issue}<small>{issue}</small>{/each}
+          </div>
         {/if}
         {#if rows.length}
-          <div class="access-heading"><Icon name="shield" size={16} /><strong>Access on this device</strong></div>
+          <div class="access-heading">
+            <Icon name="shield" size={16} /><strong>Access on this device</strong>
+            {#if shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
+              <button
+                class="btn small"
+                disabled={busy}
+                onclick={() => {
+                  for (const r of shared) r.answer = "Allow";
+                }}>Allow server & folder</button
+              >
+            {/if}
+          </div>
           <fieldset disabled={busy}>
             <AppPermissionFields
               record={incoming}
@@ -408,6 +535,12 @@
               blocked={policy === "block"}
             />
           </fieldset>
+        {/if}
+        {#if mappable}
+          <label class="check launch"
+            ><input type="checkbox" disabled={busy} bind:checked={connect} /> Map service when opening</label
+          >
+          <small>Creates a local port that other programs can use. Disconnect in Services.</small>
         {/if}
         <small class="scope"
           >{app.fleetNetworkId
@@ -426,6 +559,9 @@
                 : "Local checklist"
               : modeNames[incoming.mode]}{incoming.source === "copy" ? " · Independent copy" : ""}</small
           >
+          {#if incoming.binding}<small>Server {incoming.binding.host} · {incoming.binding.site}</small>{/if}
+          {#if incoming.folder}<small>Folder {incoming.folder.host} · {incoming.folder.id}</small>{/if}
+          {#if def.client?.routes}<small>Chat links · {def.client.routes.join(", ")}</small>{/if}
           <ul>
             {#each appAccess(incoming) as action}<li>{action}</li>{/each}
           </ul>
@@ -462,12 +598,34 @@
             class="btn"
             disabled={busy}
             onclick={() => {
-              if (installedInstance) dialog?.close();
+              if (installedInstance || chatDialog?.filter === "install") dialog?.close();
               else incoming = undefined;
               problem = "";
-            }}>{installedInstance ? "Close" : "Back"}</button
+            }}>{installedInstance ? "Close" : chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
           >
-          {#if !duplicate && !stale}
+          {#if duplicate && matches}
+            <button
+              class="btn primary"
+              disabled={!library.ready}
+              onclick={() => {
+                if (matches && duplicate) {
+                  dialog?.close();
+                  go(duplicate, true, undefined, link || undefined);
+                }
+              }}>{link ? "Open destination" : "Open app"}</button
+            >
+          {:else if duplicate}
+            <button
+              class="btn"
+              onclick={() => {
+                if (duplicate?.userApp) {
+                  choose(duplicate.userApp);
+                  incoming = undefined;
+                  screen = "Manage apps";
+                }
+              }}>Manage existing app</button
+            >
+          {:else if !stale}
             <button class="btn primary" disabled={busy || !library.ready} onclick={() => confirmApp(incoming!)}
               >{confirmLabel(incoming)}</button
             >
@@ -480,18 +638,7 @@
         Install or create an app to manage it here. Built-in apps update with AllMyStuff.
       </p>{/if}
     {#each userApps as item (item.key)}
-      <button
-        class="choice"
-        onclick={() => {
-          selected = item.userApp!.app.id;
-          const ref = item.userApp!.folder;
-          folderKey = ref ? ref.host + ":" + ref.id : "";
-          invitation = undefined;
-          confirmRemove = false;
-          problem = "";
-          server = "";
-        }}
-      >
+      <button class="choice" onclick={() => choose(item.userApp!)}>
         <AppIcon id={item.userApp!.app.client?.kind ?? item.userApp!.app.view} size={36} /><span
           >{item.title}<small>{item.detail}</small></span
         ><Icon name="next" />
@@ -502,77 +649,111 @@
     {@const canPublish = record.source === "own" || record.source === "copy"}
     <button
       class="btn small"
+      disabled={busy}
       onclick={() => {
+        if (delivery) {
+          delivery = undefined;
+          problem = "";
+          return;
+        }
         selected = "";
         problem = "";
-      }}>← All apps</button
+      }}>← {delivery ? "Sharing options" : "All apps"}</button
     >
-    <h3>{def.name}</h3>
-    <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
-    {#if screen === "Share app"}<details class="limits">
-        <summary>App details & privacy</summary>{@render access(record)}
-      </details>{:else}{@render access(record)}{/if}
+    {#if !delivery}
+      <h3>{def.name}</h3>
+      <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
+      {#if screen === "Share app"}
+        <details class="limits"><summary>App details & privacy</summary>{@render access(record)}</details>
+      {:else}
+        {@render access(record)}
+      {/if}
+    {/if}
     {#if screen === "Share app"}
       {#if !canPublish}<p>Ask the server owner to share this app.</p>
-      {:else}
+      {:else if !delivery}
         {#if ownedBinding}
           {#if record.binding && (!def.client || offersBrowser(record))}<button
               class="choice"
-              aria-pressed={invitation?.type === "hosted"}
               onclick={() => share("hosted")}
               ><Icon name="sites" /><span>Use mine<small>Use the service through AMS.</small></span></button
             >
-          {/if}<button class="choice" aria-pressed={invitation?.type === "client"} onclick={() => share("client")}
+          {/if}<button class="choice" onclick={() => share("client")}
             ><Icon name="device" /><span
               >{record.binding ? "Install the client, use my server" : "Install with my folder"}<small
                 >{record.binding
                   ? "Keep the server and data on your device."
-                  : "Include the folder reference. Grant access separately."}</small
+                  : "Choose a chat to review folder access."}</small
               ></span
             ></button
           >
         {/if}
-        <button class="choice" aria-pressed={invitation?.type === "copy"} onclick={() => share("copy")}
+        <button class="choice" onclick={() => share("copy")}
           ><Icon name="copy" /><span
             >Install a copy<small>Definition only. No saved content or server grants.</small></span
           ></button
         >
-        {#if output && invitation?.app.id === def.id}
-          {#if invitation}
-            <SendApp message={chatInvitation(invitation)} {thread} sent={() => dialog?.close()} />
+      {:else}
+        <fieldset disabled={busy}>
+          <p>
+            {delivery === "copy"
+              ? "Independent copy"
+              : delivery === "hosted"
+                ? "Use my hosted app"
+                : record.binding
+                  ? "Install the client, use my server"
+                  : "Install with my folder"}
+          </p>
+          {#if def.client?.routes}
+            <div class="route">
+              <label
+                >Open at
+                <select aria-label="Open at" bind:value={route}>
+                  <option value="">App home</option>
+                  {#each def.client.routes as name}<option value={name}>{name}</option>{/each}
+                </select>
+              </label>
+              {#if route}<label>Item ID <input placeholder="Optional" maxlength="80" bind:value={itemId} /></label
+                >{/if}
+            </div>
           {/if}
-          <details class="limits">
-            <summary>View invitation</summary><label
-              >Invitation<textarea readonly rows="4" value={output}></textarea></label
-            >
-          </details>
-          <div class="actions">
-            <button
-              class="btn"
-              onclick={async () => {
-                try {
-                  await navigator.clipboard.writeText(output);
-                  app.toast("ok", "Invitation copied");
-                } catch {
-                  problem = "Select and copy the invitation above.";
-                }
-              }}>Copy invitation</button
-            >
-            {#if invitation?.binding}
-              <button class="btn" onclick={() => reviewSharing("service")}>Review Sharing</button>
-            {/if}
-            {#if invitation.folder}
-              <button class="btn" onclick={() => reviewSharing("folder")}>Review folder share</button>
-            {/if}
-          </div>
-          {#if invitation.binding || invitation.folder}
-            <p>
-              Invitations grant no access. Review each share before sending.
-              {#if invitation.binding}Sharing {invitation.binding.site} exposes the whole service.{/if}
+          {#if packagePreview?.error}<p role="alert">{packagePreview.error}</p>
+          {:else if invitation && packagePreview?.message}
+            <SendApp
+              message={packagePreview.message}
+              {record}
+              {invitation}
+              {thread}
+              bind:busy
+              sent={() => dialog?.close()}
+            />
+            <details class="limits">
+              <summary>Invitation & privacy</summary>
+              <small>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small>
+              {@render access(record)}
+              <label>Invitation<textarea readonly rows="4" value={output}></textarea></label>
+            </details>
+            <div class="actions">
+              <button
+                class="btn small"
+                onclick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(output);
+                    app.toast("ok", "Invitation copied");
+                  } catch {
+                    problem = "Select and copy the invitation above.";
+                  }
+                }}>Copy invitation</button
+              >
+              {#if invitation?.binding}
+                <button class="btn small" onclick={() => reviewSharing("service")}>Review Sharing</button>
+              {/if}
               {#if invitation.folder}
-                Folder {invitation.folder.id} needs its own grant.{/if}
-            </p>{/if}
-        {/if}
+                <button class="btn small" onclick={() => reviewSharing("folder")}>Review folder share</button>
+              {/if}
+            </div>
+          {/if}
+        </fieldset>
       {/if}
     {:else}
       <p>{def.desktop === "window" ? "Opens in a window" : "Uses main window when open"}</p>
@@ -683,6 +864,22 @@
 {/snippet}
 
 <style>
+  dialog.delivering {
+    max-height: 94dvh;
+  }
+  .delivering .head {
+    margin-bottom: 0.7em;
+    flex-wrap: nowrap;
+  }
+  .delivering .head h2 {
+    font-size: 1.2em;
+  }
+  .delivering .actions {
+    margin-top: 0.75em;
+  }
+  .delivering fieldset > p {
+    margin: 0.7em 0 0;
+  }
   dialog.creating {
     width: min(44rem, 94vw);
   }
@@ -697,10 +894,42 @@
   .review .head h2 {
     font-size: 1.25em;
   }
+  .destination,
+  .route {
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    flex-wrap: wrap;
+  }
+  .destination {
+    color: var(--accent-ink);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    border-radius: 0.7em;
+    padding: 0.65em 0.85em;
+  }
+  .route label {
+    flex: 1 1 7em;
+    min-width: 0;
+    margin: 0.6em 0 0;
+  }
+  .route input,
+  .route select {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+  }
   .description {
     margin: 0.55em 0;
   }
+  .readiness {
+    margin: 0.55em 0;
+    font-size: 0.94em;
+  }
+  .access-heading button {
+    margin-left: auto;
+  }
   .access-heading {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 0.45em;
@@ -860,11 +1089,6 @@
     text-align: left;
     font: inherit;
   }
-  .choice[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-    border-radius: 0.7em;
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
   .choice span {
     flex: 1;
   }
@@ -873,6 +1097,7 @@
     gap: 0.4em;
     margin: 1em 0;
   }
+  .route input,
   select,
   textarea {
     min-width: 0;

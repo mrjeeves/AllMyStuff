@@ -385,6 +385,219 @@ async function checkLayout(mobile) {
   console.log("Verified grouping and backgrounds on " + label);
 }
 
+// Use separate stores for the publisher and recipient. Only the node
+// boundary is simulated. The installer gets exactly the Chat message.
+async function previewState(page) {
+  await page.evaluate(async () => {
+    // Import the same modules as Vite, including its current HMR timestamp.
+    const getModule = (file) =>
+      import(
+        performance.getEntriesByType("resource").find((e) => e.name.includes("/src/" + file + ".ts"))?.name ||
+          "/src/" + file + ".ts"
+      );
+    const { app } = await getModule("store.svelte");
+    const { inbox } = await getModule("chat.svelte");
+    if (app.backendConnected) throw Error("This test needs the offline preview");
+    window.preview = { app, inbox };
+  });
+}
+async function checkAppDelivery() {
+  const p = await view(false);
+  await previewState(p);
+  await p.evaluate(async () => {
+    const { app, inbox } = window.preview;
+    app.localNode.id = app.localId = "studiohost";
+    app.localNode.label = "Studio Mac";
+    app.exposedSites = { ...app.exposedSites, "tcp:5173": "Studio clock" };
+    app.syncLocalSites();
+    const folder = { id: "exports", label: "Exports", path: "" };
+    const prior = app.shareCapGrants("person:old", "files", "studiohost", "Studio Mac", [folder], []);
+    const existing = app.shareCapGrants("person:alex", "terminal", "studiohost", "Studio Mac");
+    app.durableShares = [
+      {
+        person: { id: "person:old", name: "Old" },
+        nodes: ["old"],
+        grants: prior,
+        out_grants: prior,
+        in_grants: [],
+      },
+      {
+        person: { id: "direct:alex", name: "Alex" },
+        nodes: ["alex"],
+        grants: existing,
+        out_grants: existing,
+        in_grants: [],
+      },
+    ];
+    const side = (key, name) => ({ key, name, anchor: key, devices: [{ key, label: name }], fleet: true });
+    app.direct = {
+      ...app.direct,
+      links: [{ id: "studio-test", local: side("studiohost", "Studio"), remote: side("alex", "Alex") }],
+    };
+    window.edits = [];
+    const send = inbox.send.bind(inbox);
+    inbox.send = async (...args) => {
+      if (window.failChat) throw Error("Chat offline");
+      return send(...args);
+    };
+    app.replaceDeviceShare = async (sender, peer, grants, expected, route) => {
+      window.edits.push(JSON.parse(JSON.stringify({ sender, peer, grants, expected, route })));
+      if (window.failGrant) return false;
+      app.durableShares[1].out_grants = grants;
+      return true;
+    };
+  });
+  const d = p.locator("dialog[open]").last();
+  await click(p, "Create app");
+  await d.getByRole("radio", { name: "Browser client + binary server", exact: true }).check();
+  await d.getByLabel("App name").fill("Studio clock");
+  await d.locator("select").first().selectOption("host:tcp:5173");
+  await d.getByLabel("Shared folder (optional)").selectOption({ index: 1 });
+  await d.getByLabel("Chat links (optional)").fill("cue");
+  await d.getByLabel("App ID for links (optional)").fill("studio.clock");
+  await click(d, "Review app");
+  await click(d, "Create app");
+  await open(p, "Chat");
+  await p.locator("button").filter({ hasText: /Alex/ }).first().click();
+  await click(p, "Share app in Chat");
+  await d.locator(".choice").filter({ hasText: "Studio clock" }).click();
+  await d.locator(".choice").filter({ hasText: "Install the client" }).click();
+  await d.getByLabel("Open at").selectOption("cue");
+  await d.getByLabel("Item ID").fill("break");
+  const grant = d.getByLabel("Grant missing access");
+  await button(d, "Send invitation only").waitFor();
+  await grant.check();
+  await d.getByLabel("Item ID").fill("pause");
+  assert.equal(await grant.isChecked(), false);
+  await d.getByLabel("Item ID").fill("break");
+  await grant.check();
+  await screenshot(p, "delivery-share");
+  await p.evaluate(() => (window.failGrant = true));
+  await click(d, "Grant & send");
+  await d.getByRole("alert").waitFor();
+  assert.equal(await p.locator(".invitation").count(), 0);
+  await p.evaluate(() => {
+    window.failGrant = false;
+    window.failChat = true;
+  });
+  await grant.check();
+  await click(d, "Grant & send");
+  await d.getByText(/Chat offline/).waitFor();
+  assert.equal(await d.getByText("Already shared").count(), 2);
+  await p.evaluate(() => (window.failChat = false));
+  await click(d, "Send to Chat");
+  await button(p, "Open destination").waitFor();
+  const { message, edits } = await p.evaluate(async () => {
+    const { inbox } = window.preview;
+    return { message: inbox.demo.at(-1)?.text, edits: window.edits };
+  });
+  assert.equal(edits.length, 2);
+  const { grants, route, expected, sender, peer } = edits.at(-1);
+  assert.deepEqual([sender, peer, route], ["studiohost", "alex", "studio-test"]);
+  assert.deepEqual(expected, [grants[0].id]);
+  assert.deepEqual(
+    grants.map((g) => g.capability),
+    ["studiohost:terminal", "studiohost:site:tcp:5173", "studiohost:folder:exports"]
+  );
+  assert.doesNotMatch(message, /grant:|expires|subject|terminal|"path"/);
+  assert.ok(message.includes("ams://app/studio.clock/cue/break"));
+  await click(p, "Open destination");
+  await p.getByText("From Chat · cue/break").waitFor();
+  await click(p, "Share app at this link");
+  assert.equal(await d.getByLabel("Item ID").inputValue(), "break");
+  await d.getByLabel("Choose a chat").selectOption("fleet:studio-test");
+  assert.equal(await d.getByText("Already shared").count(), 2);
+  await click(d, "Send to Chat");
+  await button(p, "Open destination").waitFor();
+  assert.equal(await p.evaluate(() => window.edits.length), 2);
+  await p.context().close();
+
+  const r = await view(true),
+    rd = r.locator("dialog[open]").last();
+  await previewState(r);
+  await r.evaluate(
+    async ({ grants, message }) => {
+      const { app, inbox } = window.preview;
+      const side = (key, name) => ({ key, name, anchor: key, devices: [{ key, label: name }], fleet: true });
+      app.direct = {
+        ...app.direct,
+        links: [{ id: "studio-test", local: side(app.localId, "Alex"), remote: side("studiohost", "Studio") }],
+      };
+      const old = app.node("alex");
+      app.catalog.nodes.push({
+        ...old,
+        id: "studiohost",
+        label: "Studio Mac",
+        online: true,
+        sites: [{ id: "tcp:5173", label: "Studio clock", port: 5173, scheme: "http" }],
+        relationship: { kind: "shared", person: { id: "direct:studiohost", name: "Studio" }, grants },
+      });
+      inbox.demo.push({
+        thread: "fleet:studio-test",
+        id: crypto.randomUUID(),
+        seq: 1,
+        at: Date.now(),
+        text: message,
+        author: "studiohost",
+        name: "Studio",
+      });
+      await inbox.refresh();
+    },
+    { grants: grants.slice(1), message }
+  );
+  await open(r, "Chat");
+  if (!(await button(r, "Review app").isVisible()))
+    await r.locator("button").filter({ hasText: "Studio" }).first().click();
+  await button(r, "Review app").waitFor();
+  await screenshot(r, "delivery-chat");
+  await click(r, "Review app");
+  await rd.getByText("cue/break", { exact: true }).waitFor();
+  assert.equal(await rd.getByRole("button", { name: "Later", pressed: true }).count(), 2);
+  await r.evaluate(() => {
+    window.preview.app.node("studiohost").online = false;
+  });
+  await rd.getByText("Server host offline").waitFor();
+  await r.evaluate(() => {
+    window.preview.app.node("studiohost").online = true;
+  });
+  await click(rd, "Allow server & folder");
+  await rd.getByLabel("Map service when opening").check();
+  await screenshot(r, "delivery-install");
+  await click(rd, "Install & open");
+  await r.getByText("From Chat · cue/break").waitFor();
+  await button(r, "Open in browser ↗").waitFor();
+  await screenshot(r, "delivery-open");
+  assert.equal(await access(r).count(), 0);
+  assert.equal(r.context().pages().length, 1);
+  assert.equal(await r.getByLabel("Item ID").inputValue(), "break");
+  assert.equal(await r.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("cue/break")), false);
+  await click(r, "Back");
+  await click(r, "Open destination");
+  await r.getByText("From Chat · cue/break").waitFor();
+  await click(r, "Back");
+  await button(r, "Open destination").waitFor();
+  await r.evaluate(
+    async ({ message }) => {
+      const { inbox } = window.preview;
+      inbox.demo.push({
+        ...inbox.demo.at(-1),
+        id: crypto.randomUUID(),
+        seq: 2,
+        at: Date.now(),
+        text: message.replace('"host":"studiohost"', '"host":"different"'),
+      });
+      await inbox.refresh();
+      await inbox.select(inbox.active);
+    },
+    { message }
+  );
+  await click(r, "Review app");
+  await rd.getByText(/Its version, definition or connections differ/).waitFor();
+  assert.equal(await button(rd, "Open destination").count(), 0);
+  assert.equal(await button(rd, "Install & open").count(), 0);
+  await r.context().close();
+}
+
 // Use a demo service. The test never opens it or creates a real grant.
 async function checkClientKinds() {
   const p = await view(false);
@@ -411,7 +624,7 @@ async function checkClientKinds() {
     await click(dialog, "Review app");
     if (server) await click(dialog.getByRole("group", { name: "Use this server", exact: true }), "Allow");
     if (kind === "Binary")
-      await click(dialog.getByRole("group", { name: "Launch a local program", exact: true }), "Block");
+      assert.equal(await dialog.getByRole("group", { name: "Launch a local program", exact: true }).count(), 0);
     await dialog.getByLabel("Open after creating").check();
     await click(dialog, "Create & open");
     await p.locator(".connection").waitFor();
@@ -426,13 +639,26 @@ async function checkClientKinds() {
   const payload = await dialog.locator("textarea").inputValue();
   assert.equal(JSON.parse(payload).app.id, "studio.clock");
   await click(dialog, "Send to Chat");
-  await button(p, "Review app").waitFor();
+  await button(p, "Open app").waitFor();
   await p.context().close();
   const phone = await view(true);
   await open(phone, "Chat");
   if (!(await phone.getByLabel("Message", { exact: true }).isVisible()))
     await phone.locator("button").filter({ hasText: "My devices" }).first().click();
   const message = phone.getByLabel("Message", { exact: true });
+  await message.fill("ams://app/studio.clock/cue/break");
+  await click(phone, "Send message");
+  await phone.locator(".app-link").filter({ hasText: "Get app" }).click();
+  const fileReview = phone.locator("dialog[open]").last();
+  await fileReview
+    .locator("textarea")
+    .fill(JSON.stringify({ format: "ams.app/v1", name: "Other app", id: "another", view: "checklist" }));
+  await click(fileReview, "Review invitation");
+  await fileReview.getByRole("alert").waitFor();
+  await fileReview.locator("textarea").fill(payload);
+  await click(fileReview, "Review invitation");
+  await fileReview.getByText("cue/break", { exact: true }).waitFor();
+  await click(fileReview, "Close");
   await message.fill("AMS app · Browser clock\n" + payload);
   await click(phone, "Send message");
   await click(phone, "Review app");
@@ -738,6 +964,7 @@ async function checkPermissionSync() {
 try {
   await checkPages(true);
   await checkClientKinds();
+  await checkAppDelivery();
   await checkPages(false);
   await checkSeparateFlows(false);
   await checkSeparateFlows(true);

@@ -2,9 +2,10 @@
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
-  import {readChatInvitation} from "../../fleet-apps";
+  import {appKey,readChatInvitation,readLink,sameInvitation} from "../../fleet-apps";
+  import {appOptions} from "../../app-options.svelte";
   import type {AppLibrary} from "../../app-library.svelte";
-  let {library}:{library:AppLibrary}=$props();
+  let {library,chatApp}:{library:AppLibrary;chatApp:(filter:string,selected:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -614,12 +615,18 @@
                     <ChatResource card={m.card}/>
                   {:else if !m.deleted && !m.attachment && readChatInvitation(m.text)}
                     {@const entry=readChatInvitation(m.text)!}
+                    {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
+                    {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
                     <div class="invitation">
                       <Icon name="apps" size={22}/>
-                      <div><strong>{entry.app.name}</strong><small>{entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
-                      <button class="btn small" onclick={()=>app.openTask("apps","install",m.text)}>Review app</button>
+                      <div><strong>{entry.app.name}</strong>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
+                      <button class="btn small" onclick={()=>{
+                        if(matches && currentApp && library.installed.includes(currentApp)) {
+                          app.openTask("userApp",entry.link,entry.app.id,appOptions.get(appKey(entry.app.id),"inline",entry.app.desktop==="main-if-open"));
+                        } else chatApp("install",m.text);
+                      }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>
                     </div>
-                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} text={m.text}/>{/if}
+                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}
@@ -711,7 +718,7 @@
             <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
-            <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>app.openTask("apps","share",key)}><Icon name="apps" size={19}/></button>
+            <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>chatApp("share",key)}><Icon name="apps" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>
@@ -735,7 +742,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer conversation={current} close={()=>offering=false} />
+            <ChatOffer shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}

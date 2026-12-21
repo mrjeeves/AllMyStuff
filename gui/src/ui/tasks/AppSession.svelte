@@ -15,6 +15,7 @@
     type Permission,
     type ReviewRow,
   } from "../../app-permissions";
+  import { canChooseProgram } from "../../app-readiness";
   import { appSurface } from "../../app-host";
   import type { AppLibrary } from "../../app-library.svelte";
   import { appKey, type Installation } from "../../fleet-apps";
@@ -54,7 +55,10 @@
 
   const requests = $derived(
     appRequests(record, !!app.fleetNetworkId).filter(
-      (p) => access(p) === "ask" && (p !== "service.use" || (surface.kind === "service" && surface.available))
+      (p) =>
+        access(p) === "ask" &&
+        (p !== "binary.launch" || canChooseProgram) &&
+        (p !== "service.use" || (surface.kind === "service" && surface.available))
     )
   );
   function review() {

@@ -3396,7 +3396,7 @@ class AppStore {
     return [...mounts.values()].sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  private sharedFolderLabel(grant: Grant): string {
+  sharedFolderLabel(grant: Grant): string {
     const label = grant.label?.trim() || "Shared folder";
     const marker = ": share ";
     const at = label.indexOf(marker);

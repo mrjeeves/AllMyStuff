@@ -42,6 +42,7 @@ export type Installation = {
 export type Invitation = {
   format: "ams.invite/v1";
   type: Share;
+  link?: string;
   app: Definition;
   binding?: Binding;
   folder?: FolderRef;
@@ -323,7 +324,7 @@ export function sharePackage(record: Installation, type: Share): Invitation {
     ...(record.folder ? { folder: record.folder } : {}),
   };
 }
-// One ordinary encrypted Chat message. Older clients can copy it into Install.
+// One ordinary encrypted Chat message. Invitations without a link retain the original wire format.
 // No link handler is registered with the OS. Opening the card only starts review.
 export function chatInvitation(invite: Invitation) {
   const json = JSON.stringify(invite);
@@ -340,7 +341,9 @@ export function readChatInvitation(message: string) {
   }
   return undefined;
 }
-export function parsePackage(text: string): Installation {
+// A destination belongs to this message, never to the fleet installation.
+export type AppReview = Installation & { link?: string };
+export function parsePackage(text: string): AppReview {
   if (text.startsWith("AMS app · ")) {
     const split = text.indexOf("\n");
     if (split < 0 || split > 60) return invalid("invitation");
@@ -350,22 +353,37 @@ export function parsePackage(text: string): Installation {
   }
   return parsePackageBody(text);
 }
-function parsePackageBody(text: string): Installation {
+function parsePackageBody(text: string): AppReview {
   if (new TextEncoder().encode(text).length > maxPackage) throw Error("The app definition exceeds 6 KiB.");
   const raw = JSON.parse(text);
   const invite =
-    raw?.format === "ams.invite/v1" ? fields(raw, ["format", "type", "app", "binding", "folder"]) : null;
+    raw?.format === "ams.invite/v1" ? fields(raw, ["format", "type", "app", "binding", "folder", "link"]) : null;
   const app = readApp(invite ? invite.app : raw);
   if (invite && !(["hosted", "client", "copy"] as unknown[]).includes(invite.type)) return invalid("invitation");
   if (invite?.type === "copy" && (invite.binding !== undefined || invite.folder !== undefined))
     return invalid("copy includes a server or folder");
-  return readInstallation({
+  const record = readInstallation({
     app,
     source: invite ? invite.type : "own",
     binding: invite?.binding,
     folder: invite?.folder,
     mode: app.network.preferred ?? app.network.supported[0],
   });
+  if (invite?.link === undefined) return record;
+  if (typeof invite.link !== "string" || !readLink(invite.link, app)) return invalid("destination");
+  return { ...record, link: invite.link };
+}
+
+// Both records have already been normalized by the decoder. The recipient's
+// network preference, installation ID and local permission choices stay local.
+export function sameInvitation(current: Installation, incoming: Installation) {
+  const signature = (r: Installation) => {
+    const { requests, ...definition } = r.app;
+    return JSON.stringify([definition, requests["fleet.name"], requests["device.name"], r.binding, r.folder]);
+  };
+  return (
+    (current.source === incoming.source || current.source === "own") && signature(current) === signature(incoming)
+  );
 }
 
 // Undirected logical edges for already admitted room participants. Input

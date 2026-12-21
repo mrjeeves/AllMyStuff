@@ -221,7 +221,7 @@ export function permissionReason(
         record.folder?.id +
         "” on " +
         hostLabel(record.folder?.host ?? "") +
-        " in Files. A separate share is required. AMS keeps the path private."
+        " in Files. AMS keeps the path private."
       );
     case "service.use":
       return (
@@ -229,7 +229,7 @@ export function permissionReason(
         hostLabel(record.binding?.host ?? "") +
         " on port " +
         record.binding?.site.slice(4) +
-        ". Map the port separately in Services."
+        ". AMS checks the host’s grant before connecting."
       );
   }
 }

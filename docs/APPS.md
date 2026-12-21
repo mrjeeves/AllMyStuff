@@ -78,9 +78,13 @@ them again. Removal never revokes existing service grants.
 3. Allow the service on this device. Open Studio clock, map the service if
    needed and select **Open in browser**. Choose **Break**, then **Start**.
    Timers run independently in each browser.
-4. In the clock, choose **Copy Chat link** and paste it into Chat. On
-   another device with the same app, click the link and review the target.
-   Opening the browser selects Break. It does not start the timer.
+4. In the AMS clock view, choose **cue**, enter `break` and choose
+   **Share app at this link**. Select the recipient’s fleet chat and
+   review the service. You can also start in Chat and use **Open at**.
+5. On the receiving device choose **Review app**, allow **Use this server**
+   and, if needed, choose **Map service when opening**. Choose **Install & open**.
+   The AMS view shows `cue/break`. **Open in browser** selects the five-minute
+   Break timer. The recipient chooses when to start it.
 
 ## Install an existing app
 
@@ -212,13 +216,43 @@ mappings and server grants remain separately managed.
 
 ## Share in Chat
 
-Choose **Share app**, select an app, pick a distribution option, then
-choose a conversation and **Send to Chat**. You can also start in Chat
-using **Send an AllMyStuff resource → App** or the app icon. Everyone in
-the chat can see the definition, including its declared endpoints and any
-resource IDs. Do not put secrets in it. A card opens **Review app** in the
-same installer used for files. A recipient can paste the complete message
-in Install on a client that supports this format.
+Open a conversation and choose **Share app in Chat**, or start in
+**Apps → Share app** and choose a conversation. Choose how the recipient
+will use the app. **Open at** defaults to the app home. For apps that
+declare routes, choose one and supply an optional item ID to send the
+app and destination together. The invitation includes the definition,
+declared endpoints and resource IDs. Everyone in the chat can read and
+forward it. Keep secrets out of those fields.
+
+**Grant & send** is available for a verified fleet chat on a native client.
+Review the fleet, source device, service and folder. Check **Grant missing
+access with this invitation** to add just the listed resources. The grant
+covers the entire service or folder for the receiving fleet, even when
+the invitation points to one item. Existing permissions stay in place.
+Use **Send invitation only** to skip changes. Group messages, copies,
+forwarded messages and clipboard invitations never change sharing by
+themselves. Use Sharing for individual changes or to revoke access.
+
+AMS saves the requested changes once per host before sending. A failed
+host confirmation stops the send. Hosts and Chat commit independently.
+If a later step fails, check Sharing for access already granted. Retrying
+uses the current shares. Deleting the message or uninstalling the app
+does not revoke them.
+
+On receipt, **Review app** opens one install window with the destination,
+readiness and local permissions. **Allow server & folder** selects only
+those two permissions. Local programs and identifying data always have
+their own choices. The installer also offers an optional local port mapping
+when a shared service is available. Other local programs can use that
+port. It is created without auto-reconnect. Disconnect it in Services.
+
+**Install & open** carries the destination into the first session. Normal
+launcher opens still go home. A matching installation offers **Open
+destination** immediately. If the definition or bindings differ, AMS
+keeps the current installation and offers **Manage existing app**.
+A plain link to a missing app offers **Get app**. Supply a matching
+file or invitation to resume that link. Older clients that cannot read
+the optional `link` field need a plain invitation and a separate link.
 
 Declare up to eight lowercase link names. Enter a stable app ID if the
 program creates its own links. The app view can copy or send a link using
@@ -249,16 +283,15 @@ Open **Share app** and choose what the recipient should receive.
 | Install a copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
-credential. Use **Review Sharing** on desktop to open the existing grant
-builder with the source and site selected. Review the recipient, previous
-grants and the **whole service** before saving. Sharing a site can expose
+credential. You can grant the service from the Chat review above or use
+**Review Sharing** on desktop to edit the source and site separately.
+Review the recipient, previous grants and the **whole service** before saving. Sharing a site can expose
 every operation that site offers. Use a dedicated service with its own
 authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
-requests access and shows the current service controls. Mapping a port and opening a site are
-separate user actions. In the Service client template, draft text only leaves the editor when the user
+requests access and shows the current service controls. Mapping a port requires an explicit choice. Opening a site requires a separate click. In the Service client template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
 revoke access in Sharing. The local draft remains available. A hosted

@@ -3,7 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import { localClient, type AppProgram } from "../../tauri";
   import { app } from "../../store.svelte";
-  import { isMobile, isTauri, openExternal } from "../../tauri";
+  import { openExternal } from "../../tauri";
   import { appOptions } from "../../app-options.svelte";
   import {
     appKey,
@@ -14,6 +14,7 @@
     readLink,
     type Installation,
   } from "../../fleet-apps";
+  import { serviceReadiness, canChooseProgram } from "../../app-readiness";
   import { serviceEndpoint, type AppSurface } from "../../app-host";
   import { folderFor, sharedFolders } from "../../app-folders";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -47,7 +48,7 @@
 
   const def = $derived(record.app);
   const client = $derived(def.client!);
-  const desktop = isTauri() && !isMobile();
+  const desktop = canChooseProgram;
   const native = $derived(
     offersBinary(record) &&
       (!offersBrowser(record) || (desktop && appOptions.get(appKey(def.id), "native", client.kind === "binary")))
@@ -181,7 +182,7 @@
         {/if}
       {:else if !record.binding}<p>Choose a server in Manage apps.</p>
       {:else if !permitted("service.use")}<p>Service access is off on this device.</p>
-      {:else}<p>The server is unavailable. Check its service grant in Sharing.</p>{/if}
+      {:else}<p>{serviceReadiness(record, resources)}. Check Services or ask the host to review Sharing.</p>{/if}
     </section>
   {/if}
   <section>
@@ -273,7 +274,16 @@
             status = "Link copied";
           })}>Copy link</button
       >
-      <SendApp message={url} />
+      {#if record.source === "own" || record.source === "copy"}
+        <button
+          class="btn primary"
+          disabled={!url || busy}
+          onclick={() => app.openTask("apps", "share-link", url)}>Share app at this link</button
+        >
+        <details><summary>Send link only</summary><SendApp message={url} /></details>
+      {:else}
+        <SendApp message={url} />
+      {/if}
     </section>
   {/if}
   {#if problem}<p role="alert">{problem}</p>{/if}

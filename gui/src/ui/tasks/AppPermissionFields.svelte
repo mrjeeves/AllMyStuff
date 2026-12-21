@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { offersBrowser } from "../../fleet-apps";
   import { app } from "../../store.svelte";
   import { identifying, labels, permissionReason, type Permission, type ReviewRow } from "../../app-permissions";
   import type { Installation } from "../../fleet-apps";
@@ -16,19 +17,21 @@
     remember: boolean;
     blocked?: boolean;
   } = $props();
-  const hostLabel = (id: string) => (app.isMe(id) ? "this device" : id);
+  const hostLabel = (id: string) => (app.isMe(id) ? "this device" : (app.machineByAnyId(id)?.label ?? id));
   const answers = ["Later", "Block", "Allow"] as const;
 </script>
 
 <section>
   {#each rows as row (row.permission)}
     {@const label = labels[row.permission]}
+    {@const essential =
+      row.permission === required ||
+      (row.permission === "service.use" && !!record.app.client?.server) ||
+      (row.permission === "binary.launch" && !offersBrowser(record))}
     <div class="row">
       <div class="title">
         <strong>{label}</strong>
-        <small class:required={row.permission === required}
-          >{row.permission === required ? "Required" : "Optional"}</small
-        >
+        <small class:required={essential}>{essential ? "Required" : "Optional"}</small>
       </div>
       <p>
         {#if identifying(row.permission)}<q>{permissionReason(record, row.permission, hostLabel)}</q

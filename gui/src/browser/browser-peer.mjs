@@ -1,4 +1,4 @@
-import { nativeCallDescription } from "./browser-call-sdp.mjs";
+import { localCallDescription, nativeCallDescription } from "./browser-call-sdp.mjs";
 import { recordFrame } from "./browser-traffic";
 import { base32 } from "./browser-identity.mjs";
 import { CAP_TAG_ALLMYSTUFF } from "../types";
@@ -44,8 +44,8 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
     try {
       const lane = offered ?? pc.addTransceiver(kind, { direction: "sendrecv" });
       if (offered) lane.direction = "sendrecv";
-      lane.setCodecPreferences?.(preferences);
       receivers.set(kind, lane);
+      lane.setCodecPreferences?.(preferences);
     } catch { /* the reliable media channel is always available */ }
   }
   function receiver(kind, callLane) {
@@ -353,7 +353,7 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
         mediaLane("video");
         mediaLane("audio");
         attach(pc.createDataChannel(channelLabel));
-        await pc.setLocalDescription(await pc.createOffer());
+        await pc.setLocalDescription(await localCallDescription(pc, "offer", receivers.get("video")));
         await direct("offer", { offer_id: offerId, sdp: pc.localDescription.sdp });
         break;
       case "offer":
@@ -364,7 +364,7 @@ export function createBrowserPeer({ core, mesh, identity, boot, peerId, iceServe
           const kind = lane.receiver.track.kind;
           if (!receivers.has(kind)) mediaLane(kind, lane);
         }
-        await pc.setLocalDescription(await pc.createAnswer());
+        await pc.setLocalDescription(await localCallDescription(pc, "answer", receivers.get("video")));
         await direct("answer", { offer_id: offerId, sdp: pc.localDescription.sdp });
         break;
       case "answer":

@@ -832,7 +832,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     else if (id === "chat") app.openTask("rooms");
     else if (id === "network") app.openTask("networking");
     else if (id === "fleet") app.openSettings("fleet");
-    else if (id === "agent-skill") app.openSettings("agents");
+    else if (id === "agent-skill") app.openTask("agents");
     else if (id === "features" || id === "tasks" || id === "overview") app.openTask("home");
     else if (Object.hasOwn(pages, id)) app.openTask(id as Page);
     else if (target && "task" in target) app.openTask(target.task);

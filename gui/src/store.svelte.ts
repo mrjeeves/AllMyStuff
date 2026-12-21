@@ -339,10 +339,8 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 export type SettingsTab =
   | "apps"
   | "notifications"
-  | "agents"
-  | "chat"
+  | "device"
   | "font_size"
-  | "performance"
   | "devices"
   | "fleet"
   | "files"
@@ -770,7 +768,8 @@ class AppStore {
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
-  settingsTab = $state<SettingsTab>("fleet");
+  settingsTab = $state<SettingsTab>("device");
+  deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");
   openAppSettings(id:string) {
     this.openSettings("apps");
@@ -2931,8 +2930,13 @@ class AppStore {
       const saved = readWorkspace(localStorage);
       const location = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
       // An upgrade must not launch a window or replay a sensitive action.
-      this.taskLocation = location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
+      const settings = location.page === "device" || location.page === "settings";
+      this.taskLocation = settings || location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
         ? { page: "home" } : location;
+      if (settings) {
+        this.settingsTab = "device";
+        this.settingsOpen = true;
+      }
       this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
@@ -2945,7 +2949,7 @@ class AppStore {
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
-    if (task === "settings") return this.openSettings();
+    if (task === "settings" || task === "device") return this.openSettings("device", undefined, selected);
     const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
     const sameView = next.page === this.taskLocation.page &&
@@ -2974,7 +2978,7 @@ class AppStore {
     if (this.appWindow && this.appWindow !== next.page) return;
     if (this.appWindow && current.page === next.page && !next.selected &&
         (!next.filter || next.filter === "All")) return;
-    if (next.page === "settings") return this.openSettings();
+    if (next.page === "settings" || next.page === "device") return this.openSettings("device", undefined, next.selected);
     this.settingsOpen = false;
     if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
       this.taskHistory = [...this.taskHistory.slice(-31), {
@@ -9765,7 +9769,9 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  openSettings(tab: SettingsTab = "fleet", section?: "connections" | "managers") {
+  openSettings(tab: SettingsTab = "device", section?: "connections" | "managers", target = "") {
+    this.netMenuOpen = false;
+    this.deviceSettingsTarget = tab === "device" ? target : "";
     this.fleetSettingsTarget = tab === "fleet" ? section : undefined;
     if (this.browserWorkspace && tab === "always_on") {
       this.openTask("device");

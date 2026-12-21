@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { app } from "../../store.svelte";
   import { appIcon } from "../../fleet-apps";
   import { onDestroy, untrack, type Snippet } from "svelte";
   import type { AppSurface } from "../../app-host";
@@ -81,7 +82,7 @@
   <header>
     <AppIcon id={appIcon(def)} size={42} />
     <div>
-      <h1>{def.name}</h1>
+      {#if app.appWindow}<h1>{def.name}</h1>{/if}
       <small>{def.description}</small>
     </div>
     {@render settings()}
@@ -150,7 +151,7 @@
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
     {:else}
-      <p>On Home, open the menu beside the pager and choose Manage apps to select a service.</p>
+      <p>Open App settings to choose a service.</p>
     {/if}
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}

@@ -6,6 +6,7 @@ import {
   companionState,
   acceptsServicePage,
   setupNeedsRefs,
+  usesServer,
   type Binding,
   type FolderRef,
   type Installation,
@@ -103,10 +104,8 @@ export function preparation(
     });
   }
   if (record.binding) service(record.binding, "service.use", "", false);
-  else if (record.app.client?.server || record.app.view === "service")
-    steps.push({ name: "Primary service", status: "Choose in Manage apps", ready: false, optional: false });
-  if (!record.attachments && setupNeedsRefs(record.app))
-    steps.push({ name: "Launch connections", status: "Choose in Manage apps", ready: false, optional: false });
+  if ((!record.binding && usesServer(record.app)) || (!record.attachments && setupNeedsRefs(record.app)))
+    steps.push({ name: "Connections", status: "Choose in App settings", ready: false, optional: false });
   record.attachments?.services.forEach((ref, i) => {
     const slot = setup.services[i];
     service(ref, servicePermission(i), slot.name, slot.optional, i);

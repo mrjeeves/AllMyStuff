@@ -2,7 +2,7 @@ const windowApps = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control",
 };
-const builtIns = { ...windowApps, devices: "Devices", sharing: "Sharing", settings: "Settings" };
+const builtIns = { ...windowApps, agents: "Agents", devices: "Devices", sharing: "Sharing", settings: "Settings" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }
@@ -20,7 +20,7 @@ export type TaskLocation = { page: Page; filter?: string; selected?: string };
 export const shortcuts = [
   { id: "apps", title: pages.home, detail: "Launch and manage fleet apps", task: "home" },
   { id: "devices", title: pages.devices, detail: "View your fleet", task: "devices" },
-  { id: "settings", title: pages.settings, detail: "Manage AllMyStuff", settings: "fleet" },
+  { id: "settings", title: pages.settings, detail: "Manage AllMyStuff", task: "settings" },
   { id: "remote-control", title: pages.remote, detail: "Connect to a computer or KVM", task: "remote" },
   { id: "always-on", title: "Always On", detail: "Service and app startup", settings: "always_on" },
   { id: "support", title: pages.support, detail: "Get help or help someone", task: "support" },
@@ -31,7 +31,7 @@ export const shortcuts = [
   { id: "sharing", title: pages.sharing, detail: "Review access and grants", task: "sharing" },
   { id: "rooms", title: pages.rooms, detail: "Message fleets and groups, or start a call", task: "rooms" },
   { id: "performance", title: pages.performance, detail: "Inspect resource usage", task: "performance" },
-  { id: "agents", title: "Agents", detail: "Set up the AllMyStuff skill", settings: "agents" },
+  { id: "agents", title: pages.agents, detail: "Set up the AllMyStuff skill", task: "agents" },
   { id: "this-device", title: pages.device, detail: "Device name, hardware and connections", task: "device" },
   { id: "private-networking", title: pages.networking, detail: "Manage venues and meshes", task: "networking" },
 ] as const;

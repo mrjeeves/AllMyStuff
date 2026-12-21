@@ -78,9 +78,8 @@ test("the forced board reset leaves Recent alone and keeps edits made after the 
   assert.equal(readBoard(storage), null);
   assert.equal(storage.getItem(oldKey), null);
   assert.deepEqual(readRecent(storage), ["files"]);
-  assert.deepEqual(starterKeys.slice(0,3), ["help", "feature:performance", "feature:agents"]);
-  assert.equal(starterKeys.length, 6);
-  assert.equal(shortcuts.find(s => s.id === "agents").settings, "agents");
+  assert.deepEqual(starterKeys, ["help", "feature:app-status"]);
+  assert.equal(shortcuts.find(s => s.id === "agents").task, "agents");
   writeBoard(storage, custom);
   assert.deepEqual(readBoard(storage), custom);
 });
@@ -253,7 +252,7 @@ test("four displays use the host's two-by-two positions, preserving selection or
 test("Home handles old Apps links and the new built-ins open in the content area", () => {
   assert.deepEqual(taskLocation("apps", "install", "link"), {page:"home",filter:"install",selected:"link"});
   for (const page of ["home","apps"]) assert.equal(isHome(page), true);
-  for (const page of ["devices","sharing","settings"]) {
+  for (const page of ["devices","sharing","settings","agents"]) {
     assert.equal(appIds.includes(page), true);
     assert.equal(windowApp(page), false);
     assert.equal(isHome(page), false);

@@ -65,7 +65,7 @@ const groupSetup = layoutPrefix + "groups-initialized";
 const tools: AppGroup = {
   id: "ce4d44d9-9355-4699-b61e-5c95173fb390",
   name: "Tools",
-  members: ["files", "sites", "terminal", "performance"],
+  members: ["sites", "terminal", "performance", "sharing"],
 };
 function useStarterGroup(layout: ReadonlyMap<string, unknown>) {
   if (layout.has(groupSetup)) return false;
@@ -99,7 +99,7 @@ export function editLauncherGroup(
   return [change(groupSetup, { version: 1 }), ...edits.values()];
 }
 
-const starters = ["rooms", "files", "remote", "support"];
+const starters = ["rooms", "devices", "settings", "support"];
 // Resolve only current installation keys. A removed shortcut must never
 // silently start a different installation of an app with the same name.
 export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {

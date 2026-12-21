@@ -3707,7 +3707,7 @@ export const openPerformanceWindow = () => requiredInvoke<void>("open_performanc
 export const resizePerformanceWindow = (compact: boolean) =>
   requiredInvoke<void>("resize_performance_window", { compact });
 
-export type PerformanceDestination = "remote-control" | "always-on" | "private-networking" | "storage";
+export type PerformanceDestination = "remote-control" | "always-on" | "private-networking" | "performance-settings" | "storage";
 export const openPerformanceDestination = (destination: PerformanceDestination) =>
   requiredInvoke<void>("open_performance_destination", { destination });
 

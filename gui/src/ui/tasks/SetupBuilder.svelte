@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import type { Item } from "./catalog";
-  import { app, canonicalNodeId } from "../../store.svelte";
+  import { serviceBinding } from "../../app-host";
   import { canBundle, type Visibility, type Installation, type Setup, type Attachments } from "../../fleet-apps";
   import { sharedFolders } from "../../app-folders";
   import AppFolderSelect from "./AppFolderSelect.svelte";
@@ -26,13 +26,10 @@
   } = $props();
   const serviceChoices = $derived(
     servers
-      .map((s) => ({
-        name: s.title,
-        detail: s.detail,
-        ref: s.portId
-          ? { host: canonicalNodeId(app.localId), site: s.portId }
-          : { host: canonicalNodeId(s.node!.id), site: s.site!.id },
-      }))
+      .flatMap((s) => {
+        const ref = serviceBinding(s);
+        return ref ? [{ name: s.title, detail: s.detail, ref }] : [];
+      })
       .filter((s) => s.ref.host !== primary?.host || s.ref.site !== primary?.site)
   );
   const drives = $derived(sharedFolders().filter((d) => d.ref.host !== folder?.host || d.ref.id !== folder?.id));

@@ -141,7 +141,8 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
-  assert.equal(await rail.getByRole("button").count(), 10);
+  assert.equal(await rail.getByRole("button").count(), 9);
+  assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"),"This Device");
   await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
   assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
   await rail.getByRole("button", { name: "Updates" }).click();
@@ -171,6 +172,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
   await button("Settings").click();
+  await rail.getByRole("button", { name: "Fleet" }).click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
@@ -682,6 +684,7 @@ test(
     const room = async () => {
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
+      await button("Launcher menu").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
       await dialog

@@ -245,7 +245,6 @@
   {#if restriction}
     <div class="setup">
       <div class="connection">
-        <h2>{def.name}</h2>
         <p role="status">{restriction}</p>
         {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
         {#if path}<p>From Chat · {path}</p>{/if}
@@ -286,7 +285,7 @@
     <header>
       <AppIcon id={appIcon(def)} size={48} />
       <div>
-        <h2>{def.name}</h2>
+        {#if frame || pageHost}<h2>{def.name}</h2>{/if}
         <small>{clientTitle(client)}</small>
       </div>
       {@render settings()}
@@ -319,7 +318,7 @@
                 })}>{service.action}</button
             >
           {/if}
-        {:else if !record.binding}<p>Choose a server in Manage apps.</p>
+        {:else if !record.binding}<p>Choose a server in App settings.</p>
         {:else if !permitted("service.use")}<p>Service access is off on this device.</p>
         {:else}<p>
             {serviceReadiness(record, resources)}. Check Services or ask the host to review Sharing.

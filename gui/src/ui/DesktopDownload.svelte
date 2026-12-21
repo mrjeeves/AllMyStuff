@@ -10,6 +10,7 @@
     home: null,
     apps: null,
     settings: null,
+    agents: null,
     userApp: null,
     remote: {
       image: "remote-control", left: 0.16, top: 0.092,

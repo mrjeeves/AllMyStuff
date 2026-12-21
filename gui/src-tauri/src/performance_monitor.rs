@@ -22,6 +22,7 @@ pub(crate) enum Destination {
     RemoteControl,
     AlwaysOn,
     PrivateNetworking,
+    PerformanceSettings,
     Storage,
 }
 

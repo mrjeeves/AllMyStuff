@@ -20,6 +20,7 @@
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
   import { appIds, isHome, browserTaskFilters, type BuiltIn, type TaskDestination } from "../../task-navigation";
   import type { FleetServiceProfile } from "../../tauri";
+  import AgentsWorkspace from "../AgentsWorkspace.svelte";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
   import { useToolboxAlerts } from "../../toolbox-alerts.svelte";
@@ -28,7 +29,6 @@
   import FleetSetup from "./FleetSetup.svelte";
   import ChatTask from "./ChatTask.svelte";
   import { inbox } from "../../chat.svelte";
-  import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
   import HelpTab from "../HelpTab.svelte";
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import RemoteHelp from "./RemoteHelp.svelte";
@@ -117,6 +117,7 @@
     terminal: "Hosts & sessions",
     performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
     remote: "Computers & KVMs",
+    agents: "Skills & setup",
     devices: totals.online + " of " + totals.total + " online",
     sharing: "People & access",
     settings: "Fleet, apps & preferences",
@@ -142,7 +143,6 @@
       run: () => go(item, true),
     })),
   ]);
-  const titleInBar = $derived(["devices","sharing","networking","device"].includes(page));
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
   let chatDialog = $state<{filter: string; selected: string}>();
@@ -361,13 +361,6 @@
     navigate("rooms","All",inbox.attention.newest);
   }
 
-  function changeAutoHideMouse(input: HTMLInputElement) {
-    void saveAutoHideMouse(input.checked).catch(() => {
-      input.checked = $autoHideMouse === true;
-      app.toast("warn", "Couldn’t save Auto-Hide Mouse");
-    });
-  }
-
   async function reviewPublicClaiming() {
     app.openSettings("fleet");
     await tick();
@@ -420,13 +413,34 @@
 <svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} />
 
 {#if app.settingsOpen}
-  <SettingsPanel {library} {addDevice} back={closeSettings} />
+  <SettingsPanel {resources} {library} {addDevice} back={closeSettings}>
+    {#snippet device()}
+      <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
+    {/snippet}
+  </SettingsPanel>
 {/if}
+{#snippet pageHeading()}
+  <h1><strong>{backTitle}</strong>{#if page==="remote"}<RemoteHelp />{/if}</h1>
+  {#if page === "agents"}
+    <button class="btn small" onclick={() => app.openAppSettings(builtInKey("agents"))}><Icon name="settings" size={16}/> App settings</button>
+  {:else if page === "remote"}
+    <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" /><span>Add device</span></button>
+  {:else if page === "sites" && !app.browserWorkspace}
+    <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
+    <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
+  {:else if page === "terminal"}
+    {@render search("Search terminal hosts")}
+  {:else if page === "support" && app.browserWorkspace}
+    <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
+      {filter === "Offer" ? "Get help" : "Help someone"}
+    </button>
+  {/if}
+{/snippet}
 <div class="tasks" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
     <div class="app-title">
       <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
-      {#if titleInBar}<h1><strong>{backTitle}</strong></h1>{:else}<strong>{backTitle}</strong>{/if}
+      {@render pageHeading()}
     </div>
   {/if}
   {#if page === "devices"}
@@ -443,7 +457,7 @@
       {#key app.fleetNetworkId}
         <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query>
           {#snippet children(board)}
-            <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} />
+            <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
           {/snippet}
         </QuickAccess>
       {/key}
@@ -466,35 +480,10 @@
         onShare={key => navigate("sharing", "By you", key)} />
     {:else}
     <div class="body" bind:clientWidth={taskWidth}>
-      {#if !titleInBar}
-      <div class="head">
-        <div>
-          <h1>{pages[page]}{#if page === "remote"}<RemoteHelp />{/if}</h1>
-        </div>
-        {#if page === "remote" && !isMobile()}
-          <label class="auto-hide" title="Capture the mouse on click in any fullscreen remote display">
-            <input type="checkbox" checked={$autoHideMouse === true} disabled={$autoHideMouse === null}
-              onchange={(event) => changeAutoHideMouse(event.currentTarget)} />
-            Auto-Hide Mouse
-          </label>
-        {/if}
-        {#if page === "remote"}
-          <button class="btn" onclick={addDevice}><Icon name="add" />Add device</button>
-        {:else if page === "sites" && !app.browserWorkspace}
-          <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
-          <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
-        {:else if page === "terminal"}
-          {@render search("Search terminal hosts")}
-        {:else if page === "support" && app.browserWorkspace}
-          <button class="action" onclick={() => launch(filter === "Offer" ? "help" : "offer")}>
-            {filter === "Offer" ? "Get help" : "Help someone"}
-          </button>
-        {/if}
-      </div>
-      {/if}
+      {#if standalone}<div class="head">{@render pageHeading()}</div>{/if}
 
-      {#if page === "device"}
-        <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
+      {#if page === "agents"}
+        <AgentsWorkspace />
       {:else if page === "networking"}
         <NetworkingTask />
       {:else if page === "performance"}
@@ -584,18 +573,20 @@
   {/if}
 </div>
 
-{#snippet utilities()}
+{#snippet actions(wide: boolean)}
+  {#if wide}{@render search("Search all your stuff")}{/if}
+  <button class="btn small recent-toggle" aria-pressed={showingRecent} onclick={() => { quick?.cancel(); showingRecent = !showingRecent; }}>Recent</button>
+  <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" size={16}/> <span>Add device</span></button>
+{/snippet}
+
+{#snippet utilities(wide: boolean)}
   <div class="widgets">
     {#if firstDevice}
       <button class="first-device" onclick={firstComputer}>
         <Icon name="monitorPhone" size={20} /> Add your first computer <Icon name="next" size={15}/>
       </button>
     {/if}
-    <div class="utilities">
-      {@render search("Search all your stuff")}
-      <button class="btn small" aria-pressed={showingRecent} onclick={() => { quick?.cancel(); showingRecent = !showingRecent; }}>Recent</button>
-      <button class="btn small" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" size={16}/> <span>Add device</span></button>
-    </div>
+    {#if !wide}{@render search("Search all your stuff")}{/if}
     {#if showingRecent && !query.trim()}
       <section aria-label="Recent">
         <div class="recent-head">
@@ -675,14 +666,23 @@
 
 <style>
   .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
-  .app-title { flex:none; display:flex; gap:.9em; align-items:center; padding:.55em .85em;
+  .app-title { flex:none; display:flex; flex-wrap:wrap; gap:.65em; align-items:center; padding:.55em .85em;
     background:var(--surface); border-bottom:1px solid var(--line); }
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
   .app-title h1 { font-size:inherit; letter-spacing:normal; }
   .app-title strong { font-size:1.15em; overflow-wrap:anywhere; }
   .app-title button { min-height:2.55rem; }
+  .app-title h1, .head h1 { margin-right:auto; min-width:0; }
+  .app-title .search { flex:1 1 12em; max-width:24em; }
+  @media (max-width:420px) {
+    .app-title { gap:.48em; padding-inline:.65em; }
+    .app-title .add-device { padding-inline:.8em; }
+  }
+  @media (max-width:369px) {
+    .app-title .add-device span { display:none; }
+    .app-title .add-device { width:2.65rem; padding:0; justify-content:center; }
+  }
   .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
-  .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }
@@ -719,17 +719,20 @@
     background:var(--workspace-bg,radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent)); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .body.guide { max-width:46em; font-size:max(15px,1.05em); padding:clamp(.65em,3cqw,2em); }
-  .widgets { padding-bottom:.7em; }
   .widgets :global(h2) { margin:0; font-size:1.12em; }
-  .utilities { display:flex; gap:.55em; align-items:center; margin-bottom:.5em; }
-  .utilities .search { flex:1; min-width:0; max-width:32em; margin-right:auto; }
-  .utilities button { min-height:2.35rem; }
-  .utilities button[aria-pressed=true] { color:var(--accent-ink); border-color:var(--accent); }
+  .widgets:has(.search, .first-device, section) { padding-bottom:.7em; }
+  .widgets .search { margin-bottom:.35em; }
+  .recent-toggle,.add-device { min-height:2.35rem; white-space:nowrap; }
+  .recent-toggle[aria-pressed=true] { color:var(--accent-ink); border-color:var(--accent); }
+  :global(.home-actions) .search { flex:1; min-width:0; max-width:38em; margin-inline:auto; }
   .first-device { display:flex; align-items:center; gap:.6em; margin-bottom:.6em; font:inherit; font-weight:600;
     color:var(--accent-ink); background:var(--surface); border:1px solid var(--line); border-radius:.85em; padding:.7em 1em; }
   @container tasks (max-width:36em) {
-    .utilities button span, .utilities kbd { display:none; }
-    .utilities button { padding-inline:.65em; }
+    .widgets kbd { display:none; }
+    .recent-toggle,.add-device { padding-inline:.8em; }
+  }
+  @container tasks (max-width:21em) {
+    .add-device span { display:none; }
   }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   /* Focus scrolling belongs to the conversation, never its outer frame. */
@@ -737,7 +740,6 @@
   :global(.mobile-chat.short-chat) .app-title { display:none; }
   :global(.mobile-chat) .viewport.filing { min-height:0; overflow:clip; }
   .head { display:flex; flex-wrap:wrap; align-items:center; gap:.85em; margin-bottom:1.6em; }
-  .head>div:first-child { margin-right:auto; }
   h1,.body :global(h2),h3,p { margin:0; }
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }

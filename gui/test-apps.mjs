@@ -71,15 +71,16 @@ async function view(mobile, emptyGrid = false) {
   assert.equal(await page.locator(".tile").count(), 4);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Chat",
-    "Files & drives",
-    "Remote control",
+    "Devices",
+    "Settings",
     "Support",
   ]);
   assert.equal(await page.locator(".page-controls .dot").count(), 1);
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Devices", "Sharing", "Settings"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Files & drives", "Agents", "Remote control"])
+    await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -87,14 +88,14 @@ async function view(mobile, emptyGrid = false) {
 async function screenshot(page, label) {
   if (process.env.AMS_SHOTS) await page.screenshot({ path: process.env.AMS_SHOTS + "/" + label + ".png" });
 }
-async function install(page, definition) {
-  await click(page, "Install app");
+async function install(page, definition, action = "Install app") {
+  await launcherAction(page, "Install app");
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
   const review = page.getByRole("dialog", { name: "Install app", exact: true });
   for (const later of await review.getByRole("button", { name: "Later", exact: true }).all()) await later.click();
   await review.getByLabel("Open after installing").uncheck();
-  await click(review, "Install app");
+  await click(review, action);
 }
 async function checkPages(mobile) {
   const p = await view(mobile, true);
@@ -125,7 +126,7 @@ async function checkPages(mobile) {
         header: box(".topbar").height,
         title: box(".launcher .head").height,
         footer: box(".dock").bottom,
-        headerActions: box(".app-actions").top < box(".pages").top,
+        headerActions: box(".home-actions").top < box(".pages").top,
         toolbar:
           box(".pager").bottom <= box(".dock").top && box(".menu-toggle").left > box(".page-controls").right,
         overflow: viewport.scrollWidth - viewport.clientWidth,
@@ -162,9 +163,9 @@ async function checkPages(mobile) {
   await click(shown, last);
   await click(p, "Previous page");
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
-  await click(shown, "Tools group");
+  await click(shown, "Files & drives");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Devices"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Files & drives", "Tools group"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -196,12 +197,12 @@ async function checkOrder(p, mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await group.tap();
-    await button(p, "Services").tap();
-  } else await group.dragTo(button(p, "Services"));
+    await button(p, "Files & drives").tap();
+  } else await group.dragTo(button(p, "Files & drives"));
   await icons.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   await click(p, "Before recording");
-  await click(p, "Services");
+  await click(p, "Files & drives");
   const manual = [
     "Tools group",
     "Before recording",
@@ -248,8 +249,19 @@ async function checkWidgets(mobile) {
     const root = name.endsWith(" widget") ? visible : p;
     return mobile ? button(root, name).tap() : click(root, name);
   };
-  assert.equal(await visible.locator(".widget").count(), 3);
-  assert.equal(await performance.getAttribute("data-size"), "small");
+  assert.equal(await visible.locator(".widget").count(), 2);
+  assert.equal(await visible.locator('.widget[data-size="small"]').count(), 2);
+  await visible.locator(".get-help").waitFor();
+  const status = visible.getByRole("article", { name: "App Status" });
+  await button(status, "Open Agents").waitFor();
+  await click(status, "2 ready to claim");
+  await p.getByRole("dialog", { name: "Devices ready to claim" }).waitFor();
+  await p.keyboard.press("Escape");
+  await previewState(p);
+  await p.evaluate(() => (window.preview.app.browserUpdate = { id: "newer", version: "1.2.3" }));
+  await button(status, "Update available").waitFor();
+  await p.evaluate(() => (window.preview.app.browserUpdate = null));
+  await button(status, "Open Agents").waitFor();
   await launcherAction(p, "Add widget");
   await editor.getByLabel("Find a widget").fill("Performance");
   await editor.locator(".pick").first().click();
@@ -263,7 +275,7 @@ async function checkWidgets(mobile) {
   assert.equal(await visible.locator(".tile").count(), 0);
   await p.reload();
   await button(p, "Tools group").waitFor();
-  assert.equal(await performance.getAttribute("data-size"), "small");
+  assert.equal(await performance.count(), 0);
   await act("Next page");
   assert.deepEqual(await position(), ["large", "2 / span 2", "2 / span 2"]);
   await launcherAction(p, "Arrange");
@@ -303,7 +315,7 @@ async function checkWidgets(mobile) {
   await act("Place at row 1, column 1");
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
-  assert.equal(await performance.count(), 2);
+  assert.equal(await performance.count(), 1);
   assert.equal(await visible.locator(".tile").count(), 4);
   await p.context().close();
 }
@@ -312,14 +324,21 @@ async function checkLayout(mobile) {
   const p = await view(mobile);
   const label = mobile ? "phone" : "desktop";
   const top = p.locator(".topbar");
-  // Make room for the extra apps even in the narrow hover test.
+  // Remove and restore the live status card through the ordinary widget picker.
   await launcherAction(p, "Arrange");
-  await click(p, "Edit Performance widget");
+  await click(p, "Edit App Status widget");
   await click(p.locator("dialog[open]"), "Remove");
   await click(p, "Done");
   await p.reload();
   await button(p, "Tools group").waitFor();
-  assert.equal(await p.locator(".grid .widget").count(), 2);
+  assert.equal(await p.locator(".grid .widget").count(), 1);
+  await launcherAction(p, "Add widget");
+  const picker = p.locator("dialog[open]");
+  await picker.getByLabel("Find a widget").fill("App Status");
+  await picker.locator(".pick").first().click();
+  await click(picker, "Choose position");
+  await click(p, "Place at row 1, column 3");
+  await p.getByRole("article", { name: "App Status" }).waitFor();
   await top.getByRole("button", { name: /^Notifications/ }).click();
   const alerts = p.getByRole("group", { name: "Needs attention" });
   const firstClaim = alerts.getByRole("button", { name: /Ready to claim/ }).first();
@@ -332,17 +351,53 @@ async function checkLayout(mobile) {
   await click(p, "Settings");
   const settings = p.getByRole("region", { name: "Settings", exact: true });
   const rail = settings.getByRole("navigation", { name: "Settings sections" });
+  assert.deepEqual(await rail.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)), [
+    "This Device",
+    "Fleet",
+  ]);
+  assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
+  await settings.getByRole("region", { name: "Device name" }).waitFor();
+  for (const app of ["Chat", "Performance", "Agents"]) assert.equal(await button(rail, app).count(), 0);
   await click(rail, mobile ? "Show labels" : "Hide labels");
   await button(rail, mobile ? "Hide labels" : "Show labels").waitFor();
   await click(rail, "Apps");
   await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
   if (mobile) await p.waitForFunction(() => document.querySelector(".rail").clientWidth < 80);
   await screenshot(p, "settings-home-" + label);
+  const content = settings.locator(".content");
+  await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
+  await button(content.getByRole("region", { name: "Home" }), "Files & drives").waitFor();
+  await button(content.getByRole("region", { name: "Tools" }), "Performance").waitFor();
+  for (const name of ["Chat", "Agents", "Performance", "Remote control"]) {
+    await click(content, name);
+    await content.getByRole("switch", { name: "Show in Recent" }).waitFor();
+    if (name === "Agents") await content.getByRole("heading", { name: "Setup guides" }).waitFor();
+    if (name === "Remote control" && !mobile)
+      await content.getByRole("switch", { name: "Auto-Hide Mouse" }).waitFor();
+    if (name === "Chat") await content.getByText(/Show my device name alongside/).waitFor();
+    if (name === "Performance" && !mobile) await content.getByText("Appearance", { exact: true }).waitFor();
+    await click(content, "Apps");
+  }
   if (mobile) await p.goBack();
   else await click(settings, "Back");
+  await click(top, "This Device");
+  await settings.getByRole("region", { name: "Device name" }).waitFor();
+  await click(settings, "Back");
+  await click(p, "Agents");
+  await click(p, "App settings");
+  await content.getByRole("heading", { name: "Agents", exact: true }).waitFor();
+  await click(settings, "Back");
+  await p.getByRole("button", { name: "Copy setup prompt" }).waitFor();
+  await click(p.locator(".app-title"), "Back");
   for (const name of ["Devices", "Sharing", "Chat", "Files & drives", "Remote control", "Support"]) {
-    await click(p.locator(".pages,.dock"), name);
+    if (name === "Sharing") await click(p, "Tools group");
+    await click(p.locator(".pages,.dock,dialog[open]"), name);
     await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
+    assert.equal(await p.locator("h1").filter({ hasText: name }).count(), 1);
+    if (name === "Remote control") {
+      assert.equal(await p.getByText("Auto-Hide Mouse", { exact: true }).count(), 0);
+      await button(p.locator(".app-title"), "Add device").waitFor();
+    }
     await click(p.locator(".app-title"), "Back");
     await button(p, "Tools group").waitFor();
   }
@@ -382,9 +437,9 @@ async function checkLayout(mobile) {
     await p.setViewportSize(desktop);
   }
   await click(p, "Launcher menu");
-  await button(p, "Manage apps").waitFor();
+  await button(p, "Install app").waitFor();
   await p.keyboard.press("Escape");
-  await button(p, "Manage apps").waitFor({ state: "hidden" });
+  await button(p, "Install app").waitFor({ state: "hidden" });
   async function replaceSlot(from, to) {
     await launcherAction(p, "Arrange");
     await click(p, "Change shortcut 2, " + from);
@@ -397,7 +452,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await button(p, "Studio notes").tap();
-    await button(p, "Replace shortcut 2, Files & drives").tap();
+    await button(p, "Replace shortcut 2, Devices").tap();
   } else {
     await button(p, "Studio notes").dragTo(p.locator(".dock button").nth(1));
   }
@@ -412,15 +467,16 @@ async function checkLayout(mobile) {
   await click(p, "Back");
   assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
   await group.click();
-  await button(p.locator("dialog[open]"), "Files & drives").waitFor();
+  await button(p.locator("dialog[open]"), "Performance").waitFor();
   await click(p, "Close group");
-  await replaceSlot("Studio notes", "Files & drives");
+  await replaceSlot("Studio notes", "Devices");
   await button(p.locator(".pages"), "Studio notes").waitFor();
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
     "Services",
     "Terminal",
     "Performance",
+    "Sharing",
   ]);
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
@@ -486,7 +542,7 @@ async function checkLayout(mobile) {
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 8);
+  assert.equal(await p.locator(".tile").count(), 9);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -590,7 +646,7 @@ async function checkAppDelivery() {
     };
   });
   const d = p.locator("dialog[open]").last();
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   assert.ok(await d.getByRole("radio", { name: "Browser app", exact: true }).isChecked());
   await click(d, "Go to Review");
   await d.getByRole("alert").filter({ hasText: "name" }).waitFor();
@@ -883,7 +939,10 @@ async function checkAppDelivery() {
   await rd.getByText(/Its version, definition or connections differ/).waitFor();
   assert.equal(await button(rd, "Open destination").count(), 0);
   assert.equal(await button(rd, "Install & open").count(), 0);
-  await click(rd, "Close");
+  await click(rd, "Open app settings");
+  await settings.getByRole("heading", { name: "Studio clock", exact: true }).waitFor();
+  assert.equal(await button(settings, "Edit connections").count(), 0);
+  await click(settings, "Back");
   await click(r, "Share app in Chat");
   await rd.locator(".choice").filter({ hasText: "Studio clock" }).click();
   await rd.getByText(/This private invitation stays/).waitFor();
@@ -905,7 +964,7 @@ async function checkAppDelivery() {
 async function checkBrowserBuilder() {
   const p = await view(true);
   const d = p.locator("dialog[open]").last();
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   await d.getByLabel("App name").fill("Mix desk");
   await click(d, "Go to Review");
   const website = d.getByLabel("Website", { exact: true });
@@ -954,7 +1013,7 @@ async function checkClientKinds() {
   ]) {
     const title = kind === "Browser" ? "Browser app" : "Desktop program";
     const name = kind + (server ? " clock" : " standalone");
-    await click(p, "Create app");
+    await launcherAction(p, "Create app");
     await dialog.getByRole("radio", { name: "Public", exact: true }).check();
     await dialog.getByRole("radio", { name: title, exact: true }).check();
     await dialog.getByLabel("App name").fill(name);
@@ -1095,7 +1154,7 @@ async function checkPreparation() {
     { services, folders, host }
   );
   const dialog = p.locator("dialog[open]").last();
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   await dialog.getByRole("radio", { name: "Desktop program" }).check();
   await dialog.getByRole("radio", { name: "Public", exact: true }).check();
   await dialog.getByLabel("App name").fill("Resolve Studio");
@@ -1158,6 +1217,37 @@ async function checkPreparation() {
   assert.equal(invite.app.setup.apps[1].optional, true);
   assert.equal(invite.attachments.drives.length, 2);
   assert.ok(!JSON.stringify(invite).includes('"path"'));
+
+  // A portable copy owns its connections. Configure all slots together, then
+  // reopen the form to check that the saved hosts and folders round-trip.
+  await click(dialog, "Close");
+  await install(p, { ...invite.app, id: "studio.copy", name: "Resolve copy" }, "Install for fleet");
+  await click(p, "Settings");
+  const settings = p.getByRole("region", { name: "Settings", exact: true });
+  await click(settings.locator("nav"), "Apps");
+  const content = settings.locator(".content");
+  const copy = content.getByRole("button", { name: /^Resolve copy/ });
+  await copy.click();
+  await click(content, "Edit connections");
+  const choices = [
+    ["Primary service", "studiohost:tcp:5432"],
+    [invite.app.setup.services[0].name, "studiohost:tcp:9200"],
+    [invite.app.setup.drives[0].name, "studiohost:footage"],
+    [invite.app.setup.drives[1].name, "studiohost:assets"],
+  ];
+  for (const [label, id] of choices) await content.getByLabel(label, { exact: true }).selectOption(id);
+  await click(content, "Save connections");
+  await click(content, "Edit connections");
+  for (const [label, id] of choices)
+    assert.equal(await content.getByLabel(label, { exact: true }).inputValue(), id);
+  await click(content, "Cancel");
+  await click(content, "Remove from fleet");
+  await click(content, "Cancel");
+  await click(content, "Remove from fleet");
+  await click(content, "Confirm removal");
+  await content.getByRole("button", { name: /^App permissions/ }).waitFor();
+  assert.equal(await copy.count(), 0);
+  await content.getByRole("button", { name: /^Resolve Studio/ }).waitFor();
   await p.context().close();
   const r = await view(false);
   await r.setViewportSize({ width: 390, height: 844 });
@@ -1203,7 +1293,7 @@ async function checkPreparation() {
     },
     { host, services, folders }
   );
-  await click(r, "Install app");
+  await launcherAction(r, "Install app");
   const review = r.locator("dialog[open]").last();
   await review.locator("textarea").fill(JSON.stringify(invite));
   await click(review, "Review invitation");
@@ -1232,7 +1322,7 @@ async function checkPreparation() {
   });
   await r.getByText("Ready to launch").waitFor({ state: "detached" });
   await click(r, "Back");
-  await click(r, "Share app");
+  await launcherAction(r, "Share app");
   await review.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
   await review.locator(".choice").filter({ hasText: "Share public app" }).click();
   assert.deepEqual(JSON.parse(await review.locator("textarea").inputValue()), invite);
@@ -1241,7 +1331,7 @@ async function checkPreparation() {
 }
 
 async function checkService(p) {
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   const form = p.getByRole("dialog", { name: "Create app", exact: true });
   await form.getByRole("radio", { name: "Public", exact: true }).check();
   await form.getByRole("radio", { name: "Service connection" }).check();
@@ -1266,7 +1356,7 @@ async function checkService(p) {
     ["client", "Connect to my server"],
     ["copy", "Send a separate copy"],
   ]) {
-    await click(p, "Share app");
+    await launcherAction(p, "Share app");
     const share = p.getByRole("dialog", { name: "Share app", exact: true });
     await share.locator(".choice").filter({ hasText: "Studio service" }).click();
     await share.locator(".choice").filter({ hasText: label }).click();
@@ -1294,13 +1384,16 @@ async function failNextWrite(page, key) {
 
 async function checkSeparateFlows(mobile) {
   const p = await view(mobile);
-  assert.deepEqual(
-    await p.locator(".user-action").allInnerTexts(),
-    mobile ? ["Install", "Create", "Share"] : ["Install app", "Create app", "Share app"]
-  );
+  assert.equal(await button(p, "Install app").count(), 0);
+  await click(p, "Launcher menu");
+  const menu = p.getByRole("group", { name: "Launcher controls" });
+  assert.equal(await button(menu, "Manage apps").count(), 0);
+  for (const name of ["Install app", "Create app", "Share app"]) await button(menu, name).waitFor();
+  assert.ok(await button(menu, "Share app").isDisabled());
+  await p.keyboard.press("Escape");
   const install = p.getByRole("dialog", { name: "Install app", exact: true });
   const create = p.getByRole("dialog", { name: "Create app", exact: true });
-  await click(p, "Install app");
+  await launcherAction(p, "Install app");
   await install.getByLabel("Open app file").waitFor();
   assert.equal(await install.getByRole("radio").count(), 0);
   assert.equal(await install.getByLabel("App name").count(), 0);
@@ -1309,7 +1402,7 @@ async function checkSeparateFlows(mobile) {
   await install.getByRole("alert").waitFor();
   await click(install, "Close");
 
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
   assert.equal(await create.getByRole("radio").count(), 7);
@@ -1394,10 +1487,10 @@ async function checkSeparateFlows(mobile) {
   assert.equal(created.app.signal, undefined);
   assert.equal(created.app.view, "checklist");
   await click(p, "Back");
-  await click(p, "Create app");
+  await launcherAction(p, "Create app");
   assert.equal(await create.getByLabel("App name").inputValue(), "");
   await click(create, "Close");
-  await click(p, "Install app");
+  await launcherAction(p, "Install app");
   assert.equal(await install.locator("textarea").inputValue(), "");
   await p.context().close();
 }
@@ -1407,7 +1500,7 @@ async function checkInstallPermissions(mobile) {
   const key = "ams.user-app-permissions.v1";
   const fleetKey = "ams.apps.preview.v1";
   const stored = (name) => p.evaluate((k) => JSON.parse(localStorage.getItem(k)), name);
-  await click(p, "Install app");
+  await launcherAction(p, "Install app");
   const form = p.getByRole("dialog", { name: "Install app", exact: true });
   const sample = fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url));
   const selectFile = () => form.locator("input[type=file]").setInputFiles(sample);
@@ -1473,7 +1566,7 @@ async function checkInstallPermissions(mobile) {
 // A settings window must also revoke access in an already open app.
 async function checkPermissionSync() {
   const a = await view(false);
-  await click(a, "Install app");
+  await launcherAction(a, "Install app");
   await a
     .locator("dialog[open] input[type=file]")
     .setInputFiles(fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url)));
@@ -1566,7 +1659,7 @@ try {
   await checkPermissionSync();
   const a = await view(false),
     b = await view(true);
-  await click(a, "Create app");
+  await launcherAction(a, "Create app");
   await a.getByRole("radio", { name: "Public", exact: true }).check();
   await a.getByRole("radio", { name: "Shared checklist" }).check();
   await a.getByLabel("App name").fill("Studio notes");
@@ -1582,7 +1675,7 @@ try {
   await a.getByText("Check the lights").waitFor();
   await click(a, "Back");
   await screenshot(a, "apps");
-  await click(a, "Share app");
+  await launcherAction(a, "Share app");
   await a.locator("dialog[open] .choice").first().click();
   await a.locator("dialog[open] .choice").filter({ hasText: "Send a separate copy" }).click();
   const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
@@ -1690,7 +1783,7 @@ try {
   const binding = { host: "offline-host", site: "tcp:3000" };
   for (const type of ["client", "hosted"]) {
     const service = { format: "ams.app/v1", id: "studio." + type, name: "Studio " + type, view: "service" };
-    await click(a, "Install app");
+    await launcherAction(a, "Install app");
     await a
       .locator("dialog textarea")
       .fill(JSON.stringify({ format: "ams.invite/v1", type, app: service, binding }));

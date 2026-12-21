@@ -43,6 +43,7 @@
   import {hostFolders} from "../app-folder-sources.svelte";
   import {appOptions} from "../app-options.svelte";
   import AppWallpaper from "./tasks/AppWallpaper.svelte";
+  import { builtInKey } from "../app-options.svelte";
   import {AppLibrary} from "../app-library.svelte";
   import { permissions } from "../app-permissions.svelte";
   import NetworkingButton from "./NetworkingButton.svelte";
@@ -337,6 +338,7 @@
     if (mainWindow && isTauri() && !isMobile()) {
       void onPerformanceDestination((destination) => {
         if (destination === "storage") app.openSettings("files");
+        else if (destination === "performance-settings") app.openAppSettings(builtInKey("performance"));
         else if (destination === "private-networking") app.openTask("networking");
         else if (destination === "always-on") app.openSettings("always_on");
         else app.openTask("remote");
@@ -469,7 +471,7 @@
         </button>
         <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"} aria-label="Refresh">↻</button>
         <button class="btn device" onclick={() => app.openTask("device")} title="This Device" aria-label="This Device"
-          aria-current={!app.settingsOpen && taskPage === "device" ? "page" : undefined}>
+          aria-current={app.settingsOpen && app.settingsTab === "device" ? "page" : undefined}>
           <Icon name={isMobile() ? "Phones" : "device"} size={19}/>
         </button>
       </div>

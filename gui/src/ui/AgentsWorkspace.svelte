@@ -3,6 +3,7 @@
   import { agentHarnesses, agentSetupPrompt, agentSkillSource, type AgentHarnessId, type AgentSkillIntegration } from "../agent-skills";
   import { agentSkillIntegrations, clipboardWrite, installAgentSkill, isMobile, isTauri, openExternal } from "../tauri";
 
+  let { settings = false }: { settings?: boolean } = $props();
   const desktop = isTauri() && !isMobile();
   let integrations = $state<AgentSkillIntegration[]>([]);
   let checking = $state(false);
@@ -64,12 +65,12 @@
 </script>
 
 <div class="agents" aria-label="Agents workspace">
-  <h2 class="title">Agents</h2>
+  {#if !settings}
   <section class="setup">
     <header>
       <div>
         <h2>AllMyStuff skill</h2>
-        <p>Choose Install skill below for a new setup. Copy the prompt to check an existing copy or set up an agent elsewhere.</p>
+        <p>{desktop ? "Install the skill on this device or copy the prompt to set up an agent elsewhere." : "Copy the prompt into your agent or follow a setup guide below."}</p>
       </div>
       <div class="actions">
         <button class="btn small" onclick={() => void openExternal(agentSkillSource)}>View skill</button>
@@ -79,6 +80,7 @@
     <code class="prompt">{agentSetupPrompt}</code>
   </section>
 
+  {/if}
   <div class="harness-heading">
     <h2>{desktop ? "Agents on this device" : "Setup guides"}</h2>
     {#if desktop}
@@ -117,8 +119,7 @@
 </div>
 
 <style>
-  .agents { display: grid; gap: 0.85rem; }
-  h2.title { font-size:1.2rem; }
+  .agents { display: grid; gap: 0.85rem; grid-template-columns:minmax(0,1fr); }
   .setup, .harness {
     min-width: 0; display: grid; align-content: start; gap: 0.65rem; padding: 0.9rem;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);

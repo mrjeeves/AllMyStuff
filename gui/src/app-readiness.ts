@@ -21,7 +21,7 @@ export function clientRestriction(record: Installation) {
 
 export function serviceReadiness(record: Installation, resources: Item[], mapping = false) {
   const binding = record.binding;
-  if (!binding) return "Choose a server in Manage apps";
+  if (!binding) return "Choose a server in App settings";
   const host = app.machineByAnyId(binding.host);
   if (!host && !app.isMe(binding.host)) return "Waiting for the host or a service share";
   if (host && !app.isMe(host.id) && !host.online) return "Server host offline";
@@ -68,7 +68,7 @@ export function appReadiness(
     else if (!allowed("binary.launch")) issues.push("Local program access off");
     else if (!record.instance) issues.push("Choose a program after installing");
   }
-  if (usesServer(record.app)) {
+  if (usesServer(record.app) && (record.binding || !record.app.setup || !installed)) {
     const problem = serviceReadiness(record, resources, mapping);
     if (problem) issues.push(problem);
     if (record.binding && !allowed("service.use")) issues.push("Service access off on this device");

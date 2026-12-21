@@ -573,7 +573,7 @@ export function sharePackage(record: Installation, type: Share): Invitation {
   if (type === "hosted" && record.app.client && !offersBrowser(record))
     throw Error("This app requires an installed client.");
   if (setupNeedsRefs(record.app) && !record.attachments)
-    throw Error("Choose the connections in Manage apps first.");
+    throw Error("Choose the connections in App settings first.");
   if (type === "client" && !usesServer(record.app) && (record.folder || record.attachments))
     return {
       format: "ams.invite/v1",

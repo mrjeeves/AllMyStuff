@@ -27,7 +27,7 @@
 </script>
 
 <div class="section">
-  <h3>Chat</h3>
+  <h3>Files and identity</h3>
   <p>Manage files on this device and how your fleet appears in conversations.</p>
   <AttachmentStorage />
   <ChatDownloads />

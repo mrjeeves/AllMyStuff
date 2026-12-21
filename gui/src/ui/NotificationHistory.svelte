@@ -23,8 +23,7 @@
   const stamp = new Intl.DateTimeFormat(undefined, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
 
   $effect(() => {
-    const location = app.taskLocation;
-    if (!compact && location.page === "device" && location.selected === "notifications") {
+    if (!compact && app.settingsOpen && app.settingsTab === "device" && app.deviceSettingsTarget === "notifications") {
       void tick().then(() => {
         panel?.focus({ preventScroll:true });
         panel?.scrollIntoView({ block:"nearest" });

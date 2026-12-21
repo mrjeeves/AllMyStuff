@@ -2,6 +2,7 @@
   import {appIcon} from "../../fleet-apps";
   import { onMount, tick, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
+  import { isBuiltIn } from "../../task-navigation";
   import { layouts, overviewKey, readBoard, starterKeys, type Shortcut } from "../../quick-access";
   import { notifications as alerts } from "../../notifications.svelte";
   import { browserPush } from "../../browser/browser-push.svelte";
@@ -12,6 +13,7 @@
   import { useSupportNumber } from "../../support-number.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import PerformancePreview from "../PerformancePreview.svelte";
+  import AppStatus from "./AppStatus.svelte";
   import SupportNumberTile from "../SupportNumberTile.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
   import AppIcon from "./AppIcon.svelte";
@@ -27,6 +29,11 @@
     items: Item[]; go: (item: Item, direct: boolean, source?: string) => void; query?: string;
   } = $props();
 
+  const status: Item = {
+    key:"feature:app-status",title:"App Status",kind:"Tasks",page:"home",filter:"",icon:"performance",
+    detail:"Updates, devices ready to claim, Always On and Agents",
+  };
+  const widgetItem = (key: string) => key === status.key ? status : resolve(key);
   let hiddenPins = $state.raw<Widget[]>([]);
   function load() {
     try {
@@ -42,11 +49,11 @@
     return null;
   }
   let saved = $state.raw<Widget[] | null>(load());
-  const pins = $derived(saved ?? starterKeys.slice(0,3).flatMap((key,index): Widget[]=>{
-    const item = resolve(key);
+  const pins = $derived(saved ?? starterKeys.flatMap((key,index): Widget[]=>{
+    const item = widgetItem(key);
     return item ? [{
-      id:"slot-"+index, pin:{key,title:item.title}, size:index ? "small" : "large",
-      page:0,row:index,column:index===1 ? 2 : 0,
+      id:"slot-"+index, pin:{key,title:item.title}, size:"small",
+      page:0,row:0,column:index * 2,
     }] : [];
   }));
   let dialog: HTMLDialogElement;
@@ -81,7 +88,7 @@
   }
   function name(w: Widget) {
     const pin = content(w);
-    return resolve(pin.key)?.title ?? pin.title;
+    return widgetItem(pin.key)?.title ?? pin.title;
   }
   const hasHelp = $derived(pins.some(w => w.pin.key === "help") || draft?.pin.key === "help");
   const support = useSupportNumber(() => hasHelp);
@@ -103,7 +110,7 @@
   }
   const results = $derived.by(() => {
     const term = (place ? search : query).trim().toLowerCase();
-    const rows = items.filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
+    const rows = (place ? [status, ...items] : items).filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
     // Enter should open Services for both "Services" and its old name
     // "Sites", even when an individual share also contains the word.
     if (term) {
@@ -234,7 +241,7 @@
 
 {#snippet widget(w: Widget, wide: boolean)}
   {@const pin = content(w)}
-  {@const item = resolve(pin.key)}
+  {@const item = widgetItem(pin.key)}
   {@const big = w.size === "large" && !wide}
       {@const alwaysOn = desktop && item?.shortcut?.id === "always-on"}
       {@const notifications = item?.key === "feature:notifications"}
@@ -246,6 +253,8 @@
             <Icon name="edit" />
             <strong>{pin.title}</strong><small>Unavailable · Edit in Arrange</small>
           </div>
+        {:else if item === status}
+          <AppStatus {big} warning={desktop ? availability.warning : null} />
         {:else if item.userApp}
           {@const def = item.userApp.app}
           {@const large = w.size === "large"}
@@ -323,7 +332,7 @@
           <button class="shortcut" onclick={() => go(item,true)} title={item.detail}>
             <span class="symbol art"><Icon name={item.icon ?? item.action ?? item.kind} size={big ? 65 : 43} /></span>
             <span class="copy">
-              <small class="kind">{item.shortcut && "settings" in item.shortcut ? "Settings" : item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
+              <small class="kind">{item.shortcut && "settings" in item.shortcut ? "Settings" : item.shortcut && "task" in item.shortcut && isBuiltIn(item.shortcut.task) ? "App" : item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
                 {#if item.status}<span class:live={item.live}>● {item.status}</span>{/if}
               </small>
               <strong>{item.title}</strong><small>{item.mapping ? app.siteUrl(item.mapping) : item.detail}</small>

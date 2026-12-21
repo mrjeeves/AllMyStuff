@@ -114,7 +114,7 @@
   <div class="gate">
     <div class="intro">
       <AppIcon id={appIcon(def)} size={42} />
-      <h2>{def.name}</h2>
+      {#if !back || def.client}<h2>{def.name}</h2>{/if}
       {@render settings()}
     </div>
     <p>{permissionReason(record, needed)}</p>

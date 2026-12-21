@@ -73,7 +73,7 @@
 </script>
 
 <header>
-  <h1>Files &amp; drives</h1>
+  {#if app.appWindow}<h1>Files &amp; drives</h1>{/if}
   <div role="group" aria-label="Files & drives view">
     <button aria-pressed={!managing} onclick={() => browse()}><Icon name="files" size={16}/>Browse</button>
     <button aria-pressed={managing} onclick={() => showDrives()}><Icon name="Drives" size={16}/>Drives</button>
@@ -119,7 +119,7 @@
     button { padding:.5em; }
   }
   @container tasks (max-width: 38em) {
-    header div { order:2; width:100%; }
+    header:has(h1) div { order:2; width:100%; }
     header div button { justify-content:center; flex:1; }
   }
   @container tasks (max-width: 24em) {
@@ -128,6 +128,7 @@
     .map :global(svg) { display:none; }
   }
   @container tasks (max-width:21em) {
+    header div { order:2; width:100%; }
     header div button :global(svg) { display:none; }
     header div button { padding-inline:.25em; }
   }

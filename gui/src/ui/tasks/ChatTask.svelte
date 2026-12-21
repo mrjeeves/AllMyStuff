@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { builtInKey } from "../../app-options.svelte";
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
@@ -458,24 +459,27 @@
     <input hidden type="file" multiple bind:this={fileInput} onchange={event=>selectedFiles(Array.from(event.currentTarget.files??[]),false)}/>
   {/if}
 {/if}
+{#snippet chatSearch()}
+    <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search chats"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
+{/snippet}
 <div class="chat" class:expanded bind:clientWidth={layoutWidth}>
   <aside>
     <div class="tools">
-      <h1>Chat</h1>
+      {#if app.appWindow}<h1>Chat</h1>{:else}{@render chatSearch()}{/if}
       <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
       <button class="icon more" title="Chat options" aria-label="Chat options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
         <div class="options">
           {#if inbox.supportsChanges}<button onclick={()=>{filter="Archived";menu=false;query=within="";expanded=false;}}>Archived chats</button>{/if}
           <button onclick={findFleet}>Connect a fleet</button>
-          <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
+          <button onclick={() => { menu = false; app.openAppSettings(builtInKey("rooms")); }}>Chat settings</button>
         </div>
       {/if}
     </div>
     {#if app.direct.requests.length}
       <button class="btn small" onclick={()=>connecting="number"}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
     {/if}
-    <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search messages, fleets or devices"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
+    {#if app.appWindow}{@render chatSearch()}{/if}
     {#if inbox.supportsChanges}
       <div class="filters">
         {#if within}<button class="within" onclick={()=>{within=query="";expanded=true;}}>‹ {current?.title} ×</button>
@@ -671,7 +675,7 @@
           <div class="space" role="alert">
             <strong>Needs {humanBytes(+space[1])} · {humanBytes(+space[2])} available</strong>
             <p>{app.browserWorkspace?"Check the Chat attachment limit or free up browser storage.":"Chat keeps a copy in your fleet’s Attachments folder. Check the attachment limit and storage allocations, or free up space in Fleetfiles."}</p>
-            <button class="btn small" onclick={()=>app.openSettings(app.browserWorkspace?"chat":"files")}>Storage settings</button>
+            <button class="btn small" onclick={()=>app.browserWorkspace ? app.openAppSettings(builtInKey("rooms")) : app.openSettings("files")}>Storage settings</button>
             <button class="btn small" onclick={()=>app.openTask("files")}>Files &amp; Drives</button>
           </div>
         {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
@@ -800,6 +804,7 @@
   .options button{padding:.8em 1em;text-align:left}
   .find,.new label:not(.pick) input,.compose{background:var(--bg);border:1px solid var(--line-strong);border-radius:.84em}
   .find{margin:0 1.1em .8em;color:var(--ink-soft);padding:0 .75em}
+  .tools .find{min-width:0;flex:1;margin:0}
   .find input,textarea{width:100%;min-width:0;padding:.72em 0;border:0;background:none;outline:none;color:var(--ink)}
   .find:focus-within,.compose:focus-within{border-color:var(--accent)}
   nav,.log,.new{min-height:0;overflow:auto;flex:1;scrollbar-gutter:stable}

@@ -29,18 +29,20 @@
     library,
     tiles,
     fleet,
-    manage,
+    show,
+    canShare,
     actions,
     utilities,
     board,
   }: {
-    utilities?: Snippet;
+    utilities?: Snippet<[boolean]>;
     board?: WidgetBoard;
     library: AppLibrary;
     tiles: Tile[];
     fleet: boolean;
-    manage: () => void;
-    actions: Snippet;
+    show: (action: "Install app" | "Create app" | "Share app") => void;
+    canShare: boolean;
+    actions?: Snippet<[boolean]>;
   } = $props();
   let dialog = $state<HTMLDialogElement>(),
     input = $state<HTMLInputElement>();
@@ -86,6 +88,7 @@
   let page = $state(0);
   let showOnShortScreen = $state(false);
   const shortScreen = $derived((area?.height ?? 0) < 570);
+  const wide = $derived(!shortScreen && (area?.width ?? 0) >= 660);
   let toolbarHeight = $state(0);
   const appHeight = $derived((area?.height ?? 0) - toolbarHeight);
   const layout = $derived(pageLayout(area?.width ?? 0, appHeight));
@@ -415,8 +418,8 @@
   >
     <div class="head" class:active>
       <h1>Home</h1>
-      <div class="actions app-actions" role="group" aria-label="App actions" inert={active}>
-        {@render actions()}
+      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
+        {@render actions?.(wide)}
       </div>
       {#if active}
         {#if placing}
@@ -447,7 +450,7 @@
       bind:offsetHeight={toolbarHeight}
       inert={active}
     >
-      {@render utilities?.()}
+      {@render utilities?.(wide)}
       {@render board?.results()}
     </div>
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
@@ -609,6 +612,16 @@
           </button>
           {#if menuOpen}
             <div class="tools" role="group" aria-label="Launcher controls">
+              <button class="btn small" onclick={() => choose(() => show("Install app"))}>
+                <Icon name="download" size={18} />Install app
+              </button>
+              <button class="btn small" onclick={() => choose(() => show("Create app"))}>
+                <Icon name="add" size={18} />Create app
+              </button>
+              <button class="btn small" disabled={!canShare} onclick={() => choose(() => show("Share app"))}>
+                <Icon name="sharing" size={18} />Share app
+              </button>
+              <hr />
               {@render arrangeButton()}
               {#if board}
                 <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
@@ -624,9 +637,6 @@
               </button>
               <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
                 <Icon name="picture" size={18} />Background
-              </button>
-              <button class="btn small" onclick={() => choose(manage)}>
-                <Icon name="edit" size={18} />Manage apps
               </button>
             </div>
           {/if}
@@ -935,7 +945,7 @@
   /* The original controls keep their dimensions while editing. The
      overlay uses exactly that space, so targets stay under the finger. */
   .head.active > h1,
-  .head.active > .app-actions {
+  .head.active > .home-actions {
     visibility: hidden;
   }
   .head .order,
@@ -1310,7 +1320,7 @@
     padding: 5px;
     border-radius: 1rem;
     width: min(13rem, 94cqw);
-    max-height: calc(100dvh - 9rem);
+    max-height: max(8rem, calc(100cqh - 9.5rem));
     overflow: auto;
     background: var(--surface);
     border: 1px solid var(--line-strong);
@@ -1414,9 +1424,18 @@
     width: 10px;
     height: 10px;
   }
-  .app-actions {
-    margin-left: auto;
+  .home-actions {
+    flex: 1;
+    min-width: 0;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
     gap: 0.55rem;
+  }
+  .tools hr {
+    width: calc(100% - 1.2em);
+    margin: 0.3em auto;
+    border: none;
+    border-top: 1px solid var(--line);
   }
   small,
   p {
@@ -1506,16 +1525,6 @@
     accent-color: var(--accent);
     width: 1.1rem;
     height: 1.1rem;
-  }
-  @container launcher (width < 500px) {
-    .app-actions {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      flex: 1;
-      max-width: 18em;
-      gap: 4px;
-      min-width: 0;
-    }
   }
   @container launcher (width < 500px) or (height < 550px) {
     .launcher {

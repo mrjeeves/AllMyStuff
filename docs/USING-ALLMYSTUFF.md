@@ -43,14 +43,16 @@ open in the main window. Use **Back** to return to the previous screen.
 
 In the header, hover over **Networking** for mesh switches or click to manage
 your networks. On a phone, tap once for switches and again to open Networking.
-The bell opens **Notifications**. At the right, **This Device** opens the
-current device’s name, appearance, connections and notification history.
+The bell opens **Notifications**. At the right, **This Device** goes straight
+to the first Settings tab for your device’s name, appearance, connections
+and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Chat**, **Files & drives**, **Remote control** and **Support**.
-**Tools** shows **Services**, **Terminal** and **Performance**. Each app
-appears once in the grid or dock. Choose **Arrange** from the menu beside the pager. Tap an
+starts with **Chat**, **Devices**, **Settings** and **Support**.
+**Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
+**Files & drives**, **Remote control** and **Agents** start on the grid.
+Choose **Arrange** from the menu beside the pager. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
@@ -64,21 +66,31 @@ Tap a group to open it or **Edit** to change its name and members.
 From the same menu, choose **Background** to preview a preset or photo
 for all of AllMyStuff. Groups, shortcuts and the background follow your fleet.
 
-In **Settings → Apps**, pick an app to change its settings or review access.
+In **Settings → Apps**, find the app in **Quick launch**, **Home**, or its
+launcher group. Ungrouped installed apps appear under **User apps**.
+Select the app to change its settings or review access.
+For an app you created or installed as a separate copy, choose **Edit connections**
+to change the services, drives and shared folder together. Choose **Save connections**
+to apply the changes across the fleet. For an app someone hosts for you, the
+host controls those connections. **Remove from fleet** keeps data and service
+grants. Revoke access in **Sharing** when needed.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-Choose **Create app** to connect a website, installed program or service,
+In the Home menu, choose **Create app** to connect a website, installed program or service,
 or start from a checklist, service client or public room template. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
 or paste an invitation. You can also send an app or an item link in Chat.
 Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
-- **Quick access widgets** sit among your apps on Home. You start with
-  your Connect Number, a Performance preview and a third widget for
-  **Settings → Agents** or [Always On](#always-on) setup. In the web app,
-  **Notifications** shows [closed-app alert status](#chat-alerts-for-a-closed-browser).
+- **Quick access widgets** sit among the apps on Home. You start with two
+  small cards. **Get help** shows your Connect Number. **App Status** lets
+  you review devices ready to claim and available updates. It offers
+  [Always On](#always-on) setup when needed or opens **Agents**.
+  The small card shows up to two actions. Choose Large to see more.
+  Add **Performance** for a resource preview. In the web app, add
+  **Notifications** for [closed-app alert status](#chat-alerts-for-a-closed-browser).
 - **Recent** reopens a remote computer in its display chooser. Check the
   monitor and session mode before connecting. If the remembered monitor is
   gone, AllMyStuff selects the first available display.
@@ -373,8 +385,8 @@ opens, check the error in the main window and select **Remote control** again.
   onto the remote desktop. In the web app, use
   [Files & drives](#files-in-the-web-app) for file transfers.
 - Use **Relative Mouse** for games and other programs that capture relative
-  movement. Hover over the mouse option beside the target icon and turn on
-  **Auto-Hide Mouse** if you want a click in fullscreen to capture the pointer.
+  movement. In **Settings → Apps → Remote control**, turn on
+  **Auto-Hide Mouse** to capture the pointer with a click in fullscreen.
   The setting is off by default and applies across remote consoles. Press
   **Esc** to release the pointer.
 - Hide the toolbar when you need the full remote surface.
@@ -440,10 +452,8 @@ amst Studio-PC --attach term-3
 ## Always On
 
 On the computer you want to reach, open the desktop app and choose
-**Settings → Always On** or select the **Always On** reminder on
-**Tasks → Home**. If both the service and app startup are off, the
-default Agents tile turns into a red Always On reminder. Yellow means part
-of the setup needs attention. Agents returns when both options are on.
+**Settings → Always On** or use **Set up Always On** in the **App Status**
+widget on Home. Once set up, that shortcut opens **Agents** instead.
 
 Use **Add widget** on Home to keep **Always On** visible even when
 everything is green.
@@ -825,7 +835,7 @@ fleets can read the conversation. Use **My devices** to send notes and files
 within your own fleet.
 
 By default, people see one fleet name across all your devices. A fleet owner
-can open **Settings → Chat** and check **Show my device name alongside my
+can open **Settings → Apps → Chat** and check **Show my device name alongside my
 messages**. New messages then include the sending device’s name as each device
 receives the setting. This only changes the displayed name. The same people
 receive the messages and device identities still authenticate the connection.
@@ -969,7 +979,7 @@ the original and open it in another player.
   can download that file when a device in the sending fleet can supply it.
   They get access to the file alone.
 
-On desktop, **Settings → Chat** and **Settings → Files** edit the same
+On desktop, **Settings → Apps → Chat** and **Settings → Files** edit the same
 **Attachment storage** limit. By default, Chat can use all remaining
 protected Fleetfiles space. A custom limit caps the total for that folder
 within your allocation.
@@ -1122,7 +1132,7 @@ your choice.
 Both windows and the previews share five minutes of history. By default,
 AMS samples every 30 seconds in the background and every two seconds while
 the dashboard is visible or the popout is open. Adjust these intervals,
-temperature colors and popout appearance under **Settings → Performance**.
+temperature colors and popout appearance under **Settings → Apps → Performance**.
 **Pause** holds the current dashboard. Fleetfiles usage, local capacity
 and combined process I/O refresh about once per minute. On Windows, process
 I/O also includes network and device operations.
@@ -1217,11 +1227,13 @@ Open **This Device** at the right of the header to manage this computer.
 - Review active connections and notification history. Copy the device ID
   if you need to identify this computer to another person.
 
-The Settings app opens **Fleet**. Select the device count to expand
-the list of members. It starts collapsed. Owners can edit **Fleet owner** here. **Settings → Devices** manages remembered devices. Use **Font Size**
-for text scaling, **Files** for storage, **Agents** for skill installation,
-and **Performance** for sampling and popout settings. Open **Sharing** or
-**Support** directly from Home.
+The Settings app opens **This Device**. Choose **Fleet** just below it, then
+select the device count to expand the list of members. Owners can edit
+**Fleet owner** here. **Settings → Devices** manages remembered devices.
+Use **Font Size** for text scaling and **Files** for storage.
+Under **Settings → Apps**, choose **Agents** for skill setup, **Chat** for
+attachments and identity, or **Performance** for sampling and popout
+settings on desktop. Open **Sharing** from **Tools** or **Support** from the dock.
 
 On Windows, the desktop and PowerShell installers default to
 `%LOCALAPPDATA%\AllMyStuff`. Choose another folder in the installer or
@@ -1276,7 +1288,7 @@ The [published skill](https://allmystuff.works/SKILL.md) can update between
 app releases. Use it for the latest instructions, even if you installed
 the desktop app earlier.
 
-In the desktop app, open **Settings → Agents** and choose **Install skill**
+On Home, open **Agents** and choose **Install skill**
 for a detected agent. **View skill** opens the source and **Copy setup
 prompt** gives you a message you can paste into your agent.
 
@@ -1339,7 +1351,7 @@ the shorter name below.
 
 Download [SKILL.md](https://allmystuff.works/SKILL.md) and save it as
 `allmystuff/SKILL.md` in your agent’s skills directory.
-These are the default personal paths used by **Settings → Agents**. If you
+These are the default personal paths used by **Settings → Apps → Agents**. If you
 customized the agent's home, use the path shown in the app.
 
 | Agent | Directory under your home folder | After installation |

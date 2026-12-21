@@ -9,22 +9,36 @@ more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-**Install**, **Create** and **Share** are at the top right. At the bottom,
-**Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
-and **Support**. The page indicator stays above the shortcuts even with
-one page. The menu to its right contains **Arrange**, **Add widget**, **New group**,
-**Background** and **Manage apps**.
+**Quick launch** starts with **Chat**, **Devices**, **Settings** and **Support**.
+The page indicator stays above the shortcuts even with one page. Open the
+menu to its right for **Install app**, **Create app** and **Share app**.
+The same menu has **Arrange**, **Add widget**, **New group**
+and **Background**.
 
-**Devices**, **Sharing** and **Settings** open in the main window. Use
-**Back** to return. Inside Settings, use the menu button or pull the icon
-strip to see section names. The header opens **Networking**, **Notifications**
+**Settings** opens to **This Device**, followed by **Fleet**. Use the menu
+button or pull the icon strip to see section names. Open **Settings → Apps**
+to browse **Quick launch**, **Home**, your launcher groups and any remaining
+**User apps**. Each app has its own preferences, including **Agents**, **Chat**
+and **Performance**. On computers, find **Auto-Hide Mouse** in **Remote control**. Use **Back** to return. The header opens **Networking**, **Notifications**
 and **This Device**. Open the bell to review a claim, an app that needs
 attention or an unread alert. Clearing history leaves active issues visible.
 
-Search or open **Recent** above the app grid. In a short window,
-use the search button beside the pager to reveal these controls.
+Open **Settings → Apps** and select an installed app to review its permissions,
+launch behavior and connections. **Edit connections** is available for your
+own apps and independent copies. Pick services and folders, then choose
+**Save connections** to update the fleet. Hosted apps and connected clients
+keep the sender’s connections. **Remove from fleet** asks for confirmation
+and leaves saved data and service grants in place. Revoke access in **Sharing**.
+
+Use **Recent** or the pink **Add device** button above the grid.
+In a short window, use the search button beside the pager to reveal search.
 
 ### Quick access widgets
+
+New layouts start with **Get help** and **App Status**, both Small. The
+status card offers device claims, updates and setup for Always On, or
+**Agents** once setup is complete. Small shows up to two actions. Choose
+Large for more detail. You can add **Performance** from the widget picker.
 
 1. Open the menu beside the page dots and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.
@@ -40,9 +54,10 @@ display selections. **Auto A–Z** sorts the apps around your widgets.
 Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
-Quick launch apps stay out of the grid. **Tools** initially shows **Services**, **Terminal**
-and **Performance**. Replacing the Files shortcut returns Files to Tools.
-An existing custom layout keeps its groups.
+Quick launch apps stay out of the grid. The starter **Tools** group contains
+**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**,
+**Remote control** and **Agents** launch from the grid. Custom groups and
+saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
 
@@ -83,8 +98,8 @@ access on the host.
 ## Create your own app
 
 If someone sent you an app in Chat, choose **Review app** in their message.
-For a file or copied invitation, use **Install app**. To make an app, choose
-**Create app**. On a phone the buttons read **Install**, **Create** and **Share**.
+For a file or copied invitation, open the Home menu and choose **Install app**.
+To make an app, choose **Create app** from the same menu.
 
 Use **Next** and **Back** or choose any numbered step. Your draft stays
 in place. If Review needs a missing field, it takes you to that page.
@@ -149,7 +164,7 @@ A recipient can let AMS map it when the app opens or connect manually.
 Use **+ Add service** or **+ Add app** to add available services or installed
 standalone companion apps. Each section takes up to four rows. **Remove**
 takes that row out of the draft and leaves existing shares, folders, apps
-and mounts alone. In **Manage apps**, the owner can change which resources
+and mounts alone. In **Settings → Apps → Edit connections**, the owner can change which resources
 fill the saved slots. Add or remove slots and companions while creating
 the app. A template can also provide the complete interface.
 
@@ -175,7 +190,7 @@ them again. Removal never revokes existing service grants.
 ## Prepare DaVinci Resolve for a studio
 
 For local use, install the [Resolve Studio example](../gui/examples/Resolve-Studio.amsapp)
-and use **Manage apps** to select the real hosts, services and shares.
+and choose **Settings → Apps → Resolve Studio → Edit connections** to select the real hosts, services and shares.
 The file installs a private copy. To invite another fleet, create the
 original in the builder using the steps below. The example includes no
 device IDs, project data, credentials, executable or paths.
@@ -264,7 +279,7 @@ user and keeps the access that account already has.
    from Chat**, enter `cue` under **Chat links** and
    `studio.clock` under **App ID for links**. Alternatively, install
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
-   and select the service under **Manage apps**. The sample describes both
+   and select the service under **Settings → Apps → Studio clock → Edit connections**. The sample describes both
    clients to exercise the picker. Only the web client is supplied.
 3. Allow the service on this device. Open Studio clock and map the service
    if needed. Choose **Break**, then **Start**. Timers run independently.
@@ -408,7 +423,7 @@ mappings and server grants remain separately managed.
 ## Share in Chat
 
 Open a conversation and choose **Share app in Chat**, or start in
-**Home → Share app** and choose a conversation. Choose how the recipient
+**Home menu → Share app** and choose a conversation. Choose how the recipient
 will use the app. **Open at** defaults to the app home. For apps that
 declare routes, choose one and supply an optional item ID to send the
 app and destination together. The invitation includes the definition,
@@ -443,7 +458,7 @@ system port.
 **Install & open** carries the destination into the first session. Normal
 launcher opens still go home. A matching installation offers **Open
 destination** immediately. If the definition or bindings differ, AMS
-keeps the current installation and offers **Manage existing app**.
+keeps the current installation and offers **Open app settings**.
 A plain link to a missing app offers **Get app**. Supply a matching
 file or invitation to resume that link. Older clients that cannot read
 the optional `link` field need a plain invitation and a separate link.
@@ -514,7 +529,7 @@ Open **Share app** and choose what the recipient should receive.
 | --- | --- | --- |
 | Use my hosted app | A hosted shortcut and service access controls | The server and its data |
 | Connect to my server | Client description and the specific server reference | The server and its data |
-| Send a separate copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
+| Send a separate copy | An independent definition. Choose a replacement service in App settings | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
 credential. You can grant the service from the Chat review above or use
@@ -630,7 +645,7 @@ definition can still be installed throughout a fleet.
 }
 ```
 
-A single supported mode is required. With multiple choices, **Manage apps**
+A single supported mode is required. With multiple choices, **Settings → Apps**
 changes the default for the fleet’s next sessions. Preferences must be in the
 supported set. Settings never change the fleet topology. Room participants
 must use the same app ID, signaling endpoint and mode.

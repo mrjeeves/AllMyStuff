@@ -4,10 +4,34 @@ const control = "allmystuff/control/v1";
 const media = "allmystuff/media/v1";
 type Send = (peer:string,channel:string,data:unknown) => boolean;
 type Frame = { t:string; kind:string; route_id?:string; reason?:string; route?:string; conn?:number; data?:string };
-type Target = "home" | "version" | "power";
+type Target = "home" | "version" | "power" | "launcher";
 type Allowed = (peer:string,port:number,target:Target) => boolean;
 
-function response(raw:string) {
+// A browser has no native port listener. An explicitly published, self-contained
+// page can travel over the same bounded GET / as a service preview. Never turn
+// a regular service response, a redirect or a frame-restricted site into an app.
+const pagePolicy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+function appDocument(head:string,status:string,body:string,id:string) {
+  const headers = new Headers();
+  for(const line of head.split("\r\n").slice(1)){
+    const at=line.indexOf(":");
+    if(at<=0 || /^\s/.test(line)) throw Error("Invalid app response.");
+    headers.append(line.slice(0,at),line.slice(at+1).trim());
+  }
+  const policy=headers.get("content-security-policy");
+  if(status!=="200" || headers.get("x-ams-app")!==id ||
+      !/^text\/html(?:\s*;\s*charset=utf-8)?$/i.test(headers.get("content-type")??"") ||
+      headers.has("x-frame-options") || headers.has("content-disposition") || headers.has("location") ||
+      (policy!==null && policy!==pagePolicy)) {
+    throw Error("This service needs a desktop mapping. Use desktop AMS to open it.");
+  }
+  // A data URL has an opaque origin, even outside the iframe. Do not use
+  // srcdoc or a blob belonging to the signed-in workspace.
+  const guard='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+pagePolicy+'">';
+  return "data:text/html;charset=utf-8,"+encodeURIComponent(guard+body);
+}
+
+function response(raw:string, appId?:string) {
   const split = raw.indexOf("\r\n\r\n");
   const head = raw.slice(0,split);
   const status = head.match(/^HTTP\/1\.[01] (\d{3})[^\r\n]*/);
@@ -31,11 +55,12 @@ function response(raw:string) {
     if (length && Number(length[1]) !== body.length) throw new Error("Incomplete HTTP response.");
   }
   const text = new TextDecoder().decode(Uint8Array.from(body, c=>c.charCodeAt(0)));
+  const page=appId ? appDocument(head,status[1],text,appId) : undefined;
   let preview = "";
   if (/\r\ncontent-type:\s*application\/json/i.test(head) || /^[\s]*[{\[]/.test(text)) {
     try { preview = JSON.stringify(JSON.parse(text),null,2); } catch { preview = text; }
   } else if (/\r\ncontent-type:\s*text\/plain/i.test(head)) preview = text;
-  return { status:status[0], preview:preview.slice(0,4096), bytes:body.length };
+  return { status:status[0], preview:preview.slice(0,4096), bytes:body.length, ...(page?{page}:{}) };
 }
 
 /** One read-only HTTP request per Sites route. No loopback listener,
@@ -52,9 +77,10 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
       const pending = id && active.get(id);
       if (pending && peer === pending.peer) pending.onFrame(f);
     },
-    read(peer:string, site:SiteAdvert, target:Target, signal:AbortSignal) {
+    read(peer:string, site:SiteAdvert, target:Target, signal:AbortSignal, appId?:string) {
       return new Promise<ReturnType<typeof response>>((resolve,reject) => {
         signal.throwIfAborted();
+        if(appId && (target!=="home" || site.scheme!=="http")) throw Error("This app requires an HTTP home page.");
         const {port} = site;
         if (!Number.isInteger(port) || port < 1 || port > 65535 || !allowed(peer,port,target))
           throw new Error("The service is offline or no longer shared.");
@@ -63,7 +89,7 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
         const route = "route:" + from + "→" + to;
         let seq = 0, started = false, raw = "";
         const path = target === "version" ? "/api/application/version" :
-          target === "power" ? "/api/mesh/host-power" : "/";
+          target === "power" ? "/api/mesh/host-power" : target==="launcher"?"/.well-known/ams-launch.json":"/";
         const wire = (kind:string, fields:object = {}) =>
           send(peer,media,{t:"site",kind,conn:1,route,seq:++seq,...fields});
         const timer = setTimeout(()=>end("The service timed out."),12000);
@@ -75,7 +101,7 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
           if (started) wire("close");
           send(peer,control,{t:"route",kind:"teardown",route_id:route});
           if (error) return reject(new Error(error));
-          try { resolve(response(raw)); } catch(e) { reject(e); }
+          try { resolve(response(raw,appId)); } catch(e) { reject(e); }
         }
         function check() { if (!allowed(peer,port,target)) end("Service access ended."); }
         active.set(route,{peer,check,onFrame(frame) {

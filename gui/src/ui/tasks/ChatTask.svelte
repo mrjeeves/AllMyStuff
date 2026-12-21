@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { builtInKey } from "../../app-options.svelte";
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
-  import {readChatInvitation} from "../../fleet-apps";
+  import AppIcon from "./AppIcon.svelte";
+  import {readChatInvitation,readLink,sameInvitation,appIcon,visibilityLabel,audienceMatches} from "../../fleet-apps";
   import type {AppLibrary} from "../../app-library.svelte";
-  let {library}:{library:AppLibrary}=$props();
+  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -457,24 +459,27 @@
     <input hidden type="file" multiple bind:this={fileInput} onchange={event=>selectedFiles(Array.from(event.currentTarget.files??[]),false)}/>
   {/if}
 {/if}
+{#snippet chatSearch()}
+    <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search chats"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
+{/snippet}
 <div class="chat" class:expanded bind:clientWidth={layoutWidth}>
   <aside>
     <div class="tools">
-      <h1>Chat</h1>
+      {#if app.appWindow}<h1>Chat</h1>{:else}{@render chatSearch()}{/if}
       <button class="icon" title="New group" aria-label="New group" onclick={()=>{group=true;expanded=true;menu=false;error="";}}><Icon name="edit"/></button>
       <button class="icon more" title="Chat options" aria-label="Chat options" aria-expanded={menu} onclick={()=>menu=!menu}>•••</button>
       {#if menu}
         <div class="options">
           {#if inbox.supportsChanges}<button onclick={()=>{filter="Archived";menu=false;query=within="";expanded=false;}}>Archived chats</button>{/if}
           <button onclick={findFleet}>Connect a fleet</button>
-          <button onclick={() => { menu = false; app.openSettings("chat"); }}>Chat settings</button>
+          <button onclick={() => { menu = false; app.openAppSettings(builtInKey("rooms")); }}>Chat settings</button>
         </div>
       {/if}
     </div>
     {#if app.direct.requests.length}
       <button class="btn small" onclick={()=>connecting="number"}>{app.direct.requests.some(r=>r.inbound) ? "Review connection request" : "View pending connection"}</button>
     {/if}
-    <label class="find"><Icon name="search" size={16}/><input type="search" bind:this={searchBox} aria-label="Search chats" placeholder={within?"Search this chat":"Search messages, fleets or devices"} bind:value={query} oninput={()=>{if(filter==="Saved")filter="All";}}/></label>
+    {#if app.appWindow}{@render chatSearch()}{/if}
     {#if inbox.supportsChanges}
       <div class="filters">
         {#if within}<button class="within" onclick={()=>{within=query="";expanded=true;}}>‹ {current?.title} ×</button>
@@ -523,7 +528,7 @@
         {#each hits as hit (hit.id)}
           <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
             <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
-            <small>{stamp(hit.at)}</small><span>{hit.text}</span>
+            <small>{stamp(hit.at)}</small><span>{readChatInvitation(hit.text)?.app.name ?? hit.text}</span>
           </button>
         {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
@@ -591,7 +596,7 @@
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
-                      <span>{m.quote?.text??""}</span>
+                      <span>{readChatInvitation(m.quote?.text??"")?.app.name ?? m.quote?.text??""}</span>
                     </button>
                   {/if}
                   {#if invite}
@@ -614,12 +619,20 @@
                     <ChatResource card={m.card}/>
                   {:else if !m.deleted && !m.attachment && readChatInvitation(m.text)}
                     {@const entry=readChatInvitation(m.text)!}
-                    <div class="invitation">
-                      <Icon name="apps" size={22}/>
-                      <div><strong>{entry.app.name}</strong><small>{entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
-                      <button class="btn small" onclick={()=>app.openTask("apps","install",m.text)}>Review app</button>
+                    {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
+                    {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
+                    <div class="invitation app-invite">
+                      <AppIcon id={appIcon(entry.app)} size={42}/>
+                      <div><strong>{entry.app.name}</strong><small>{visibilityLabel(entry.app)} · {entry.app.visibility==="public"?"Can be shared":"By invitation only"}</small>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Independent copy":entry.source==="hosted"?"Hosted app":entry.binding?"Uses the sender’s server":"Uses shared files"} · Unsigned</small></div>
+                      {#if !audienceMatches(entry,m.author,inbox.ownDevices,current.kind==="group")}
+                        <small>Ask the creator to invite your fleet directly.</small>
+                      {:else}<button class="btn small" onclick={()=>{
+                        if(matches && currentApp && library.installed.includes(currentApp)) {
+                          openChatApp(entry.app.id,entry.link);
+                        } else chatApp("install",m.text);
+                      }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>{/if}
                     </div>
-                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} text={m.text}/>{/if}
+                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}
@@ -656,13 +669,13 @@
       <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
-            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{(editing??replying)?.text}</span></div>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{readChatInvitation((editing??replying)?.text??"")?.app.name ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
           <div class="space" role="alert">
             <strong>Needs {humanBytes(+space[1])} · {humanBytes(+space[2])} available</strong>
             <p>{app.browserWorkspace?"Check the Chat attachment limit or free up browser storage.":"Chat keeps a copy in your fleet’s Attachments folder. Check the attachment limit and storage allocations, or free up space in Fleetfiles."}</p>
-            <button class="btn small" onclick={()=>app.openSettings(app.browserWorkspace?"chat":"files")}>Storage settings</button>
+            <button class="btn small" onclick={()=>app.browserWorkspace ? app.openAppSettings(builtInKey("rooms")) : app.openSettings("files")}>Storage settings</button>
             <button class="btn small" onclick={()=>app.openTask("files")}>Files &amp; Drives</button>
           </div>
         {:else if error || inbox.error}<div class="error" role="alert">{error || inbox.error}</div>{/if}
@@ -711,7 +724,7 @@
             <button class="icon attach resource" aria-label="Send an AllMyStuff resource" title="Send an app, device, drive or service" disabled={busy} onclick={()=>offering=true}><Icon name="sharing" size={19}/></button>
           {/if}
           {#if current && !editing && !(full && !current.viaFleet && inbox.encryptedChat)}
-            <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>app.openTask("apps","share",key)}><Icon name="apps" size={19}/></button>
+            <button class="icon attach resource" aria-label="Share app in Chat" title="Share an app" disabled={busy} onclick={()=>chatApp("share",key)}><Icon name="apps" size={19}/></button>
           {/if}
           {#if canAttach}
             <button class="icon attach" aria-label="Attach files" title="Attach files from this device" disabled={busy||!!preparing} onclick={pick}>
@@ -735,7 +748,7 @@
             <ChatDetails conversation={current} group={selectedGroup} close={()=>detailsOpen=false}
               {jump} {startCall} {callLabel} {inviting}/>
           {:else if offering}
-            <ChatOffer conversation={current} close={()=>offering=false} />
+            <ChatOffer shareApp={()=>chatApp("share",key)} conversation={current} close={()=>offering=false} />
           {/if}
         {/key}
       {/if}
@@ -751,6 +764,9 @@
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
   .invitation small { display:block; margin-top:.25em; line-height:1.35; }
+  .app-invite { gap:.65em; padding:.55em; overflow-wrap:anywhere; }
+  .app-invite button { flex:1 0 100%; justify-content:center; min-height:2.65em; }
+  .app-invite strong { font-size:1.08em; }
   .invitation button { color:var(--ink); background:var(--surface-2); min-width:4.6em; }
 
   section{position:relative}
@@ -788,6 +804,7 @@
   .options button{padding:.8em 1em;text-align:left}
   .find,.new label:not(.pick) input,.compose{background:var(--bg);border:1px solid var(--line-strong);border-radius:.84em}
   .find{margin:0 1.1em .8em;color:var(--ink-soft);padding:0 .75em}
+  .tools .find{min-width:0;flex:1;margin:0}
   .find input,textarea{width:100%;min-width:0;padding:.72em 0;border:0;background:none;outline:none;color:var(--ink)}
   .find:focus-within,.compose:focus-within{border-color:var(--accent)}
   nav,.log,.new{min-height:0;overflow:auto;flex:1;scrollbar-gutter:stable}

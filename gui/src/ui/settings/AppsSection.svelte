@@ -1,32 +1,128 @@
 <script lang="ts">
   import { app, type SettingsTab } from "../../store.svelte";
+  import { autoHideMouse, saveAutoHideMouse } from "../../auto-hide-mouse";
+  import { memberKey } from "../../app-layout";
+  import type { Item } from "../tasks/catalog";
+  import AppConnections from "./AppConnections.svelte";
+  import { sharedFolders } from "../../app-folders";
   import { isMobile } from "../../tauri";
-  import { appIds, pages, type BuiltIn } from "../../task-navigation";
-  import { clientTitle, offersBinary, appKey, appAccess, modeNames, type Mode } from "../../fleet-apps";
+  import { appIds, windowApp, pages, type BuiltIn } from "../../task-navigation";
+  import { canEmbedWebApp, mapKey } from "../../user-app-launch";
+  import {
+    appIcon,
+    visibilityLabel,
+    clientTitle,
+    offersBrowser,
+    offersBinary,
+    appKey,
+    appAccess,
+    modeNames,
+    usesServer,
+    setupNeedsRefs,
+    type Binding,
+    type FolderRef,
+    type Mode,
+  } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import { appOptions, builtInKey } from "../../app-options.svelte";
-  import { declared, labels, identifying, subject, type Permission } from "../../app-permissions";
+  import {
+    declared,
+    labels,
+    permissionTitle,
+    identifying,
+    subject,
+    type Permission,
+  } from "../../app-permissions";
   import AppIcon from "../tasks/AppIcon.svelte";
   import Icon from "../tasks/Icon.svelte";
   import GrantDuration from "./GrantDuration.svelte";
+  import AgentsWorkspace from "../AgentsWorkspace.svelte";
+  import ChatSection from "./ChatSection.svelte";
+  import PerformanceSection from "./PerformanceSection.svelte";
   import AppPermissionsSection from "./AppPermissionsSection.svelte";
 
-  let { library }: { library: AppLibrary } = $props();
+  let { library, resources }: { library: AppLibrary; resources: Item[] } = $props();
+  const sections = $derived.by(() => {
+    const groups = library.groups;
+    const placed = new Set([...library.shortcuts, ...groups.flatMap((group) => group.members)]);
+    const home = appIds.filter((id) => !placed.has(id));
+    const other = library.installed.map(memberKey).filter((id) => !placed.has(id));
+    return [
+      { name: "Quick launch", members: library.shortcuts },
+      { name: "Home", members: home },
+      ...groups,
+      { name: "User apps", members: other },
+    ].filter((group) => group.members.length);
+  });
+  const installed = $derived(new Map(library.installed.map((item) => [memberKey(item), item])));
   const selected = $derived(app.appSettingsTarget);
   const builtin = $derived(appIds.find((id) => builtInKey(id) === selected));
   const record = $derived(library.installed.find((r) => appKey(r.app.id) === selected));
+  const hostName = (id: string) => (app.isMe(id) ? "This device" : (app.machineByAnyId(id)?.label ?? id));
+  const folders = $derived(record && sharedFolders());
+  const serviceLabel = (ref?: Binding) =>
+    ref ? hostName(ref.host) + " · Port " + ref.site.slice(4) : "Choose a service";
+  const folderLabel = (ref?: FolderRef) =>
+    ref
+      ? (folders?.find((f) => f.ref.host === ref.host && f.ref.id === ref.id)?.label ??
+        hostName(ref.host) + " · " + ref.id)
+      : "Choose a folder";
   const key = $derived(record && subject(record, app.localId, app.fleetNetworkId));
   const settings = $derived<Partial<Record<BuiltIn, SettingsTab>>>({
-    rooms: "chat",
+    devices: "devices",
     files: !isMobile() || app.browserWorkspace ? "files" : undefined,
-    performance: !isMobile() && !app.browserWorkspace ? "performance" : undefined,
   });
   const tab = $derived(builtin && settings[builtin]);
+  const inlineLaunch = $derived(
+    !isMobile() && !app.browserWorkspace && (!builtin || (windowApp(builtin) && builtin !== "performance"))
+  );
+  const external = $derived(
+    record?.app.client &&
+      canEmbedWebApp() &&
+      offersBrowser(record) &&
+      !(app.browserWorkspace && record.app.client.server)
+  );
+  const native = $derived(record?.app.client?.alternative && offersBinary(record));
+  const mapServices = $derived(
+    record?.instance &&
+      !app.browserWorkspace &&
+      ((record.binding && !app.isMe(record.binding.host) && (record.app.client?.server || record.app.setup)) ||
+        record.attachments?.services.some((s) => !app.isMe(s.host)))
+  );
+  const mapDrives = $derived(
+    record?.instance &&
+      !app.browserWorkspace &&
+      !isMobile() &&
+      record.attachments?.drives.some((d) => !app.isMe(d.host))
+  );
+  function changeAutoHideMouse(input: HTMLInputElement) {
+    void saveAutoHideMouse(input.checked).catch(() => {
+      input.checked = $autoHideMouse === true;
+      app.toast("warn", "Couldn’t save Auto-Hide Mouse");
+    });
+  }
   const names = Object.keys(labels) as Permission[];
   let problem = $state(""),
     busy = $state(false);
+  let editing = $state(false),
+    confirming = $state(false);
+  async function removeApp() {
+    if (busy || !record || !confirming) return;
+    const id = selected;
+    busy = true;
+    problem = "";
+    try {
+      await library.remove(record.app.id);
+      if (selected === id) show("");
+    } catch (err) {
+      problem = String(err);
+    } finally {
+      busy = false;
+    }
+  }
   function show(id: string) {
+    editing = confirming = false;
     problem = "";
     app.appSettingsTarget = id;
   }
@@ -55,7 +151,7 @@
 {/snippet}
 {#snippet toggle(
   label: string,
-  field: "recent" | "attention" | "inline" | "completed" | "native",
+  field: "recent" | "attention" | "inline" | "completed" | "native" | "external",
   fallback = true
 )}
   <label class="row"
@@ -76,14 +172,18 @@
   <AppPermissionsSection />
 {:else if record || builtin}
   <div class="identity">
-    <AppIcon id={record?.app.view ?? builtin!} size={54} />
+    <AppIcon id={record ? appIcon(record.app) : builtin!} size={54} />
     <div>
       <h2>{record?.app.name ?? pages[builtin!]}</h2>
-      <small>{record ? record.app.id + " · v" + record.app.version : "Built into AllMyStuff"}</small>
+      <small
+        >{record
+          ? visibilityLabel(record.app) + " · Version " + record.app.version
+          : "Built into AllMyStuff"}</small
+      >
     </div>
   </div>
   {#if record}
-    <h3>Allow access</h3>
+    <h3>Permissions on this device</h3>
     <section>
       {#each names.filter((p) => declared(record!, p)) as permission}
         {@const saved = permissions.preferences.choices.find(
@@ -92,7 +192,7 @@
         {@const privateName = identifying(permission)}
         <div class="row">
           <span
-            >{labels[permission]}
+            >{permissionTitle(record!, permission)}
             {#if privateName}<small>{record.app.requests[permission as "fleet.name" | "device.name"]}</small>{/if}
             <small
               >{permissions.preferences.mode === "block"
@@ -110,14 +210,14 @@
           {#if saved}
             <GrantDuration
               value={saved.duration}
-              label={labels[permission] + " duration"}
+              label={permissionTitle(record!, permission) + " duration"}
               change={(v) => permissions.changeDuration(saved, v)}
             />
             <button class="btn small" onclick={() => permissions.forget(saved)}>Forget</button>
           {:else if permissions.preferences.mode === "ask" && key}
             <button
               class="btn small"
-              aria-label={"Block " + labels[permission]}
+              aria-label={"Block " + permissionTitle(record!, permission)}
               onclick={() =>
                 permissions.remember({
                   subject: key!,
@@ -131,29 +231,99 @@
         </div>
       {:else}<p>No additional permissions requested.</p>{/each}
     </section>
-    <p>Changing a duration starts a new term today. Forget removes this choice and allows a new request.</p>
+    {#if permissions.preferences.choices.some((c) => c.subject === key)}<p>
+        A new duration starts today. Choose <strong>Forget</strong> to let the app ask again.
+      </p>{/if}
   {/if}
-  <h3>On this device</h3>
-  <section>
-    {#if !record || record.app.overview.recent}{@render toggle("Show in Recent", "recent")}{/if}
-    {#if record?.app.overview.attention && record.app.view !== "room"}{@render toggle(
-        "Show in Needs attention",
-        "attention"
-      )}{/if}
-    {#if record?.app.view === "checklist"}{@render toggle("Show completed items", "completed")}{/if}
-    {#if !isMobile() && !app.browserWorkspace && builtin !== "performance"}
-      {@render toggle(
-        "Open in the main window when visible",
-        "inline",
-        record ? record.app.desktop === "main-if-open" : builtin === "sites"
-      )}
-    {/if}
-    {#if tab}
-      <button class="row" onclick={() => app.openSettings(tab)}
-        ><span>{pages[builtin!]} settings</span><Icon name="next" size={17} /></button
-      >
-    {/if}
-  </section>
+  {#if !record || record.app.overview.recent || (record.app.overview.attention && record.app.view !== "room") || record.app.view === "checklist" || tab}
+    <h3>On this device</h3>
+    <section>
+      {#if !record || record.app.overview.recent}{@render toggle("Show in Recent", "recent")}{/if}
+      {#if record?.app.overview.attention && record.app.view !== "room"}{@render toggle(
+          "Show in Needs attention",
+          "attention"
+        )}{/if}
+      {#if record?.app.view === "checklist"}{@render toggle("Show completed items", "completed")}{/if}
+      {#if tab}
+        <button class="row" onclick={() => app.openSettings(tab)}
+          ><span>{pages[builtin!]} settings</span><Icon name="next" size={17} /></button
+        >
+      {/if}
+    </section>
+  {/if}
+  {#if builtin === "remote" && !isMobile()}
+    <h3>Fullscreen controls</h3>
+    <section>
+      <label class="row">
+        <span
+          >Auto-Hide Mouse<small
+            >Click a fullscreen remote display to capture the mouse and hide the local pointer.</small
+          ></span
+        >
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="Auto-Hide Mouse"
+          checked={$autoHideMouse === true}
+          disabled={$autoHideMouse === null}
+          onchange={(event) => changeAutoHideMouse(event.currentTarget)}
+        />
+      </label>
+    </section>
+  {/if}
+  {#if inlineLaunch || external || native || mapServices || mapDrives}
+    <h3>When opening</h3>
+    <section>
+      {#if inlineLaunch}
+        {@render toggle(
+          "Open in the main window when visible",
+          "inline",
+          record ? record.app.desktop === "main-if-open" : builtin === "sites"
+        )}
+      {/if}
+      {#if external && record?.app.client}
+        {@render toggle("Open in external browser", "external", !!record.app.client.external)}
+      {/if}
+      {#if native && record?.app.client}
+        {@render toggle("Prefer the desktop program", "native", record.app.client.kind === "binary")}
+      {/if}
+      {#if mapServices && record}
+        <label class="row"
+          ><span
+            >{record.attachments?.services.length
+              ? "Map services when opening"
+              : "Map service when opening"}<small
+              >Other programs can use mapped ports. Disconnect in Services.</small
+            ></span
+          >
+          <input
+            type="checkbox"
+            role="switch"
+            checked={appOptions.get(mapKey(record), "map", false)}
+            onchange={(e) => appOptions.set(mapKey(record), "map", e.currentTarget.checked)}
+          /></label
+        >
+      {/if}
+      {#if mapDrives && record}
+        <label class="row"
+          ><span>Map drives when opening<small>Disconnect in Files &amp; drives.</small></span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={appOptions.get(mapKey(record), "mount", false)}
+            onchange={(e) => appOptions.set(mapKey(record), "mount", e.currentTarget.checked)}
+          /></label
+        >
+      {/if}
+    </section>
+  {/if}
+  {#if builtin === "rooms"}
+    <ChatSection />
+  {:else if builtin === "agents"}
+    <AgentsWorkspace settings />
+  {:else if builtin === "performance" && !isMobile() && !app.browserWorkspace}
+    <PerformanceSection />
+  {/if}
   {#if record}
     <h3>Connections</h3>
     <section>
@@ -169,86 +339,167 @@
           </select>
         </label>
         <div class="row">
-          <span>Public coordinator<small>{record.app.signal} {record.app.stun ?? ""}</small></span>
+          <span
+            >Public coordinator<small
+              >{record.app.signal ?? "MyOwnMesh · Temporary room"} {record.app.stun ?? ""}</small
+            ></span
+          >
         </div>
       {:else if record.app.client}
         {@const client = record.app.client}
         <div class="row">
-          <span>{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small></span>
+          <span
+            >{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small>
+            {#if client.liveService}<small>Live service connection required</small>{/if}
+            {#if client.desktopOnly}<small>Computer required</small>{/if}
+            {#if client.hardware}<small>Required hardware · {client.hardware}</small>{/if}
+          </span>
         </div>
-        {#if client.alternative && offersBinary(record)}{@render toggle(
-            "Prefer the native client",
-            "native",
-            client.kind === "binary"
-          )}{/if}
-        {#if client.server}<div class="row">
-            <span
-              >Service<small
-                >{record.binding
-                  ? record.binding.host + " · " + record.binding.site
-                  : "Choose a server in Manage apps"}</small
-              ></span
-            >
-          </div>{/if}
-        {#if record.folder}<div class="row">
-            <span>Shared folder<small>{record.folder.host} · {record.folder.id}</small></span>
-          </div>{/if}
         {#if client.routes}<div class="row">
             <span>Chat links<small>{client.routes.join(", ")}</small></span>
           </div>{/if}
-      {:else if record.app.view === "service"}
-        <div class="row">
-          <span
-            >Service<small
-              >{record.binding
-                ? record.binding.host + " · " + record.binding.site
-                : "Choose a server in Manage apps"}</small
-            ></span
-          >
-        </div>
-      {:else}
+      {:else if record.app.view === "checklist"}
         <div class="row"><span>{app.fleetNetworkId ? "One private fleet mesh" : "Local checklist"}</span></div>
       {/if}
+      {#if editing}
+        <AppConnections {library} {record} {resources} close={() => (editing = false)} />
+      {:else}
+        {#if usesServer(record.app)}
+          <div class="row"><span>Primary service<small>{serviceLabel(record.binding)}</small></span></div>
+        {/if}
+        {#each record.app.setup?.services ?? [] as slot, i}
+          <div class="row">
+            <span>{slot.name}<small>{serviceLabel(record.attachments?.services[i])}</small></span>
+          </div>
+        {/each}
+        {#each record.app.setup?.drives ?? [] as slot, i}
+          <div class="row">
+            <span>{slot.name}<small>{folderLabel(record.attachments?.drives[i])}</small></span>
+          </div>
+        {/each}
+        {#if record.folder}
+          <div class="row"><span>Shared folder<small>{folderLabel(record.folder)}</small></span></div>
+        {/if}
+        {#if (record.source === "own" || record.source === "copy") && (record.app.client || usesServer(record.app) || setupNeedsRefs(record.app))}
+          <button
+            class="row"
+            disabled={busy}
+            onclick={() => {
+              confirming = false;
+              editing = true;
+            }}
+          >
+            <span>Edit connections</span><Icon name="edit" size={17} />
+          </button>
+        {/if}
+      {/if}
     </section>
-    <p>{appAccess(record).join(" · ")}</p>
+    <h3>Sharing and removal</h3>
+    <section class="sharing">
+      <p>
+        {visibilityLabel(record.app)} · {record.app.visibility === "public"
+          ? "Anyone can share this app."
+          : record.source === "own"
+            ? "Only your fleet can share it."
+            : "Only the creator can share it."}
+      </p>
+      <details>
+        <summary>App details & privacy</summary>
+        <p>{record.app.id} · v{record.app.version}</p>
+        {#if record.binding}<p>{record.binding.host} · {record.binding.site}</p>{/if}
+        <ul>
+          {#each appAccess(record) as action}<li>{action}</li>{/each}
+        </ul>
+      </details>
+      {#if !editing}
+        <div class="remove">
+          {#if confirming}
+            <p>
+              Remove {record.app.name} from every device in this fleet? Saved content and service grants will stay
+              in place. Revoke access separately in Sharing.
+            </p>
+            <button class="btn" disabled={busy} onclick={() => (confirming = false)}>Cancel</button>
+            <button class="btn danger" disabled={busy} onclick={removeApp}>Confirm removal</button>
+          {:else}
+            <button class="btn danger" disabled={busy} onclick={() => (confirming = true)}
+              >Remove from fleet</button
+            >
+          {/if}
+        </div>
+      {/if}
+    </section>
   {/if}
   {#if problem || permissions.error || appOptions.error}<p role="alert">
       {problem || permissions.error || appOptions.error}
     </p>{/if}
 {:else}
-  <h2>Apps</h2>
   <section>
     <button class="row" onclick={() => show("permissions")}
       ><Icon name="settings" /><span
-        >App permissions<small>Request policy and default access duration</small></span
+        >App permissions<small>Choose when apps ask and how long access lasts</small></span
       ><Icon name="next" size={17} /></button
     >
   </section>
-  <h3>User apps</h3>
-  <section>
-    {#each library.installed as entryRecord}
-      {@render entry(
-        appKey(entryRecord.app.id),
-        entryRecord.app.name,
-        entryRecord.app.view,
-        entryRecord.app.description
-      )}
-    {:else}
-      <div class="row">
-        <small
-          >{library.error ||
-            (library.ready ? "Install a user app from the Apps launcher." : "Loading apps…")}</small
-        >
-      </div>
-    {/each}
-  </section>
-  <h3>Built-in apps</h3>
-  <section>
-    {#each appIds as id}{@render entry(builtInKey(id), pages[id], id)}{/each}
-  </section>
+  {#each sections as group}
+    <h3>{group.name}</h3>
+    <section aria-label={group.name}>
+      {#each group.members as key}
+        {@const id = appIds.find((id) => id === key)}
+        {@const item = installed.get(key)}
+        {#if id}
+          {@render entry(builtInKey(id), pages[id], id)}
+        {:else if item}
+          {@render entry(
+            appKey(item.app.id),
+            item.app.name,
+            appIcon(item.app),
+            [visibilityLabel(item.app), item.app.description].filter(Boolean).join(" · ")
+          )}
+        {/if}
+      {/each}
+    </section>
+  {/each}
+  {#if library.error || !library.ready}<p>{library.error || "Loading apps…"}</p>{/if}
 {/if}
 
 <style>
+  details {
+    padding: 0.6em 0.8em;
+    overflow-wrap: anywhere;
+    font-size: 0.95em;
+  }
+  .sharing {
+    padding: 0.55em 1em;
+  }
+  .sharing p {
+    margin-inline: 0;
+  }
+  .sharing details {
+    padding-inline: 0;
+  }
+  .remove .danger {
+    color: var(--danger);
+    border-color: var(--danger);
+  }
+  .remove {
+    display: flex;
+    gap: 0.6em;
+    flex-wrap: wrap;
+    margin: 1em 0;
+  }
+  .remove p {
+    flex-basis: 100%;
+    margin: 0;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--accent-ink);
+  }
+  ul {
+    padding-left: 1.2em;
+    color: var(--ink-soft);
+    line-height: 1.5;
+  }
   section {
     background: var(--bg);
     border: 1px solid var(--line);
@@ -304,6 +555,7 @@
     cursor: pointer;
   }
   .back {
+    width: 100%;
     color: var(--accent-ink);
     padding: 0.4em 0;
     gap: 0.3em;

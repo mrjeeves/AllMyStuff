@@ -9,6 +9,17 @@ import type { Permission } from "./app-permissions";
 import { usesServer, type Installation } from "./fleet-apps";
 import { connectRoom, type Action, type RoomState } from "./app-room";
 
+export function appServers(resources: Item[]) {
+  return resources.filter(
+    (r) => r.page === "sites" && (r.filter === "Hosted" || (r.site && r.node && app.isMyDevice(r.node.id)))
+  );
+}
+export function serviceBinding(item: Item) {
+  if (item.portId) return { host: canonicalNodeId(app.localId), site: item.portId };
+  if (item.node && item.site) return { host: canonicalNodeId(item.node.id), site: item.site.id };
+  return undefined;
+}
+
 export function resolveAppService(record: Installation, resources: Item[]) {
   const bound = record.binding;
   if (!usesServer(record.app) || !bound) return;

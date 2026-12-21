@@ -13,9 +13,10 @@
   import Icon from "./Icon.svelte";
   import LocalToolboxCard from "../LocalToolboxCard.svelte";
   import BrowserHealth from "../BrowserHealth.svelte";
-  import NotificationHistory from "../NotificationHistory.svelte";
+  import NotificationHistory, {type Attention} from "../NotificationHistory.svelte";
 
-  let { performanceMonitor, peerProfiles }: {
+  let { performanceMonitor, peerProfiles, attention }: {
+    attention: Attention[];
     performanceMonitor: PerformanceMonitor;
     peerProfiles: FleetServiceProfile[];
   } = $props();
@@ -154,7 +155,7 @@
     </div>
   </div>
 
-  <NotificationHistory />
+  <NotificationHistory {attention} />
 
   {#if node && !app.browserWorkspace}
     <details ontoggle={event => { if (!event.currentTarget.open) rebootArmed = false; }}>

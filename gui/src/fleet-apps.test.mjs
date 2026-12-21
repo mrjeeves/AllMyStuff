@@ -1,13 +1,25 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { serve } from "../examples/app-rooms/server.mjs";
 import {
+  acceptsServicePage,
   appLink,
+  mayShare,
+  canBundle,
+  appIcon,
+  audienceMatches,
+  privateCard,
+  visibilityLabel,
+  allRefs,
+  launchSuggestion,
+  companionState,
   readLink,
   chatInvitation,
   readChatInvitation,
+  sameInvitation,
   offersBrowser,
   offersBinary,
   usesServer,
@@ -19,7 +31,41 @@ import {
   modes,
 } from "./fleet-apps.ts";
 
-const app = { format: "ams.app/v1", id: "studio.notes", name: "Notes", view: "checklist" };
+const app = { format: "ams.app/v1", visibility: "public", id: "studio.notes", name: "Notes", view: "checklist" };
+test("the agent skill's private Review recipe imports with its Chat route and no host bindings", () => {
+  const skill = readFileSync(new URL("../../skills/allmystuff/SKILL.md", import.meta.url), "utf8");
+  const recipe = skill.match(/```json\r?\n(\{[^\x60]*"ams\.app\/v1"[^\x60]*\})\r?\n```/);
+  assert.ok(recipe);
+  const review = parsePackage(recipe[1]);
+  assert.equal(mayShare(review), false);
+  assert.equal(review.app.setup.drives[0].optional, false);
+  assert.equal(review.app.setup.services[0].optional, true);
+  assert.equal(review.binding, undefined);
+  assert.equal(review.attachments, undefined);
+  const link = appLink(review.app, "cut", "42");
+  assert.equal(link, "ams://app/studio.review/cut/42");
+  assert.equal(readLink(link, review.app).path, "cut/42");
+  const web = JSON.parse(recipe[1]);
+  web.client.kind = "browser";
+  delete web.client.program;
+  assert.ok(offersBrowser(parsePackage(JSON.stringify(web))));
+});
+
+test("Resolve Studio installs as a portable recipe with no device bindings or program paths", () => {
+  const example = parsePackage(
+    readFileSync(new URL("../examples/Resolve-Studio.amsapp", import.meta.url), "utf8")
+  );
+  assert.equal(example.app.client.program, "DaVinci Resolve");
+  assert.equal(example.app.setup.drives.length, 2);
+  assert.deepEqual(
+    example.app.setup.apps.map((c) => c.optional),
+    [false, true]
+  );
+  assert.equal(example.attachments, undefined);
+  assert.equal(example.binding, undefined);
+  assert.throws(() => sharePackage(example, "client"));
+});
+
 const room = { ...app, view: "room", signal: "wss://rooms.example.org" };
 const binding = { host: "device", site: "tcp:3000" };
 const parse = (value) => parsePackage(JSON.stringify(value));
@@ -27,7 +73,156 @@ const web = { kind: "browser", server: false, url: "https://studio.example.org/s
 const dual = { kind: "binary", server: true, alternative: true, program: "Clock", routes: ["cue", "show"] };
 const connection = (client) => ({ ...app, view: "connection", client });
 const folder = { host: "device", id: "f12" };
+test("private invitations stay in the intended Chat and never become redistributable copies", () => {
+  const definition = { ...app, visibility: "private", icon: "film:indigo" };
+  const owner = readInstallation({ app: definition, source: "own", mode: "hubs" });
+  const invite = sharePackage(owner, "copy");
+  assert.throws(() => chatInvitation(invite));
+  assert.throws(() => parse(invite));
+  const text = chatInvitation(invite, { from: "studio", to: "alex" });
+  const card = readChatInvitation(text);
+  assert.ok(privateCard(text));
+  assert.equal(appIcon(card.app), "film:indigo");
+  assert.ok(audienceMatches(card, "studio", new Set(["alex"]), false));
+  assert.ok(!audienceMatches(card, "studio", new Set(["eve"]), false));
+  assert.ok(!audienceMatches(card, "alex", new Set(["alex"]), false));
+  assert.ok(!audienceMatches(card, "studio", new Set(["alex"]), true));
+  assert.throws(() => parsePackage(text));
+  assert.equal(readChatInvitation("AMS app · Notes\n" + JSON.stringify(definition)), undefined);
+  for (const received of [card, parse(definition), parse({ ...definition, visibility: undefined })]) {
+    assert.equal(mayShare(received), false);
+    assert.equal(visibilityLabel(received.app), "Private");
+    assert.throws(() => sharePackage(received, "copy"));
+    assert.ok(!canBundle(received, "private"));
+  }
+  assert.ok(canBundle(owner, "private"));
+  assert.ok(!canBundle(owner, "public"));
+  assert.throws(() =>
+    readApp({
+      ...connection(web),
+      id: "web",
+      setup: { launch: "client", services: [], drives: [], apps: [{ app: definition, optional: true }] },
+    })
+  );
+});
+test("public apps forward their original connection and only accept local artwork", () => {
+  const owned = readInstallation({
+    app: { ...connection(dual), icon: "music:ocean" },
+    source: "own",
+    mode: "hubs",
+    binding,
+  });
+  for (const kind of ["client", "hosted", "copy"]) {
+    const invite = sharePackage(owned, kind);
+    const installed = parse(invite);
+    assert.ok(mayShare(installed));
+    assert.deepEqual(sharePackage(installed, kind), invite);
+    assert.equal(privateCard(chatInvitation(invite)), false);
+    assert.throws(() => chatInvitation(invite, { from: "host", to: "alex" }));
+    if (kind !== "copy") assert.throws(() => sharePackage(installed, kind === "hosted" ? "client" : "hosted"));
+  }
+  for (const icon of [
+    "rooms",
+    "film:url(https://example.org)",
+    "__proto__:indigo",
+    "film:__proto__",
+    "film:berry:extra",
+    null,
+    {},
+  ])
+    assert.throws(() => readApp({ ...app, icon }));
+  assert.throws(() => readApp({ ...app, visibility: "listed" }));
+});
 const clock = readInstallation({ app: connection(dual), source: "own", mode: "hubs", binding, folder });
+
+test("Resolve-style integrations keep installers, bindings and launcher suggestions separate", () => {
+  const program = { kind: "binary", program: "DaVinci Resolve", server: true };
+  const notes = { ...app, id: "project.notes" };
+  const chat = { ...app, id: "studio.chat", view: "room" };
+  const setup = {
+    launch: "service",
+    services: [{ name: "Queue", optional: false }],
+    drives: [
+      { name: "Footage", optional: false },
+      { name: "Assets", optional: true },
+    ],
+    apps: [
+      { app: notes, optional: false },
+      { app: chat, optional: true },
+    ],
+  };
+  const attachments = {
+    services: [{ host: "studio", site: "tcp:9200" }],
+    drives: [
+      { host: "studio", id: "media" },
+      { host: "other", id: "assets" },
+    ],
+  };
+  const input = { app: { ...connection(program), setup }, mode: "hubs", source: "own", binding, attachments };
+  const original = readInstallation(input);
+  const shared = readChatInvitation(chatInvitation(sharePackage(original, "client")));
+  assert.deepEqual(shared.attachments, attachments);
+  assert.equal(shared.app.setup.apps[1].app.signal, undefined);
+  assert.deepEqual(allRefs(shared), [binding, ...attachments.services, ...attachments.drives]);
+  assert.equal(sameInvitation(original, shared), true);
+  const changed = structuredClone(shared);
+  changed.attachments.drives[0].host = "changed";
+  assert.equal(sameInvitation(original, changed), false);
+  const copy = sharePackage(original, "copy");
+  assert.equal(parse(copy).attachments, undefined);
+  assert.throws(() => parse({ ...copy, attachments }));
+  assert.throws(() => readInstallation({ ...input, source: "client", attachments: undefined }));
+  assert.throws(() => readInstallation({ ...input, attachments: { ...attachments, services: [binding] } }));
+  assert.throws(() => readInstallation({ ...input, attachments: { ...attachments, drives: [folder, folder] } }));
+  assert.throws(() =>
+    readInstallation({
+      ...input,
+      attachments: { ...attachments, drives: [folder, { ...folder, id: "../../projects" }] },
+    })
+  );
+  for (const invalid of [
+    { launch: "exec" },
+    { command: "Resolve" },
+    {
+      apps: [
+        { app: chat, optional: false },
+        { app: chat, optional: false },
+      ],
+    },
+    { apps: [{ app: input.app, optional: false }] },
+    { apps: [{ app: connection(program), optional: false }] },
+    { drives: Array(5).fill(setup.drives[0]) },
+    { link: "file:///program" },
+    { link: "ams://app/unknown/project" },
+  ])
+    assert.throws(() => readApp({ ...input.app, setup: { ...setup, ...invalid } }));
+  const hint = { app: original.app.id, launch: "client" };
+  assert.equal(launchSuggestion(original, hint), "client");
+  for (const invalid of [
+    { app: "other" },
+    { launch: "link" },
+    { launch: "execute" },
+    { url: "http://127.0.0.1" },
+    { args: ["--x"] },
+  ])
+    assert.throws(() => launchSuggestion(original, { ...hint, ...invalid }));
+  const destination = { ...connection({ ...web, routes: ["project"] }), id: "other.client" };
+  const withLink = readInstallation({
+    ...input,
+    app: {
+      ...input.app,
+      setup: {
+        ...setup,
+        link: "ams://app/other.client/project/123",
+        apps: [{ app: destination, optional: false }],
+      },
+    },
+  });
+  assert.equal(launchSuggestion(withLink, { ...hint, launch: "link" }), "link");
+  assert.equal(companionState([original], original.app), "conflict");
+  assert.equal(companionState([], notes), "missing");
+  assert.equal(companionState([parse(notes)], readApp(notes)), "installed");
+});
 
 test("four launch combinations and a device-selectable second client round trip", () => {
   for (const client of [
@@ -48,6 +243,37 @@ test("four launch combinations and a device-selectable second client round trip"
   const onlyNative = { ...clock, app: readApp(connection({ ...dual, alternative: undefined })) };
   assert.throws(() => sharePackage(onlyNative, "hosted"));
   assert.throws(() => parse({ ...sharePackage(onlyNative, "client"), type: "hosted" }));
+});
+test("service delivery and device requirements survive a shared installation", () => {
+  for (const base of [dual, { kind: "browser", server: true }]) {
+    assert.equal(acceptsServicePage(base), true);
+    assert.equal(acceptsServicePage({ ...base, external: true }), false);
+    const client = { ...base, liveService: true, desktopOnly: true, hardware: "USB mixer" };
+    const record = { ...clock, app: readApp(connection(client)) };
+    const received = parse(sharePackage(record, "hosted"));
+    assert.deepEqual(received.app.client, record.app.client);
+    assert.equal(acceptsServicePage(received.app.client), false);
+  }
+  assert.equal(acceptsServicePage(web), false);
+  for (const client of [
+    { ...web, liveService: true },
+    { ...dual, liveService: false },
+    { ...dual, alternative: undefined, liveService: true },
+    { ...dual, alternative: undefined, desktopOnly: true },
+    { ...web, desktopOnly: 1 },
+    { ...web, hardware: "x".repeat(97) },
+    { ...web, hardware: "a\nb" },
+  ])
+    assert.throws(() => parse(connection(client)));
+});
+test("an external browser preference travels with a web client only", () => {
+  for (const candidate of [web, dual]) {
+    const record = parse(connection({ ...candidate, external: true }));
+    assert.equal(parse(sharePackage(record, "copy")).app.client.external, true);
+    assert.throws(() => parse(connection({ ...candidate, external: "true" })));
+  }
+  assert.throws(() => parse(connection({ ...dual, alternative: undefined, external: true })));
+  assert.ok(!("external" in parse(connection(web)).app.client));
 });
 test("invites use exact resource references and cannot smuggle grants, paths or commands", () => {
   for (const type of ["hosted", "client", "copy"]) {
@@ -107,6 +333,43 @@ test("Chat routes bind only to the installed ID and declared name, with one opaq
   for (const suffix of ["?cmd=run", "#fragment", "/extra", "%2Fetc", "\\x", "..", " "])
     assert.equal(readLink(link + suffix, clock.app), undefined);
   assert.equal(appLink(clock.app, "cue", "a".repeat(81)), "");
+});
+
+test("a destination is bound to one invitation and never becomes installation data", () => {
+  const invite = { ...sharePackage(clock, "client"), link: appLink(clock.app, "cue", "break") };
+  const reviewed = readChatInvitation(chatInvitation(invite));
+  assert.deepEqual(reviewed, parse(invite));
+  assert.equal(reviewed.link, "ams://app/studio.notes/cue/break");
+  assert.throws(() => readInstallation(reviewed));
+  const { link, ...installed } = reviewed;
+  assert.equal(sameInvitation(installed, reviewed), true);
+  assert.equal(sameInvitation(clock, reviewed), true);
+  assert.equal(sameInvitation(installed, { ...reviewed, link: appLink(clock.app, "cue", "next") }), true);
+  for (const change of [
+    { binding: { ...binding, host: "new" } },
+    { folder: undefined },
+    { source: "hosted" },
+    { app: { ...clock.app, version: "1.2.3" } },
+    { app: { ...clock.app, requests: { "device.name": "Tell me" } } },
+  ]) {
+    assert.equal(sameInvitation({ ...installed, ...change }, reviewed), false);
+  }
+  for (const link of [
+    null,
+    "",
+    {},
+    123,
+    "https://example.org",
+    "ams://app/other/cue/break",
+    "ams://app/studio.notes/delete/break",
+    "ams://app/studio.notes/cue/%2Fact",
+    invite.link + "?x=1",
+  ]) {
+    assert.throws(() => parse({ ...invite, link }));
+    assert.equal(readChatInvitation("AMS app · Notes\n" + JSON.stringify({ ...invite, link })), undefined);
+  }
+  assert.throws(() => parse({ ...invite, grants: [] }));
+  assert.throws(() => parse({ ...app, link: invite.link }));
 });
 
 test("a user app declares its desktop placement and Home contributions", () => {

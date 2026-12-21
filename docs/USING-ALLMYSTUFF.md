@@ -37,15 +37,22 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 ## The main view
 
-The sidebar has **Home**, **Apps**, **Devices** and **Sharing**. Press **/**
-on Home to search. At the bottom, hover over **Networking** for quick
-mesh switches or open **This Device** to rename this computer and check its connections.
+**Home** is the app launcher. Press **/** to search your apps, devices and files.
+Use the AllMyStuff logo to return Home. **Devices**, **Sharing** and **Settings**
+open in the main window. Use **Back** to return to the previous screen.
 
-Open **Apps** to see built-in and installed apps on the same pages. Swipe
+In the header, hover over **Networking** for mesh switches or click to manage
+your networks. On a phone, tap once for switches and again to open Networking.
+The bell opens **Notifications**. At the right, **This Device** goes straight
+to the first Settings tab for your device’s name, appearance, connections
+and notification history.
+
+Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Chat**, **Files & drives**, **Remote control** and **Support**.
-**Tools** shows **Services**, **Terminal** and **Performance**. Each app
-appears once. Choose **Arrange** from the menu beside the pager. Tap an
+starts with **Chat**, **Devices**, **Settings** and **Support**.
+**Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
+**Files & drives**, **Remote control** and **Agents** start on the grid.
+Choose **Arrange** from the menu beside the pager. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
@@ -59,37 +66,52 @@ Tap a group to open it or **Edit** to change its name and members.
 From the same menu, choose **Background** to preview a preset or photo
 for all of AllMyStuff. Groups, shortcuts and the background follow your fleet.
 
-In **Settings → Apps**, pick an app to change its settings or review access.
+In **Settings → Apps**, find the app in **Quick launch**, **Home**, or its
+launcher group. Ungrouped installed apps appear under **User apps**.
+Select the app to change its settings or review access.
+For an app you created or installed as a separate copy, choose **Edit connections**
+to change the services, drives and shared folder together. Choose **Save connections**
+to apply the changes across the fleet. For an app someone hosts for you, the
+host controls those connections. **Remove from fleet** keeps data and service
+grants. Revoke access in **Sharing** when needed.
 Under **App permissions**, set how long to remember new decisions. The
 default is six months for names and connections alike.
 
-Choose **Create app** to connect a website, installed program or service,
+In the Home menu, choose **Create app** to connect a website, installed program or service,
 or start from a checklist, service client or public room template. Hover over an option or tap **?** to learn what it does. Choose **Install app** to open an app file
 or paste an invitation. You can also send an app or an item link in Chat.
 Both Create and Install let you choose access on this device before
 you finish. See [creating, installing and sharing apps](APPS.md) for the differences between
 hosted access, a client for someone else’s server and an independent copy.
 
-- **Quick access** shows your Connect Number and a Performance preview.
-  On desktop, the third shortcut opens **Settings → Agents** or reminds you
-  to finish [Always On](#always-on) setup. In the web app, **Notifications**
-  shows [closed-app alert status](#chat-alerts-for-a-closed-browser).
-  A shortcut you pin there takes priority.
-- **Recent** reopens a remote computer in its display chooser. Check the
-  monitor and session mode before connecting. If the remembered monitor is
-  gone, AllMyStuff selects the first available display.
-- **Needs attention** lists computers ready to claim first. It also flags
+- **Quick access widgets** sit among the apps on Home. You start with two
+  small cards. **Get help** shows your Connect Number. **App Status** lets
+  you review devices ready to claim and available updates. It offers
+  [Always On](#always-on) setup when needed or opens **Agents**.
+  The small card shows up to two actions. Choose Large to see more.
+  Add **Performance** for a resource preview. In the web app, add
+  **Notifications** for [closed-app alert status](#chat-alerts-for-a-closed-browser).
+- To revisit apps, devices and files, choose **Home menu → Add widget → Recent**.
+  Small shows the last two items and Large shows up to six. **Clear** empties
+  this device’s history. To hide an app, turn off **Show in Recent** in
+  **Settings → Apps** for that app. A remote computer opens in its display
+  chooser so you can check the monitor and session mode before connecting.
+- **Notifications → Needs attention** lists computers ready to claim first. It also flags
   active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
-Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
-Compact (six). Choose a slot and search for a device, folder, drive,
-service, app, share, or action. You can pin the same computer twice with
-different displays. Choose **Done** to save on this computer or **Cancel**
-to discard edits. Switching to a smaller layout keeps the hidden slots.
+Open the menu next to the page dots and choose **Add widget**. Find a
+device, folder, drive, service, app, share or action. Choose **Small** or
+**Large** and then **Choose position**. Swipe to any page, or advance past
+the last page to start a new one. Tap where you want the widget to go.
 
-On a phone, drag the left sidebar to the right to see the task names.
-Tap a task to open it and close the sidebar.
+Choose **Arrange** to drag a widget or tap **Move** and select a new spot.
+The pencil lets you change the size, replace the widget or remove it.
+Changes stay on this device. You can add the same computer twice and
+choose a different display on each widget. See [Quick access widgets](APPS.md#quick-access-widgets).
+
+In **Settings**, use the menu button to show or hide section names.
+On a phone you can also drag the icon strip to the right, then tap a section.
 
 ### Devices and fleet grouping
 
@@ -214,7 +236,7 @@ Open **Set up the other device** for the download link and illustrated steps.
    **Make claimable** on its own card in **Devices**.
 4. Back in the guide, choose **Review** beside the new computer, verify the
    name and destination fleet, then choose **Claim**. You can also start the
-   review from **Home → Needs attention**.
+   review from **Notifications → Needs attention**.
 
 If you’re claiming from a browser, Wi-Fi alone won’t show nearby computers.
 Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
@@ -334,7 +356,7 @@ Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 
-Open **Remote control** in the sidebar. Select a computer and display,
+Open **Remote control** from Home. Select a computer and display,
 choose **Control** or **View only** where available, then select **Connect**.
 You can also open **Remote control** from a device card.
 
@@ -365,8 +387,8 @@ opens, check the error in the main window and select **Remote control** again.
   onto the remote desktop. In the web app, use
   [Files & drives](#files-in-the-web-app) for file transfers.
 - Use **Relative Mouse** for games and other programs that capture relative
-  movement. Hover over the mouse option beside the target icon and turn on
-  **Auto-Hide Mouse** if you want a click in fullscreen to capture the pointer.
+  movement. In **Settings → Apps → Remote control**, turn on
+  **Auto-Hide Mouse** to capture the pointer with a click in fullscreen.
   The setting is off by default and applies across remote consoles. Press
   **Esc** to release the pointer.
 - Hide the toolbar when you need the full remote surface.
@@ -432,13 +454,11 @@ amst Studio-PC --attach term-3
 ## Always On
 
 On the computer you want to reach, open the desktop app and choose
-**Settings → Always On** or select the **Always On** reminder on
-**Tasks → Home**. If both the service and app startup are off, the
-default Agents tile turns into a red Always On reminder. Yellow means part
-of the setup needs attention. Agents returns when both options are on.
+**Settings → Always On** or use **Set up Always On** in the **App Status**
+widget on Home. Once set up, that shortcut opens **Agents** instead.
 
-Pin **Always On** in Quick access to keep the tile visible even when
-everything is green. Any shortcut you choose for that slot stays there.
+Use **Add widget** on Home to keep **Always On** visible even when
+everything is green.
 
 - **Run as a service** keeps this computer reachable through AllMyStuff
   after you quit, while it’s awake and online. Choose **Install service**
@@ -555,7 +575,7 @@ choose **…**. The menu names the device where the change applies.
 
 Open **Activity** to see manual transfers and automatic sync. **In progress**
 shows active work. **Queued** can include changes waiting for a sleeping
-device, even when no files are transferring. Open **Needs attention** to
+device, even when no files are transferring. Open **Notifications → Needs attention** to
 identify a problem. Check the affected device's connection and storage,
 then choose **Retry sync**. **Scanning…** shows how many entries have been
 checked. Review **Recent** and any remaining issues after the scan.
@@ -600,7 +620,7 @@ destroying later history. History defaults to 30 days, keeps current files
 first, and uses available allocated space beyond the retention target when it
 can.
 
-If protected space runs low, look under **Home → Needs attention** or
+If protected space runs low, look under **Notifications → Needs attention** or
 open **Files & drives → Browse**. Choose **Manage storage** to review
 contributions and copy settings. **Dismiss** hides the current warning
 on this device. A changed warning or a recurrence after recovery can
@@ -662,7 +682,7 @@ in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
 Disconnected drives stay listed in **Drives**. To see an alert for a specific
 mapping, open **Manage** (the gear on a mounted drive) and turn on **Notify
 when offline**. This is off by default and applies only to this computer.
-The alert appears under **Home → Needs attention** and clears when the
+The alert appears under **Notifications → Needs attention** and clears when the
 drive reconnects.
 
 Use **Refresh mapping** on a mapped drive to retry the connection without
@@ -817,7 +837,7 @@ fleets can read the conversation. Use **My devices** to send notes and files
 within your own fleet.
 
 By default, people see one fleet name across all your devices. A fleet owner
-can open **Settings → Chat** and check **Show my device name alongside my
+can open **Settings → Apps → Chat** and check **Show my device name alongside my
 messages**. New messages then include the sending device’s name as each device
 receives the setting. This only changes the displayed name. The same people
 receive the messages and device identities still authenticate the connection.
@@ -961,7 +981,7 @@ the original and open it in another player.
   can download that file when a device in the sending fleet can supply it.
   They get access to the file alone.
 
-On desktop, **Settings → Chat** and **Settings → Files** edit the same
+On desktop, **Settings → Apps → Chat** and **Settings → Files** edit the same
 **Attachment storage** limit. By default, Chat can use all remaining
 protected Fleetfiles space. A custom limit caps the total for that folder
 within your allocation.
@@ -1114,7 +1134,7 @@ your choice.
 Both windows and the previews share five minutes of history. By default,
 AMS samples every 30 seconds in the background and every two seconds while
 the dashboard is visible or the popout is open. Adjust these intervals,
-temperature colors and popout appearance under **Settings → Performance**.
+temperature colors and popout appearance under **Settings → Apps → Performance**.
 **Pause** holds the current dashboard. Fleetfiles usage, local capacity
 and combined process I/O refresh about once per minute. On Windows, process
 I/O also includes network and device operations.
@@ -1200,7 +1220,7 @@ the appliance's shared approval window.
 
 ## This device and settings
 
-Open **This Device** at the bottom of **Tasks** to manage this computer.
+Open **This Device** at the right of the header to manage this computer.
 
 - Select its icon to change the icon and colors on both this page and the
   graph. Select the pencil to rename it. Clear the name to use the hostname.
@@ -1209,11 +1229,13 @@ Open **This Device** at the bottom of **Tasks** to manage this computer.
 - Review active connections and notification history. Copy the device ID
   if you need to identify this computer to another person.
 
-The main Settings gear opens **Fleet**. Select the device count to expand
-the list of members. It starts collapsed. Owners can edit **Fleet owner** here. **Settings → Devices** manages remembered devices. Use **Font Size**
-for text scaling, **Files** for storage, **Agents** for skill installation,
-and **Performance** for sampling and popout settings. Open **Sharing** or
-**Support** directly from the Tasks sidebar.
+The Settings app opens **This Device**. Choose **Fleet** just below it, then
+select the device count to expand the list of members. Owners can edit
+**Fleet owner** here. **Settings → Devices** manages remembered devices.
+Use **Font Size** for text scaling and **Files** for storage.
+Under **Settings → Apps**, choose **Agents** for skill setup, **Chat** for
+attachments and identity, or **Performance** for sampling and popout
+settings on desktop. Open **Sharing** from **Tools** or **Support** from the dock.
 
 On Windows, the desktop and PowerShell installers default to
 `%LOCALAPPDATA%\AllMyStuff`. Choose another folder in the installer or
@@ -1268,7 +1290,7 @@ The [published skill](https://allmystuff.works/SKILL.md) can update between
 app releases. Use it for the latest instructions, even if you installed
 the desktop app earlier.
 
-In the desktop app, open **Settings → Agents** and choose **Install skill**
+On Home, open **Agents** and choose **Install skill**
 for a detected agent. **View skill** opens the source and **Copy setup
 prompt** gives you a message you can paste into your agent.
 
@@ -1331,7 +1353,7 @@ the shorter name below.
 
 Download [SKILL.md](https://allmystuff.works/SKILL.md) and save it as
 `allmystuff/SKILL.md` in your agent’s skills directory.
-These are the default personal paths used by **Settings → Agents**. If you
+These are the default personal paths used by **Settings → Apps → Agents**. If you
 customized the agent's home, use the path shown in the app.
 
 | Agent | Directory under your home folder | After installation |
@@ -1355,6 +1377,22 @@ Try a request with a clear destination and a way to check the result.
 - “Check free space on the studio PC and tell me which computer answered.”
 - “Keep my project folder available offline on this laptop. Check for pending transfers.”
 - “Connect this laptop to my studio dashboard. It reads a mapped drive on the studio PC. Check that the dashboard can read it, then give me the local address.”
+
+For [Apps](APPS.md), give the agent the result you want. It can use the
+builder on a computer with AMS controls, or prepare a portable app file
+when it only has a shell.
+
+- “Make a private app for our review dashboard on the studio PC. A link to
+  cut 42 should open that cut. Test it here and leave it unsent.”
+- “Share Review with Alex’s fleet in Chat at cut 42. Grant access to the
+  review service only. Leave the media drive private.”
+- “Install the app from Studio’s original Chat invitation on this computer.
+  Open the linked cut and check that it plays.”
+
+A link selects an item. A service grant covers the whole service for the
+receiving fleet. Use the service’s own permissions to limit access to a
+particular project. A portable private file installs as a copy. To invite
+another fleet, create the original in the builder.
 
 The skill explains how to use the app and its terminal. Your existing
 permissions still apply. Seeing a device in the list only confirms discovery.

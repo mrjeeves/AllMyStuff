@@ -4,19 +4,21 @@
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
-  type Shortcut = { key: string; title: string; icon: string; run: () => void; badge?: number };
+  import type { AppTile } from "./catalog";
   let {
     library,
     tiles,
     editing,
+    blocked = false,
     selected,
     over,
     pin: pinSelected,
     busy,
   }: {
     library: AppLibrary;
-    tiles: Shortcut[];
+    tiles: AppTile[];
     editing: boolean;
+    blocked?: boolean;
     selected: string;
     over: string;
     pin: (slot: number, key: string) => void;
@@ -32,7 +34,7 @@
   const choices = $derived([...tiles].sort((a, b) => a.title.localeCompare(b.title)));
   const captions: Record<string, string> = { files: "Files", remote: "Remote" };
 
-  async function press(tile: Shortcut, index: number) {
+  async function press(tile: AppTile, index: number) {
     if (!editing) return tile.run();
     if (canPin) return pinSelected(index, selected);
     error = "";
@@ -58,7 +60,7 @@
   }
 </script>
 
-<div class="dock" class:editing role="group" aria-label="Quick launch">
+<div inert={blocked} class="dock" class:editing role="group" aria-label="Quick launch">
   {#each order as key, i}
     {@const tile = tiles.find((t) => t.key === key)}
     {#if tile}

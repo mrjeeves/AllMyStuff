@@ -36,7 +36,7 @@ async function fixture(t) {
   return { host, relay, browser };
 }
 
-async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
+async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = {}) {
   const { host, browser } = await fixture(t);
   const origin = "http://" + host;
   const page = await browser.newPage(desktop ? {viewport:{width:1200,height:830}} : {
@@ -44,7 +44,12 @@ async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
   });
   if (!desktop) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
-  await page.routeWebSocket("**/*", () => {});
+  if (roomRelay) await page.addInitScript(() => {
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor() { super({ iceServers: [] }); }
+    };
+  });
+  await page.routeWebSocket("**/*", roomRelay ?? (() => {}));
   const assets = new Set();
   const server = { next: false, offline: false };
   await page.route("**/*", async route => {
@@ -79,7 +84,7 @@ test("mobile Networking opens the picker first, then the page from either button
   await networking.tap();
   await heading.waitFor();
   assert.equal(await menu.count(),0);
-  await button("Home").tap();
+  await button("Back").tap();
   await networking.tap();
   await manage.tap();
   await heading.waitFor();
@@ -99,7 +104,7 @@ test("phone naming fits above the keyboard and resumes at Link after leaving Hom
   await next.tap();
   await page.setViewportSize({ width: 390, height: 844 });
   await setup.getByRole("button", { name: "Kitchen phone" }).waitFor();
-  await button("Apps").tap();
+  await button("Home").tap();
   await button("Chat").tap();
   await setup.waitFor({ state: "hidden" });
   await page.reload();
@@ -137,6 +142,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
   assert.equal(await rail.getByRole("button").count(), 9);
+  assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"),"This Device");
   await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
   assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
   await rail.getByRole("button", { name: "Updates" }).click();
@@ -160,12 +166,13 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await count.press("Space");
   await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   await settings.locator("summary").filter({hasText:"Device claiming"}).click();
   await settings.getByLabel("Remote claim ID").waitFor();
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.reload();
   await button("Settings").click();
+  await rail.getByRole("button", { name: "Fleet" }).click();
   assert.equal(await page.locator("#fleet-owner-name").inputValue(), "Sample");
 });
 
@@ -208,7 +215,7 @@ async function seedTestFleet(page, manager, withMember = false) {
 test("phone Fleet locks explain access and a signed manager can manage another manager", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7500);
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   async function openFleet() {
     await button("Settings").click();
     await settings.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Fleet"}).click();
@@ -228,6 +235,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await page.keyboard.press("Escape");
   await settings.waitFor({state:"hidden"});
   assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
+  await button("Back").tap();
   await openFleet();
   const locked = settings.getByRole("button", {name:"Device claiming locked"});
   await locked.scrollIntoViewIfNeeded();
@@ -239,6 +247,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await button("Networking").tap();
   await button("Networking").tap();
   await page.getByRole("region", {name:"Device claiming"}).getByLabel("Remote claim ID").waitFor();
+  await button("Back").tap();
   await openFleet();
   await settings.locator("summary").filter({hasText:"Device claiming"}).waitFor();
   assert.equal(await settings.getByRole("button", {name:"Manage", exact:true}).count(), 1);
@@ -409,7 +418,6 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
 test("Chat fills the Home Screen again after switching apps with the keyboard up", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
-  await button("Apps").tap();
   await button("Chat").tap();
   const search = page.getByRole("searchbox", { name: "Search chats" });
   await search.fill("Laptop");
@@ -465,7 +473,6 @@ test("A long fleet conversation keeps the mobile reply box reachable across bad 
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
-  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -505,7 +512,6 @@ test("A long fleet conversation keeps the mobile reply box reachable across bad 
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
-  await button("Apps").tap();
   await button("Chat").tap();
   await button("New group").tap();
   const message = page.getByRole("textbox", {name:"Message", exact:true});
@@ -649,6 +655,66 @@ test("an upgraded socket is not a join, and an empty mesh backs off through shor
   assert.ok(attempts[1] - attempts[0] >= 1650);
   assert.ok(attempts[2] - attempts[1] >= 3350);
 });
+
+test(
+  "built-in public app rooms use the mesh venue for matching and number joins",
+  { timeout: 60000 },
+  async (t) => {
+    const presence = new Map(),
+      sockets = new Set();
+    function roomRelay(socket) {
+      sockets.add(socket);
+      socket.onClose(() => sockets.delete(socket));
+      socket.onMessage((raw) => {
+        const [op, data] = JSON.parse(raw);
+        if (op === "REQ") {
+          if (data === "presence")
+            for (const event of presence.values()) socket.send(JSON.stringify(["EVENT", data, event]));
+          socket.send(JSON.stringify(["EOSE", data]));
+        } else if (op === "EVENT") {
+          const packet = JSON.parse(data.content);
+          const announce = packet.kind === "announce";
+          if (announce) presence.set(packet.from, data);
+          for (const peer of sockets)
+            if (peer !== socket)
+              peer.send(JSON.stringify(["EVENT", announce ? "presence" : "negotiation", data]));
+        }
+      });
+    }
+    const room = async () => {
+      const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
+      page.setDefaultTimeout(12000);
+      await button("Launcher menu").click();
+      await button("Install app").click();
+      const dialog = page.locator("dialog[open]").last();
+      await dialog
+        .locator("textarea")
+        .fill(JSON.stringify({ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }));
+      await button("Review invitation").click();
+      await button("Install & open").click();
+      await button("Find a match").waitFor();
+      return { page, button };
+    };
+    const [a, b] = await Promise.all([room(), room()]);
+    for (const action of ["match", "number"]) {
+      if (action === "match")
+        await Promise.all([a.button("Find a match").click(), b.button("Find a match").click()]);
+      else {
+        await a.button("Create room").click();
+        await b.page.getByLabel("Connection number").fill(await a.page.locator("h2 strong").innerText());
+        await b.button("Join").click();
+      }
+      await a.button("Accept").click();
+      assert.equal(await a.page.getByText(/1 direct links/).count(), 0);
+      await b.button("Accept").click();
+      await a.page.getByLabel("Message", { exact: true }).fill("Hello " + action);
+      await a.button("Send").click();
+      await b.page.getByText("Peer · Hello " + action).waitFor();
+      await a.button("Leave").click();
+      await b.button("Create room").waitFor();
+    }
+  }
+);
 
 test("losing signaling preserves authenticated WebRTC and rejoining does not redial", { timeout: 45_000 }, async t => {
   const { host, relay, browser } = await fixture(t);
@@ -859,7 +925,6 @@ test("Chat videos play inline from the verified download and release the source 
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
-  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const errors = [];
@@ -947,7 +1012,6 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   page.setDefaultTimeout(5000);
   await seedTestFleet(page,true);
   const click = element => desktop ? element.click() : element.tap();
-  await click(button("Apps"));
   await click(button("Chat"));
   await click(page.locator(".chat .person").first());
   const clip = await readFile(new URL("./test-fixtures/chat-colors.webm", import.meta.url));

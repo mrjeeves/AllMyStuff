@@ -57,6 +57,7 @@
       bind:activeMetric
       onCompact={() => run(resizePerformanceWindow(true))}
       onNetworking={() => go("private-networking")}
+      onSettings={() => go("performance-settings")}
     />
   {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}

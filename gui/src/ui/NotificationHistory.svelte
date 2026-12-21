@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Live conditions are rendered alongside history, never persisted as events.
+  export type Attention = { title:string; message:string; run:()=>void; icon?:string; detail?:string };
+</script>
+
 <script lang="ts">
   import { tick } from "svelte";
   import { app } from "../store.svelte";
@@ -6,18 +11,19 @@
   import Icon from "./tasks/Icon.svelte";
   import BrowserNotificationAccess from "./BrowserNotificationAccess.svelte";
 
-  let { compact = false, close = () => {} }: { compact?: boolean; close?: () => void } = $props();
+  let { attention, compact = false, close = () => {} }: { attention: Attention[]; compact?: boolean; close?: () => void } = $props();
   let panel: HTMLElement;
   let list = $state<HTMLDivElement>();
   let clearing = $state(false);
+  let expanded = $state(false);
+  const previewLimit = 3;
   const log = $derived(alerts.log);
   const entries = $derived(compact ? log.recent : log.rows);
   const pages = $derived(Math.ceil(log.total / pageSize));
   const stamp = new Intl.DateTimeFormat(undefined, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
 
   $effect(() => {
-    const location = app.taskLocation;
-    if (!compact && location.page === "device" && location.selected === "notifications") {
+    if (!compact && app.settingsOpen && app.settingsTab === "device" && app.deviceSettingsTarget === "notifications") {
       void tick().then(() => {
         panel?.focus({ preventScroll:true });
         panel?.scrollIntoView({ block:"nearest" });
@@ -53,10 +59,6 @@
     </div>
   </header>
 
-  {#if app.browserWorkspace}
-    <BrowserNotificationAccess workspace={app.browserWorkspace} {close} />
-  {/if}
-
   {#if clearing && log.total}
     <div class="confirm">
       <span>Clear notification history on this device? Chats and Support requests stay in place.</span>
@@ -68,10 +70,34 @@
     </div>
   {/if}
 
+  {#if attention.length}
+    <div class="attention" role="group" aria-label="Needs attention">
+      <h3>Needs attention <span class="badge">{attention.length}</span></h3>
+      {#each compact && !expanded ? attention.slice(0,previewLimit) : attention as item}
+        <div class="row">
+          <button class="open" title={item.detail ?? item.message} onclick={() => { close(); item.run(); }}>
+            <span class="glyph" class:chat={!!item.icon}><Icon name={item.icon ?? "alert"} size={17}/></span>
+            <span class="message"><strong>{item.title}</strong><span>{item.message}</span></span>
+            <Icon name="next" size={15}/>
+          </button>
+        </div>
+      {/each}
+      {#if compact && attention.length > previewLimit}
+        <button class="all" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+          {expanded ? "Show fewer" : "Show " + (attention.length - previewLimit) + " more"}
+        </button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if app.browserWorkspace}
+    <BrowserNotificationAccess workspace={app.browserWorkspace} {close} />
+  {/if}
+
   {#if alerts.storageError}
     <p role="alert">Couldn’t update local notification history. Check available storage.</p>
   {:else if !entries.length}
-    <p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>
+    {#if !attention.length}<p class="empty">{alerts.loading ? "Loading notifications…" : "No notifications yet. Chat and Support alerts will appear here."}</p>{/if}
   {:else}
     <div class="list" bind:this={list} class:archive={!compact}>
       {#each entries as entry (entry.id)}
@@ -116,6 +142,10 @@
 </section>
 
 <style>
+  .attention { margin-top:.85em; padding-bottom:.55em; border-bottom:1px solid var(--line); }
+  .attention h3 { margin:0 0 .35em .5em; font-size:.95em; color:var(--warn); }
+  .attention .message { color:var(--ink-soft); overflow-wrap:anywhere; }
+  .attention strong { color:var(--ink); }
   section { min-width:0; padding:1.12em 1.3em; background:var(--surface); border:1px solid var(--line-strong);
     border-radius:1.1em; outline:none; }
   section:focus-visible { border-color:var(--accent); }

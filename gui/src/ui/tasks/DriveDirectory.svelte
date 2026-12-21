@@ -212,7 +212,7 @@
                               <label class="notify">
                                 <input type="checkbox" checked={app.offlineDriveAlerts.has(drive.id)}
                                   onchange={event => app.setDriveOfflineAlert(drive.id, event.currentTarget.checked)} />
-                                <span>Notify when offline<small>Show in Needs attention on this computer’s Home.</small></span>
+                                <span>Notify when offline<small>Show in Notifications on this computer.</small></span>
                               </label>
                             {/if}
                             <button class="btn small danger" onclick={() => confirm = item.key}>Unmap drive</button>

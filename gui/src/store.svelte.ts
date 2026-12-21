@@ -32,7 +32,7 @@ import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { appOptions,builtInKey } from "./app-options.svelte";
-import { appPage, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
+import { isHome, windowApp, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { normalizeAppearance, type DeviceStyles } from "./device-map";
@@ -339,10 +339,8 @@ export const CEC_STALE_AFTER_S = 7 * 24 * 60 * 60;
 export type SettingsTab =
   | "apps"
   | "notifications"
-  | "agents"
-  | "chat"
+  | "device"
   | "font_size"
-  | "performance"
   | "devices"
   | "fleet"
   | "files"
@@ -770,7 +768,8 @@ class AppStore {
   dragFrom = $state<string | null>(null);
   pendingShare = $state<PendingShare | null>(null);
   settingsOpen = $state(false);
-  settingsTab = $state<SettingsTab>("fleet");
+  settingsTab = $state<SettingsTab>("device");
+  deviceSettingsTarget = $state("");
   appSettingsTarget=$state("");
   openAppSettings(id:string) {
     this.openSettings("apps");
@@ -2931,8 +2930,13 @@ class AppStore {
       const saved = readWorkspace(localStorage);
       const location = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
       // An upgrade must not launch a window or replay a sensitive action.
-      this.taskLocation = location.page === "userApp" || (!this.browserWorkspace && appPage(location.page))
-        ? { page: "apps" } : location;
+      const settings = location.page === "device" || location.page === "settings";
+      this.taskLocation = settings || location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
+        ? { page: "home" } : location;
+      if (settings) {
+        this.settingsTab = "device";
+        this.settingsOpen = true;
+      }
       this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
@@ -2945,12 +2949,13 @@ class AppStore {
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
+    if (task === "settings" || task === "device") return this.openSettings("device", undefined, selected);
     const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
     const sameView = next.page === this.taskLocation.page &&
       (next.page !== "userApp" || next.selected === this.taskLocation.selected);
     if (isTauri() && !isMobile() && !sameView &&
-        (appPage(next.page) || this.appWindow)) {
+        (windowApp(next.page) || this.appWindow)) {
       const launch = next.page === "performance" ? openPerformanceWindow()
         : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
           ? inline : appOptions.get(builtInKey(next.page),"inline",next.page === "sites"));
@@ -2973,11 +2978,13 @@ class AppStore {
     if (this.appWindow && this.appWindow !== next.page) return;
     if (this.appWindow && current.page === next.page && !next.selected &&
         (!next.filter || next.filter === "All")) return;
-    if (!this.appWindow && appPage(next.page) && current.page !== next.page) {
+    if (next.page === "settings" || next.page === "device") return this.openSettings("device", undefined, next.selected);
+    this.settingsOpen = false;
+    if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
       this.taskHistory = [...this.taskHistory.slice(-31), {
         location: { ...current }, node: this.selectedNodeId,
       }];
-    } else if (!appPage(next.page)) {
+    } else if (isHome(next.page)) {
       this.taskHistory = [];
     }
     if (next.page !== "devices") {
@@ -2993,7 +3000,7 @@ class AppStore {
     const previous = this.taskHistory.at(-1);
     this.taskHistory = this.taskHistory.slice(0, -1);
     this.selectedNodeId = previous?.node ?? null;
-    this.taskLocation = previous?.location ?? { page: "apps" };
+    this.taskLocation = previous?.location ?? { page: "home" };
     this.rememberWorkspace();
   }
 
@@ -3396,7 +3403,7 @@ class AppStore {
     return [...mounts.values()].sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  private sharedFolderLabel(grant: Grant): string {
+  sharedFolderLabel(grant: Grant): string {
     const label = grant.label?.trim() || "Shared folder";
     const marker = ": share ";
     const at = label.indexOf(marker);
@@ -9762,7 +9769,9 @@ class AppStore {
 
   // ---- settings · approvals · fleet · updates ---------------------
 
-  openSettings(tab: SettingsTab = "fleet", section?: "connections" | "managers") {
+  openSettings(tab: SettingsTab = "device", section?: "connections" | "managers", target = "") {
+    this.netMenuOpen = false;
+    this.deviceSettingsTarget = tab === "device" ? target : "";
     this.fleetSettingsTarget = tab === "fleet" ? section : undefined;
     if (this.browserWorkspace && tab === "always_on") {
       this.openTask("device");

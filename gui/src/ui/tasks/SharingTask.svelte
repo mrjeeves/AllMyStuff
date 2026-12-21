@@ -268,7 +268,6 @@
 {/if}
 <div id="ams-inline-sharing">
   <header class="bar">
-    <h1>Sharing</h1>
     {#if number.formatted}
       <button class="number hrow" title="Copy your Connect Number" onclick={copyNumber}>Your Connect Number <strong>{number.formatted}</strong></button>
     {:else if number.error}

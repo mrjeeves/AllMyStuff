@@ -12,8 +12,9 @@ export function studioClock(port = 5489) {
     }
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
+      "X-AMS-App": "studio.clock",
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
       "Cache-Control": "no-store",
     });
     response.end(html);

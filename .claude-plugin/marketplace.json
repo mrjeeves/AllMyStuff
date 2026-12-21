@@ -8,8 +8,8 @@
     {
       "name": "allmystuff",
       "source": "./skills",
-      "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required."
+      "description": "Create, install and share AMS apps in Chat. Connect desktop programs and web apps to services, map drives, run remote commands, share files in encrypted chat and provide remote support."
     }
   ],
-  "description": "Remote terminal, mapped drives, chat with hybrid post-quantum encryption and remote support."
+  "description": "Shared apps, remote terminal, mapped drives, encrypted chat and remote support."
 }

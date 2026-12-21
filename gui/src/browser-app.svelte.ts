@@ -468,7 +468,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       const node = app.machineByAnyId(peer);
       return !!node?.online && app.sitesAllowed(node) && app.visibleSitesFrom(node).some(site =>
         site.scheme === "http" && site.port === port && site.id === "tcp:" + port &&
-        (target === "home" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
+        (target === "home" || target === "launcher" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
     });
     app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer,
       rows => app.webShares = rows, peer => app.isFleetMember(peer));
@@ -832,7 +832,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
     else if (id === "chat") app.openTask("rooms");
     else if (id === "network") app.openTask("networking");
     else if (id === "fleet") app.openSettings("fleet");
-    else if (id === "agent-skill") app.openSettings("agents");
+    else if (id === "agent-skill") app.openTask("agents");
     else if (id === "features" || id === "tasks" || id === "overview") app.openTask("home");
     else if (Object.hasOwn(pages, id)) app.openTask(id as Page);
     else if (target && "task" in target) app.openTask(target.task);

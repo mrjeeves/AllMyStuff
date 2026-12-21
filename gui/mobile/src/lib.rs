@@ -40,6 +40,9 @@ use tauri::Manager as _;
 // processes every other platform separates into one.
 #[cfg(feature = "mesh")]
 mod commands;
+#[cfg(feature = "mesh")]
+#[path = "../../src-tauri/src/app_venue.rs"]
+mod app_venue;
 // The installed phone app uses the same verified, seekable attachment
 // handles as desktop. Only the source of the downloaded file differs.
 #[cfg(feature = "mesh")]
@@ -49,6 +52,9 @@ mod chat_video;
 pub mod engine;
 #[cfg(feature = "mesh")]
 mod logging;
+#[cfg(feature = "mesh")]
+#[path = "../../src-tauri/src/site_mapping.rs"]
+mod site_mapping;
 
 /// A friendly host-OS string for the node card — "Android", "iOS", or the
 /// raw target name on a desktop smoke-test build.
@@ -185,6 +191,8 @@ pub fn run() {
             scan_self,
             scan_full,
             client_log,
+            app_venue::app_room_codec,
+            app_venue::app_launch_hint,
             commands::app_library_snapshot,
             commands::app_library_apply,
             commands::connect_route,

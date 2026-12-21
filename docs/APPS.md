@@ -3,65 +3,272 @@
 See [Apps as interfaces](APP-MODEL.md) for the four launch choices,
 server connections and independent Files shares.
 
-Open **Apps** in the sidebar. Built-in apps, installed apps and groups share
+**Home** is the launcher. Built-in apps, installed apps and groups share
 the same pages. Swipe sideways, click a page dot or use the arrows to see
 more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-**Install**, **Create** and **Share** are at the top right. At the bottom,
-**Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
-and **Support**. The page indicator stays above the shortcuts even with
-one page. The menu to its right contains **Arrange**, **New group**,
-**Background** and **Manage apps**.
+**Quick launch** starts with **Chat**, **Devices**, **Settings** and **Support**.
+The page indicator stays above the shortcuts even with one page. Open the
+menu to its right for **Install app**, **Create app** and **Share app**.
+The same menu has **Arrange**, **Add widget**, **New group**
+and **Background**.
 
-Each app appears once. **Tools** initially shows **Services**, **Terminal**
-and **Performance**. Replacing the Files shortcut returns Files to Tools.
-An existing custom layout keeps its groups.
+**Settings** opens to **This Device**, followed by **Fleet**. Use the menu
+button or pull the icon strip to see section names. Open **Settings → Apps**
+to browse **Quick launch**, **Home**, your launcher groups and any remaining
+**User apps**. Each app has its own preferences, including **Agents**, **Chat**
+and **Performance**. On computers, find **Auto-Hide Mouse** in **Remote control**. Use **Back** to return. The header opens **Networking**, **Notifications**
+and **This Device**. Open the bell to review a claim, an app that needs
+attention or an unread alert. Clearing history leaves active issues visible.
+
+Open **Settings → Apps** and select an installed app to review its permissions,
+launch behavior and connections. **Edit connections** is available for your
+own apps and independent copies. Pick services and folders, then choose
+**Save connections** to update the fleet. Hosted apps and connected clients
+keep the sender’s connections. **Remove from fleet** asks for confirmation
+and leaves saved data and service grants in place. Revoke access in **Sharing**.
+
+Use the pink **Add device** button above the grid to connect another device.
+In a short window, use the search button beside the pager to reveal search.
+
+### Quick access widgets
+
+New layouts start with **Get help** and **App Status**, both Small. The
+status card offers device claims, updates and setup for Always On, or
+**Agents** once setup is complete. Small shows up to two actions. Choose
+Large for more detail. Add **Performance** for a resource preview or **Recent**
+to reopen the last two items on this device, up to six with Large. **Clear**
+empties the local history and keeps the widget in place.
+
+1. Open the menu beside the page dots and choose **Add widget**. Search
+   for an app, device, folder, drive, service, share or action.
+2. Preview **Small** or **Large**, then tap **Choose position**. Swipe
+   or use the page arrows to reach any page, including a new page at the end.
+   Tap a spot in the grid. Apps move around the widget in their current order.
+3. To change a widget, open **Arrange**. Drag it, or tap **Move** and then
+   a new spot. Hold a drag at the edge to turn the page. Use the pencil to
+   resize, change or remove just that widget. Choose **Done** to exit.
+
+Each device remembers its own widgets, including any local folder or
+display selections. **Auto A–Z** sorts the apps around your widgets.
+Your previous Quick access pins carry over. If you hid a custom layout,
+you can restore it from **Add widget** before placing your first widget.
+
+Quick launch apps stay out of the grid. The starter **Tools** group contains
+**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**,
+**Remote control** and **Agents** launch from the grid. Custom groups and
+saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
 
+## Public and Private apps
+
+Choose **Private** or **Public** first, then choose the client and its
+connections. This choice controls who can share the app. A chat room can
+still meet people outside your fleet even when its invitation is private.
+
+| Distribution | Who can pass it on | Typical use |
+| --- | --- | --- |
+| **Private** (default) | The creating fleet invites one fleet at a time in Chat. Recipients cannot forward, export, send a link from the app or bundle it in another app. | A studio’s Resolve database and media |
+| **Public** | Recipients can share again. A hosted app or connected client retains its original host and resource references. | A common local program or an online service prepared for new users |
+
+**Public** never publishes a port or grants access. The host still controls
+each service and folder. Plan authentication, capacity and request limits
+before distributing a server-backed app widely. AMS does not provision a
+load balancer. A public app may only bundle public companions.
+
+Click the icon beside **App name**. Choose a symbol and color, then **Done**.
+**Reset** restores the client or template icon. Artwork travels with the
+definition as a catalog key, for example `"icon":"film:indigo"`, with no
+download or script. Definitions use `"visibility":"private"` or
+`"visibility":"public"`. Unmarked apps keep their existing installation
+and permission records and follow the private sharing rules.
+
+Open a new private invitation from its original Chat. AMS checks the sender
+and intended recipient before offering review. The audience stays out of the
+installed app. Importing a definition from a file gives the recipient a copy
+without creator privileges. Only Create establishes a new original. Removing
+an installed app or deleting a card does not revoke grants.
+
+These are sharing controls in updated AMS clients. Definitions remain
+unsigned, and recipients can inspect data they receive. A modified client
+could reproduce it. Keep secrets out of app definitions and enforce resource
+access on the host.
+
 ## Create your own app
 
-Choose **Create app** to describe the client or start from a template. Choose
-**Install app** when you already have an app file or invitation. On narrow
-screens the buttons read **Install**, **Create** and **Share**.
+If someone sent you an app in Chat, choose **Review app** in their message.
+For a file or copied invitation, open the Home menu and choose **Install app**.
+To make an app, choose **Create app** from the same menu.
+
+Use **Next** and **Back** or choose any numbered step. Your draft stays
+in place. If Review needs a missing field, it takes you to that page.
+
+1. **Basics** asks who can share the app. Keep **Private** to control
+   invitations. Choose **Public** only if others should pass it on. Name
+   the app, pick an icon and choose what it opens. Browser app is selected
+   by default. Checklists and chat rooms have a shorter **Setup** page.
+2. **Source** asks where it runs. Use **Web address** for a reachable
+   HTTPS site or **Fleet service** for an existing service. For a desktop
+   program, enter its display name and choose whether it uses a server.
+   Expand **Device requirements** for a computer restriction or hardware
+   the recipient should check. For a simple app, choose **Review now**.
+3. **Connect** adds extra services, drives and companion apps. Skip it
+   when the source works on its own.
+4. **Launch** sets what happens after setup, where the app opens, what
+   links it accepts from Chat and any optional name requests.
+5. **Review** lets you jump back to each section and check local access.
+   Review permissions again after editing. Choose **Create app** to save
+   it or **Create & share** to choose a recipient. Sending is separate.
+
+Watch the device summary beside **Next** and **Review app**. Expand it
+for the choices that affect phone access. **Review** shows the explanation
+again. For example, a desktop program or a required drive needs a computer.
+Making a drive optional lets a phone skip that drive. Only do this when the
+app can actually run without it. A browser alternative needs a web service
+on the selected port. A database alone cannot serve a web client.
+
+**Check phone support** means the service still needs testing. For a private
+HTTP page, use the exact response header shown in Source. After editing a
+Chat link ID, check the header again. A private HTTPS service, an external
+browser for a private service or a required extra port needs a native
+connection. See [phone options](PHONE-APPS.md). The builder checks the
+choices without contacting the service or granting access.
+
 Hover over an option, focus its **?** button or tap **?** to see what it
 does. Press Escape to dismiss an explanation.
 
 | What to choose | What to supply | What happens when opened |
 | --- | --- | --- |
-| Browser | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open your browser |
-| Binary | Display name of the local program | On each computer, choose the program and launch it explicitly |
-| Browser client + binary server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
-| Binary client + binary server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
+| Browser app → Web address | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
+| Desktop program → Standalone | Display name of the local program | On each computer, choose the program and launch it explicitly |
+| Browser app → Fleet service | Existing web service in Services | Use the host or an active local mapping to open its web interface |
+| Desktop program → Fleet service | Program name and existing service | Launch the chosen program with the resolved local endpoint |
 
 For a server app, enable the second client if both understand the same
 service. Set a preference under **Settings → Apps** or switch in the app.
 You can also start from **Create app from service** in Services or the
-Apps button beside a shared folder in Files & drives. An optional folder
-must already exist in Files shares. Manage it later under
-**Manage apps**. A template can also provide the complete interface.
+Apps button beside a shared folder in Files & drives. Use **Shared folder (optional)** for a Files shortcut.
+For automatic mapping use **Connect → Folders to map**.
 
-1. Pick **Shared checklist**, **Service client** or **Public chat room**.
-   Try a **Shared checklist**. Name it and choose **Use the main window when open**
-   if you want it beside the sidebar on desktop. **Optional name requests**
+Under **Folders to map**, choose **+ Add drive**. In the new row choose an
+existing share or, in desktop AMS, **Browse** this computer or an online
+computer you manage with Files enabled. Pick the folder that actually holds
+the files. An empty folder for output works too. No drive letter, previous
+mount or recipient is needed. Choose a dedicated folder since a grant covers
+the folder and its contents. The host registers it with Files. This desktop
+remembers its ID and label for this fleet. The host path stays out of app
+records, invitations and grants. Only a later sharing decision gives access.
+A recipient can let AMS map it when the app opens or connect manually.
+
+Use **+ Add service** or **+ Add app** to add available services or installed
+standalone companion apps. Each section takes up to four rows. **Remove**
+takes that row out of the draft and leaves existing shares, folders, apps
+and mounts alone. In **Settings → Apps → Edit connections**, the owner can change which resources
+fill the saved slots. Add or remove slots and companions while creating
+the app. A template can also provide the complete interface.
+
+1. Pick **Shared checklist**, **Service connection** or **Chat room**.
+   Try a **Shared checklist**. Name it, choose **Next**, then select **Use the main window when open**
+   if you want it in the main content area on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
-2. Add an item. Open Home to see the app under **Recent** and its open
-   count under **Needs attention**. Use **Edit** in Quick access to pin it.
+2. Add an item. See its open count under **Notifications → Needs attention**.
+   Choose **Add widget** in the Home menu to pin the checklist itself or
+   add **Recent** for a list of the items you last opened.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
-4. Choose **Share app → Install a copy**. Send the copied invitation to another
-   fleet using a channel you trust. The recipient pastes it under **Install app**
-   and reviews it. They get an empty list.
+4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
+   the invitation. The recipient reviews it and gets an empty list.
 
 Outside a fleet the library is local. Joining a fleet selects a different
 library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
+
+## Prepare DaVinci Resolve for a studio
+
+For local use, install the [Resolve Studio example](../gui/examples/Resolve-Studio.amsapp)
+and choose **Settings → Apps → Resolve Studio → Edit connections** to select the real hosts, services and shares.
+The file installs a private copy. To invite another fleet, create the
+original in the builder using the steps below. The example includes no
+device IDs, project data, credentials, executable or paths.
+
+1. Choose **Create**. Keep **Private**, name it *Resolve Studio* and select
+   **Desktop program**. Choose **Next → Fleet service**, select the
+   project database and enter *DaVinci Resolve* as the program name.
+   In **Connect**, add the render queue as a second service. Under
+   **Folders to map** add Source footage and Shared assets. To include
+   a destination for renders, add another drive, browse the studio host
+   and choose an empty Renders folder.
+2. Add a required Project notes checklist and an optional Studio Chat room.
+   To offer them in Create, first add these standalone apps to your library.
+   In **Launch**, choose **Open the program or website** under **After setup**. Include instructions about which
+   shared library to select and where to find media.
+3. Choose **Review app** and **Create & share**. Choose **Connect to my
+   server** and select the recipient’s fleet chat. Check the list of services
+   and folders. Tick **Grant missing access** and choose
+   **Grant & send** to grant the listed access and send one invitation.
+   This can give the recipient's fleet access outside this app. Check the
+   existing permissions on your shares before sending.
+4. The recipient chooses **Review app** in Chat. **Review access** jumps
+   to the list of requests in the same window. Check the resources and the
+   local launch permission together. Decide whether to add Studio Chat. Required companions
+   install with the parent. Each companion keeps its own access decisions.
+   Leaving **Open after installing** and the connection choices on starts
+   preparation immediately after approval. Turning them off leaves manual
+   setup available. Seeing a Chat card alone does nothing.
+5. Choose **Install & open**. After **Ready to launch** appears, expand
+   **Connections and apps** to check drive letters or install an optional app. Choose the trusted local program on first use, then
+   press **Launch DaVinci Resolve**. AMS rechecks the selected file before
+   starting it. In Resolve, select the shared project library and check the
+   media paths. Standard Resolve installations may need those connections
+   configured by hand. AMS does not install Resolve, log in, change project
+   settings, relink media or submit a render.
+
+The status reflects AMS mappings, share availability and companion installs.
+It cannot verify a database login, media compatibility or application health.
+An existing local shared folder needs no second mount. Remote drives need
+desktop AMS. To disconnect, remove existing mappings from Services or Files
+and manage provider access in Sharing. Withdrawing an app decision stops
+further use by AMS and leaves other users of the mapping undisturbed.
+
+### What a developer can specify
+
+In `ams.app/v1`, optional `setup` adds preparation to a connection or
+Service connection. It holds up to four extra `services`, four `drives` and
+four `apps`. Each resource has a display name and an `optional` boolean.
+Each companion carries its own standalone definition and an `optional`
+boolean. Nested setups and server-dependent companions are rejected. A
+different installed app with the same ID must be resolved explicitly.
+A copy carries the requirements. A connected invitation also carries
+ordered host and resource references in `attachments`. Matching names
+alone never select a share. The package still has to fit in 6 KiB.
+
+| `setup.launch` | What happens after required items are ready |
+| --- | --- |
+| `client` | Use the reviewed browser or offer the local program picker and Launch button. |
+| `manual` | Display instructions so the user can start other software independently. |
+| `link` | Offer a declared `ams://app/…` destination in a required companion. |
+| `service` | Let the user request a launch recommendation from the approved primary HTTP service, with manual fallback. |
+
+For the last option, respond to `GET /.well-known/ams-launch.json` with
+HTTP 200 and at most 1 KiB of JSON, for example
+`{"app":"studio.resolve","launch":"client"}`. The app ID must match.
+The only choices are `client`, `manual` and a previously declared `link`.
+The service cannot supply an executable, arguments, new URL or access grant.
+A recommendation never starts a native program on its own.
+
+A cooperating native client can read `AMS_SERVICE_URL` for the primary
+endpoint and `AMS_SERVICE_URLS` for the ordered extra service slots as a
+JSON array of loopback URLs. Unavailable or unapproved slots are `null`.
+The optional Chat destination is passed in `AMS_APP_LINK`. Mapped drives
+are normal operating system resources. The program runs as the current
+user and keeps the access that account already has.
 
 ## Try a real service
 
@@ -69,18 +276,23 @@ them again. Removal never revokes existing service grants.
    It serves a countdown at `http://127.0.0.1:5489/`. It has no login or
    sensitive data. In **Services**, expose only this listener if you want
    other devices to use it. Stop the example with Ctrl+C.
-2. Choose **Create app → Browser client + binary server**. Name it Studio
-   clock, select that service, enter `cue` under **Chat links** and
+2. Choose **Create app → Browser app**. Name it Studio clock, choose
+   **Next → Fleet service** and select that service. Choose **Self-contained
+   page**. Jump to **Launch** and expand **Open specific items
+   from Chat**, enter `cue` under **Chat links** and
    `studio.clock` under **App ID for links**. Alternatively, install
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
-   and select the service under **Manage apps**. The sample describes both
+   and select the service under **Settings → Apps → Studio clock → Edit connections**. The sample describes both
    clients to exercise the picker. Only the web client is supplied.
-3. Allow the service on this device. Open Studio clock, map the service if
-   needed and select **Open in browser**. Choose **Break**, then **Start**.
-   Timers run independently in each browser.
-4. In the clock, choose **Copy Chat link** and paste it into Chat. On
-   another device with the same app, click the link and review the target.
-   Opening the browser selects Break. It does not start the timer.
+3. Allow the service on this device. Open Studio clock and map the service
+   if needed. Choose **Break**, then **Start**. Timers run independently.
+4. In the clock’s **App controls** menu, choose **cue**, enter `break` and choose
+   **Share app at this link**. Select the recipient’s fleet chat and
+   review the service. You can also start in Chat and use **Open at**.
+5. On the receiving device choose **Review app**. Check the access choices
+   and select **Install & open**. Studio clock opens at the five-minute
+   Break timer. **Back** goes to the conversation. **Open destination**
+   on the same card opens Break again.
 
 ## Install an existing app
 
@@ -90,9 +302,9 @@ Check the publisher and open **App details & privacy**
 to see what the app can do. Choose access in this same install window.
 
 In a fleet, try **Allow** for the private mesh and fleet name for six months
-and **Block** for the device name for one month. Check **Open after installing**
+and **Block** for the device name for one month. Leave **Open after installing** on
 and choose **Install & open**. The checklist opens with the fleet name visible
-and the device name hidden. Use the gear or **Settings → Apps → Sound check**
+and the device name hidden. Use **App settings** or **Settings → Apps → Sound check**
 to change a duration, choose **Forget** or hide completed items.
 
 Leave **Open after installing** unchecked to save remembered choices with
@@ -135,7 +347,7 @@ Each app has one place in the launcher. Groups cannot contain other groups.
 
 Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
 photo, then select **Use for fleet**. **Default** restores the original
-background. The same image appears behind Home, Apps, Devices, Sharing,
+background. The same image appears behind Home, Devices, Sharing,
 Networking, This Device and the built-in app views. Cancelling keeps the
 previous background. AMS resizes photos locally and shares a compressed
 JPEG without the original filename or photo metadata. Choose something
@@ -150,7 +362,7 @@ default. Invitations never include layout or consent choices.
 
 ## App permissions
 
-User apps are declarative. Only bundled AMS code runs inside AMS. The renderer has a separate
+App definitions are declarative. Only bundled AMS code runs in the AMS origin. The renderer has a separate
 interface for each view. It receives no shell, command dispatcher, file API,
 device list, credentials or general network client. No app definition can
 supply its own permission decision. This design does not provide a sandbox
@@ -171,14 +383,15 @@ Use **Settings → Apps → App permissions** to choose how this device responds
   available. AMS still synchronizes its own library and Home summaries.
 
 After installation, AMS groups outstanding requests in one review. On a later launch it opens when
-a checklist or room needs permission to start. Service clients let you
+a checklist or room needs permission to start. Service connections let you
 work on a draft first. Choose **Review permissions** to review server
 access or revisit unanswered requests. Saved decisions stay in Settings.
 
-Each row starts at **Later** with the **Default duration**,
-initially **6 months**. Choose **Allow** or **Block** for each request you want to answer,
-then confirm creation or installation, or choose **Save choices** in a later review. **Later** leaves access off and the request
-unanswered. Leaving the review before confirming discards your edits. Select **This session only**
+Installation starts with **Allow** and the **Default duration**, initially
+**6 months**. Device policies still apply. Creation and later reviews
+start at **Later**. Review each choice before confirming. **Block** saves
+a denial and **Later** leaves the request unanswered. Closing the review
+before confirming discards your edits. Select **This session only**
 on any row to answer once.
 Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
 applies to both remembered approvals and blocks for names, a fleet mesh,
@@ -197,9 +410,9 @@ checklist rows or signaling by AMS. Every device makes its own decisions.
 Network capabilities follow the built-in view. A fleet checklist requests
 one private mesh. AMS binds all its edits to this app on the current fleet’s
 authenticated channel. It cannot enumerate meshes, obtain keys, change
-topology or fall back to public networking. A service client requests the
-single bound service. A Public room requests its displayed signaling and
-peer connections. Public sessions never receive a fleet mesh handle.
+topology or fall back to public networking. A service client requests each bound
+service and drive separately. A Public room requests the built-in venue
+or its displayed custom coordinator and peer connections. Public sessions never receive a fleet mesh handle.
 A decision to allow enables controls. Opening a port, contacting a coordinator
 or joining peers requires further deliberate action.
 
@@ -212,16 +425,49 @@ mappings and server grants remain separately managed.
 
 ## Share in Chat
 
-Choose **Share app**, select an app, pick a distribution option, then
-choose a conversation and **Send to Chat**. You can also start in Chat
-using **Send an AllMyStuff resource → App** or the app icon. Everyone in
-the chat can see the definition, including its declared endpoints and any
-resource IDs. Do not put secrets in it. A card opens **Review app** in the
-same installer used for files. A recipient can paste the complete message
-in Install on a client that supports this format.
+Open a conversation and choose **Share app in Chat**, or start in
+**Home menu → Share app** and choose a conversation. Choose how the recipient
+will use the app. **Open at** defaults to the app home. For apps that
+declare routes, choose one and supply an optional item ID to send the
+app and destination together. The invitation includes the definition,
+declared endpoints and resource IDs. Everyone in the chat can read it.
+Only public apps can be forwarded or sent to a group.
+
+**Grant & send** is available for a verified fleet chat on a native client.
+Review the fleet, source device, service and folder. Check **Grant missing
+access** to add just the listed resources. The grant
+covers the entire service or folder for the receiving fleet, even when
+the invitation points to one item. Existing permissions stay in place.
+Use **Send invitation only** to skip changes. Group messages, copies,
+forwarded messages and clipboard invitations never change sharing by
+themselves. Use Sharing for individual changes or to revoke access.
+
+AMS saves the requested changes once per host before sending. A failed
+host confirmation stops the send. Hosts and Chat commit independently.
+If a later step fails, check Sharing for access already granted. Retrying
+uses the current shares. Deleting the message or uninstalling the app
+does not revoke them.
+
+On receipt, **Review app** opens one install window with the destination,
+readiness and local permissions. **Open after installing** starts on for
+runnable clients. **Map service when opening** also starts on for approved
+remote servers on devices that support local ports. The choice is local
+to this installation and server. Each launch checks the grant again.
+Mapping lets other local programs use the port. Disconnect in Services.
+Disable automatic mapping under **Settings → Apps** to prevent remapping
+on a future launch. Removing an app permission does not close an existing
+system port.
+
+**Install & open** carries the destination into the first session. Normal
+launcher opens still go home. A matching installation offers **Open
+destination** immediately. If the definition or bindings differ, AMS
+keeps the current installation and offers **Open app settings**.
+A plain link to a missing app offers **Get app**. Supply a matching
+file or invitation to resume that link. Older clients that cannot read
+the optional `link` field need a plain invitation and a separate link.
 
 Declare up to eight lowercase link names. Enter a stable app ID if the
-program creates its own links. The app view can copy or send a link using
+program creates its own links. A public app can copy or send a link using
 one of those names and an optional item ID. For example,
 `ams://app/studio.clock/cue/break` resolves the installed `studio.clock`
 definition and its `cue` route. The route starts with a letter and accepts
@@ -232,40 +478,80 @@ are accepted. Treat the item as untrusted input even after user review.
 
 Chat uses ordinary message delivery. An app cannot read history, enumerate
 recipients or send on its own. A link never installs a missing app. The
-recipient must open the browser or launch the local program explicitly.
+recipient chooses whether to install. Native programs always require an
+explicit launch.
+
+## Where a web app opens
+
+See [Opening AMS apps on a phone](PHONE-APPS.md) for the current browser
+and native paths, fallback choices and planned compatibility tests.
+
+A ready web client fills the content area. **Back** leaves the app even
+after following links inside it. **App controls** holds the service,
+Files, settings and Chat actions. A desktop app can still request a
+separate AMS window.
+
+AMS embeds the page in a sandboxed frame with scripts enabled and no
+AMS bridge, same-origin access, form submission, popups or top navigation.
+A website can still make its own network requests. Sites that refuse
+framing or require browser sign-in may show a blank page. Use **Browser ↗**
+to open the original destination, or set **Open in external browser** in
+Create or this device’s app settings. With that preference, opening a ready
+app goes straight to the browser. Native Linux and Android use the system
+browser because their webviews cannot reliably distinguish iframe IPC.
+
+A reachable website uses its own APIs and WebSockets. For a **Live web
+app** on a fleet service, serve assets, API calls and WebSocket upgrades
+from that same service where possible. It must accept the mapped address
+and the browser's request origin. For a separate backend, consider
+routing requests through the app's own server with its own authorization.
+**+ Add service** prepares an independent local port. AMS does not inject
+addresses into a website or forward arbitrary browser requests.
+
+Browser-only AMS cannot map private ports. For an approved HTTP service,
+it can read a self-contained page over its existing service connection.
+Return HTTP 200 at `GET /`, UTF-8 `text/html`, and `X-AMS-App` matching
+the definition ID. The entire response must fit in 256 KiB. AMS rejects
+redirects, attachment and frame restrictions, and any CSP other than the
+[example’s inline-only policy](../gui/examples/studio-clock/server.mjs).
+It applies that policy to the isolated page even if the header is absent.
+The header opts the page in, without authenticating its author. A service
+that needs more requests, a local address or external browsing needs a
+native mapping.
 
 ## Share a service
 
-Expose the intended service in **Apps → Tools → Services** first, or open
+Expose the intended service in **Home → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
-choose a server-backed client or the **Service client** template, give it a name and select the service on one of
-your devices. Choose **Review app** and then **Create app**.
+choose **Browser app**, **Desktop program** or **Service connection**.
+Name it, choose **Next**, then select your fleet service. Choose
+**Review now** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.
 
 | Choice | Recipient gets | What stays with the sender |
 | --- | --- | --- |
-| Use mine | A hosted shortcut and service access controls | The server and its data |
-| Install the client, use my server | Client description and the specific server reference | The server and its data |
-| Install a copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
+| Use my hosted app | A hosted shortcut and service access controls | The server and its data |
+| Connect to my server | Client description and the specific server reference | The server and its data |
+| Send a separate copy | An independent definition. Choose a replacement service in App settings | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
-credential. Use **Review Sharing** on desktop to open the existing grant
-builder with the source and site selected. Review the recipient, previous
-grants and the **whole service** before saving. Sharing a site can expose
+credential. You can grant the service from the Chat review above or use
+**Manage service access** on desktop to edit the source and site separately.
+Review the recipient, previous grants and the **whole service** before saving. Sharing a site can expose
 every operation that site offers. Use a dedicated service with its own
 authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
-requests access and shows the current service controls. Mapping a port and opening a site are
-separate user actions. In the Service client template, draft text only leaves the editor when the user
+requests access and shows the current service controls. In the Service connection template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
-revoke access in Sharing. The local draft remains available. A hosted
-reference or client invitation cannot be reissued from the recipient’s tile.
+revoke access in Sharing. The local draft remains available. A public hosted
+reference or client invitation can be forwarded from its tile without granting
+the next recipient any access.
 
 An optional folder uses its own host and ID. **Review folder share** opens
-the folder grant separately. For standalone clients, **Install with my folder**
+the folder grant separately. For standalone clients, **Use my shared connections**
 can include just that reference. A copy strips both references. Incoming
 shares require both the exact active Files grant and local app approval.
 Opening or mapping a share is a separate action. The app never receives the
@@ -283,8 +569,16 @@ Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
 or `binary` and `server` to a boolean. Use `url` for a standalone website.
 Use `program` for the native program’s display name. With a server, optional
 `alternative: true` offers the other client too. Optional `routes` lists Chat
-link names. Server and folder references live on the installation or
+link names. Set `external: true` on a web-capable client to request the
+external browser by default. Server and folder references live on the installation or
 invitation, separate from the definition.
+
+Set `liveService: true` on a server-backed web client that needs ongoing
+requests. Omitting it keeps the existing single-response option for an
+eligible service. Set `desktopOnly: true` on a web client that requires
+a computer. Optional `hardware` is a display label of up to 96 characters.
+AMS does not detect or authorize hardware. Omit unused fields. Older
+strict readers may reject definitions containing these new fields.
 
 The browser receives the selected route as a fragment such as `#cue/break`.
 The desktop picker stores the selected executable and its SHA-256 digest
@@ -328,11 +622,11 @@ The `main-if-open` preference uses the visible main window or opens a separate
 one when hidden. Services also follows this rule from the tray. Performance
 uses its own native window. Browsers and phones keep a single main view.
 
-Home defaults to Recent and Needs attention enabled. A checklist reports
+Apps appear in the optional Recent widget and can report Needs attention in Notifications by default. A checklist reports
 incomplete items, a service reports missing or unavailable hosts, and a room
-has no background alerts. AMS supplies live counts and status. Quick access
-uses the large label for the Spotlight lead slot and Grid, and the small
-label for the other slots. Pins and Recent stay local.
+has no background alerts. AMS supplies live counts and status. A widget uses
+the app's `overview.small` or `overview.large` text according to its own
+size. Widgets and Recent stay local.
 
 ## Connections
 
@@ -347,7 +641,6 @@ definition can still be installed throughout a fleet.
   "id": "studio.lounge",
   "name": "Studio lounge",
   "view": "room",
-  "signal": "ws://127.0.0.1:8787",
   "network": {
     "supported": ["hubs", "ring", "full_mesh"],
     "preferred": "hubs"
@@ -355,7 +648,7 @@ definition can still be installed throughout a fleet.
 }
 ```
 
-A single supported mode is required. With multiple choices, **Manage apps**
+A single supported mode is required. With multiple choices, **Settings → Apps**
 changes the default for the fleet’s next sessions. Preferences must be in the
 supported set. Settings never change the fleet topology. Room participants
 must use the same app ID, signaling endpoint and mode.
@@ -364,29 +657,26 @@ must use the same app ID, signaling endpoint and mode.
 - **Ring** connects each participant to up to two neighbors in either direction.
 - **Full Mesh** connects each pair.
 
-Run `node examples/app-rooms/server.mjs` from the GUI directory after installing
-the project dependencies. The example listens on loopback. Open two browser
-profiles on that computer and install the room definition in each. Choose
-**Create room** and **Join** with the displayed nine-digit connection number,
-or choose **Find a match** on both. Both people must accept. For a numbered
-room, the host approves subsequent participants. The number is specific to
-this coordinator and cannot connect to Support. Closing the host ends the room.
+With the built-in room, create a number and give it to another participant
+or choose **Find a match** on both devices. The app uses the existing
+MyOwnMesh signaling venue. Authors need no server. A fresh session identity
+and a separate room per app, mode and number keep this away from fleet
+membership and Support. Matching uses the same app and mode. Both people
+accept a match. For a numbered room the host admits guests. Closing the
+host ends the room.
 
-Only a deliberate join, host or match action contacts the coordinator.
-The reference coordinator keeps an in-memory queue and limits rooms to eight.
-It brokers WebRTC signaling. Text travels over data channels and is forwarded
-by peers in sparse topologies. Every participant can read the conversation.
-Trust the operator for admission and signaling. Participants are unverified.
-Peers and operators can learn network addresses. Never use this example for
-sensitive traffic. There is no message history service, delivery guarantee,
-media access, terminal access or fleet enrollment.
+Signaling still needs connectivity. WebRTC data channels carry text.
+In sparse topologies, peers forward messages. Participants can read
+everything and may learn network addresses. A number helps people meet without verifying their identities. No history, media, terminal or Support access is
+provided. Only join a room when you trust the participants.
 
-For a remote test use a trusted WSS endpoint, a TLS proxy with origin and
-rate controls and optionally a reviewed `stun` value such as
-`stun:stun.example.org:3478`. WSS uses a DNS hostname on port 443. The optional STUN host uses port
-3478. The coordinator must negotiate the `ams-room-v1` WebSocket protocol.
-Loopback signaling is for local development previews only. No public coordinator or TURN relay is bundled. Restrictive
-networks may prevent a connection. This is independent of CEC Silent meshes.
+For a custom coordinator, add `"signal": "ws://127.0.0.1:8787"` to the
+example and run `node examples/app-rooms/server.mjs` in the GUI directory
+for a local test with two profiles. The reference coordinator keeps an
+in-memory queue and limits rooms to eight. For remote use supply a trusted
+WSS host on port 443 that speaks `ams-room-v1`. Custom rooms can use
+`"stun": "stun:stun.example.org:3478"`. Review the operator and network
+policy separately. Restrictive networks can prevent a connection.
 
 ## Implementation and verification
 

@@ -14,6 +14,41 @@ import {
 } from "./app-permissions.ts";
 import { readInstallation, parsePackage, sharePackage, readApp } from "./fleet-apps.ts";
 
+test("setup grants apply to one exact service and drive set", () => {
+  const app = {
+    format: "ams.app/v1",
+    id: "work",
+    name: "Work",
+    view: "service",
+    setup: {
+      launch: "manual",
+      services: [{ name: "Render", optional: false }],
+      drives: [{ name: "Clips", optional: true }],
+      apps: [],
+    },
+  };
+  const r = readInstallation({
+    app,
+    mode: "hubs",
+    source: "client",
+    instance: crypto.randomUUID(),
+    binding: { host: "studio", site: "tcp:5432" },
+    attachments: { services: [{ host: "studio", site: "tcp:8443" }], drives: [{ host: "studio", id: "clips" }] },
+  });
+  const key = subject(r, "alex", "fleet");
+  const prefs = { mode: "ask", choices: [] };
+  assert.deepEqual(appRequests(r, true), ["service.use", "service.0", "drive.0"]);
+  const rows = startReview(appRequests(r, true), prefs, true, true);
+  rows[1].answer = "Block";
+  prefs.choices = reviewChoices(prefs, r, key, rows).saved;
+  assert.equal(decision(prefs, r, key, "drive.0"), "allow");
+  assert.equal(decision(prefs, r, key, "drive.1"), "deny");
+  assert.equal(decision(prefs, r, key, "service.0"), "deny");
+  const changed = structuredClone(r);
+  changed.attachments.drives[0].id = "assets";
+  assert.equal(matchesReview(r, changed, r.instance), false);
+  assert.equal(decision(prefs, changed, subject(changed, "alex", "fleet"), "drive.0"), "ask");
+});
 test("server, program and folder decisions are separate and scoped to the installation", () => {
   const r = readInstallation({
     app: {
@@ -107,6 +142,13 @@ test("install and later reviews list only the connections and names the app can 
     { permission: "service.use", answer: "Later", duration: 36 },
   ]);
   assert.equal(startReview(["device.name"], prefs, false)[0].duration, null);
+  assert.deepEqual(startReview(["service.use"], prefs, true, true), [
+    { permission: "service.use", answer: "Allow", duration: 36 },
+  ]);
+  assert.equal(startReview(["device.name"], { ...prefs, mode: "block" }, false, true)[0].answer, "Later");
+  assert.deepEqual(startReview(["device.name"], prefs, false, true), [
+    { permission: "device.name", answer: "Allow", duration: null },
+  ]);
 });
 
 test("only the installation just reviewed can receive the selected permissions", () => {

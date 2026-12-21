@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { builtInKey } from "../app-options.svelte";
   import { ramUsage } from "../types";
   import BrowserHealth from "./BrowserHealth.svelte";
   import { frame } from "../window-frame.svelte";
@@ -21,8 +22,11 @@
   import FleetfilesCapacityBar from "./FleetfilesCapacityBar.svelte";
   import TrafficCapturePanel from "./TrafficCapturePanel.svelte";
 
-  let { onNetworking = () => app.openTask("networking"), monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
+  let { onNetworking = () => app.openTask("networking"),
+    onSettings = () => app.openAppSettings(builtInKey("performance")),
+    monitor, onCompact, activeMetric = $bindable<PerformanceMetric>("cpu") }: {
     onNetworking?: () => void;
+    onSettings?: () => void;
     monitor: PerformanceMonitor;
     onCompact?: () => void;
     activeMetric?: PerformanceMetric;
@@ -219,10 +223,8 @@
           <time datetime={sampleTime.toISOString()} title="Last sample">{sampleTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}</time>
         {/if}
         <button class="btn small" onclick={monitor.togglePause}>{paused ? "Resume" : "Pause"}</button>
+        <button class="btn small" onclick={onSettings}>App settings</button>
         {#if desktop}
-        {#if !onCompact}
-          <button class="btn small" onclick={() => app.openSettings("performance")}>Settings</button>
-        {/if}
         {#if onCompact}
           <button class="btn small" onclick={onCompact}>Compact</button>
           <WindowControls compact />

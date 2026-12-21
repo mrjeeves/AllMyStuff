@@ -54,6 +54,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
 mod app_client;
+mod app_venue;
 mod backend_recovery;
 mod chat_files;
 mod chat_video;
@@ -70,6 +71,7 @@ mod performance_window;
 mod secondary_window;
 #[cfg(windows)]
 mod shell_icon;
+mod site_mapping;
 mod traffic_capture;
 #[cfg(windows)]
 mod webview_memory;
@@ -3622,16 +3624,11 @@ async fn site_map(
     user_initiated: Option<bool>,
     remember: Option<bool>,
 ) -> Result<Value, String> {
-    let user_initiated = user_initiated.unwrap_or(true);
     state
         .node
         .request(
             "site_map",
-            json!({
-                "node": node, "port": port,
-                "userInitiated": user_initiated,
-                "remember": remember.unwrap_or(user_initiated),
-            }),
+            site_mapping::request(node, port, user_initiated, remember),
         )
         .await
         .map_err(|e| e.to_string())
@@ -5840,7 +5837,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
     let show = MenuItemBuilder::with_id("show", "Show AllMyStuff").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quit AllMyStuff").build(app)?;
-    let apps = MenuItemBuilder::with_id("apps", "Apps").build(app)?;
+    let apps = MenuItemBuilder::with_id("apps", "Home").build(app)?;
     let chat = MenuItemBuilder::with_id("rooms", "Chat").build(app)?;
     let services = MenuItemBuilder::with_id("sites", "Services").build(app)?;
     let menu = MenuBuilder::new(app)
@@ -6428,6 +6425,8 @@ fn main() {
             open_performance_window,
             launch_app_view,
             app_client::local_client,
+            app_venue::app_room_codec,
+            app_venue::app_launch_hint,
             resize_performance_window,
             open_performance_destination,
             fleetfiles_logical_list,

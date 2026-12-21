@@ -20,6 +20,15 @@ const actionPage: Record<Action, Page> = {
 export const kinds = ["Computers", "Phones", "Browsers", "KVMs", "Folders", "Drives", "Services", "Shares", "Support", "Terminals", "Tasks", "Apps"] as const;
 export type Kind = typeof kinds[number];
 
+export type AppTile = {
+  key: string;
+  icon: string;
+  title: string;
+  detail?: string;
+  run: () => void;
+  badge?: number;
+};
+
 export type Item = {
   key: string;
   title: string;

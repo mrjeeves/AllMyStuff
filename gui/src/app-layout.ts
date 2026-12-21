@@ -65,7 +65,7 @@ const groupSetup = layoutPrefix + "groups-initialized";
 const tools: AppGroup = {
   id: "ce4d44d9-9355-4699-b61e-5c95173fb390",
   name: "Tools",
-  members: ["files", "sites", "terminal", "performance"],
+  members: ["sites", "terminal", "performance", "sharing"],
 };
 function useStarterGroup(layout: ReadonlyMap<string, unknown>) {
   if (layout.has(groupSetup)) return false;
@@ -99,7 +99,7 @@ export function editLauncherGroup(
   return [change(groupSetup, { version: 1 }), ...edits.values()];
 }
 
-const starters = ["rooms", "files", "remote", "support"];
+const starters = ["rooms", "devices", "settings", "support"];
 // Resolve only current installation keys. A removed shortcut must never
 // silently start a different installation of an app with the same name.
 export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {
@@ -140,13 +140,13 @@ export function pageLayout(width: number, height: number) {
     // Header, pager and dock stay in place, including in Arrange mode.
     // Account for them before fitting rows into the workspace.
     // A row fits a 58px icon and two lines, with extra room for narrow labels.
-    const columns = width < 250 ? 2 : Math.min(8, Math.max(3, Math.floor(width / 110)));
+    const columns = width < 250 ? 2 : width < 360 ? 3 : Math.min(8, Math.max(4, Math.floor(width / 110)));
     const rowHeight = columns === 2 ? 120 : 108;
     const rows = Math.max(1, Math.floor((height - 204) / rowHeight));
     return { columns, size: columns * rows };
   }
-  const columns = width < 670 ? 3 : 4;
-  const rows = height < 600 ? 2 : height < 890 ? 3 : 4;
+  const columns = width < 670 ? 3 : width < 960 ? 4 : 6;
+  const rows = height < 890 ? 3 : 4;
   return { columns, size: columns * rows };
 }
 

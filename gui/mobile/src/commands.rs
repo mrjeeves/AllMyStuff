@@ -674,10 +674,15 @@ pub async fn site_map(
     state: tauri::State<'_, crate::engine::EngineState>,
     node: String,
     port: u16,
+    user_initiated: Option<bool>,
+    remember: Option<bool>,
 ) -> Result<Value, String> {
     state
         .engine()?
-        .request("site_map", json!({ "node": node, "port": port }))
+        .request(
+            "site_map",
+            crate::site_mapping::request(node, port, user_initiated, remember),
+        )
         .await
 }
 

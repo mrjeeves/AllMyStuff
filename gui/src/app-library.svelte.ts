@@ -21,7 +21,7 @@ import {
 import { appIds } from "./task-navigation";
 import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
-import { readInstallation, type Installation } from "./fleet-apps";
+import { canBundle, companionState, readInstallation, type Installation } from "./fleet-apps";
 
 // The frontend receives the current fleet’s app document only.
 // No app data is executed on receipt. A checklist entry is a separate
@@ -37,7 +37,8 @@ export class AppLibrary {
   private allGroups = $derived(launcherGroups(this.layout, this.keys));
   groups = $derived(gridGroups(this.allGroups, this.shortcuts));
   // The visible page is local to this screen, independent of fleet order.
-  launcherOffset = 0;
+  launcherOffset = -1;
+  launcherWidget = "";
   reveal = $state("");
   pin(index: number, key: string) {
     if (!this.keys.includes(key)) throw Error("This app is no longer installed.");
@@ -106,7 +107,8 @@ export class AppLibrary {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
   connect(scope: string, browser: boolean) {
-    this.launcherOffset = 0;
+    this.launcherOffset = -1;
+    this.launcherWidget = "";
     this.reveal = "";
     this.scope = scope;
     this.local = !isTauri() && !browser;
@@ -191,11 +193,39 @@ export class AppLibrary {
   saveBackground(value: Background) {
     return this.apply(setBackground(value, this.layout));
   }
-  async install(value: Installation) {
+  async install(value: Installation, selected: string[] = []) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
     const instance = crypto.randomUUID();
     const epoch = this.generation;
-    await this.save({ ...value, instance });
+    const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
+    for (const { app, optional } of value.app.setup?.apps ?? []) {
+      if (value.source === "own") {
+        const origin = this.installed.find((r) => r.app.id === app.id);
+        if (
+          !origin ||
+          !canBundle(origin, value.app.visibility ?? "private") ||
+          companionState([origin], app) !== "installed"
+        )
+          throw Error("The companion app changed or cannot be shared. Review the setup again.");
+      }
+      if (optional && !selected.includes(app.id)) continue;
+      const state = companionState(this.installed, app);
+      if (state === "conflict")
+        throw Error("A different version of " + app.name + " is installed. Review it in Settings → Apps.");
+      if (state === "missing")
+        changes.push(
+          change(
+            app.id,
+            readInstallation({
+              app,
+              mode: app.network.preferred ?? app.network.supported[0],
+              source: "copy",
+              instance: crypto.randomUUID(),
+            })
+          )
+        );
+    }
+    await this.apply(changes);
     // A notification can supersede the write's snapshot, and a peer
     // update can supersede that read. Follow only newly started reads.
     let pending: Promise<void> | undefined;

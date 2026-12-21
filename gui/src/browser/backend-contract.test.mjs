@@ -378,6 +378,33 @@ test("Sites reads one approved service and stops on revocation",async()=>{
   await assert.rejects(read(),/no longer shared/);
 });
 
+test("only opt-in self-contained HTTP pages become sandboxed app documents", async () => {
+  const request = async (headers, appId = "studio.clock", status = 200) => {
+    const frames = [];
+    const client = createSitesClient("browser", (_peer, _ch, m) => { frames.push(m); return true; }, () => true);
+    const result = client.read("peer", {id:"tcp:80", port:80, scheme:"http"}, "home", new AbortController().signal, appId);
+    const route = frames[0].route.id;
+    client.receive("peer", controlChannel, {t:"route",kind:"accept",route_id:route});
+    assert.match(atob(frames[2].data), /^GET \/ HTTP/);
+    const event = {t:"site", conn:1, route};
+    const raw = "HTTP/1.1 "+status+" OK\r\nContent-Type: text/html; charset=utf-8\r\n"+headers+"\r\n\r\n<h1>Clock</h1>";
+    client.receive("peer", mediaChannel, {...event,kind:"data",data:btoa(raw)});
+    client.receive("peer", mediaChannel, {...event,kind:"close"});
+    return result;
+  };
+  const approved = "X-AMS-App: studio.clock";
+  const {page} = await request(approved);
+  assert.match(page, /^data:text\/html/);
+  assert.match(decodeURIComponent(page), /Content-Security-Policy.*default-src 'none'.*<h1>Clock/);
+  assert.equal((await request(approved, null)).page, undefined);
+  for (const extra of ["X-Frame-Options: DENY", "Content-Security-Policy: frame-ancestors 'none'", "Location: /", "Content-Disposition: attachment", approved]) {
+    await assert.rejects(request(approved+"\r\n"+extra), /desktop mapping/);
+  }
+  await assert.rejects(request("Server: other"), /desktop mapping/);
+  await assert.rejects(request(approved, "other.app"), /desktop mapping/);
+  await assert.rejects(request(approved, "studio.clock", 302), /desktop mapping/);
+});
+
 test("WebRTC paints only fresh frames and releases the player without closing the peer track", t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const track = new EventTarget();

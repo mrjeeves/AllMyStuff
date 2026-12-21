@@ -5,11 +5,10 @@ export type Board = { layout: Layout; slots: (Shortcut | null)[] };
 // 0.4.2 intentionally replaces every previous layout once, including custom boards.
 const previousBoardKey = "allmystuff.tasks.quickAccess.v1";
 export const boardKey = "allmystuff.tasks.quickAccess.v2";
-export const starterKeys = ["help", "feature:performance", "feature:agents", "feature:remote-control", "files", "feature:sites"] as const;
+export const starterKeys = ["help", "feature:app-status"] as const;
 export const recentKey = "allmystuff.tasks.recent.v1";
 
-// Resolve the default at render time so changing layouts never saves an
-// incidental warning over Agents. Explicit user choices always win.
+// Preserve the adaptive third slot on imported Quick access boards.
 export function overviewKey(pin: Shortcut, index: number, needsSetup: boolean, browser = false) {
   if (index !== 2 || pin.key !== "feature:agents" || pin.pinned) return pin.key;
   if (browser) return "feature:notifications";

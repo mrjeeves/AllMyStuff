@@ -1611,6 +1611,7 @@ export type AppProgram = { path: string; digest: string };
 export function localClient(request: {
   subject: string; action: "choose" | "read" | "forget" | "launch";
   port?: number; scheme?: string; route?: string; expected?: string;
+  services?: ({port: number; scheme: string} | null)[];
 }) {
   return requiredInvoke<AppProgram | null>("local_client", request);
 }
@@ -3706,7 +3707,7 @@ export const openPerformanceWindow = () => requiredInvoke<void>("open_performanc
 export const resizePerformanceWindow = (compact: boolean) =>
   requiredInvoke<void>("resize_performance_window", { compact });
 
-export type PerformanceDestination = "remote-control" | "always-on" | "private-networking" | "storage";
+export type PerformanceDestination = "remote-control" | "always-on" | "private-networking" | "performance-settings" | "storage";
 export const openPerformanceDestination = (destination: PerformanceDestination) =>
   requiredInvoke<void>("open_performance_destination", { destination });
 

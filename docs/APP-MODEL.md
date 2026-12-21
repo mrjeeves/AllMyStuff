@@ -20,23 +20,32 @@ only watches a video needs access to the service. They do not need a mount
 of the media library, the Exports folder or access to the rest of the PC.
 The server’s own access to media stays on the server.
 
-If the owner chooses **Install the client, use my server**, the recipient
+If the owner chooses **Connect to my server**, the recipient
 gets the client description and a reference to that service. The owner
-keeps the server and its data. **Install a copy** leaves the recipient to
-choose a server and any folders. **Use mine** opens the hosted interface
+keeps the server and its data. **Send a separate copy** leaves the recipient to
+choose a server and any folders. **Use my hosted app** opens the hosted interface
 when the app offers one.
+
+## Who can share the app
+
+Distribution comes first. A private app stays with its creating fleet and
+the fleets it invites directly. A public app can circulate. Recipients of
+a connected public app can pass on the original connection details while the
+host keeps control of access and capacity. The sharing rule is independent
+of how the app connects. See [Public and Private apps](APPS.md#public-and-private-apps).
 
 ## Four choices in Create
 
-Ask **What opens on this device?** and **Does it need a server?** The
-answers give four starting points.
+In **Basics**, choose a browser app or desktop program. **Source** asks
+where the web app runs or whether the program needs a server. Those two
+answers determine the client and service requirements.
 
 | App kind | What opens on this device | What AMS connects it to |
 | --- | --- | --- |
-| Browser | A web interface or an interface rendered by AMS | No separate app server required. A shared checklist can use fleet sync directly. |
-| Binary | A native application registered on this device | No separate app server required. A local editor can optionally open a shared project. |
-| Browser client + binary server | A web UI or an AMS-rendered client | A specific server, such as the media service on the studio PC |
-| Binary client + binary server | An approved native client | A compatible server, such as that same media service |
+| Website | A web interface or an interface rendered by AMS | No separate app server required. A shared checklist can use fleet sync directly. |
+| Desktop program | A native application registered on this device | No separate app server required. A local editor can optionally open a shared project. |
+| Web app on a server | A web UI or an AMS-rendered client | A specific server, such as the media service on the studio PC |
+| Desktop program with a server | An approved native client | A compatible server, such as that same media service |
 
 These are **ways to run an app**. One app may offer more than one. Store the
 available clients and server requirement separately so adding a web client
@@ -44,13 +53,16 @@ to a native app does not create a second app, duplicate its data or change
 the owner of its server. A device can remember its preferred compatible
 client. If none is available, show what is missing.
 
-Select one existing service on the host. The two clients must understand
-that same endpoint. Choose an optional folder from existing Files shares.
-The share stays independent of the service. The owner can review each
-resource separately before sending the invitation.
+Select a primary service on the host. Both clients must understand that
+endpoint. Use **Connect** to attach additional
+services, mapped folders and companion apps. A separate optional folder
+can also provide a shortcut to Files.
+The share stays independent of the service. A single sender review can
+add the requested grants to an identified fleet using the existing Sharing controls.
+Separate hosts save independently. Recipients approve local use in their own
+install window.
 
-A checklist, chat room or media library is a **template**. A template can
-preselect a client and describe what it needs. A browser client can be a
+Checklists and chat rooms are built-in tools. A browser client can be a
 complete app with no app-specific executable or downloaded script. Opening
 an existing website is a different trust decision from rendering a constrained
 AMS form. A native AMS window around a form does not turn it into a binary app.
@@ -100,7 +112,8 @@ become the next program AMS launches just because the filename matches.
    tile must leave the server, files and other users’ access intact.
 
 Fleet apps can inherit existing routes and grants. A Public app might instead
-join peers by number through a coordinator. Having that coordinator does not
+join peers by number through the built-in MyOwnMesh venue or a custom
+coordinator. Having that coordinator does not
 make it the app’s data server. Hub, Ring and Full Mesh apply when an app
 actually forms a peer network. A client connecting to one service needs no
 topology picker.
@@ -108,20 +121,30 @@ topology picker.
 ## Implementation boundaries
 
 The v1 connection view supports all four combinations. The example checklist,
-service draft and Public room continue to work. A service connection resolves
-one TCP endpoint. Protocol conversion and provisioning a new server are
-outside this format. Websites open in the external browser. A native program
+service draft and Public room continue to work. Each service connection resolves
+one TCP endpoint. A setup can coordinate multiple existing services and
+drives, offer required and optional companion apps and wait for an explicit
+handoff to external software. See the [Resolve Studio walkthrough](APPS.md#prepare-davinci-resolve-for-a-studio)
+for how to share a client and handle a service recommendation. Protocol conversion and provisioning a new server are
+outside this format. A ready website opens in a sandboxed frame by default.
+The app or the device can prefer the external browser. Native Linux and
+Android use the system browser for isolation. A native program
 is chosen through the desktop picker, pinned by file digest and started only
 by explicit action. The user may need to configure the endpoint in an older
 client that does not read the AMS environment variables.
 
 A folder reference opens an existing share through Files. There is no file
-API for external programs and no automatic mounting. A native drive mapping
+API for external programs. An approved drive can be mapped on opening
+the app if the recipient enables it. A native drive mapping
 is an OS resource visible outside AMS. Review its actual permissions in
 Sharing and remove the mapping in Files when finished.
 
-Chat transports the invitation as data. Links can select only a declared
-route of an installed app. The final action remains with the recipient.
-An ID matches the installed definition but does not prove who published it.
+Chat transports the invitation as data. An optional `link` must name the
+included app and a route it declares. AMS keeps the destination out of
+fleet records and local permission grants. The final action remains with
+the recipient. Reopening a card checks the definition and connections.
+An ID alone does not prove who published it.
 The browser workspace can check remote HTTP services, but lacks the native
 listener needed to map a private service to a local browser address.
+Self-contained HTTP apps can opt into the [bounded page reader](APPS.md#where-a-web-app-opens).
+The installed app’s service approval and the host’s share must both be active.

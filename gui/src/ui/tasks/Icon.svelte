@@ -1,6 +1,16 @@
 <script lang="ts">
   let { name, size = 18 }: { name: string; size?: number } = $props();
   const paths: Record<string, string> = {
+    film: "M3 9h18v10q0 2-2 2H5q-2 0-2-2z M3 9 2 5l18-3 1 4L3 9 M7 4l3 4m3-5 3 4 M10 12l5 3-5 3z",
+    music: "M9 17V5l12-3v12M9 9l12-3 M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0 M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0",
+    brush: "M9 14 19 3q2-2 3 1L12 17M3 21q3-1 2-4c0-4 7-4 7 0 0 3-4 5-9 4z",
+    game: "M8 6h8q4 0 5 5l1 6q0 5-6-1H8q-6 6-6 1l1-6q1-5 5-5z M6 11h4M8 9v4m7-1h.1m2.9-2h.1",
+    server: "M3 4h18v6H3zM3 14h18v6H3zM6 7h2m-2 10h2",
+    code: "M7 6l-5 6 5 6m10-12 5 6-5 6M14 3l-4 18",
+    calendar:"M3 5h18v16H3z M3 10h18M8 3v4m8-4v4m-9 7h1m3 0h1m3 0h1m-9 3h1m3 0h1",
+    book:"M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14",
+    bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
+    cube:"M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5m-9 5v10",
     shield: "M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5z M8.5 11.5l2.5 2.5 5-5",
     always: "M12 12C9 7 8 6 6 6a5 5 0 0 0 0 12c2 0 3-1 6-6s4-6 6-6a5 5 0 0 1 0 12c-2 0-3-1-6-6",
     leave: "M10 4H4v16h6m0-8h11m-5-5 5 5-5 5",
@@ -28,6 +38,7 @@
     Drives: "M2 13l4-9h12l4 9v7H2z M2 13h20M6 16h2m3 0h1",
     back: "M15 5l-7 7 7 7",
     up: "M12 20V4m-7 7 7-7 7 7",
+    recent: "M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3.5 2",
     refresh: "M20 10a8 8 0 1 0-.8 6 M20 4v6h-6",
     popout: "M13 4h7v7m0-7-9 9m-2-8H4v15h15v-5",
     list: "M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13",

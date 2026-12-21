@@ -59,7 +59,6 @@
   </div>
 {/snippet}
 
-<h2>Performance</h2>
 <div class="preferences">
   <fieldset disabled={!performancePreferences.samplingReady}>
     <legend>Shared sampling interval (seconds)</legend>
@@ -105,7 +104,6 @@
 </div>
 
 <style>
-  h2 { margin: 0 0 0.75rem; }
   .preferences { display: grid; gap: 0.85rem; }
   fieldset { display: grid; gap: 0.45rem; min-width: 0; margin: 0; padding: 0.55rem 0.75rem 0.65rem; border: 1px solid var(--line); border-radius: var(--r-sm); }
   legend { padding: 0 0.3rem; font-weight: 650; }

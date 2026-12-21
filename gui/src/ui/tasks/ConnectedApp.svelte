@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
   import { onDestroy, untrack } from "svelte";
-  import { localClient, type AppProgram } from "../../tauri";
+  import { localClient, openExternal, isTauri, type AppProgram } from "../../tauri";
   import { app } from "../../store.svelte";
-  import { isMobile, isTauri, openExternal } from "../../tauri";
+  import { externalBrowser, prefersNative, webAddress } from "../../user-app-launch";
+  import Icon from "./Icon.svelte";
   import { appOptions } from "../../app-options.svelte";
   import {
     appKey,
@@ -14,15 +16,19 @@
     readLink,
     type Installation,
   } from "../../fleet-apps";
-  import { serviceEndpoint, type AppSurface } from "../../app-host";
+  import { serviceReadiness, canChooseProgram, clientRestriction } from "../../app-readiness";
+  import { resolveAppService, serviceEndpoint, type AppSurface } from "../../app-host";
   import { folderFor, sharedFolders } from "../../app-folders";
   import type { AppLibrary } from "../../app-library.svelte";
   import type { Permission } from "../../app-permissions";
   import type { Item } from "./catalog";
+  import { additionalServices, preparation, prepared } from "../../app-preparation";
+  import AppPreparation from "./AppPreparation.svelte";
   import AppIcon from "./AppIcon.svelte";
   import SendApp from "./SendApp.svelte";
   let {
     record,
+    back,
     library,
     resources,
     surface,
@@ -34,6 +40,7 @@
     key,
   }: {
     record: Installation;
+    back?: () => void;
     library: AppLibrary;
     resources: Item[];
     surface: AppSurface;
@@ -47,14 +54,19 @@
 
   const def = $derived(record.app);
   const client = $derived(def.client!);
-  const desktop = isTauri() && !isMobile();
-  const native = $derived(
-    offersBinary(record) &&
-      (!offersBrowser(record) || (desktop && appOptions.get(appKey(def.id), "native", client.kind === "binary")))
-  );
+  const desktop = canChooseProgram;
+  const native = $derived(prefersNative(record));
+  let suggestion = $state("");
+  const ready = $derived(prepared(preparation(record, resources, library.installed, permitted)));
+  const method = $derived(def.setup?.launch === "service" ? suggestion : (def.setup?.launch ?? "client"));
+  const restriction = $derived(clientRestriction(record));
+  const canLaunch = $derived(!restriction && ready && method === "client");
   const service = $derived(surface.kind === "service" ? surface.service : undefined);
   const endpoint = $derived(service ? serviceEndpoint(record, resources) : undefined);
-  const website = $derived(client.url ?? (endpoint && endpoint.scheme !== "tcp" ? endpoint.address : ""));
+  const website = $derived(canLaunch ? webAddress(record, resources, permitted("service.use"), link) : undefined);
+  $effect(() => {
+    if (!ready) suggestion = "";
+  });
   const path = $derived(link ? readLink(link, def)?.path : undefined);
   const folder = $derived(record.folder && permitted("folder.use") ? folderFor(record.folder) : undefined);
   const own = $derived(
@@ -63,6 +75,69 @@
       app.isMyDevice(record.folder.host) &&
       sharedFolders().find((f) => f.ref.id === record.folder?.id && f.ref.host === record.folder.host)
   );
+  // Browser-only fleets can receive a self-contained app over the approved
+  // HTTP service. Do not subscribe the request to unrelated catalog updates.
+  const pageHost = $derived.by(() => {
+    if (
+      !canLaunch ||
+      !app.browserWorkspace ||
+      isTauri() ||
+      !app.webSites ||
+      native ||
+      !acceptsServicePage(client) ||
+      !service ||
+      !record.binding ||
+      (link && !path)
+    )
+      return;
+    const target = resolveAppService(record, resources);
+    return target?.live && target.site?.scheme === "http" ? record.binding.host : undefined;
+  });
+  let remotePage = $state(""),
+    pageProblem = $state(""),
+    attempt = $state(0);
+  $effect(() => {
+    const host = pageHost;
+    void attempt;
+    remotePage = pageProblem = "";
+    if (!host) return;
+    const controller = new AbortController();
+    untrack(() => {
+      const target = resolveAppService(record, resources);
+      if (!target?.site || !app.webSites) return;
+      void app.webSites
+        .read(host, target.site, "home", controller.signal, def.id)
+        .then((result) => {
+          if (
+            controller.signal.aborted ||
+            pageHost !== host ||
+            !library.ready ||
+            !library.installed.includes(record)
+          )
+            return;
+          if (!result.page) throw Error("This service did not return an app.");
+          remotePage = result.page + (path ? "#" + path : "");
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) pageProblem = String(error);
+        });
+    });
+    return () => controller.abort();
+  });
+  const frame = $derived(
+    !native && library.ready && library.installed.includes(record)
+      ? pageHost
+        ? remotePage
+        : !externalBrowser(record)
+          ? website
+          : undefined
+      : undefined
+  );
+  // Settings uses the workspace overlay. Leave the top layer before it opens.
+  let controls = $state<HTMLElement>();
+  $effect(() => {
+    if (app.settingsOpen) controls?.hidePopover?.();
+  });
   const controller = new AbortController();
   onDestroy(() => controller.abort());
   let program = $state.raw<AppProgram | null>(null);
@@ -72,7 +147,7 @@
   let route = $state(untrack(() => path?.split("/")[0] ?? "")),
     item = $state(untrack(() => path?.split("/")[1] ?? ""));
   const url = $derived(appLink(def, route || client.routes?.[0] || "", item));
-  const allowed = $derived(desktop && permitted("binary.launch"));
+  const allowed = $derived(canLaunch && desktop && permitted("binary.launch"));
   $effect(() => {
     const subject = key;
     let cancelled = false;
@@ -105,7 +180,7 @@
   }
   function local(action: "choose" | "launch" | "forget") {
     return run(async () => {
-      if (!desktop || !permitted("binary.launch")) throw Error("Local program access is off.");
+      if (!canLaunch || !desktop || !permitted("binary.launch")) throw Error("Local program access is off.");
       const current = client.server && permitted("service.use") ? serviceEndpoint(record, resources) : undefined;
       if (
         action === "launch" &&
@@ -118,6 +193,7 @@
         expected: program?.digest,
         port: current?.port,
         scheme: current?.scheme,
+        services: action === "launch" ? additionalServices(record, resources, permitted) : undefined,
         route: path,
       });
       if (action === "forget" || result) program = result;
@@ -126,14 +202,9 @@
   }
   function openBrowser() {
     return run(async () => {
-      if (
-        !offersBrowser(record) ||
-        !website ||
-        (link && !path) ||
-        (client.server && (!permitted("service.use") || serviceEndpoint(record, resources)?.address !== website))
-      )
+      if (!website || webAddress(record, resources, permitted("service.use"), link) !== website)
         throw Error("Check the website and service access.");
-      await openExternal(website + (path ? "#" + path : ""));
+      await openExternal(website);
     });
   }
   function openFolder() {
@@ -146,141 +217,327 @@
   }
 </script>
 
-<div class="connection">
-  <header>
-    <AppIcon id={native ? "binary" : "browser"} size={48} />
-    <div>
-      <h2>{def.name}</h2>
-      <small>{clientTitle(client)}</small>
+<div class="app-frame">
+  <div class="web-bar">
+    {#if back}<button class="btn small" onclick={back}><Icon name="back" size={16} /> Back</button>{/if}
+    <div class="title">
+      <strong>{def.name}</strong>
+      {#if path}<small>{path}</small>{:else if client.url}<small>{new URL(client.url).hostname}</small>{/if}
     </div>
-    {@render settings()}
-  </header>
-  {#each ["fleet.name", "device.name"] as field}
-    {@const value = identity(field as "fleet.name" | "device.name")}
-    {#if value}<p>{value}</p>{/if}
-  {/each}
-  {#if link}<p class="path">From Chat · {path ?? "This app doesn’t support that link."}</p>{/if}
-  {#if client.server}
-    <section>
-      <div class="row">
-        <strong>{service ? service.title : "Server"}</strong>
-        <button class="btn small" onclick={() => app.openTask("sites")}>Services ↗</button>
-      </div>
-      {#if service}
-        <p>{service.detail} · {service.status}</p>
-        {#if endpoint}<code>{endpoint.address}</code>
-        {:else if service.action}
-          <button
-            class="btn"
-            disabled={busy}
-            onclick={() =>
-              run(async () => {
-                if (service) status = await service.use(controller.signal);
-              })}>{service.action}</button
-          >
-        {/if}
-      {:else if !record.binding}<p>Choose a server in Manage apps.</p>
-      {:else if !permitted("service.use")}<p>Service access is off on this device.</p>
-      {:else}<p>The server is unavailable. Check its service grant in Sharing.</p>{/if}
-    </section>
-  {/if}
-  <section>
-    {#if offersBrowser(record) && offersBinary(record) && desktop}
-      <div class="buttons">
-        {#each ["Browser", "Native client"] as name, i}
-          <button
-            class="btn small"
-            aria-pressed={native === !!i}
-            class:primary={native === !!i}
-            onclick={() => appOptions.set(appKey(def.id), "native", !!i)}>{name}</button
-          >
-        {/each}
-      </div>
-    {/if}
-    {#if native}
-      <strong>{client.program}</strong>
-      {#if !desktop}<p>Use AllMyStuff on a computer to choose and run this program.</p>
-      {:else if !allowed}<p>Local program access is off.</p>
-      {:else}
-        <p>Choose a trusted program on this computer. It runs with your account’s access.</p>
-        {#if program}<code>{program.path}</code>{/if}
-        <div class="buttons">
-          <button class="btn" disabled={busy} onclick={() => local("choose")}
-            >{program ? "Change program" : "Choose program"}</button
-          >
-          {#if program}
-            <button class="btn" disabled={busy} onclick={() => local("forget")}>Forget</button>
-            <button
-              class="btn primary"
-              disabled={busy || (client.server && !endpoint) || !!(link && !path)}
-              onclick={() => local("launch")}>Launch program</button
-            >
-          {/if}
-        </div>
-      {/if}
-    {:else}
-      <strong>Browser</strong>
-      {#if website}
-        <p>{website}{path ? "#" + path : ""}</p>
-        <button class="btn primary" disabled={busy || !!(link && !path)} onclick={openBrowser}
-          >Open in browser ↗</button
-        >
-      {:else}<p>
-          {app.browserWorkspace
-            ? "Use the desktop app to map this service and open its web interface."
-            : "Connect an HTTP or HTTPS service to open the web interface."}
-        </p>{/if}
-    {/if}
-  </section>
-  {#if record.folder}
-    <section>
-      <div class="row">
-        <strong>{folder?.folder.label ?? (own ? own.label : "Shared folder")}</strong><button
-          class="btn small"
-          onclick={() => app.openTask("files", "Drives")}>Files &amp; drives ↗</button
-        >
-      </div>
-      {#if folder}
-        <button class="btn" disabled={busy || !folder.node.online} onclick={openFolder}
-          >{app.browserWorkspace ? "Open folder" : "Map shared folder"}</button
-        >
-      {:else if own}<p>Hosted by your fleet. Manage recipients in Sharing.</p>
-      {:else}<p>
-          {permitted("folder.use") ? "Waiting for a matching folder grant in Sharing." : "Folder access is off."}
-        </p>{/if}
-    </section>
-  {/if}
-  {@render children()}
-  {#if client.routes}
-    <section>
-      <strong>Share a link</strong>
-      <div class="buttons">
-        <select
-          aria-label="Link type"
-          value={route || client.routes[0]}
-          onchange={(e) => (route = e.currentTarget.value)}
-          >{#each client.routes as name}<option value={name}>{name}</option>{/each}</select
-        >
-        <input aria-label="Item ID" placeholder="Item ID (optional)" maxlength="80" bind:value={item} />
-      </div>
-      <code>{url || "Use letters, numbers, dashes or underscores."}</code>
+    {#if frame && website}
       <button
         class="btn small"
-        disabled={!url || busy}
-        onclick={() =>
-          run(async () => {
-            await navigator.clipboard.writeText(url);
-            status = "Link copied";
-          })}>Copy link</button
+        title="Open in browser"
+        aria-label="Open in browser ↗"
+        onclick={openBrowser}
+        disabled={busy}>Browser ↗</button
       >
-      <SendApp message={url} />
-    </section>
-  {/if}
-  {#if problem}<p role="alert">{problem}</p>{/if}
-  {#if status}<p role="status">{status}</p>{/if}
+    {/if}
+    {#if frame || pageHost}
+      <button
+        class="btn small controls"
+        title="App controls"
+        aria-label="App controls"
+        popovertarget="app-controls"><Icon name="menu" size={18} /></button
+      >
+    {/if}
+  </div>
+  {#if restriction}
+    <div class="setup">
+      <div class="connection">
+        <p role="status">{restriction}</p>
+        {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
+        {#if path}<p>From Chat · {path}</p>{/if}
+        {@render settings()}
+      </div>
+    </div>
+  {:else if frame || pageHost}
+    {#if frame}
+      {#key frame}
+        <iframe
+          title={def.name}
+          sandbox="allow-scripts"
+          referrerpolicy="no-referrer"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; payment 'none'; fullscreen 'none'"
+          src={frame}
+        ></iframe>
+      {/key}
+    {:else if pageProblem}
+      <div class="loading">
+        <p role="alert">{pageProblem}</p>
+        <button class="btn" onclick={() => attempt++}>Try again</button>
+      </div>
+    {:else}<div class="loading" role="status">Opening {def.name}…</div>{/if}
+    <div id="app-controls" popover="auto" bind:this={controls}>
+      <button
+        class="btn small close"
+        aria-label="Close controls"
+        popovertarget="app-controls"
+        popovertargetaction="hide">×</button
+      >
+      {@render details()}
+    </div>
+  {:else}<div class="setup">{@render details()}</div>{/if}
 </div>
 
+{#snippet details()}
+  <div class="connection">
+    <header>
+      <AppIcon id={appIcon(def)} size={48} />
+      <div>
+        {#if frame || pageHost}<h2>{def.name}</h2>{/if}
+        <small>{clientTitle(client)}</small>
+      </div>
+      {@render settings()}
+    </header>
+    {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
+    {#each ["fleet.name", "device.name"] as field}
+      {@const value = identity(field as "fleet.name" | "device.name")}
+      {#if value}<p>{value}</p>{/if}
+    {/each}
+    {#if link}<p class="path">From Chat · {path ?? "This app doesn’t support that link."}</p>{/if}
+    {#if def.setup}
+      <AppPreparation {record} {library} {resources} {permitted} bind:suggestion />
+    {/if}
+    {#if client.server && !def.setup}
+      <section>
+        <div class="row">
+          <strong>{service ? service.title : "Server"}</strong>
+          <button class="btn small" onclick={() => app.openTask("sites")}>Services ↗</button>
+        </div>
+        {#if service}
+          <p>{service.detail} · {service.status}</p>
+          {#if endpoint}<code>{endpoint.address}</code>
+          {:else if service.action}
+            <button
+              class="btn"
+              disabled={busy}
+              onclick={() =>
+                run(async () => {
+                  if (service) status = await service.use(controller.signal);
+                })}>{service.action}</button
+            >
+          {/if}
+        {:else if !record.binding}<p>Choose a server in App settings.</p>
+        {:else if !permitted("service.use")}<p>Service access is off on this device.</p>
+        {:else}<p>
+            {serviceReadiness(record, resources)}. Check Services or ask the host to review Sharing.
+          </p>{/if}
+      </section>
+    {/if}
+    {#if canLaunch}
+      <section>
+        {#if offersBrowser(record) && offersBinary(record) && desktop}
+          <div class="buttons">
+            {#each ["Website", "Desktop program"] as name, i}
+              <button
+                class="btn small"
+                aria-pressed={native === !!i}
+                class:primary={native === !!i}
+                onclick={() => appOptions.set(appKey(def.id), "native", !!i)}>{name}</button
+              >
+            {/each}
+          </div>
+        {/if}
+        {#if native}
+          <div class="row">
+            <strong>{client.program}</strong>
+            {#if allowed && status === "Program launched"}<span role="status">{status}</span>{/if}
+          </div>
+          {#if !desktop}<p>Open {client.program} yourself, or use desktop AMS to choose and launch it.</p>
+          {:else if !allowed}<p>Local program access is off.</p>
+          {:else}
+            <p>
+              {program
+                ? "Check the file below before you launch. It runs with your account’s access."
+                : "Choose your installed copy of " + client.program + ". AMS will remember it on this computer."}
+            </p>
+            {#if program}<code>{program.path}</code>{/if}
+            <div class="buttons">
+              <button class="btn" class:primary={!program} disabled={busy} onclick={() => local("choose")}
+                >{program ? "Change program" : "Choose program"}</button
+              >
+              {#if program}
+                <button class="btn" disabled={busy} onclick={() => local("forget")}>Forget</button>
+                <button
+                  class="btn primary"
+                  disabled={busy || (client.server && !endpoint) || !!(link && !path)}
+                  onclick={() => local("launch")}
+                  >{def.setup ? "Launch " + client.program : "Launch program"}</button
+                >
+              {/if}
+            </div>
+          {/if}
+        {:else}
+          <strong>Browser</strong>
+          {#if pageHost}
+            <p>Opened through the shared service. No local port is needed.</p>
+          {:else if website}
+            <p>{website}</p>
+            <button class="btn primary" disabled={busy || !!(link && !path)} onclick={openBrowser}
+              >Open in browser ↗</button
+            >
+          {:else}<p>
+              {app.browserWorkspace
+                ? "Use the desktop app to map this service and open its web interface."
+                : "Connect an HTTP or HTTPS service to open the web interface."}
+            </p>{/if}
+        {/if}
+      </section>
+    {/if}
+    {#if record.folder}
+      <section>
+        <div class="row">
+          <strong>{folder?.folder.label ?? (own ? own.label : "Shared folder")}</strong><button
+            class="btn small"
+            onclick={() => app.openTask("files", "Drives")}>Files &amp; drives ↗</button
+          >
+        </div>
+        {#if folder}
+          <button class="btn" disabled={busy || !folder.node.online} onclick={openFolder}
+            >{app.browserWorkspace ? "Open folder" : "Map shared folder"}</button
+          >
+        {:else if own}<p>Hosted by your fleet. Manage recipients in Sharing.</p>
+        {:else}<p>
+            {permitted("folder.use")
+              ? "Waiting for a matching folder grant in Sharing."
+              : "Folder access is off."}
+          </p>{/if}
+      </section>
+    {/if}
+    {@render children()}
+    {#if client.routes && mayShare(record)}
+      <section>
+        <strong>Share a link</strong>
+        <div class="buttons">
+          <select
+            aria-label="Link type"
+            value={route || client.routes[0]}
+            onchange={(e) => (route = e.currentTarget.value)}
+            >{#each client.routes as name}<option value={name}>{name}</option>{/each}</select
+          >
+          <input aria-label="Item ID" placeholder="Item ID (optional)" maxlength="80" bind:value={item} />
+        </div>
+        {#if def.visibility === "public"}<code>{url || "Use letters, numbers, dashes or underscores."}</code>
+          <button
+            class="btn small"
+            disabled={!url || busy}
+            onclick={() =>
+              run(async () => {
+                await navigator.clipboard.writeText(url);
+                status = "Link copied";
+              })}>Copy link</button
+          >
+        {/if}
+        <button
+          class="btn primary"
+          disabled={!url || busy}
+          onclick={() => app.openTask("apps", "share-link", url)}>Share app at this link</button
+        >
+        {#if def.visibility === "public"}<details>
+            <summary>Send link only</summary><SendApp message={url} />
+          </details>{/if}
+      </section>
+    {/if}
+    {#if problem}<p role="alert">{problem}</p>{/if}
+    {#if status && status !== "Program launched"}<p role="status">{status}</p>{/if}
+  </div>
+{/snippet}
+
 <style>
+  .app-frame {
+    height: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .web-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex: none;
+    background: var(--surface);
+    padding: calc(0.5rem + var(--safe-top, 0px)) 0.8rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .web-bar button {
+    min-height: 2.55rem;
+    flex: none;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+  }
+  .title strong,
+  .title small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.24;
+  }
+  .title strong {
+    font-size: 1.05rem;
+  }
+  .title small {
+    font-size: 0.84em;
+  }
+  .web-bar .controls {
+    width: 2.55rem;
+    padding: 0;
+    display: grid;
+    place-items: center;
+  }
+  .setup,
+  iframe {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+  }
+  .setup {
+    overflow: auto;
+  }
+  iframe {
+    display: block;
+    background: var(--bg);
+  }
+  .loading {
+    margin: auto;
+    padding: 1.5rem;
+    text-align: center;
+  }
+  #app-controls {
+    margin: auto;
+    max-height: 90dvh;
+    width: min(35rem, 94vw);
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    padding: 0;
+    border-radius: 1.2em;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  #app-controls::backdrop {
+    background: #060315aa;
+  }
+  .close {
+    float: right;
+    margin: 0.9rem 0.9rem 0.45rem 0.35rem;
+  }
+  #app-controls section {
+    background: var(--bg);
+  }
+  @container tasks (width<375px) {
+    .web-bar {
+      gap: 0.35rem;
+      padding-inline: 0.45rem;
+    }
+    .web-bar button {
+      font-size: 0.8rem;
+    }
+  }
   .connection {
     max-width: 42rem;
     margin: 0 auto;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { app } from "../../store.svelte";
+  import { appIcon } from "../../fleet-apps";
   import { onDestroy, untrack, type Snippet } from "svelte";
   import type { AppSurface } from "../../app-host";
   import type { Installation } from "../../fleet-apps";
@@ -10,12 +12,14 @@
     surface,
     details,
     serviceRequest,
+    serviceReady,
     settings,
   }: {
     record: Installation;
     surface: AppSurface;
     details: Snippet;
     serviceRequest: Snippet;
+    serviceReady: boolean;
     settings: Snippet;
   } = $props();
   const def = $derived(record.app);
@@ -28,10 +32,10 @@
   const abort = new AbortController();
   onDestroy(() => abort.abort());
   $effect(() => {
-    if (!surface.service) preview = "";
+    if (!serviceReady || !surface.service) preview = "";
   });
   async function useService() {
-    if (!surface.service || !surface.service.action || busy) return;
+    if (!serviceReady || !surface.service || !surface.service.action || busy) return;
     busy = true;
     error = "";
     try {
@@ -76,9 +80,9 @@
 
 <div class="work">
   <header>
-    <AppIcon id={def.view} size={42} />
+    <AppIcon id={appIcon(def)} size={42} />
     <div>
-      <h1>{def.name}</h1>
+      {#if app.appWindow}<h1>{def.name}</h1>{/if}
       <small>{def.description}</small>
     </div>
     {@render settings()}
@@ -120,7 +124,7 @@
     {:else}<p>Your fleet’s list is empty.</p>{/each}
   {:else if surface.kind === "room"}
     <AppRoom {record} startRoom={surface.start} />
-  {:else}
+  {:else if serviceReady}
     {#if surface.draft}
       <label
         >Draft on this device
@@ -147,7 +151,7 @@
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
     {:else}
-      <p>In Apps, open the menu beside the pager and choose Manage apps to select a service.</p>
+      <p>Open App settings to choose a service.</p>
     {/if}
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}

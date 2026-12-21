@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appIcon } from "../../fleet-apps";
   // AMS owns the review and the ledger. The view only sees the capabilities
   // allowed for this installation on the current device.
   import { onMount, untrack } from "svelte";
@@ -15,20 +16,25 @@
     type Permission,
     type ReviewRow,
   } from "../../app-permissions";
+  import { canChooseProgram } from "../../app-readiness";
   import { appSurface } from "../../app-host";
   import type { AppLibrary } from "../../app-library.svelte";
   import { appKey, type Installation } from "../../fleet-apps";
   import type { Item } from "./catalog";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import { preparation, prepared } from "../../app-preparation";
+  import AppPreparation from "./AppPreparation.svelte";
   import ConnectedApp from "./ConnectedApp.svelte";
   import UserApp from "./UserApp.svelte";
   let {
     record,
+    back,
     library,
     resources,
     link,
-  }: { link?: string; record: Installation; library: AppLibrary; resources: Item[] } = $props();
+  }: { back?: () => void; link?: string; record: Installation; library: AppLibrary; resources: Item[] } =
+    $props();
   const def = $derived(record.app);
   const key = $derived(subject(record, app.localId, app.fleetNetworkId));
   const firstSession = untrack(() => permissions.takeFirstSession(key));
@@ -50,11 +56,22 @@
     const value = p === "fleet.name" ? app.fleetName : app.localNode?.label;
     return value?.trim() || "No name set";
   }
+  let suggestion = $state("");
+  const ready = $derived(!def.client && prepared(preparation(record, resources, library.installed, permitted)));
+  const serviceReady = $derived(
+    ready && (!def.setup || def.setup.launch === "client" || suggestion === "client")
+  );
+  $effect(() => {
+    if (!ready) suggestion = "";
+  });
   const surface = $derived(appSurface(library, record, () => resources, permitted));
 
   const requests = $derived(
     appRequests(record, !!app.fleetNetworkId).filter(
-      (p) => access(p) === "ask" && (p !== "service.use" || (surface.kind === "service" && surface.available))
+      (p) =>
+        access(p) === "ask" &&
+        (p !== "binary.launch" || canChooseProgram) &&
+        (p !== "service.use" || (surface.kind === "service" && surface.available))
     )
   );
   function review() {
@@ -96,8 +113,8 @@
 {#if needed && !permitted(needed)}
   <div class="gate">
     <div class="intro">
-      <AppIcon id={def.view} size={42} />
-      <h2>{def.name}</h2>
+      <AppIcon id={appIcon(def)} size={42} />
+      {#if !back || def.client}<h2>{def.name}</h2>{/if}
       {@render settings()}
     </div>
     <p>{permissionReason(record, needed)}</p>
@@ -105,16 +122,17 @@
     {:else}{@render reviewButton()}{/if}
   </div>
 {:else if def.client}
-  <ConnectedApp {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
+  <ConnectedApp {back} {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
     {#if requests.length}{@render reviewButton()}{/if}
   </ConnectedApp>
 {:else}
-  <UserApp {record} {surface} {settings}>
+  <UserApp {serviceReady} {record} {surface} {settings}>
     {#snippet serviceRequest()}
       {#if access("service.use") === "deny"}<span>{labels["service.use"]} blocked.</span>
       {:else}{@render reviewButton()}{/if}
     {/snippet}
     {#snippet details()}
+      {#if def.setup}<AppPreparation {record} {library} {resources} {permitted} bind:suggestion />{/if}
       {#each optional as field}
         {#if def.requests[field] && access(field) !== "ask"}
           <div class="field">
@@ -126,7 +144,7 @@
           </div>
         {/if}
       {/each}
-      {#if requests.length && !requests.includes("service.use")}
+      {#if requests.length && (!serviceReady || !requests.includes("service.use"))}
         <div class="field">{@render reviewButton()}</div>
       {/if}
     {/snippet}

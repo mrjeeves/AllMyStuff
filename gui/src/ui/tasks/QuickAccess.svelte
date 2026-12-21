@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import {appIcon} from "../../fleet-apps";
+  import { onMount, tick, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
-  import { board, layouts, overviewKey, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
+  import { isBuiltIn } from "../../task-navigation";
+  import { layouts, overviewKey, readBoard, starterKeys, type Shortcut } from "../../quick-access";
   import { notifications as alerts } from "../../notifications.svelte";
   import { browserPush } from "../../browser/browser-push.svelte";
   import { notificationStatus, supportsPush } from "../../browser/browser-notifications";
@@ -11,6 +13,8 @@
   import { useSupportNumber } from "../../support-number.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import PerformancePreview from "../PerformancePreview.svelte";
+  import AppStatus from "./AppStatus.svelte";
+  import RecentWidget from "./RecentWidget.svelte";
   import SupportNumberTile from "../SupportNumberTile.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
   import AppIcon from "./AppIcon.svelte";
@@ -18,28 +22,56 @@
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Displays from "./Displays.svelte";
 
-  let { items, resolve, go, performanceMonitor, query = $bindable("") }: {
+  import { importWidgets, readWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
+  let { children, items, resolve, go, recentItems, clearRecent, performanceMonitor, query = $bindable("") }: {
+    children: Snippet<[WidgetBoard]>;
     performanceMonitor: PerformanceMonitor;
+    recentItems: Item[];
+    clearRecent: () => void;
     resolve: (key: string) => Item | undefined;
     items: Item[]; go: (item: Item, direct: boolean, source?: string) => void; query?: string;
   } = $props();
 
+  const status: Item = {
+    key:"feature:app-status",title:"App Status",kind:"Tasks",page:"home",filter:"",icon:"performance",
+    detail:"Updates, devices ready to claim, Always On and Agents",
+  };
+  const recent: Item = {
+    key:"feature:recent",title:"Recent",kind:"Tasks",page:"home",filter:"",icon:"recent",
+    detail:"Apps, devices and files you opened on this device",
+  };
+  const widgets = [status, recent];
+  const widgetItem = (key: string) => widgets.find(item => item.key === key) ?? resolve(key);
+  let hiddenPins = $state.raw<Widget[]>([]);
   function load() {
-    try { return readBoard(localStorage); } catch { return null; }
+    try {
+      const pins = readWidgets(localStorage.getItem(widgetKey));
+      if (pins) return pins;
+      const old = readBoard(localStorage);
+      if (localStorage.getItem("allmystuff.home.widgetsHidden") === "true") {
+        if (old) hiddenPins = importWidgets(old, layouts[old.layout]);
+        return [];
+      }
+      if (old) return importWidgets(old, layouts[old.layout]);
+    } catch { /* Use defaults until storage is available. */ }
+    return null;
   }
-  let saved = $state<Board | null>(load());
-  let draft = $state<Board | null>(null);
-  let picking = $state<number | null>(null);
-  let swapping = $state<number | null>(null);
+  let saved = $state.raw<Widget[] | null>(load());
+  const pins = $derived(saved ?? starterKeys.flatMap((key,index): Widget[]=>{
+    const item = widgetItem(key);
+    return item ? [{
+      id:"slot-"+index, pin:{key,title:item.title}, size:"small",
+      page:0,row:0,column:index * 2,
+    }] : [];
+  }));
+  let dialog: HTMLDialogElement;
+  let editing = $state<Widget | null>(null);
+  let draft = $state<Widget | null>(null);
+  let place: ((widget: Widget) => void) | undefined = $state();
   let filter = $state("All");
   let search = $state("");
   let limit = $state(50);
   let field = $state<HTMLInputElement>();
-  const choices = Object.keys(layouts) as Layout[];
-  const current = $derived(draft ?? saved ?? board("Spotlight", starterKeys.map(key => {
-    const item = resolve(key);
-    return item ? { key, title: item.title } : null;
-  })));
   const desktop = isTauri() && !isMobile();
   const canPickFolder = desktop;
   const availability = $derived(alwaysOnStatus(app.serviceInfo, app.autostartEnabled));
@@ -57,12 +89,16 @@
     }
     go(item, true);
   }
-  const visible = $derived(current.slots.slice(0, layouts[current.layout]).map((pin, index) => {
-    if (!pin) return null;
-    const key = overviewKey(pin, index, desktop && !!availability.warning, !!app.browserWorkspace);
-    return key === pin.key ? pin : { key, title: resolve(key)?.title ?? "Always On" };
-  }));
-  const hasHelp = $derived(visible.some(pin => pin?.key === "help"));
+
+  function content(w: Widget): Shortcut {
+    const key = overviewKey(w.pin, w.id === "slot-2" ? 2 : -1, desktop && !!availability.warning, !!app.browserWorkspace);
+    return key === w.pin.key ? w.pin : { key, title: resolve(key)?.title ?? "Always On" };
+  }
+  function name(w: Widget) {
+    const pin = content(w);
+    return widgetItem(pin.key)?.title ?? pin.title;
+  }
+  const hasHelp = $derived(pins.some(w => w.pin.key === "help") || draft?.pin.key === "help");
   const support = useSupportNumber(() => hasHelp);
   onMount(() => {
     if (!desktop) return;
@@ -73,16 +109,16 @@
   });
 
   async function chooseFolder() {
-    const slot = picking;
-    const path = await pickDriveFolder("Pin a folder to Quick access");
-    if (!path || slot === null || slot !== picking) return;
+    const target = place;
+    const path = await pickDriveFolder("Choose a folder for Home");
+    if (!path || !target || target !== place || !dialog.open) return;
     const item = folderShortcut(path);
     if (item) select(item);
     else app.toast("warn", "Choose a local folder or pin a mapped drive.");
   }
   const results = $derived.by(() => {
-    const term = (picking === null ? query : search).trim().toLowerCase();
-    const rows = items.filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
+    const term = (place ? search : query).trim().toLowerCase();
+    const rows = (place ? [...widgets, ...items] : items).filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
     // Enter should open Services for both "Services" and its old name
     // "Sites", even when an individual share also contains the word.
     if (term) {
@@ -93,106 +129,104 @@
     return rows;
   });
 
-  function changeLayout(layout: Layout) {
-    swapping = null;
-    const value = board(layout, current.slots);
-    if (draft) draft = value;
-    else save(value);
+  function save(value: Widget[]) {
+    saved = value;
+    try { localStorage.setItem(widgetKey, JSON.stringify(value)); }
+    catch { app.toast("warn", "Widget changes will only last for this session."); }
   }
-
-  function save(value: Board) {
-    saved = board(value.layout, value.slots);
-    try { writeBoard(localStorage, saved); }
-    catch { app.toast("warn", "Quick access changes will only last for this session."); }
+  function chooseDisplay(id: string, source: string) {
+    save(pins.map(w => w.id === id ? {...w,pin:{...w.pin,source}} : w));
   }
-
-  function chooseDisplay(index: number, source: string) {
-    const value = board(current.layout, current.slots);
-    const slot = value.slots[index];
-    if (slot) slot.source = source;
-    save(value);
-  }
-
   function resetPicker() {
-    picking = null;
     search = query = "";
     filter = "All";
     limit = 50;
   }
-
   export function cancel() {
-    draft = null;
-    swapping = null;
+    dialog?.close();
+    editing = draft = null;
+    place = undefined;
     resetPicker();
   }
-
   export function firstResult() {
-    if (query.trim() && results.length && picking === null) select(results[0]);
+    if (query.trim() && results.length && !place) select(results[0]);
   }
-
   function select(item: Item) {
-    if (draft && picking !== null) {
-      draft.slots[picking] = { key: item.key, title: item.title, pinned: true };
-      resetPicker();
-    } else {
+    if (!place) {
       cancel();
-      go(item, false);
-    }
-  }
-
-  async function edit(index: number) {
-    draft ??= board(current.layout, current.slots);
-    if (swapping !== null) {
-      // A swap explicitly pins the two shortcuts the user can see.
-      if (swapping !== index) {
-        const a = visible[swapping], b = visible[index];
-        draft.slots[swapping] = b && { ...b, pinned: true };
-        draft.slots[index] = a && { ...a, pinned: true };
-      }
-      swapping = null;
+      go(item,false);
       return;
     }
-    resetPicker();
-    picking = index;
-    await tick();
-    field?.focus();
+    draft = {
+      ...(editing ?? { id: crypto.randomUUID(), size: "small", page: 0, column: 0, row: 0 }),
+      pin: { key: item.key, title: item.title, pinned: true },
+    };
+    void tick().then(() => dialog.querySelector<HTMLButtonElement>("[aria-pressed=true]")?.focus());
   }
-
-  function escape(e: KeyboardEvent) {
-    if (e.key !== "Escape") return;
-    if (picking !== null || query) resetPicker();
-    else cancel();
+  async function configure(w: Widget | null, choose: (w: Widget) => void) {
+    resetPicker();
+    editing = draft = w;
+    place = choose;
+    await tick();
+    dialog.showModal();
+    if (!isMobile()) field?.focus();
+  }
+  function confirm() {
+    if (!draft) return;
+    place?.(draft);
+    dialog.close();
   }
 </script>
 
-<svelte:window onkeydown={escape} />
+<svelte:window onkeydown={e => { if (e.key === "Escape" && !place && query) resetPicker(); }} />
+{@render children({pins, name, starter:saved===null, render:widget, results:searchResults, configure, save})}
 
-{#snippet selector()}
-  <div class="selector" role="group" aria-label="Quick access layout">
-    {#each choices as layout}
-      <button aria-label={layout} title={layout} aria-pressed={current.layout === layout} onclick={() => changeLayout(layout)}>
-        <span class="diagram" data-layout={layout} aria-hidden="true">
-          {#each Array(layouts[layout]) as _}<i></i>{/each}
-        </span>
-        {#if draft}{layout}{/if}
-      </button>
-    {/each}
-  </div>
+{#snippet searchResults()}
+  {#if query.trim() && !place}
+    <section class="picker" aria-label="Search results">
+      <header><h2>Search results</h2><button class="btn small" onclick={resetPicker}>Close</button></header>
+      {@render choices()}
+    </section>
+  {/if}
 {/snippet}
 
-{#if picking !== null || query.trim()}
-  <section class="picker" aria-label="Choose shortcut">
-    <header>
-      <button class="btn small" aria-label="Back" onclick={resetPicker}>←</button>
-      <h2>{picking !== null ? "Choose for slot " + (picking+1) : "Search results"}</h2>
-      {#if picking !== null}
-        <input type="search" bind:this={field} placeholder="Find a shortcut" aria-label="Find a shortcut"
-          bind:value={search} oninput={() => limit = 50}
-          onkeydown={e => { if (e.key === "Enter" && results.length) select(results[0]); }} />
+<dialog bind:this={dialog} closedby="any" onclose={cancel} aria-labelledby="widget-title">
+  <header>
+    <h2 id="widget-title">{editing ? "Edit widget" : "Add widget"}</h2>
+    <button class="btn small" onclick={cancel}>Cancel</button>
+  </header>
+  {#if draft}
+    <div class="preview" inert>
+      <div class:large={draft.size==="large"}>{@render widget(draft,false)}</div>
+    </div>
+    <div class="sizes" role="group" aria-label="Widget size">
+      {#each ["small","large"] as size}
+        <button aria-pressed={draft.size===size} onclick={()=>{ if(draft) draft = {...draft,size:size==="large"?"large":"small"}; }}>
+          <i class:large={size==="large"}></i>{size==="small" ? "Small" : "Large"}
+        </button>
+      {/each}
+    </div>
+    <footer>
+      <button class="btn small" onclick={()=>{ draft=null; }}>Change</button>
+      {#if editing}
+        <button class="btn small remove" onclick={()=>{save(pins.filter(w=>w.id!==editing?.id));cancel();}}>Remove</button>
       {/if}
-    </header>
+      <button class="btn primary" onclick={confirm}>{editing ? "Save" : "Choose position"}</button>
+    </footer>
+  {:else if place}
+    <input type="search" bind:this={field} placeholder="Find a widget" aria-label="Find a widget"
+      bind:value={search} oninput={() => limit = 50}
+      onkeydown={e => { if (e.key === "Enter" && results.length) select(results[0]); }} />
+    {#if hiddenPins.length && !pins.length && !search}
+      <button class="btn small restore" onclick={()=>{ save(hiddenPins); cancel(); }}>Restore hidden Quick access widgets</button>
+    {/if}
+    {@render choices()}
+  {/if}
+</dialog>
+
+{#snippet choices()}
     <div class="task-filters">
-      {#if picking !== null && canPickFolder}
+      {#if place && canPickFolder}
         <button class="folder" onclick={chooseFolder}>＋ Choose a folder…</button>
       {/if}
       {#each ["All", ...kinds] as kind}
@@ -204,62 +238,38 @@
         <button class="pick" onclick={() => select(item)}>
           <span class="symbol" data-kind={item.kind}><Icon name={item.icon ?? item.kind} size={24} /></span>
           <span class="copy"><strong>{item.title}</strong><small>{[item.group?.label, item.detail, item.status].filter(Boolean).join(" · ")}</small></span>
-          <Icon name={picking === null ? "next" : "add"} />
+          <Icon name={place ? "add" : "next"} />
         </button>
       {:else}
         <p>No matching shortcuts</p>
       {/each}
     </div>
     {#if results.length > limit}<button class="btn small" onclick={() => limit += 50}>Show more</button>{/if}
-  </section>
-{:else}
-  <header>
-    <h2>Quick access</h2>
-    {#if draft}
-      <button class="edit" onclick={cancel}>Cancel</button>
-      <button class="btn small primary" onclick={() => { if (draft) save(draft); cancel(); }}>✓ Done</button>
-    {:else}
-      {@render selector()}
-      <button class="edit" onclick={() => draft = board(current.layout, current.slots)}><Icon name="edit" size={14} /> Edit</button>
-    {/if}
-  </header>
+{/snippet}
 
-  {#if draft}
-    <div class="guide">{@render selector()}<span>{swapping !== null ? "Choose a slot to swap with slot " + (swapping+1) : "Select a slot to change its shortcut"}</span></div>
-  {/if}
-  <div class="cards" data-layout={current.layout} class:editing={!!draft}>
-    {#each visible as pin, i}
-      {@const item = pin && resolve(pin.key)}
+{#snippet widget(w: Widget, wide: boolean)}
+  {@const pin = content(w)}
+  {@const item = widgetItem(pin.key)}
+  {@const big = w.size === "large" && !wide}
       {@const alwaysOn = desktop && item?.shortcut?.id === "always-on"}
       {@const notifications = item?.key === "feature:notifications"}
-      {@const big = current.layout === "Spotlight" && i === 0}
-      <article data-kind={item?.kind} class:swap={swapping === i}
+      <article data-kind={item?.kind} class:big aria-label={item?.title ?? pin.title}
         class:help={item?.action === "help"} class:performance={item?.shortcut?.id === "performance"}
         class:agents={item?.shortcut?.id === "agents"} data-always-on={alwaysOn ? availability.severity : notifications ? delivery.severity : undefined}>
-        {#if draft}
-          <div class="tools">
-            Slot {i+1}
-            <button aria-label={"Swap slot " + (i+1)} title="Swap" aria-pressed={swapping === i}
-              onclick={() => { if (swapping === null) swapping = i; else void edit(i); }}>⇄</button>
-            <button aria-label={"Clear slot " + (i+1)} disabled={!pin} title="Clear"
-              onclick={() => { if (draft) draft.slots[i] = null; swapping = null; }}>×</button>
+        {#if !item}
+          <div class="empty">
+            <Icon name="edit" />
+            <strong>{pin.title}</strong><small>Unavailable · Edit in Arrange</small>
           </div>
-          <button class="pick" aria-label={"Change slot " + (i+1)} onclick={() => edit(i)}>
-            <span class="symbol"><Icon name={item?.icon ?? item?.kind ?? "add"} size={24} /></span>
-            <span class="copy"><strong>{item?.title ?? pin?.title ?? "Add shortcut"}</strong>
-              <small>{item?.kind ?? (pin ? "Unavailable" : "")}</small></span><Icon name="next" />
-          </button>
-        {:else if !item || !pin}
-          <button class="empty" onclick={() => edit(i)}>
-            <Icon name={pin ? "edit" : "add"} />
-            <span>{pin ? pin.title : "Add shortcut"}</span>
-            {#if pin}<small>Unavailable · Change</small>{/if}
-          </button>
+        {:else if item === recent}
+          <RecentWidget items={recentItems} large={w.size === "large"} {wide} clear={clearRecent} {go} />
+        {:else if item === status}
+          <AppStatus {big} warning={desktop ? availability.warning : null} />
         {:else if item.userApp}
           {@const def = item.userApp.app}
-          {@const large = big || current.layout === "Grid"}
+          {@const large = w.size === "large"}
           <button class="shortcut" onclick={() => go(item,true)}>
-            <AppIcon id={def.view} size={large ? 52 : 34} />
+            <AppIcon id={appIcon(def)} size={large ? 52 : 34} />
             <span class="copy"><small class="kind">App · {item.status}</small>
               <strong>{item.title}</strong>
               <small>{(large ? def.overview.large : def.overview.small) || def.description || "Open"}</small>
@@ -319,10 +329,10 @@
               <span class="symbol"><Icon name={item.kind} /></span><strong>{item.title}</strong><Icon name="next" size={13} />
               <small class:live={node.online}>● {item.status}</small>
             </button>
-            <div class="screen-line" class:large={big || current.layout === "Grid"}>
+            <div class="screen-line" class:large={w.size==="large"} class:wide={wide && w.size==="large"}>
               {#if access.remote}
-                <Displays {node} source={pin.source} compact={!big && current.layout !== "Grid"}
-                  choose={key => chooseDisplay(i,key)} />
+                <Displays {node} source={pin.source} compact={w.size==="small"}
+                  choose={key => chooseDisplay(w.id,key)} />
               {:else}<small>{item.detail}</small>{/if}
               <button class="btn primary small" disabled={!node.online} onclick={() => go(item,true,pin.source)}>
                 {access.remote ? "Connect" : "Open"} ↗</button>
@@ -332,7 +342,7 @@
           <button class="shortcut" onclick={() => go(item,true)} title={item.detail}>
             <span class="symbol art"><Icon name={item.icon ?? item.action ?? item.kind} size={big ? 65 : 43} /></span>
             <span class="copy">
-              <small class="kind">{item.shortcut && "settings" in item.shortcut ? "Settings" : item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
+              <small class="kind">{item.shortcut && "settings" in item.shortcut ? "Settings" : item.shortcut && "task" in item.shortcut && isBuiltIn(item.shortcut.task) ? "App" : item.kind === "KVMs" ? "Hardware KVM" : item.kind === "Support" ? "Support" : item.kind.slice(0,-1)}
                 {#if item.status}<span class:live={item.live}>● {item.status}</span>{/if}
               </small>
               <strong>{item.title}</strong><small>{item.mapping ? app.siteUrl(item.mapping) : item.detail}</small>
@@ -344,44 +354,46 @@
           </button>
         {/if}
       </article>
-    {/each}
-  </div>
-{/if}
+{/snippet}
 
 <style>
-  header,.guide,.tools,.title,.pick,.shortcut,.selector,.edit,.screen-line { display:flex; align-items:center; gap:.6em; }
-  header,.guide { flex-wrap:wrap; margin-bottom:.72em; }
-  header h2 { flex:1; white-space:nowrap; }
-  header input { width:min(22em,100%); padding:.65em .8em; color:var(--ink); border-radius:.6em;
+  header,footer,.title,.pick,.shortcut,.sizes,.sizes button,.screen-line { display:flex; align-items:center; gap:.6em; }
+  header { margin-bottom:.72em; }
+  header h2 { margin:0; flex:1; font-size:1.2em; }
+  dialog { width:min(38em,94vw); max-height:92dvh; padding:1.1em; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:1.35em; box-shadow:var(--shadow-lg); }
+  dialog::backdrop { background:#04041399; backdrop-filter:blur(5px); }
+  dialog:has(.preview) { width:min(28em,94vw); }
+  dialog input { width:100%; padding:.75em .85em; color:var(--ink); border-radius:.8em;
     background:var(--bg); border:1px solid var(--line-strong); font:inherit; }
-  header input:focus { outline:1px solid var(--accent-ink); }
-  .guide { justify-content:space-between; color:var(--ink-soft); font-size:.94em; }
-  .selector { border:1px solid var(--line-strong); background:var(--bg); padding:.2em; gap:.12em; border-radius:.6em; }
-  .selector button,.edit,.tools button { display:flex; align-items:center; gap:.45em; border:0; background:none; color:var(--ink-soft); border-radius:.42em; padding:.44em .65em; }
-  .selector button:hover,.edit:hover,.tools button:hover { color:var(--ink); background:var(--surface-2); }
-  .selector button[aria-pressed=true],.tools button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-ink); box-shadow:inset 0 0 0 1px #f84aae44; }
-  .diagram,.cards,.results { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1em; }
-  .diagram { width:1.4em; height:1em; gap:2px; grid-template-rows:1fr 1fr; }
-  .diagram i { background:currentColor; border-radius:1px; }
-  [data-layout=Spotlight] > :first-child { grid-row:span 2; }
-  .cards[data-layout=Spotlight] { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); }
-  [data-layout=Compact] { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .cards[data-layout=Compact] { gap:.7em; }
-  article,.picker { border:1px solid var(--line-strong); border-radius:1.1em; background:var(--surface); min-width:0; }
-  .cards:not(.editing) article { display:flex; flex-direction:column; min-height:8.1em;
+  .restore { margin-top:.7em; }
+  dialog input:focus { outline:1px solid var(--accent-ink); }
+  .preview { display:grid; place-items:center; padding:1em; background:var(--bg); border-radius:1.1em; min-height: min(20em,45dvh); }
+  .preview>div { width:min(100%,17em); height:9em; }
+  .preview>div.large { height:18em; }
+  .sizes { margin:1em auto; border-radius:1.5em; background:var(--bg); padding:.25em; gap:.2em; }
+  .sizes button { flex:1; justify-content:center; border-radius:2rem; font:inherit; padding:.7em; border:none; background:none; color:var(--ink-soft); }
+  .sizes i { width:1.2em; height:.67em; border-radius:3px; background:currentColor; }
+  .sizes i.large { height:1.2em; }
+  .sizes button[aria-pressed=true] { color:var(--accent-ink); background:var(--accent-soft); }
+  footer { flex-wrap:wrap; }
+  footer .primary { margin-left:auto; }
+  .remove { color:var(--danger,var(--ink)); }
+  .results { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  article,.picker { color:var(--ink); text-shadow:none; border:1px solid var(--line-strong); border-radius:1.3em; background:var(--surface); min-width:0; }
+  article { container: widget / size; display:flex; flex-direction:column; height:100%; overflow:hidden;
     background:radial-gradient(ellipse farthest-corner at bottom left,color-mix(in srgb,var(--tone,var(--ink-soft)) 16%,transparent),transparent 90%),var(--surface);
     border-color:color-mix(in srgb,var(--tone,var(--ink-soft)) 15%,var(--line)); }
-  .cards[data-layout=Grid] article { min-height:13em; }
-  .cards:not(.editing) article:hover,.cards article.swap { border-color:var(--accent); }
+  article:hover { border-color:var(--accent); }
+  article:focus-within { outline:2px solid var(--accent-ink); }
   .title,.pick,.shortcut,.empty,.performance-link { font:inherit; text-align:left; padding:1em; background:none; border:0; color:var(--ink); width:100%; min-width:0; border-radius:inherit; }
-  .cards article[data-always-on] { --tone:var(--always-on-color); container-type:inline-size; }
-  .cards article.agents { --tone:var(--m-storage); }
-  .cards:not(.editing) article:is([data-always-on],.agents) {
+  article[data-always-on] { --tone:var(--always-on-color); }
+  article.agents { --tone:var(--m-storage); }
+  article:is([data-always-on],.agents) {
     background:linear-gradient(115deg,color-mix(in srgb,var(--tone) 14%,transparent),transparent 88%),
       color-mix(in srgb,var(--tone) 4%,var(--surface));
     border-color:color-mix(in srgb,var(--tone) 32%,var(--line));
   }
-  .cards:not(.editing) article:is([data-always-on],.agents):hover { border-color:var(--tone); }
+  article:is([data-always-on],.agents):hover { border-color:var(--tone); }
   .agents .shortcut strong { color:var(--tone); }
   .setup {
     flex:1; display:flex; align-items:center; gap:1.1em; padding:.9em 1.1em; width:100%; min-width:0;
@@ -401,17 +413,11 @@
     .big .signal { width:33%; }
     .big .setup-copy strong { font-size:1.45em; }
   }
-  @container (max-width: 19em) {
-    .setup { display:grid; grid-template-columns:5em 1fr; gap:.35em .65em; padding:.78em; }
-    .signal { width:100%; }
-    .setup-copy { display:contents; }
-    .setup-copy small,.setup-copy > span { grid-column:1/-1; }
-  }
-  .cards .performance { --tone:#69c3fb; }
+  article.performance { --tone:#69c3fb; }
   .tile-head { display:flex; align-items:center; gap:.5em; font-weight:700; }
   .tile-head :global(svg:first-child) { color:var(--tone); }
   .tile-head :global(svg:last-child) { margin-left:auto; color:var(--ink-soft); }
-  .performance-link { flex:1; display:grid; grid-template-rows:auto minmax(5.55em,1fr); gap:.22em; padding:.52em; }
+  .performance-link { flex:1; display:grid; grid-template-rows:auto minmax(0,1fr); gap:.22em; padding:.52em; }
   .performance-link .tile-head { padding:.1em .35em; }
   .performance-link :global(.performance-preview) { height:auto; }
   .device { display:flex; flex-direction:column; gap:.6em; padding:1em; flex:1; min-width:0; }
@@ -428,6 +434,12 @@
   .large .btn { grid-column:2; grid-row:2; }
   .large :global(.readout:first-child) { grid-row:2; }
   .large :global(small) { grid-column:1/-1; }
+  @container widget (min-width: 21em) {
+    .screen-line.wide { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto; gap:.3em .8em; }
+    .wide :global(.landscape) { grid-column:1; grid-row:1/-1; min-height:0; }
+    .wide :global(.readout) { grid-column:2; grid-row:1; }
+    .wide :global(.readout span) { display:none; }
+  }
   .shortcut,.empty { flex:1; gap:1em; }
   .empty { text-align:center; display:grid; place-content:center; justify-items:center; gap:.5em; color:var(--ink-soft); overflow-wrap:anywhere; }
   .symbol,.kind { color:var(--tone,var(--accent-ink)); }
@@ -435,23 +447,65 @@
   .art { filter:drop-shadow(0 5px 6px #03031799); }
   .art :global(svg) { stroke-width:1.3; fill:color-mix(in srgb,currentColor 25%,transparent); }
   .copy { min-width:0; display:grid; flex:1; gap:.23em; }
-  small,.guide span { font-size:.88em; color:var(--ink-soft); }
+  small { font-size:.88em; color:var(--ink-soft); }
   .kind span { color:var(--ink-soft); margin-left:.4em; }
   .live,.kind .live { color:var(--ok); }
-  .tools { padding:.6em .7em 0 1em; font-size:.9em; color:var(--ink-soft); }
-  .tools button { font-size:1.3em; padding:.18em .4em; }
-  .tools button:first-child { margin-left:auto; }
   .picker { padding:1em; }
-  .picker .pick { border-radius:.6em; }
+  .pick { border-radius:.6em; }
   .results { max-height:24em; overflow:auto; gap:.1em; }
   .pick { padding:.85em; }
   .pick:hover { background:var(--surface-2); }
-  @container tasks (max-width: 48em) {
-    .cards[data-layout=Compact] { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .shortcut { gap:.6em; }
+
+  @container tasks (max-width:37em) { .results { grid-template-columns:minmax(0,1fr); } }
+  @media (max-width:36em) { dialog .results { grid-template-columns:minmax(0,1fr); } }
+  .shortcut { min-height:0; }
+  .copy small:last-child,.setup-copy small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; white-space:normal; overflow:hidden; overflow-wrap:anywhere; }
+  .big .copy small:last-child { -webkit-line-clamp:4; line-clamp:4; }
+  article:not(.big) :global(.get-help .permissions) { display:none; }
+  .big .shortcut { flex-direction:column; align-items:flex-start; justify-content:center; }
+  .big .copy { flex:none; width:100%; gap:.45em; }
+  .big .shortcut strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; white-space:normal; overflow-wrap:anywhere; font-size:1.3em; }
+  .big .shortcut > :global(svg:last-child) { display:none; }
+  @container widget (max-width: 19em) {
+    .shortcut,.device,.setup { padding:.75em; gap:.45em; }
+    .shortcut > :global(svg:last-child),.tile-head :global(svg:last-child) { display:none; }
+    .shortcut strong,.title strong { font-size:1em; }
+    .setup { flex-direction:column; justify-content:center; }
+    .setup-copy strong { font-size:1.05em; }
+    .setup.big .setup-copy small { -webkit-line-clamp:5; line-clamp:5; }
+    .setup:not(.big) .signal { display:none; }
+    .title small { font-size:.75em; }
+    .screen-line { gap:.3em; }
+    .screen-line .btn { padding:.35em .6em; }
+    .large :global(.landscape) { min-height:3em; }
+    :global(.get-help.big) { padding:1em; }
   }
-  @container tasks (max-width: 37em) {
-    .cards[data-layout], .results { grid-template-columns:minmax(0,1fr); }
-    .cards[data-layout=Spotlight] > :first-child { grid-row:auto; }
+  @container widget (max-height: 10em) {
+    .setup,.shortcut,.device { padding:.55em .7em; gap:.5em; }
+    .setup-copy { gap:.18em; }
+    .device { gap:.3em; }
+    .device :global(.readout) { flex:1; }
+    .device :global(.readout select) { flex:1; }
+    .shortcut .symbol :global(svg) { width:2.1em; height:2.1em; }
+    .performance-link { padding:.4em; min-height:0; }
+    .performance-link .tile-head { font-size:.92em; }
+    :global(.get-help:not(.big)) { padding:.65em .8em; gap:.2em; }
+  }
+  @container widget (max-width: 15em) and (max-height: 7.8em) {
+    .device { padding:.36em .6em; gap:.18em; }
+    .screen-line:not(.large) :global(select) { padding-block:.1em; }
+    .device .screen-line:not(.large) .btn { padding-block:.25em; min-height:26px; }
+  }
+  @container widget (max-width: 15em) {
+    .performance-link .tile-head { gap:.25em; padding:0; }
+    .kind { font-size:.75em; }
+    article:not(.big) .shortcut .symbol { display:none; }
+    .title :global(svg) { display:none; }
+    .title strong { flex:1; }
+    .screen-line:not(.large) { flex-direction:column; align-items:stretch; justify-content:center; }
+    .screen-line:not(.large) :global(.readout) { flex:none; }
+    .screen-line.large { display:flex; flex-direction:column; align-items:stretch; }
+    .large :global(.landscape) { height:auto; }
+    :global(.get-help.big .permissions) { font-size:.78em; }
   }
 </style>

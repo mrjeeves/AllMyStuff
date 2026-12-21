@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {privateCard} from "../../fleet-apps";
   import { watchChatViewport } from "../../chat-viewport";
   import { clipboardWrite } from "../../tauri";
   import { inbox } from "../../chat.svelte";
@@ -37,6 +38,7 @@
   }
   function set(kind:string,value:string,id?:string){void run(()=>inbox.change(key,kind,value,id));}
   function forward(m:ChatLine,destination:Conversation){
+    if(privateCard(m.text))return;
     void run(async()=>{await inbox.send({thread:destination.key},m.text);await inbox.select(destination);});
   }
 </script>
@@ -52,7 +54,7 @@
       <strong>Block this conversation?</strong>
       <p>Your fleet will ignore new messages here. This keeps the existing history and access grants.</p>
       <button class="danger" onclick={()=>set("block","1")}>Block messages</button>
-    {:else if mode==="forward" && message}
+    {:else if mode==="forward" && message && !privateCard(message.text)}
       <strong>Forward text to</strong>
       {#each inbox.threads.filter(t=>t.key!==key && !t.inactive && !t.unavailable && inbox.prefs[t.key]?.block!=="1") as t (t.key)}
         <button onclick={()=>message && forward(message,t)}>{t.title}{t.hint?" · "+t.hint:""}</button>
@@ -76,12 +78,13 @@
         {/each}
       </div>
       <button onclick={()=>{if(message)compose("reply",message);close();}}>Reply</button>
-      <button onclick={()=>run(()=>clipboardWrite(message!.text))}>Copy text</button>
-      {#if !message.attachment && !message.card}<button onclick={()=>mode="forward"}>Forward</button>{/if}
+      {#if privateCard(message.text)}<small>Private app · Only the creator can share it.</small>
+      {:else}<button onclick={()=>run(()=>clipboardWrite(message!.text))}>Copy text</button>
+      {#if !message.attachment && !message.card}<button onclick={()=>mode="forward"}>Forward</button>{/if}{/if}
       <button onclick={()=>set("bookmark",message?.bookmarked?"0":"1",message?.id)}>{message.bookmarked?"Unpin from Saved":"Pin to Saved"}</button>
       {#if message.author===inbox.me && !message.attachment}
         <hr/>
-        {#if !message.card}<button onclick={()=>{if(message)compose("edit",message);close();}}>Edit</button>{/if}
+        {#if !message.card && !privateCard(message.text)}<button onclick={()=>{if(message)compose("edit",message);close();}}>Edit</button>{/if}
         <button class="danger" onclick={()=>mode="delete"}>Delete…</button>
       {/if}
     {:else}

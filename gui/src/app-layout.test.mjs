@@ -38,13 +38,26 @@ const tiles = [
   { key: "terminal", title: "Terminal" },
   { key: user, title: "Audio" },
 ];
-const allKeys = ["rooms", "files", "sites", "support", "terminal", "performance", "remote", user];
+const allKeys = [
+  "rooms",
+  "files",
+  "sites",
+  "support",
+  "terminal",
+  "performance",
+  "remote",
+  "devices",
+  "settings",
+  "agents",
+  "sharing",
+  user,
+];
 test("new launchers show the same four tools without a first-run write, and remember removing them", () => {
   const layout = new Map();
   const [group] = launcherGroups(layout, allKeys);
   assert.equal(layout.size, 0);
   assert.equal(group.name, "Tools");
-  assert.deepEqual(group.members, ["files", "sites", "terminal", "performance"]);
+  assert.deepEqual(group.members, ["sites", "terminal", "performance", "sharing"]);
   update(layout, moveTile(layout, ["rooms", group.id, user], group.id, "rooms"));
   assert.deepEqual(launcherGroups(layout, allKeys), [group]);
   update(layout, editLauncherGroup(layout, group, "Work", ["sites", "terminal", user]));
@@ -69,19 +82,22 @@ test("first custom folder preserves Tools while existing groups and manually pos
   assert.deepEqual(launcherGroups(custom, allKeys), []);
 });
 test("quick launch swaps slots and skips missing or duplicate installations", () => {
-  const defaults = ["rooms", "files", "remote", "support"];
+  const defaults = ["rooms", "devices", "settings", "support"];
   const installed = [...defaults, user, "sites"];
   const layout = new Map();
   const read = () => quickLaunch(layout, installed);
   assert.deepEqual(read(), defaults);
-  update(layout, [pinShortcut(read(), 1, "remote")]);
-  assert.deepEqual(read(), ["rooms", "remote", "files", "support"]);
+  const old = ["rooms", "files", "remote", "support"];
+  const id = pinShortcut(read(), 0, user).id;
+  assert.deepEqual(quickLaunch(new Map([[id, { slots: old }]]), allKeys), old);
+  update(layout, [pinShortcut(read(), 1, "settings")]);
+  assert.deepEqual(read(), ["rooms", "settings", "devices", "support"]);
   const edit = pinShortcut(read(), 0, user);
   update(layout, [edit]);
-  assert.deepEqual(read(), [user, "remote", "files", "support"]);
-  assert.deepEqual(quickLaunch(layout, defaults), ["rooms", "remote", "files", "support"]);
+  assert.deepEqual(read(), [user, "settings", "devices", "support"]);
+  assert.deepEqual(quickLaunch(layout, defaults), ["rooms", "settings", "devices", "support"]);
   layout.set(edit.id, { slots: ["sites", "sites", "unknown", {}] });
-  assert.deepEqual(read(), ["sites", "files", "remote", "support"]);
+  assert.deepEqual(read(), ["sites", "devices", "settings", "support"]);
 });
 
 test("shortcut placement leaves the original folder intact and never hides its last visible app", () => {
@@ -101,8 +117,9 @@ test("page capacity adapts to width and height, without changing the mixed order
     [256, 757, 3, 15],
     [305, 790, 3, 15],
     [330, 855, 3, 18],
+    [390, 541, 4, 12],
     [850, 780, 4, 12],
-    [1000, 1000, 4, 16],
+    [1000, 1000, 6, 24],
   ]) {
     assert.deepEqual(pageLayout(w, h), { columns: cols, size });
   }

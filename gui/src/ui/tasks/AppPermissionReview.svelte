@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appIcon } from "../../fleet-apps";
   import { onMount, untrack } from "svelte";
   import { startReview, identifying, labels, type Permission, type ReviewRow } from "../../app-permissions";
   import { permissions } from "../../app-permissions.svelte";
@@ -40,7 +41,7 @@
 
 <dialog bind:this={dialog} aria-labelledby="access-title" onclose={dismiss}>
   <header>
-    <AppIcon id={def.view} size={46} />
+    <AppIcon id={appIcon(def)} size={46} />
     <div>
       <div class="identity"><Icon name="shield" size={15} />AllMyStuff · App permissions</div>
       <h2 id="access-title">{def.name}</h2>

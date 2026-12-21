@@ -46,6 +46,34 @@ fn fingerprint(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    scheme: String,
+    port: u16,
+}
+fn address(scheme: &str, port: u16) -> Result<String, String> {
+    if port == 0 || !matches!(scheme, "http" | "https" | "tcp") {
+        return Err("Invalid service endpoint.".into());
+    }
+    Ok(format!("{scheme}://127.0.0.1:{port}"))
+}
+
+fn additional_services(services: &[Option<Service>]) -> Result<String, String> {
+    if services.len() > 4 {
+        return Err("Too many services.".into());
+    }
+    let urls = services
+        .iter()
+        .map(|slot| {
+            slot.as_ref()
+                .map(|s| address(&s.scheme, s.port))
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    serde_json::to_string(&urls).map_err(|e| e.to_string())
+}
+
 fn program(
     client: &Client,
     port: Option<u16>,
@@ -60,17 +88,11 @@ fn program(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .env_remove("AMS_SERVICE_URLS")
         .env_remove("AMS_SERVICE_URL")
         .env_remove("AMS_APP_LINK");
     if let Some(p) = port {
-        if p == 0 {
-            return Err("Invalid port.".into());
-        }
-        let protocol = match scheme {
-            Some(s @ ("https" | "http" | "tcp")) => s,
-            _ => return Err("Invalid service type.".into()),
-        };
-        command.env("AMS_SERVICE_URL", format!("{protocol}://127.0.0.1:{p}"));
+        command.env("AMS_SERVICE_URL", address(scheme.unwrap_or_default(), p)?);
     }
     if let Some(link) = route {
         if link.is_empty()
@@ -99,6 +121,7 @@ pub async fn local_client(
     scheme: Option<String>,
     route: Option<String>,
     expected: Option<String>,
+    services: Option<Vec<Option<Service>>>,
 ) -> Result<Option<Client>, String> {
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Err("Use the desktop app.".into());
@@ -158,9 +181,11 @@ pub async fn local_client(
                     if Some(&client.digest) != expected.as_ref() {
                         return Err("The selected program changed.".into());
                     }
-                    let mut child = program(&client, port, scheme.as_deref(), route.as_deref())?
-                        .spawn()
-                        .map_err(|e| e.to_string())?;
+                    let mut command = program(&client, port, scheme.as_deref(), route.as_deref())?;
+                    if let Some(slots) = services {
+                        command.env("AMS_SERVICE_URLS", additional_services(&slots)?);
+                    }
+                    let mut child = command.spawn().map_err(|e| e.to_string())?;
                     std::thread::spawn(move || {
                         let _ = child.wait();
                     });
@@ -177,6 +202,32 @@ pub async fn local_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn extra_services_are_bounded_local_endpoints_in_slot_order() {
+        let slots = [
+            None,
+            Some(Service {
+                scheme: "tcp".into(),
+                port: 7032,
+            }),
+        ];
+        assert_eq!(
+            additional_services(&slots).unwrap(),
+            r#"[null,"tcp://127.0.0.1:7032"]"#
+        );
+        assert!(additional_services(&[None, None, None, None, None]).is_err());
+        assert!(additional_services(&[Some(Service {
+            scheme: "file".into(),
+            port: 33
+        })])
+        .is_err());
+        assert!(additional_services(&[Some(Service {
+            scheme: "http".into(),
+            port: 0
+        })])
+        .is_err());
+    }
+
     #[test]
     fn native_client_rejects_scripts_and_changed_files() {
         let dir = tempfile::tempdir().unwrap();

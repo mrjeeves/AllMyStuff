@@ -9,13 +9,14 @@ main{width:min(94vw,42rem);text-align:center;padding:2rem 1rem}
 header{display:flex;gap:.65em;align-items:center;justify-content:center;font-size:1.2rem;font-weight:600}
 svg{width:30px;height:30px}
 nav,footer{display:flex;flex-wrap:wrap;justify-content:center;gap:.6rem}
-nav{margin:2.5rem 0}
+nav{margin:clamp(.8rem,5vh,2.5rem) 0}
 button,a{font:inherit;border-radius:2rem;background:#20283e;color:#d8def3;padding:.62em 1.12em;cursor:pointer;border:1px solid #37405c;text-decoration:none}
 a[aria-current=true],button:first-child{background:#a8f5d3;color:#0e2c2b;border-color:#a8f5d3}
 output{display:block;font-size:clamp(4.8rem,22vw,11rem);font-weight:650;letter-spacing:-.055em;font-variant-numeric:tabular-nums;line-height:1.18}
 h1{font-size:1.25rem;font-weight:500;color:#a8f5d3}
 progress{height:.45rem;width:88%;accent-color:#a8f5d3;margin:1em auto 2.75em}
 button{min-width:7rem}
+@media(max-height:570px){main{padding:.7rem}header{font-size:1rem}nav,footer{gap:.3rem}h1,p{margin:.4em 0}progress{margin:.4em auto 1em}output{font-size:min(18vw,19vh)}}
 </style>
 <main>
 <header><svg viewBox="0 0 32 32" fill="none" stroke="#a8f5d3" stroke-width="2.5"><circle cx="16" cy="16" r="13"/><path d="M16 7v9l6 3"/></svg>Studio clock</header>
@@ -56,7 +57,7 @@ const link=document.querySelector("#link");
 link.onclick=async()=>{
   const url="ams://app/studio.clock/"+(cues.has(location.hash)?location.hash.slice(1):"cue/intro");
   try{await navigator.clipboard.writeText(url);link.textContent="Link copied"}
-  catch{link.textContent=url}
+  catch{link.textContent=url;const range=document.createRange();range.selectNodeContents(link);const selection=getSelection();selection.removeAllRanges();selection.addRange(range)}
 };
 window.addEventListener("hashchange",()=>link.textContent="Copy Chat link");
 window.onhashchange=select;

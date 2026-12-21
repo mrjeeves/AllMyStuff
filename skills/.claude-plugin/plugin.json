@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.5.17",
-  "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required.",
+  "description": "Create, install and share AMS apps in Chat. Connect desktop programs and web apps to services, map drives, run remote commands, share files in encrypted chat and provide remote support.",
   "author": {
     "name": "AllMyStuff",
     "url": "https://allmystuff.works"
@@ -10,6 +10,7 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
+    "app-sharing",
     "remote-terminal",
     "mapped-drives",
     "file-sharing",

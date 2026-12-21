@@ -21,7 +21,7 @@ import {
 import { appIds } from "./task-navigation";
 import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
-import { readInstallation, type Installation } from "./fleet-apps";
+import { companionState, readInstallation, type Installation } from "./fleet-apps";
 
 // The frontend receives the current fleet’s app document only.
 // No app data is executed on receipt. A checklist entry is a separate
@@ -191,11 +191,30 @@ export class AppLibrary {
   saveBackground(value: Background) {
     return this.apply(setBackground(value, this.layout));
   }
-  async install(value: Installation) {
+  async install(value: Installation, selected: string[] = []) {
     if (this.installed.some((item) => item.app.id === value.app.id)) throw Error("App already installed.");
     const instance = crypto.randomUUID();
     const epoch = this.generation;
-    await this.save({ ...value, instance });
+    const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
+    for (const { app, optional } of value.app.setup?.apps ?? []) {
+      if (optional && !selected.includes(app.id)) continue;
+      const state = companionState(this.installed, app);
+      if (state === "conflict")
+        throw Error("A different version of " + app.name + " is installed. Review it in Apps.");
+      if (state === "missing")
+        changes.push(
+          change(
+            app.id,
+            readInstallation({
+              app,
+              mode: app.network.preferred ?? app.network.supported[0],
+              source: "copy",
+              instance: crypto.randomUUID(),
+            })
+          )
+        );
+    }
+    await this.apply(changes);
     // A notification can supersede the write's snapshot, and a peer
     // update can supersede that read. Follow only newly started reads.
     let pending: Promise<void> | undefined;

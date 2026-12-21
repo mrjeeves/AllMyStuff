@@ -3,7 +3,7 @@ import { inbox } from "./chat.svelte";
 import type { Conversation } from "./chat";
 import { sharedFolders } from "./app-folders";
 import { isAppNode, type Grant } from "./types";
-import { sharePackage, type Installation, type Share } from "./fleet-apps";
+import { allRefs, sharePackage, type Installation, type Share } from "./fleet-apps";
 
 type Change = {
   sender: string;
@@ -63,7 +63,7 @@ export function planAppShare(record: Installation, type: Share, row: Conversatio
   const { receiver, anchor } = target;
   const scopes: Plan["scopes"] = [];
   const changes: Change[] = [];
-  for (const ref of [invite.binding, invite.folder]) {
+  for (const ref of allRefs(invite)) {
     if (!ref) continue;
     const source = app.machineByAnyId(ref.host);
     if (!source || canonicalNodeId(source.id) !== ref.host || !app.shareSourceReady(source.id, receiver)) {

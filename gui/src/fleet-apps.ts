@@ -14,7 +14,18 @@ export type Client = {
   program?: string;
   routes?: string[];
 };
+export type Slot = { name: string; optional: boolean };
+export type Setup = {
+  launch: "client" | "manual" | "link" | "service";
+  instructions?: string;
+  link?: string;
+  services: Slot[];
+  drives: Slot[];
+  apps: { app: Definition; optional: boolean }[];
+};
+export type Attachments = { services: Binding[]; drives: FolderRef[] };
 export type Definition = {
+  setup?: Setup;
   format: "ams.app/v1";
   id: string;
   name: string;
@@ -27,7 +38,7 @@ export type Definition = {
   client?: Client;
   overview: { recent: boolean; attention: boolean; small: string; large: string };
   network: { supported: Mode[]; preferred?: Mode };
-  // Public rooms require a separately operated signaling endpoint.
+  // Omit signal for the built-in MyOwnMesh rendezvous.
   signal?: string;
   stun?: string;
 };
@@ -39,6 +50,7 @@ export type Installation = {
   instance?: string;
   binding?: Binding;
   folder?: FolderRef;
+  attachments?: Attachments;
 };
 export type Invitation = {
   format: "ams.invite/v1";
@@ -47,6 +59,7 @@ export type Invitation = {
   app: Definition;
   binding?: Binding;
   folder?: FolderRef;
+  attachments?: Attachments;
 };
 
 export const modeNames = { hubs: "Hub", ring: "Ring", full_mesh: "Full Mesh" };
@@ -79,16 +92,32 @@ function flag(value: unknown) {
 // Manifests cannot request extra capabilities. This fixed table is shared
 // by review, management and the AMS host. All capabilities are app-scoped.
 export function appAccess(record: Installation) {
+  const setup = record.app.setup;
+  const connections = setup
+    ? [
+        ...setup.services.map((s) => "Connect to " + s.name + (s.optional ? " (optional)" : "")),
+        ...setup.drives.map((d) => "Map " + d.name + " as a drive" + (d.optional ? " (optional)" : "")),
+        ...setup.apps.map(
+          (c) => "Install " + c.app.name + (c.optional ? " (optional)" : "") + " with separate permissions"
+        ),
+      ]
+    : [];
   switch (record.app.view) {
     case "checklist":
       return ["Read and edit this app’s fleet checklist"];
     case "room":
-      return ["Connect to the displayed coordinator after approval", "Exchange text with admitted room peers"];
+      return [
+        record.app.signal
+          ? "Connect to the displayed coordinator after approval"
+          : "Meet through MyOwnMesh in a separate temporary room",
+        "Exchange text with admitted room peers",
+      ];
     case "connection":
       return [
         ...(offersBrowser(record) ? ["Open the web interface in AMS or your browser"] : []),
         ...(offersBinary(record) ? ["Launch a program you choose on this device"] : []),
-        ...(record.binding ? ["Use one service after approval"] : []),
+        ...(record.binding ? ["Connect to the primary service after approval"] : []),
+        ...connections,
         ...(record.folder ? ["Open one separately shared folder in Files"] : []),
         ...(record.app.client?.routes?.length
           ? ["Accept Chat links for " + record.app.client.routes.join(", ")]
@@ -99,7 +128,8 @@ export function appAccess(record: Installation) {
         ...(record.source === "hosted"
           ? []
           : ["Save a draft on this device", "Copy that draft when you press Copy"]),
-        "Use one approved service after confirmation",
+        "Use the approved primary service after confirmation",
+        ...connections,
       ];
   }
 }
@@ -174,6 +204,15 @@ function readClient(value: unknown): Client {
   };
 }
 
+// A service may select only an action already reviewed with the app.
+// Do not accept URLs, argument vectors, paths or new resource requests.
+export function launchSuggestion(record: Installation, value: unknown) {
+  const hint = fields(value, ["app", "launch"]);
+  if (record.app.setup?.launch !== "service" || hint.app !== record.app.id) return invalid("launcher response");
+  if (hint.launch === "client" || hint.launch === "manual" || (hint.launch === "link" && record.app.setup.link))
+    return hint.launch;
+  return invalid("launcher choice");
+}
 export function appLink(app: Definition, route: string, key = "") {
   if (!app.client?.routes?.includes(route) || (key && !/^[A-Za-z0-9_-]{1,80}$/.test(key))) return "";
   return "ams://app/" + app.id + "/" + route + (key ? "/" + key : "");
@@ -184,6 +223,57 @@ export function readLink(input: string, app?: Definition) {
   );
   if (!match || !appIdPattern.test(match[1]) || (app && input !== appLink(app, match[2], match[3]))) return;
   return { id: match[1], path: match[2] + (match[3] ? "/" + match[3] : "") };
+}
+function readSetup(raw: unknown, id: string, client: Client | undefined, view: unknown): Setup {
+  if (!client && view !== "service") return invalid("setup");
+  const { launch, instructions, link, services, drives, apps } = fields(raw, [
+    "launch",
+    "instructions",
+    "link",
+    "services",
+    "drives",
+    "apps",
+  ]);
+  if (launch !== "client" && launch !== "manual" && launch !== "service" && launch !== "link")
+    return invalid("launcher");
+  if (launch === "service" && !client?.server && view !== "service") return invalid("launcher service");
+  const bounded = (value: unknown): unknown[] => {
+    if (!Array.isArray(value) || value.length > 4) return invalid("setup list (up to four entries)");
+    return value;
+  };
+  const slots = (items: unknown) =>
+    bounded(items).map((item) => {
+      const s = fields(item, ["name", "optional"]);
+      if (typeof s.optional !== "boolean") return invalid("resource requirement");
+      return { name: label(s.name, 64, "resource name"), optional: s.optional };
+    });
+  const ids = new Set([id]);
+  const companions = bounded(apps).map((item) => {
+    const s = fields(item, ["app", "optional"]);
+    // A dependency is a reviewed leaf definition. Never recursively install
+    // a dependency tree or import another fleet's bindings and grants.
+    if (typeof s.optional !== "boolean" || (s.app as Definition)?.setup !== undefined)
+      return invalid("companion app");
+    const app = readApp(s.app);
+    if (usesServer(app) || ids.has(app.id)) return invalid("duplicate or server-dependent companion");
+    ids.add(app.id);
+    return { app, optional: s.optional };
+  });
+  if (
+    link !== undefined &&
+    (typeof link !== "string" || !companions.some((c) => !c.optional && readLink(link, c.app)))
+  )
+    return invalid("launcher link. Choose a declared destination in a required companion app.");
+  if ((launch === "link" && !link) || (link !== undefined && !["link", "service"].includes(launch)))
+    return invalid("launcher link");
+  return {
+    launch,
+    services: slots(services),
+    drives: slots(drives),
+    apps: companions,
+    ...(instructions !== undefined ? { instructions: label(instructions, 240, "launch instructions") } : {}),
+    ...(typeof link === "string" ? { link } : {}),
+  };
 }
 export function readApp(raw: unknown): Definition {
   const a = fields(raw, [
@@ -201,6 +291,7 @@ export function readApp(raw: unknown): Definition {
     "network",
     "signal",
     "stun",
+    "setup",
   ]);
   const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
   for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
@@ -232,7 +323,7 @@ export function readApp(raw: unknown): Definition {
   if (view !== "room" && (supported.length !== 1 || supported[0] !== "hubs"))
     return invalid("network for this view");
   let signal: string | undefined;
-  if (view === "room") {
+  if (view === "room" && a.signal !== undefined) {
     const url = new URL(label(a.signal, 384, "signaling address"));
     if (
       (!(url.protocol === "wss:" && publicHost(url.hostname) && !url.port) &&
@@ -246,7 +337,10 @@ export function readApp(raw: unknown): Definition {
     signal = url.href;
   } else if (a.signal !== undefined) return invalid("signaling address");
   const stun = a.stun === undefined ? undefined : label(a.stun, 260, "STUN address");
-  if (stun && (view !== "room" || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1])))
+  if (
+    stun &&
+    (!signal || view !== "room" || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1]))
+  )
     return invalid("STUN address");
   const publisher = label(a.publisher, 80, "publisher", true);
   const version = label(a.version ?? "1.0.0", 40, "version");
@@ -262,6 +356,7 @@ export function readApp(raw: unknown): Definition {
     desktop,
     view,
     client,
+    ...(a.setup !== undefined ? { setup: readSetup(a.setup, id, client, view) } : {}),
     signal,
     stun,
     overview: {
@@ -281,14 +376,64 @@ function readBinding(value: unknown) {
   if (!/^tcp:[1-9]\d{0,4}$/.test(site) || Number(site.slice(4)) > 65535) return invalid("service");
   return { host, site };
 }
+function readFolder(value: unknown) {
+  const f = fields(value, ["host", "id"]);
+  const host = label(f.host, 256, "folder host"),
+    id = label(f.id, 128, "folder id");
+  if (!/^[a-zA-Z0-9_-]+$/.test(host) || !/^[a-zA-Z0-9_-]+$/.test(id)) return invalid("folder");
+  return { host, id };
+}
+function readAttachments(
+  raw: unknown,
+  setup: Setup | undefined,
+  binding?: Binding,
+  folder?: FolderRef
+): Attachments {
+  const { services, drives } = fields(raw, ["services", "drives"]);
+  if (
+    !setup ||
+    !Array.isArray(services) ||
+    services.length !== setup.services.length ||
+    !Array.isArray(drives) ||
+    drives.length !== setup.drives.length
+  )
+    return invalid("connection count");
+  const refs = { services: services.map(readBinding), drives: drives.map(readFolder) };
+  const keys = [binding, folder, ...refs.services, ...refs.drives].filter(Boolean).map((x) => JSON.stringify(x));
+  if (new Set(keys).size !== keys.length)
+    return invalid("duplicate resource. Choose each server and folder only once.");
+  return refs;
+}
+export function allRefs(record: Pick<Installation, "binding" | "folder" | "attachments">) {
+  return [
+    record.binding,
+    record.folder,
+    ...(record.attachments?.services ?? []),
+    ...(record.attachments?.drives ?? []),
+  ].filter((r): r is Binding | FolderRef => !!r);
+}
+export function setupNeedsRefs(app: Definition) {
+  return !!(app.setup?.services.length || app.setup?.drives.length);
+}
+export function companionState(installed: Installation[], def: Definition) {
+  const current = installed.find((r) => r.app.id === def.id);
+  if (!current) return "missing";
+  return !current.folder &&
+    !current.binding &&
+    current.source !== "hosted" &&
+    JSON.stringify(current.app) === JSON.stringify(def)
+    ? "installed"
+    : "conflict";
+}
 export function readInstallation(raw: unknown): Installation {
-  const { app, mode, source, binding, instance, folder } = fields(raw, [
+  const { app, mode, source, binding, instance, folder, attachments } = fields(raw, [
     "app",
     "mode",
     "source",
     "binding",
     "instance",
     "folder",
+    "attachments",
   ]);
   if (instance !== undefined && (typeof instance !== "string" || !/^[a-f0-9-]{36}$/.test(instance)))
     return invalid("installation");
@@ -296,25 +441,29 @@ export function readInstallation(raw: unknown): Installation {
   if (!entry.network.supported.includes(mode as Mode)) return invalid("mode");
   if (source !== "own" && source !== "hosted" && source !== "client" && source !== "copy")
     return invalid("source");
-  if ((source === "hosted" || (source === "client" && (usesServer(entry) || !folder))) && !binding)
+  if (
+    (source === "hosted" || (source === "client" && (usesServer(entry) || (!folder && !attachments)))) &&
+    !binding
+  )
     return invalid("missing server");
   if (binding !== undefined && !usesServer(entry)) return invalid("unexpected server");
   if (source === "hosted" && entry.client?.kind === "binary" && !entry.client.alternative)
     return invalid("hosted client");
-  let share: FolderRef | undefined;
-  if (folder !== undefined) {
-    const f = fields(folder, ["host", "id"]);
-    const host = label(f.host, 256, "folder host"),
-      id = label(f.id, 128, "folder id");
-    if (!entry.client || !/^[a-zA-Z0-9_-]+$/.test(host) || !/^[a-zA-Z0-9_-]+$/.test(id)) return invalid("folder");
-    share = { host, id };
-  }
+  const primary = binding !== undefined ? readBinding(binding) : undefined;
+  if (folder !== undefined && !entry.client) return invalid("folder");
+  const share = folder !== undefined ? readFolder(folder) : undefined;
+  if (!attachments && (source === "client" || source === "hosted") && setupNeedsRefs(entry))
+    return invalid("missing connections");
+  if (attachments !== undefined && !setupNeedsRefs(entry)) return invalid("unexpected connections");
   return {
     app: entry,
     mode: mode as Mode,
     source,
     instance,
-    binding: binding !== undefined ? readBinding(binding) : undefined,
+    binding: primary,
+    ...(attachments !== undefined
+      ? { attachments: readAttachments(attachments, entry.setup, primary, share) }
+      : {}),
     folder: share,
   };
 }
@@ -323,14 +472,23 @@ export function sharePackage(record: Installation, type: Share): Invitation {
   if (type === "copy") return { format: "ams.invite/v1", type, app: record.app };
   if (type === "hosted" && record.app.client && !offersBrowser(record))
     throw Error("This app requires an installed client.");
-  if (type === "client" && !usesServer(record.app) && record.folder)
-    return { format: "ams.invite/v1", type, app: record.app, folder: record.folder };
+  if (setupNeedsRefs(record.app) && !record.attachments)
+    throw Error("Choose the connections in Manage apps first.");
+  if (type === "client" && !usesServer(record.app) && (record.folder || record.attachments))
+    return {
+      format: "ams.invite/v1",
+      type,
+      app: record.app,
+      folder: record.folder,
+      ...(record.attachments ? { attachments: record.attachments } : {}),
+    };
   if (!record.binding || !usesServer(record.app)) throw Error("Choose a hosted service first.");
   return {
     format: "ams.invite/v1",
     type,
     app: record.app,
     binding: record.binding,
+    ...(record.attachments ? { attachments: record.attachments } : {}),
     ...(record.folder ? { folder: record.folder } : {}),
   };
 }
@@ -367,16 +525,22 @@ function parsePackageBody(text: string): AppReview {
   if (new TextEncoder().encode(text).length > maxPackage) throw Error("The app definition exceeds 6 KiB.");
   const raw = JSON.parse(text);
   const invite =
-    raw?.format === "ams.invite/v1" ? fields(raw, ["format", "type", "app", "binding", "folder", "link"]) : null;
+    raw?.format === "ams.invite/v1"
+      ? fields(raw, ["format", "type", "app", "binding", "folder", "link", "attachments"])
+      : null;
   const app = readApp(invite ? invite.app : raw);
   if (invite && !(["hosted", "client", "copy"] as unknown[]).includes(invite.type)) return invalid("invitation");
-  if (invite?.type === "copy" && (invite.binding !== undefined || invite.folder !== undefined))
+  if (
+    invite?.type === "copy" &&
+    (invite.binding !== undefined || invite.folder !== undefined || invite.attachments !== undefined)
+  )
     return invalid("copy includes a server or folder");
   const record = readInstallation({
     app,
     source: invite ? invite.type : "own",
     binding: invite?.binding,
     folder: invite?.folder,
+    attachments: invite?.attachments,
     mode: app.network.preferred ?? app.network.supported[0],
   });
   if (invite?.link === undefined) return record;
@@ -389,7 +553,14 @@ function parsePackageBody(text: string): AppReview {
 export function sameInvitation(current: Installation, incoming: Installation) {
   const signature = (r: Installation) => {
     const { requests, ...definition } = r.app;
-    return JSON.stringify([definition, requests["fleet.name"], requests["device.name"], r.binding, r.folder]);
+    return JSON.stringify([
+      definition,
+      requests["fleet.name"],
+      requests["device.name"],
+      r.binding,
+      r.folder,
+      r.attachments,
+    ]);
   };
   return (
     (current.source === incoming.source || current.source === "own") && signature(current) === signature(incoming)

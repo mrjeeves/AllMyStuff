@@ -1,7 +1,14 @@
 <script lang="ts">
   import { offersBrowser } from "../../fleet-apps";
   import { app } from "../../store.svelte";
-  import { identifying, labels, permissionReason, type Permission, type ReviewRow } from "../../app-permissions";
+  import {
+    identifying,
+    permissionTitle,
+    attachment,
+    permissionReason,
+    type Permission,
+    type ReviewRow,
+  } from "../../app-permissions";
   import type { Installation } from "../../fleet-apps";
   import GrantDuration from "../settings/GrantDuration.svelte";
   let {
@@ -23,10 +30,11 @@
 
 <section>
   {#each rows as row (row.permission)}
-    {@const label = labels[row.permission]}
+    {@const label = permissionTitle(record, row.permission)}
     {@const essential =
       row.permission === required ||
-      (row.permission === "service.use" && !!record.app.client?.server) ||
+      attachment(record, row.permission)?.optional === false ||
+      (row.permission === "service.use" && (!!record.app.client?.server || !!record.app.setup)) ||
       (row.permission === "binary.launch" && !offersBrowser(record))}
     <div class="row">
       <div class="title">

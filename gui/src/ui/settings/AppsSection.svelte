@@ -15,7 +15,14 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import { appOptions, builtInKey } from "../../app-options.svelte";
-  import { declared, labels, identifying, subject, type Permission } from "../../app-permissions";
+  import {
+    declared,
+    labels,
+    permissionTitle,
+    identifying,
+    subject,
+    type Permission,
+  } from "../../app-permissions";
   import AppIcon from "../tasks/AppIcon.svelte";
   import Icon from "../tasks/Icon.svelte";
   import GrantDuration from "./GrantDuration.svelte";
@@ -101,7 +108,7 @@
         {@const privateName = identifying(permission)}
         <div class="row">
           <span
-            >{labels[permission]}
+            >{permissionTitle(record!, permission)}
             {#if privateName}<small>{record.app.requests[permission as "fleet.name" | "device.name"]}</small>{/if}
             <small
               >{permissions.preferences.mode === "block"
@@ -119,14 +126,14 @@
           {#if saved}
             <GrantDuration
               value={saved.duration}
-              label={labels[permission] + " duration"}
+              label={permissionTitle(record!, permission) + " duration"}
               change={(v) => permissions.changeDuration(saved, v)}
             />
             <button class="btn small" onclick={() => permissions.forget(saved)}>Forget</button>
           {:else if permissions.preferences.mode === "ask" && key}
             <button
               class="btn small"
-              aria-label={"Block " + labels[permission]}
+              aria-label={"Block " + permissionTitle(record!, permission)}
               onclick={() =>
                 permissions.remember({
                   subject: key!,
@@ -178,7 +185,11 @@
           </select>
         </label>
         <div class="row">
-          <span>Public coordinator<small>{record.app.signal} {record.app.stun ?? ""}</small></span>
+          <span
+            >Public coordinator<small
+              >{record.app.signal ?? "MyOwnMesh · Temporary room"} {record.app.stun ?? ""}</small
+            ></span
+          >
         </div>
       {:else if record.app.client}
         {@const client = record.app.client}
@@ -187,21 +198,6 @@
         </div>
         {#if canEmbedWebApp() && offersBrowser(record) && !(app.browserWorkspace && client.server)}
           {@render toggle("Open in external browser", "external", !!client.external)}
-        {/if}
-        {#if client.server && record.instance && record.binding && !app.isMe(record.binding.host) && !app.browserWorkspace}
-          <label class="row"
-            ><span
-              >Map service when opening<small
-                >Other programs can use the local port. Disconnect in Services.</small
-              ></span
-            >
-            <input
-              type="checkbox"
-              role="switch"
-              checked={appOptions.get(mapKey(record), "map", false)}
-              onchange={(e) => appOptions.set(mapKey(record), "map", e.currentTarget.checked)}
-            />
-          </label>
         {/if}
         {#if client.alternative && offersBinary(record)}{@render toggle(
             "Prefer the native client",
@@ -237,6 +233,36 @@
         <div class="row"><span>{app.fleetNetworkId ? "One private fleet mesh" : "Local checklist"}</span></div>
       {/if}
     </section>
+    {#if record.instance && !app.browserWorkspace}
+      {#if (record.binding && !app.isMe(record.binding.host) && (record.app.client?.server || record.app.setup)) || record.attachments?.services.some((s) => !app.isMe(s.host))}
+        <label class="row"
+          ><span
+            >{record.attachments?.services.length
+              ? "Map services when opening"
+              : "Map service when opening"}<small
+              >Other programs can use mapped ports. Disconnect in Services.</small
+            ></span
+          >
+          <input
+            type="checkbox"
+            role="switch"
+            checked={appOptions.get(mapKey(record), "map", false)}
+            onchange={(e) => appOptions.set(mapKey(record), "map", e.currentTarget.checked)}
+          /></label
+        >
+      {/if}
+      {#if !isMobile() && record.attachments?.drives.some((d) => !app.isMe(d.host))}
+        <label class="row"
+          ><span>Map drives when opening<small>Disconnect in Files &amp; drives.</small></span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={appOptions.get(mapKey(record), "mount", false)}
+            onchange={(e) => appOptions.set(mapKey(record), "mount", e.currentTarget.checked)}
+          /></label
+        >
+      {/if}
+    {/if}
     <p>{appAccess(record).join(" · ")}</p>
   {/if}
   {#if problem || permissions.error || appOptions.error}<p role="alert">

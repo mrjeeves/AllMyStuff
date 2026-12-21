@@ -1611,6 +1611,7 @@ export type AppProgram = { path: string; digest: string };
 export function localClient(request: {
   subject: string; action: "choose" | "read" | "forget" | "launch";
   port?: number; scheme?: string; route?: string; expected?: string;
+  services?: ({port: number; scheme: string} | null)[];
 }) {
   return requiredInvoke<AppProgram | null>("local_client", request);
 }

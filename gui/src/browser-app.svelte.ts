@@ -468,7 +468,7 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
       const node = app.machineByAnyId(peer);
       return !!node?.online && app.sitesAllowed(node) && app.visibleSitesFrom(node).some(site =>
         site.scheme === "http" && site.port === port && site.id === "tcp:" + port &&
-        (target === "home" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
+        (target === "home" || target === "launcher" || !!node.kvm && (!node.kvm.web || node.kvm.web === site.id)));
     });
     app.webPublisher = createPublisher(device.displayId, () => device.name || "Browser", sendPeer,
       rows => app.webShares = rows, peer => app.isFleetMember(peer));

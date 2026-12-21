@@ -10,12 +10,14 @@
     surface,
     details,
     serviceRequest,
+    serviceReady,
     settings,
   }: {
     record: Installation;
     surface: AppSurface;
     details: Snippet;
     serviceRequest: Snippet;
+    serviceReady: boolean;
     settings: Snippet;
   } = $props();
   const def = $derived(record.app);
@@ -28,10 +30,10 @@
   const abort = new AbortController();
   onDestroy(() => abort.abort());
   $effect(() => {
-    if (!surface.service) preview = "";
+    if (!serviceReady || !surface.service) preview = "";
   });
   async function useService() {
-    if (!surface.service || !surface.service.action || busy) return;
+    if (!serviceReady || !surface.service || !surface.service.action || busy) return;
     busy = true;
     error = "";
     try {
@@ -120,7 +122,7 @@
     {:else}<p>Your fleet’s list is empty.</p>{/each}
   {:else if surface.kind === "room"}
     <AppRoom {record} startRoom={surface.start} />
-  {:else}
+  {:else if serviceReady}
     {#if surface.draft}
       <label
         >Draft on this device

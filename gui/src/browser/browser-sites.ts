@@ -4,7 +4,7 @@ const control = "allmystuff/control/v1";
 const media = "allmystuff/media/v1";
 type Send = (peer:string,channel:string,data:unknown) => boolean;
 type Frame = { t:string; kind:string; route_id?:string; reason?:string; route?:string; conn?:number; data?:string };
-type Target = "home" | "version" | "power";
+type Target = "home" | "version" | "power" | "launcher";
 type Allowed = (peer:string,port:number,target:Target) => boolean;
 
 // A browser has no native port listener. An explicitly published, self-contained
@@ -89,7 +89,7 @@ export function createSitesClient(local:string, send:Send, allowed:Allowed) {
         const route = "route:" + from + "→" + to;
         let seq = 0, started = false, raw = "";
         const path = target === "version" ? "/api/application/version" :
-          target === "power" ? "/api/mesh/host-power" : "/";
+          target === "power" ? "/api/mesh/host-power" : target==="launcher"?"/.well-known/ams-launch.json":"/";
         const wire = (kind:string, fields:object = {}) =>
           send(peer,media,{t:"site",kind,conn:1,route,seq:++seq,...fields});
         const timer = setTimeout(()=>end("The service timed out."),12000);

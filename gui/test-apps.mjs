@@ -758,6 +758,156 @@ async function checkClientKinds() {
   await phone.context().close();
 }
 
+async function checkPreparation() {
+  const p = await view(false);
+  await previewState(p);
+  const host = "studiohost";
+  const services = [
+    { id: "tcp:5432", port: 5432, label: "Project database", scheme: "tcp" },
+    { id: "tcp:9200", port: 9200, label: "Render queue", scheme: "tcp" },
+  ];
+  const folders = [
+    { id: "footage", label: "Footage", path: "" },
+    { id: "assets", label: "Assets", path: "" },
+  ];
+  const companions = [
+    { name: "Project notes", id: "project.notes", view: "checklist" },
+    { name: "Studio Chat", id: "studio.chat", view: "room" },
+  ];
+  for (const companion of companions) await install(p, { format: "ams.app/v1", ...companion });
+  await p.evaluate(
+    ({ services, folders, host }) => {
+      const { app } = window.preview;
+      app.localNode.id = app.localId = host;
+      app.localNode.label = "Studio";
+      app.exposedSites = Object.fromEntries(services.map((s) => [s.id, s.label]));
+      app.myListening = services.map((s) => ({
+        ...s,
+        name: s.label,
+        title: s.label,
+        kind: s.scheme,
+        loopback: true,
+      }));
+      app.syncLocalSites();
+      const grants = app.shareCapGrants("person:old", "files", host, "Studio", folders, []);
+      app.durableShares = [
+        {
+          person: { id: "person:old", name: "Other" },
+          nodes: ["old"],
+          grants,
+          out_grants: grants,
+          in_grants: [],
+        },
+      ];
+    },
+    { services, folders, host }
+  );
+  const dialog = p.locator("dialog[open]").last();
+  await click(p, "Create app");
+  await dialog.getByRole("radio", { name: "Binary client + binary server" }).check();
+  await dialog.getByLabel("App name").fill("Resolve Studio");
+  await dialog.locator("select").first().selectOption("host:tcp:5432");
+  await dialog.getByLabel("Program name").fill("DaVinci Resolve");
+  await dialog.getByLabel("Prepare connections before launch").check();
+  for (const [kind, title, id] of [
+    ["service", "Services 1", "studiohost:tcp:9200"],
+    ["drive", "Mapped drives 1", "studiohost:footage"],
+    ["drive", "Mapped drives 2", "studiohost:assets"],
+    ["app", "Companion apps 1", "project.notes"],
+    ["app", "Companion apps 2", "studio.chat"],
+  ]) {
+    await click(dialog, "+ Add " + kind);
+    await dialog.getByLabel(title).selectOption(id);
+  }
+  await dialog.getByLabel("app 1 requirement").selectOption({ label: "Required" });
+  await dialog.getByLabel("After setup").selectOption("manual");
+  await click(dialog, "Review app");
+  await click(dialog, "Back");
+  assert.equal(await dialog.getByLabel("Mapped drives 1").inputValue(), "studiohost:footage");
+  await click(dialog, "Review app");
+  await click(dialog, "Create app");
+  await click(p, "Share app");
+  await dialog.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
+  await dialog.locator(".choice").filter({ hasText: "Install the client" }).click();
+  const invite = JSON.parse(await dialog.locator("textarea").inputValue());
+  assert.equal(invite.app.setup.apps[0].optional, false);
+  assert.equal(invite.app.setup.apps[1].optional, true);
+  assert.equal(invite.attachments.drives.length, 2);
+  assert.ok(!JSON.stringify(invite).includes('"path"'));
+  await p.context().close();
+  const r = await view(false);
+  await r.setViewportSize({ width: 390, height: 844 });
+  await previewState(r);
+  await r.evaluate(
+    ({ host, services, folders }) => {
+      const { app } = window.preview;
+      const grants = [
+        ...app.shareCapGrants("person:alex", "sites", host, "Studio", [], services),
+        ...app.shareCapGrants("person:alex", "files", host, "Studio", folders, []),
+      ];
+      app.catalog.nodes.push({
+        ...app.node("alex"),
+        id: host,
+        label: "Studio",
+        online: true,
+        sites: services,
+        relationship: { kind: "shared", person: { id: "direct:" + host, name: "Studio" }, grants },
+      });
+      window.mounts = [];
+      app.mountSharedFolderFrom = async (source, folder) => {
+        window.mounts.push(folder.id);
+        const id = "route-" + folder.id;
+        app.catalog.routes.push({
+          id,
+          from: source + ":folder:" + folder.id,
+          to: app.localId + ":storage-in",
+          media: "storage",
+        });
+        if (folder.id === "footage")
+          app.driveRelationships.push({
+            mapping: "native-drive",
+            source,
+            target: app.localId,
+            route: id,
+            label: folder.label,
+            mount: "M:",
+            status: "mounted",
+          });
+        else app.driveMounts[id] = { label: folder.label, mount: "S:" };
+        return true;
+      };
+    },
+    { host, services, folders }
+  );
+  await click(r, "Install app");
+  const review = r.locator("dialog[open]").last();
+  await review.locator("textarea").fill(JSON.stringify(invite));
+  await click(review, "Review invitation");
+  assert.ok(await review.getByLabel("Map services when opening").isChecked());
+  assert.ok(await review.getByLabel("Map drives when opening").isChecked());
+  assert.equal(await review.getByLabel(/Studio Chat · Optional/).isChecked(), false);
+  await click(review.getByRole("group", { name: "Map Assets" }), "Later");
+  await click(review, "Install & open");
+  await r.getByText("Access off", { exact: true }).waitFor();
+  assert.deepEqual(await r.evaluate(() => window.mounts), ["footage"]);
+  assert.equal(await r.getByText("Ready to launch").count(), 0);
+  await click(r, "Review permissions");
+  await choose(r, "Map Assets", "Allow");
+  await saveChoices(r);
+  await click(r, "Connect approved resources");
+  await r.getByText("Ready to launch").waitFor();
+  await r.getByText(/Open DaVinci Resolve yourself/).waitFor();
+  assert.deepEqual(await r.evaluate(() => window.mounts), ["footage", "assets"]);
+  assert.equal(await r.evaluate(() => window.preview.app.siteMappings.length), 2);
+  await click(r, "Install Studio Chat");
+  await r.getByText("Installed", { exact: true }).nth(1).waitFor();
+  await r.evaluate(() => {
+    window.preview.app.node("studiohost").relationship.grants = [];
+  });
+  await r.getByText("Ready to launch").waitFor({ state: "detached" });
+  await r.context().close();
+}
+
 async function checkService(p) {
   await click(p, "Create app");
   const form = p.getByRole("dialog", { name: "Create app", exact: true });
@@ -839,6 +989,7 @@ async function checkSeparateFlows(mobile) {
   await p.keyboard.press("Escape");
   await tip.waitFor({ state: "hidden" });
   await create.getByRole("radio", { name: "Public chat room" }).check();
+  await create.getByText("Use a custom coordinator").click();
   await create.getByLabel("STUN server (optional)").press("Tab");
   await tip.waitFor();
   if (mobile) {
@@ -1045,6 +1196,7 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkPreparation();
   await checkPages(true);
   await checkClientKinds();
   await checkAppDelivery();

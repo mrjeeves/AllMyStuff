@@ -44,10 +44,12 @@ to a native app does not create a second app, duplicate its data or change
 the owner of its server. A device can remember its preferred compatible
 client. If none is available, show what is missing.
 
-Select one existing service on the host. The two clients must understand
-that same endpoint. Choose an optional folder from existing Files shares.
+Select a primary service on the host. Both clients must understand that
+endpoint. Use **Prepare connections before launch** to attach additional
+services, mapped folders and companion apps. A separate optional folder
+can also provide a shortcut to Files.
 The share stays independent of the service. A single sender review can
-add both grants to an identified fleet using the existing Sharing controls.
+add the requested grants to an identified fleet using the existing Sharing controls.
 Separate hosts save independently. Recipients approve local use in their own
 install window.
 
@@ -102,7 +104,8 @@ become the next program AMS launches just because the filename matches.
    tile must leave the server, files and other users’ access intact.
 
 Fleet apps can inherit existing routes and grants. A Public app might instead
-join peers by number through a coordinator. Having that coordinator does not
+join peers by number through the built-in MyOwnMesh venue or a custom
+coordinator. Having that coordinator does not
 make it the app’s data server. Hub, Ring and Full Mesh apply when an app
 actually forms a peer network. A client connecting to one service needs no
 topology picker.
@@ -110,8 +113,11 @@ topology picker.
 ## Implementation boundaries
 
 The v1 connection view supports all four combinations. The example checklist,
-service draft and Public room continue to work. A service connection resolves
-one TCP endpoint. Protocol conversion and provisioning a new server are
+service draft and Public room continue to work. Each service connection resolves
+one TCP endpoint. A setup can coordinate multiple existing services and
+drives, offer required and optional companion apps and wait for an explicit
+handoff to external software. See the [Resolve Studio walkthrough](APPS.md#prepare-davinci-resolve-for-a-studio)
+for how to share a client and handle a service recommendation. Protocol conversion and provisioning a new server are
 outside this format. A ready website opens in a sandboxed frame by default.
 The app or the device can prefer the external browser. Native Linux and
 Android use the system browser for isolation. A native program
@@ -120,7 +126,8 @@ by explicit action. The user may need to configure the endpoint in an older
 client that does not read the AMS environment variables.
 
 A folder reference opens an existing share through Files. There is no file
-API for external programs and no automatic mounting. A native drive mapping
+API for external programs. An approved drive can be mapped on opening
+the app if the recipient enables it. A native drive mapping
 is an OS resource visible outside AMS. Review its actual permissions in
 Sharing and remove the mapping in Files when finished.
 

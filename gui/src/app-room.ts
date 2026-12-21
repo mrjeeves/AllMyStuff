@@ -1,3 +1,5 @@
+import { publicRoom } from "./app-rendezvous";
+import { MYOWNMESH_STUN, MYOWNMESH_TURN_URL, MYOWNMESH_TURN_USER, MYOWNMESH_TURN_PASS } from "./tauri";
 import { neighbors, type Installation } from "./fleet-apps";
 
 export type Action = "host" | "join" | "match";
@@ -20,14 +22,15 @@ export function connectRoom(
   code: string,
   changed: (state: RoomState) => void
 ) {
-  const endpoint = new URL(record.app.signal!);
+  const endpoint = record.app.signal ? new URL(record.app.signal) : undefined;
   if (
+    endpoint &&
     endpoint.protocol !== "wss:" &&
     !(import.meta.env.DEV && ["127.0.0.1", "localhost"].includes(location.hostname))
   ) {
     throw Error("Loopback rooms are only available in local development.");
   }
-  const ws = new WebSocket(endpoint, "ams-room-v1");
+  const ws = endpoint ? new WebSocket(endpoint, "ams-room-v1") : publicRoom(record, action, code);
   const state: RoomState = { status: "Connecting…", connected: 0, members: 0, lines: [], ended: false };
   const links = new Map<string, Link>(),
     seen = new Set<string>();
@@ -116,7 +119,16 @@ export function connectRoom(
       }
     for (const peer of wanted) {
       if (links.has(peer)) continue;
-      const pc = new RTCPeerConnection({ iceServers: record.app.stun ? [{ urls: record.app.stun }] : [] });
+      const pc = new RTCPeerConnection({
+        iceServers: !endpoint
+          ? [
+              { urls: MYOWNMESH_STUN },
+              { urls: MYOWNMESH_TURN_URL, username: MYOWNMESH_TURN_USER, credential: MYOWNMESH_TURN_PASS },
+            ]
+          : record.app.stun
+            ? [{ urls: record.app.stun }]
+            : [],
+      });
       const link: Link = { pc };
       links.set(peer, link);
       pc.onconnectionstatechange = () => {
@@ -136,7 +148,7 @@ export function connectRoom(
     signal({ type: action, app: record.app.id, mode: record.mode, code: action === "join" ? code : undefined });
   ws.onclose = () => close("Session ended or unavailable. Check the app, mode and number.");
   ws.onerror = () => close("Could not reach the signaling server.");
-  ws.onmessage = async (event) => {
+  ws.onmessage = async (event: { data: unknown }) => {
     if (state.ended) return;
     try {
       if (typeof event.data !== "string" || event.data.length > 32768) return failed();
@@ -191,9 +203,10 @@ export function connectRoom(
     answer(yes: boolean) {
       if (!state.review) return;
       accepted = yes;
-      signal({ type: yes ? "accept" : "decline", id: state.review });
+      const id = state.review;
       state.review = undefined;
       state.status = yes ? "Waiting for approval…" : "Declined";
+      signal({ type: yes ? "accept" : "decline", id });
       update();
     },
     send(text: string) {

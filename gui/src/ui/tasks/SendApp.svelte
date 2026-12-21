@@ -41,7 +41,7 @@
       !invitation ||
       !recipient ||
       recipient.key === "own" ||
-      !(invitation.binding || invitation.folder)
+      !(invitation.binding || invitation.folder || invitation.attachments)
     )
       return;
     try {
@@ -140,7 +140,7 @@
     </div>
   {:else if review?.reason}
     <small>{review.reason} Only the invitation will be sent.</small>
-  {:else if invitation && (invitation.binding || invitation.folder) && !recipient}
+  {:else if invitation && (invitation.binding || invitation.folder || invitation.attachments) && !recipient}
     <small>Choose a fleet chat to review access. Copying the invitation grants nothing.</small>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}

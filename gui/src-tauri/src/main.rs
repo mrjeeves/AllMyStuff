@@ -54,6 +54,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 mod agent_skills;
 mod app_client;
+mod app_venue;
 mod backend_recovery;
 mod chat_files;
 mod chat_video;
@@ -6428,6 +6429,8 @@ fn main() {
             open_performance_window,
             launch_app_view,
             app_client::local_client,
+            app_venue::app_room_codec,
+            app_venue::app_launch_hint,
             resize_performance_window,
             open_performance_destination,
             fleetfiles_logical_list,

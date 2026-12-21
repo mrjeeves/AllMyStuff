@@ -1,0 +1,289 @@
+<script lang="ts">
+  import type { Item } from "./catalog";
+  import { app, canonicalNodeId } from "../../store.svelte";
+  import { usesServer, type Installation, type Setup, type Attachments } from "../../fleet-apps";
+  import { sharedFolders } from "../../app-folders";
+  import AppHelp from "./AppHelp.svelte";
+  let {
+    servers,
+    installed,
+    connected,
+    primary,
+    folder,
+    enabled = $bindable(false),
+    setup = $bindable(),
+    attachments = $bindable(),
+  }: {
+    servers: Item[];
+    installed: Installation[];
+    connected: boolean;
+    primary?: Installation["binding"];
+    folder?: Installation["folder"];
+    enabled: boolean;
+    setup?: Setup;
+    attachments?: Attachments;
+  } = $props();
+  const serviceChoices = $derived(
+    servers
+      .map((s) => ({
+        name: s.title,
+        detail: s.detail,
+        ref: s.portId
+          ? { host: canonicalNodeId(app.localId), site: s.portId }
+          : { host: canonicalNodeId(s.node!.id), site: s.site!.id },
+      }))
+      .filter((s) => s.ref.host !== primary?.host || s.ref.site !== primary?.site)
+  );
+  const drives = $derived(sharedFolders().filter((d) => d.ref.host !== folder?.host || d.ref.id !== folder?.id));
+  const apps = $derived(
+    installed.filter(
+      (r) => !r.app.setup && !usesServer(r.app) && !r.folder && r.source !== "hosted" && r.source !== "client"
+    )
+  );
+  const key = (ref: { host: string; site: string } | { host: string; id: string }) =>
+    ref.host + ":" + ("site" in ref ? ref.site : ref.id);
+  let launch = $state<Setup["launch"]>("client"),
+    instructions = $state(""),
+    link = $state("");
+  type Choice = { id: string; optional: boolean };
+  let services = $state<Choice[]>([]),
+    folders = $state<Choice[]>([]),
+    others = $state<Choice[]>([]);
+  const groups = $derived([
+    {
+      title: "Services",
+      label: "service",
+      list: services,
+      options: serviceChoices.map((s) => ({ id: key(s.ref), title: s.name + " · " + s.detail })),
+    },
+    {
+      title: "Mapped drives",
+      label: "drive",
+      list: folders,
+      options: drives.map((d) => ({ id: d.key, title: d.label })),
+    },
+    {
+      title: "Companion apps",
+      label: "app",
+      list: others,
+      options: apps.map((r) => ({ id: r.app.id, title: r.app.name })),
+    },
+  ]);
+  // Only data and stable references leave this form. Labels are for review,
+  // never for locating a service or choosing a drive.
+  export function collect() {
+    if (!enabled) {
+      setup = undefined;
+      attachments = undefined;
+      return;
+    }
+    const sites = services.map((c) => serviceChoices.find((s) => key(s.ref) === c.id));
+    const shares = folders.map((c) => drives.find((d) => d.key === c.id));
+    const companions = others.map((c) => apps.find((r) => r.app.id === c.id));
+    if ([...sites, ...shares, ...companions].some((r) => !r))
+      throw Error("Choose each connection and companion, or remove the unfinished row.");
+    setup = {
+      launch,
+      instructions: instructions.trim() || undefined,
+      link: launch === "link" || launch === "service" ? link.trim() || undefined : undefined,
+      services: services.map(({ optional }, i) => ({ optional, name: sites[i]!.name.slice(0, 64) })),
+      drives: folders.map(({ optional }, i) => ({
+        optional,
+        name: shares[i]!.label.split(" · ")[0].slice(0, 64),
+      })),
+      apps: others.map(({ optional }, i) => ({ optional, app: companions[i]!.app })),
+    };
+    attachments =
+      services.length || folders.length
+        ? { services: sites.map((s) => s!.ref), drives: shares.map((d) => d!.ref) }
+        : undefined;
+  }
+</script>
+
+<section class="builder">
+  <AppHelp
+    label="launch setup"
+    tip="Prepare services and drives before opening the app. Required items must be ready. Optional items can be skipped."
+  >
+    <label class="check"><input type="checkbox" bind:checked={enabled} /> Prepare connections before launch</label
+    >
+  </AppHelp>
+  {#if enabled}
+    {#each groups as group}
+      <div class="bar">
+        <strong>{group.title}</strong>
+        <button
+          type="button"
+          class="btn small"
+          disabled={group.list.length >= 4 || group.list.length >= group.options.length}
+          onclick={() => group.list.push({ id: "", optional: group.label === "app" })}>+ Add {group.label}</button
+        >
+      </div>
+      {#if !group.options.length}<small
+          >{group.label === "service"
+            ? "Expose another service in Services."
+            : group.label === "drive"
+              ? "Share a folder in Files & drives."
+              : "Install a standalone app to include its definition."}</small
+        >{/if}
+      {#each group.list as choice, i}
+        <div class="item">
+          <select required aria-label={group.title + " " + (i + 1)} bind:value={choice.id}>
+            <option value="">Choose {group.label}</option>
+            {#each group.options as option}<option
+                value={option.id}
+                disabled={group.list.some((c) => c !== choice && c.id === option.id)}>{option.title}</option
+              >{/each}
+          </select>
+          <select aria-label={group.label + " " + (i + 1) + " requirement"} bind:value={choice.optional}
+            ><option value={false}>Required</option><option value={true}>Optional</option></select
+          >
+          <button
+            class="btn small"
+            type="button"
+            aria-label={"Remove " + group.label + " " + (i + 1)}
+            onclick={() => group.list.splice(i, 1)}>×</button
+          >
+        </div>
+      {/each}
+    {/each}
+    {#if others.length}<small>Include standalone app definitions. Their permissions stay separate.</small>{/if}
+    <AppHelp
+      label="the launch method"
+      tip="Use the selected client, give instructions for another program, open a companion’s declared link, or let the primary HTTP service recommend a supported action. No commands or local paths."
+    >
+      <label
+        >After setup<select bind:value={launch}>
+          <option value="client">Open the selected client</option>
+          <option value="manual">Let the user open the program</option>
+          <option value="link">Open a companion app link</option>
+          {#if connected}<option value="service">Ask the primary service</option>{/if}
+        </select></label
+      >
+    </AppHelp>
+    {#if launch === "link" || launch === "service"}
+      <label
+        >Companion link{launch === "service" ? " (optional)" : ""}<input
+          required={launch === "link"}
+          bind:value={link}
+          placeholder="ams://app/studio.clock/cue/intro"
+          maxlength="210"
+        /></label
+      >
+      <small>Use a Chat link declared by a required companion.</small>
+    {/if}
+    {#if launch === "service"}<small
+        >The mapped HTTP service can recommend a launcher at /.well-known/ams-launch.json. AMS will ask before
+        handing off.</small
+      >{/if}
+    <label
+      >Instructions (optional)<textarea
+        bind:value={instructions}
+        maxlength="240"
+        rows="2"
+        placeholder="Open Resolve and select the shared project library."
+      ></textarea></label
+    >
+  {/if}
+</section>
+
+<style>
+  .builder {
+    margin: 0.75em 0;
+    padding: 0.8em 1em;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 1em;
+  }
+  .bar,
+  .item,
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+  }
+  .bar {
+    justify-content: space-between;
+    margin: 0.8em 0 0.4em;
+  }
+  .item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    margin: 0.4em 0;
+  }
+  select,
+  textarea,
+  input:not([type="checkbox"]) {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+  }
+  input[type="checkbox"] {
+    accent-color: var(--accent);
+  }
+  select,
+  textarea,
+  input:not([type="checkbox"]) {
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
+    background: var(--surface);
+    border-radius: 0.6em;
+    font: inherit;
+    min-height: 2.65rem;
+    padding: 0.55em 0.7em;
+  }
+  select:focus,
+  textarea:focus,
+  input:focus {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 1px;
+  }
+  .item select {
+    font-size: 0.94em;
+    padding-inline: 0.55em;
+  }
+  .item button {
+    height: 2.4rem;
+    width: 2.4rem;
+  }
+  .bar strong {
+    font-size: 1em;
+    color: var(--ink);
+  }
+  .bar button {
+    color: var(--accent-ink);
+  }
+  .bar button:disabled {
+    display: none;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 4.5em;
+    line-height: 1.4;
+  }
+  label:not(.check) {
+    display: grid;
+    gap: 0.25em;
+    margin-top: 0.75em;
+  }
+  .check {
+    margin: 0;
+    font-weight: 600;
+  }
+  small {
+    display: block;
+    color: var(--ink-soft);
+    line-height: 1.45;
+  }
+  @media (max-width: 450px) {
+    .item {
+      grid-template-columns: 1fr auto;
+    }
+    .item select:first-child {
+      grid-column: span 2;
+    }
+    .builder {
+      padding: 0.65em;
+    }
+  }
+</style>

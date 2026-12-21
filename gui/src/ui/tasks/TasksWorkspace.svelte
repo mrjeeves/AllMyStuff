@@ -96,7 +96,7 @@
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
     const key = subject(record, app.localId, app.fleetNetworkId);
     const mapOnOpen = !app.browserWorkspace && !!record.instance && !!record.binding && !app.isMe(record.binding.host) && appOptions.get(mapKey(record),"map",false);
-    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow", mapOnOpen);
+    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow", mapOnOpen,library.installed);
     const status = issue ?? (def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
       : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server")));
     const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (issue || def.view === "checklist" && remaining > 0) ? status : undefined;
@@ -538,7 +538,7 @@
       {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {remember} {go}/>{/key}
     {:else if page === "userApp"}
       {#if launched}
-        {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,app.taskLocation.filter])}
+        {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
           <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}/>
         {/key}
       {:else}

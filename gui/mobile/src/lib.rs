@@ -40,6 +40,9 @@ use tauri::Manager as _;
 // processes every other platform separates into one.
 #[cfg(feature = "mesh")]
 mod commands;
+#[cfg(feature = "mesh")]
+#[path = "../../src-tauri/src/app_venue.rs"]
+mod app_venue;
 // The installed phone app uses the same verified, seekable attachment
 // handles as desktop. Only the source of the downloaded file differs.
 #[cfg(feature = "mesh")]
@@ -185,6 +188,8 @@ pub fn run() {
             scan_self,
             scan_full,
             client_log,
+            app_venue::app_room_codec,
+            app_venue::app_launch_hint,
             commands::app_library_snapshot,
             commands::app_library_apply,
             commands::connect_route,

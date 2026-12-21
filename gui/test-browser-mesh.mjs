@@ -36,7 +36,7 @@ async function fixture(t) {
   return { host, relay, browser };
 }
 
-async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
+async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = {}) {
   const { host, browser } = await fixture(t);
   const origin = "http://" + host;
   const page = await browser.newPage(desktop ? {viewport:{width:1200,height:830}} : {
@@ -44,7 +44,12 @@ async function homeScreen(t, { skipSetup = true, desktop = false } = {}) {
     userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
   });
   if (!desktop) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
-  await page.routeWebSocket("**/*", () => {});
+  if (roomRelay) await page.addInitScript(() => {
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor() { super({ iceServers: [] }); }
+    };
+  });
+  await page.routeWebSocket("**/*", roomRelay ?? (() => {}));
   const assets = new Set();
   const server = { next: false, offline: false };
   await page.route("**/*", async route => {
@@ -649,6 +654,66 @@ test("an upgraded socket is not a join, and an empty mesh backs off through shor
   assert.ok(attempts[1] - attempts[0] >= 1650);
   assert.ok(attempts[2] - attempts[1] >= 3350);
 });
+
+test(
+  "built-in public app rooms use the mesh venue for matching and number joins",
+  { timeout: 60000 },
+  async (t) => {
+    const presence = new Map(),
+      sockets = new Set();
+    function roomRelay(socket) {
+      sockets.add(socket);
+      socket.onClose(() => sockets.delete(socket));
+      socket.onMessage((raw) => {
+        const [op, data] = JSON.parse(raw);
+        if (op === "REQ") {
+          if (data === "presence")
+            for (const event of presence.values()) socket.send(JSON.stringify(["EVENT", data, event]));
+          socket.send(JSON.stringify(["EOSE", data]));
+        } else if (op === "EVENT") {
+          const packet = JSON.parse(data.content);
+          const announce = packet.kind === "announce";
+          if (announce) presence.set(packet.from, data);
+          for (const peer of sockets)
+            if (peer !== socket)
+              peer.send(JSON.stringify(["EVENT", announce ? "presence" : "negotiation", data]));
+        }
+      });
+    }
+    const room = async () => {
+      const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
+      page.setDefaultTimeout(12000);
+      await button("Apps").click();
+      await button("Install app").click();
+      const dialog = page.locator("dialog[open]").last();
+      await dialog
+        .locator("textarea")
+        .fill(JSON.stringify({ format: "ams.app/v1", id: "studio.chat", view: "room", name: "Studio Chat" }));
+      await button("Review invitation").click();
+      await button("Install & open").click();
+      await button("Find a match").waitFor();
+      return { page, button };
+    };
+    const [a, b] = await Promise.all([room(), room()]);
+    for (const action of ["match", "number"]) {
+      if (action === "match")
+        await Promise.all([a.button("Find a match").click(), b.button("Find a match").click()]);
+      else {
+        await a.button("Create room").click();
+        await b.page.getByLabel("Connection number").fill(await a.page.locator("h2 strong").innerText());
+        await b.button("Join").click();
+      }
+      await a.button("Accept").click();
+      assert.equal(await a.page.getByText(/1 direct links/).count(), 0);
+      await b.button("Accept").click();
+      await a.page.getByLabel("Message", { exact: true }).fill("Hello " + action);
+      await a.button("Send").click();
+      await b.page.getByText("Peer · Hello " + action).waitFor();
+      await a.button("Leave").click();
+      await b.button("Create room").waitFor();
+    }
+  }
+);
 
 test("losing signaling preserves authenticated WebRTC and rejoining does not redial", { timeout: 45_000 }, async t => {
   const { host, relay, browser } = await fixture(t);

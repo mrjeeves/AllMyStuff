@@ -1,9 +1,10 @@
+import { preparation, prepareConnections, prepared } from "./app-preparation";
 import { app } from "./store.svelte";
 import { isTauri, openExternal } from "./tauri";
 import { appOptions } from "./app-options.svelte";
 import { permissions } from "./app-permissions.svelte";
 import { decision, subject, type Permission } from "./app-permissions";
-import { resolveAppService, serviceEndpoint } from "./app-host";
+import { serviceEndpoint } from "./app-host";
 import { appKey, offersBrowser, offersBinary, readLink, type Installation } from "./fleet-apps";
 import { canChooseProgram } from "./app-readiness";
 import type { AppLibrary } from "./app-library.svelte";
@@ -31,7 +32,14 @@ export function externalBrowser(record: Installation) {
 
 // Never apply a previous installation's mapping choice to a different host.
 export const mapKey = (record: Installation) =>
-  JSON.stringify([app.localId, app.fleetNetworkId, appKey(record.app.id), record.instance, record.binding]);
+  JSON.stringify([
+    app.localId,
+    app.fleetNetworkId,
+    appKey(record.app.id),
+    record.instance,
+    record.binding,
+    ...(record.attachments ? [record.attachments] : []),
+  ]);
 
 export function webAddress(record: Installation, resources: Item[], permitted: boolean, link?: string) {
   if (!offersBrowser(record)) return;
@@ -60,35 +68,28 @@ export async function launchUserApp(
     library.installed.includes(record) &&
     revision === permissions.revision &&
     key === subject(record, app.localId, app.fleetNetworkId);
-  const allowed = () => {
-    const state = decision(permissions.preferences, record, key, "service.use");
-    return state === "allow" || (state === "ask" && session?.["service.use"] === true);
+  const allowed = (p: Permission = "service.use") => {
+    const state = decision(permissions.preferences, record, key, p);
+    return state === "allow" || (state === "ask" && session?.[p] === true);
   };
   if (!current() || (link && !readLink(link, def))) {
     app.toast("warn", "The app or link changed. Reopen it from Apps.");
     return;
   }
-  if (
-    def.client?.server &&
-    record.instance &&
-    !app.browserWorkspace &&
-    allowed() &&
-    appOptions.get(mapKey(record), "map", false)
-  ) {
-    const target = resolveAppService(record, resources());
-    if (target?.live && target.node && target.site && !target.mapping) {
-      try {
-        await app.mapSite(target.node.id, target.site, false, true, false);
-      } catch {
-        app.toast("warn", "Couldn’t map the service. You can retry from the app.");
-      }
-      if (!current()) {
-        app.toast("warn", "The app changed while connecting. Reopen it from Apps.");
-        return;
-      }
+  const map = !!record.instance && appOptions.get(mapKey(record), "map", false);
+  const mount =
+    !!record.instance && !!record.attachments?.drives.length && appOptions.get(mapKey(record), "mount", false);
+  if (map || mount) {
+    await prepareConnections(record, resources, allowed, current, map, mount);
+    if (!current()) {
+      app.toast("warn", "The app changed while connecting. Reopen it from Apps.");
+      return;
     }
   }
-  if (!prefersNative(record) && externalBrowser(record)) {
+  const ready =
+    !def.setup ||
+    (def.setup.launch === "client" && prepared(preparation(record, resources(), library.installed, allowed)));
+  if (ready && !prefersNative(record) && externalBrowser(record)) {
     const address = webAddress(record, resources(), allowed(), link);
     if (address) {
       try {

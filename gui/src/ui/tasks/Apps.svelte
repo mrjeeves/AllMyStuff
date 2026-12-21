@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMobile } from "../../tauri";
   import { appReadiness, canChooseProgram } from "../../app-readiness";
   import { resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
@@ -12,6 +13,8 @@
   import { permissions } from "../../app-permissions.svelte";
   import {
     appRequests,
+    servicePermission,
+    drivePermission,
     requiredAccess,
     matchesReview,
     startReview,
@@ -25,6 +28,10 @@
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
+    allRefs,
+    companionState,
+    setupNeedsRefs,
+    maxPackage,
     appLink,
     readLink,
     sameInvitation,
@@ -167,9 +174,28 @@
   );
   const ownedBinding = $derived(
     record &&
-      (usesServer(record.app) ? record.binding && app.isMyDevice(record.binding.host) : !!record.folder) &&
-      (!record.folder || app.isMyDevice(record.folder.host))
+      allRefs(record).length > 0 &&
+      (!usesServer(record.app) || record.binding) &&
+      (!setupNeedsRefs(record.app) || record.attachments) &&
+      allRefs(record).every((ref) => app.isMyDevice(ref.host))
   );
+  let companions = $state<string[]>([]);
+  let otherSites = $state<string[]>([]),
+    otherDrives = $state<string[]>([]);
+  function bindSetup(entry: Installation) {
+    const services = otherSites.map((key) => {
+      const s = servers.find((r) => r.key === key);
+      if (s?.portId) return { host: canonicalNodeId(app.localId), site: s.portId };
+      if (!s?.node || !s.site) throw Error("Choose each service first.");
+      return { host: canonicalNodeId(s.node.id), site: s.site.id };
+    });
+    const drives = otherDrives.map((id) => {
+      const drive = folders.find((f) => f.key === id);
+      if (!drive) throw Error("Choose each drive first.");
+      return drive.ref;
+    });
+    return library.save({ ...entry, attachments: { services, drives } });
+  }
   let installedInstance = $state("");
   const duplicate = $derived(
     !installedInstance && incoming
@@ -191,22 +217,30 @@
   const allowed = (p: Permission) =>
     policy !== "block" && rows.some((r) => r.permission === p && r.answer === "Allow");
   const shared = $derived(rows.filter((r) => r.permission === "service.use" || r.permission === "folder.use"));
-  let connect = $state(false);
+  let connect = $state(false),
+    mount = $state(false);
   const canMap = $derived(
-    !!(
-      incoming?.app.client?.server &&
-      incoming.binding &&
-      !app.isMe(incoming.binding.host) &&
+    !!incoming &&
       !app.browserWorkspace &&
-      allowed("service.use")
-    )
+      (((incoming.app.client?.server || incoming.app.setup) &&
+        incoming.binding &&
+        !app.isMe(incoming.binding.host) &&
+        allowed("service.use")) ||
+        incoming.attachments?.services.some((s, i) => !app.isMe(s.host) && allowed(servicePermission(i))))
+  );
+  const canMount = $derived(
+    !isMobile() &&
+      !app.browserWorkspace &&
+      incoming?.attachments?.drives.some((d, i) => !app.isMe(d.host) && allowed(drivePermission(i)))
   );
   const mappable = $derived.by(() => {
     if (!incoming || !canMap) return;
     const service = resolveAppService(incoming, resources);
     return service?.live && service.node && service.site && !service.mapping ? service : undefined;
   });
-  const issues = $derived(incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable)) : []);
+  const issues = $derived(
+    incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable), library.installed) : []
+  );
   async function show(next: typeof screen) {
     session++;
     thread = folderKey = "";
@@ -228,15 +262,19 @@
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
+    if (new TextEncoder().encode(JSON.stringify(entry)).length > maxPackage)
+      throw Error("This setup is too large. Include fewer companion apps.");
     incoming = entry;
-    connect = !creating;
+    companions = [];
+    mount = connect = !creating;
     rows = startReview(
       appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
       permissions.preferences,
       policy === "ask",
       !creating
     );
-    openAfter = !creating && (canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
+    openAfter =
+      !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
     context = currentContext;
     problem = "";
     dialog?.scrollTo(0, 0);
@@ -258,12 +296,13 @@
     if (stale || busy) return;
     const open = launchAfterInstall,
       here = sessionOnly || deferred;
-    const mapOnOpen = canMap && connect;
+    const mapOnOpen = canMap && connect,
+      mountOnOpen = canMount && mount;
     const decisions = rows.map((row) => ({ ...row }));
     busy = true;
     problem = "";
     try {
-      if (!installedInstance) installedInstance = await library.install(entry);
+      if (!installedInstance) installedInstance = await library.install(entry, companions);
       await tick();
       if (!dialog?.open || incoming !== entry) return;
       const item = userApps.find(
@@ -284,6 +323,7 @@
         return;
       }
       if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
+      if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
       library.reveal = memberKey(record);
       dialog.close();
       if (!open) return;
@@ -309,6 +349,24 @@
   }
   function choose(entry: Installation) {
     selected = entry.app.id;
+    otherSites =
+      entry.app.setup?.services.map((_, i) => {
+        const ref = entry.attachments?.services[i];
+        return (
+          servers.find(
+            (s) =>
+              ref &&
+              (s.portId
+                ? app.isMe(ref.host) && s.portId === ref.site
+                : s.node && canonicalNodeId(s.node.id) === ref.host && s.site?.id === ref.site)
+          )?.key ?? ""
+        );
+      }) ?? [];
+    otherDrives =
+      entry.app.setup?.drives.map((_, i) => {
+        const ref = entry.attachments?.drives[i];
+        return ref ? ref.host + ":" + ref.id : "";
+      }) ?? [];
     const ref = entry.folder;
     folderKey = ref ? ref.host + ":" + ref.id : "";
     delivery = undefined;
@@ -416,6 +474,8 @@
       {#if creating}
         <CreateApp
           initialService={target}
+          {servers}
+          installed={library.installed}
           {review}
           {chooseFolder}
           {folder}
@@ -494,8 +554,62 @@
             {#each issues as issue}<small>{issue}</small>{/each}
           </div>
         {/if}
-        {#if offersBrowser(incoming) && !(app.browserWorkspace && def.client?.server)}
+        {#if (!def.setup || def.setup.launch === "client") && offersBrowser(incoming) && !(app.browserWorkspace && def.client?.server)}
           <small>{externalBrowser(incoming) ? "Opens directly in your browser." : "Opens inside AMS."}</small>
+        {/if}
+        {#if def.setup}
+          <div class="included">
+            <strong
+              >{def.setup.launch === "manual"
+                ? "Open manually"
+                : def.setup.launch === "link"
+                  ? "Open companion"
+                  : def.setup.launch === "service"
+                    ? "Ask the service"
+                    : "Prepare before launch"}</strong
+            >
+            {#if incoming.attachments}
+              <small
+                >{[
+                  resolveAppService(incoming, resources)?.title,
+                  ...def.setup.services.map((s) => s.name),
+                  ...def.setup.drives.map((d) => d.name),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}</small
+              >
+            {/if}
+            {#if def.setup.instructions}<small>{def.setup.instructions}</small>{/if}
+            {#if def.setup.link}<small>{def.setup.link}</small>{/if}
+            {#if setupNeedsRefs(def) && !incoming.attachments}<small
+                >Choose services and drives in Manage apps after installing this copy.</small
+              >{/if}
+            {#if def.setup.apps.length}
+              <h4>Companion apps</h4>
+              {#each def.setup.apps as c}
+                {@const state = companionState(library.installed, c.app)}
+                <label class="check launch">
+                  {#if c.optional && state === "missing"}
+                    <input type="checkbox" bind:group={companions} value={c.app.id} disabled={busy} />
+                  {:else}<input type="checkbox" checked={!c.optional || state === "installed"} disabled />{/if}
+                  {c.app.name} · {c.optional ? "Optional" : "Required"}
+                </label>
+                <small
+                  >{state === "installed"
+                    ? "Already installed"
+                    : state === "conflict"
+                      ? "Different definition installed"
+                      : "Install with this app"} · {c.app.id} · v{c.app.version}</small
+                >
+                <small
+                  >{c.app.client?.url ??
+                    c.app.client?.program ??
+                    c.app.signal ??
+                    (c.app.view === "room" ? "Public chat room" : "Checklist")} · Separate permissions</small
+                >
+              {/each}
+            {/if}
+          </div>
         {/if}
         {#if rows.length}
           <div class="access-heading">
@@ -522,9 +636,18 @@
         {/if}
         {#if canMap}
           <label class="check launch"
-            ><input type="checkbox" disabled={busy} bind:checked={connect} /> Map service when opening</label
+            ><input type="checkbox" disabled={busy} bind:checked={connect} />
+            {incoming.attachments?.services.length
+              ? "Map services when opening"
+              : "Map service when opening"}</label
           >
-          <small>Other programs can use this port. Disconnect in Services.</small>
+          <small>Other programs can use mapped ports. Disconnect in Services.</small>
+        {/if}
+        {#if canMount}
+          <label class="check launch"
+            ><input type="checkbox" disabled={busy} bind:checked={mount} /> Map drives when opening</label
+          >
+          <small>Other programs can use these drives. Disconnect in Files &amp; drives.</small>
         {/if}
         <AppHelp
           label="opening this app"
@@ -771,6 +894,28 @@
           >
         {/if}
       {/if}
+      {#if def.setup && setupNeedsRefs(def) && canPublish}
+        <h3>Launch connections</h3>
+        {#each def.setup.services as slot, i}
+          <label
+            >{slot.name}<select bind:value={otherSites[i]}
+              ><option value="">Choose service</option>
+              {#each servers as s}<option value={s.key}>{s.title} · {s.detail}</option>{/each}</select
+            ></label
+          >
+        {/each}
+        {#each def.setup.drives as slot, i}
+          <label
+            >{slot.name}<select bind:value={otherDrives[i]}
+              ><option value="">Choose shared folder</option>
+              {#each folders as f}<option value={f.key}>{f.label}</option>{/each}</select
+            ></label
+          >
+        {/each}
+        <button class="btn" disabled={busy} onclick={() => commit(() => bindSetup(record))}
+          >Save connections</button
+        >
+      {/if}
       {#if def.client && canPublish}
         {@render chooseFolder()}
         <button
@@ -904,6 +1049,16 @@
   }
   .description {
     margin: 0.55em 0;
+  }
+  .included {
+    padding: 0.8em;
+    border: 1px solid var(--line);
+    border-radius: 0.8em;
+    margin: 0.75em 0;
+    overflow-wrap: anywhere;
+  }
+  .included h4 {
+    margin: 0.5em 0;
   }
   .readiness {
     margin: 0.55em 0;

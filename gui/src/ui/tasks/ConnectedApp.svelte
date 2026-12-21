@@ -21,6 +21,8 @@
   import type { AppLibrary } from "../../app-library.svelte";
   import type { Permission } from "../../app-permissions";
   import type { Item } from "./catalog";
+  import { additionalServices, preparation, prepared } from "../../app-preparation";
+  import AppPreparation from "./AppPreparation.svelte";
   import AppIcon from "./AppIcon.svelte";
   import SendApp from "./SendApp.svelte";
   let {
@@ -53,9 +55,16 @@
   const client = $derived(def.client!);
   const desktop = canChooseProgram;
   const native = $derived(prefersNative(record));
+  let suggestion = $state("");
+  const ready = $derived(prepared(preparation(record, resources, library.installed, permitted)));
+  const method = $derived(def.setup?.launch === "service" ? suggestion : (def.setup?.launch ?? "client"));
+  const canLaunch = $derived(ready && method === "client");
   const service = $derived(surface.kind === "service" ? surface.service : undefined);
   const endpoint = $derived(service ? serviceEndpoint(record, resources) : undefined);
-  const website = $derived(webAddress(record, resources, permitted("service.use"), link));
+  const website = $derived(canLaunch ? webAddress(record, resources, permitted("service.use"), link) : undefined);
+  $effect(() => {
+    if (!ready) suggestion = "";
+  });
   const path = $derived(link ? readLink(link, def)?.path : undefined);
   const folder = $derived(record.folder && permitted("folder.use") ? folderFor(record.folder) : undefined);
   const own = $derived(
@@ -68,6 +77,7 @@
   // HTTP service. Do not subscribe the request to unrelated catalog updates.
   const pageHost = $derived.by(() => {
     if (
+      !canLaunch ||
       !app.browserWorkspace ||
       isTauri() ||
       !app.webSites ||
@@ -136,7 +146,7 @@
   let route = $state(untrack(() => path?.split("/")[0] ?? "")),
     item = $state(untrack(() => path?.split("/")[1] ?? ""));
   const url = $derived(appLink(def, route || client.routes?.[0] || "", item));
-  const allowed = $derived(desktop && permitted("binary.launch"));
+  const allowed = $derived(canLaunch && desktop && permitted("binary.launch"));
   $effect(() => {
     const subject = key;
     let cancelled = false;
@@ -169,7 +179,7 @@
   }
   function local(action: "choose" | "launch" | "forget") {
     return run(async () => {
-      if (!desktop || !permitted("binary.launch")) throw Error("Local program access is off.");
+      if (!canLaunch || !desktop || !permitted("binary.launch")) throw Error("Local program access is off.");
       const current = client.server && permitted("service.use") ? serviceEndpoint(record, resources) : undefined;
       if (
         action === "launch" &&
@@ -182,6 +192,7 @@
         expected: program?.digest,
         port: current?.port,
         scheme: current?.scheme,
+        services: action === "launch" ? additionalServices(record, resources, permitted) : undefined,
         route: path,
       });
       if (action === "forget" || result) program = result;
@@ -274,7 +285,10 @@
       {#if value}<p>{value}</p>{/if}
     {/each}
     {#if link}<p class="path">From Chat · {path ?? "This app doesn’t support that link."}</p>{/if}
-    {#if client.server}
+    {#if def.setup}
+      <AppPreparation {record} {library} {resources} {permitted} bind:suggestion />
+    {/if}
+    {#if client.server && !def.setup}
       <section>
         <div class="row">
           <strong>{service ? service.title : "Server"}</strong>
@@ -300,56 +314,62 @@
           </p>{/if}
       </section>
     {/if}
-    <section>
-      {#if offersBrowser(record) && offersBinary(record) && desktop}
-        <div class="buttons">
-          {#each ["Browser", "Native client"] as name, i}
-            <button
-              class="btn small"
-              aria-pressed={native === !!i}
-              class:primary={native === !!i}
-              onclick={() => appOptions.set(appKey(def.id), "native", !!i)}>{name}</button
-            >
-          {/each}
-        </div>
-      {/if}
-      {#if native}
-        <strong>{client.program}</strong>
-        {#if !desktop}<p>Use AllMyStuff on a computer to choose and run this program.</p>
-        {:else if !allowed}<p>Local program access is off.</p>
-        {:else}
-          <p>Choose a trusted program on this computer. It runs with your account’s access.</p>
-          {#if program}<code>{program.path}</code>{/if}
+    {#if canLaunch}
+      <section>
+        {#if offersBrowser(record) && offersBinary(record) && desktop}
           <div class="buttons">
-            <button class="btn" disabled={busy} onclick={() => local("choose")}
-              >{program ? "Change program" : "Choose program"}</button
-            >
-            {#if program}
-              <button class="btn" disabled={busy} onclick={() => local("forget")}>Forget</button>
+            {#each ["Browser", "Native client"] as name, i}
               <button
-                class="btn primary"
-                disabled={busy || (client.server && !endpoint) || !!(link && !path)}
-                onclick={() => local("launch")}>Launch program</button
+                class="btn small"
+                aria-pressed={native === !!i}
+                class:primary={native === !!i}
+                onclick={() => appOptions.set(appKey(def.id), "native", !!i)}>{name}</button
               >
-            {/if}
+            {/each}
           </div>
         {/if}
-      {:else}
-        <strong>Browser</strong>
-        {#if pageHost}
-          <p>Opened through the shared service. No local port is needed.</p>
-        {:else if website}
-          <p>{website}</p>
-          <button class="btn primary" disabled={busy || !!(link && !path)} onclick={openBrowser}
-            >Open in browser ↗</button
-          >
-        {:else}<p>
-            {app.browserWorkspace
-              ? "Use the desktop app to map this service and open its web interface."
-              : "Connect an HTTP or HTTPS service to open the web interface."}
-          </p>{/if}
-      {/if}
-    </section>
+        {#if native}
+          <div class="row">
+            <strong>{client.program}</strong>
+            {#if allowed && status === "Program launched"}<span role="status">{status}</span>{/if}
+          </div>
+          {#if !desktop}<p>Open {client.program} yourself, or use desktop AMS to choose and launch it.</p>
+          {:else if !allowed}<p>Local program access is off.</p>
+          {:else}
+            <p>Choose a trusted program on this computer. It runs with your account’s access.</p>
+            {#if program}<code>{program.path}</code>{/if}
+            <div class="buttons">
+              <button class="btn" disabled={busy} onclick={() => local("choose")}
+                >{program ? "Change program" : "Choose program"}</button
+              >
+              {#if program}
+                <button class="btn" disabled={busy} onclick={() => local("forget")}>Forget</button>
+                <button
+                  class="btn primary"
+                  disabled={busy || (client.server && !endpoint) || !!(link && !path)}
+                  onclick={() => local("launch")}
+                  >{def.setup ? "Launch " + client.program : "Launch program"}</button
+                >
+              {/if}
+            </div>
+          {/if}
+        {:else}
+          <strong>Browser</strong>
+          {#if pageHost}
+            <p>Opened through the shared service. No local port is needed.</p>
+          {:else if website}
+            <p>{website}</p>
+            <button class="btn primary" disabled={busy || !!(link && !path)} onclick={openBrowser}
+              >Open in browser ↗</button
+            >
+          {:else}<p>
+              {app.browserWorkspace
+                ? "Use the desktop app to map this service and open its web interface."
+                : "Connect an HTTP or HTTPS service to open the web interface."}
+            </p>{/if}
+        {/if}
+      </section>
+    {/if}
     {#if record.folder}
       <section>
         <div class="row">
@@ -406,7 +426,7 @@
       </section>
     {/if}
     {#if problem}<p role="alert">{problem}</p>{/if}
-    {#if status}<p role="status">{status}</p>{/if}
+    {#if status && status !== "Program launched"}<p role="status">{status}</p>{/if}
   </div>
 {/snippet}
 

@@ -63,6 +63,81 @@ library. To transfer an app definition, export a copy before changing fleets.
 Removing a tile keeps its saved items. Reinstalling the same ID can reveal
 them again. Removal never revokes existing service grants.
 
+## Prepare DaVinci Resolve for a studio
+
+Start with the [Resolve Studio example](../gui/examples/Resolve-Studio.amsapp)
+or build it yourself. Install the example from a file and use **Manage apps**
+to select the real hosts, services and shares. The example includes no
+device IDs, project data, credentials, executable or paths.
+
+1. **Create** a **Binary client + binary server** app. Name the app
+   *Resolve Studio* and the program *DaVinci Resolve*. Choose the existing
+   project database as its primary service. Turn on **Prepare connections
+   before launch**. Add the render queue as a second service. Under
+   **Mapped drives** choose Source footage and Shared assets.
+2. Add a required Project notes checklist and an optional Studio Chat room.
+   To offer them in Create, first add these standalone apps to your library.
+   Choose the client as the launch method. Include instructions about which
+   shared library to select and where to find media.
+3. **Share** the client from a direct Chat. Check which resources the other
+   fleet already has. **Grant missing access** and **Grant & send** apply
+   the reviewed additions to the host grants and send one invitation.
+   This can give the recipient's fleet access outside this app. Check the
+   existing permissions on your shares before sending.
+4. **Install** from the Chat card. Review each resource and the local launch
+   permission together. Decide whether to add Studio Chat. Required companions
+   install with the parent. Each companion keeps its own access decisions.
+   Leaving **Open after installing** and the connection choices on starts
+   preparation immediately after approval. Turning them off leaves manual
+   setup available. Seeing a Chat card alone does nothing.
+5. **Launch** once every required row is ready. A missing optional app can
+   be installed later. Choose the trusted local program on first use, then
+   press **Launch DaVinci Resolve**. AMS rechecks the selected file before
+   starting it. In Resolve, select the shared project library and check the
+   media paths. Standard Resolve installations may need those connections
+   configured by hand. AMS does not install Resolve, log in, change project
+   settings, relink media or submit a render.
+
+The status reflects AMS mappings, share availability and companion installs.
+It cannot verify a database login, media compatibility or application health.
+An existing local shared folder needs no second mount. Remote drives need
+desktop AMS. To disconnect, remove existing mappings from Services or Files
+and manage provider access in Sharing. Withdrawing an app decision stops
+further use by AMS and leaves other users of the mapping undisturbed.
+
+### What a developer can specify
+
+In `ams.app/v1`, optional `setup` adds preparation to a connection or
+Service client. It holds up to four extra `services`, four `drives` and
+four `apps`. Each resource has a display name and an `optional` boolean.
+Each companion carries its own standalone definition and an `optional`
+boolean. Nested setups and server-dependent companions are rejected. A
+different installed app with the same ID must be resolved explicitly.
+A copy carries the requirements. A connected invitation also carries
+ordered host and resource references in `attachments`. Matching names
+alone never select a share. The package still has to fit in 6 KiB.
+
+| `setup.launch` | What happens after required items are ready |
+| --- | --- |
+| `client` | Use the reviewed browser or offer the local program picker and Launch button. |
+| `manual` | Display instructions so the user can start other software independently. |
+| `link` | Offer a declared `ams://app/…` destination in a required companion. |
+| `service` | Let the user request a launch recommendation from the approved primary HTTP service, with manual fallback. |
+
+For the last option, respond to `GET /.well-known/ams-launch.json` with
+HTTP 200 and at most 1 KiB of JSON, for example
+`{"app":"studio.resolve","launch":"client"}`. The app ID must match.
+The only choices are `client`, `manual` and a previously declared `link`.
+The service cannot supply an executable, arguments, new URL or access grant.
+A recommendation never starts a native program on its own.
+
+A cooperating native client can read `AMS_SERVICE_URL` for the primary
+endpoint and `AMS_SERVICE_URLS` for the ordered extra service slots as a
+JSON array of loopback URLs. Unavailable or unapproved slots are `null`.
+The optional Chat destination is passed in `AMS_APP_LINK`. Mapped drives
+are normal operating system resources. The program runs as the current
+user and keeps the access that account already has.
+
 ## Try a real service
 
 1. Run `node gui/examples/studio-clock/server.mjs` on a development computer.
@@ -201,9 +276,9 @@ checklist rows or signaling by AMS. Every device makes its own decisions.
 Network capabilities follow the built-in view. A fleet checklist requests
 one private mesh. AMS binds all its edits to this app on the current fleet’s
 authenticated channel. It cannot enumerate meshes, obtain keys, change
-topology or fall back to public networking. A service client requests the
-single bound service. A Public room requests its displayed signaling and
-peer connections. Public sessions never receive a fleet mesh handle.
+topology or fall back to public networking. A service client requests each bound
+service and drive separately. A Public room requests the built-in venue
+or its displayed custom coordinator and peer connections. Public sessions never receive a fleet mesh handle.
 A decision to allow enables controls. Opening a port, contacting a coordinator
 or joining peers requires further deliberate action.
 
@@ -412,7 +487,6 @@ definition can still be installed throughout a fleet.
   "id": "studio.lounge",
   "name": "Studio lounge",
   "view": "room",
-  "signal": "ws://127.0.0.1:8787",
   "network": {
     "supported": ["hubs", "ring", "full_mesh"],
     "preferred": "hubs"
@@ -429,29 +503,26 @@ must use the same app ID, signaling endpoint and mode.
 - **Ring** connects each participant to up to two neighbors in either direction.
 - **Full Mesh** connects each pair.
 
-Run `node examples/app-rooms/server.mjs` from the GUI directory after installing
-the project dependencies. The example listens on loopback. Open two browser
-profiles on that computer and install the room definition in each. Choose
-**Create room** and **Join** with the displayed nine-digit connection number,
-or choose **Find a match** on both. Both people must accept. For a numbered
-room, the host approves subsequent participants. The number is specific to
-this coordinator and cannot connect to Support. Closing the host ends the room.
+With the built-in room, create a number and give it to another participant
+or choose **Find a match** on both devices. The app uses the existing
+MyOwnMesh signaling venue. Authors need no server. A fresh session identity
+and a separate room per app, mode and number keep this away from fleet
+membership and Support. Matching uses the same app and mode. Both people
+accept a match. For a numbered room the host admits guests. Closing the
+host ends the room.
 
-Only a deliberate join, host or match action contacts the coordinator.
-The reference coordinator keeps an in-memory queue and limits rooms to eight.
-It brokers WebRTC signaling. Text travels over data channels and is forwarded
-by peers in sparse topologies. Every participant can read the conversation.
-Trust the operator for admission and signaling. Participants are unverified.
-Peers and operators can learn network addresses. Never use this example for
-sensitive traffic. There is no message history service, delivery guarantee,
-media access, terminal access or fleet enrollment.
+Signaling still needs connectivity. WebRTC data channels carry text.
+In sparse topologies, peers forward messages. Participants can read
+everything and may learn network addresses. A number helps people meet without verifying their identities. No history, media, terminal or Support access is
+provided. Only join a room when you trust the participants.
 
-For a remote test use a trusted WSS endpoint, a TLS proxy with origin and
-rate controls and optionally a reviewed `stun` value such as
-`stun:stun.example.org:3478`. WSS uses a DNS hostname on port 443. The optional STUN host uses port
-3478. The coordinator must negotiate the `ams-room-v1` WebSocket protocol.
-Loopback signaling is for local development previews only. No public coordinator or TURN relay is bundled. Restrictive
-networks may prevent a connection. This is independent of CEC Silent meshes.
+For a custom coordinator, add `"signal": "ws://127.0.0.1:8787"` to the
+example and run `node examples/app-rooms/server.mjs` in the GUI directory
+for a local test with two profiles. The reference coordinator keeps an
+in-memory queue and limits rooms to eight. For remote use supply a trusted
+WSS host on port 443 that speaks `ams-room-v1`. Custom rooms can use
+`"stun": "stun:stun.example.org:3478"`. Review the operator and network
+policy separately. Restrictive networks can prevent a connection.
 
 ## Implementation and verification
 

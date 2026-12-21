@@ -1,3 +1,4 @@
+import { preparation } from "./app-preparation";
 import { app } from "./store.svelte";
 import { isMobile, isTauri } from "./tauri";
 import { offersBinary, offersBrowser, usesServer, type Installation } from "./fleet-apps";
@@ -40,13 +41,18 @@ export function appReadiness(
   record: Installation,
   resources: Item[],
   allowed: (permission: Permission) => boolean,
-  mapping = false
+  mapping = false,
+  installed?: Installation[]
 ) {
   const issues: string[] = [];
   const required = requiredAccess(record, !!app.fleetNetworkId);
   if (required && !allowed(required))
     issues.push(required === "fleet.mesh" ? "Fleet mesh access off" : "Room connections off");
-  if (offersBinary(record) && !offersBrowser(record)) {
+  if (
+    offersBinary(record) &&
+    !offersBrowser(record) &&
+    !["manual", "link"].includes(record.app.setup?.launch ?? "")
+  ) {
     if (!canChooseProgram) issues.push("Use desktop AMS to run " + record.app.client!.program);
     else if (!allowed("binary.launch")) issues.push("Local program access off");
     else if (!record.instance) issues.push("Choose a program after installing");
@@ -64,5 +70,11 @@ export function appReadiness(
     else if (!folder && !sharedFolders().some((f) => f.ref.host === ref.host && f.ref.id === ref.id))
       issues.push("Waiting for folder access from the host");
   }
-  return issues;
+  if (record.app.setup && installed) {
+    for (const step of preparation(record, resources, installed, allowed)) {
+      if (!step.ready && !step.optional && (!step.action || (step.action === "install" && !!record.instance)))
+        issues.push(step.name + " · " + step.status);
+    }
+  }
+  return [...new Set(issues)];
 }

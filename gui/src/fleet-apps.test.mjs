@@ -1,10 +1,14 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { serve } from "../examples/app-rooms/server.mjs";
 import {
   appLink,
+  allRefs,
+  launchSuggestion,
+  companionState,
   readLink,
   chatInvitation,
   readChatInvitation,
@@ -21,6 +25,21 @@ import {
 } from "./fleet-apps.ts";
 
 const app = { format: "ams.app/v1", id: "studio.notes", name: "Notes", view: "checklist" };
+test("Resolve Studio installs as a portable recipe with no device bindings or program paths", () => {
+  const example = parsePackage(
+    readFileSync(new URL("../examples/Resolve-Studio.amsapp", import.meta.url), "utf8")
+  );
+  assert.equal(example.app.client.program, "DaVinci Resolve");
+  assert.equal(example.app.setup.drives.length, 2);
+  assert.deepEqual(
+    example.app.setup.apps.map((c) => c.optional),
+    [false, true]
+  );
+  assert.equal(example.attachments, undefined);
+  assert.equal(example.binding, undefined);
+  assert.throws(() => sharePackage(example, "client"));
+});
+
 const room = { ...app, view: "room", signal: "wss://rooms.example.org" };
 const binding = { host: "device", site: "tcp:3000" };
 const parse = (value) => parsePackage(JSON.stringify(value));
@@ -29,6 +48,95 @@ const dual = { kind: "binary", server: true, alternative: true, program: "Clock"
 const connection = (client) => ({ ...app, view: "connection", client });
 const folder = { host: "device", id: "f12" };
 const clock = readInstallation({ app: connection(dual), source: "own", mode: "hubs", binding, folder });
+
+test("Resolve-style integrations keep installers, bindings and launcher suggestions separate", () => {
+  const program = { kind: "binary", program: "DaVinci Resolve", server: true };
+  const notes = { ...app, id: "project.notes" };
+  const chat = { ...app, id: "studio.chat", view: "room" };
+  const setup = {
+    launch: "service",
+    services: [{ name: "Queue", optional: false }],
+    drives: [
+      { name: "Footage", optional: false },
+      { name: "Assets", optional: true },
+    ],
+    apps: [
+      { app: notes, optional: false },
+      { app: chat, optional: true },
+    ],
+  };
+  const attachments = {
+    services: [{ host: "studio", site: "tcp:9200" }],
+    drives: [
+      { host: "studio", id: "media" },
+      { host: "other", id: "assets" },
+    ],
+  };
+  const input = { app: { ...connection(program), setup }, mode: "hubs", source: "own", binding, attachments };
+  const original = readInstallation(input);
+  const shared = readChatInvitation(chatInvitation(sharePackage(original, "client")));
+  assert.deepEqual(shared.attachments, attachments);
+  assert.equal(shared.app.setup.apps[1].app.signal, undefined);
+  assert.deepEqual(allRefs(shared), [binding, ...attachments.services, ...attachments.drives]);
+  assert.equal(sameInvitation(original, shared), true);
+  const changed = structuredClone(shared);
+  changed.attachments.drives[0].host = "changed";
+  assert.equal(sameInvitation(original, changed), false);
+  const copy = sharePackage(original, "copy");
+  assert.equal(parse(copy).attachments, undefined);
+  assert.throws(() => parse({ ...copy, attachments }));
+  assert.throws(() => readInstallation({ ...input, source: "client", attachments: undefined }));
+  assert.throws(() => readInstallation({ ...input, attachments: { ...attachments, services: [binding] } }));
+  assert.throws(() => readInstallation({ ...input, attachments: { ...attachments, drives: [folder, folder] } }));
+  assert.throws(() =>
+    readInstallation({
+      ...input,
+      attachments: { ...attachments, drives: [folder, { ...folder, id: "../../projects" }] },
+    })
+  );
+  for (const invalid of [
+    { launch: "exec" },
+    { command: "Resolve" },
+    {
+      apps: [
+        { app: chat, optional: false },
+        { app: chat, optional: false },
+      ],
+    },
+    { apps: [{ app: input.app, optional: false }] },
+    { apps: [{ app: connection(program), optional: false }] },
+    { drives: Array(5).fill(setup.drives[0]) },
+    { link: "file:///program" },
+    { link: "ams://app/unknown/project" },
+  ])
+    assert.throws(() => readApp({ ...input.app, setup: { ...setup, ...invalid } }));
+  const hint = { app: original.app.id, launch: "client" };
+  assert.equal(launchSuggestion(original, hint), "client");
+  for (const invalid of [
+    { app: "other" },
+    { launch: "link" },
+    { launch: "execute" },
+    { url: "http://127.0.0.1" },
+    { args: ["--x"] },
+  ])
+    assert.throws(() => launchSuggestion(original, { ...hint, ...invalid }));
+  const destination = { ...connection({ ...web, routes: ["project"] }), id: "other.client" };
+  const withLink = readInstallation({
+    ...input,
+    app: {
+      ...input.app,
+      setup: {
+        ...setup,
+        link: "ams://app/other.client/project/123",
+        apps: [{ app: destination, optional: false }],
+      },
+    },
+  });
+  assert.equal(launchSuggestion(withLink, { ...hint, launch: "link" }), "link");
+  assert.equal(companionState([original], original.app), "conflict");
+  assert.equal(companionState([], notes), "missing");
+  assert.equal(companionState([parse(notes)], readApp(notes)), "installed");
+});
 
 test("four launch combinations and a device-selectable second client round trip", () => {
   for (const client of [

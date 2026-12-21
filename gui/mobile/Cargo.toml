@@ -54,6 +54,8 @@ mesh = [
     "dep:allmystuff-node",
     "dep:allmystuff-protocol",
     "dep:myownmesh",
+    "dep:myownmesh-protocol",
+    "dep:reqwest",
     "dep:myownmesh-core",
     "dep:ed25519-dalek",
     "dep:data-encoding",
@@ -102,6 +104,8 @@ allmystuff-protocol = { path = "../../crates/allmystuff-protocol", optional = tr
 # spawning it as the child process every other platform uses. Same control
 # socket, same wire protocol, inside the app sandbox. These tags follow
 # the desktop sidecar version in .myownmesh-rev.
+reqwest = { version = "0.12", default-features = false, optional = true }
+myownmesh-protocol = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.10", features = ["nostr"], optional = true }
 myownmesh = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.10", optional = true }
 myownmesh-core = { git = "https://github.com/mrjeeves/MyOwnMesh", tag = "v0.4.10", optional = true }
 # One-time identity migration: derive the public key from the adapter-era

@@ -28,9 +28,9 @@
   onDestroy(() => session?.leave());
 </script>
 
-<p>Public · {modeNames[config.mode]} · {config.app.signal} {config.app.stun ?? ""}</p>
+<p>Public · {modeNames[config.mode]} · {config.app.signal ?? "MyOwnMesh"} {config.app.stun ?? ""}</p>
 <p>
-  Text only. The coordinator and peers can see network addresses. Participants are unverified. The host admits new
+  Text only. The relay and peers can see network addresses. Participants are unverified. The host admits new
   peers. Leaving closes your connections and clears the conversation.
 </p>
 {#if room}<p role="status">{room.status}</p>{/if}

@@ -1,0 +1,53 @@
+{
+  "format": "ams.app/v1",
+  "id": "studio.resolve",
+  "name": "Resolve Studio",
+  "description": "Connect the studio project library, render queue and media drives before opening DaVinci Resolve.",
+  "desktop": "main-if-open",
+  "view": "connection",
+  "client": {
+    "kind": "binary",
+    "server": true,
+    "program": "DaVinci Resolve"
+  },
+  "setup": {
+    "launch": "client",
+    "instructions": "Select the shared library in Resolve. Use the mapped drives for media and assets.",
+    "services": [
+      {
+        "name": "Render queue",
+        "optional": false
+      }
+    ],
+    "drives": [
+      {
+        "name": "Source footage",
+        "optional": false
+      },
+      {
+        "name": "Shared assets",
+        "optional": false
+      }
+    ],
+    "apps": [
+      {
+        "app": {
+          "format": "ams.app/v1",
+          "id": "project.notes",
+          "name": "Project notes",
+          "view": "checklist"
+        },
+        "optional": false
+      },
+      {
+        "app": {
+          "format": "ams.app/v1",
+          "id": "studio.chat",
+          "name": "Studio Chat",
+          "view": "room"
+        },
+        "optional": true
+      }
+    ]
+  }
+}

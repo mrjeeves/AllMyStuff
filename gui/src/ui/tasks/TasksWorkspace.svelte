@@ -41,7 +41,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
-  import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type AppTile, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, folderShortcut, matches, type Page, type Item, type AppTile, type Action } from "./catalog";
 
   import { graphFleetDevices } from "../../fleet-groups";
   import DeviceArt from "../DeviceArt.svelte";
@@ -389,11 +389,9 @@
     setupPage = "computer";
   }
 
-  let showingRecent = $state(false);
   $effect(() => {
     // Header actions and deep links can change pages outside navigate().
     if (!isHome(page)) query = "";
-    showingRecent = false;
     if (viewport) viewport.scrollTop = 0;
   });
   async function keyboard(e: KeyboardEvent) {
@@ -455,7 +453,8 @@
       </div>
     {:else if isHome(page)}
       {#key app.fleetNetworkId}
-        <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query>
+        <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query
+          {recentItems} clearRecent={() => saveRecent([])}>
           {#snippet children(board)}
             <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />
           {/snippet}
@@ -575,7 +574,6 @@
 
 {#snippet actions(wide: boolean)}
   {#if wide}{@render search("Search all your stuff")}{/if}
-  <button class="btn small recent-toggle" aria-pressed={showingRecent} onclick={() => { quick?.cancel(); showingRecent = !showingRecent; }}>Recent</button>
   <button class="btn primary small add-device" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" size={16}/> <span>Add device</span></button>
 {/snippet}
 
@@ -587,30 +585,6 @@
       </button>
     {/if}
     {#if !wide}{@render search("Search all your stuff")}{/if}
-    {#if showingRecent && !query.trim()}
-      <section aria-label="Recent">
-        <div class="recent-head">
-          <h2>Recent</h2>
-          {#if recent.length}<button class="clear" aria-label="Clear recent tasks" onclick={() => saveRecent([])}>Clear</button>{/if}
-        </div>
-        <div class="recent">
-          {#each recentItems as item (item.key)}
-            <!-- Revisit a device in its chooser. Opening a recent item
-                 must never implicitly take control or repeat a change. -->
-            {@const description = recentDescription(item)}
-            <button title={item.title + " · " + description} onclick={() => go(item, item.page !== "remote")}>
-              <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
-              <span class="description">
-                <strong>{item.title}</strong>
-                <small>{description}</small>
-              </span>
-            </button>
-          {:else}
-            <p>Devices, files and other tasks you open will appear here.</p>
-          {/each}
-        </div>
-      </section>
-    {/if}
   </div>
 {/snippet}
 
@@ -686,7 +660,7 @@
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
   .remote-art { width:2em; flex:none; }
-  .row > span:first-child,.recent .symbol { color:var(--tone); }
+  .row > span:first-child { color:var(--tone); }
   .tasks :global(:is([data-kind=Folders],[data-kind=Drives],[data-kind=map])) { --tone:var(--m-storage); }
   .tasks :global(:is([data-kind=Services],[data-kind=share],[data-kind=Shares])) { --tone:var(--c-share-ink); }
   .tasks :global(:is([data-kind=KVMs],[data-kind=offer])) { --tone:var(--warn); }
@@ -709,27 +683,24 @@
   .choice span { width:2.25rem; }
   .choice strong { flex:1; }
   .choice small { display:block; margin-top:.2rem; font-weight:400; }
-  .row,.recent button,.action {
+  .row,.action {
     display:flex; gap:.7em; align-items:center; text-align:left; font-size:inherit; font-weight:500;
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
   .row:hover { background:var(--surface-2); color:var(--ink); }
-  .recent button:hover { border-color:var(--accent); }
   .tasks[hidden] { display:none; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:var(--workspace-bg,radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent)); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .body.guide { max-width:46em; font-size:max(15px,1.05em); padding:clamp(.65em,3cqw,2em); }
-  .widgets :global(h2) { margin:0; font-size:1.12em; }
-  .widgets:has(.search, .first-device, section) { padding-bottom:.7em; }
+  .widgets:has(.search, .first-device) { padding-bottom:.7em; }
   .widgets .search { margin-bottom:.35em; }
-  .recent-toggle,.add-device { min-height:2.35rem; white-space:nowrap; }
-  .recent-toggle[aria-pressed=true] { color:var(--accent-ink); border-color:var(--accent); }
+  .add-device { min-height:2.35rem; white-space:nowrap; }
   :global(.home-actions) .search { flex:1; min-width:0; max-width:38em; margin-inline:auto; }
   .first-device { display:flex; align-items:center; gap:.6em; margin-bottom:.6em; font:inherit; font-weight:600;
     color:var(--accent-ink); background:var(--surface); border:1px solid var(--line); border-radius:.85em; padding:.7em 1em; }
   @container tasks (max-width:36em) {
     .widgets kbd { display:none; }
-    .recent-toggle,.add-device { padding-inline:.8em; }
+    .add-device { padding-inline:.8em; }
   }
   @container tasks (max-width:21em) {
     .add-device span { display:none; }
@@ -754,14 +725,7 @@
   .search input::placeholder { color:var(--ink-soft); }
   kbd { border:1px solid var(--line-strong); padding:0 .3em; border-radius:.3em; }
   .split,.support { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
-  .recent-head { display:flex; justify-content:space-between; align-items:baseline; }
-  .clear { border:0; padding:0 .3em; background:none; font-size:.9em; color:var(--ink-soft); }
-  .clear:hover { color:var(--accent-ink); }
-  .recent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
-  .recent button,.recent p,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
-  .recent p { grid-column:1/-1; }
-  .recent button { min-width:0; padding:.72em; }
-  .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
+  .assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
   .description { display:grid; min-width:0; flex:1; color:var(--ink); gap:.2em; }
   small,p { font-size:.9em; color:var(--ink-soft); }
   .description strong,.description small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
@@ -797,8 +761,5 @@
   @media (max-width:800px) {
     .body { padding:1em; }
     .head .search { order:3; flex-basis:100%; }
-  }
-  @container tasks (max-width: 23em) {
-    .recent { grid-template-columns:1fr; }
   }
 </style>

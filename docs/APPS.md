@@ -30,7 +30,7 @@ own apps and independent copies. Pick services and folders, then choose
 keep the sender’s connections. **Remove from fleet** asks for confirmation
 and leaves saved data and service grants in place. Revoke access in **Sharing**.
 
-Use **Recent** or the pink **Add device** button above the grid.
+Use the pink **Add device** button above the grid to connect another device.
 In a short window, use the search button beside the pager to reveal search.
 
 ### Quick access widgets
@@ -38,7 +38,9 @@ In a short window, use the search button beside the pager to reveal search.
 New layouts start with **Get help** and **App Status**, both Small. The
 status card offers device claims, updates and setup for Always On, or
 **Agents** once setup is complete. Small shows up to two actions. Choose
-Large for more detail. You can add **Performance** from the widget picker.
+Large for more detail. Add **Performance** for a resource preview or **Recent**
+to reopen the last two items on this device, up to six with Large. **Clear**
+empties the local history and keeps the widget in place.
 
 1. Open the menu beside the page dots and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.
@@ -175,8 +177,9 @@ the app. A template can also provide the complete interface.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
-2. Add an item. Open Home to see the app under **Recent** and its open
-   count under **Notifications → Needs attention**. Choose **Add widget** from the Home menu to pin it.
+2. Add an item. See its open count under **Notifications → Needs attention**.
+   Choose **Add widget** in the Home menu to pin the checklist itself or
+   add **Recent** for a list of the items you last opened.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
 4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
@@ -619,7 +622,7 @@ The `main-if-open` preference uses the visible main window or opens a separate
 one when hidden. Services also follows this rule from the tray. Performance
 uses its own native window. Browsers and phones keep a single main view.
 
-Recent on Home and Needs attention in Notifications are enabled by default. A checklist reports
+Apps appear in the optional Recent widget and can report Needs attention in Notifications by default. A checklist reports
 incomplete items, a service reports missing or unavailable hosts, and a room
 has no background alerts. AMS supplies live counts and status. A widget uses
 the app's `overview.small` or `overview.large` text according to its own

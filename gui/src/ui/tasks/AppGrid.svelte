@@ -547,8 +547,8 @@
       {#if shortScreen && !active}
         <button
           class="btn widgets-toggle"
-          aria-label="Search and recent"
-          title="Search and recent"
+          aria-label="Search"
+          title="Search"
           aria-expanded={showOnShortScreen}
           onclick={async () => {
             showOnShortScreen = !showOnShortScreen;

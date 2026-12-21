@@ -401,12 +401,37 @@ async function checkLayout(mobile) {
     await click(p.locator(".app-title"), "Back");
     await button(p, "Tools group").waitFor();
   }
-  await click(p, "Recent");
-  await p
-    .getByRole("region", { name: "Recent" })
-    .getByRole("button", { name: /Support/ })
-    .waitFor();
-  await click(p, "Recent");
+  assert.equal(await button(p, "Recent").count(), 0);
+  assert.equal(await p.getByRole("region", { name: "Recent" }).count(), 0);
+  await launcherAction(p, "Add widget");
+  await picker.getByLabel("Find a widget").fill("Recent");
+  await picker.locator(".pick").filter({ hasText: "Recent" }).first().click();
+  await click(picker, "Small");
+  await click(picker, "Choose position");
+  await click(p, "Place at row 1, column 1");
+  const recent = p.getByRole("article", { name: "Recent", exact: true });
+  const titles = () => recent.locator(".entry strong").allInnerTexts();
+  await recent.waitFor();
+  assert.deepEqual(await titles(), ["Support", "Remote control"]);
+  await click(recent, "Remote control");
+  await p.locator(".app-title strong").filter({ hasText: "Remote control" }).waitFor();
+  await click(p.locator(".app-title"), "Back");
+  await launcherAction(p, "Arrange");
+  await click(p, "Edit Recent widget");
+  await click(picker, "Large");
+  await click(picker, "Save");
+  await click(p, "Done");
+  await p.reload();
+  await recent.waitFor();
+  assert.deepEqual(await titles(), ["Remote control", "Support", "Files & drives", "Chat", "Sharing", "Devices"]);
+  await click(recent, "Clear recent history");
+  await recent.getByText(/will appear here/).waitFor();
+  assert.deepEqual(await titles(), []);
+  await launcherAction(p, "Arrange");
+  await click(p, "Edit Recent widget");
+  await click(picker, "Remove");
+  await click(p, "Done");
+  assert.equal(await recent.count(), 0);
   await install(p, { format: "ams.app/v1", id: "studio.sheet", name: "Studio notes", view: "checklist" });
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");

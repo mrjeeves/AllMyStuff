@@ -38,6 +38,7 @@
     Drives: "M2 13l4-9h12l4 9v7H2z M2 13h20M6 16h2m3 0h1",
     back: "M15 5l-7 7 7 7",
     up: "M12 20V4m-7 7 7-7 7 7",
+    recent: "M3 11a9 9 0 1 1 2.6 7.4M3 5v6h6M12 7v5l3.5 2",
     refresh: "M20 10a8 8 0 1 0-.8 6 M20 4v6h-6",
     popout: "M13 4h7v7m0-7-9 9m-2-8H4v15h15v-5",
     list: "M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13",

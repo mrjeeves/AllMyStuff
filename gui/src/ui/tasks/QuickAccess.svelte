@@ -14,6 +14,7 @@
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import PerformancePreview from "../PerformancePreview.svelte";
   import AppStatus from "./AppStatus.svelte";
+  import RecentWidget from "./RecentWidget.svelte";
   import SupportNumberTile from "../SupportNumberTile.svelte";
   import { isMobile, isTauri, pickDriveFolder } from "../../tauri";
   import AppIcon from "./AppIcon.svelte";
@@ -22,9 +23,11 @@
   import Displays from "./Displays.svelte";
 
   import { importWidgets, readWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
-  let { children, items, resolve, go, performanceMonitor, query = $bindable("") }: {
+  let { children, items, resolve, go, recentItems, clearRecent, performanceMonitor, query = $bindable("") }: {
     children: Snippet<[WidgetBoard]>;
     performanceMonitor: PerformanceMonitor;
+    recentItems: Item[];
+    clearRecent: () => void;
     resolve: (key: string) => Item | undefined;
     items: Item[]; go: (item: Item, direct: boolean, source?: string) => void; query?: string;
   } = $props();
@@ -33,7 +36,12 @@
     key:"feature:app-status",title:"App Status",kind:"Tasks",page:"home",filter:"",icon:"performance",
     detail:"Updates, devices ready to claim, Always On and Agents",
   };
-  const widgetItem = (key: string) => key === status.key ? status : resolve(key);
+  const recent: Item = {
+    key:"feature:recent",title:"Recent",kind:"Tasks",page:"home",filter:"",icon:"recent",
+    detail:"Apps, devices and files you opened on this device",
+  };
+  const widgets = [status, recent];
+  const widgetItem = (key: string) => widgets.find(item => item.key === key) ?? resolve(key);
   let hiddenPins = $state.raw<Widget[]>([]);
   function load() {
     try {
@@ -110,7 +118,7 @@
   }
   const results = $derived.by(() => {
     const term = (place ? search : query).trim().toLowerCase();
-    const rows = (place ? [status, ...items] : items).filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
+    const rows = (place ? [...widgets, ...items] : items).filter(item => (filter === "All" || item.kind === filter) && matches(item, term));
     // Enter should open Services for both "Services" and its old name
     // "Sites", even when an individual share also contains the word.
     if (term) {
@@ -253,6 +261,8 @@
             <Icon name="edit" />
             <strong>{pin.title}</strong><small>Unavailable · Edit in Arrange</small>
           </div>
+        {:else if item === recent}
+          <RecentWidget items={recentItems} large={w.size === "large"} {wide} clear={clearRecent} {go} />
         {:else if item === status}
           <AppStatus {big} warning={desktop ? availability.warning : null} />
         {:else if item.userApp}

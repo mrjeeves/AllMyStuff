@@ -91,9 +91,11 @@ hosted access, a client for someone else’s server and an independent copy.
   The small card shows up to two actions. Choose Large to see more.
   Add **Performance** for a resource preview. In the web app, add
   **Notifications** for [closed-app alert status](#chat-alerts-for-a-closed-browser).
-- **Recent** reopens a remote computer in its display chooser. Check the
-  monitor and session mode before connecting. If the remembered monitor is
-  gone, AllMyStuff selects the first available display.
+- To revisit apps, devices and files, choose **Home menu → Add widget → Recent**.
+  Small shows the last two items and Large shows up to six. **Clear** empties
+  this device’s history. To hide an app, turn off **Show in Recent** in
+  **Settings → Apps** for that app. A remote computer opens in its display
+  chooser so you can check the monitor and session mode before connecting.
 - **Notifications → Needs attention** lists computers ready to claim first. It also flags
   active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.

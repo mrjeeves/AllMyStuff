@@ -1,7 +1,7 @@
 {
   "name": "allmystuff",
   "version": "0.5.17",
-  "description": "Run remote commands, map folders as local drives, share files in chat with hybrid post-quantum encryption, and provide remote support with screen control. No VPN or AllMyStuff account required.",
+  "description": "Create, install and share AMS apps in Chat. Connect desktop programs and web apps to services, map drives, run remote commands, share files in encrypted chat and provide remote support.",
   "author": {
     "name": "AllMyStuff",
     "url": "https://allmystuff.works"
@@ -10,6 +10,7 @@
   "repository": "https://github.com/mrjeeves/AllMyStuff",
   "license": "MIT",
   "keywords": [
+    "app-sharing",
     "remote-terminal",
     "mapped-drives",
     "file-sharing",
@@ -23,8 +24,8 @@
   "requires_local_executor": true,
   "interface": {
     "displayName": "AllMyStuff",
-    "shortDescription": "Run commands, map drives and fix remote computers",
-    "longDescription": "Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
+    "shortDescription": "Connect apps, share services and run commands",
+    "longDescription": "Connect software you already use to a private server, share an app in Chat or open a project from a link. Ask your agent to find out why your home server is down, mount the studio PC’s project folder on your laptop, send files in chat with hybrid post-quantum encryption, or help someone through an approved remote desktop session. Get started without a VPN or an AllMyStuff account. Nearby computers can connect directly. For internet access, use shared connection servers or run your own. Compatible data links use hybrid post-quantum key exchange.",
     "developerName": "AllMyStuff",
     "category": "Productivity",
     "websiteURL": "https://allmystuff.works",
@@ -32,7 +33,7 @@
     "defaultPrompt": [
       "Help me connect my laptop to my home PC. Check what's installed first.",
       "Check my server logs to find out why the site is down. Don't change anything.",
-      "Map the Projects folder from my studio PC as a drive on this computer."
+      "Create a private AMS app for my studio dashboard. Show me what you would share before sending it."
     ],
     "brandColor": "#F31A99"
   }

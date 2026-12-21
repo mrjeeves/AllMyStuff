@@ -31,6 +31,25 @@ import {
 } from "./fleet-apps.ts";
 
 const app = { format: "ams.app/v1", visibility: "public", id: "studio.notes", name: "Notes", view: "checklist" };
+test("the agent skill's private Review recipe imports with its Chat route and no host bindings", () => {
+  const skill = readFileSync(new URL("../../skills/allmystuff/SKILL.md", import.meta.url), "utf8");
+  const recipe = skill.match(/```json\r?\n(\{[^\x60]*"ams\.app\/v1"[^\x60]*\})\r?\n```/);
+  assert.ok(recipe);
+  const review = parsePackage(recipe[1]);
+  assert.equal(mayShare(review), false);
+  assert.equal(review.app.setup.drives[0].optional, false);
+  assert.equal(review.app.setup.services[0].optional, true);
+  assert.equal(review.binding, undefined);
+  assert.equal(review.attachments, undefined);
+  const link = appLink(review.app, "cut", "42");
+  assert.equal(link, "ams://app/studio.review/cut/42");
+  assert.equal(readLink(link, review.app).path, "cut/42");
+  const web = JSON.parse(recipe[1]);
+  web.client.kind = "browser";
+  delete web.client.program;
+  assert.ok(offersBrowser(parsePackage(JSON.stringify(web))));
+});
+
 test("Resolve Studio installs as a portable recipe with no device bindings or program paths", () => {
   const example = parsePackage(
     readFileSync(new URL("../examples/Resolve-Studio.amsapp", import.meta.url), "utf8")

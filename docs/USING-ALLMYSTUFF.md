@@ -1356,6 +1356,22 @@ Try a request with a clear destination and a way to check the result.
 - “Keep my project folder available offline on this laptop. Check for pending transfers.”
 - “Connect this laptop to my studio dashboard. It reads a mapped drive on the studio PC. Check that the dashboard can read it, then give me the local address.”
 
+For [Apps](APPS.md), give the agent the result you want. It can use the
+builder on a computer with AMS controls, or prepare a portable app file
+when it only has a shell.
+
+- “Make a private app for our review dashboard on the studio PC. A link to
+  cut 42 should open that cut. Test it here and leave it unsent.”
+- “Share Review with Alex’s fleet in Chat at cut 42. Grant access to the
+  review service only. Leave the media drive private.”
+- “Install the app from Studio’s original Chat invitation on this computer.
+  Open the linked cut and check that it plays.”
+
+A link selects an item. A service grant covers the whole service for the
+receiving fleet. Use the service’s own permissions to limit access to a
+particular project. A portable private file installs as a copy. To invite
+another fleet, create the original in the builder.
+
 The skill explains how to use the app and its terminal. Your existing
 permissions still apply. Seeing a device in the list only confirms discovery.
 

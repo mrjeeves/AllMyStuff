@@ -4,6 +4,8 @@
   import { resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
   import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
+  import { compatibility } from "../../app-compatibility";
+  import AppCompatibility from "./AppCompatibility.svelte";
   import AppFolderSelect from "./AppFolderSelect.svelte";
   import { hostFolders } from "../../app-folder-sources.svelte";
   import { sharedFolders } from "../../app-folders";
@@ -182,6 +184,11 @@
     )
   );
   const target = $derived(servers.find((r) => r.key === server));
+  const scheme = $derived.by(() => {
+    if (target?.site) return target.site.scheme ?? "tcp";
+    const hosted = target?.portId && app.myExposedSites.find((s) => s.id === target.portId);
+    return hosted && hosted.online ? hosted.scheme : undefined;
+  });
   const binding = $derived(
     target?.portId
       ? { host: canonicalNodeId(app.localId), site: target.portId }
@@ -530,6 +537,7 @@
           basics={step === 1}
           changeStep={showStep}
           initialService={target}
+          {scheme}
           {servers}
           installed={library.installed}
           {review}
@@ -583,6 +591,9 @@
           {/if}
         </div>
       </div>
+      {#if creating}
+        <AppCompatibility info={compatibility(def, scheme, !!incoming.folder)} review />
+      {/if}
       {#if def.description && !creating && (!def.client || def.description !== clientTitle(def.client))}<p
           class="description"
         >
@@ -591,7 +602,8 @@
       {#if def.client?.url}<p class="destination"><Icon name="sites" size={17} />{def.client.url}</p>{/if}
       {#if def.client?.program && offersBinary(incoming)}
         <p class="description">
-          Requires <strong>{def.client.program}</strong> on your computer. It runs with your account’s access.
+          {offersBrowser(incoming) ? "For the desktop option, install" : "Requires"}
+          <strong>{def.client.program}</strong> on your computer. It runs with your account’s access.
         </p>
       {/if}
       {#if link}<p class="destination">

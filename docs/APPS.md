@@ -71,6 +71,20 @@ For a file or copied invitation, use **Install app**. To make an app, choose
    it for later or **Create & share** to pick a recipient. No invitation
    goes out until you send it. Your own access choices stay on this device.
 
+Watch the device summary beside **Continue** and **Review app**. Expand it
+for the choices that affect phone access. **Review** shows the explanation
+again. For example, a desktop program or a required drive needs a computer.
+Making a drive optional lets a phone skip that drive. Only do this when the
+app can actually run without it. A browser alternative needs a web service
+on the selected port. A database alone cannot serve a web client.
+
+**Check phone support** means the service still needs testing. For a private
+HTTP page, use the exact response header shown in Setup. After editing a
+Chat link ID, check the header again. A private HTTPS service, an external
+browser for a private service or a required extra port needs a native
+connection. See [phone options](PHONE-APPS.md). The builder checks the
+choices without contacting the service or granting access.
+
 Hover over an option, focus its **?** button or tap **?** to see what it
 does. Press Escape to dismiss an explanation.
 
@@ -414,6 +428,9 @@ recipient chooses whether to install. Native programs always require an
 explicit launch.
 
 ## Where a web app opens
+
+See [Opening AMS apps on a phone](PHONE-APPS.md) for the current browser
+and native paths, fallback choices and planned compatibility tests.
 
 A ready web client fills the content area. **Back** leaves the app even
 after following links inside it. **App controls** holds the service,

@@ -15,8 +15,6 @@
     primary,
     folder,
     enabled = $bindable(false),
-    setup = $bindable(),
-    attachments = $bindable(),
   }: {
     servers: Item[];
     installed: Installation[];
@@ -25,8 +23,6 @@
     primary?: Installation["binding"];
     folder?: Installation["folder"];
     enabled: boolean;
-    setup?: Setup;
-    attachments?: Attachments;
   } = $props();
   const serviceChoices = $derived(
     servers
@@ -72,32 +68,33 @@
   ]);
   // Only data and stable references leave this form. Labels are for review,
   // never for locating a service or choosing a drive.
-  export function collect() {
-    if (!enabled) {
-      setup = undefined;
-      attachments = undefined;
-      return;
-    }
+  export function collect(preview = false): { setup?: Setup; attachments?: Attachments } {
+    if (!enabled) return {};
     const sites = services.map((c) => serviceChoices.find((s) => key(s.ref) === c.id));
     const shares = folders.map((c) => drives.find((d) => d.key === c.id));
     const companions = others.map((c) => apps.find((r) => r.app.id === c.id));
-    if ([...sites, ...shares, ...companions].some((r) => !r))
+    if (!preview && [...sites, ...shares, ...companions].some((r) => !r))
       throw Error("Choose each connection and companion, or remove the unfinished row.");
-    setup = {
+    const setup: Setup = {
       launch,
       instructions: instructions.trim() || undefined,
       link: launch === "link" || launch === "service" ? link.trim() || undefined : undefined,
-      services: services.map(({ optional }, i) => ({ optional, name: sites[i]!.name.slice(0, 64) })),
+      services: services.map(({ optional }, i) => ({
+        optional,
+        name: sites[i]?.name.slice(0, 64) ?? "Service " + (i + 1),
+      })),
       drives: folders.map(({ optional }, i) => ({
         optional,
-        name: shares[i]!.label.split(" · ")[0].slice(0, 64),
+        name: shares[i]?.label.split(" · ")[0].slice(0, 64) ?? "Drive " + (i + 1),
       })),
-      apps: others.map(({ optional }, i) => ({ optional, app: companions[i]!.app })),
+      apps: others.flatMap(({ optional }, i) => (companions[i] ? [{ optional, app: companions[i].app }] : [])),
     };
-    attachments =
+    if (preview) return { setup };
+    const attachments =
       services.length || folders.length
         ? { services: sites.map((s) => s!.ref), drives: shares.map((d) => d!.ref) }
         : undefined;
+    return { setup, attachments };
   }
 </script>
 
@@ -133,11 +130,14 @@
       {#if group.label === "drive"}
         <small
           >{browse
-            ? "Browse a computer or choose a share. Empty output folders work too."
-            : "Choose an existing share. To browse folders on your computers, use desktop AMS."} AMS maps the folder
-          on the recipient’s computer at launch. Choosing it grants no access.</small
+            ? "Choose a share or browse for any folder, even an empty one."
+            : "Choose an existing share. To browse folders on your computers, use desktop AMS."} Only computers can
+          mount drives at launch. Choosing a folder grants no access.</small
         >
       {/if}
+      {#if group.label === "service" && services.length}<small
+          >The phone web app can’t map extra services. Only require them if the app can’t work without them.</small
+        >{/if}
       {#if full}
         <small>Four per setup. Remove a row to add another.</small>
       {:else if used && group.options.length}

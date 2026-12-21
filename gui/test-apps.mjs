@@ -484,6 +484,12 @@ async function checkAppDelivery() {
   await d.getByLabel("App name").fill("Studio clock");
   await click(d, "Continue");
   await d.locator("select").first().selectOption("host:tcp:5173");
+  const support = d.getByRole("group", { name: "Device compatibility" });
+  await support.getByText("Check phone support").waitFor();
+  await d.getByLabel("Open in external browser").check();
+  await support.getByText("Local port required").waitFor();
+  await d.getByLabel("Open in external browser").uncheck();
+  await support.getByText("Check phone support").waitFor();
   const shortcut = d.getByLabel("Shared folder (optional)");
   await p.evaluate(() => (window.cancelPicker = true));
   await shortcut.selectOption("browse/studiohost");
@@ -497,6 +503,9 @@ async function checkAppDelivery() {
   await d.getByLabel("Prepare connections before launch").check();
   await click(d, "+ Add drive");
   const folderRow = d.getByLabel("Folders to map 1");
+  await support.getByText("Computer required").waitFor();
+  await d.getByLabel("drive 1 requirement").selectOption({ label: "Optional" });
+  await support.getByText("Check phone support").waitFor();
   await folderRow.selectOption("browse/studiohost");
   await d.getByText("This folder is already in the setup.").waitFor();
   assert.equal(await folderRow.inputValue(), "");
@@ -672,25 +681,57 @@ async function checkAppDelivery() {
   assert.match(tab.url(), /^http:\/\/127\.0\.0\.1:\d+\/#cue\/break$/);
   await tab.close();
   await button(r, "Open destination").waitFor();
-  // The browser workspace has no native loopback listener. Exercise the
-  // single-document route with a stub for the approved transport.
-  const html = await (await r.request.get("http://127.0.0.1:" + timer.address().port + "/")).text();
-  await r.evaluate((html) => {
-    const { app } = window.preview;
-    app.browserWorkspace = {};
-    app.siteMappings = [];
-    app.webSites = {
-      read: async (peer, site, target, signal, id) => {
-        if (!peer || site.id !== "tcp:5173" || target !== "home" || signal.aborted || id !== "studio.clock")
-          throw Error("Unexpected app request");
-        return { page: "data:text/html;charset=utf-8," + encodeURIComponent(html) };
-      },
-    };
-  }, html);
+  // Feed the real clock response through the browser Sites client. Only
+  // the peer transport is simulated. The phone never binds a local port.
+  const response = await r.request.get("http://127.0.0.1:" + timer.address().port + "/");
+  const body = await response.body();
+  const headers = response.headers();
+  const head = [
+    "HTTP/1.1 " + response.status() + " OK",
+    "Content-Type: " + headers["content-type"],
+    "Content-Security-Policy: " + headers["content-security-policy"],
+    "X-AMS-App: " + headers["x-ams-app"],
+    "Content-Length: " + body.length,
+    "",
+    "",
+  ].join("\r\n");
+  await r.evaluate(
+    async (data) => {
+      const { app } = window.preview;
+      const { createSitesClient } = await import("/src/browser/browser-sites.ts");
+      app.browserWorkspace = {};
+      app.siteMappings = [];
+      const client = createSitesClient(
+        app.localId,
+        (peer, channel, frame) => {
+          if (frame.kind === "offer") {
+            queueMicrotask(() =>
+              client.receive(peer, channel, { t: "route", kind: "accept", route_id: frame.route.id })
+            );
+          } else if (frame.kind === "data") {
+            if (!atob(frame.data).startsWith("GET / HTTP/1.1\r\nHost: 127.0.0.1:5173\r\n")) return false;
+            const reply = { t: "site", route: frame.route, conn: 1 };
+            queueMicrotask(() => {
+              client.receive(peer, channel, { ...reply, kind: "data", data });
+              client.receive(peer, channel, { ...reply, kind: "close" });
+            });
+          }
+          return true;
+        },
+        (peer, port, target) => peer === "studiohost" && port === 5173 && target === "home"
+      );
+      app.webSites = client;
+    },
+    Buffer.concat([Buffer.from(head), body]).toString("base64")
+  );
   await click(r, "Open destination");
   await checkBreak(r);
   assert.match(await r.locator(".app-frame iframe").getAttribute("src"), /^data:text\/html/);
   assert.equal(await button(r, "Open in browser ↗").count(), 0);
+  assert.equal(await r.evaluate(() => window.preview.app.siteMappings.length), 0);
+  await click(clock, "Start");
+  await button(clock, "Pause").waitFor();
+  await screenshot(r, "phone-portless");
   await click(r, "Back");
   await button(r, "Open destination").waitFor();
   await r.evaluate(() => {
@@ -761,6 +802,11 @@ async function checkClientKinds() {
     await dialog.getByLabel("App name").fill(name);
     await click(dialog, "Continue");
     if (server) await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
+    if (kind === "Browser" && !server)
+      await dialog
+        .getByRole("group", { name: "Device compatibility" })
+        .getByText("Phones and computers")
+        .waitFor();
     if (kind === "Browser" && !server)
       await dialog.getByRole("textbox", { name: "Website", exact: true }).fill("https://studio.example.org");
     if (kind === "Binary") await dialog.getByLabel("Program name").fill("Clock");
@@ -883,6 +929,13 @@ async function checkPreparation() {
   await dialog.getByLabel("App name").fill("Resolve Studio");
   await click(dialog, "Continue");
   await dialog.locator("select").first().selectOption("host:tcp:5432");
+  const support = dialog.getByRole("group", { name: "Device compatibility" });
+  await support.getByText("Computer required").waitFor();
+  const web = dialog.getByLabel("Also offer a web version");
+  await web.check();
+  await support.getByText("No web interface").waitFor();
+  assert.ok(await button(dialog, "Review app").isDisabled());
+  await web.uncheck();
   await dialog.getByLabel("Program name").fill("DaVinci Resolve");
   await dialog.getByLabel("Prepare connections before launch").check();
   for (const [kind, title, id] of [
@@ -909,8 +962,13 @@ async function checkPreparation() {
     await dialog.getByLabel(title).selectOption(id);
   }
   await dialog.getByLabel("app 1 requirement").selectOption({ label: "Required" });
+  await support.getByText(/2 required drives/).waitFor();
+  await dialog.getByLabel("After setup").selectOption("service");
+  await support.getByText("Change launch method").waitFor();
+  assert.ok(await button(dialog, "Review app").isDisabled());
   await dialog.getByLabel("After setup").selectOption("manual");
   await click(dialog, "Review app");
+  await support.getByText(/Phones can’t mount Footage and Assets/).waitFor();
   await click(dialog, "Back");
   assert.equal(await dialog.getByLabel("Folders to map 1").inputValue(), "studiohost:footage");
   await click(dialog, "Review app");

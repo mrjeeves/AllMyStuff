@@ -9,12 +9,15 @@
   import Icon from "./Icon.svelte";
   import type { Visibility } from "../../fleet-apps";
   import SetupBuilder from "./SetupBuilder.svelte";
-  import type { Setup, Attachments } from "../../fleet-apps";
+  import type { Client } from "../../fleet-apps";
+  import { compatibility } from "../../app-compatibility";
+  import AppCompatibility from "./AppCompatibility.svelte";
   import AppHelp from "./AppHelp.svelte";
   import AppIcon from "./AppIcon.svelte";
 
   let {
     initialService,
+    scheme,
     servers,
     installed,
     review,
@@ -28,6 +31,7 @@
     fleet,
   }: {
     initialService?: Item;
+    scheme?: string;
     servers: Item[];
     installed: Installation[];
     review: (entry: Installation) => void;
@@ -114,18 +118,39 @@
     expanded = $state(false);
 
   let builder = $state<SetupBuilder>(),
-    setup = $state<Setup>(),
-    attachments = $state<Attachments>(),
     enabled = $state(false);
+  const view = $derived(kind === "room" || kind === "checklist" || kind === "service" ? kind : "connection");
+  const client = $derived<Client | undefined>(
+    custom
+      ? {
+          kind: browser ? "browser" : "binary",
+          server: connected,
+          alternative: connected && alternative ? true : undefined,
+          external: (browser || (connected && alternative)) && external ? true : undefined,
+          url: kind === "browser" ? url : undefined,
+          program: needsProgram ? program : undefined,
+          routes: links.trim() ? links.split(",").map((l) => l.trim()) : undefined,
+        }
+      : undefined
+  );
+  const appId = $derived(custom && links.trim() && linkId.trim() ? linkId.trim() : id);
+  const info = $derived(
+    compatibility(
+      { view, client, setup: basics ? undefined : builder?.collect(true).setup },
+      basics ? undefined : scheme,
+      custom && !!folder
+    )
+  );
   function prepare() {
+    if (info.level === "conflict") return;
     if ((connected || kind === "service") && !binding) {
       problem = "Choose a service exposed to your fleet first.";
       return;
     }
     try {
-      builder?.collect();
+      const { setup, attachments } = builder?.collect() ?? {};
       const entry = readInstallation({
-        attachments: builder ? attachments : undefined,
+        attachments,
         source: "own",
         mode: "hubs",
         binding: connected || kind === "service" ? binding : undefined,
@@ -134,21 +159,11 @@
           format: "ams.app/v1",
           visibility,
           icon,
-          setup: builder ? setup : undefined,
-          id: custom && links.trim() && linkId.trim() ? linkId.trim() : id,
+          setup,
+          id: appId,
           name,
-          view: custom ? "connection" : kind,
-          client: custom
-            ? {
-                kind: browser ? "browser" : "binary",
-                server: connected,
-                alternative: connected && alternative ? true : undefined,
-                external: (browser || (connected && alternative)) && external ? true : undefined,
-                url: kind === "browser" ? url : undefined,
-                program: needsProgram ? program : undefined,
-                routes: links.trim() ? links.split(",").map((l) => l.trim()) : undefined,
-              }
-            : undefined,
+          view,
+          client,
           description: custom
             ? template.title
             : kind === "checklist"
@@ -262,6 +277,13 @@
         {/if}
         {#if connected}
           {@render chooseServer()}
+          {#if (browser || alternative) && scheme === "http" && !external}
+            <small
+              >For phone browsers, serve one self-contained page with the response header <code
+                >X-AMS-App: {appId}</code
+              >.</small
+            >
+          {/if}
           <AppHelp
             label="another client"
             tip="Offer both clients for the same service. Each device can remember which one to use. The service must also have a web interface."
@@ -297,7 +319,7 @@
           </AppHelp>
         {/if}
         {#if needsProgram}<small
-            >Each person will choose their own trusted copy of the program the first time they open the app.</small
+            >Each person chooses an installed copy on their computer. Phones can’t run desktop programs.</small
           >{/if}
         {@render chooseFolder()}
       {:else if kind === "service"}
@@ -339,8 +361,6 @@
           primary={connected || kind === "service" ? binding : undefined}
           folder={custom ? folder : undefined}
           bind:enabled
-          bind:setup
-          bind:attachments
         />
       {/if}
       <AppHelp
@@ -413,15 +433,15 @@
           }}>Back</button
         >
       {/if}
+      {#key basics}<AppCompatibility {info} />{/key}
       {#if problem}<small role="alert">{problem}</small>
-      {:else if basics && !name.trim()}<small>Give your app a name to continue.</small>
-      {:else if !basics && (connected || kind === "service") && !binding}<small
-          >Choose a service to continue.</small
-        >{/if}
+      {/if}
       <button
         type="submit"
         class="btn primary"
-        disabled={basics ? !name.trim() : (connected || kind === "service") && !binding}
+        disabled={basics
+          ? !name.trim()
+          : ((connected || kind === "service") && !binding) || info.level === "conflict"}
       >
         {basics ? "Continue" : "Review app"}
         <Icon name="next" size={14} />
@@ -431,6 +451,10 @@
 </div>
 
 <style>
+  code {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
   .identity {
     display: grid;
     grid-template-columns: 54px minmax(0, 1fr);

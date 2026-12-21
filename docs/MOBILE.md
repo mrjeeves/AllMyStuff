@@ -2,7 +2,9 @@
 
 To use AllMyStuff on a phone today, open the [web app](https://allmystuff.works/app/)
 and follow [Connect a phone](USING-ALLMYSTUFF.md#connect-a-phone). The
-[web app build guide](../gui/BROWSER.md) covers that client.
+[web app build guide](../gui/BROWSER.md) covers that client. See
+[Opening AMS apps on a phone](PHONE-APPS.md) for service mapping,
+private web apps and the plan for desktop-only clients.
 
 This document covers development of the [native mobile shell](../gui/mobile/).
 It shares the Svelte interface with desktop and embeds the node and MyOwnMesh

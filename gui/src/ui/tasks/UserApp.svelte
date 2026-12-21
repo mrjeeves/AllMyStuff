@@ -150,7 +150,7 @@
     {:else if record.binding}
       <p>Server unavailable. Check the host and its grant in Sharing.</p>
     {:else}
-      <p>In Apps, open the menu beside the pager and choose Manage apps to select a service.</p>
+      <p>On Home, open the menu beside the pager and choose Manage apps to select a service.</p>
     {/if}
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}

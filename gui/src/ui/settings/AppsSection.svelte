@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app, type SettingsTab } from "../../store.svelte";
   import { isMobile } from "../../tauri";
-  import { appIds, pages, type BuiltIn } from "../../task-navigation";
+  import { appIds, windowApp, pages, type BuiltIn } from "../../task-navigation";
   import { canEmbedWebApp, mapKey } from "../../user-app-launch";
   import {
     appIcon,
@@ -38,6 +38,7 @@
   const key = $derived(record && subject(record, app.localId, app.fleetNetworkId));
   const settings = $derived<Partial<Record<BuiltIn, SettingsTab>>>({
     rooms: "chat",
+    devices: "devices",
     files: !isMobile() || app.browserWorkspace ? "files" : undefined,
     performance: !isMobile() && !app.browserWorkspace ? "performance" : undefined,
   });
@@ -166,7 +167,7 @@
         "attention"
       )}{/if}
     {#if record?.app.view === "checklist"}{@render toggle("Show completed items", "completed")}{/if}
-    {#if !isMobile() && !app.browserWorkspace && builtin !== "performance"}
+    {#if !isMobile() && !app.browserWorkspace && (!builtin || (windowApp(builtin) && builtin !== "performance"))}
       {@render toggle(
         "Open in the main window when visible",
         "inline",
@@ -312,13 +313,13 @@
         appKey(entryRecord.app.id),
         entryRecord.app.name,
         appIcon(entryRecord.app),
-        visibilityLabel(entryRecord.app) + " · " + entryRecord.app.description
+        [visibilityLabel(entryRecord.app), entryRecord.app.description].filter(Boolean).join(" · ")
       )}
     {:else}
       <div class="row">
         <small
           >{library.error ||
-            (library.ready ? "Install a user app from the Apps launcher." : "Loading apps…")}</small
+            (library.ready ? "Choose Install on Home to add a user app." : "Loading apps…")}</small
         >
       </div>
     {/each}

@@ -9,6 +9,7 @@
   const offers = {
     home: null,
     apps: null,
+    settings: null,
     userApp: null,
     remote: {
       image: "remote-control", left: 0.16, top: 0.092,

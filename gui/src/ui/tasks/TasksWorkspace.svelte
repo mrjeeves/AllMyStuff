@@ -1,10 +1,11 @@
 <script lang="ts">
   import Apps from "./Apps.svelte";
   import AppSession from "./AppSession.svelte";
-  import {appOptions} from "../../app-options.svelte";
+  import {appOptions, builtInKey} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
-  import AppIcon from "./AppIcon.svelte";
+  import SettingsPanel from "../SettingsPanel.svelte";
+  import type { Attention } from "../NotificationHistory.svelte";
   import { memberKey } from "../../app-layout";
   import { privateCard,appKey, appIcon, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
@@ -17,7 +18,7 @@
   import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import { appIds, appPage, browserTaskFilters, primaryTasks, type BuiltIn, type TaskDestination } from "../../task-navigation";
+  import { appIds, isHome, browserTaskFilters, type BuiltIn, type TaskDestination } from "../../task-navigation";
   import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
@@ -32,7 +33,6 @@
   import SupportWorkspace from "../SupportWorkspace.svelte";
   import RemoteHelp from "./RemoteHelp.svelte";
   import SharingTask from "./SharingTask.svelte";
-  import NetworkMenu from "../NetworkMenu.svelte";
   import PerformanceWorkspace from "../PerformanceWorkspace.svelte";
   import type { PerformanceMonitor } from "../../performance-monitor.svelte";
   import DesktopDownload from "../DesktopDownload.svelte";
@@ -47,9 +47,8 @@
   import DeviceArt from "../DeviceArt.svelte";
   import { deviceArt } from "../../device-appearance.svelte";
 
-  let { library, navHidden = $bindable(false), storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
+  let { library, storageAttention, onDismissStorageAttention, performanceMonitor, peerProfiles, devices }: {
     library:AppLibrary;
-    navHidden?: boolean;
     devices: Snippet;
     storageAttention: FilesStorageAttention | null;
     onDismissStorageAttention: () => void;
@@ -86,9 +85,6 @@
     ];
     return {alerts,issue:notifications.storageError || (full && storage.used>=storage.quota*.98),description:alerts.join(", ")};
   });
-  const deviceTitle = $derived(health.alerts.length
-    ? pages.device + (app.browserWorkspace ? " · Browser " : " · Toolbox ") + (health.issue ? "issue" : "warning") + " — " + health.description
-    : pages.device);
   const resources = $derived(catalog(locations));
 
   const userApps = $derived(library.installed.map((record): Item => {
@@ -111,8 +107,8 @@
   $effect(()=>{
     if(standalone && launched) void setWindowTitle(launched.app.name+" · AllMyStuff");
   });
-  const inApp = $derived(appPage(page));
-  // The sidebar and launcher share the same identities, artwork and launch behavior.
+  const inApp = $derived(!isHome(page));
+  const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   const appDetails = $derived<Record<BuiltIn, string>>({
     rooms: inbox.total ? inbox.total + " unread" : "Conversations & calls",
     files: "Fleetfiles & drives",
@@ -121,9 +117,12 @@
     terminal: "Hosts & sessions",
     performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
     remote: "Computers & KVMs",
+    devices: totals.online + " of " + totals.total + " online",
+    sharing: "People & access",
+    settings: "Fleet, apps & preferences",
   });
   function launchBuiltIn(id: BuiltIn) {
-    remember("feature:" + (id === "remote" ? "remote-control" : id));
+    remember(builtInKey(id));
     app.openTask(id);
   }
   const tiles = $derived<AppTile[]>([
@@ -143,8 +142,7 @@
       run: () => go(item, true),
     })),
   ]);
-  const currentAppKey = $derived(page === "userApp" && launched ? memberKey(launched) : page);
-  const currentSection = $derived(inApp && !library.shortcuts.includes(currentAppKey) ? "apps" : currentAppKey);
+  const titleInBar = $derived(["devices","sharing","networking","device"].includes(page));
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
   let chatDialog = $state<{filter: string; selected: string}>();
@@ -159,6 +157,10 @@
     if (returnToChat && inbox.selected) app.taskLocation.selected = inbox.selected;
   }
   let browserDepth = 0;
+  function closeSettings() {
+    if (browserDepth && history.state?.amsApp === browserDepth) history.back();
+    else app.settingsOpen = false;
+  }
   function back() {
     if (chat?.back()) return;
     if (!browserDepth || history.state?.amsApp !== browserDepth) return previousApp();
@@ -173,7 +175,7 @@
   }
   $effect(() => {
     if (standalone || (!isMobile() && !app.browserWorkspace)) return;
-    const depth = app.taskHistory.length;
+    const depth = app.taskHistory.length + Number(app.settingsOpen);
     if (depth > browserDepth && history.state?.amsApp !== depth) {
       try { history.pushState({ ...history.state, amsApp: depth }, ""); }
       catch { return; }
@@ -181,7 +183,13 @@
     browserDepth = depth;
   });
   function popped() {
-    if (!browserDepth || !inApp || history.state?.amsApp === browserDepth) return;
+    if (!browserDepth || history.state?.amsApp === browserDepth) return;
+    if (app.settingsOpen) {
+      browserDepth--;
+      app.settingsOpen = false;
+      return;
+    }
+    if (!inApp) return;
     if (chat?.back()) {
       history.pushState({ ...history.state, amsApp: browserDepth }, "");
       return;
@@ -195,10 +203,9 @@
   const byKey = $derived(new Map(items.map(item => [item.key, item])));
   let recent = $state.raw<string[]>(readRecent());
   const recentItems = $derived(recent.map(resolve).filter((item): item is Item => !!item && item.userApp?.app.overview.recent !== false && appOptions.get(item.key,"recent")));
-  const totals = $derived(deviceTotals(graphFleetDevices(), app.backendConnected));
   // An offline device still belongs to the fleet. Don't depend on the
   // online count to decide whether to offer first-time setup.
-  const firstDevice = $derived(page === "home" && totals.total === 1 && !!app.localNode &&
+  const firstDevice = $derived(isHome(page) && totals.total === 1 && !!app.localNode &&
     !app.ownedFleet?.members.some(member => !app.isMe(member.device)));
   const available = $derived(items.filter(item => item.page === page && matches(item,query)));
   const options = $derived((filters[page] ?? []).filter(option =>
@@ -226,10 +233,28 @@
     if (!first) return "";
     return first.title + (others.length ? " + " + others.length + " more" : "") + " · Open Toolbox to review";
   });
-  const alertCount = $derived(
-    app.claimables.length + Number(app.publicOffer) + alerts.length
-      + Number(!!storageNotice) + Number(!!health.alerts.length) + Number(inbox.attention.chats > 0),
-  );
+  const liveAlerts = $derived.by(() => {
+    const rows: Attention[] = app.claimables.map(device => ({
+      title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
+    }));
+    if (app.publicOffer) rows.push({
+      title: app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on",
+      message: "Review or stop this offer", run: reviewPublicClaiming,
+    });
+    if (inbox.attention.chats) rows.push({
+      title: "Chat", message: inbox.attention.label, run: openUnreadChat, icon: "rooms",
+    });
+    for (const item of alerts) rows.push({ title:item.title, message:item.warning!, run:() => go(item,false) });
+    if (storageNotice) rows.push({
+      title:"Fleetfiles", message:storageNotice, run:() => { remember("files"); navigate("files"); },
+    });
+    if (health.alerts.length) rows.push(app.browserWorkspace
+      ? { title:"Browser checks", message:health.description, run:() => navigate("device") }
+      : { title:"Local Toolbox", message:toolboxAlert, detail:toolbox.description,
+          run:() => { remember("toolbox"); app.openToolbox(); } });
+    return rows;
+  });
+  export function attention() { return liveAlerts; }
 
   $effect(() => {
     if (page === "sites" && !app.browserWorkspace && (!isTauri() || app.backendConnected)) {
@@ -364,229 +389,60 @@
   function firstComputer() {
     if (addBlocked) return addDevice();
     if (app.browserWorkspace && isMobile() && !app.inFleet) {
+      app.openTask("home");
       app.browserWorkspace.restartSetup();
       return;
     }
     setupPage = "computer";
   }
 
-  let meshButton = $state<HTMLButtonElement>();
-  let meshHover = $state(false);
+  let showingRecent = $state(false);
   $effect(() => {
-    if (!meshHover) return;
-    // Give a direct click time to navigate without flashing the switches.
-    const timer = setTimeout(() => app.netMenuOpen = true, 220);
-    return () => clearTimeout(timer);
+    // Header actions and deep links can change pages outside navigate().
+    if (!isHome(page)) query = "";
+    showingRecent = false;
+    if (viewport) viewport.scrollTop = 0;
   });
-
-  function closeMeshes() {
-    meshHover = false;
-    app.netMenuOpen = false;
-  }
-
-  function openNetworking() {
-    closeMeshes();
-    navigate("networking");
-  }
-
-  function pressNetworking() {
-    meshHover = false;
-    if (isMobile() && !app.netMenuOpen) app.netMenuOpen = true;
-    else openNetworking();
-  }
-
-  async function meshKey(event: KeyboardEvent) {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    meshHover = false;
-    app.netMenuOpen = true;
-    await tick();
-    meshButton?.parentElement?.querySelector<HTMLButtonElement>(".net-menu button")?.focus();
-  }
-
-  // Only gestures starting on the compact icon rail can pull out labels.
-  // Touch already captures the original target. Retargeting that capture
-  // to its parent button can swallow a tap on the label in Chrome.
-  let expanded = $state(false);
-  let pull = $state<number | null>(null);
-
-  function pullNavigation(rail: HTMLElement) {
-    const compact = matchMedia("(max-width: 800px)");
-    let start: { id: number; x: number; y: number; width: number } | undefined;
-    let dragged = false;
-
-    function down(e: PointerEvent) {
-      if (!e.isPrimary || e.button !== 0) return;
-      dragged = false;
-      if (!compact.matches || app.netMenuOpen) return;
-      start = { id: e.pointerId, x: e.clientX, y: e.clientY, width: rail.getBoundingClientRect().width };
-      if (e.pointerType === "mouse") (e.target as Element).setPointerCapture(e.pointerId);
-    }
-    function move(e: PointerEvent) {
-      if (start?.id !== e.pointerId) return;
-      const dx = e.clientX - start.x;
-      if (!dragged) {
-        const dy = Math.abs(e.clientY - start.y);
-        if (Math.max(Math.abs(dx), dy) < 9) return;
-        if (Math.abs(dx) < dy * 1.3) { start = undefined; return; }
-        dragged = true;
-      }
-      pull = start.width + dx;
-    }
-    function finish(e: PointerEvent) {
-      if (start?.id !== e.pointerId) return;
-      if (dragged && e.type === "pointerup") {
-        const dx = e.clientX - start.x;
-        if (Math.abs(dx) >= 28) expanded = dx > 0;
-      }
-      start = undefined;
-      pull = null;
-    }
-    function click(e: MouseEvent) {
-      if (dragged && e.detail) {
-        e.preventDefault();
-        e.stopPropagation();
-      } else if (!(e.target instanceof Element && e.target.closest(".rail-actions"))) {
-        expanded = false;
-      }
-      dragged = false;
-    }
-    function reset() {
-      start = undefined;
-      pull = null;
-      navHidden = false;
-      expanded = false;
-    }
-    const listeners = new AbortController();
-    const { signal } = listeners;
-    compact.addEventListener("change", reset, { signal });
-    // Consume only a confirmed sideways pull. A native fling can swallow
-    // the tap that follows it. Leave vertical scroll and pinch zoom alone.
-    rail.addEventListener("touchmove", e => {
-      if (start && dragged && e.touches.length === 1 && e.cancelable) e.preventDefault();
-    }, { passive: false, signal });
-    rail.addEventListener("pointerdown", down, { signal });
-    rail.addEventListener("pointermove", move, { signal });
-    rail.addEventListener("pointerup", finish, { signal });
-    rail.addEventListener("pointercancel", finish, { signal });
-    rail.addEventListener("lostpointercapture", finish, { signal });
-    rail.addEventListener("click", click, { capture: true, signal });
-    return { destroy: () => listeners.abort() };
-  }
-
-  const sidebarIcons = { home: "home", apps: "apps", devices: "monitorPhone", sharing: "people" };
-
-  function keyboard(e: KeyboardEvent) {
-    if (e.key === "Escape" && (app.netMenuOpen || meshHover)) {
-      if (e.target instanceof Element && e.target.closest(".net-menu")) meshButton?.focus();
-      closeMeshes();
-      e.preventDefault();
-      return;
-    }
-    if (expanded && e.key === "Escape") {
-      expanded = false;
-      e.preventDefault();
-      return;
-    }
+  async function keyboard(e: KeyboardEvent) {
+    if (app.settingsOpen) return;
     if (page === "devices" || page === "files" || e.key !== "/" || e.altKey || e.metaKey || e.ctrlKey || e.defaultPrevented || !field
       || (e.target as Element)?.closest("input, textarea, select, [contenteditable]")
       || document.querySelector('[aria-modal="true"], .scrim')) return;
     e.preventDefault();
-    field.focus();
+    if (!field.getClientRects().length) {
+      viewport?.querySelector<HTMLButtonElement>(".widgets-toggle[aria-expanded=false]")?.click();
+      await tick();
+    }
+    field?.focus();
   }
 </script>
 
-<svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} onblur={closeMeshes} />
+<svelte:window onstorage={recentChanged} onpopstate={popped} onkeydown={keyboard} />
 
-{#if !standalone && !(inApp && isMobile())}
-{#if expanded}
-  <button class="dismiss-nav" aria-label="Close navigation" onclick={() => expanded = false}></button>
+{#if app.settingsOpen}
+  <SettingsPanel {library} {addDevice} back={closeSettings} />
 {/if}
-<aside class:hidden={navHidden}>
-  <div class="task-rail" use:pullNavigation class:expanded class:dragging={pull !== null}
-    style:--pull-width={pull === null ? null : pull + "px"}>
-  <div class="rail-actions">
-    <button title="Hide navigation" aria-label="Hide navigation" onclick={() => { expanded = false; navHidden = true; app.netMenuOpen = false; }}>↑</button>
-    <button title={expanded ? "Hide labels" : "Show labels"} aria-label={expanded ? "Hide labels" : "Show labels"}
-      aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? "←" : "→"}</button>
-  </div>
-  <nav aria-label="Tasks">
-    {#each primaryTasks as section}
-      <button aria-current={currentSection === section ? "page" : undefined} aria-label={pages[section]}
-        title={pages[section]} onclick={() => { expanded=false; navigate(section); }}>
-        <Icon name={sidebarIcons[section]} /><span>{pages[section]}</span>
-        {#if section === "apps" && inbox.total && !library.shortcuts.includes("rooms")}
-          <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
-        {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
-          <strong class="incoming" aria-label="New connection request">●</strong>
-        {/if}
-      </button>
-      {#if section === "apps"}
-        <div class="sidebar-apps" role="group" aria-label="Pinned apps">
-          {#each library.shortcuts as key (key)}
-            {@const tile = tiles.find(t => t.key === key)}
-            {#if tile}
-              <button aria-current={currentSection === key ? "page" : undefined}
-                aria-label={"Quick launch " + tile.title} title={tile.title}
-                onclick={() => { expanded = false; tile.run(); }}>
-                <i aria-hidden="true"><AppIcon id={tile.icon} size={27} /></i>
-                <span>{tile.title}</span>
-                {#if tile.badge}<strong class="incoming" aria-label={inbox.attention.label}>{tile.badge}</strong>{/if}
-              </button>
-            {/if}
-          {/each}
-        </div>
-      {/if}
-    {/each}
-  </nav>
-  <div class="meshes" role="group" aria-label="Mesh controls"
-    onpointerenter={e => { if (e.pointerType !== "touch" && !e.buttons) meshHover = true; }}
-    onpointerleave={e => {
-      // Touch sends pointerleave at the end of each tap, including inside the picker.
-      if (e.pointerType === "touch") return;
-      meshHover = false;
-      if (!e.currentTarget.querySelector(".net-menu :focus-visible")) app.netMenuOpen = false;
-    }}
-    onfocusout={e => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) closeMeshes(); }}>
-    <button bind:this={meshButton} class="chip net" aria-label={pages.networking} aria-current={page === "networking" ? "page" : undefined}
-      aria-expanded={app.netMenuOpen} aria-haspopup="menu" aria-keyshortcuts="ArrowUp ArrowDown"
-      onkeydown={meshKey} onclick={pressNetworking}>
-      <Icon name="mesh" /><span>{pages.networking}<small>{app.activeMeshRows.length} on · {app.offMeshCount} off</small></span>
-      <Icon name="next" size={14} />
-    </button>
-    {#if app.netMenuOpen}
-      <div class="mesh-preview"><NetworkMenu onManage={openNetworking} /></div>
-    {/if}
-  </div>
-  <button class="local" aria-label={pages.device} title={deviceTitle} aria-current={page === "device" ? "page" : undefined}
-    onclick={() => navigate("device")}>
-    {#if health.alerts.length}
-      <i class="toolbox-icon" class:issue={health.issue} aria-hidden="true">⚒︎</i>
-    {:else}
-      {#if app.localNode}
-        <span class="rail-art"><DeviceArt art={deviceArt(app.localNode)} /></span>
-      {:else}
-        <Icon name="device" />
-      {/if}
-    {/if}
-    <span>{pages.device}<small class:live={app.backendConnected}>● {app.backendConnected ? "Online" : isTauri() ? "Connecting…" : "Preview"}</small></span>
-  </button>
-  </div>
-</aside>
-{/if}
-{#if page !== "devices"}
-<div class="tasks">
+<div class="tasks" hidden={app.settingsOpen} inert={app.settingsOpen}>
   {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
     <div class="app-title">
       <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
-      <strong>{backTitle}</strong>
+      {#if titleInBar}<h1><strong>{backTitle}</strong></h1>{:else}<strong>{backTitle}</strong>{/if}
     </div>
   {/if}
+  {#if page === "devices"}
+    {@render devices()}
+  {:else}
   <div class="viewport" class:filing={page === "files" || page === "rooms"} bind:this={viewport}>
     {#if standalone && page==="home"}
       <div class="body" role="status">Opening app…</div>
-    {:else if page === "apps"}
-      {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {tiles} {remember} {go}/>{/key}
+    {:else if app.browserWorkspace && isHome(page) && !app.taskLocation.selected && filter !== "launcher" && app.browserWorkspace.setup.step !== "done"}
+      <div class="body guide">
+        <BrowserSetup workspace={app.browserWorkspace} startFleet={() => setupPage = "phone"} />
+      </div>
+    {:else if isHome(page)}
+      {#key app.fleetNetworkId}
+        <Apps {library} {resources} {userApps} {tiles} {remember} {go} {widgets} />
+      {/key}
     {:else if page === "userApp"}
       {#if launched}
         {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
@@ -604,24 +460,13 @@
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
         initialFilter={filter} {storageAttention} {onDismissStorageAttention}
         onShare={key => navigate("sharing", "By you", key)} />
-    {:else if app.browserWorkspace && page === "home" && app.browserWorkspace.setup.step !== "done"}
-      <div class="body guide">
-        <BrowserSetup workspace={app.browserWorkspace} startFleet={() => setupPage = "phone"} />
-      </div>
     {:else}
     <div class="body" bind:clientWidth={taskWidth}>
-      {#if page !== "sharing"}
+      {#if !titleInBar}
       <div class="head">
         <div>
           <h1>{pages[page]}{#if page === "remote"}<RemoteHelp />{/if}</h1>
-          {#if page === "home"}
-            <button class="online" onclick={() => navigate("devices")}>
-              <span class:live={totals.online > 0}>●</span>
-              {totals.online} of {totals.total} {totals.total === 1 ? "device" : "devices"} online <Icon name="next" size={12} />
-            </button>
-          {/if}
         </div>
-        {#if page === "home"}{@render search("Search all your stuff")}{/if}
         {#if page === "remote" && !isMobile()}
           <label class="auto-hide" title="Capture the mouse on click in any fullscreen remote display">
             <input type="checkbox" checked={$autoHideMouse === true} disabled={$autoHideMouse === null}
@@ -629,8 +474,8 @@
             Auto-Hide Mouse
           </label>
         {/if}
-        {#if page === "home" || page === "remote"}
-          <button class="btn" class:primary={page === "home" && !firstDevice && !addBlocked} onclick={addDevice}><Icon name="add" />Add device</button>
+        {#if page === "remote"}
+          <button class="btn" onclick={addDevice}><Icon name="add" />Add device</button>
         {:else if page === "sites" && !app.browserWorkspace}
           <button class="btn small" onclick={() => app.loadSites()}>Rescan</button>
           <button class="action" onclick={() => launch("host")}><Icon name="add" />Host a service</button>
@@ -644,77 +489,8 @@
       </div>
       {/if}
 
-      {#if page === "home"}
-        {#if firstDevice}
-          <section class="first-device" aria-labelledby="first-heading">
-            <div class="pair" aria-hidden="true">
-              <Icon name="remote" size={32} /><span></span><Icon name="Phones" size={24} />
-            </div>
-            <div class="welcome">
-              <h2 id="first-heading">Let’s connect your devices</h2>
-              <p>Link a computer to share files, control it remotely and use its services from here.</p>
-            </div>
-            <button class="btn primary" onclick={firstComputer}>Add your first computer <Icon name="next" size={15} /></button>
-          </section>
-        {/if}
-        <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query />
-        <div class="below">
-          <section aria-label="Recent">
-            <div class="recent-head">
-              <h2>Recent</h2>
-              {#if recent.length}<button class="clear" aria-label="Clear recent tasks" onclick={() => saveRecent([])}>Clear</button>{/if}
-            </div>
-            <div class="recent">
-              {#each recentItems as item (item.key)}
-                <!-- Revisit a device in its chooser. Opening a recent item
-                     must never implicitly take control or repeat a change. -->
-                {@const description = recentDescription(item)}
-                <button title={item.title + " · " + description} onclick={() => go(item, item.page !== "remote")}>
-                  <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
-                  <span class="description">
-                    <strong>{item.title}</strong>
-                    <small>{description}</small>
-                  </span>
-                </button>
-              {:else}
-                <p>Devices, files and other tasks you open will appear here.</p>
-              {/each}
-            </div>
-          </section>
-          <section>
-            <h2>Needs attention {#if alertCount}<b>{alertCount}</b>{/if}</h2>
-            <div class="alerts">
-              {#each app.claimables as device (device.id)}
-                {@render alert(displayName(device), "Ready to claim", () => app.openClaim(device.id), "claim")}
-              {/each}
-              {#if app.publicOffer}
-                {@render alert(app.ownedFleet?.claim_code ? "Remote claim ID active" : "Temporary public claiming is on", "Review or stop this offer", reviewPublicClaiming)}
-              {/if}
-              {#if inbox.attention.chats}
-                {@render alert("Chat", inbox.attention.label, openUnreadChat, "rooms")}
-              {/if}
-              {#each alerts as item}
-                {@render alert(item.title,item.warning!,() => go(item,false))}
-              {/each}
-              {#if storageNotice}
-                {@render alert("Fleetfiles",storageNotice,() => { remember("files"); navigate("files"); })}
-              {/if}
-              {#if health.alerts.length}
-                {#if app.browserWorkspace}
-                  {@render alert("Browser checks",health.description,() => navigate("device"))}
-                {:else}
-                  {@render alert("Local Toolbox", toolboxAlert,
-                    () => { remember("toolbox"); app.openToolbox(); }, "alert", toolbox.description)}
-                {/if}
-              {/if}
-              {#if !alertCount}
-                <p><span class="live">✓</span> No current alerts</p>
-              {/if}
-            </div>
-          </section>
-        </div>
-      {:else if page === "device"}
-        <ThisDeviceTask {performanceMonitor} {peerProfiles} />
+      {#if page === "device"}
+        <ThisDeviceTask {performanceMonitor} {peerProfiles} attention={liveAlerts} />
       {:else if page === "networking"}
         <NetworkingTask />
       {:else if page === "performance"}
@@ -801,10 +577,49 @@
     </div>
     {/if}
   </div>
+  {/if}
 </div>
-{:else}
-  {@render devices()}
-{/if}
+
+{#snippet widgets()}
+  <div class="widgets">
+    {#if firstDevice}
+      <button class="first-device" onclick={firstComputer}>
+        <Icon name="monitorPhone" size={20} /> Add your first computer <Icon name="next" size={15}/>
+      </button>
+    {/if}
+    <div class="utilities">
+      {@render search("Search all your stuff")}
+      <button class="btn small" aria-pressed={showingRecent} onclick={() => { quick?.cancel(); showingRecent = !showingRecent; }}>Recent</button>
+      <button class="btn small" aria-label="Add device" title="Add device" onclick={addDevice}><Icon name="add" size={16}/> <span>Add device</span></button>
+    </div>
+    {#if showingRecent && !query.trim()}
+      <section aria-label="Recent">
+        <div class="recent-head">
+          <h2>Recent</h2>
+          {#if recent.length}<button class="clear" aria-label="Clear recent tasks" onclick={() => saveRecent([])}>Clear</button>{/if}
+        </div>
+        <div class="recent">
+          {#each recentItems as item (item.key)}
+            <!-- Revisit a device in its chooser. Opening a recent item
+                 must never implicitly take control or repeat a change. -->
+            {@const description = recentDescription(item)}
+            <button title={item.title + " · " + description} onclick={() => go(item, item.page !== "remote")}>
+              <span class="symbol" data-kind={item.action ?? item.kind}><Icon name={item.icon ?? item.action ?? item.kind} /></span>
+              <span class="description">
+                <strong>{item.title}</strong>
+                <small>{description}</small>
+              </span>
+            </button>
+          {:else}
+            <p>Devices, files and other tasks you open will appear here.</p>
+          {/each}
+        </div>
+      </section>
+    {:else}
+      <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query />
+    {/if}
+  </div>
+{/snippet}
 
 {#snippet rowDescription(item: Item)}
   <span class="description">
@@ -826,15 +641,9 @@
     <Icon name="search" size={16} />
     <input type="search" aria-label={placeholder} {placeholder} bind:this={field} bind:value={query}
       oninput={() => { limit = 50; selected = ""; }}
-      onkeydown={e => { if (e.key === "Enter" && page === "home") quick?.firstResult(); }} />
+      onkeydown={e => { if (e.key === "Enter" && isHome(page)) quick?.firstResult(); }} />
     <kbd>/</kbd>
   </label>
-{/snippet}
-{#snippet alert(title: string, message: string, open: () => void, icon: "alert" | "claim" | "rooms" = "alert", detail = message)}
-  <button onclick={open} title={detail} class:accent={icon !== "alert"}>
-    <Icon name={icon} />
-    <span class="description"><strong>{title}</strong><small>{message}</small></span><Icon name="next" size={14} />
-  </button>
 {/snippet}
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
@@ -863,17 +672,17 @@
 {/if}
 
 <style>
-  aside,.tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
+  .tasks { --ui-font-unit:var(--tasks-font-unit,1rem); font-size:calc(.8 * var(--ui-font-unit)); }
   .app-title { flex:none; display:flex; gap:.9em; align-items:center; padding:.55em .85em;
     background:var(--surface); border-bottom:1px solid var(--line); }
   @media (pointer:coarse) { .app-title { padding-top:calc(.55em + var(--safe-top)); } }
+  .app-title h1 { font-size:inherit; letter-spacing:normal; }
   .app-title strong { font-size:1.15em; overflow-wrap:anywhere; }
   .app-title button { min-height:2.55rem; }
   .tasks { display:flex; flex-direction:column; flex:1; min-width:0; background:var(--workspace-bg,var(--bg)); }
   .auto-hide { display:flex; align-items:center; gap:.35rem; color:var(--muted); cursor:pointer; accent-color:var(--accent); }
   .tasks :global([data-kind]) { --tone:var(--accent-ink); }
   .rows h4 { font-size:.88em; color:var(--ink-soft); margin:.75em .5em .35em; font-weight:600; }
-  .rail-art { width:1.45em; flex:none; }
   .remote-art { width:2em; flex:none; }
   .row > span:first-child,.recent .symbol { color:var(--tone); }
   .tasks :global(:is([data-kind=Folders],[data-kind=Drives],[data-kind=map])) { --tone:var(--m-storage); }
@@ -882,18 +691,6 @@
   .tasks :global([data-kind=use]) { --tone:var(--ok); }
   .tasks :global([data-kind=host]) { --tone:#84c6ff; }
   .tasks :global([data-kind=Terminals]) { --tone:#72d6c4; }
-  .task-rail { display:contents; }
-  .dismiss-nav { display:none; }
-  aside { flex:none; width:13em; padding:1.15em .75em .6em; display:flex; flex-direction:column; gap:1em;
-    background:var(--workspace-panel,var(--surface)); border-right:1px solid var(--line); }
-  nav { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:.2em;
-    min-height:0; overflow-x:hidden; overflow-y:auto; margin-bottom:auto; }
-  .sidebar-apps { display:grid; grid-template-columns:minmax(0,1fr); gap:.1em; position:relative; }
-  .sidebar-apps button { min-height:44px; padding:.42em .65em .42em 1.35em; gap:.6em; }
-  .sidebar-apps i { display:grid; flex:none; }
-  .sidebar-apps span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.93em; }
-  .sidebar-apps .incoming { font-size:.82em; }
-  .rail-actions { display:none; }
   .picker { box-sizing:border-box; width:min(24rem,94vw); max-height:94dvh; overflow:auto; margin:auto; padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem;
     background:var(--surface); color:var(--ink); }
   .picker::backdrop { background:#0009; }
@@ -910,43 +707,27 @@
   .choice span { width:2.25rem; }
   .choice strong { flex:1; }
   .choice small { display:block; margin-top:.2rem; font-weight:400; }
-  .alerts .description small { white-space:normal; overflow-wrap:anywhere; }
-  nav button,.local,.meshes button,.online,.row,.alerts button,.recent button,.action {
+  .row,.recent button,.action {
     display:flex; gap:.7em; align-items:center; text-align:left; font-size:inherit; font-weight:500;
     color:var(--ink); border:0; border-radius:.7em; background:none; padding:.8em .65em; }
-  nav button,.online,.local { color:var(--ink-soft); }
-  nav button:hover,.row:hover,.local:hover,.alerts button:hover { background:var(--surface-2); color:var(--ink); }
-  aside button[aria-current],.meshes .net[aria-current] { background:var(--surface-2); color:var(--ink); box-shadow:inset 2px 0 var(--accent-ink); }
-  aside button[aria-current] :global(svg) { color:var(--accent-ink); }
-  aside button[aria-current] > span { color:inherit; }
-  .incoming { margin-left:auto; color:var(--accent-ink); }
-  .local { font-size:.96em; }
-  .toolbox-icon { flex:none; width:18px; text-align:center; color:var(--warn);
-    font:normal 19px/1 "Segoe UI Symbol", "Apple Symbols", sans-serif; }
-  .toolbox-icon.issue { color:var(--danger); }
-  .meshes { position:relative; }
-  .meshes .net { width:100%; background:var(--surface-2); border:1px solid var(--line-strong); color:var(--accent-ink); }
-  .meshes .net:hover,.recent button:hover { border-color:var(--accent); }
-  /* Padding keeps the gap between the button and its menu inside the hover target. */
-  .mesh-preview { position:absolute; left:0; bottom:100%; padding-bottom:.4rem; z-index:60; }
-  .local span:not(.rail-art),.meshes span { display:grid; color:var(--ink); gap:.22em; flex:1; }
+  .row:hover { background:var(--surface-2); color:var(--ink); }
+  .recent button:hover { border-color:var(--accent); }
+  .tasks[hidden] { display:none; }
   .viewport { container:tasks / inline-size; flex:1; min-width:0; overflow:auto;
     background:var(--workspace-bg,radial-gradient(ellipse 100% 64% at 58% -12%,#50254c47,transparent)); }
   .body { max-width:90em; margin:auto; padding:1.6em; }
   .body.guide { max-width:46em; font-size:max(15px,1.05em); padding:clamp(.65em,3cqw,2em); }
-  .first-device { display:flex; flex-wrap:wrap; align-items:center; gap:1em; margin-bottom:1.6em;
-    padding:clamp(1em,3cqw,1.6em); border:1px solid var(--line-strong); border-radius:1em;
-    background:linear-gradient(110deg,color-mix(in srgb,var(--accent) 8%,var(--surface)),var(--surface) 68%); }
-  .pair { display:flex; align-items:center; color:var(--accent-ink); }
-  .pair span { width:1.3em; margin:0 .25em; border-top:2px dotted var(--ink-soft); }
-  .pair :global(svg:last-child) { color:var(--ok); }
-  .welcome { flex:1 1 21em; min-width:0; }
-  .first-device p { color:var(--ink-soft); max-width:49ch; margin-top:.3em; line-height:1.45; }
-  .first-device button { justify-content:center; white-space:normal; min-height:44px; }
+  .widgets { padding-bottom:.7em; }
+  .widgets :global(h2) { margin:0; font-size:1.12em; }
+  .utilities { display:flex; gap:.55em; align-items:center; margin-bottom:.5em; }
+  .utilities .search { flex:1; min-width:0; max-width:32em; margin-right:auto; }
+  .utilities button { min-height:2.35rem; }
+  .utilities button[aria-pressed=true] { color:var(--accent-ink); border-color:var(--accent); }
+  .first-device { display:flex; align-items:center; gap:.6em; margin-bottom:.6em; font:inherit; font-weight:600;
+    color:var(--accent-ink); background:var(--surface); border:1px solid var(--line); border-radius:.85em; padding:.7em 1em; }
   @container tasks (max-width:36em) {
-    .first-device { gap:.75em; }
-    .first-device button { width:100%; }
-    .pair { display:none; }
+    .utilities button span, .utilities kbd { display:none; }
+    .utilities button { padding-inline:.65em; }
   }
   .viewport.filing { display:flex; flex-direction:column; overflow:hidden; }
   /* Focus scrolling belongs to the conversation, never its outer frame. */
@@ -959,12 +740,6 @@
   h1 { font-size:1.89em; letter-spacing:-.04em; line-height:1.2; }
   .body :global(h2) { font-size:1.25em; letter-spacing:-.02em; }
   h3 { font-size:1em; margin:1.1em 0 .4em .45em; color:var(--ok); }
-  @media (max-height: 780px) {
-    nav button { padding-block:.55em; }
-    aside { padding-block:.6em; gap:.65em; }
-  }
-  .online { font-size:.89em; padding:.48em 0 0; gap:.45em; }
-  .online:hover { color:var(--ink); }
   .action { color:var(--accent-ink); border:1px solid color-mix(in srgb,var(--accent) 58%,transparent); background:var(--accent-soft); padding:.7em 1em; gap:.4em; }
   .action:hover { border-color:var(--accent); color:white; }
   .search { display:flex; gap:.65em; align-items:center; padding:0 .83em; background:var(--surface);
@@ -974,30 +749,23 @@
   .search input { min-width:0; flex:1; padding:.7em 0; color:var(--ink); outline:none; border:none; background:transparent; font:inherit; }
   .search input::placeholder { color:var(--ink-soft); }
   kbd { border:1px solid var(--line-strong); padding:0 .3em; border-radius:.3em; }
-  .below,.split,.support { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
-  .below { margin-top:1.65em; }
-  .below h2 { margin-bottom:.7em; }
-  .below b { background:var(--warn-soft); color:var(--warn); border-radius:.45em; padding:.12em .5em; font-size:.78em; }
+  .split,.support { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:1.25em; }
   .recent-head { display:flex; justify-content:space-between; align-items:baseline; }
   .clear { border:0; padding:0 .3em; background:none; font-size:.9em; color:var(--ink-soft); }
   .clear:hover { color:var(--accent-ink); }
   .recent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65em; }
-  .recent button,.recent p,.alerts,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
+  .recent button,.recent p,.assist { border:1px solid var(--line-strong); background:var(--surface); border-radius:.8em; }
   .recent p { grid-column:1/-1; }
   .recent button { min-width:0; padding:.72em; }
   .recent .symbol { display:grid; place-items:center; padding:.42em; background:color-mix(in srgb,var(--tone) 15%,transparent); border-radius:.6em; }
-  .alerts { max-height:15em; overflow:auto; }
-  .alerts button { width:100%; padding:1em; color:var(--warn); border-radius:0; }
-  .alerts button.accent { color:var(--accent-ink); }
-  .alerts button+button { border-top:1px solid var(--line); }
   .description { display:grid; min-width:0; flex:1; color:var(--ink); gap:.2em; }
   small,p { font-size:.9em; color:var(--ink-soft); }
   .description strong,.description small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
   .live { color:var(--ok); }
   p { padding:1em; }
-  .body :global(.task-filters) { display:flex; flex-wrap:wrap; margin:.72em 0; gap:.3em; border-bottom:1px solid var(--line-strong); }
-  .body :global(.task-filters button) { padding:.52em .4em; font-size:.92em; background:transparent; border:0; border-bottom:2px solid transparent; color:var(--ink-soft); }
-  .body :global(.task-filters button:hover),.body :global(.task-filters [aria-pressed=true]) { color:var(--accent-ink); border-color:var(--accent); }
+  .tasks :global(.task-filters) { display:flex; flex-wrap:wrap; margin:.72em 0; gap:.3em; border-bottom:1px solid var(--line-strong); }
+  .tasks :global(.task-filters button) { padding:.52em .4em; font-size:.92em; background:transparent; border:0; border-bottom:2px solid transparent; color:var(--ink-soft); }
+  .tasks :global(.task-filters button:hover),.tasks :global(.task-filters [aria-pressed=true]) { color:var(--accent-ink); border-color:var(--accent); }
   .split { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
   .details { position:sticky; top:1em; max-height:calc(100dvh - 7rem); overflow:auto; }
   .row { width:100%; border:1px solid transparent; padding:.7em; }
@@ -1020,41 +788,9 @@
   .assist { padding:1em; }
   .offer .assist { order:-1; }
   @container tasks (max-width: 50em) {
-    .below,.support,.support.offer { grid-template-columns:minmax(0,1fr); }
+    .support,.support.offer { grid-template-columns:minmax(0,1fr); }
   }
   @media (max-width:800px) {
-    aside.hidden { display:none; }
-    .rail-actions { display:flex; margin:0 -.45em; justify-content:space-evenly; }
-    .rail-actions button { padding:0; flex:1; min-height:2.2rem; font-size:1.2rem; color:var(--ink); background:transparent; border:none; border-radius:.45rem; }
-    .rail-actions button:hover { background:var(--surface-2); }
-    aside { width:4.5em; padding:0; position:relative; border:0; }
-    .task-rail {
-      --wide: min(15.5em, 84vw);
-      display:flex; flex-direction:column; gap:.45em; padding:.6em;
-      position:absolute; inset:0 auto 0 0; z-index:20;
-      width:4.5em; background:var(--workspace-panel,var(--surface)); border-right:1px solid var(--line);
-      touch-action:pan-y pinch-zoom; user-select:none; -webkit-user-select:none;
-    }
-    aside { background:transparent; }
-    .task-rail.expanded { width:var(--wide); background:var(--surface); }
-    .task-rail.dragging { width:clamp(4.5em, var(--pull-width), var(--wide)); }
-    .task-rail:is(.expanded,.dragging) { box-shadow: .5em 0 1.6em #0004; }
-    .dismiss-nav { display:block; position:absolute; inset:0; z-index:19; border:0; background:#03030c55; }
-    nav { grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; overflow-x:hidden; }
-    nav button,.local,.meshes .net { position:relative; overflow:hidden; white-space:nowrap; }
-    /* Keep the touch target stable as the rail reveals and hides labels. */
-    .task-rail :is(nav button,.local,.meshes .net) > :global(*) { pointer-events:none; }
-    .task-rail :global(svg) { flex:none; }
-    .task-rail:not(.expanded,.dragging) {
-      & :is(nav button,.local,.meshes .net) { justify-content:center; }
-      & :is(nav button,.local,.meshes .net) > span:not(.rail-art), & .meshes .net :global(svg:last-child) { display:none; }
-      & .sidebar-apps button { padding-inline:0; }
-      & .sidebar-apps .incoming { background:var(--surface); padding:0 .22em; border-radius:.5em; }
-      & .incoming { position:absolute; right:.25em; top:.25em; font-size:.7em; }
-    }
-    @media (prefers-reduced-motion:no-preference) {
-      .task-rail:not(.dragging) { transition:width .17s ease-out, box-shadow .17s ease-out; }
-    }
     .body { padding:1em; }
     .head .search { order:3; flex-basis:100%; }
   }

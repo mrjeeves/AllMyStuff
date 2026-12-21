@@ -27,7 +27,8 @@
     type Permission,
     type ReviewRow,
   } from "../../app-permissions";
-  import { tick, untrack } from "svelte";
+  import { isHome } from "../../task-navigation";
+  import { tick, untrack, type Snippet } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
   import {
     appAccess,
@@ -62,6 +63,7 @@
   let {
     library,
     chatDialog,
+    widgets,
     dismiss,
     resources,
     userApps,
@@ -70,6 +72,7 @@
     go,
   }: {
     library: AppLibrary;
+    widgets?: Snippet;
     chatDialog?: { filter: string; selected: string };
     dismiss?: () => void;
     resources: Item[];
@@ -117,10 +120,10 @@
   const folder = $derived(folders.find((f) => f.key === folderKey)?.ref);
   let opened = false;
   $effect(() => {
-    const { page, filter, selected } = chatDialog ? { page: "apps", ...chatDialog } : app.taskLocation;
+    const { page, filter, selected } = chatDialog ? { page: "apps" as const, ...chatDialog } : app.taskLocation;
     if (chatDialog && opened) return;
     if (
-      page !== "apps" ||
+      !isHome(page) ||
       !selected ||
       !["install", "install-link", "share", "share-link", "create-service", "create-folder"].includes(
         filter ?? ""
@@ -131,7 +134,7 @@
       return;
     untrack(() => {
       if (chatDialog) opened = true;
-      else app.taskLocation = { page: "apps" };
+      else app.taskLocation = { page: "home", filter: "launcher" };
       if (filter === "create-service" || filter === "create-folder") {
         void show("Create app");
         if (filter === "create-service") server = selected;
@@ -476,7 +479,7 @@
 </script>
 
 {#if !chatDialog}
-  <AppGrid {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
+  <AppGrid {widgets} {library} {tiles} fleet={!!app.fleetNetworkId} manage={() => show("Manage apps")}>
     {#snippet actions()}
       <button class="btn small user-action" aria-label="Install app" onclick={() => show("Install app")}
         ><Icon name="download" size={16} /><span>Install<span class="suffix">{" app"}</span></span></button

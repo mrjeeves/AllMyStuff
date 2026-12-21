@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { visibleFleets } from "./device-fleets.ts";
 import { alwaysOnStatus } from "./always-on.ts";
 import { board, boardKey, starterKeys, overviewKey, readBoard, writeBoard, screenLayout, recentKey, recentKeys, readRecent } from "./quick-access.ts";
-import { pages, primaryTasks, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
+import { pages, appIds, isHome, windowApp, readWorkspace, saveWorkspace, shortcuts, taskLocation } from "./task-navigation.ts";
 
 function workspaceStorage(mode, feature) {
   const values = new Map();
@@ -63,7 +63,7 @@ test("footer panels restore as Tasks without duplicate sidebar tabs or stale set
     assert.equal(shortcut.task, page);
     assert.equal(shortcut.settings, undefined);
     assert.equal(pages[page], title);
-    assert.equal(primaryTasks.includes(page), false);
+    assert.equal(appIds.includes(page), false);
     saveWorkspace(storage, "tasks", shortcut.task);
     assert.equal(taskLocation(readWorkspace(storage).task).page, page);
   }
@@ -250,8 +250,15 @@ test("four displays use the host's two-by-two positions, preserving selection or
   assert.equal(screenLayout(screens.map(() => ({}))), null);
 });
 
-test("Apps follows Home and Devices remains restorable", () => {
-  assert.deepEqual(primaryTasks, ["home", "apps", "devices", "sharing"]);
+test("Home handles old Apps links and the new built-ins open in the content area", () => {
+  assert.deepEqual(taskLocation("apps", "install", "link"), {page:"home",filter:"install",selected:"link"});
+  for (const page of ["home","apps"]) assert.equal(isHome(page), true);
+  for (const page of ["devices","sharing","settings"]) {
+    assert.equal(appIds.includes(page), true);
+    assert.equal(windowApp(page), false);
+    assert.equal(isHome(page), false);
+  }
+  assert.equal(windowApp("rooms"), true);
   const storage = workspaceStorage();
   saveWorkspace(storage, "tasks", "devices");
   assert.deepEqual(readWorkspace(storage), { mode: "tasks", task: "devices" });

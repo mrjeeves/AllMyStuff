@@ -140,7 +140,7 @@ export function pageLayout(width: number, height: number) {
     // Header, pager and dock stay in place, including in Arrange mode.
     // Account for them before fitting rows into the workspace.
     // A row fits a 58px icon and two lines, with extra room for narrow labels.
-    const columns = width < 250 ? 2 : Math.min(8, Math.max(3, Math.floor(width / 110)));
+    const columns = width < 250 ? 2 : width < 360 ? 3 : Math.min(8, Math.max(4, Math.floor(width / 110)));
     const rowHeight = columns === 2 ? 120 : 108;
     const rows = Math.max(1, Math.floor((height - 204) / rowHeight));
     return { columns, size: columns * rows };

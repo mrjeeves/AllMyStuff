@@ -37,15 +37,20 @@ or terminal. Use **Sharing** or **Support** when someone else owns it.
 
 ## The main view
 
-The sidebar has **Home**, **Apps**, **Devices** and **Sharing**. Press **/**
-on Home to search. At the bottom, hover over **Networking** for quick
-mesh switches or open **This Device** to rename this computer and check its connections.
+**Home** is the app launcher. Press **/** to search your apps, devices and files.
+Use the AllMyStuff logo to return Home. **Devices**, **Sharing** and **Settings**
+open in the main window. Use **Back** to return to the previous screen.
 
-Open **Apps** to see built-in and installed apps on the same pages. Swipe
+In the header, hover over **Networking** for mesh switches or click to manage
+your networks. On a phone, tap once for switches and again to open Networking.
+The bell opens **Notifications**. At the right, **This Device** opens the
+current device’s name, appearance, connections and notification history.
+
+Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
 starts with **Chat**, **Files & drives**, **Remote control** and **Support**.
 **Tools** shows **Services**, **Terminal** and **Performance**. Each app
-appears once. Choose **Arrange** from the menu beside the pager. Tap an
+appears once in the grid or dock. Choose **Arrange** from the menu beside the pager. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
@@ -78,18 +83,20 @@ hosted access, a client for someone else’s server and an independent copy.
 - **Recent** reopens a remote computer in its display chooser. Check the
   monitor and session mode before connecting. If the remembered monitor is
   gone, AllMyStuff selects the first available display.
-- **Needs attention** lists computers ready to claim first. It also flags
+- **Notifications → Needs attention** lists computers ready to claim first. It also flags
   active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
-Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
+Tap **Quick access** to show or hide the widgets. Swipe across them on
+a narrow screen. With limited height, use the search button beside the
+page arrows to reveal the widgets and search. Choose **Edit** to set up Spotlight (three shortcuts), Grid (four), or
 Compact (six). Choose a slot and search for a device, folder, drive,
 service, app, share, or action. You can pin the same computer twice with
 different displays. Choose **Done** to save on this computer or **Cancel**
 to discard edits. Switching to a smaller layout keeps the hidden slots.
 
-On a phone, drag the left sidebar to the right to see the task names.
-Tap a task to open it and close the sidebar.
+In **Settings**, use the menu button to show or hide section names.
+On a phone you can also drag the icon strip to the right, then tap a section.
 
 ### Devices and fleet grouping
 
@@ -214,7 +221,7 @@ Open **Set up the other device** for the download link and illustrated steps.
    **Make claimable** on its own card in **Devices**.
 4. Back in the guide, choose **Review** beside the new computer, verify the
    name and destination fleet, then choose **Claim**. You can also start the
-   review from **Home → Needs attention**.
+   review from **Notifications → Needs attention**.
 
 If you’re claiming from a browser, Wi-Fi alone won’t show nearby computers.
 Use a [shared mesh or remote claim ID](#claim-a-remote-computer).
@@ -334,7 +341,7 @@ Connection preferences leave fleet roles and sharing permissions intact.
 
 ## Remote control
 
-Open **Remote control** in the sidebar. Select a computer and display,
+Open **Remote control** from Home. Select a computer and display,
 choose **Control** or **View only** where available, then select **Connect**.
 You can also open **Remote control** from a device card.
 
@@ -555,7 +562,7 @@ choose **…**. The menu names the device where the change applies.
 
 Open **Activity** to see manual transfers and automatic sync. **In progress**
 shows active work. **Queued** can include changes waiting for a sleeping
-device, even when no files are transferring. Open **Needs attention** to
+device, even when no files are transferring. Open **Notifications → Needs attention** to
 identify a problem. Check the affected device's connection and storage,
 then choose **Retry sync**. **Scanning…** shows how many entries have been
 checked. Review **Recent** and any remaining issues after the scan.
@@ -600,7 +607,7 @@ destroying later history. History defaults to 30 days, keeps current files
 first, and uses available allocated space beyond the retention target when it
 can.
 
-If protected space runs low, look under **Home → Needs attention** or
+If protected space runs low, look under **Notifications → Needs attention** or
 open **Files & drives → Browse**. Choose **Manage storage** to review
 contributions and copy settings. **Dismiss** hides the current warning
 on this device. A changed warning or a recurrence after recovery can
@@ -662,7 +669,7 @@ in File Explorer. On macOS and Linux, use the volume or mount path shown in AMS.
 Disconnected drives stay listed in **Drives**. To see an alert for a specific
 mapping, open **Manage** (the gear on a mounted drive) and turn on **Notify
 when offline**. This is off by default and applies only to this computer.
-The alert appears under **Home → Needs attention** and clears when the
+The alert appears under **Notifications → Needs attention** and clears when the
 drive reconnects.
 
 Use **Refresh mapping** on a mapped drive to retry the connection without
@@ -1200,7 +1207,7 @@ the appliance's shared approval window.
 
 ## This device and settings
 
-Open **This Device** at the bottom of **Tasks** to manage this computer.
+Open **This Device** at the right of the header to manage this computer.
 
 - Select its icon to change the icon and colors on both this page and the
   graph. Select the pencil to rename it. Clear the name to use the hostname.
@@ -1209,11 +1216,11 @@ Open **This Device** at the bottom of **Tasks** to manage this computer.
 - Review active connections and notification history. Copy the device ID
   if you need to identify this computer to another person.
 
-The main Settings gear opens **Fleet**. Select the device count to expand
+The Settings app opens **Fleet**. Select the device count to expand
 the list of members. It starts collapsed. Owners can edit **Fleet owner** here. **Settings → Devices** manages remembered devices. Use **Font Size**
 for text scaling, **Files** for storage, **Agents** for skill installation,
 and **Performance** for sampling and popout settings. Open **Sharing** or
-**Support** directly from the Tasks sidebar.
+**Support** directly from Home.
 
 On Windows, the desktop and PowerShell installers default to
 `%LOCALAPPDATA%\AllMyStuff`. Choose another folder in the installer or

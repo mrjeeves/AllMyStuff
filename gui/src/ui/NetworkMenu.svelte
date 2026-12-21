@@ -13,15 +13,7 @@
     app.netMenuOpen = false;
   }
 
-  // Keep the menu open for toggles inside it.
-  function onWindowPointerDown(e: PointerEvent) {
-    const t = e.target as Element | null;
-    if (!t?.closest?.(".net-menu, .chip.net")) close();
-  }
-
 </script>
-
-<svelte:window onpointerdown={onWindowPointerDown} />
 
 <div class="net-menu" role="menu" aria-label="Your meshes">
   <div class="menu-head">Your meshes</div>

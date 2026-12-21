@@ -101,6 +101,7 @@ test("page capacity adapts to width and height, without changing the mixed order
     [256, 757, 3, 15],
     [305, 790, 3, 15],
     [330, 855, 3, 18],
+    [390, 541, 4, 12],
     [850, 780, 4, 12],
     [1000, 1000, 4, 16],
   ]) {

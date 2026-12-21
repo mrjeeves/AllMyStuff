@@ -20,7 +20,7 @@
 #ams-inline-sharing .bar,#ams-inline-sharing .hrow,#ams-inline-sharing .spread,#ams-inline-sharing .tools{display:flex;align-items:center;gap:9px}
 #ams-inline-sharing .spread{justify-content:space-between}
 #ams-inline-sharing .bar{padding:0 0 16px;flex-wrap:wrap;gap:10px 18px}
-#ams-inline-sharing .bar h1{font-size:1.714em;letter-spacing:-.05em;font-weight:780;margin-right:auto}
+#ams-inline-sharing .bar .pill:last-child{margin-left:auto}
 #ams-inline-sharing .number{font-size:0.929em;color:var(--soft);padding:6px 0}
 #ams-inline-sharing .number strong{letter-spacing:.07em;color:var(--pink);font-size:1em;font-weight:700}
 #ams-inline-sharing .number svg{width:14px;color:var(--pink)}
@@ -153,7 +153,6 @@
   #ams-inline-sharing .bar{gap:7px 15px}
 }
 @container ams-share (max-width:510px){
-  #ams-inline-sharing .bar h1{font-size:1.5em}
   #ams-inline-sharing .number{width:100%;justify-content:flex-start;padding:0}
   #ams-inline-sharing .pill{font-size:0.857em;padding:7px 11px}
   #ams-inline-sharing .who h2{font-size:1.286em}

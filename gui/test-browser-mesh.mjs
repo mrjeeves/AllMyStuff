@@ -84,7 +84,7 @@ test("mobile Networking opens the picker first, then the page from either button
   await networking.tap();
   await heading.waitFor();
   assert.equal(await menu.count(),0);
-  await button("Home").tap();
+  await button("Back").tap();
   await networking.tap();
   await manage.tap();
   await heading.waitFor();
@@ -104,7 +104,7 @@ test("phone naming fits above the keyboard and resumes at Link after leaving Hom
   await next.tap();
   await page.setViewportSize({ width: 390, height: 844 });
   await setup.getByRole("button", { name: "Kitchen phone" }).waitFor();
-  await button("Apps").tap();
+  await button("Home").tap();
   await button("Chat").tap();
   await setup.waitFor({ state: "hidden" });
   await page.reload();
@@ -141,7 +141,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
-  assert.equal(await rail.getByRole("button").count(), 9);
+  assert.equal(await rail.getByRole("button").count(), 10);
   await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
   assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));
   await rail.getByRole("button", { name: "Updates" }).click();
@@ -165,7 +165,7 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await count.press("Space");
   await owner.waitFor({ state:"hidden" });
   assert.equal(await page.locator(".key-block, .hub-toggle, .mfa-block").count(), 0);
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   await settings.locator("summary").filter({hasText:"Device claiming"}).click();
   await settings.getByLabel("Remote claim ID").waitFor();
   assert.ok(await settings.locator(".content").evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -213,7 +213,7 @@ async function seedTestFleet(page, manager, withMember = false) {
 test("phone Fleet locks explain access and a signed manager can manage another manager", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(7500);
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   async function openFleet() {
     await button("Settings").click();
     await settings.getByRole("navigation", {name:"Settings sections"}).getByRole("button", {name:"Fleet"}).click();
@@ -233,6 +233,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await page.keyboard.press("Escape");
   await settings.waitFor({state:"hidden"});
   assert.equal(await page.getByRole("region", {name:"Device claiming"}).count(), 0);
+  await button("Back").tap();
   await openFleet();
   const locked = settings.getByRole("button", {name:"Device claiming locked"});
   await locked.scrollIntoViewIfNeeded();
@@ -244,6 +245,7 @@ test("phone Fleet locks explain access and a signed manager can manage another m
   await button("Networking").tap();
   await button("Networking").tap();
   await page.getByRole("region", {name:"Device claiming"}).getByLabel("Remote claim ID").waitFor();
+  await button("Back").tap();
   await openFleet();
   await settings.locator("summary").filter({hasText:"Device claiming"}).waitFor();
   assert.equal(await settings.getByRole("button", {name:"Manage", exact:true}).count(), 1);
@@ -414,7 +416,6 @@ test("desktop Add device offers a first fleet and keeps discovery open for an ex
 test("Chat fills the Home Screen again after switching apps with the keyboard up", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
-  await button("Apps").tap();
   await button("Chat").tap();
   const search = page.getByRole("searchbox", { name: "Search chats" });
   await search.fill("Laptop");
@@ -470,7 +471,6 @@ test("A long fleet conversation keeps the mobile reply box reachable across bad 
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
-  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const message = page.getByRole("textbox", { name: "Message", exact: true });
@@ -510,7 +510,6 @@ test("A long fleet conversation keeps the mobile reply box reachable across bad 
 test("Chat follows the visible mobile keyboard edge through typing, emoji, files and rotation", async t => {
   const { page, button } = await homeScreen(t);
   page.setDefaultTimeout(6000);
-  await button("Apps").tap();
   await button("Chat").tap();
   await button("New group").tap();
   const message = page.getByRole("textbox", {name:"Message", exact:true});
@@ -683,7 +682,6 @@ test(
     const room = async () => {
       const { page, button } = await homeScreen(t, { desktop: true, roomRelay });
       page.setDefaultTimeout(12000);
-      await button("Apps").click();
       await button("Install app").click();
       const dialog = page.locator("dialog[open]").last();
       await dialog
@@ -924,7 +922,6 @@ test("Chat videos play inline from the verified download and release the source 
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(8000);
   await seedTestFleet(page, true);
-  await button("Apps").tap();
   await button("Chat").tap();
   await page.locator(".chat .person").first().tap();
   const errors = [];
@@ -1012,7 +1009,6 @@ for (const desktop of [false,true]) test("Chat gallery follows mixed media on " 
   page.setDefaultTimeout(5000);
   await seedTestFleet(page,true);
   const click = element => desktop ? element.click() : element.tap();
-  await click(button("Apps"));
   await click(button("Chat"));
   await click(page.locator(".chat .person").first());
   const clip = await readFile(new URL("./test-fixtures/chat-colors.webm", import.meta.url));

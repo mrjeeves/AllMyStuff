@@ -9,6 +9,12 @@
   <span aria-hidden="true" data-app-icon={id} style:width={size+"px"} style:height={size+"px"} style:background={art.background}>
     <Icon name={art.symbol} size={size*.65}/>
   </span>
+{:else if id === "devices" || id === "sharing" || id === "settings"}
+  {@const symbol = id === "devices" ? "monitorPhone" : id === "sharing" ? "people" : "settings"}
+  {@const colors = id === "devices" ? "#37cefb,#1863d1" : id === "sharing" ? "#8e83ff,#4936c5" : "#94a6bd,#42506a"}
+  <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background={"linear-gradient(150deg,"+colors+")"}>
+    <Icon name={symbol} size={size*.66}/>
+  </span>
 {:else if id === "rooms"}
   <span style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#5da6ff,#1a54cf)">
     <svg viewBox="0 0 48 48" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="white" stroke="none" d="M6 19C6 10 14 5 23 5s17 5 17 14-8 15-17 15l-6-1-9 5 1-10c-2-2-3-5-3-9Z"/><path d="M37 30q5 6 3 12l-8-5-5 1" stroke="white" stroke-width="3"/><path stroke="#3e7ce6" d="M15 17h16M15 23h10"/></svg>

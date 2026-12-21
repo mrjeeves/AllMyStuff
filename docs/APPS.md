@@ -3,7 +3,7 @@
 See [Apps as interfaces](APP-MODEL.md) for the four launch choices,
 server connections and independent Files shares.
 
-Open **Apps** in the sidebar. Built-in apps, installed apps and groups share
+**Home** is the launcher. Built-in apps, installed apps and groups share
 the same pages. Swipe sideways, click a page dot or use the arrows to see
 more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
@@ -11,11 +11,19 @@ its layout allows.
 
 **Install**, **Create** and **Share** are at the top right. At the bottom,
 **Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
-and **Support**. The same four shortcuts appear in the left sidebar under
-**Apps**, above **Devices** and **Sharing**. Change them in **Arrange**
-to update both places. The page indicator stays above the shortcuts even with
+and **Support**. The page indicator stays above the shortcuts even with
 one page. The menu to its right contains **Arrange**, **New group**,
 **Background** and **Manage apps**.
+
+**Devices**, **Sharing** and **Settings** open in the main window. Use
+**Back** to return. Inside Settings, use the menu button or pull the icon
+strip to see section names. The header opens **Networking**, **Notifications**
+and **This Device**. Open the bell to review a claim, an app that needs
+attention or an unread alert. Clearing history leaves active issues visible.
+
+Search or open **Recent** above the app grid. Tap **Quick access** to show
+or hide widgets on this device. Swipe through the cards on a phone. In a short
+window, use the search button beside the pager to reveal these controls.
 
 Quick launch apps stay out of the grid. **Tools** initially shows **Services**, **Terminal**
 and **Performance**. Replacing the Files shortcut returns Files to Tools.
@@ -132,13 +140,13 @@ the app. A template can also provide the complete interface.
 
 1. Pick **Shared checklist**, **Service connection** or **Chat room**.
    Try a **Shared checklist**. Name it, choose **Next**, then select **Use the main window when open**
-   if you want it beside the sidebar on desktop. **Optional name requests**
+   if you want it in the main content area on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
    Check **Open after creating** and choose **Create & open**. To save it for
    later, leave the box unchecked and choose **Create app**.
 2. Add an item. Open Home to see the app under **Recent** and its open
-   count under **Needs attention**. Use **Edit** in Quick access to pin it.
+   count under **Notifications → Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
 4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
@@ -263,7 +271,7 @@ to see what the app can do. Choose access in this same install window.
 In a fleet, try **Allow** for the private mesh and fleet name for six months
 and **Block** for the device name for one month. Leave **Open after installing** on
 and choose **Install & open**. The checklist opens with the fleet name visible
-and the device name hidden. Use the gear or **Settings → Apps → Sound check**
+and the device name hidden. Use **App settings** or **Settings → Apps → Sound check**
 to change a duration, choose **Forget** or hide completed items.
 
 Leave **Open after installing** unchecked to save remembered choices with
@@ -306,7 +314,7 @@ Each app has one place in the launcher. Groups cannot contain other groups.
 
 Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
 photo, then select **Use for fleet**. **Default** restores the original
-background. The same image appears behind Home, Apps, Devices, Sharing,
+background. The same image appears behind Home, Devices, Sharing,
 Networking, This Device and the built-in app views. Cancelling keeps the
 previous background. AMS resizes photos locally and shares a compressed
 JPEG without the original filename or photo metadata. Choose something
@@ -385,7 +393,7 @@ mappings and server grants remain separately managed.
 ## Share in Chat
 
 Open a conversation and choose **Share app in Chat**, or start in
-**Apps → Share app** and choose a conversation. Choose how the recipient
+**Home → Share app** and choose a conversation. Choose how the recipient
 will use the app. **Open at** defaults to the app home. For apps that
 declare routes, choose one and supply an optional item ID to send the
 app and destination together. The invitation includes the definition,
@@ -480,7 +488,7 @@ native mapping.
 
 ## Share a service
 
-Expose the intended service in **Apps → Tools → Services** first, or open
+Expose the intended service in **Home → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
 choose **Browser app**, **Desktop program** or **Service connection**.
 Name it, choose **Next**, then select your fleet service. Choose
@@ -581,7 +589,7 @@ The `main-if-open` preference uses the visible main window or opens a separate
 one when hidden. Services also follows this rule from the tray. Performance
 uses its own native window. Browsers and phones keep a single main view.
 
-Home defaults to Recent and Needs attention enabled. A checklist reports
+Recent on Home and Needs attention in Notifications are enabled by default. A checklist reports
 incomplete items, a service reports missing or unavailable hosts, and a room
 has no background alerts. AMS supplies live counts and status. Quick access
 uses the large label for the Spotlight lead slot and Grid, and the small

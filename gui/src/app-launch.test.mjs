@@ -45,7 +45,7 @@ async function renderer(t, search = "") {
   };
 }
 
-test("desktop dispatch keeps the caller on Apps and preserves deep-link arguments", async (t) => {
+test("desktop dispatch keeps the caller on Home and preserves deep-link arguments", async (t) => {
   const { app, calls, flush } = await renderer(t);
   app.openTask("apps");
   app.openTask("rooms", undefined, "dm:peer");
@@ -54,7 +54,7 @@ test("desktop dispatch keeps the caller on Apps and preserves deep-link argument
   app.openTask("userApp", "ams://app/studio.editor/project/clip", "studio.editor", true);
   app.openTask("performance");
   await flush(5);
-  assert.equal(app.taskLocation.page, "apps");
+  assert.equal(app.taskLocation.page, "home");
   const launches = calls.filter((c) => c.name === "launch_app_view").map((c) => c.args);
   assert.equal(launches.length, 4);
   assert.equal(launches.find((a) => a.page === "rooms").selected, "dm:peer");
@@ -65,7 +65,7 @@ test("desktop dispatch keeps the caller on Apps and preserves deep-link argument
   assert.ok(calls.some((c) => c.name === "open_performance_window"));
   app.showTask({ page: "sites" });
   app.backFromApp();
-  assert.equal(app.taskLocation.page, "apps");
+  assert.equal(app.taskLocation.page, "home");
 });
 
 test("sharing uses verified routes and aborts if another host or recipient replaces the review", async (t) => {

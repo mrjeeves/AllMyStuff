@@ -32,7 +32,7 @@ import { FleetProfiles, deviceFleetIndex } from "./device-fleets";
 import { DeviceHistory } from "./device-directory";
 import { CONNECTED_STATUSES, advanceDevicePresence, canonicalNodeId, consoleVideoLayoutKey, devicePresenceState, friendlyDeviceLabel, shortId, type DevicePresence } from "./device-presence";
 import { appOptions,builtInKey } from "./app-options.svelte";
-import { appPage, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
+import { isHome, windowApp, readWorkspace, saveWorkspace, taskLocation, type TaskDestination, type TaskLocation } from "./task-navigation";
 import { coalesceLatestBy, nearestFileTileSize, routeActivationOutcome } from "./files-canvas";
 import { demoCatalog } from "./mock";
 import { normalizeAppearance, type DeviceStyles } from "./device-map";
@@ -2931,8 +2931,8 @@ class AppStore {
       const saved = readWorkspace(localStorage);
       const location = taskLocation(saved.mode === "devices" ? "devices" : saved.task, saved.filter);
       // An upgrade must not launch a window or replay a sensitive action.
-      this.taskLocation = location.page === "userApp" || (!this.browserWorkspace && appPage(location.page))
-        ? { page: "apps" } : location;
+      this.taskLocation = location.page === "userApp" || (!this.browserWorkspace && windowApp(location.page))
+        ? { page: "home" } : location;
       this.rememberWorkspace();
     } catch { /* Storage may be unavailable in a private session. */ }
   }
@@ -2945,12 +2945,13 @@ class AppStore {
   }
 
   openTask(task: TaskDestination, filter?: string, selected?: string, inline = false) {
+    if (task === "settings") return this.openSettings();
     const next = taskLocation(task, filter, selected);
     this.netMenuOpen = false;
     const sameView = next.page === this.taskLocation.page &&
       (next.page !== "userApp" || next.selected === this.taskLocation.selected);
     if (isTauri() && !isMobile() && !sameView &&
-        (appPage(next.page) || this.appWindow)) {
+        (windowApp(next.page) || this.appWindow)) {
       const launch = next.page === "performance" ? openPerformanceWindow()
         : launchAppView(next.page, next.filter, next.selected, next.page==="userApp"
           ? inline : appOptions.get(builtInKey(next.page),"inline",next.page === "sites"));
@@ -2973,11 +2974,13 @@ class AppStore {
     if (this.appWindow && this.appWindow !== next.page) return;
     if (this.appWindow && current.page === next.page && !next.selected &&
         (!next.filter || next.filter === "All")) return;
-    if (!this.appWindow && appPage(next.page) && current.page !== next.page) {
+    if (next.page === "settings") return this.openSettings();
+    this.settingsOpen = false;
+    if (!this.appWindow && !isHome(next.page) && current.page !== next.page) {
       this.taskHistory = [...this.taskHistory.slice(-31), {
         location: { ...current }, node: this.selectedNodeId,
       }];
-    } else if (!appPage(next.page)) {
+    } else if (isHome(next.page)) {
       this.taskHistory = [];
     }
     if (next.page !== "devices") {
@@ -2993,7 +2996,7 @@ class AppStore {
     const previous = this.taskHistory.at(-1);
     this.taskHistory = this.taskHistory.slice(0, -1);
     this.selectedNodeId = previous?.node ?? null;
-    this.taskLocation = previous?.location ?? { page: "apps" };
+    this.taskLocation = previous?.location ?? { page: "home" };
     this.rememberWorkspace();
   }
 

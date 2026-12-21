@@ -64,10 +64,10 @@ async function view(mobile) {
     errors.push(e.message);
   });
   await page.goto(base);
-  await click(page, "Apps");
+  await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 1);
+  assert.equal(await page.locator(".tile").count(), 4);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Chat",
     "Files & drives",
@@ -77,21 +77,10 @@ async function view(mobile) {
   assert.equal(await page.locator(".page-controls .dot").count(), 1);
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
-  assert.deepEqual(
-    await page
-      .locator("nav[aria-label=Tasks] button")
-      .evaluateAll((nodes) => nodes.map((b) => b.getAttribute("aria-label"))),
-    [
-      "Home",
-      "Apps",
-      "Quick launch Chat",
-      "Quick launch Files & drives",
-      "Quick launch Remote control",
-      "Quick launch Support",
-      "Devices",
-      "Sharing",
-    ]
-  );
+  assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
+  for (const name of ["Devices", "Sharing", "Settings"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
+  assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
 }
 async function screenshot(page, label) {
@@ -112,8 +101,9 @@ async function checkPages(mobile) {
   const shown = strip.locator(".grid:not([inert])");
   const names = () =>
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
-  const size = mobile ? 15 : 12;
-  const ids = Array.from({ length: size }, (_, i) => String(i).padStart(2, "0"));
+  if (mobile) await p.setViewportSize({ width: 319, height: 808 });
+  const size = mobile ? 6 : 16;
+  const ids = Array.from({ length: size - 3 }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
@@ -125,10 +115,8 @@ async function checkPages(mobile) {
   await click(p, "Go to page 1");
   await button(shown, "Tools group").waitFor();
   if (mobile) {
-    // A narrow window used to stack the claim notice, tools, title and
-    // launcher controls into five lines and show only six icons.
-    await p.setViewportSize({ width: 319, height: 808 });
-    await p.waitForFunction(() => document.querySelector(".canvas").clientWidth < 260);
+    // Include the widgets while keeping the dock and controls in reach.
+    await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 6);
     const bounds = await p.evaluate(() => {
       const box = (selector) => document.querySelector(selector).getBoundingClientRect();
       const viewport = document.querySelector(".viewport");
@@ -146,7 +134,7 @@ async function checkPages(mobile) {
     assert.ok(bounds.footer >= 790 && bounds.footer <= 808, JSON.stringify(bounds));
     assert.ok(bounds.headerActions && bounds.toolbar);
     assert.equal(bounds.overflow, 0);
-    assert.equal(await shown.locator(".tile").count(), size);
+    assert.equal(await shown.locator(".tile").count(), 6);
     const client = await p.context().newCDPSession(p);
     const rect = await strip.boundingBox();
     const touch = (type, x) =>
@@ -175,7 +163,7 @@ async function checkPages(mobile) {
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
   await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "List 00"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Devices"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -188,11 +176,13 @@ async function checkPages(mobile) {
   const tail = manual.at(-1);
   await button(shown, tail).waitFor();
   await p.setViewportSize({ width: 844, height: 390 });
-  await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 6);
+  await p.waitForFunction(() => document.querySelector(".pages .grid").childElementCount === 7);
   await button(shown, tail).waitFor();
   const viewport = p.locator(".viewport");
   assert.ok(await viewport.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
   assert.deepEqual(await names(), manual);
+  await p.keyboard.press("/");
+  await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search all your stuff");
   await p.context().close();
 }
 
@@ -251,16 +241,47 @@ async function checkOrder(p, mobile) {
 async function checkLayout(mobile) {
   const p = await view(mobile);
   const label = mobile ? "phone" : "desktop";
-  const rail = p.locator("nav[aria-label=Tasks]");
-  await click(rail, "Home");
-  for (const name of ["Chat", "Files & drives", "Remote control", "Support"]) {
-    await click(rail, "Quick launch " + name);
-    await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
-    if (!mobile) assert.equal(await rail.locator('[aria-current="page"]').getAttribute("title"), name);
-    await click(p, "Back");
-    await rail.locator('[aria-current="page"][title="Home"]').waitFor();
-  }
+  const top = p.locator(".topbar");
+  const widgets = button(p, "Quick access");
+  await widgets.click();
+  assert.equal(await widgets.getAttribute("aria-expanded"), "false");
+  await p.reload();
+  await widgets.waitFor();
+  assert.equal(await widgets.getAttribute("aria-expanded"), "false");
+  await widgets.click();
+  await p.locator(".cards article").first().waitFor();
+  await top.getByRole("button", { name: /^Notifications/ }).click();
+  const alerts = p.getByRole("group", { name: "Needs attention" });
+  const firstClaim = alerts.getByRole("button", { name: /Ready to claim/ }).first();
+  const device = await firstClaim.locator("strong").innerText();
+  await firstClaim.click();
+  const claim = p.getByRole("dialog", { name: "Devices ready to claim" });
+  await claim.waitFor();
+  assert.deepEqual(await claim.locator(".who-name").allInnerTexts(), [device]);
+  await p.keyboard.press("Escape");
+  await click(p, "Settings");
+  const settings = p.getByRole("region", { name: "Settings", exact: true });
+  const rail = settings.getByRole("navigation", { name: "Settings sections" });
+  await click(rail, mobile ? "Show labels" : "Hide labels");
+  await button(rail, mobile ? "Hide labels" : "Show labels").waitFor();
   await click(rail, "Apps");
+  await settings.getByRole("button", { name: /^App permissions/ }).waitFor();
+  if (mobile) await p.waitForFunction(() => document.querySelector(".rail").clientWidth < 80);
+  await screenshot(p, "settings-home-" + label);
+  if (mobile) await p.goBack();
+  else await click(settings, "Back");
+  for (const name of ["Devices", "Sharing", "Chat", "Files & drives", "Remote control", "Support"]) {
+    await click(p.locator(".pages,.dock"), name);
+    await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
+    await click(p.locator(".app-title"), "Back");
+    await button(p, "Tools group").waitFor();
+  }
+  await click(p, "Recent");
+  await p
+    .getByRole("region", { name: "Recent" })
+    .getByRole("button", { name: /Support/ })
+    .waitFor();
+  await click(p, "Recent");
   await install(p, { format: "ams.app/v1", id: "studio.sheet", name: "Studio notes", view: "checklist" });
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
@@ -301,7 +322,6 @@ async function checkLayout(mobile) {
     await click(p, "Done");
     await p.reload();
     await button(p.locator(".dock"), to).waitFor();
-    assert.equal(await p.locator(".sidebar-apps button").nth(1).getAttribute("title"), to);
     assert.equal(await button(p.locator(".pages"), to).count(), 0);
   }
   await launcherAction(p, "Arrange");
@@ -315,13 +335,10 @@ async function checkLayout(mobile) {
   await click(p, "Done");
   await p.reload();
   await button(p.locator(".dock"), "Studio notes").waitFor();
-  const pin = p.locator(".sidebar-apps button").nth(1);
-  assert.equal(await pin.getAttribute("title"), "Studio notes");
-  await pin.click();
+  await click(p.locator(".dock"), "Studio notes");
   await p.locator(".app-title strong").filter({ hasText: "Studio notes" }).waitFor();
   await choose(p, mesh, "Allow");
   await saveChoices(p);
-  if (!mobile) assert.equal(await pin.getAttribute("aria-current"), "page");
   await click(p, "Back");
   assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
   await group.click();
@@ -335,7 +352,7 @@ async function checkLayout(mobile) {
     "Terminal",
     "Performance",
   ]);
-  await click(p, "Edit");
+  await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await p.reload();
   await button(p, "Terminal").waitFor();
@@ -362,7 +379,7 @@ async function checkLayout(mobile) {
   assert.equal(await button(p, "Terminal").count(), 0);
   if (!mobile) {
     await button(p, "Studio notes").dragTo(group);
-    await group.getByText("3 apps").waitFor();
+    await group.getByText("3 apps").waitFor({ state: "attached" });
   }
   await checkOrder(p, mobile);
   await launcherAction(p, "Background");
@@ -374,7 +391,7 @@ async function checkLayout(mobile) {
   await group.waitFor();
   await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
   await screenshot(p, "groups-" + label);
-  for (const name of ["Home", "Devices", "Sharing", "Apps"]) {
+  for (const name of ["Devices", "Sharing"]) {
     await click(p, name);
     await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
     if (name !== "Devices")
@@ -382,10 +399,11 @@ async function checkLayout(mobile) {
         await p.locator(".tasks").evaluate((el) => getComputedStyle(el).backgroundColor),
         "rgba(0, 0, 0, 0)"
       );
+    await click(p.locator(".app-title"), "Back");
   }
   await group.click();
   await screenshot(p, "inside-" + label);
-  await click(p, "Edit");
+  await click(p.locator("dialog[open]"), "Edit");
   await title.fill("Utilities");
   if (!mobile) await p.getByRole("checkbox", { name: "Studio notes" }).uncheck();
   await p.getByRole("checkbox", { name: "Services" }).check();
@@ -395,10 +413,10 @@ async function checkLayout(mobile) {
   await p.locator(".app-title strong").filter({ hasText: "Services" }).waitFor();
   await click(p, "Back");
   await click(p, "Utilities group");
-  await click(p, "Edit");
+  await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 5);
+  assert.equal(await p.locator(".tile").count(), 8);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -701,7 +719,7 @@ async function checkAppDelivery() {
   assert.equal(await button(r, "Share app at this link").count(), 0);
   assert.equal(await button(r, "Copy link").count(), 0);
   await click(r, "App settings");
-  const settings = r.getByRole("dialog", { name: "Settings", exact: true });
+  const settings = r.getByRole("region", { name: "Settings", exact: true });
   const external = settings.getByRole("switch", { name: "Open in external browser" });
   assert.equal(await external.isChecked(), false);
   assert.ok(await settings.getByRole("switch", { name: /Map service when opening/ }).isChecked());
@@ -1406,7 +1424,7 @@ async function checkPermissionSync() {
   await choose(a, "Fleet name", "Block", "3");
   await click(a, "Cancel");
   await click(a, "App settings");
-  const initial = a.getByRole("dialog", { name: "Settings", exact: true });
+  const initial = a.getByRole("region", { name: "Settings", exact: true });
   await initial.getByRole("heading", { name: "Sound check" }).waitFor();
   assert.equal(await initial.getByText("Ask when requested", { exact: true }).count(), 3);
   await a.keyboard.press("Escape");
@@ -1429,7 +1447,7 @@ async function checkPermissionSync() {
   b.setDefaultTimeout(10000);
   await b.goto(base);
   await click(b, "Settings");
-  const settings = b.getByRole("dialog", { name: "Settings", exact: true });
+  const settings = b.getByRole("region", { name: "Settings", exact: true });
   await settings.getByRole("button", { name: "Apps", exact: true }).click();
   await settings.getByRole("button", { name: /^Sound check/ }).click();
   await settings.getByRole("button", { name: "Forget", exact: true }).first().click();
@@ -1561,9 +1579,9 @@ try {
   assert.equal(await term(a, "Device name").count(), 0);
   await saveChoices(a);
   await a.getByText(/^Device name ·/).waitFor();
-  await click(a, "Settings");
-  const settings = a.getByRole("dialog", { name: "Settings", exact: true });
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await click(a, "App settings");
+  const settings = a.getByRole("region", { name: "Settings", exact: true });
+  await settings.locator("button.back").click();
   await screenshot(a, "settings");
   await settings.getByRole("button", { name: /^App permissions/ }).click();
   await a.getByLabel("Default duration").selectOption("12");
@@ -1578,7 +1596,7 @@ try {
   await settings.getByText(/^Allowed until/).waitFor();
   await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
   await a.getByRole("button", { name: "Forget", exact: true }).last().click();
-  await a.locator(".panel .x").click();
+  await click(settings.locator("header").first(), "Back");
   await click(a, "Review permissions");
   assert.equal(await term(a, "Device name").inputValue(), "12");
   await choose(a, "Device name", "Block");
@@ -1590,12 +1608,11 @@ try {
   await choose(a, mesh, "Allow", "3");
   await saveChoices(a);
   await a.getByText("Device name blocked.").waitFor();
-  await click(a, "Settings");
-  await settings.getByRole("button", { name: "Apps", exact: true }).click();
+  await click(a, "App settings");
   if (!(await duration.count())) await settings.getByRole("button", { name: /^Studio labels/ }).click();
   assert.equal(await duration.inputValue(), "12");
   assert.equal(await a.getByLabel("One private fleet mesh duration").inputValue(), "3");
-  await a.locator(".panel .x").click();
+  await click(settings.locator("header").first(), "Back");
   await click(a, "Back");
   await checkService(a);
   const binding = { host: "offline-host", site: "tcp:3000" };

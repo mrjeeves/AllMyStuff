@@ -68,7 +68,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   await menu.waitFor();
   await menu.getByRole("button",{name:"Manage Networking"}).waitFor();
   const rect = await button.boundingBox();
-  await page.mouse.move(rect.x + rect.width/2, rect.y - 2);
+  await page.mouse.move(rect.x + rect.width/2, rect.y + rect.height + 2);
   const toggle = menu.getByRole("switch", {name:"Disable Studio"});
   await toggle.click();
   await menu.getByRole("switch", {name:"Enable Studio"}).waitFor();
@@ -117,7 +117,7 @@ test("Networking previews mesh switches on hover and navigates on click", async 
   for (const state of ["Online","Paused","Offline"]) await bridges.getByText(state,{exact:true}).waitFor();
   await bridges.getByRole("switch", {name:"Manager bridge for Studio"}).click();
   await summary.getByText("0 / 3 online").waitFor();
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   async function expectSection(name) {
     const title = settings.locator("details[open] > summary").filter({hasText:name});
     await title.waitFor();
@@ -383,7 +383,7 @@ test("Fleet Venues keeps multiple choices together and reconnects only on save",
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
   await page.getByRole("button", {name:"Settings",exact:true}).first().click();
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   await settings.getByRole("button", {name:"Fleet",exact:true}).click();
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -452,7 +452,7 @@ test("Connection previews group KVMs with offline hosts and count only online en
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6500);
   await page.getByRole("button", {name:"Settings", exact:true}).first().click();
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   await settings.getByRole("button", {name:"Fleet", exact:true}).click();
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -501,7 +501,7 @@ test("Connection previews group KVMs with offline hosts and count only online en
 test("Hub choices stay local until approval and re-open with the approved plan", async t => {
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(7000);
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   const openFleet = async () => {
     await page.getByRole("button", {name:"Settings", exact:true}).first().click();
     await settings.getByRole("button", {name:"Fleet", exact:true}).click();
@@ -588,7 +588,7 @@ test("Fleet settings keep the overview light and expose only the current role's 
   const {page, errors} = await desktopDemo(t);
   page.setDefaultTimeout(6000);
   await page.getByRole("button", {name:"Settings", exact:true}).first().click();
-  const settings = page.getByRole("dialog", {name:"Settings"});
+  const settings = page.getByRole("region", {name:"Settings"});
   await settings.getByRole("button", {name:"Fleet", exact:true}).click();
   await page.evaluate(async () => {
     const {app} = await import("/src/store.svelte.ts");
@@ -776,7 +776,7 @@ test("Add device waits for an offer on desktop and reviews only the selected dev
 
 test("drag-to-share folds the existing graph, restores it and targets the selected fleet", async t => {
   const { page, errors, server, browser } = await desktopDemo(t);
-  await page.locator('button[title="Devices"]').click();
+  await page.locator('button[data-app="devices"]').click();
 
   const graph = page.locator(".device-map .scroller");
   const source = graph.locator('.node[data-node-id="this"]');
@@ -842,7 +842,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     touch.setDefaultTimeout(6000);
     touch.on("pageerror", error => errors.push(error.message));
     await touch.goto(server.resolvedUrls.local[0]);
-    await touch.locator('button[title="Devices"]').click();
+    await touch.locator('button[data-app="devices"]').click();
     await touch.locator('.node[data-node-id="this"] .node-gear').click();
     await touch.getByRole("menuitem", { name: "Support", exact: true }).click();
     await touch.locator(".support-workspace").waitFor();
@@ -855,7 +855,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     phone.setDefaultTimeout(6000);
     phone.on("pageerror", error => errors.push(error.message));
     await phone.goto(server.resolvedUrls.local[0]);
-    await phone.locator('button[title="Devices"]').click();
+    await phone.locator('button[data-app="devices"]').click();
     await phone.evaluate(async () => {
       const { app } = await import("/src/store.svelte.ts");
       document.documentElement.style.setProperty("--graph-font-unit", "1.3rem");
@@ -906,7 +906,8 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     assert.equal(await machine.innerHTML(), original);
     assert.equal(await stored(), null);
 
-    await view.locator('button[title="Devices"]').click();
+    await view.locator('button[title="Home"]').click();
+    await view.locator('button[data-app="devices"]').click();
     const node = view.locator('.node[data-node-id="this"]');
     await view.addStyleTag({ content: ".node { transition: none !important; }" });
     await view.mouse.move(0, 0);
@@ -937,7 +938,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     t.after(() => view.close());
     view.on("pageerror", error => errors.push(error.message));
     await view.goto(server.resolvedUrls.local[0]);
-    await view.locator('button[title="Sharing"]').click();
+    await view.locator('button[data-app="sharing"]').click();
     await view.locator("#ams-inline-sharing .bar").getByRole("button", { name: "Connect a fleet" }).click();
     const dialog = view.locator("dialog[open]");
     const choices = await dialog.locator(".choice strong").allTextContents();
@@ -950,7 +951,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     await dialog.getByRole("button", { name: "Show fleet" }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.match(await view.locator("#ams-inline-sharing .panel .who").innerText(), /Alex/);
-    await view.locator('button[title="Apps"]').click();
+    await view.locator('button[title="Home"]').click();
     await view.getByRole("button", {name:"Chat",exact:true}).click();
     await view.getByRole("button", { name: "Chat options" }).click();
     await view.locator(".options").getByRole("button", { name: "Connect a fleet" }).click();
@@ -961,7 +962,7 @@ test("drag-to-share folds the existing graph, restores it and targets the select
   await t.test("a returning user has Chat and groups without a saved Rooms directory", async () => {
     assert.equal(await page.evaluate(() => localStorage.getItem("allmystuff.rooms.v1")), null);
     assert.equal(await graph.getByText("Legacy room").count(), 0);
-    await page.locator('button[title="Apps"]').click();
+    await page.locator('button[title="Home"]').click();
     await page.getByRole("button", {name:"Chat",exact:true}).click();
     await page.getByRole("button", { name: "New group", exact: true }).waitFor();
     await page.getByRole("button", { name: "Chat options" }).click();

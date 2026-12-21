@@ -45,7 +45,8 @@
   import AppWallpaper from "./tasks/AppWallpaper.svelte";
   import {AppLibrary} from "../app-library.svelte";
   import { permissions } from "../app-permissions.svelte";
-  import SettingsPanel from "./SettingsPanel.svelte";
+  import NetworkingButton from "./NetworkingButton.svelte";
+  import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
   import CecApprovalPrompt from "./CecApprovalPrompt.svelte";
@@ -66,7 +67,6 @@
   import FilesWorkspace from "./FilesWorkspace.svelte";
   import PublicClaimReview from "./PublicClaimReview.svelte";
   import RefreshProgress from "./RefreshProgress.svelte";
-  let navHidden = $state(false);
   import TasksWorkspace from "./tasks/TasksWorkspace.svelte";
   import Icon from "./tasks/Icon.svelte";
   import PerformancePopout from "./PerformancePopout.svelte";
@@ -368,7 +368,7 @@
 }} />
 
 {#if library.customBackground}
-  <div class="workspace-wallpaper" class:subdued={taskPage !== "apps"} aria-hidden="true">
+  <div class="workspace-wallpaper" class:subdued={!isHome(taskPage) || app.settingsOpen} aria-hidden="true">
     <AppWallpaper value={library.background} />
   </div>
 {/if}
@@ -401,10 +401,10 @@
   <Toasts />
 {:else}
 <div class="shell" bind:this={shell} class:mobile-chat={isMobile() && taskPage === "rooms"} class:with-frame={frame.visible}>
-  {#if !appTarget && !(isMobile() && app.taskHistory.length)}
+  {#if !appTarget && !(isMobile() && (app.taskHistory.length || app.settingsOpen))}
   <header class="topbar" class:browser-topbar={!!app.browserWorkspace} class:framed={frame.visible} data-tauri-drag-region={frame.drag}>
     <div class="brand" data-tauri-drag-region={frame.deepDrag}>
-      {#if navHidden}<button class="btn restore-rail" title="Show navigation" aria-label="Show navigation" onclick={() => navHidden = false}>↓</button>{/if}
+      <button class="home" title="Home" aria-label="Home" onclick={() => app.openTask("home", "launcher")}>
       <svg class="logo" viewBox="0 0 256 256" aria-hidden="true">
         <g stroke="currentColor" stroke-width="13" fill="none" stroke-linecap="round">
           <path d="M128 74 L77 165 M128 74 L181 160 M77 165 L181 160" />
@@ -413,6 +413,7 @@
         <circle cx="76" cy="166" r="22" fill="currentColor" />
         <circle cx="182" cy="160" r="22" fill="currentColor" />
       </svg>
+      </button>
       <div class="brandtext">
         <div class="name">
           AllMyStuff{#if version}<span class="ver" title="Running version">v{version}</span>{/if}
@@ -458,25 +459,18 @@
           <span class="skew-label">clock out of sync</span>
         </button>
       {/if}
-      <!-- A device offering itself for adoption: the brand-accent claim nudge.
-           (Meshes are fully open now — any node that joins is admitted
-           automatically — so there's no "device wants in" approval nudge.) -->
-      {#if app.claimables.length > 0}
-        <button class="nudge claim" aria-label={app.claimables.length + " to claim"} onclick={() => app.openClaim()} title="A device is ready to claim">
-          <span class="nudge-mark claim-mark" aria-hidden="true">＋</span>
-          <span>{app.claimables.length}<span class="claim-label">&nbsp;to claim</span></span>
-        </button>
-      {/if}
       </div>
       <div class="tools" data-tauri-drag-region={frame.drag}>
-        <NotificationBell />
+        <NetworkingButton />
+        <NotificationBell attention={taskWorkspace?.attention() ?? []} />
         <button class="btn help" onclick={() => (infoOpen = true)} title="Help & tips"
           aria-label="Help & tips" aria-haspopup="dialog">
           <span aria-hidden="true">?</span>
         </button>
         <button class="btn refresh" class:spinning={app.refreshing} disabled={app.refreshing} onclick={() => void app.restartNetwork()} title={app.browserWorkspace ? "Refresh this browser and reconnect meshes" : "Rescan this device and refresh connections"} aria-label="Refresh">↻</button>
-        <button class="btn gear" onclick={() => app.openSettings()} title="Settings" aria-label="Settings">
-          ⚙
+        <button class="btn device" onclick={() => app.openTask("device")} title="This Device" aria-label="This Device"
+          aria-current={!app.settingsOpen && taskPage === "device" ? "page" : undefined}>
+          <Icon name={isMobile() ? "Phones" : "device"} size={19}/>
         </button>
       </div>
       {#if frame.controls}
@@ -487,7 +481,7 @@
   {/if}
 
   <main class="stage">
-    <TasksWorkspace {library} bind:this={taskWorkspace} bind:navHidden storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
+    <TasksWorkspace {library} bind:this={taskWorkspace} storageAttention={filesStorageAttention} onDismissStorageAttention={dismissFilesStorageAttention}
       {performanceMonitor} {peerProfiles}>
       {#snippet devices()}
         <div class="workspace">
@@ -496,16 +490,13 @@
         </div>
       {/snippet}
     </TasksWorkspace>
-    <RoomPanel />
+    {#if !app.settingsOpen}<RoomPanel />{/if}
   </main>
 
   {#if setupOpen}
     <FleetSetup close={closeSetup} />
   {/if}
 
-  {#if app.settingsOpen}
-    <SettingsPanel {library} addDevice={() => taskWorkspace?.addDevice()} />
-  {/if}
   {#if app.publicReview}
     <PublicClaimReview />
   {/if}
@@ -699,7 +690,7 @@
     min-height: 54px;
   }
   :global(html.mac-titlebar) .brand { padding-left: calc(var(--traffic-lights) - 1rem); }
-  /* Keep window controls reachable above the settings and sharing scrims. */
+  /* Keep window controls reachable above the dialogs. */
   .shell.with-frame {
     display: grid;
     position: relative;
@@ -721,7 +712,6 @@
     .framed .skew-label { display: none; }
   }
   @container toolbar (width < 49rem) {
-    .framed .claim-label { display: none; }
     .framed .actions, .framed .tools { gap: .25rem; }
   }
   @container toolbar (width < 39rem) {
@@ -735,11 +725,8 @@
     align-items: center;
     gap: 0.6rem;
   }
-  .restore-rail { display:none; }
-  @media (max-width:800px) {
-    .brand .restore-rail { display:inline-flex; padding:0; width:2rem; height:2rem; justify-content:center; }
-    .restore-rail + .logo { display:none; }
-  }
+  .home { display:grid; place-items:center; padding:0; border:0; background:none; border-radius:50%; }
+  .home:hover { background:var(--accent-soft); }
   .brandtext { white-space: nowrap; }
   .logo {
     width: 1.5rem;
@@ -826,19 +813,6 @@
       box-shadow: 0 0 0 0 oklch(0.79 0.14 75 / 0);
     }
   }
-  .nudge.claim {
-    border-color: var(--line-strong);
-    background: var(--surface-2);
-    color: var(--ink);
-    animation: none;
-  }
-  .nudge.claim:hover {
-    background: oklch(0.64 0.255 350 / 0.26);
-  }
-  .nudge-mark.claim-mark {
-    background: var(--accent-soft);
-    color: var(--accent-ink);
-  }
   .help {
     gap: 0.4rem;
     font-size: 0.95rem;
@@ -850,8 +824,6 @@
     border-color: var(--accent);
     background: var(--accent-soft);
   }
-  /* Icon-only refresh — same tighter footprint as the gear so the two
-     trailing controls read as a pair. */
   .refresh {
     font-size: 1rem;
     padding: 0.5rem 0.7rem;
@@ -864,10 +836,8 @@
       transform: rotate(360deg);
     }
   }
-  .gear {
-    font-size: 1rem;
-    padding: 0.5rem 0.7rem;
-  }
+  .device { padding:.5rem .62rem; min-height:2.35rem; justify-content:center; }
+  .device[aria-current] { background:var(--accent-soft); color:var(--accent-ink); border-color:var(--accent); }
   .stage {
     position: relative;
     flex: 1;
@@ -963,7 +933,7 @@
   @media (hover: none) {
     .help,
     .refresh,
-    .gear {
+    .device {
       padding: 0.7rem 0.85rem;
     }
   }
@@ -981,8 +951,6 @@
       --brand-space: 1.5rem;
       grid-template-columns: minmax(var(--brand-space), 1fr) auto;
     }
-    .topbar:has(.restore-rail) { --brand-space: var(--tap); }
-    .topbar:not(.framed) .restore-rail { width: var(--tap); height: var(--tap); }
     .topbar:not(.framed, .browser-topbar) .actions {
       min-width: 0;
       max-width: calc(100cqw - var(--brand-space) - var(--header-gap));
@@ -1013,15 +981,7 @@
   }
 
   @container toolbar (width < 28rem) {
-    .notices:has(button + button) .claim-label,
     .skew-label { display: none; }
-  }
-  @container toolbar (width < 300px) or (width < 17rem) {
-    .claim-label { display: none; }
-  }
-
-  @container toolbar (width < 340px) {
-    .browser-topbar .claim-label, .brand:has(.restore-rail) ~ .actions .claim-label { display: none; }
   }
 
 </style>

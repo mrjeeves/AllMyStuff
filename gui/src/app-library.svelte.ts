@@ -209,7 +209,7 @@ export class AppLibrary {
       if (optional && !selected.includes(app.id)) continue;
       const state = companionState(this.installed, app);
       if (state === "conflict")
-        throw Error("A different version of " + app.name + " is installed. Review it in Apps.");
+        throw Error("A different version of " + app.name + " is installed. Review it in Manage apps on Home.");
       if (state === "missing")
         changes.push(
           change(

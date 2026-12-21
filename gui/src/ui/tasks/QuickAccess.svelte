@@ -63,7 +63,16 @@
     const key = overviewKey(pin, index, desktop && !!availability.warning, !!app.browserWorkspace);
     return key === pin.key ? pin : { key, title: resolve(key)?.title ?? "Always On" };
   }));
-  const hasHelp = $derived(visible.some(pin => pin?.key === "help"));
+  const hideKey = "allmystuff.home.widgetsHidden";
+  function initiallyHidden() {
+    try { return localStorage.getItem(hideKey) === "true"; } catch { return false; }
+  }
+  let hidden = $state(initiallyHidden());
+  function toggle() {
+    hidden = !hidden;
+    try { localStorage.setItem(hideKey, String(hidden)); } catch { /* Session only. */ }
+  }
+  const hasHelp = $derived(!hidden && visible.some(pin => pin?.key === "help"));
   const support = useSupportNumber(() => hasHelp);
   onMount(() => {
     if (!desktop) return;
@@ -215,11 +224,13 @@
   </section>
 {:else}
   <header>
-    <h2>Quick access</h2>
+    <h2>{#if draft}Quick access{:else}
+      <button class="disclose" aria-expanded={!hidden} onclick={toggle}>Quick access <Icon name="next" size={14}/></button>
+    {/if}</h2>
     {#if draft}
       <button class="edit" onclick={cancel}>Cancel</button>
       <button class="btn small primary" onclick={() => { if (draft) save(draft); cancel(); }}>✓ Done</button>
-    {:else}
+    {:else if !hidden}
       {@render selector()}
       <button class="edit" onclick={() => draft = board(current.layout, current.slots)}><Icon name="edit" size={14} /> Edit</button>
     {/if}
@@ -228,6 +239,7 @@
   {#if draft}
     <div class="guide">{@render selector()}<span>{swapping !== null ? "Choose a slot to swap with slot " + (swapping+1) : "Select a slot to change its shortcut"}</span></div>
   {/if}
+  {#if !hidden}
   <div class="cards" data-layout={current.layout} class:editing={!!draft}>
     {#each visible as pin, i}
       {@const item = pin && resolve(pin.key)}
@@ -347,6 +359,7 @@
       </article>
     {/each}
   </div>
+  {/if}
 {/if}
 
 <style>
@@ -454,5 +467,20 @@
   @container tasks (max-width: 37em) {
     .cards[data-layout], .results { grid-template-columns:minmax(0,1fr); }
     .cards[data-layout=Spotlight] > :first-child { grid-row:auto; }
+  }
+  .disclose { display:flex; align-items:center; gap:.4em; border:0; padding:.35em 0; background:none; color:inherit; font:inherit; }
+  .disclose[aria-expanded=true] :global(svg) { transform:rotate(90deg); }
+  header:has(.disclose) { margin-bottom:.35em; min-height:2.4rem; }
+  .cards[data-layout]:not(.editing) {
+    grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(min(85%,18em),1fr);
+    gap:.8em; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:thin;
+    color:var(--ink); text-shadow:none; padding:2px;
+  }
+  .cards[data-layout]:not(.editing) article { grid-row:auto; min-height:8.4em; scroll-snap-align:start; }
+  .cards[data-layout="Spotlight"]:not(.editing) { grid-template-columns:minmax(min(85%,20em),1.2fr); }
+  @container tasks (max-width:37em) {
+    header:has(.disclose) .selector { display:none; }
+    .cards[data-layout]:not(.editing) { grid-auto-columns:87%; }
+    .cards[data-layout="Spotlight"]:not(.editing) { grid-template-columns:87%; }
   }
 </style>

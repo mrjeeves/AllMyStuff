@@ -1,16 +1,16 @@
-const primaryPages = { home: "Home", apps: "Apps", devices: "Devices", sharing: "Sharing" };
-const builtIns = {
+const windowApps = {
   rooms: "Chat", files: "Files & drives", sites: "Services", support: "Support",
   terminal: "Terminal", performance: "Performance", remote: "Remote control",
 };
+const builtIns = { ...windowApps, devices: "Devices", sharing: "Sharing", settings: "Settings" };
 export type BuiltIn = keyof typeof builtIns;
 export const appIds = Object.keys(builtIns) as BuiltIn[];
 export function isBuiltIn(page: string): page is BuiltIn { return Object.hasOwn(builtIns, page); }
-export function appPage(page: Page) { return isBuiltIn(page) || page === "userApp"; }
+export function windowApp(page: Page) { return Object.hasOwn(windowApps, page) || page === "userApp"; }
+export function isHome(page: Page) { return page === "home" || page === "apps"; }
 
-// The two footer destinations have their own controls below the main task list.
-export const primaryTasks = Object.keys(primaryPages) as (keyof typeof primaryPages)[];
-export const pages = { ...primaryPages, ...builtIns, userApp: "User app", device: "This Device", networking: "Networking" };
+// Older workspaces and Chat links still use the Apps destination.
+export const pages = { home: "Home", apps: "Apps", ...builtIns, userApp: "User app", device: "This Device", networking: "Networking" };
 export type Page = keyof typeof pages;
 export type TaskDestination = Page | "drives";
 export type UiMode = "tasks" | "devices";
@@ -18,7 +18,9 @@ export type TaskLocation = { page: Page; filter?: string; selected?: string };
 
 // The picker, Recent and search share the same persisted shortcut IDs.
 export const shortcuts = [
-  { id: "apps", title: pages.apps, detail: "Launch and manage fleet apps", task: "apps" },
+  { id: "apps", title: pages.home, detail: "Launch and manage fleet apps", task: "home" },
+  { id: "devices", title: pages.devices, detail: "View your fleet", task: "devices" },
+  { id: "settings", title: pages.settings, detail: "Manage AllMyStuff", settings: "fleet" },
   { id: "remote-control", title: pages.remote, detail: "Connect to a computer or KVM", task: "remote" },
   { id: "always-on", title: "Always On", detail: "Service and app startup", settings: "always_on" },
   { id: "support", title: pages.support, detail: "Get help or help someone", task: "support" },
@@ -74,5 +76,5 @@ export function readWorkspace(storage: Preferences): Workspace {
 }
 
 export function taskLocation(task: TaskDestination, filter?: string, selected?: string): TaskLocation {
-  return task === "drives" ? { page: "files", filter: "Drives", selected } : { page: task, filter, selected };
+  return task === "drives" ? { page: "files", filter: "Drives", selected } : { page: task === "apps" ? "home" : task, filter, selected };
 }

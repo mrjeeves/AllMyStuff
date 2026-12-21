@@ -22,7 +22,15 @@
     fleet,
     manage,
     actions,
-  }: { library: AppLibrary; tiles: Tile[]; fleet: boolean; manage: () => void; actions: Snippet } = $props();
+    widgets,
+  }: {
+    widgets?: Snippet;
+    library: AppLibrary;
+    tiles: Tile[];
+    fleet: boolean;
+    manage: () => void;
+    actions: Snippet;
+  } = $props();
   let dialog = $state<HTMLDialogElement>(),
     input = $state<HTMLInputElement>();
   let opened = $state(""),
@@ -65,7 +73,11 @@
   let width = $state(0);
   let area = $state<DOMRectReadOnly>();
   let page = $state(0);
-  const layout = $derived(pageLayout(area?.width ?? 0, area?.height ?? 0));
+  let showOnShortScreen = $state(false);
+  const shortScreen = $derived((area?.height ?? 0) < 570);
+  let widgetHeight = $state(0);
+  const appHeight = $derived((area?.height ?? 0) - widgetHeight);
+  const layout = $derived(pageLayout(area?.width ?? 0, appHeight));
   const count = $derived(Math.max(1, Math.ceil(cards.length / layout.size)));
   const pages = $derived(
     Array.from({ length: count }, (_, i) => cards.slice(i * layout.size, (i + 1) * layout.size))
@@ -301,7 +313,7 @@
     use:appDrag={{ enabled: () => canDrag() && !dialog?.open, paint: (v) => (drag = v), drop }}
   >
     <div class="head" class:active>
-      <h1>Apps</h1>
+      <h1>Home</h1>
       <div class="actions app-actions" role="group" aria-label="App actions" inert={active}>
         {@render actions()}
       </div>
@@ -320,11 +332,20 @@
         {/if}
       {/if}
     </div>
+    <div
+      class="widgets"
+      hidden={shortScreen && !showOnShortScreen}
+      bind:offsetHeight={widgetHeight}
+      inert={active}
+    >
+      {@render widgets?.()}
+    </div>
     {#if error && !dialog?.open}<p role="alert">{error}</p>{/if}
     {#if library.error}<p role="alert">{library.error}</p>
     {:else if !library.ready}<p role="status">Loading apps…</p>{/if}
     <div
       class="pages"
+      class:compact={appHeight < 550}
       role="region"
       aria-label="App pages"
       bind:this={strip}
@@ -345,6 +366,21 @@
       {/each}
     </div>
     <div class="pager">
+      {#if shortScreen && !active}
+        <button
+          class="btn widgets-toggle"
+          aria-label="Search and widgets"
+          title="Search and widgets"
+          aria-expanded={showOnShortScreen}
+          onclick={async () => {
+            showOnShortScreen = !showOnShortScreen;
+            await tick();
+            if (showOnShortScreen) strip?.closest(".launcher")?.scrollIntoView({ block: "start" });
+          }}
+        >
+          <Icon name="search" size={16} />
+        </button>
+      {/if}
       <div class="page-controls" class:guidance={active} role="group" aria-label="Change app page">
         <button class="previous" aria-label="Previous page" disabled={page === 0} onclick={() => goTo(page - 1)}
           ><Icon name="next" size={16} /></button
@@ -542,7 +578,7 @@
       <p>
         {original
           ? "Uncheck an app to move it out."
-          : "Choose at least two apps, or drag one app onto another in Apps."}
+          : "Choose at least two apps, or drag one app onto another on Home."}
         {fleet ? "Groups sync with this fleet." : "Groups stay on this device."}
       </p>
       <div class="options">
@@ -904,6 +940,7 @@
     position: relative;
     justify-self: end;
   }
+  .widgets-toggle,
   .menu-toggle {
     width: 44px;
     height: 44px;
@@ -1148,6 +1185,18 @@
     h1 {
       font-size: clamp(20px, 14cqw - 14px, 1.95em);
     }
+  }
+  .pages.compact .grid {
+    gap: 0 4px;
+  }
+  .pages.compact .tile small {
+    display: none;
+  }
+  .pages.compact .tile-face {
+    padding: 6px 0.25em;
+  }
+
+  @container launcher (width < 500px) or (height < 550px) {
     .pages .grid {
       grid-template-rows: repeat(var(--rows), minmax(max-content, 1fr));
       min-height: min-content;

@@ -5837,7 +5837,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 
     let show = MenuItemBuilder::with_id("show", "Show AllMyStuff").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quit AllMyStuff").build(app)?;
-    let apps = MenuItemBuilder::with_id("apps", "Apps").build(app)?;
+    let apps = MenuItemBuilder::with_id("apps", "Home").build(app)?;
     let chat = MenuItemBuilder::with_id("rooms", "Chat").build(app)?;
     let services = MenuItemBuilder::with_id("sites", "Services").build(app)?;
     let menu = MenuBuilder::new(app)

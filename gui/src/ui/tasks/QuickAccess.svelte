@@ -157,10 +157,10 @@
     try { localStorage.setItem(cacheKey, JSON.stringify(value)); }
     catch { app.toast("warn", "Device-only widget choices will last for this session."); }
   }
-  async function save(value: Widget[]) {
+  async function save(value: Widget[], placement?: {id:string; frame:string}) {
     if ((app.fleetNetworkId ?? "") !== scope) return false;
     try {
-      await library.saveWidgets(value, saved === null ? pins : undefined);
+      await library.saveWidgets(value, saved === null ? pins : undefined, placement);
       cache(value);
       return true;
     } catch(error) {

@@ -84,7 +84,7 @@ test("first custom folder preserves Tools while existing groups and manually pos
   assert.deepEqual(launcherGroups(custom, allKeys), []);
 });
 test("five-slot defaults, explicit gaps, legacy docks and independent offline changes", () => {
-  const defaults = ["rooms", "devices", "settings", "remote", "support"];
+  const defaults = ["settings", "files", "devices", "remote", "rooms"];
   const layout = new Map();
   const read = () => quickLaunch(layout, allKeys);
   assert.deepEqual(read(), defaults);
@@ -94,37 +94,48 @@ test("five-slot defaults, explicit gaps, legacy docks and independent offline ch
     "",
   ]);
   const a = pinShortcut(defaults, 0, user),
-    b = pinShortcut(defaults, 4, "files");
+    b = pinShortcut(defaults, 4, "support");
   assert.deepEqual(quickLaunch(update(new Map(), [...b, ...a]), allKeys), [
     user,
-    "devices",
-    "settings",
-    "remote",
     "files",
+    "devices",
+    "remote",
+    "support",
   ]);
   update(layout, [...a, ...b]);
-  assert.deepEqual(read(), [user, "devices", "settings", "remote", "files"]);
-  update(layout, pinShortcut(read(), 1, "settings"));
-  assert.deepEqual(read(), [user, "settings", "devices", "remote", "files"]);
+  assert.deepEqual(read(), [user, "files", "devices", "remote", "support"]);
+  update(layout, pinShortcut(read(), 1, "devices"));
+  assert.deepEqual(read(), [user, "devices", "files", "remote", "support"]);
   const remove = pinShortcut(read(), 3, "");
   assert.ok(remove.some((m) => m.deleted));
   update(layout, remove);
-  assert.deepEqual(read(), [user, "settings", "devices", "", "files"]);
+  assert.deepEqual(read(), [user, "devices", "files", "", "support"]);
   assert.deepEqual(
     quickLaunch(
       layout,
       allKeys.filter((k) => k !== user)
     ),
-    ["", "settings", "devices", "", "files"]
+    ["", "devices", "files", "", "support"]
   );
   update(layout, pinShortcut(read(), 3, "rooms"));
-  assert.deepEqual(read(), [user, "settings", "devices", "rooms", "files"]);
+  assert.deepEqual(read(), [user, "devices", "files", "rooms", "support"]);
   assert.throws(() => pinShortcut(read(), 5, "remote"));
   const collisions = quickLaunch(
     update(new Map(), [...pinShortcut(defaults, 0, user), ...pinShortcut(defaults, 1, user)]),
     allKeys
   );
   assert.equal(collisions.filter((k) => k === user).length, 1);
+});
+
+test("existing partially edited 0.6.1 docks retain their implicit slots after another edit", () => {
+  const layout = new Map([
+    [layoutPrefix + "dock-edited/1", { edited: true }],
+    [layoutPrefix + "dock/1", { key: "agents" }],
+  ]);
+  const read = () => quickLaunch(layout, allKeys);
+  assert.deepEqual(read(), ["rooms", "agents", "settings", "remote", "support"]);
+  update(layout, pinShortcut(read(), 1, "", layout));
+  assert.deepEqual(read(), ["rooms", "", "settings", "remote", "support"]);
 });
 
 test("overlapping offline reorders update the moved tile alone and converge", () => {

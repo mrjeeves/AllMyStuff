@@ -82,17 +82,17 @@ async function view(mobile, emptyGrid = false) {
   await button(page, "Tools group").waitFor();
   assert.equal(await page.locator(".tile").count(), 4);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
-    "Chat",
-    "Devices",
     "Settings",
+    "Files & drives",
+    "Devices",
     "Remote control",
-    "Support",
+    "Chat",
   ]);
   assert.equal(await page.locator(".page-controls .dot").count(), 1);
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Files & drives", "Agents"]) await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Support", "Agents"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -161,7 +161,7 @@ async function checkFleetChanges() {
       await lib.pin(3, "terminal");
       await open("");
       if (
-        lib.shortcuts[0] !== "rooms" ||
+        lib.shortcuts[0] !== "settings" ||
         lib.shortcuts[3] !== "remote" ||
         lib.widgets !== null ||
         lib.background.preset !== "Sunset" ||
@@ -324,6 +324,73 @@ async function checkArtwork() {
   await p.context().close();
 }
 
+async function checkFrame(p) {
+  const btn = (name, root = p) => root.getByRole("button", { name, exact: true }).first();
+  const tap = (name, root = p) => btn(name, root).click();
+  const menu = async (name) => {
+    await tap("Launcher menu");
+    await tap(name);
+  };
+  const layouts = p.getByRole("group", { name: "Saved layouts" });
+  const pick = async (name) => {
+    await menu("Layouts");
+    await tap(name, layouts);
+  };
+  const option = (name) => p.getByRole("checkbox", { name, exact: true });
+  const open = () => menu("Sync Page…");
+  const frame = p.locator(".grid.frame:not([inert])");
+  const titles = () => frame.locator(".tile").evaluateAll((list) => list.map((el) => el.ariaLabel));
+  await btn("Tools group").waitFor();
+  await open();
+  await tap("Open Layouts");
+  await tap("Save current layout");
+  await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
+  await tap("Save");
+  await tap("Home", layouts);
+  await open();
+  await option("Travel").check();
+  await tap("Cancel");
+  await open();
+  assert.ok(!(await option("Travel").isChecked()));
+  await option("Travel").check();
+  await tap("Save");
+  await frame.waitFor();
+  const initial = await titles();
+  assert.ok(initial.includes("Support"));
+  await pick("Travel");
+  await p.reload();
+  await frame.waitFor();
+  assert.deepEqual(await titles(), initial);
+  await menu("Arrange");
+  await tap("Security", frame);
+  await tap("Support", frame);
+  await tap("Done");
+  const changed = await titles();
+  assert.notDeepEqual(changed, initial);
+  await pick("Home");
+  assert.deepEqual(await titles(), changed);
+  await p.setViewportSize({ width: 320, height: 568 });
+  await btn("Scroll down for more apps").waitFor();
+  assert.deepEqual(await titles(), changed);
+  await tap("Scroll down for more apps");
+  await p.waitForFunction(() => document.querySelector(".grid.frame")?.scrollTop > 0);
+  await btn("Top of page").waitFor();
+  await p.setViewportSize({ width: 390, height: 844 });
+  await open();
+  await option("Travel").uncheck();
+  await tap("Stop syncing");
+  await menu("Arrange");
+  await tap("Security", frame);
+  await tap("Agents", frame);
+  await tap("Done");
+  assert.deepEqual(await titles(), initial);
+  await pick("Travel");
+  assert.deepEqual(await titles(), changed);
+  await open();
+  await tap("Return to regular pages");
+  await frame.waitFor({ state: "hidden" });
+  assert.equal(await p.locator(".pages .tile").count(), initial.length);
+}
 async function checkPages(mobile) {
   const p = await view(mobile, true);
   const strip = p.locator(".pages");
@@ -392,9 +459,9 @@ async function checkPages(mobile) {
   await click(shown, last);
   await click(p, "Previous page");
   assert.match(await p.locator(".hint").innerText(), /1\s*\/\s*2/);
-  await click(shown, "Files & drives");
+  await click(shown, "Tools group");
   const manual = await names();
-  assert.deepEqual(manual.slice(0, 3), [last, "Files & drives", "Tools group"]);
+  assert.deepEqual(manual.slice(0, 3), [last, "Tools group", "Support"]);
   assert.equal(new Set(manual).size, size + 1);
   await click(p, "Auto A–Z");
   assert.deepEqual(await names(), [...manual].sort());
@@ -428,12 +495,12 @@ async function checkOrder(p, mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await group.tap();
-    await button(p, "Files & drives").tap();
-  } else await group.dragTo(button(p, "Files & drives"));
+    await button(p, "Services").tap();
+  } else await group.dragTo(button(p, "Services"));
   await icons.locator(".tile").first().filter({ hasText: "Tools" }).waitFor();
   assert.equal(await p.locator("dialog[open]").count(), 0);
   await click(p, "Before recording");
-  await click(p, "Files & drives");
+  await click(p, "Services");
   const manual = [
     "Tools group",
     "Before recording",
@@ -619,7 +686,7 @@ async function checkLayout(mobile) {
   await screenshot(p, "settings-home-" + label);
   const content = settings.locator(".content");
   await button(content.getByRole("region", { name: "Quick launch" }), "Chat").waitFor();
-  await button(content.getByRole("region", { name: "Home" }), "Files & drives").waitFor();
+  await button(content.getByRole("region", { name: "Home" }), "Support").waitFor();
   await button(content.getByRole("region", { name: "Tools" }), "Performance").waitFor();
   for (const name of ["Chat", "Agents", "Performance", "Remote control"]) {
     await click(content, name);
@@ -753,7 +820,7 @@ async function checkLayout(mobile) {
   await launcherAction(p, "Arrange");
   if (mobile) {
     await button(p, "Studio notes").tap();
-    await button(p, "Replace shortcut 2, Devices").tap();
+    await button(p, "Replace shortcut 2, Files & drives").tap();
   } else {
     await button(p, "Studio notes").dragTo(p.locator(".dock button").nth(1));
   }
@@ -770,7 +837,7 @@ async function checkLayout(mobile) {
   await group.click();
   await button(p.locator("dialog[open]"), "Performance").waitFor();
   await click(p, "Close group");
-  await replaceSlot("Studio notes", "Devices");
+  await replaceSlot("Studio notes", "Files & drives");
   await button(p.locator(".pages"), "Studio notes").waitFor();
   await group.click();
   assert.deepEqual(await p.locator("dialog[open] .tile").allInnerTexts(), [
@@ -1963,6 +2030,9 @@ try {
   const securityPage = await view(false);
   await checkSecurity(securityPage);
   await securityPage.context().close();
+  const framePage = await view(true);
+  await checkFrame(framePage);
+  await framePage.context().close();
   await checkArtwork();
   await checkFleetChanges();
   await checkWidgets(true);
@@ -2400,6 +2470,24 @@ try {
       await wait("two", rs => layout(projectHome(rs, savedId)).get(":launcher/auto")?.enabled === !before);
       library.selectLayout("");
       if (library.automatic !== before) throw Error("Home overwritten");
+      const { syncChoices, frames } = await import("/src/page-frames.ts");
+      const apps = [{ key: "support" }, { key: "security" }];
+      const page = { index: 0, frame: "", apps, natural: apps, widgets: library.widgets, pins: library.widgets };
+      await library.syncPage(page, [savedId]);
+      const frameId = [...frames(layout(await read("one"))).keys()][0];
+      if (!frameId) throw Error("Missing frame");
+      await wait("two", (rs) => syncChoices(rs, savedId, frameId).some((c) => c.id === "" && c.checked));
+      const supportOrder = layout(await read("one")).get(":launcher/position/support").order;
+      await library.move(["support", "security"], "security", "support", false, apps);
+      const order = (rs, id) => layout(projectHome(rs, id)).get(":launcher/position/security")?.order;
+      await wait("two", (rs) => order(rs, savedId) < supportOrder && order(rs, "") === order(rs, savedId));
+      const resized = library.widgets.map((w) => ({ ...w, size: "large" }));
+      await library.saveWidgets(resized);
+      await wait("two", (rs) => fleetWidgets(projectHome(rs, savedId))?.[0]?.size === "large");
+      await library.syncPage({ ...page, frame: frameId }, []);
+      await wait("two", (rs) => !syncChoices(rs, savedId, frameId).some((c) => c.checked));
+      await library.move(["security", "support"], "security", "support", false, apps);
+      await wait("two", (rs) => order(rs, "") > supportOrder && order(rs, savedId) < supportOrder);
       await library.saveLayout("Desk",savedId);
       await wait("two", rs => savedLayouts(rs)[0]?.name === "Desk");
       library.selectLayout(savedId);

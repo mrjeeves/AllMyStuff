@@ -87,7 +87,11 @@ export function editLauncherGroup(
   members: string[]
 ) {
   const mutations = editGroup(before, name, members);
-  if (layout.has(groupSetup)) return mutations;
+  return [...new Map([...seedGroups(layout), ...mutations].map((m) => [m.id, m])).values()];
+}
+
+export function seedGroups(layout: ReadonlyMap<string, unknown>) {
+  if (layout.has(groupSetup)) return [];
   // Save the initial membership along with the first edit. Explicit removal
   // must survive a reload even if there are no groups left.
   const initial = useStarterGroup(layout)
@@ -96,18 +100,20 @@ export function editLauncherGroup(
         ...tools.members.map((k) => change(memberPrefix + k, { group: tools.id })),
       ]
     : [];
-  const edits = new Map([...initial, ...mutations].map((m) => [m.id, m]));
-  return [change(groupSetup, { version: 1 }), ...edits.values()];
+  return [change(groupSetup, { version: 1 }), ...initial];
 }
 
-const starters = ["rooms", "devices", "settings", "remote", "support"];
+const previousStarters = ["rooms", "devices", "settings", "remote", "support"];
+const starters = ["settings", "files", "devices", "remote", "rooms"];
 export const dockSize = starters.length;
 const slotKey = (index: number) => layoutPrefix + "dock/" + index;
 // Keep an explicit empty slot empty even after tombstone compaction.
 const usedKey = (index: number) => layoutPrefix + "dock-edited/" + index;
 export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {
   const old = (layout.get(dockKey) as { slots?: unknown } | undefined)?.slots;
-  const initial = Array.isArray(old) ? old : starters;
+  // Earlier builds only wrote changed slots. Keep the other slots of an
+  // already customized dock anchored to the defaults it was created with.
+  const initial = Array.isArray(old) ? old : hasDockEdits(layout) ? previousStarters : starters;
   const valid = new Set(available);
   const slots = starters.map((_, i) => {
     const saved = (layout.get(slotKey(i)) as { key?: unknown } | undefined)?.key;
@@ -135,18 +141,30 @@ export function gridGroups(groups: AppGroup[], shortcuts: string[]) {
     .filter((group) => group.members.length >= 2);
 }
 
-export function pinShortcut(current: string[], index: number, key: string) {
+function hasDockEdits(layout: ReadonlyMap<string, unknown>) {
+  return starters.some((_, i) => layout.has(usedKey(i)) || layout.has(slotKey(i)));
+}
+
+export function pinShortcut(
+  current: string[],
+  index: number,
+  key: string,
+  layout?: ReadonlyMap<string, unknown>
+) {
   if (!Number.isInteger(index) || index < 0 || index >= dockSize)
     throw Error("Choose an available shortcut.");
   const slots = [...current];
   const from = key ? slots.indexOf(key) : -1;
   if (from !== -1) slots[from] = slots[index];
   slots[index] = key;
-  return slots.flatMap((next, i) =>
+  const edits = slots.flatMap((next, i) =>
     next === current[i]
       ? []
       : [change(usedKey(i), { edited: true }), change(slotKey(i), next ? { key: next } : null)]
   );
+  if (edits.length && (!layout || (!layout.has(dockKey) && !hasDockEdits(layout))))
+    edits.unshift(change(dockKey, { slots: starters }));
+  return edits;
 }
 
 // Devices share one ordering. Each screen can fit a different number of icons.
@@ -188,7 +206,7 @@ export function arrange<T extends Tile>(
 // Preserve 0.6.0 integer ranks. Unplaced apps follow them in their natural
 // order. A move writes only its own fractional position, so moving two
 // different apps offline does not replace the whole list on either peer.
-function tileRanks(
+export function tileRanks(
   layout: ReadonlyMap<string, unknown>,
   items: Pick<Tile, "key" | "group">[],
   inside: boolean
@@ -289,7 +307,7 @@ function validPhoto(photo: string) {
   const bytes = atob(photo);
   const word = (i: number) => bytes.charCodeAt(i) * 256 + bytes.charCodeAt(i + 1);
   if (word(bytes.length - 2) !== 0xffd9) return false;
-  for (let i = 2; i + 4 < bytes.length; ) {
+  for (let i = 2; i + 4 < bytes.length;) {
     const tag = word(i),
       length = word(i + 2);
     if (length < 2 || i + 2 + length > bytes.length) return false;

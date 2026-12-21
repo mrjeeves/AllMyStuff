@@ -49,9 +49,12 @@ and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Chat**, **Devices**, **Settings**, **Remote control** and **Support**.
+starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
 **Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
-**Files & drives** and **Agents** start on the grid.
+**Support**, **Agents** and **Security** start on the grid.
+To keep a page together in more than one layout, open the Home menu beside
+**Add device**, choose [Sync Page…](APPS.md#sync-a-page-across-layouts)
+and check the layouts. Scroll down in a tall frame to see the remaining apps.
 Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose

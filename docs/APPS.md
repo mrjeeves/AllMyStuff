@@ -9,10 +9,10 @@ more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-**Quick launch** starts with **Chat**, **Devices**, **Settings**, **Remote control**
-and **Support**. The page indicator stays above the shortcuts even with one page.
+**Quick launch** starts with **Settings**, **Files & drives**, **Devices**,
+**Remote control** and **Chat**. The page indicator stays above the shortcuts even with one page.
 Open the top-right menu beside **Add device** for **Install app**, **Create app** and **Share app**.
-The same menu has **Arrange**, **Add widget**, **New group**
+The same menu has **Layouts**, **Sync Page…**, **Arrange**, **Add widget**, **New group**
 and **Background**.
 
 **Settings** opens to **This Device**. Choose a panel from the labeled sidebar
@@ -43,6 +43,22 @@ same layout sees its app order, groups, widgets, Quick launch and background
 change together. Installations, permissions and app data are separate from
 layout choices. Use the pencil to rename a saved layout or the trash icon to
 delete it for everyone. Devices using a deleted layout return to **Home**.
+
+### Sync a page across layouts
+
+Go to the page you want to share. Choose **Home menu → Sync Page…**, check
+the layouts to link, then **Save**. The apps, groups and portable widgets
+on this page stay together in a frame. On a smaller screen, scroll down
+inside the frame or tap **More ↓**. Swipe sideways to change pages as usual.
+
+Use **Arrange** in any linked layout to move apps into, within or out of the
+frame. Each layout keeps its own Quick launch, background and Auto A–Z
+preference. Apps pinned to Quick launch stay there. Device-only items stay
+local. A copy made with **Save current layout** starts unlinked.
+
+To stop syncing, open **Sync Page…** again and uncheck a layout. It keeps
+a separate copy of the frame. To let its contents flow across regular pages
+again, open that copy and choose **Sync Page… → Return to regular pages**.
 
 ### Share a built-in shortcut
 
@@ -109,7 +125,7 @@ Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. The starter **Tools** group contains
-**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**, **Agents** and **Security** launch from the grid. Custom groups and
+**Services**, **Terminal**, **Performance** and **Sharing**. **Support**, **Agents** and **Security** launch from the grid. Custom groups and
 saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.

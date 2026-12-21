@@ -1,6 +1,7 @@
 import type { ChatLine } from "./chat";
 
 export type Notice =
+  | { kind: "security"; id: string; sender: string; until: number }
   | { kind: "chat"; id: string; thread: string; sender: string; text: string; context?: string; at?:number }
   | { kind: "supportChat"; id: string; peer: string; sender: string; text: string }
   | { kind: "request"; id: string; sender: string; control: boolean }
@@ -84,6 +85,7 @@ function clean(raw: string, max: number) {
 export function content(event: Notice, preview: boolean) {
   const name = clean(event.sender, 60) || "Someone";
   switch (event.kind) {
+    case "security": return { title:event.until ? "PIN lockout" : "Failed unlock", body: (preview ? name + " · " : "") + "Review in Security." };
     case "request":
       return { title: "Support request", body: name + " wants to " +
         (event.control ? "view and control" : "view") + " this device. Review in AllMyStuff." };
@@ -111,6 +113,7 @@ export function historyItem(event: Notice, id: number, at: number, preview: bool
   return {
     id, at, read: 0, kind: event.kind, ...content(event, preview),
     ...(event.kind === "chat" ? { thread: event.thread, messageId: event.id } : {}),
+    ...(event.kind === "security" ? { messageId:event.id } : {}),
     ...(event.kind === "supportChat" ? { peer: event.peer } : {}),
   };
 }
@@ -146,7 +149,7 @@ export class NoticeGate {
     if (this.seen.has(key)) return false;
     this.seen.add(key);
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!);
-    return prefs[category] && !(event.kind === "chat" && reading === scope);
+    return event.kind === "security" || prefs[category] && !(event.kind === "chat" && reading === scope);
   }
 
   // The OS switch and burst limit only affect banners. Keep the local inbox useful even in quiet mode.

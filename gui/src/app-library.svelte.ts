@@ -1,4 +1,27 @@
-import { fleetWidgets, widgetEdits, type Widget } from "./widget-grid";
+import { policyId, failurePrefix, isPolicy, readIncident, type Policy, type Failure } from "./security";
+import {
+  savedLayouts,
+  projectHome,
+  routeHome,
+  layoutKey,
+  readSelection,
+  selectionKey,
+  validTitle,
+  isPlacement,
+} from "./saved-layouts";
+import { portableWidget, fleetWidgets, widgetEdits, type Widget } from "./widget-grid";
+import {
+  appFrame,
+  frameOf,
+  framePages,
+  independentCopy,
+  releaseFrame,
+  syncChoices,
+  syncPage,
+  widgetFrame,
+  withFrameEdits,
+  type PageSelection,
+} from "./page-frames";
 import { artworkReader, artworkEdits } from "./app-artwork";
 import { FleetRecovery, type HomeDevice, type RecoveryGroup } from "./fleet-recovery";
 import { appRecords, isTauri, onApps, purgeAppTombstones } from "./tauri";
@@ -43,8 +66,35 @@ export class AppLibrary {
   private layout = $state.raw(new Map<string, unknown>());
   widgets = $state.raw<Widget[] | null>(null);
   tombstones = $state(0);
-  saveWidgets(value: Widget[], starters?: Widget[]) {
-    return this.apply(widgetEdits(this.widgets, value, starters).map(([id, data]) => change(id, data)));
+  saveWidgets(value: Widget[], starters?: Widget[], placement?: { id: string; frame: string }) {
+    const edits = widgetEdits(this.widgets, value, starters).map(([id, data]) => change(id, data));
+    const moved = value.find((w) => w.id === placement?.id);
+    if (placement && moved && portableWidget(moved.pin.key) && this.widgetFrame(moved.id) !== placement.frame)
+      edits.push(change(widgetFrame + moved.id, placement.frame ? { id: placement.frame } : null));
+    for (const w of this.widgets ?? [])
+      if (this.widgetFrame(w.id) && !value.some((v) => v.id === w.id))
+        edits.push(change(widgetFrame + w.id, null));
+    return this.apply(edits);
+  }
+  widgetFrame(id: string) {
+    return frameOf(this.layout, widgetFrame + id);
+  }
+  pack<T extends { key: string; group?: AppGroup }>(
+    grid: { columns: number; size: number },
+    cards: T[],
+    pins: Widget[],
+    starter = false
+  ) {
+    return framePages(grid, cards, pins, starter, this.layout);
+  }
+  pageChoices(id: string) {
+    return syncChoices(this.source, this.activeLayout, id);
+  }
+  syncPage(page: PageSelection, selected: string[]) {
+    return this.commit(syncPage(this.source, this.activeLayout, this.keys, page, selected));
+  }
+  releasePage(id: string) {
+    return this.commit(routeHome(releaseFrame(this.layout, id), this.activeLayout));
   }
   async purge(scope: string) {
     if (!this.ready || scope !== this.scope || !scope || this.local)
@@ -61,10 +111,11 @@ export class AppLibrary {
   // The visible page is local to this screen, independent of fleet order.
   launcherOffset = -1;
   launcherWidget = "";
+  launcherFrame = "";
   reveal = $state("");
   pin(index: number, key: string) {
     if (key && !this.keys.includes(key)) throw Error("This app is no longer installed.");
-    return this.apply(pinShortcut(this.shortcuts, index, key));
+    return this.apply(pinShortcut(this.shortcuts, index, key, this.layout));
   }
   automatic = $derived(autoArrange(this.layout));
   arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
@@ -80,7 +131,16 @@ export class AppLibrary {
     inside = false,
     natural?: { key: string; group?: AppGroup }[]
   ) {
-    return this.apply(moveTile(this.layout, keys, from, to, inside, natural));
+    if (inside || !natural || this.automatic)
+      return this.apply(moveTile(this.layout, keys, from, to, inside, natural));
+    const members = (key: string) => natural.find((t) => t.key === key)?.group?.members ?? [key];
+    const frame = (key: string) => frameOf(this.layout, appFrame + members(key)[0]);
+    const id = frame(to);
+    const within = keys.filter((k) => k === from || frame(k) === id);
+    const edits = moveTile(this.layout, within, from, to, false, natural);
+    if (frame(from) !== id)
+      for (const key of members(from)) edits.push(change(appFrame + key, id ? { id } : null));
+    return this.apply(edits);
   }
   background = $derived(readBackground(this.layout));
   customBackground = $derived(!("preset" in this.background) || this.background.preset !== "Default");
@@ -91,13 +151,92 @@ export class AppLibrary {
   private refreshing?: Promise<void>;
   private scope = "";
   private local = false;
+  policy = $state.raw<Policy | null>(null);
+  incidents = $state.raw<Failure[]>([]);
+  securityScope = $state("");
+  async savePolicy(value: Policy | null, expected: Policy | null) {
+    if (this.policy !== expected) throw Error("PIN settings changed. Reopen Security.");
+    await this.write(policyId, value);
+  }
+  async recordFailure(report: Failure, slot: number, scope: string) {
+    if (scope !== this.securityScope || !this.ready) throw Error("Fleet changed.");
+    await this.write(failurePrefix + report.source + "/" + slot, report);
+  }
+  async localFailure(scope: string, source: string, slot: number) {
+    if (scope !== this.securityScope || !this.ready) return null;
+    const records = this.local ? this.preview() : await appRecords(scope);
+    const row = records.find((r) => !r.deleted && r.id === failurePrefix + source + "/" + slot);
+    return row && (this.local || row.stamp.actor === source) ? readIncident(row.value, source) : null;
+  }
+  private source: CanvasRecord[] = [];
+  private choiceKey = "";
+  layouts = $state.raw<ReturnType<typeof savedLayouts>>([]);
+  activeLayout = $state("");
+  selectLayout(id: string) {
+    if (!this.ready || (id && !this.layouts.some((l) => l.id === id))) throw Error("Layout unavailable.");
+    localStorage.setItem(this.choiceKey, JSON.stringify({ scope: this.scope, id }));
+    this.launcherOffset = -1;
+    this.launcherFrame = this.launcherWidget = "";
+    this.read(this.source);
+  }
+  async saveLayout(name: string, original?: string) {
+    const next = name.trim();
+    if (next.toLowerCase() === "home") throw Error("Home is the default layout. Choose a different name.");
+    if (!validTitle(next)) throw Error("Enter a layout name up to 40 characters.");
+    if (original && !this.layouts.some((l) => l.id === original)) throw Error("Layout unavailable.");
+    if (this.layouts.some((l) => l.id !== original && l.name.toLowerCase() === next.toLowerCase()))
+      throw Error("Choose a different name.");
+    const epoch = this.generation;
+    const id = original || crypto.randomUUID();
+    const mutations = [change(layoutKey(id), { name: next })];
+    if (!original) {
+      const copy = projectHome(this.source, this.activeLayout)
+        .filter((r) => !r.deleted && isPlacement(r.id))
+        .map((r) => independentCopy(r.id, r.value as object));
+      mutations.push(...routeHome(copy, id));
+    }
+    await this.apply(mutations);
+    if (!original && epoch === this.generation) this.selectLayout(id);
+  }
+  async deleteLayout(id: string) {
+    if (!this.layouts.some((l) => l.id === id)) throw Error("Layout unavailable.");
+    const key = layoutKey(id);
+    const changes = this.source
+      .filter((r) => !r.deleted && r.id.startsWith(key + "/"))
+      .map((r) => change(r.id, null));
+    // Hide the profile first, even when a long-lived layout needs multiple batches.
+    const epoch = this.generation;
+    changes.unshift(change(key, null));
+    while (changes.length && epoch === this.generation) await this.apply(changes.splice(0, 512));
+  }
   private read(records: CanvasRecord[]) {
+    this.securityScope = this.scope;
+    const pin = records.find((r) => r.id === policyId && !r.deleted)?.value;
+    if (isPolicy(pin)) {
+      if (JSON.stringify(this.policy) !== JSON.stringify(pin)) this.policy = pin;
+    } else this.policy = null;
+    const seen = new Set<string>();
+    this.incidents = records
+      .flatMap((r) => {
+        if (r.deleted || !r.id.startsWith(failurePrefix)) return [];
+        const incident = readIncident(r.value, this.local ? (r.value as Failure)?.source : r.stamp.actor);
+        if (!incident || seen.has(incident.id) || !r.id.startsWith(failurePrefix + incident.source + "/"))
+          return [];
+        seen.add(incident.id);
+        return [incident];
+      })
+      .sort((a, b) => b.at - a.at);
+    this.source = records;
+    this.layouts = savedLayouts(records);
+    const selected = readSelection(this.choiceKey, this.scope);
+    this.activeLayout = this.layouts.some((l) => l.id === selected) ? selected : "";
+    this.tombstones = records.filter((r) => r.deleted).length;
+    records = projectHome(records, this.activeLayout);
     const restoreArtwork = artworkReader(records);
     const apps: Installation[] = [],
       lists = new Map<string, Entry[]>();
     const layout = new Map<string, unknown>();
     const existing = new Map(this.installed.map((r) => [r.app.id, r]));
-    this.tombstones = records.filter((r) => r.deleted).length;
     const widgets = fleetWidgets(records);
     if (JSON.stringify(widgets) !== JSON.stringify(this.widgets)) this.widgets = widgets;
     for (const record of records) {
@@ -149,11 +288,16 @@ export class AppLibrary {
   private preview(): CanvasRecord[] {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
-  connect(scope: string, browser: boolean, device?: HomeDevice) {
+  connect(scope: string, browser: boolean, device?: HomeDevice, localId = device?.id ?? "local") {
+    this.choiceKey = selectionKey(localId);
+    this.source = [];
+    this.layouts = [];
+    this.activeLayout = "";
     this.previousFleets = [];
     this.recovery = device ? new FleetRecovery(device) : undefined;
+    if (!scope && this.recovery?.resetStandalone) localStorage.removeItem(this.choiceKey);
     this.launcherOffset = -1;
-    this.launcherWidget = "";
+    this.launcherWidget = this.launcherFrame = "";
     this.reveal = "";
     this.scope = scope;
     this.tombstones = 0;
@@ -175,7 +319,7 @@ export class AppLibrary {
           // Never issue a reset against a fleet. Keep standalone installs,
           // their artwork and data, clearing just old standalone placements.
           const reset = records.filter(
-            (r) => !r.deleted && r.id.startsWith(layoutPrefix) && !r.id.startsWith(":launcher/art/")
+            (r) => !r.deleted && (isPlacement(r.id) || r.id.startsWith(layoutKey("")))
           );
           if (reset.length) {
             if (this.local) {
@@ -210,6 +354,10 @@ export class AppLibrary {
         void refresh();
       })
       .catch(() => void refresh());
+    const sync = (e: StorageEvent) => {
+      if (e.key === this.choiceKey || (this.local && e.key === localKey)) refresh();
+    };
+    window.addEventListener("storage", sync);
     window.addEventListener("focus", refresh);
     return () => {
       this.generation++;
@@ -218,6 +366,7 @@ export class AppLibrary {
       this.layout = new Map();
       this.ready = false;
       stop?.();
+      window.removeEventListener("storage", sync);
       window.removeEventListener("focus", refresh);
     };
   }
@@ -227,7 +376,12 @@ export class AppLibrary {
   private async apply(mutations: CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
     if (!mutations.length) return;
-    mutations = artworkEdits(mutations, this.installed, this.layout);
+    const edits = artworkEdits(mutations, this.installed, this.layout);
+    return this.commit(withFrameEdits(this.source, this.activeLayout, this.layout, this.keys, edits));
+  }
+  private async commit(mutations: CanvasMutation[]) {
+    if (!this.ready) throw Error("The app library is still loading.");
+    if (!mutations.length) return;
     if (mutations.length > 512) throw Error("Change fewer apps at a time.");
     const epoch = this.generation;
     if (this.local) {
@@ -244,7 +398,15 @@ export class AppLibrary {
       const token = ++this.revision;
       const records = await appRecords(this.scope, mutations);
       if (epoch === this.generation && token === this.revision) this.read(records);
-      else if (epoch === this.generation) await this.refreshing;
+      else {
+        // A remote commit may supersede the snapshot started by our own
+        // write. Wait for the winning refresh before selecting the result.
+        let pending: Promise<void> | undefined;
+        while (epoch === this.generation && pending !== this.refreshing) {
+          pending = this.refreshing;
+          await pending;
+        }
+      }
     }
   }
   async saveGroup(original: AppGroup | undefined, name: string, members: string[]) {
@@ -266,6 +428,12 @@ export class AppLibrary {
       name,
       members.length < 2 ? [] : [...members, ...pinned]
     );
+    const frame = frameOf(this.layout, appFrame + (current?.members[0] ?? members[0]));
+    if (members.length >= 2)
+      for (const key of members) {
+        if (frameOf(this.layout, appFrame + key) !== frame)
+          edits.push(change(appFrame + key, frame ? { id: frame } : null));
+      }
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
   }
@@ -334,12 +502,15 @@ export class AppLibrary {
         )
       : [];
     if (key) {
+      if (frameOf(this.layout, appFrame + key)) edits.push(change(appFrame + key, null));
       edits.push(...forgetPosition(this.layout, key));
       const slot = this.shortcuts.indexOf(key);
-      if (slot >= 0) edits.push(...pinShortcut(this.shortcuts, slot, ""));
+      if (slot >= 0) edits.push(...pinShortcut(this.shortcuts, slot, "", this.layout));
     }
     if (this.widgets) {
       const keep = this.widgets.filter((w) => w.pin.key !== "app:" + id);
+      for (const w of this.widgets)
+        if (this.widgetFrame(w.id) && !keep.includes(w)) edits.push(change(widgetFrame + w.id, null));
       edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
     }
     if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));

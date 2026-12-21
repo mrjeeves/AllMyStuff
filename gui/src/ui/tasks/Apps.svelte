@@ -27,7 +27,7 @@
     type Permission,
     type ReviewRow,
   } from "../../app-permissions";
-  import { isHome } from "../../task-navigation";
+  import { isHome, appIds, pages, shortcutPanels, chatShortcut, type AppShortcut, type ShortcutPanel, type BuiltIn } from "../../task-navigation";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
   import {
@@ -120,6 +120,15 @@
     dialog?.scrollTo(0, 0);
     heading?.focus({ preventScroll: true });
   }
+  let shortcut = $state<AppShortcut["page"]>();
+  let panel = $state<ShortcutPanel | "">("");
+  let settingsFor = $state<BuiltIn | "">("");
+  const destination = $derived<AppShortcut|undefined>(shortcut ? {
+    page:shortcut, panel:shortcut==="settings" && panel || undefined,
+    settingsFor:shortcut==="settings" && panel==="apps" && settingsFor || undefined
+  } : undefined);
+  const destinations: AppShortcut["page"][] = [...appIds, "home", "networking"];
+  destinations.sort((a,b)=>pages[a].localeCompare(pages[b]));
   let selected = $state(""),
     problem = $state("");
   let incoming = $state.raw<Installation>(),
@@ -295,6 +304,8 @@
     rows = [];
     openAfter = false;
     screen = next;
+    shortcut = undefined;
+    panel = settingsFor = "";
     selected = "";
     problem = "";
     incoming = undefined;
@@ -454,7 +465,7 @@
     {tiles}
     fleet={!!app.fleetNetworkId}
     {show}
-    canShare={!!userApps.length}
+    canShare={library.ready}
   />
   <dialog bind:this={recoveryDialog} aria-label="Reconnect app" onclose={() => { if (!reconnecting) recovering=undefined; }}>
     {#if recovering}
@@ -894,8 +905,32 @@
         </div>
       </div>
     {/if}
+  {:else if destination}
+    <button class="btn small" disabled={busy} onclick={()=>{shortcut=undefined;panel=settingsFor=""}}>← All apps</button>
+    <div class="identity">
+      <AppIcon id={destination.page} size={44}/>
+      <div><h3>{pages[destination.page]}</h3><small>Built into AllMyStuff</small></div>
+    </div>
+    {#if destination.page === "settings"}
+      <label>Open at
+        <select bind:value={panel} disabled={busy} onchange={()=>settingsFor=""}>
+          <option value="">Settings</option>
+          {#each Object.entries(shortcutPanels) as [id,name]}<option value={id}>{name}</option>{/each}
+        </select>
+      </label>
+      {#if panel==="apps"}
+        <label>App settings
+          <select bind:value={settingsFor} disabled={busy}>
+            <option value="">All apps</option>
+            {#each appIds as id}<option value={id}>{pages[id]}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    {/if}
+    <p>Opens {pages[destination.page]} on their device. This shortcut gives no access to your devices or data.</p>
+    <SendApp message={chatShortcut(destination)} {thread} bind:busy sent={() => dialog?.close()} />
   {:else if !record}
-    {#if !userApps.length}<p>Install or create an app to share it here.</p>{/if}
+    {#if userApps.length}<h3>Your apps</h3>{/if}
     {#each userApps as item (item.key)}
       <button class="choice" onclick={() => choose(item.userApp!)}>
         <AppIcon id={appIcon(item.userApp!.app)} size={36} /><span
@@ -903,6 +938,17 @@
         ><Icon name="next" />
       </button>
     {/each}
+    <h3>Built-in shortcuts</h3>
+    <p>Send someone to a place in their own AllMyStuff.</p>
+    <div class="shortcut-list">
+      {#each destinations as id}
+        <button class="choice" onclick={()=>shortcut=id}>
+          {#if id==="home" || id==="networking"}<Icon name={id==="home"?"apps":"mesh"} size={32}/>
+          {:else}<AppIcon {id} size={32}/>{/if}
+          <span>{pages[id]}</span>
+        </button>
+      {/each}
+    </div>
   {:else}
     {@const def = record.app}
     <button
@@ -1093,6 +1139,10 @@
 {/snippet}
 
 <style>
+  .shortcut-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.5rem; }
+  .shortcut-list .choice { margin:0; min-width:0; gap:.65rem; padding:.6rem; }
+  .shortcut-list .choice span { overflow-wrap:anywhere; }
+
   .visibility {
     color: var(--ink-soft);
     line-height: 1.45;

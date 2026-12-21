@@ -2,7 +2,9 @@ import { readChatInvitation,privateCard } from "./fleet-apps";
 import { ChatActivity } from "./chat-activity";
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
-import { isTauri } from "./tauri";
+import { isMobile, isTauri } from "./tauri";
+import { sendPhoneFile } from "./chat-upload";
+import { shortcutPreview } from "./task-navigation";
 import { chatDirectory, upgradeContacts, mergeHistory, unreadSummary, type ChatPrefs, type ResourceCard, type ChatHit, type ChatLine, type PendingAttachment, type Conversation, type MeshContact } from "./chat";
 import { incomingLines, notify } from "./notifications";
 import { sharingFleetHints } from "./device-shares";
@@ -179,7 +181,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:readChatInvitation(line.text)?.app.name ?? line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:readChatInvitation(line.text)?.app.name ?? shortcutPreview(line.text) ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();
@@ -338,7 +340,10 @@ class Inbox {
     }
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
     if(file && !connected()) throw Error("Attachments require the desktop app.");
-    if(connected())thread=await request<string>({action:"send",...params,text,file});
+    if(file && isTauri() && isMobile() && !app.browserWorkspace) {
+      const account=this.account, scope=app.fleetNetworkId;
+      thread=await sendPhoneFile(file, {...params,text}, request, ()=>account===this.account && scope===app.fleetNetworkId);
+    } else if(connected())thread=await request<string>({action:"send",...params,text,file});
     else {
       thread??="group:"+crypto.randomUUID();
       const group=params.title?{title:params.title,host:this.me,members:[this.me,...this.threads

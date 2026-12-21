@@ -17,6 +17,10 @@
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background={"linear-gradient(150deg,"+colors+")"}>
     <Icon name={symbol} size={size*.66}/>
   </span>
+{:else if id === "security"}
+  <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#23c3f4,#304bd5)">
+    <Icon name="shield" size={size*.72}/>
+  </span>
 {:else if id === "agents"}
   <span aria-hidden="true" style:width={size+"px"} style:height={size+"px"} style:background="linear-gradient(150deg,#da82ff,#7328cc)">
     <Icon name="agents" size={size*.68}/>

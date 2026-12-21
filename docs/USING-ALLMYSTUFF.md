@@ -49,10 +49,13 @@ and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Chat**, **Devices**, **Settings**, **Remote control** and **Support**.
+starts with **Settings**, **Files & drives**, **Devices**, **Remote control** and **Chat**.
 **Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
-**Files & drives** and **Agents** start on the grid.
-Choose **Arrange** from the menu to the left of **Home**. Tap an
+**Support**, **Agents** and **Security** start on the grid.
+To keep a page together in more than one layout, open the Home menu beside
+**Add device**, choose [Sync Page…](APPS.md#sync-a-page-across-layouts)
+and check the layouts. Scroll down in a tall frame to see the remaining apps.
+Choose **Arrange** from the top-right Home menu beside **Add device**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
@@ -111,15 +114,17 @@ the last page to start a new one. Tap where you want the widget to go.
 
 Choose **Arrange** to drag a widget or tap **Move** and select a new spot.
 The pencil lets you change the size, replace the widget or remove it.
-Changes stay on this device. You can add the same computer twice and
+Edits follow the selected [saved layout](APPS.md#saved-layouts). You can add the same computer twice and
 choose a different display on each widget. See [Quick access widgets](APPS.md#quick-access-widgets).
 
-In **Settings**, use the menu button to show or hide section names.
-On a phone you can also drag the icon strip to the right, then tap a section.
+In **Settings**, choose a panel from the desktop sidebar. On phones and in
+narrow windows, open the menu at the top right or tap **Settings** in the
+header. **Back** returns to where you opened Settings.
 
 ### Devices and fleet grouping
 
 Open **Devices** to see the [device graph](design/allmystuff-app.svg).
+Expand **Device claiming** at the top to find a device or claim one by ID.
 Within each fleet, look for **Online**, **Offline · KVM attached**, and
 **Offline**. An offline computer can still be reachable through its attached
 KVM. The two cards appear together. If more than three devices are offline
@@ -858,6 +863,11 @@ when the owner is offline.
 messages from the local archive. Choose a date to jump to the original.
 Use **Compare keys** with someone on a second channel to check their device.
 
+To guide someone to a screen, choose **Share app** from the phone’s paperclip
+or **App** from the sharing menu. Pick a [built-in shortcut](APPS.md#share-a-built-in-shortcut)
+such as **Remote control** or **Settings → Fleet**. They open it on their
+own device without installing anything or changing access.
+
 Use the sharing icon beside the paperclip to send a resource card. Cards
 can point to your device, shared folders, drives, Sites, Remote Control,
 Terminal or Support. Everyone in the conversation sees the card. Choose
@@ -955,6 +965,10 @@ group and have them send a message to upgrade its membership.
 
 ### Chat attachments
 
+On a phone, tap the paperclip for **Take photo**, **Photos and videos** or
+**Choose files**. In a relayed chat, previews can travel with a queued
+message. Downloading the original requires a reachable source.
+
 In a fleet or group conversation, choose the paperclip, select the files,
 review the attachments and press **Send**. You can also drop files onto the
 conversation or paste a screenshot. Find earlier attachments in **Details
@@ -980,7 +994,7 @@ the original and open it in another player.
 - **Sending from the web app** uses browser storage. Keep the app open and
   connected while the recipient downloads the file. Clearing site data can
   remove the browser copy.
-- **Sending from desktop** saves a copy in **Fleetfiles → Desktop →
+- **Sending from the desktop or native phone app** saves a copy in **Fleetfiles → Desktop →
   Attachments**. Your fleet can open it from Fleetfiles. Other participants
   can download that file when a device in the sending fleet can supply it.
   They get access to the file alone.

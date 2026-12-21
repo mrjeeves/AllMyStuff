@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PinGuard from "./PinGuard.svelte";
   import { frame } from "../window-frame.svelte";
   import WindowControls from "./WindowControls.svelte";
   import WindowBar from "./WindowBar.svelte";
@@ -187,7 +188,7 @@
       id:device,
       name:()=>app.fleetName || app.fleetOwnerName(),
       belongs:(host)=>app.isMe(host) || app.isFleetMember(host),
-    } : undefined));
+    } : undefined,device));
   });
 
   $effect(()=>permissions.watchExpiry());
@@ -399,6 +400,7 @@
   }
 }} />
 
+<PinGuard {library} {mainWindow} />
 {#if library.customBackground}
   <div class="workspace-wallpaper" class:subdued={!isHome(taskPage) || app.settingsOpen} aria-hidden="true">
     <AppWallpaper value={library.background} />

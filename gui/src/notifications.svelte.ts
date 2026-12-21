@@ -17,6 +17,7 @@ function load() {
 }
 
 const limitKey = key + ".limit";
+const incidentKey = key + ".incident";
 function loadLimit() {
   try { return parseLimit(localStorage.getItem(limitKey)) ?? historyLimit; }
   catch { return historyLimit; }
@@ -183,6 +184,10 @@ class Notifications {
     }
     try {
       await changeHistory(db, change, this.limit);
+      if (change.action === "add" && change.item.kind === "security") {
+        // Sibling AMS windows can now read the committed notification.
+        localStorage.setItem(incidentKey, String(change.item.id));
+      }
       if (app.browserWorkspace) {
         if (change.action === "read" || change.action === "remove") void closeWebAlerts(change.id);
         if (["clear","redact","readAll"].includes(change.action)) void closeWebAlerts();
@@ -255,7 +260,9 @@ class Notifications {
       return;
     }
     app.settingsOpen = false;
-    if (item.kind === "chat" && item.thread) {
+    if (item.kind === "security") {
+      app.openTask("security", undefined, item.messageId);
+    } else if (item.kind === "chat" && item.thread) {
       app.openTask("rooms", undefined, item.thread);
     } else {
       app.openTask("support");
@@ -348,6 +355,10 @@ export const notifications = new Notifications();
 
 export function startNotifications() {
   const gate = new NoticeGate();
+  const incidentAdded = (event:StorageEvent) => {
+    if (event.key === incidentKey) void notifications.page(notifications.log.page);
+  };
+  window.addEventListener("storage",incidentAdded);
   // Let a foreground sibling's read event cancel a redundant desktop banner.
   // Coalesce bursts per conversation without polling the fleet.
   const pending=new ChatBursts();
@@ -455,5 +466,5 @@ export function startNotifications() {
     return undefined;
   }
   const unlisten = listenForClick().catch(() => undefined);
-  return () => { stop();stopSync();pending.clear();routes.clear(); void unlisten.then(off => off?.()); };
+  return () => { window.removeEventListener("storage",incidentAdded);stop();stopSync();pending.clear();routes.clear(); void unlisten.then(off => off?.()); };
 }

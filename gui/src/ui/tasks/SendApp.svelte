@@ -111,7 +111,7 @@
       if (plan) await grantAppShare(plan, () => (valid() ? review?.plan : undefined));
       if (!valid()) throw Error("The app or chat changed. Review again.");
       await inbox.send(params, text);
-      app.toast("ok", "Sent to " + row.title);
+      if (!thread) app.toast("ok", "Sent to " + row.title);
       sent?.();
       app.openTask("rooms", undefined, row.key);
     } catch (e) {

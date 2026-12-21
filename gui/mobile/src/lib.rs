@@ -41,6 +41,8 @@ use tauri::Manager as _;
 #[cfg(feature = "mesh")]
 mod commands;
 #[cfg(feature = "mesh")]
+mod chat_upload;
+#[cfg(feature = "mesh")]
 #[path = "../../src-tauri/src/app_venue.rs"]
 mod app_venue;
 // The installed phone app uses the same verified, seekable attachment
@@ -164,6 +166,7 @@ pub fn run() {
     #[cfg(feature = "mesh")]
     let builder = chat_video::register(builder)
         .manage(engine::EngineState::default())
+        .manage(chat_upload::Upload::default())
         .setup(|app| {
             // Route the stack's `tracing` diagnostics (daemon bring-up, mDNS
             // attach failures, peer connects/drops, route lifecycles) to the

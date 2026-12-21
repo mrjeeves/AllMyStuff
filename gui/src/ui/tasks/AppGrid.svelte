@@ -2,7 +2,6 @@
   import { tick, type Snippet } from "svelte";
   import {
     footprint,
-    homePages,
     origin,
     placeWidget,
     type Cell,
@@ -15,6 +14,8 @@
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
+  import SyncPage from "./SyncPage.svelte";
+  import SavedLayouts from "./SavedLayouts.svelte";
   import AppBackground from "./AppBackground.svelte";
   import QuickLaunch from "./QuickLaunch.svelte";
   import { appDrag, type Drag } from "./app-drag";
@@ -102,6 +103,10 @@
   const current = $derived(folder?.group);
   let strip = $state<HTMLDivElement>();
   let width = $state(0);
+  let stripHeight = $state(0);
+  // Fit complete rows between the header and pager, even on a short phone.
+  const frameHeight = $derived(Math.max(1, stripHeight - 8));
+  const frameRow = $derived(Math.max(108, Math.floor(frameHeight / Math.max(1, Math.floor(frameHeight / 108)))));
   let area = $state<DOMRectReadOnly>();
   let page = $state(0);
   let showOnShortScreen = $state(false);
@@ -111,16 +116,72 @@
   const appHeight = $derived((area?.height ?? 0) - toolbarHeight);
   const layout = $derived(pageLayout(area?.width ?? 0, appHeight));
   const rows = $derived(layout.size / layout.columns);
-  const packed = $derived(homePages(layout, cards, board?.pins ?? [], board?.starter));
+  const packed = $derived(library.pack(layout, cards, board?.pins ?? [], board?.starter));
+  let sync: ReturnType<typeof SyncPage>;
+  function syncCurrentPage() {
+    const visible = packed[page];
+    if (!visible) return;
+    sync.open({
+      index: page,
+      frame: visible.frame,
+      apps: visible.apps,
+      natural: naturalCards,
+      widgets: visible.widgets,
+      pins: board?.pins ?? [],
+    });
+  }
+  const visibleGrid = $derived({
+    columns: layout.columns,
+    size: layout.columns * (packed[page]?.rows ?? rows),
+  });
+  let moreBelow = $state(false),
+    overflow = $state(false);
+  function updateScrollCue() {
+    const grid = strip?.querySelector<HTMLElement>(".frame:not([inert])");
+    overflow = !!grid && grid.scrollHeight > grid.clientHeight + 4;
+    moreBelow = !!grid && grid.scrollHeight - grid.clientHeight - grid.scrollTop > 4;
+  }
+  $effect(() => {
+    if (!strip || !packed[page]?.frame) {
+      moreBelow = overflow = false;
+      return;
+    }
+    if (!stripHeight) return;
+    const request = requestAnimationFrame(updateScrollCue);
+    return () => cancelAnimationFrame(request);
+  });
+  function scrollFrame() {
+    const grid = strip?.querySelector<HTMLElement>(".frame:not([inert])");
+    if (grid)
+      grid.scrollBy({
+        top: moreBelow
+          ? Math.max(frameRow, frameRow * (Math.floor(frameHeight / frameRow) - 1))
+          : -grid.scrollHeight,
+        behavior: "smooth",
+      });
+  }
   let pending = $state.raw<Widget | null>(null);
   let relocating = $state(false);
   const dragging = $derived(board?.pins.find((w) => drag?.key === "widget:" + w.id));
   const placing = $derived(dragging ?? pending);
   // A temporary extra page lets a widget start a page of its own.
-  const pages = $derived(placing ? [...packed, { apps: [], widgets: [] }] : packed);
+  const pages = $derived(
+    placing
+      ? [
+          ...packed,
+          {
+            apps: [],
+            widgets: [],
+            frame: "",
+            rows,
+            normal: Math.max(-1, ...packed.map((p) => p.normal)) + 1,
+          },
+        ]
+      : packed
+  );
   const count = $derived(pages.length);
   const positions = $derived(
-    Array.from({ length: layout.size }, (_, i) => ({
+    Array.from({ length: visibleGrid.size }, (_, i) => ({
       row: Math.floor(i / layout.columns),
       column: i % layout.columns,
     }))
@@ -134,13 +195,14 @@
   const preview = $derived(
     placing &&
       targetCell && {
-        ...origin(placing, targetCell, layout),
-        ...footprint(placing, layout),
+        ...origin(placing, targetCell, visibleGrid),
+        ...footprint(placing, visibleGrid),
       }
   );
   function rememberPage(index: number) {
     const visible = packed[index];
     if (!visible) return;
+    library.launcherFrame = visible.frame;
     library.launcherWidget = visible.widgets[0]?.id ?? "";
     library.launcherOffset = cards.indexOf(visible.apps[0]);
   }
@@ -170,10 +232,17 @@
     if (exists && !editing) w=exists;
     busy = true;
     try {
-      if (!await board.save(placeWidget(board.pins, w, cell, layout))) return;
+      const target = pages[cell.page];
+      if (!target) return;
+      const dest = { ...cell, page: Math.max(0, target.normal) };
+      if (
+        !(await board.save(placeWidget(board.pins, w, dest, visibleGrid), { id: w.id, frame: target.frame }))
+      )
+        return;
     } finally {
       busy = false;
     }
+    library.launcherFrame = "";
     library.launcherWidget = w.id;
     pending = hover = null;
     notice = exists ? "Widget moved" : "Widget added";
@@ -187,7 +256,7 @@
     const original = board?.pins.find((p) => p.id === w.id);
     if (!original || !board) return;
     board.configure(original, (value) => {
-      void put(value, w, true);
+      void put(value, {...w,page}, true);
       notice = "Widget updated";
     });
   }
@@ -195,13 +264,14 @@
   let menuHost = $state<HTMLDivElement>();
   let menuButton = $state<HTMLButtonElement>();
   let menuOpen = $state(false);
+  let layoutsOpen = $state(false);
   function outsideMenu(event: Event) {
     if (menuOpen && menuHost && !event.composedPath().includes(menuHost)) menuOpen = false;
   }
-  function choose(action: () => void) {
+  function choose(action?: () => void) {
     menuOpen = false;
     menuButton?.focus({ preventScroll: true });
-    action();
+    action?.();
   }
   function goTo(index: number, restore = false) {
     if (!strip || !width || strip.clientWidth !== Math.round(width)) return;
@@ -229,9 +299,15 @@
     const key = library.reveal;
     const target = key ? cards.findIndex((t) => t.key === key) : -1;
     if (target >= 0) {
+      library.launcherFrame = "";
       library.launcherOffset = target;
       library.launcherWidget = "";
       library.reveal = "";
+    }
+    const framePage = library.launcherFrame ? packed.findIndex((p) => p.frame === library.launcherFrame) : -1;
+    if (framePage >= 0) {
+      goTo(framePage, true);
+      return;
     }
     const widgetPage = library.launcherWidget
       ? packed.findIndex((p) => p.widgets.some((w) => w.id === library.launcherWidget))
@@ -243,6 +319,7 @@
           ? 0
           : packed.findIndex((p) => p.apps.includes(cards[library.launcherOffset]));
     goTo(index < 0 ? packed.length - 1 : index, index >= 0);
+    library.launcherFrame = packed[index]?.frame ?? "";
   });
   function pageKey(e: KeyboardEvent) {
     if (
@@ -293,6 +370,17 @@
     const next = page + edge;
     const timer = setTimeout(() => goTo(next), 550);
     return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (!drag || opened || edge || !packed[page]?.frame) return;
+    const grid = strip?.querySelector<HTMLElement>(".frame:not([inert])");
+    if (!grid) return;
+    const box = grid.getBoundingClientRect();
+    const step = drag.y < box.top + 36 ? -9 : drag.y > box.bottom - 36 ? 9 : 0;
+    if (!step || drag.y < box.top || drag.y > box.bottom) return;
+    const timer = setInterval(() => grid.scrollBy(0, step), 24);
+    return () => clearInterval(timer);
   });
 
   const custom = $derived(library.customBackground);
@@ -437,6 +525,7 @@
 </script>
 
 <svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
+<SyncPage bind:this={sync} {library} layouts={() => {layoutsOpen=true;menuOpen=true}} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
 <section class="canvas" class:custom bind:contentRect={area} data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
@@ -448,6 +537,10 @@
     }}
   >
     <div class="head" class:active>
+      <h1>Home</h1>
+      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
+        {@render actions?.(wide)}
+      </div>
       {#if !active}
         <div class="more" bind:this={menuHost}>
           <button
@@ -456,12 +549,15 @@
             aria-label="Launcher menu"
             title="Launcher menu"
             aria-expanded={menuOpen}
-            onclick={() => (menuOpen = !menuOpen)}
+            onclick={() => { layoutsOpen=false; menuOpen = !menuOpen; }}
           >
             <Icon name={menuOpen ? "close" : "menu"} size={21} />
           </button>
           {#if menuOpen}
-            <div class="tools" role="group" aria-label="Launcher controls">
+            <div class="tools" class:flyout={layoutsOpen} role="group" aria-label="Launcher controls">
+              {#if layoutsOpen}
+                <SavedLayouts {library} close={() => layoutsOpen=false} dismiss={() => choose()} />
+              {:else}
               <button class="btn small" onclick={() => choose(() => show("Install app"))}>
                 <Icon name="download" size={18} />Install app
               </button>
@@ -472,6 +568,12 @@
                 <Icon name="sharing" size={18} />Share app
               </button>
               <hr />
+              <button class="btn small" disabled={!library.ready || busy} onclick={() => layoutsOpen=true}>
+                <Icon name="apps" size={18} />Layouts <Icon name="next" size={15}/>
+              </button>
+              <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(syncCurrentPage)}>
+                <Icon name="refresh" size={18} />Sync Page…
+              </button>
               {@render arrangeButton()}
               {#if board}
                 <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
@@ -488,14 +590,11 @@
               <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
                 <Icon name="picture" size={18} />Background
               </button>
+              {/if}
             </div>
           {/if}
         </div>
       {/if}
-      <h1>Home</h1>
-      <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
-        {@render actions?.(wide)}
-      </div>
       {#if active}
         {#if placing}
           <div class="move-title">
@@ -539,16 +638,20 @@
       aria-label="App pages"
       bind:this={strip}
       bind:clientWidth={width}
+      bind:clientHeight={stripHeight}
+      style:--frame-row={frameRow + "px"}
       onscroll={scrolled}
     >
       {#each pages as items, i}
         <div
           class="grid"
           style:--columns={layout.columns}
-          style:--rows={rows}
+          style:--rows={items.rows}
+          class:frame={!!items.frame}
+          onscroll={updateScrollCue}
           class:placing={!!placing}
           role="group"
-          aria-label={"Page " + (i + 1) + " of " + count}
+          aria-label={"Page " + (i + 1) + " of " + count + (items.frame ? ", scrollable frame" : "")}
           inert={i !== page}
         >
           {#if board}
@@ -673,6 +776,13 @@
           onclick={() => goTo(page + 1)}><Icon name="next" size={16} /></button
         >
       </div>
+      {#if packed[page]?.frame && !active}
+        <button class="frame-cue" class:moreBelow
+          aria-label={moreBelow?"Scroll down for more apps":overflow?"Top of page":"Page sync settings"}
+          onclick={overflow?scrollFrame:syncCurrentPage}>
+          {#if moreBelow}More ↓{:else if overflow}Top ↑{:else}Frame{/if}
+        </button>
+      {/if}
     </div>
     <QuickLaunch
       blocked={!!placing}
@@ -765,7 +875,10 @@
           {:else}
             <AppIcon id={card.icon} size={58} />
           {/if}
-          {#if card.badge}<b>{card.badge}</b>{/if}
+          {#if card.badge}
+            {#if card.key==="security"}<b class="alert-dot" aria-label="Needs attention"></b>
+            {:else}<b>{card.badge}</b>{/if}
+          {/if}
         </span>
         <strong>{card.title}</strong><small id={"app-detail-" + card.key}>{card.detail}</small>
       </span>
@@ -1347,7 +1460,7 @@
   .tools {
     position: absolute;
     top: calc(100% + 6px);
-    left: 0;
+    right: 0;
     z-index: 4;
     display: grid;
     padding: 5px;
@@ -1359,6 +1472,8 @@
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-lg);
   }
+  .art b.alert-dot { width:14px; min-width:14px; height:14px; padding:0; background:var(--accent); border:2px solid var(--surface); }
+  .tools.flyout { width: min(20rem, 91cqw); }
   .tools button {
     background: none;
     color: var(--ink);
@@ -1654,6 +1769,45 @@
   @media (max-width: 445px) {
     .inside {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  .pages .grid.frame {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent) transparent;
+    grid-template-rows: repeat(var(--rows), minmax(var(--frame-row), 1fr));
+    border-radius: 1.3rem;
+    box-shadow: inset 0 0 0 1px #ffffff24;
+    background: #100c221c;
+    gap: 0 4px;
+  }
+  .frame .targets {
+    min-height: calc(var(--rows) * var(--frame-row) + 8px);
+  }
+  .frame-cue {
+    grid-column: 3;
+    justify-self: end;
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    color: var(--ink);
+    border-radius: 1.5rem;
+    font-weight: 700;
+    font-size: 0.8rem;
+    padding: 0.65em 0.75em;
+    cursor: pointer;
+  }
+  .frame-cue.moreBelow {
+    color: var(--accent-ink);
+  }
+  @container launcher (width < 335px) {
+    .pager:has(.frame-cue) .page-controls button:not(.dot) {
+      width: 30px;
+    }
+    .frame-cue {
+      padding-inline: 0.55em;
     }
   }
 </style>

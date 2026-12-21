@@ -5,14 +5,14 @@
 
   let {
     icon, title, description, section, ownerOnly = false, status = "", warn = false, active = false,
-    open = $bindable(false), panel = $bindable(), ontoggle, children,
+    open = $bindable(false), panel = $bindable(), ontoggle, children, claiming = false,
   }: {
     section?: typeof app.fleetSettingsTarget;
     icon: string; title: string; description: string | Snippet; status?: string;
-    ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement;
+    ownerOnly?: boolean; warn?: boolean; active?: boolean; open?: boolean; panel?: HTMLDetailsElement; claiming?: boolean;
     ontoggle?: (expanded: boolean) => void; children: Snippet;
   } = $props();
-  const locked = $derived(ownerOnly ? !app.isFleetOwner : !app.canManageFleet);
+  const locked = $derived(ownerOnly ? !app.isFleetOwner : claiming ? !app.canAddToFleet : !app.canManageFleet);
   const hintId = $props.id();
   let restricted = $state<HTMLButtonElement>();
 

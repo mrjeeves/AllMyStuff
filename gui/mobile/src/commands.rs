@@ -304,9 +304,11 @@ pub async fn chat_image(
 #[tauri::command]
 pub async fn chat_action(
     state: tauri::State<'_, crate::engine::EngineState>,
+    upload: tauri::State<'_, crate::chat_upload::Upload>,
     payload: Value,
 ) -> Result<Value, String> {
-    state.engine()?.request("chat_action", payload).await
+    let engine = state.engine()?;
+    upload.action(&engine, payload).await
 }
 
 #[tauri::command]

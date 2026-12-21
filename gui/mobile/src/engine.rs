@@ -146,6 +146,16 @@ pub async fn boot(app: AppHandle) -> Result<Arc<Engine>, String> {
         .path()
         .app_data_dir()
         .map_err(|e| format!("resolve app data dir: {e}"))?;
+    // The phone's container root isn't writable on iOS and Android may
+    // have no HOME at all. Stage Chat originals under app data. Preserve
+    // any already-registered Fleetfiles tree on upgrade.
+    #[cfg(mobile)]
+    if std::env::var_os("ALLMYSTUFF_USER_HOME").is_none()
+        && !std::env::var_os("HOME")
+            .is_some_and(|dir| std::path::PathBuf::from(dir).join("Fleetfiles").is_dir())
+    {
+        std::env::set_var("ALLMYSTUFF_USER_HOME", &data_dir);
+    }
     boot_at(
         data_dir.join("myownmesh"),
         std::env::temp_dir().join("mom.sock"),

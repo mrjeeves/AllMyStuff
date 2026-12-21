@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+
+export async function checkSecurity(p) {
+  const btn = (s) => p.getByRole("button", { name: s, exact: true }).first();
+  const tap = async (s) => btn(s).click();
+  const fill = (s, v) => p.getByLabel(s, { exact: true }).first().fill(v);
+  const menu = await btn("Launcher menu").boundingBox();
+  const add = await btn("Add device").boundingBox();
+  assert.ok(menu.x >= add.x + add.width && Math.abs(menu.y - add.y) < 6);
+  await tap("Devices");
+  const claiming = p.locator(".device-claiming");
+  await claiming.locator("summary").waitFor();
+  assert.equal(await claiming.locator("details[open]").count(), 0);
+  await p.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.backendConnected = true;
+  });
+  await claiming.locator("summary").click();
+  await claiming.getByText("Ready to claim", { exact: false }).first().waitFor();
+  await tap("Back");
+  await tap("Launcher menu");
+  await tap("Layouts");
+  await tap("Save current layout");
+  await p.getByPlaceholder("Studio", { exact: true }).fill("Travel");
+  await tap("Save");
+  await btn("Travel").waitFor();
+  await p.reload();
+  await tap("Launcher menu");
+  await tap("Layouts");
+  assert.equal(await btn("Travel").getAttribute("aria-pressed"), "true");
+  await tap("Home");
+  await tap("Security");
+  await tap("Set up PIN");
+  await fill("New PIN · 4–12 digits", "4826");
+  await fill("Confirm PIN", "4826");
+  await p.getByLabel("Request camera access").check();
+  await p.getByLabel("Request screen access").check();
+  assert.equal(await p.getByLabel("Lock after AMS is idle").inputValue(), "30");
+  await tap("Create recovery file");
+  const wait = p.waitForEvent("download");
+  await tap("Download recovery file");
+  const file = await (await wait).path();
+  await p.locator(".security input[type=file]").setInputFiles(file);
+  await p.getByText("PIN active.", { exact: false }).waitFor();
+  await tap("Back");
+  if (!(await btn("Lock now").count())) await tap("Security");
+  const permission = await p.evaluate(async () => {
+    const { deviceLock } = await import("/src/device-lock.svelte.ts");
+    const { app } = await import("/src/store.svelte.ts");
+    return [deviceLock.missing, app.localId];
+  });
+  assert.deepEqual(permission[0], ["screen", "camera"]);
+  const second = await p.context().newPage();
+  second.setDefaultTimeout(6000);
+  await second.goto(p.url());
+  await second.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.openTask("home");
+  });
+  await second.locator(".dock").waitFor();
+  await second.locator(".alert-dot").waitFor();
+  await p.bringToFront();
+  await p.evaluate(() => {
+    window.asked = 0;
+    const stream = async () => {
+      window.asked++;
+      const canvas = document.createElement("canvas");
+      canvas.width = 360;
+      canvas.height = 220;
+      const frame = canvas.getContext("2d");
+      const render = () => {
+        frame.fillStyle = "#503df4";
+        frame.fillRect(0, 0, 360, 220);
+      };
+      render();
+      const timer = setInterval(render, 150);
+      const stream = canvas.captureStream(5);
+      stream.oninactive = () => clearInterval(timer);
+      return stream;
+    };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: stream,
+        getDisplayMedia: stream,
+        enumerateDevices: async () => [],
+      },
+    });
+  });
+  await tap("Allow camera");
+  await btn("Stop camera").waitFor();
+  await tap("Allow screen");
+  await btn("Stop screen").waitFor();
+  await tap("Lock now");
+  await second.locator("dialog.lock[open]").waitFor();
+  // A failure in a separate AMS window uses the sources already approved
+  // in the main one, without requesting any permissions in either window.
+  await second.getByLabel("Fleet PIN").fill("4827");
+  await second.getByRole("button", { name: "Unlock", exact: true }).click();
+  await p.waitForFunction(() =>
+    JSON.parse(localStorage.getItem("ams.apps.preview.v1")).some((r) => r.value?.images?.length === 2)
+  );
+  assert.equal(await p.evaluate(() => window.asked), 2);
+  await fill("Fleet PIN", "4826");
+  await tap("Unlock");
+  await second.locator("dialog.lock[open]").waitFor({ state: "hidden" });
+  await second.close();
+  await tap("Stop camera");
+  await tap("Stop screen");
+  await p.locator(".bell").click();
+  const notification = p.locator(".flyout button.open").filter({ hasText: "Failed unlock" });
+  await notification.first().waitFor();
+  assert.equal(await notification.count(), 1);
+  await notification.click();
+  await p.locator(".security article img").first().waitFor();
+  assert.equal(await p.locator(".security article img").count(), 2);
+  await p.evaluate(() => {
+    const k = Object.keys(localStorage).find((key) => key.startsWith("ams.pin.v1."));
+    const idle = JSON.parse(localStorage.getItem(k));
+    localStorage.setItem(k, JSON.stringify({ ...idle, active: Date.now() - 29 * 60000 }));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(await p.locator("dialog.lock[open]").count(), 0);
+  await p.evaluate(() => {
+    const k = Object.keys(localStorage).find((key) => key.startsWith("ams.pin.v1."));
+    const idle = JSON.parse(localStorage.getItem(k));
+    localStorage.setItem(k, JSON.stringify({ ...idle, active: Date.now() - 30 * 60000 }));
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const lock = p.locator("dialog.lock[open]");
+  await lock.waitFor();
+  for (let i = 0; i < 5; i++) {
+    await fill("Fleet PIN", "4827");
+    await tap("Unlock");
+    await p.waitForFunction(
+      (n) =>
+        JSON.parse(localStorage.getItem("ams.apps.preview.v1")).filter((r) =>
+          r.id.startsWith(":security/failure")
+        ).length === n,
+      i + 2
+    );
+  }
+  await lock.getByText(/Try again in/).waitFor();
+  await p.reload();
+  await lock.getByText(/Try again in/).waitFor();
+  await lock.locator("input[type=file]").setInputFiles(file);
+  await lock.waitFor({ state: "hidden" });
+  await p.evaluate(async () => {
+    const { app } = await import("/src/store.svelte.ts");
+    app.openTask("security");
+  });
+  await p.locator(".report").first().click();
+  await p
+    .getByText(/No stills available/)
+    .first()
+    .waitFor();
+  assert.equal(await p.locator(".report").count(), 6);
+}

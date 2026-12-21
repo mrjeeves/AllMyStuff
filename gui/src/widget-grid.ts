@@ -11,7 +11,7 @@ export type WidgetBoard = {
   render: Snippet<[Widget, boolean]>;
   results: Snippet;
   configure: (widget: Widget | null, place: (widget: Widget) => void) => void;
-  save: (pins: Widget[]) => Promise<boolean>;
+  save: (pins: Widget[], placement?: { id: string; frame: string }) => Promise<boolean>;
 };
 type Layout = { columns: number; size: number };
 export const widgetKey = "allmystuff.home.widgets.v1";

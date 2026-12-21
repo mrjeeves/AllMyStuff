@@ -474,6 +474,11 @@ async function checkAppDelivery() {
   const d = p.locator("dialog[open]").last();
   await click(p, "Create app");
   await d.getByRole("radio", { name: "Browser client + binary server", exact: true }).check();
+  assert.ok(await d.getByRole("radio", { name: "Private", exact: true }).isChecked());
+  await click(d, "Choose app icon");
+  await click(d, "Film icon");
+  await click(d, "Color ocean");
+  await click(d, "Done");
   await d.getByLabel("App name").fill("Studio clock");
   await d.locator("select").first().selectOption("host:tcp:5173");
   await d.getByLabel("Shared folder (optional)").selectOption({ index: 1 });
@@ -489,6 +494,8 @@ async function checkAppDelivery() {
   await d.locator(".choice").filter({ hasText: "Install the client" }).click();
   await d.getByLabel("Open at").selectOption("cue");
   await d.getByLabel("Item ID").fill("break");
+  assert.equal(await d.locator("textarea").count(), 0);
+  assert.equal(await button(d, "Copy invitation").count(), 0);
   const grant = d.getByLabel("Grant missing access");
   await button(d, "Send invitation only").waitFor();
   await grant.check();
@@ -517,6 +524,10 @@ async function checkAppDelivery() {
     return { message: inbox.demo.at(-1)?.text, edits: window.edits };
   });
   assert.equal(edits.length, 2);
+  const card = JSON.parse(message.split("\n")[1]);
+  assert.equal(card.app.visibility, "private");
+  assert.equal(card.app.icon, "film:ocean");
+  assert.deepEqual(card.audience, { from: "studiohost", to: "alex" });
   const { grants, route, expected, sender, peer } = edits.at(-1);
   assert.deepEqual([sender, peer, route], ["studiohost", "alex", "studio-test"]);
   assert.deepEqual(expected, [grants[0].id]);
@@ -544,14 +555,16 @@ async function checkAppDelivery() {
   await r.evaluate(
     async ({ grants, message }) => {
       const { app, inbox } = window.preview;
+      const contact = app.node("alex");
+      app.catalog.nodes = app.catalog.nodes.filter((n) => n.id !== "alex");
+      app.localNode.id = app.localId = "alex";
       const side = (key, name) => ({ key, name, anchor: key, devices: [{ key, label: name }], fleet: true });
       app.direct = {
         ...app.direct,
         links: [{ id: "studio-test", local: side(app.localId, "Alex"), remote: side("studiohost", "Studio") }],
       };
-      const old = app.node("alex");
       app.catalog.nodes.push({
-        ...old,
+        ...contact,
         id: "studiohost",
         label: "Studio Mac",
         online: true,
@@ -575,9 +588,12 @@ async function checkAppDelivery() {
   if (!(await button(r, "Review app").isVisible()))
     await r.locator("button").filter({ hasText: "Studio" }).first().click();
   await button(r, "Review app").waitFor();
+  await r.locator('.invitation [data-app-icon="film:ocean"]').waitFor();
   await screenshot(r, "delivery-chat");
   await click(r, "Review app");
   await rd.getByText("cue/break", { exact: true }).waitFor();
+  await rd.getByText(/You can’t share this app again/).waitFor();
+  await rd.locator('[data-app-icon="film:ocean"]').waitFor();
   assert.equal(await rd.getByRole("button", { name: "Allow", pressed: true }).count(), 2);
   await r.evaluate(() => {
     window.preview.app.node("studiohost").online = false;
@@ -608,6 +624,8 @@ async function checkAppDelivery() {
   // A change to Settings is not a launch. The very next tap on the card
   // opens the browser directly, preserving the validated Chat fragment.
   await click(r, "App controls");
+  assert.equal(await button(r, "Share app at this link").count(), 0);
+  assert.equal(await button(r, "Copy link").count(), 0);
   await click(r, "App settings");
   const settings = r.getByRole("dialog", { name: "Settings", exact: true });
   const external = settings.getByRole("switch", { name: "Open in external browser" });
@@ -671,6 +689,22 @@ async function checkAppDelivery() {
   await rd.getByText(/Its version, definition or connections differ/).waitFor();
   assert.equal(await button(rd, "Open destination").count(), 0);
   assert.equal(await button(rd, "Install & open").count(), 0);
+  await click(rd, "Close");
+  await click(r, "Share app in Chat");
+  await rd.locator(".choice").filter({ hasText: "Studio clock" }).click();
+  await rd.getByText(/This private invitation stays/).waitFor();
+  assert.equal(await rd.locator(".choice,textarea").count(), 0);
+  assert.equal(
+    await r.evaluate(async (text) => {
+      try {
+        await window.preview.inbox.send({ thread: "own" }, text);
+        return false;
+      } catch (e) {
+        return String(e).includes("Private apps");
+      }
+    }, message),
+    true
+  );
   await r.context().close();
 }
 
@@ -687,6 +721,7 @@ async function checkClientKinds() {
     const title = kind + (server ? " client + binary server" : "");
     const name = kind + (server ? " clock" : " standalone");
     await click(p, "Create app");
+    await dialog.getByRole("radio", { name: "Public", exact: true }).check();
     await dialog.getByRole("radio", { name: title, exact: true }).check();
     await dialog.getByLabel("App name").fill(name);
     if (server) await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
@@ -744,6 +779,7 @@ async function checkClientKinds() {
   await click(install, "Install & open");
   await click(phone, "App controls");
   await phone.getByLabel("Item ID").fill("break");
+  await phone.getByText("Send link only", { exact: true }).click();
   await phone.getByLabel("Choose a chat").selectOption({ index: 1 });
   await click(phone, "Send to Chat");
   await phone.locator(".app-link").last().click();
@@ -774,7 +810,8 @@ async function checkPreparation() {
     { name: "Project notes", id: "project.notes", view: "checklist" },
     { name: "Studio Chat", id: "studio.chat", view: "room" },
   ];
-  for (const companion of companions) await install(p, { format: "ams.app/v1", ...companion });
+  for (const companion of companions)
+    await install(p, { format: "ams.app/v1", visibility: "public", ...companion });
   await p.evaluate(
     ({ services, folders, host }) => {
       const { app } = window.preview;
@@ -805,6 +842,7 @@ async function checkPreparation() {
   const dialog = p.locator("dialog[open]").last();
   await click(p, "Create app");
   await dialog.getByRole("radio", { name: "Binary client + binary server" }).check();
+  await dialog.getByRole("radio", { name: "Public", exact: true }).check();
   await dialog.getByLabel("App name").fill("Resolve Studio");
   await dialog.locator("select").first().selectOption("host:tcp:5432");
   await dialog.getByLabel("Program name").fill("DaVinci Resolve");
@@ -905,12 +943,19 @@ async function checkPreparation() {
     window.preview.app.node("studiohost").relationship.grants = [];
   });
   await r.getByText("Ready to launch").waitFor({ state: "detached" });
+  await click(r, "Back");
+  await click(r, "Share app");
+  await review.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
+  await review.locator(".choice").filter({ hasText: "Share public app" }).click();
+  assert.deepEqual(JSON.parse(await review.locator("textarea").inputValue()), invite);
+  assert.equal(await review.getByLabel("Grant missing access").count(), 0);
   await r.context().close();
 }
 
 async function checkService(p) {
   await click(p, "Create app");
   const form = p.getByRole("dialog", { name: "Create app", exact: true });
+  await form.getByRole("radio", { name: "Public", exact: true }).check();
   await form.getByRole("radio", { name: "Service client" }).check();
   await form.getByLabel("App name").fill("Studio service");
   const servers = form.locator("select");
@@ -978,7 +1023,12 @@ async function checkSeparateFlows(mobile) {
   await click(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 7);
+  assert.equal(await create.getByRole("radio").count(), 9);
+  await click(create, "Choose app icon");
+  await click(create, "Music icon");
+  await click(create, "Color lagoon");
+  await click(create, "Done");
+  await create.locator('[data-app-icon="music:lagoon"]').waitFor();
   const tip = create.getByRole("tooltip");
   const hint = button(create, "About the main window");
   if (mobile) await hint.tap();
@@ -988,7 +1038,7 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await create.getByLabel("Use the main window when open").isChecked(), false);
   await p.keyboard.press("Escape");
   await tip.waitFor({ state: "hidden" });
-  await create.getByRole("radio", { name: "Public chat room" }).check();
+  await create.getByRole("radio", { name: "Chat room" }).check();
   await create.getByText("Use a custom coordinator").click();
   await create.getByLabel("STUN server (optional)").press("Tab");
   await tip.waitFor();
@@ -1211,6 +1261,7 @@ try {
   const a = await view(false),
     b = await view(true);
   await click(a, "Create app");
+  await a.getByRole("radio", { name: "Public", exact: true }).check();
   await a.getByRole("radio", { name: "Shared checklist" }).check();
   await a.getByLabel("App name").fill("Studio notes");
   await click(a, "Review app");

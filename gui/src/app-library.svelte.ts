@@ -21,7 +21,7 @@ import {
 import { appIds } from "./task-navigation";
 import type { CanvasMutation } from "./tauri";
 import type { CanvasRecord } from "./files-canvas";
-import { companionState, readInstallation, type Installation } from "./fleet-apps";
+import { canBundle, companionState, readInstallation, type Installation } from "./fleet-apps";
 
 // The frontend receives the current fleet’s app document only.
 // No app data is executed on receipt. A checklist entry is a separate
@@ -197,6 +197,15 @@ export class AppLibrary {
     const epoch = this.generation;
     const changes = [change(value.app.id, readInstallation({ ...value, instance }))];
     for (const { app, optional } of value.app.setup?.apps ?? []) {
+      if (value.source === "own") {
+        const origin = this.installed.find((r) => r.app.id === app.id);
+        if (
+          !origin ||
+          !canBundle(origin, value.app.visibility ?? "private") ||
+          companionState([origin], app) !== "installed"
+        )
+          throw Error("The companion app changed or cannot be shared. Review the setup again.");
+      }
       if (optional && !selected.includes(app.id)) continue;
       const state = companionState(this.installed, app);
       if (state === "conflict")

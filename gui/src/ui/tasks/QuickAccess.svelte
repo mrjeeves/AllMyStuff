@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {appIcon} from "../../fleet-apps";
   import { onMount, tick } from "svelte";
   import { app } from "../../store.svelte";
   import { board, layouts, overviewKey, readBoard, starterKeys, writeBoard, type Board, type Layout } from "../../quick-access";
@@ -259,7 +260,7 @@
           {@const def = item.userApp.app}
           {@const large = big || current.layout === "Grid"}
           <button class="shortcut" onclick={() => go(item,true)}>
-            <AppIcon id={def.view} size={large ? 52 : 34} />
+            <AppIcon id={appIcon(def)} size={large ? 52 : 34} />
             <span class="copy"><small class="kind">App · {item.status}</small>
               <strong>{item.title}</strong>
               <small>{(large ? def.overview.large : def.overview.small) || def.description || "Open"}</small>

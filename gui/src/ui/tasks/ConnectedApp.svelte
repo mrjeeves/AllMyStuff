@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
   import { onDestroy, untrack } from "svelte";
   import { localClient, openExternal, isTauri, type AppProgram } from "../../tauri";
@@ -273,7 +274,7 @@
 {#snippet details()}
   <div class="connection">
     <header>
-      <AppIcon id={native ? "binary" : "browser"} size={48} />
+      <AppIcon id={appIcon(def)} size={48} />
       <div>
         <h2>{def.name}</h2>
         <small>{clientTitle(client)}</small>
@@ -391,7 +392,7 @@
       </section>
     {/if}
     {@render children()}
-    {#if client.routes}
+    {#if client.routes && mayShare(record)}
       <section>
         <strong>Share a link</strong>
         <div class="buttons">
@@ -403,26 +404,25 @@
           >
           <input aria-label="Item ID" placeholder="Item ID (optional)" maxlength="80" bind:value={item} />
         </div>
-        <code>{url || "Use letters, numbers, dashes or underscores."}</code>
-        <button
-          class="btn small"
-          disabled={!url || busy}
-          onclick={() =>
-            run(async () => {
-              await navigator.clipboard.writeText(url);
-              status = "Link copied";
-            })}>Copy link</button
-        >
-        {#if record.source === "own" || record.source === "copy"}
+        {#if def.visibility === "public"}<code>{url || "Use letters, numbers, dashes or underscores."}</code>
           <button
-            class="btn primary"
+            class="btn small"
             disabled={!url || busy}
-            onclick={() => app.openTask("apps", "share-link", url)}>Share app at this link</button
+            onclick={() =>
+              run(async () => {
+                await navigator.clipboard.writeText(url);
+                status = "Link copied";
+              })}>Copy link</button
           >
-          <details><summary>Send link only</summary><SendApp message={url} /></details>
-        {:else}
-          <SendApp message={url} />
         {/if}
+        <button
+          class="btn primary"
+          disabled={!url || busy}
+          onclick={() => app.openTask("apps", "share-link", url)}>Share app at this link</button
+        >
+        {#if def.visibility === "public"}<details>
+            <summary>Send link only</summary><SendApp message={url} />
+          </details>{/if}
       </section>
     {/if}
     {#if problem}<p role="alert">{problem}</p>{/if}

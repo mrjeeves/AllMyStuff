@@ -21,6 +21,12 @@ type Plan = {
 
 // Only Chat's verified directory can associate a conversation with a Sharing
 // route. A group, a display alias and an archived thread are never authority.
+export function privateAudience(row: Conversation) {
+  if (row.key === "own") return { from: inbox.me, to: inbox.me };
+  const target = destination(row);
+  if (target) return { from: inbox.me, to: canonicalNodeId(target.receiver) };
+  return undefined;
+}
 function destination(row: Conversation) {
   if (row.kind !== "fleet" || row.unavailable || row.inactive || row.key === "own") return;
   const link = app.direct.links.find((l) => "fleet:" + l.id === row.key);
@@ -55,6 +61,8 @@ function destination(row: Conversation) {
 // Rebuild from the publisher's installed record, never from a received
 // message. Use the same scoped grants and optimistic concurrency as Sharing.
 export function planAppShare(record: Installation, type: Share, row: Conversation): Plan {
+  if (record.source === "client" || record.source === "hosted")
+    throw Error("Only the host can grant service access.");
   const invite = sharePackage(record, type);
   if (app.browserWorkspace) throw Error("Use desktop Sharing to grant access.");
   if (row.kind === "group") throw Error("Use a fleet chat to grant access. A group may include several fleets.");

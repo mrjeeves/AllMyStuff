@@ -5,6 +5,9 @@
   import { siteIsWeb } from "../../types";
   import type { Snippet } from "svelte";
   import { readInstallation, type FolderRef, type Binding, type Installation } from "../../fleet-apps";
+  import AppIconPicker from "./AppIconPicker.svelte";
+  import Icon from "./Icon.svelte";
+  import type { Visibility } from "../../fleet-apps";
   import SetupBuilder from "./SetupBuilder.svelte";
   import type { Setup, Attachments } from "../../fleet-apps";
   import AppHelp from "./AppHelp.svelte";
@@ -62,7 +65,7 @@
     },
     {
       id: "room",
-      title: "Public chat room",
+      title: "Chat room",
       description: "Chat by text with people outside your fleet using a room number.",
       placeholder: "Studio lounge",
     },
@@ -73,6 +76,8 @@
   let kind = $state<(typeof templates)[number]["id"]>(
     initial ? (site && siteIsWeb(site) ? "browser-server" : "binary-server") : "browser"
   );
+  let visibility = $state<Visibility>("private"),
+    icon = $state<string>();
   let program = $state(""),
     url = $state(""),
     links = $state(""),
@@ -113,6 +118,8 @@
         folder: custom ? folder : undefined,
         app: {
           format: "ams.app/v1",
+          visibility,
+          icon,
           setup: builder ? setup : undefined,
           id: custom && links.trim() && linkId.trim() ? linkId.trim() : id,
           name,
@@ -133,7 +140,7 @@
             : kind === "checklist"
               ? "Shared checklist"
               : kind === "room"
-                ? "Public room"
+                ? "Chat room"
                 : "Fleet service",
           requests: {
             ...(askFleet ? { "fleet.name": "Show which fleet this app belongs to." } : {}),
@@ -165,6 +172,28 @@
     }}
     oninput={() => (problem = "")}
   >
+    <fieldset class="distribution">
+      <legend>Who can share this app?</legend>
+      <div class="modes">
+        {#each ["private", "public"] as v}
+          <label class:selected={visibility === v}>
+            <input
+              type="radio"
+              name="visibility"
+              aria-label={v === "private" ? "Private" : "Public"}
+              value={v}
+              bind:group={visibility}
+            />
+            <Icon name={v === "private" ? "lock" : "sites"} size={17} />{v === "private" ? "Private" : "Public"}
+          </label>
+        {/each}
+      </div>
+      <small
+        >{visibility === "private"
+          ? "Only your fleet can invite others. Recipients can’t share it again."
+          : "Anyone can pass it on. Plan for demand on your servers. Access to services and files stays separate."}</small
+      >
+    </fieldset>
     <fieldset>
       <legend>What do you want to create?</legend>
       <div class="templates">
@@ -188,7 +217,11 @@
         {/each}
       </div>
     </fieldset>
-    <label>App name<input required maxlength="48" bind:value={name} placeholder={template.placeholder} /></label>
+    <div class="identity">
+      <AppIconPicker bind:icon fallback={kind} />
+      <label>App name<input required maxlength="48" bind:value={name} placeholder={template.placeholder} /></label
+      >
+    </div>
     {#if custom}
       {#if kind === "browser"}
         <AppHelp
@@ -273,6 +306,7 @@
         bind:this={builder}
         {servers}
         {installed}
+        {visibility}
         connected={connected || kind === "service"}
         primary={connected || kind === "service" ? binding : undefined}
         folder={custom ? folder : undefined}
@@ -328,6 +362,70 @@
 </div>
 
 <style>
+  .identity {
+    display: grid;
+    grid-template-columns: 54px minmax(0, 1fr);
+    align-items: center;
+    gap: 0.9em;
+    margin: 0.8em 0;
+  }
+  .identity label {
+    grid-area: 1/2;
+    margin: 0;
+    min-width: 0;
+  }
+  .identity input {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  .distribution {
+    margin-bottom: 1.15em;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    border-radius: 14px;
+    padding: 4px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .modes label {
+    margin: 0;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45em;
+    min-height: 42px;
+    border-radius: 10px;
+    cursor: pointer;
+    font-weight: 650;
+  }
+  .modes input {
+    opacity: 0;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    margin: 0;
+  }
+  .modes label.selected {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+  .modes label:focus-within {
+    outline: 2px solid var(--accent);
+  }
+  .distribution small {
+    display: block;
+    line-height: 1.4;
+    margin-top: 0.55em;
+    color: var(--ink-soft);
+  }
   fieldset {
     border: 0;
     min-width: 0;

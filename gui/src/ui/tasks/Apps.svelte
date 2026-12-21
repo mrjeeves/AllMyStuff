@@ -28,6 +28,9 @@
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
+    mayShare,
+    appIcon,
+    visibilityLabel,
     allRefs,
     companionState,
     setupNeedsRefs,
@@ -40,7 +43,6 @@
     offersBrowser,
     offersBinary,
     usesServer,
-    chatInvitation,
     readChatInvitation,
     modeNames,
     sharePackage,
@@ -121,17 +123,17 @@
       } else if (filter === "share-link") {
         const destination = readLink(selected);
         const match = library.installed.find((r) => r.app.id === destination?.id && readLink(selected, r.app));
-        if (!match || !destination) return;
+        if (!match || !destination || !mayShare(match)) return;
         void show("Share app");
         choose(match);
         [route, itemId = ""] = destination.path.split("/");
-        share(ownedBinding ? "client" : "copy");
+        share(forwarding ? forwarding : ownedBinding ? "client" : "copy");
       } else if (filter === "share") {
         void show("Share app");
         thread = selected;
       } else {
         const entry = readChatInvitation(selected);
-        if (entry) {
+        if (entry && (!entry.audience || chatDialog?.filter === "install")) {
           void show("Install app");
           review(entry);
         }
@@ -151,7 +153,7 @@
         invitation.link = appLink(record.app, route, itemId);
         if (!invitation.link) throw Error("Use letters, numbers, dashes or underscores in the item ID.");
       }
-      return { invitation, message: chatInvitation(invitation) };
+      return { invitation };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e) };
     }
@@ -159,6 +161,9 @@
   const invitation = $derived(packagePreview?.invitation);
   const output = $derived(invitation ? JSON.stringify(invitation) : "");
   const record = $derived(library.installed.find((entry) => entry.app.id === selected));
+  const forwarding = $derived(
+    record && (record.source === "client" || record.source === "hosted") ? record.source : undefined
+  );
   const servers = $derived(
     resources.filter(
       (r) => r.page === "sites" && (r.filter === "Hosted" || (r.site && r.node && app.isMyDevice(r.node.id)))
@@ -258,7 +263,7 @@
     await tick();
     dialog?.showModal();
   }
-  function review({ link: destination, ...entry }: AppReview) {
+  function review({ link: destination, audience: _audience, ...entry }: AppReview) {
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
@@ -374,7 +379,8 @@
     route = itemId = problem = server = "";
   }
   function share(type: Share) {
-    if (!record || (type !== "copy" && !ownedBinding)) return;
+    if (!record || !mayShare(record) || (forwarding ? type !== forwarding : type !== "copy" && !ownedBinding))
+      return;
     delivery = type;
     dialog?.scrollTo(0, 0);
     problem = "";
@@ -427,7 +433,7 @@
     ...userApps.map((item) => ({
       key: memberKey(item.userApp!),
       title: item.title,
-      icon: item.userApp!.app.client?.kind ?? item.userApp!.app.view,
+      icon: appIcon(item.userApp!.app),
       detail: item.status,
       run: () => go(item, true),
     })),
@@ -495,15 +501,22 @@
     {#if incoming}
       {@const def = incoming.app}
       <div class="identity">
-        <AppIcon id={def.client?.kind ?? def.view} size={46} />
+        <AppIcon id={appIcon(def)} size={46} />
         <div>
           <h3>{def.name}</h3>
+          <small class="visibility"
+            >{visibilityLabel(def)} · {def.visibility === "public"
+              ? "Recipients can share this app."
+              : creating
+                ? "Only your fleet can invite others."
+                : "You can’t share this app again."}</small
+          >
           {#if creating}
             <small
               >{def.client
                 ? clientTitle(def.client)
                 : def.view === "room"
-                  ? "Public chat room"
+                  ? "Chat room"
                   : def.view === "service"
                     ? "Service client"
                     : app.fleetNetworkId
@@ -605,7 +618,7 @@
                   >{c.app.client?.url ??
                     c.app.client?.program ??
                     c.app.signal ??
-                    (c.app.view === "room" ? "Public chat room" : "Checklist")} · Separate permissions</small
+                    (c.app.view === "room" ? "Chat room" : "Checklist")} · Separate permissions</small
                 >
               {/each}
             {/if}
@@ -746,14 +759,14 @@
       </p>{/if}
     {#each userApps as item (item.key)}
       <button class="choice" onclick={() => choose(item.userApp!)}>
-        <AppIcon id={item.userApp!.app.client?.kind ?? item.userApp!.app.view} size={36} /><span
-          >{item.title}<small>{item.detail}</small></span
+        <AppIcon id={appIcon(item.userApp!.app)} size={36} /><span
+          >{item.title}<small>{visibilityLabel(item.userApp!.app)} · {item.detail}</small></span
         ><Icon name="next" />
       </button>
     {/each}
   {:else}
     {@const def = record.app}
-    {@const canPublish = record.source === "own" || record.source === "copy"}
+    {@const canConfigure = record.source === "own" || record.source === "copy"}
     <button
       class="btn small"
       disabled={busy}
@@ -768,7 +781,19 @@
       }}>← {delivery ? "Sharing options" : "All apps"}</button
     >
     {#if !delivery}
-      <h3>{def.name}</h3>
+      <div class="identity">
+        <AppIcon id={appIcon(def)} size={44} />
+        <div>
+          <h3>{def.name}</h3>
+          <small class="visibility"
+            >{visibilityLabel(def)} · {def.visibility === "public"
+              ? "Anyone can share the app. Services and files keep their access rules."
+              : mayShare(record)
+                ? "Share with a fleet in Chat. They can’t pass it on."
+                : "Only the creator can share this app."}</small
+          >
+        </div>
+      </div>
       <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
       {#if screen === "Share app"}
         <details class="limits"><summary>App details & privacy</summary>{@render access(record)}</details>
@@ -777,7 +802,15 @@
       {/if}
     {/if}
     {#if screen === "Share app"}
-      {#if !canPublish}<p>Ask the server owner to share this app.</p>
+      {#if !mayShare(record)}<p>
+          This private invitation stays with your fleet. Ask the creator to invite someone else.
+        </p>
+      {:else if !delivery && forwarding}
+        <button class="choice" onclick={() => share(forwarding!)}
+          ><Icon name="sharing" /><span
+            >Share public app<small>Keep the original connection. The host manages access.</small></span
+          ></button
+        >
       {:else if !delivery}
         {#if ownedBinding}
           {#if record.binding && (!def.client || offersBrowser(record))}<button
@@ -803,13 +836,15 @@
       {:else}
         <fieldset disabled={busy}>
           <p>
-            {delivery === "copy"
-              ? "Independent copy"
-              : delivery === "hosted"
-                ? "Use my hosted app"
-                : record.binding
-                  ? "Install the client, use my server"
-                  : "Install with my folder"}
+            {forwarding
+              ? "Forward public invitation"
+              : delivery === "copy"
+                ? "Independent copy"
+                : delivery === "hosted"
+                  ? "Use my hosted app"
+                  : record.binding
+                    ? "Install the client, use my server"
+                    : "Install with my folder"}
           </p>
           {#if def.client?.routes}
             <div class="route">
@@ -825,37 +860,33 @@
             </div>
           {/if}
           {#if packagePreview?.error}<p role="alert">{packagePreview.error}</p>
-          {:else if invitation && packagePreview?.message}
-            <SendApp
-              message={packagePreview.message}
-              {record}
-              {invitation}
-              {thread}
-              bind:busy
-              sent={() => dialog?.close()}
-            />
+          {:else if invitation}
+            <SendApp message={output} {record} {invitation} {thread} bind:busy sent={() => dialog?.close()} />
             <details class="limits">
               <summary>Invitation & privacy</summary>
               <small>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small>
               {@render access(record)}
-              <label>Invitation<textarea readonly rows="4" value={output}></textarea></label>
+              {#if def.visibility === "public"}<label
+                  >Invitation<textarea readonly rows="4" value={output}></textarea></label
+                >{/if}
             </details>
             <div class="actions">
-              <button
-                class="btn small"
-                onclick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(output);
-                    app.toast("ok", "Invitation copied");
-                  } catch {
-                    problem = "Select and copy the invitation above.";
-                  }
-                }}>Copy invitation</button
-              >
-              {#if invitation?.binding}
+              {#if def.visibility === "public"}<button
+                  class="btn small"
+                  onclick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(output);
+                      app.toast("ok", "Invitation copied");
+                    } catch {
+                      problem = "Select and copy the invitation above.";
+                    }
+                  }}>Copy invitation</button
+                >
+              {/if}
+              {#if !forwarding && invitation?.binding}
                 <button class="btn small" onclick={() => reviewSharing("service")}>Review Sharing</button>
               {/if}
-              {#if invitation.folder}
+              {#if !forwarding && invitation.folder}
                 <button class="btn small" onclick={() => reviewSharing("folder")}>Review folder share</button>
               {/if}
             </div>
@@ -885,7 +916,7 @@
           </div>
         {/if}
         {#if record.binding}<p>Server {record.binding.host} · {record.binding.site}</p>{/if}
-        {#if usesServer(def) && canPublish}
+        {#if usesServer(def) && canConfigure}
           {@render chooseServer()}
           <button
             class="btn"
@@ -894,7 +925,7 @@
           >
         {/if}
       {/if}
-      {#if def.setup && setupNeedsRefs(def) && canPublish}
+      {#if def.setup && setupNeedsRefs(def) && canConfigure}
         <h3>Launch connections</h3>
         {#each def.setup.services as slot, i}
           <label
@@ -916,7 +947,7 @@
           >Save connections</button
         >
       {/if}
-      {#if def.client && canPublish}
+      {#if def.client && canConfigure}
         {@render chooseFolder()}
         <button
           class="btn"
@@ -993,6 +1024,10 @@
 {/snippet}
 
 <style>
+  .visibility {
+    color: var(--ink-soft);
+    line-height: 1.45;
+  }
   dialog.delivering {
     max-height: 94dvh;
   }

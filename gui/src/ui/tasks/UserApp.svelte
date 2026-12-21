@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appIcon } from "../../fleet-apps";
   import { onDestroy, untrack, type Snippet } from "svelte";
   import type { AppSurface } from "../../app-host";
   import type { Installation } from "../../fleet-apps";
@@ -78,7 +79,7 @@
 
 <div class="work">
   <header>
-    <AppIcon id={def.view} size={42} />
+    <AppIcon id={appIcon(def)} size={42} />
     <div>
       <h1>{def.name}</h1>
       <small>{def.description}</small>

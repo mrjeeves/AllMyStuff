@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appIcon } from "../../fleet-apps";
   // AMS owns the review and the ledger. The view only sees the capabilities
   // allowed for this installation on the current device.
   import { onMount, untrack } from "svelte";
@@ -112,7 +113,7 @@
 {#if needed && !permitted(needed)}
   <div class="gate">
     <div class="intro">
-      <AppIcon id={def.view} size={42} />
+      <AppIcon id={appIcon(def)} size={42} />
       <h2>{def.name}</h2>
       {@render settings()}
     </div>

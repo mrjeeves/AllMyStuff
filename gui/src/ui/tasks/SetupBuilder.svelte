@@ -1,12 +1,13 @@
 <script lang="ts">
   import type { Item } from "./catalog";
   import { app, canonicalNodeId } from "../../store.svelte";
-  import { usesServer, type Installation, type Setup, type Attachments } from "../../fleet-apps";
+  import { canBundle, type Visibility, type Installation, type Setup, type Attachments } from "../../fleet-apps";
   import { sharedFolders } from "../../app-folders";
   import AppHelp from "./AppHelp.svelte";
   let {
     servers,
     installed,
+    visibility,
     connected,
     primary,
     folder,
@@ -16,6 +17,7 @@
   }: {
     servers: Item[];
     installed: Installation[];
+    visibility: Visibility;
     connected: boolean;
     primary?: Installation["binding"];
     folder?: Installation["folder"];
@@ -35,11 +37,7 @@
       .filter((s) => s.ref.host !== primary?.host || s.ref.site !== primary?.site)
   );
   const drives = $derived(sharedFolders().filter((d) => d.ref.host !== folder?.host || d.ref.id !== folder?.id));
-  const apps = $derived(
-    installed.filter(
-      (r) => !r.app.setup && !usesServer(r.app) && !r.folder && r.source !== "hosted" && r.source !== "client"
-    )
-  );
+  const apps = $derived(installed.filter((r) => canBundle(r, visibility)));
   const key = (ref: { host: string; site: string } | { host: string; id: string }) =>
     ref.host + ":" + ("site" in ref ? ref.site : ref.id);
   let launch = $state<Setup["launch"]>("client"),
@@ -147,7 +145,11 @@
         </div>
       {/each}
     {/each}
-    {#if others.length}<small>Include standalone app definitions. Their permissions stay separate.</small>{/if}
+    {#if others.length}<small
+        >{visibility === "public"
+          ? "Only public standalone apps can be included."
+          : "Private apps from other fleets can’t be included."} Each app keeps separate permissions.</small
+      >{/if}
     <AppHelp
       label="the launch method"
       tip="Use the selected client, give instructions for another program, open a companion’s declared link, or let the primary HTTP service recommend a supported action. No commands or local paths."

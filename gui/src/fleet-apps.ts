@@ -24,7 +24,66 @@ export type Setup = {
   apps: { app: Definition; optional: boolean }[];
 };
 export type Attachments = { services: Binding[]; drives: FolderRef[] };
+export type Visibility = "private" | "public";
+export type Audience = { from: string; to: string };
+
+// Keep artwork local and inert. Packages supply only the two catalog keys.
+export const symbols = {
+  film: "Film",
+  music: "Music",
+  camera: "Camera",
+  picture: "Photo",
+  brush: "Paint",
+  game: "Game",
+  sites: "Globe",
+  server: "Server",
+  files: "Folder",
+  terminal: "Terminal",
+  code: "Code",
+  mesh: "Network",
+  rooms: "Chat",
+  people: "People",
+  list: "List",
+  calendar: "Calendar",
+  book: "Book",
+  bolt: "Lightning",
+  home: "Home",
+  cube: "Box",
+  performance: "Pulse",
+  agents: "Sparkles",
+  settings: "Gear",
+  lock: "Lock",
+};
+export const colors = {
+  indigo: ["#8987ff", "#4731b8"],
+  ocean: ["#4cbcf9", "#1758c7"],
+  lagoon: ["#28d5be", "#037b86"],
+  leaf: ["#64cf8a", "#0b7e51"],
+  sunset: ["#ffb752", "#dc4d16"],
+  berry: ["#ff6d97", "#cc1756"],
+  orchid: ["#d986fa", "#8633bd"],
+  graphite: ["#73768c", "#272c41"],
+};
+export function iconStyle(key: string) {
+  const [symbol, color, ...rest] = key.split(":");
+  if (rest.length || !Object.hasOwn(symbols, symbol) || !Object.hasOwn(colors, color)) return;
+  const [light, dark] = colors[color as keyof typeof colors];
+  return { symbol, background: "linear-gradient(145deg," + light + "," + dark + ")" };
+}
+export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? def.view;
+export const visibilityLabel = (def: Definition) => (def.visibility === "public" ? "Public" : "Private");
+export const mayShare = (record: Installation) => record.source === "own" || record.app.visibility === "public";
+export const canBundle = (record: Installation, visibility: Visibility) =>
+  mayShare(record) &&
+  (visibility === "private" || record.app.visibility === "public") &&
+  !record.app.setup &&
+  !usesServer(record.app) &&
+  !record.folder &&
+  record.source !== "hosted" &&
+  record.source !== "client";
 export type Definition = {
+  visibility?: Visibility;
+  icon?: string;
   setup?: Setup;
   format: "ams.app/v1";
   id: string;
@@ -292,7 +351,12 @@ export function readApp(raw: unknown): Definition {
     "signal",
     "stun",
     "setup",
+    "visibility",
+    "icon",
   ]);
+  if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private")
+    return invalid("visibility");
+  if (a.icon !== undefined && (typeof a.icon !== "string" || !iconStyle(a.icon))) return invalid("icon");
   const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
   for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
   const id = label(a.id, 80, "id");
@@ -342,6 +406,9 @@ export function readApp(raw: unknown): Definition {
     (!signal || view !== "room" || !/^stun:[a-z0-9.-]+:3478$/i.test(stun) || !publicHost(stun.split(":")[1]))
   )
     return invalid("STUN address");
+  const setup = a.setup === undefined ? undefined : readSetup(a.setup, id, client, view);
+  if (a.visibility === "public" && setup?.apps.some((c) => c.app.visibility !== "public"))
+    return invalid("companion. A public app can only include public apps.");
   const publisher = label(a.publisher, 80, "publisher", true);
   const version = label(a.version ?? "1.0.0", 40, "version");
   if (!/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i.test(version)) return invalid("version");
@@ -356,7 +423,9 @@ export function readApp(raw: unknown): Definition {
     desktop,
     view,
     client,
-    ...(a.setup !== undefined ? { setup: readSetup(a.setup, id, client, view) } : {}),
+    ...(setup ? { setup } : {}),
+    ...(a.visibility ? { visibility: a.visibility } : {}),
+    ...(a.icon ? { icon: a.icon } : {}),
     signal,
     stun,
     overview: {
@@ -468,7 +537,9 @@ export function readInstallation(raw: unknown): Installation {
   };
 }
 export function sharePackage(record: Installation, type: Share): Invitation {
-  if (record.source === "hosted" || record.source === "client") throw Error("Ask the host to share this app.");
+  if (!mayShare(record)) throw Error("Only the creator can share a private app.");
+  if ((record.source === "hosted" || record.source === "client") && type !== record.source)
+    throw Error("Forward this public app with its original connection.");
   if (type === "copy") return { format: "ams.invite/v1", type, app: record.app };
   if (type === "hosted" && record.app.client && !offersBrowser(record))
     throw Error("This app requires an installed client.");
@@ -494,41 +565,60 @@ export function sharePackage(record: Installation, type: Share): Invitation {
 }
 // One ordinary encrypted Chat message. Invitations without a link retain the original wire format.
 // No link handler is registered with the OS. Opening the card only starts review.
-export function chatInvitation(invite: Invitation) {
-  const json = JSON.stringify(invite);
-  parsePackage(json);
+export function chatInvitation(invite: Invitation, audience?: Audience) {
+  if (invite.app.visibility !== "public" && !audience) throw Error("Choose a fleet for this private invitation.");
+  const json = JSON.stringify({ ...invite, audience });
+  parsePackageBody(json, true);
   return "AMS app · " + invite.app.name + "\n" + json;
 }
 export function readChatInvitation(message: string) {
   if (!message.startsWith("AMS app · ")) return;
   try {
-    const entry = parsePackage(message);
-    if (entry.source !== "own") return entry;
+    return parseCard(message, true);
   } catch {
-    /* Leave malformed messages as regular text. */
+    return undefined;
   }
-  return undefined;
 }
-// A destination belongs to this message, never to the fleet installation.
-export type AppReview = Installation & { link?: string };
+export function audienceMatches(card: AppReview, author: string, mine: Set<string>, group: boolean) {
+  if (!card.audience) return true; // Public cards and previously delivered legacy cards.
+  const { from, to } = card.audience;
+  return !group && from === author && (mine.has(to) || mine.has(from));
+}
+export function privateCard(text: string) {
+  const card = readChatInvitation(text);
+  return !!card && card.app.visibility !== "public";
+}
+// A destination and the intended audience belong to the message only.
+export type AppReview = Installation & { link?: string; audience?: Audience };
+function parseCard(text: string, chat: boolean) {
+  const split = text.indexOf("\n");
+  if (split < 0 || split > 60) return invalid("invitation");
+  const entry = parsePackageBody(text.slice(split + 1), chat, true);
+  if (entry.source === "own" || text.slice(10, split) !== entry.app.name) return invalid("invitation");
+  return entry;
+}
 export function parsePackage(text: string): AppReview {
-  if (text.startsWith("AMS app · ")) {
-    const split = text.indexOf("\n");
-    if (split < 0 || split > 60) return invalid("invitation");
-    const entry = parsePackageBody(text.slice(split + 1));
-    if (entry.source === "own" || text.slice(10, split) !== entry.app.name) return invalid("invitation");
-    return entry;
-  }
-  return parsePackageBody(text);
+  return text.startsWith("AMS app · ") ? parseCard(text, false) : parsePackageBody(text, false);
 }
-function parsePackageBody(text: string): AppReview {
+function parsePackageBody(text: string, chat: boolean, card = false): AppReview {
   if (new TextEncoder().encode(text).length > maxPackage) throw Error("The app definition exceeds 6 KiB.");
   const raw = JSON.parse(text);
   const invite =
     raw?.format === "ams.invite/v1"
-      ? fields(raw, ["format", "type", "app", "binding", "folder", "link", "attachments"])
+      ? fields(raw, ["format", "type", "app", "binding", "folder", "link", "attachments", "audience"])
       : null;
+  if (card && !invite) return invalid("invitation");
   const app = readApp(invite ? invite.app : raw);
+  let audience: Audience | undefined;
+  if (invite && (invite.audience !== undefined || app.visibility === "private")) {
+    if (!chat || app.visibility === "public")
+      return invalid("invitation. Open the private card in its original Chat.");
+    const ids = fields(invite.audience, ["from", "to"]);
+    const from = label(ids.from, 256, "sender"),
+      to = label(ids.to, 256, "recipient");
+    if (![from, to].every((v) => /^[a-zA-Z0-9_-]+$/.test(v))) return invalid("audience");
+    audience = { from, to };
+  }
   if (invite && !(["hosted", "client", "copy"] as unknown[]).includes(invite.type)) return invalid("invitation");
   if (
     invite?.type === "copy" &&
@@ -537,15 +627,16 @@ function parsePackageBody(text: string): AppReview {
     return invalid("copy includes a server or folder");
   const record = readInstallation({
     app,
-    source: invite ? invite.type : "own",
+    source: invite ? invite.type : "copy",
     binding: invite?.binding,
     folder: invite?.folder,
     attachments: invite?.attachments,
     mode: app.network.preferred ?? app.network.supported[0],
   });
-  if (invite?.link === undefined) return record;
+  const result = audience ? { ...record, audience } : record;
+  if (invite?.link === undefined) return result;
   if (typeof invite.link !== "string" || !readLink(invite.link, app)) return invalid("destination");
-  return { ...record, link: invite.link };
+  return { ...result, link: invite.link };
 }
 
 // Both records have already been normalized by the decoder. The recipient's

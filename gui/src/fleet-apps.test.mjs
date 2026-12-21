@@ -6,6 +6,12 @@ import { WebSocket } from "ws";
 import { serve } from "../examples/app-rooms/server.mjs";
 import {
   appLink,
+  mayShare,
+  canBundle,
+  appIcon,
+  audienceMatches,
+  privateCard,
+  visibilityLabel,
   allRefs,
   launchSuggestion,
   companionState,
@@ -24,7 +30,7 @@ import {
   modes,
 } from "./fleet-apps.ts";
 
-const app = { format: "ams.app/v1", id: "studio.notes", name: "Notes", view: "checklist" };
+const app = { format: "ams.app/v1", visibility: "public", id: "studio.notes", name: "Notes", view: "checklist" };
 test("Resolve Studio installs as a portable recipe with no device bindings or program paths", () => {
   const example = parsePackage(
     readFileSync(new URL("../examples/Resolve-Studio.amsapp", import.meta.url), "utf8")
@@ -47,6 +53,66 @@ const web = { kind: "browser", server: false, url: "https://studio.example.org/s
 const dual = { kind: "binary", server: true, alternative: true, program: "Clock", routes: ["cue", "show"] };
 const connection = (client) => ({ ...app, view: "connection", client });
 const folder = { host: "device", id: "f12" };
+test("private invitations stay in the intended Chat and never become redistributable copies", () => {
+  const definition = { ...app, visibility: "private", icon: "film:indigo" };
+  const owner = readInstallation({ app: definition, source: "own", mode: "hubs" });
+  const invite = sharePackage(owner, "copy");
+  assert.throws(() => chatInvitation(invite));
+  assert.throws(() => parse(invite));
+  const text = chatInvitation(invite, { from: "studio", to: "alex" });
+  const card = readChatInvitation(text);
+  assert.ok(privateCard(text));
+  assert.equal(appIcon(card.app), "film:indigo");
+  assert.ok(audienceMatches(card, "studio", new Set(["alex"]), false));
+  assert.ok(!audienceMatches(card, "studio", new Set(["eve"]), false));
+  assert.ok(!audienceMatches(card, "alex", new Set(["alex"]), false));
+  assert.ok(!audienceMatches(card, "studio", new Set(["alex"]), true));
+  assert.throws(() => parsePackage(text));
+  assert.equal(readChatInvitation("AMS app · Notes\n" + JSON.stringify(definition)), undefined);
+  for (const received of [card, parse(definition), parse({ ...definition, visibility: undefined })]) {
+    assert.equal(mayShare(received), false);
+    assert.equal(visibilityLabel(received.app), "Private");
+    assert.throws(() => sharePackage(received, "copy"));
+    assert.ok(!canBundle(received, "private"));
+  }
+  assert.ok(canBundle(owner, "private"));
+  assert.ok(!canBundle(owner, "public"));
+  assert.throws(() =>
+    readApp({
+      ...connection(web),
+      id: "web",
+      setup: { launch: "client", services: [], drives: [], apps: [{ app: definition, optional: true }] },
+    })
+  );
+});
+test("public apps forward their original connection and only accept local artwork", () => {
+  const owned = readInstallation({
+    app: { ...connection(dual), icon: "music:ocean" },
+    source: "own",
+    mode: "hubs",
+    binding,
+  });
+  for (const kind of ["client", "hosted", "copy"]) {
+    const invite = sharePackage(owned, kind);
+    const installed = parse(invite);
+    assert.ok(mayShare(installed));
+    assert.deepEqual(sharePackage(installed, kind), invite);
+    assert.equal(privateCard(chatInvitation(invite)), false);
+    assert.throws(() => chatInvitation(invite, { from: "host", to: "alex" }));
+    if (kind !== "copy") assert.throws(() => sharePackage(installed, kind === "hosted" ? "client" : "hosted"));
+  }
+  for (const icon of [
+    "rooms",
+    "film:url(https://example.org)",
+    "__proto__:indigo",
+    "film:__proto__",
+    "film:berry:extra",
+    null,
+    {},
+  ])
+    assert.throws(() => readApp({ ...app, icon }));
+  assert.throws(() => readApp({ ...app, visibility: "listed" }));
+});
 const clock = readInstallation({ app: connection(dual), source: "own", mode: "hubs", binding, folder });
 
 test("Resolve-style integrations keep installers, bindings and launcher suggestions separate", () => {

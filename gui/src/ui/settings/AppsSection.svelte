@@ -4,6 +4,8 @@
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import { canEmbedWebApp, mapKey } from "../../user-app-launch";
   import {
+    appIcon,
+    visibilityLabel,
     clientTitle,
     offersBrowser,
     offersBinary,
@@ -92,7 +94,7 @@
   <AppPermissionsSection />
 {:else if record || builtin}
   <div class="identity">
-    <AppIcon id={record?.app.view ?? builtin!} size={54} />
+    <AppIcon id={record ? appIcon(record.app) : builtin!} size={54} />
     <div>
       <h2>{record?.app.name ?? pages[builtin!]}</h2>
       <small>{record ? record.app.id + " · v" + record.app.version : "Built into AllMyStuff"}</small>
@@ -263,6 +265,13 @@
         >
       {/if}
     {/if}
+    <p>
+      {visibilityLabel(record.app)} · {record.app.visibility === "public"
+        ? "Anyone can share this app."
+        : record.source === "own"
+          ? "Only your fleet can share it."
+          : "Only the creator can share it."}
+    </p>
     <p>{appAccess(record).join(" · ")}</p>
   {/if}
   {#if problem || permissions.error || appOptions.error}<p role="alert">
@@ -283,8 +292,8 @@
       {@render entry(
         appKey(entryRecord.app.id),
         entryRecord.app.name,
-        entryRecord.app.view,
-        entryRecord.app.description
+        appIcon(entryRecord.app),
+        visibilityLabel(entryRecord.app) + " · " + entryRecord.app.description
       )}
     {:else}
       <div class="row">

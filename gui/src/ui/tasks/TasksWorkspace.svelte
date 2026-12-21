@@ -4,7 +4,7 @@
   import {appOptions} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { appKey, clientTitle } from "../../fleet-apps";
+  import { privateCard,appKey, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
@@ -97,7 +97,7 @@
     const key = subject(record, app.localId, app.fleetNetworkId);
     const mapOnOpen = !app.browserWorkspace && !!record.instance && !!record.binding && !app.isMe(record.binding.host) && appOptions.get(mapKey(record),"map",false);
     const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow", mapOnOpen,library.installed);
-    const status = issue ?? (def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
+    const status = issue ?? (def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Chat room"
       : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server")));
     const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (issue || def.view === "checklist" && remaining > 0) ? status : undefined;
     return { key:appKey(def.id), title:def.name, icon:"apps", kind:"Apps", filter:"", page:"userApp",
@@ -114,7 +114,7 @@
   let chat = $state<ReturnType<typeof ChatTask>>();
   let chatDialog = $state<{filter: string; selected: string}>();
   function chatApp(filter:string, selected:string) {
-    if (standalone) app.openTask("apps",filter,selected);
+    if (standalone && !(filter==="install" && privateCard(selected))) app.openTask("apps",filter,selected);
     else chatDialog = {filter,selected};
   }
   $effect(() => { if (page !== "rooms") chatDialog = undefined; });

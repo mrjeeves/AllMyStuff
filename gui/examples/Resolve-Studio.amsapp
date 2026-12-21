@@ -35,7 +35,8 @@
           "format": "ams.app/v1",
           "id": "project.notes",
           "name": "Project notes",
-          "view": "checklist"
+          "view": "checklist",
+          "visibility": "private"
         },
         "optional": false
       },
@@ -44,10 +45,13 @@
           "format": "ams.app/v1",
           "id": "studio.chat",
           "name": "Studio Chat",
-          "view": "room"
+          "view": "room",
+          "visibility": "private"
         },
         "optional": true
       }
     ]
-  }
+  },
+  "visibility": "private",
+  "icon": "film:indigo"
 }

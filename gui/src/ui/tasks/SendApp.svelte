@@ -5,7 +5,7 @@
   import { address } from "../../chat";
   import { isTauri } from "../../tauri";
   import { sharePackage, chatInvitation, type Invitation, type Installation } from "../../fleet-apps";
-  import { planAppShare, grantAppShare } from "../../app-sharing";
+  import { planAppShare, grantAppShare, privateAudience } from "../../app-sharing";
   import Icon from "./Icon.svelte";
   let {
     message,
@@ -34,9 +34,23 @@
       (t) => !t.inactive && (!t.unavailable || t.viaFleet) && inbox.prefs[t.key]?.block !== "1"
     )
   );
+  const privateApp = $derived(!!invitation && invitation.app.visibility !== "public");
+  const forwarding = $derived(record?.source === "hosted" || record?.source === "client");
   const recipient = $derived(rows.find((t) => t.key === (thread || choice)));
+  const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
+  const outbound = $derived.by(() => {
+    if (!invitation) return { text: message };
+    if (privateApp && !audience) return {};
+    try {
+      return { text: chatInvitation(invitation, audience) };
+    } catch (e) {
+      return { error: String(e) };
+    }
+  });
   const review = $derived.by(() => {
     if (
+      forwarding ||
+      !outbound.text ||
       !record ||
       !invitation ||
       !recipient ||
@@ -46,7 +60,7 @@
       return;
     try {
       const plan = planAppShare(record, invitation.type, recipient);
-      return { plan, stamp: JSON.stringify([message, record.instance, plan]) };
+      return { plan, stamp: JSON.stringify([outbound.text, record.instance, plan]) };
     } catch (e) {
       return { reason: e instanceof Error ? e.message : String(e) };
     }
@@ -56,18 +70,20 @@
     if (approval && !grant) approval = "";
   });
   async function send() {
-    if (!recipient || busy || !message) return;
+    if (!recipient || busy || !outbound.text) return;
     const row = recipient,
-      text = message,
+      text = outbound.text,
       instance = record?.instance;
     const plan = grant ? review?.plan : undefined;
     const valid = () =>
       alive &&
-      text === message &&
+      text === outbound.text &&
       row.key === recipient?.key &&
       instance === record?.instance &&
       (!invitation ||
-        (record && text === chatInvitation({ ...sharePackage(record, invitation.type), link: invitation.link })));
+        (record &&
+          text ===
+            chatInvitation({ ...sharePackage(record, invitation.type), link: invitation.link }, audience)));
     busy = true;
     error = "";
     try {
@@ -109,7 +125,17 @@
       {/each}
     </select>
   {/if}
-  {#if review?.plan}
+  {#if privateApp && !audience}
+    <small
+      >{recipient
+        ? "Private apps need a verified fleet chat. Select one fleet instead of a group."
+        : "Choose a fleet to receive this private app. Only your fleet can send invitations."}</small
+    >
+  {:else if outbound.error}<small role="alert">{outbound.error}</small>
+  {:else if forwarding}<small
+      >Public app · This passes on the original invitation. Only the host can grant access.</small
+    >
+  {:else if review?.plan}
     {@const plan = review.plan}
     <div class="scopes">
       <strong>Fleet access · {plan.fleet}</strong>
@@ -144,7 +170,7 @@
     <small>Choose a fleet chat to review access. Copying the invitation grants nothing.</small>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  <button class="btn primary" disabled={busy || !recipient || !message} onclick={send}
+  <button class="btn primary" disabled={busy || !recipient || !outbound.text} onclick={send}
     ><Icon name="rooms" size={16} />{busy
       ? "Sending…"
       : grant

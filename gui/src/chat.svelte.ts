@@ -1,3 +1,4 @@
+import { readChatInvitation,privateCard } from "./fleet-apps";
 import { ChatActivity } from "./chat-activity";
 import { app, canonicalNodeId } from "./store.svelte";
 import { isAppNode } from "./types";
@@ -178,7 +179,7 @@ class Inbox {
       }
       for (const line of incoming) {
         if(this.quiet(line.thread) || line.seen || line.withdrawn || line.deleted)continue;
-        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:line.text, at:line.at,
+        if (!app.appWindow) notify({kind:"chat", id:line.id, thread:line.thread, text:readChatInvitation(line.text)?.app.name ?? line.text, at:line.at,
           sender:line.name + (line.device ? " · " + line.device : ""), context:line.group?.title});
       }
       if(this.selected) await this.load();
@@ -191,6 +192,7 @@ class Inbox {
   }
 
   async change(thread:string,kind:string,value:string,id?:string,ids?:string[]){
+    if(kind==="edit" && privateCard(value))throw Error("Use Share app to send a private invitation.");
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to sync encrypted changes.");
     if(!this.supportsChanges)throw Error("Update the AMS node to use Chat actions.");
     await request({action:"change",thread,kind,value,id,ids});
@@ -326,6 +328,14 @@ class Inbox {
   async send(params:{card?:ResourceCard;reply?:string;thread?:string;fleets?:string[];title?:string},text:string,file?:PendingAttachment) {
     if(new TextEncoder().encode(text).length>8192)throw Error("Message too long. Keep it under 8 KiB.");
     let thread=params.thread;
+    const card=readChatInvitation(text);
+    if (card && card.app.visibility!=="public"){
+      const row=this.threads.find(t=>t.key===thread);
+      const target=card.audience;
+      if(!target || target.from!==this.me || !row ||
+        !(row.key==="own" ? target.to===this.me : row.kind==="fleet" && row.peers.some(p=>p.id===target.to)))
+        throw Error("Private apps can only be sent by the creator to the selected fleet.");
+    }
     if(isTauri() && !this.encryptedChat)throw Error("Update the AMS node to send encrypted messages.");
     if(file && !connected()) throw Error("Attachments require the desktop app.");
     if(connected())thread=await request<string>({action:"send",...params,text,file});

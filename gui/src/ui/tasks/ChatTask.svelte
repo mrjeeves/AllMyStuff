@@ -2,7 +2,8 @@
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
-  import {readChatInvitation,readLink,sameInvitation} from "../../fleet-apps";
+  import AppIcon from "./AppIcon.svelte";
+  import {readChatInvitation,readLink,sameInvitation,appIcon,visibilityLabel,audienceMatches} from "../../fleet-apps";
   import type {AppLibrary} from "../../app-library.svelte";
   let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
@@ -523,7 +524,7 @@
         {#each hits as hit (hit.id)}
           <button class="hit" onclick={()=>jump(hit.id,hit.thread)}>
             <strong>{inbox.threads.find(t=>t.key===hit.thread)?.title??hit.name}</strong>
-            <small>{stamp(hit.at)}</small><span>{hit.text}</span>
+            <small>{stamp(hit.at)}</small><span>{readChatInvitation(hit.text)?.app.name ?? hit.text}</span>
           </button>
         {:else}<p class="hint">{searching?"Searching…":filter==="Saved"?"Pin messages to find them here.":"No matching messages"}</p>{/each}
         {#if moreHits}<button class="btn small" disabled={searching} onclick={()=>search(query.trim(),filter==="Saved",within,searchSeq,hits.at(-1)?.seq)}>More results</button>{/if}
@@ -591,7 +592,7 @@
                   {#if m.reply && !m.deleted}
                     <button class="quote" disabled={!m.quote} onclick={()=>jump(m.reply)}>
                       <strong>{m.quote ? app.isMe(m.quote.author)?"You":m.quote.name:"Original unavailable"}</strong>
-                      <span>{m.quote?.text??""}</span>
+                      <span>{readChatInvitation(m.quote?.text??"")?.app.name ?? m.quote?.text??""}</span>
                     </button>
                   {/if}
                   {#if invite}
@@ -617,13 +618,15 @@
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
                     {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
                     <div class="invitation">
-                      <Icon name="apps" size={22}/>
-                      <div><strong>{entry.app.name}</strong>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
-                      <button class="btn small" onclick={()=>{
+                      <AppIcon id={appIcon(entry.app)} size={38}/>
+                      <div><strong>{entry.app.name}</strong><small>{visibilityLabel(entry.app)} · {entry.app.visibility==="public"?"Can be shared":"Only the creator can share"}</small>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
+                      {#if !audienceMatches(entry,m.author,inbox.ownDevices,current.kind==="group")}
+                        <small>Ask the creator to invite your fleet directly.</small>
+                      {:else}<button class="btn small" onclick={()=>{
                         if(matches && currentApp && library.installed.includes(currentApp)) {
                           openChatApp(entry.app.id,entry.link);
                         } else chatApp("install",m.text);
-                      }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>
+                      }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>{/if}
                     </div>
                   {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
@@ -662,7 +665,7 @@
       <footer bind:this={composer}>
         {#if replying || editing}
           <div class="context"><strong>{editing?"Editing message":"Replying to "+(app.isMe(replying!.author)?"yourself":replying?.name)}</strong>
-            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{(editing??replying)?.text}</span></div>
+            <button aria-label="Cancel message action" onclick={resetComposer}>×</button><span>{readChatInvitation((editing??replying)?.text??"")?.app.name ?? (editing??replying)?.text}</span></div>
         {/if}
         {#if space}
           <div class="space" role="alert">

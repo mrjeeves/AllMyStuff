@@ -21,6 +21,40 @@ An existing custom layout keeps its groups.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
 
+## Public and Private apps
+
+Choose **Private** or **Public** first, then choose the client and its
+connections. This choice controls who can share the app. A chat room can
+still meet people outside your fleet even when its invitation is private.
+
+| Distribution | Who can pass it on | Typical use |
+| --- | --- | --- |
+| **Private** (default) | The creating fleet invites one fleet at a time in Chat. Recipients cannot forward, export, send a link from the app or bundle it in another app. | A studio’s Resolve database and media |
+| **Public** | Recipients can share again. A hosted app or connected client retains its original host and resource references. | A common local program or an online service prepared for new users |
+
+**Public** never publishes a port or grants access. The host still controls
+each service and folder. Plan authentication, capacity and request limits
+before distributing a server-backed app widely. AMS does not provision a
+load balancer. A public app may only bundle public companions.
+
+Click the icon beside **App name**. Choose a symbol and color, then **Done**.
+**Reset** restores the client or template icon. Artwork travels with the
+definition as a catalog key, for example `"icon":"film:indigo"`, with no
+download or script. Definitions use `"visibility":"private"` or
+`"visibility":"public"`. Unmarked apps keep their existing installation
+and permission records and follow the private sharing rules.
+
+Open a new private invitation from its original Chat. AMS checks the sender
+and intended recipient before offering review. The audience stays out of the
+installed app. Importing a definition from a file gives the recipient a copy
+without creator privileges. Only Create establishes a new original. Removing
+an installed app or deleting a card does not revoke grants.
+
+These are sharing controls in updated AMS clients. Definitions remain
+unsigned, and recipients can inspect data they receive. A modified client
+could reproduce it. Keep secrets out of app definitions and enforce resource
+access on the host.
+
 ## Create your own app
 
 Choose **Create app** to describe the client or start from a template. Choose
@@ -43,7 +77,7 @@ Apps button beside a shared folder in Files & drives. An optional folder
 must already exist in Files shares. Manage it later under
 **Manage apps**. A template can also provide the complete interface.
 
-1. Pick **Shared checklist**, **Service client** or **Public chat room**.
+1. Pick **Shared checklist**, **Service client** or **Chat room**.
    Try a **Shared checklist**. Name it and choose **Use the main window when open**
    if you want it beside the sidebar on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
@@ -54,9 +88,8 @@ must already exist in Files shares. Manage it later under
    count under **Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
-4. Choose **Share app → Install a copy**. Send the copied invitation to another
-   fleet using a channel you trust. The recipient pastes it under **Install app**
-   and reviews it. They get an empty list.
+4. Choose **Share app → Install a copy**. Select a fleet in Chat and send
+   the invitation. The recipient reviews it and gets an empty list.
 
 Outside a fleet the library is local. Joining a fleet selects a different
 library. To transfer an app definition, export a copy before changing fleets.
@@ -65,12 +98,13 @@ them again. Removal never revokes existing service grants.
 
 ## Prepare DaVinci Resolve for a studio
 
-Start with the [Resolve Studio example](../gui/examples/Resolve-Studio.amsapp)
-or build it yourself. Install the example from a file and use **Manage apps**
-to select the real hosts, services and shares. The example includes no
+For local use, install the [Resolve Studio example](../gui/examples/Resolve-Studio.amsapp)
+and use **Manage apps** to select the real hosts, services and shares.
+The file installs a private copy. To invite another fleet, create the
+original in the builder using the steps below. The example includes no
 device IDs, project data, credentials, executable or paths.
 
-1. **Create** a **Binary client + binary server** app. Name the app
+1. **Create** a **Private** app with **Binary client + binary server**. Name the app
    *Resolve Studio* and the program *DaVinci Resolve*. Choose the existing
    project database as its primary service. Turn on **Prepare connections
    before launch**. Add the render queue as a second service. Under
@@ -296,8 +330,8 @@ Open a conversation and choose **Share app in Chat**, or start in
 will use the app. **Open at** defaults to the app home. For apps that
 declare routes, choose one and supply an optional item ID to send the
 app and destination together. The invitation includes the definition,
-declared endpoints and resource IDs. Everyone in the chat can read and
-forward it. Keep secrets out of those fields.
+declared endpoints and resource IDs. Everyone in the chat can read it.
+Only public apps can be forwarded or sent to a group.
 
 **Grant & send** is available for a verified fleet chat on a native client.
 Review the fleet, source device, service and folder. Check **Grant missing
@@ -333,7 +367,7 @@ file or invitation to resume that link. Older clients that cannot read
 the optional `link` field need a plain invitation and a separate link.
 
 Declare up to eight lowercase link names. Enter a stable app ID if the
-program creates its own links. The app view can copy or send a link using
+program creates its own links. A public app can copy or send a link using
 one of those names and an optional item ID. For example,
 `ams://app/studio.clock/cue/break` resolves the installed `studio.clock`
 definition and its `cue` route. The route starts with a letter and accepts
@@ -400,8 +434,9 @@ Recipients review the definition before installation. **Use this server**
 requests access and shows the current service controls. In the Service client template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
-revoke access in Sharing. The local draft remains available. A hosted
-reference or client invitation cannot be reissued from the recipient’s tile.
+revoke access in Sharing. The local draft remains available. A public hosted
+reference or client invitation can be forwarded from its tile without granting
+the next recipient any access.
 
 An optional folder uses its own host and ID. **Review folder share** opens
 the folder grant separately. For standalone clients, **Install with my folder**

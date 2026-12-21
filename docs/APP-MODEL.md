@@ -26,6 +26,14 @@ keeps the server and its data. **Install a copy** leaves the recipient to
 choose a server and any folders. **Use mine** opens the hosted interface
 when the app offers one.
 
+## Who can share the app
+
+Distribution comes first. A private app stays with its creating fleet and
+the fleets it invites directly. A public app can circulate. Recipients of
+a connected public app can pass on the original connection details while the
+host keeps control of access and capacity. The sharing rule is independent
+of how the app connects. See [Public and Private apps](APPS.md#public-and-private-apps).
+
 ## Four choices in Create
 
 Ask **What opens on this device?** and **Does it need a server?** The

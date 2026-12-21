@@ -10,6 +10,8 @@
     type WidgetBoard,
   } from "../../widget-grid";
   import type { AppLibrary } from "../../app-library.svelte";
+  import type { RecoveryGroup } from "../../fleet-recovery";
+  import { appIcon, type Installation } from "../../fleet-apps";
   import { validGroupName, pageLayout, type AppGroup } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -22,6 +24,7 @@
     title: string;
     detail: string;
     group: AppGroup;
+    local?: boolean;
     items: Tile[];
     badge: number;
   };
@@ -31,6 +34,7 @@
     fleet,
     show,
     canShare,
+    recover,
     actions,
     utilities,
     board,
@@ -42,6 +46,7 @@
     fleet: boolean;
     show: (action: "Install app" | "Create app" | "Share app") => void;
     canShare: boolean;
+    recover: (group: RecoveryGroup, entry: Installation) => void;
     actions?: Snippet<[boolean]>;
   } = $props();
   let dialog = $state<HTMLDialogElement>(),
@@ -57,7 +62,7 @@
   const unpinned = $derived(tiles.filter((t) => !library.shortcuts.includes(t.key)));
   const byKey = $derived(new Map(tiles.map((t) => [t.key, t])));
   const grouped = $derived(new Map(library.groups.flatMap((g) => g.members.map((key) => [key, g] as const))));
-  const cards = $derived.by(() => {
+  const naturalCards = $derived.by(() => {
     const result: (Tile | Folder)[] = [];
     for (const t of unpinned) {
       const group = grouped.get(t.key);
@@ -77,8 +82,21 @@
         });
       }
     }
-    return library.arrange(result);
+    return result;
   });
+  // These folders belong only to this device. They are outside the
+  // sortable fleet grid, including its order, drag targets and dock.
+  const previous = $derived(library.previousFleets.map((group,i): Folder => {
+    const id="recovery-"+i;
+    const name="Fleet: "+group.name;
+    const items=group.entries.map((entry,index)=>({
+      key:id+"-"+index, title:entry.app.name, icon:appIcon(entry.app), run:()=>recover(group,entry)
+    }));
+    return {key:id, title:name, detail:"On this device", badge:0, local:true,items,
+      group:{id,name,members:items.map(item=>item.key)}};
+  }));
+  const ordered = $derived(library.arrange(naturalCards));
+  const cards = $derived([...ordered,...previous]);
   const free = $derived(unpinned.filter((t) => !grouped.has(t.key)));
   const folder = $derived(cards.find((t): t is Folder => "group" in t && t.key === opened));
   const current = $derived(folder?.group);
@@ -95,6 +113,7 @@
   const rows = $derived(layout.size / layout.columns);
   const packed = $derived(homePages(layout, cards, board?.pins ?? [], board?.starter));
   let pending = $state.raw<Widget | null>(null);
+  let relocating = $state(false);
   const dragging = $derived(board?.pins.find((w) => drag?.key === "widget:" + w.id));
   const placing = $derived(dragging ?? pending);
   // A temporary extra page lets a widget start a page of its own.
@@ -128,6 +147,7 @@
   function startPlacement(w: Widget) {
     notice = moving = "";
     hover = null;
+    relocating = !!board?.pins.some(pin=>pin.id===w.id);
     pending = w;
     void tick().then(() => strip?.querySelector<HTMLButtonElement>(".spot")?.focus({ preventScroll: true }));
   }
@@ -139,10 +159,21 @@
     pending = hover = null;
     if (page >= packed.length) goTo(packed.length - 1);
   }
-  async function put(w: Widget, cell: Cell) {
-    if (!board) return;
-    const exists = board.pins.some((pin) => pin.id === w.id);
-    board.save(placeWidget(board.pins, w, cell, layout));
+  async function put(w: Widget, cell: Cell, editing=false) {
+    if (!board || busy) return;
+    const exists = board.pins.find((pin) => pin.id === w.id);
+    if (!exists && (editing || (pending && relocating))) {
+      cancelMove();
+      notice="Widget removed on another device";
+      return;
+    }
+    if (exists && !editing) w=exists;
+    busy = true;
+    try {
+      if (!await board.save(placeWidget(board.pins, w, cell, layout))) return;
+    } finally {
+      busy = false;
+    }
     library.launcherWidget = w.id;
     pending = hover = null;
     notice = exists ? "Widget moved" : "Widget added";
@@ -156,7 +187,7 @@
     const original = board?.pins.find((p) => p.id === w.id);
     if (!original || !board) return;
     board.configure(original, (value) => {
-      void put(value, w);
+      void put(value, w, true);
       notice = "Widget updated";
     });
   }
@@ -320,7 +351,7 @@
     }
   }
   function move(from: string, to: string) {
-    const entries = opened ? contents : cards;
+    const entries = opened ? contents : ordered;
     const source = entries.find((t) => t.key === from);
     if (!source || from === to || library.automatic) {
       moving = notice = "";
@@ -329,7 +360,7 @@
     const keys = entries.map((t) => t.key);
     if (!keys.includes(to)) return;
     void update(
-      () => library.move(keys, from, to, !!opened),
+      () => library.move(keys, from, to, !!opened, current ? current.members.map(key => ({key})) : naturalCards),
       source.title + " moved to position " + (keys.indexOf(to) + 1) + "."
     );
   }
@@ -407,7 +438,7 @@
 
 <svelte:window onkeydown={pageKey} onpointerdown={outsideMenu} onfocusin={outsideMenu} />
 <AppBackground bind:this={background} {library} {fleet} trigger={false} />
-<section class="canvas" class:custom bind:contentRect={area}>
+<section class="canvas" class:custom bind:contentRect={area} data-home-moving={arranging || !!drag || !!pending ? "" : undefined}>
   <div
     class="launcher"
     use:appDrag={{
@@ -417,6 +448,50 @@
     }}
   >
     <div class="head" class:active>
+      {#if !active}
+        <div class="more" bind:this={menuHost}>
+          <button
+            bind:this={menuButton}
+            class="btn menu-toggle"
+            aria-label="Launcher menu"
+            title="Launcher menu"
+            aria-expanded={menuOpen}
+            onclick={() => (menuOpen = !menuOpen)}
+          >
+            <Icon name={menuOpen ? "close" : "menu"} size={21} />
+          </button>
+          {#if menuOpen}
+            <div class="tools" role="group" aria-label="Launcher controls">
+              <button class="btn small" onclick={() => choose(() => show("Install app"))}>
+                <Icon name="download" size={18} />Install app
+              </button>
+              <button class="btn small" onclick={() => choose(() => show("Create app"))}>
+                <Icon name="add" size={18} />Create app
+              </button>
+              <button class="btn small" disabled={!canShare} onclick={() => choose(() => show("Share app"))}>
+                <Icon name="sharing" size={18} />Share app
+              </button>
+              <hr />
+              {@render arrangeButton()}
+              {#if board}
+                <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
+                  <Icon name="add" size={18} />Add widget
+                </button>
+              {/if}
+              <button
+                class="btn small"
+                disabled={!library.ready || free.length < 2 || busy}
+                onclick={() => choose(() => edit())}
+              >
+                <Icon name="newFolder" size={18} />New group
+              </button>
+              <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
+                <Icon name="picture" size={18} />Background
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
       <h1>Home</h1>
       <div class="actions home-actions" role="group" aria-label="Home actions" inert={active}>
         {@render actions?.(wide)}
@@ -598,50 +673,6 @@
           onclick={() => goTo(page + 1)}><Icon name="next" size={16} /></button
         >
       </div>
-      {#if !active}
-        <div class="more" bind:this={menuHost}>
-          <button
-            bind:this={menuButton}
-            class="btn menu-toggle"
-            aria-label="Launcher menu"
-            title="Launcher menu"
-            aria-expanded={menuOpen}
-            onclick={() => (menuOpen = !menuOpen)}
-          >
-            <Icon name={menuOpen ? "close" : "menu"} size={21} />
-          </button>
-          {#if menuOpen}
-            <div class="tools" role="group" aria-label="Launcher controls">
-              <button class="btn small" onclick={() => choose(() => show("Install app"))}>
-                <Icon name="download" size={18} />Install app
-              </button>
-              <button class="btn small" onclick={() => choose(() => show("Create app"))}>
-                <Icon name="add" size={18} />Create app
-              </button>
-              <button class="btn small" disabled={!canShare} onclick={() => choose(() => show("Share app"))}>
-                <Icon name="sharing" size={18} />Share app
-              </button>
-              <hr />
-              {@render arrangeButton()}
-              {#if board}
-                <button class="btn small" disabled={!library.ready || busy} onclick={() => choose(addWidget)}>
-                  <Icon name="add" size={18} />Add widget
-                </button>
-              {/if}
-              <button
-                class="btn small"
-                disabled={!library.ready || free.length < 2 || busy}
-                onclick={() => choose(() => edit())}
-              >
-                <Icon name="newFolder" size={18} />New group
-              </button>
-              <button class="btn small" disabled={!library.ready} onclick={() => choose(() => background.open())}>
-                <Icon name="picture" size={18} />Background
-              </button>
-            </div>
-          {/if}
-        </div>
-      {/if}
     </div>
     <QuickLaunch
       blocked={!!placing}
@@ -713,17 +744,18 @@
 
 {#snippet icons(items: (Tile | Folder)[])}
   {#each items as card (card.key)}
+    {@const local = "group" in card && card.local}
     <button
       class="tile"
       class:over={drag?.over === card.key}
       class:held={drag?.key === card.key}
       aria-label={"group" in card ? card.title + " group" : card.title}
       aria-describedby={"app-detail-" + card.key}
-      data-app={(!arranging || opened) && "group" in card ? undefined : card.key}
+      data-app={local || ((!arranging || opened) && "group" in card) ? undefined : card.key}
       inert={!!placing}
-      disabled={arranging && !opened && (library.automatic || busy)}
+      disabled={arranging && !opened && (local || library.automatic || busy)}
       aria-pressed={arranging && !opened && !library.automatic ? selected?.key === card.key : undefined}
-      data-drop={card.key}
+      data-drop={local ? undefined : card.key}
       onclick={() => activate(card)}
     >
       <span class="tile-face">
@@ -759,7 +791,7 @@
   <div class="head">
     <h2 id="group-title">{editing ? (original ? "Edit group" : "New group") : (current?.name ?? "App group")}</h2>
     <div class="actions">
-      {#if current && !editing && !arranging}{@render arrangeButton()}<button
+      {#if current && !folder?.local && !editing && !arranging}{@render arrangeButton()}<button
           class="btn small"
           onclick={() => edit(current)}>Edit</button
         >{/if}
@@ -815,6 +847,7 @@
       </div>
     </form>
   {:else if current}
+    {#if folder?.local}<p>Saved on this device. Choose an app to review its connections or remove the shortcut.</p>{/if}
     {#if arranging}{@render orderBar()}{/if}
     <div
       class="grid inside"
@@ -938,7 +971,7 @@
   }
   .head {
     position: relative;
-    min-height: 42px;
+    min-height: 44px;
     justify-content: space-between;
     margin-bottom: 0.75em;
   }
@@ -1298,7 +1331,7 @@
   }
   .more {
     position: relative;
-    justify-self: end;
+    flex: none;
   }
   .widgets-toggle,
   .menu-toggle {
@@ -1313,14 +1346,14 @@
   }
   .tools {
     position: absolute;
-    bottom: calc(100% + 6px);
-    right: 0;
+    top: calc(100% + 6px);
+    left: 0;
     z-index: 4;
     display: grid;
     padding: 5px;
     border-radius: 1rem;
     width: min(13rem, 94cqw);
-    max-height: max(8rem, calc(100cqh - 9.5rem));
+    max-height: max(8rem, calc(100cqh - 6rem));
     overflow: auto;
     background: var(--surface);
     border: 1px solid var(--line-strong);

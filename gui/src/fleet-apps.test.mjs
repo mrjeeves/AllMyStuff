@@ -122,6 +122,11 @@ test("public apps forward their original connection and only accept local artwor
     if (kind !== "copy") assert.throws(() => sharePackage(installed, kind === "hosted" ? "client" : "hosted"));
   }
   for (const icon of [
+    "https://example.org/icon.png",
+    "data:image/svg+xml;base64,PHN2Zy8+",
+    "data:image/png;base64,PHN2Zy8+",
+    "data:image/png;base64," + "A".repeat(44000),
+    "asset:" + "a".repeat(64) + ":1",
     "rooms",
     "film:url(https://example.org)",
     "__proto__:indigo",

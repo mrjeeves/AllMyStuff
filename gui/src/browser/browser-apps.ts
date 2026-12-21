@@ -1,5 +1,5 @@
 import { useIdentityStore } from "./browser-identity.mjs";
-import { mergeCanvasRecords, type CanvasRecord } from "../files-canvas";
+import { mergeCanvasRecords, compareStamp, type CanvasStamp, type CanvasRecord } from "../files-canvas";
 import type { CanvasMutation } from "../tauri";
 import type { Commands } from "./browser-backend";
 
@@ -27,106 +27,222 @@ function valid(r: CanvasRecord) {
   );
 }
 
-// Called only by browserFleet, after signed roster verification. Never
-// forward to a public, direct or support link when a fleet send fails.
+const zero: CanvasStamp = { counter: 0, actor: "" };
+type Document = { epoch: CanvasStamp; records: CanvasRecord[] };
+function unpack(value: Document | CanvasRecord[] | undefined): Document {
+  return !value || Array.isArray(value) ? { epoch: zero, records: value ?? [] } : value;
+}
+function validEpoch(value: CanvasStamp) {
+  return (
+    Number.isSafeInteger(value?.counter) &&
+    typeof value.actor === "string" &&
+    (value.counter === 0 ? !value.actor : value.counter > 0 && !!value.actor && bytes(value.actor) <= 512)
+  );
+}
+
+// Peer and authority lists come exclusively from the verified fleet roster.
 export function createBrowserApps(
   device: string,
   send: (peer: string, name: string, message: unknown) => boolean
 ) {
   let network = "",
-    peers = new Set<string>();
+    peers = new Set<string>(),
+    managers = new Set<string>();
+  const retry = new Set<string>();
   const digests = new Map<string, string>();
   const key = (scope: string) => ["apps-v1", device, scope];
-  async function read(scope: string): Promise<CanvasRecord[]> {
-    return (
-      ((await useIdentityStore("readonly", (store) => store.get(key(scope)))) as CanvasRecord[] | undefined) ?? []
+  const notify = (scope: string) =>
+    window.dispatchEvent(new CustomEvent("ams-apps-changed", { detail: scope }));
+  // Other open tabs read the committed document locally. Never send app
+  // definitions or access decisions over the tab notification channel.
+  let tabs: BroadcastChannel | undefined;
+  try {
+    if (typeof BroadcastChannel !== "undefined") tabs = new BroadcastChannel("ams-apps-v1:" + device);
+  } catch {
+    /* A restricted WebView may only support local events. */
+  }
+  if (tabs)
+    tabs.onmessage = (e) => {
+      if (e.data === network) notify(network);
+    };
+
+  async function read(scope: string) {
+    return unpack(
+      (await useIdentityStore("readonly", (store) => store.get(key(scope)))) as
+        | Document
+        | CanvasRecord[]
+        | undefined
     );
   }
-  function push(scope: string, peer: string, records: CanvasRecord[]) {
+  function transmit(peer: string, payload: unknown) {
+    if (send(peer, channel, payload)) return true;
+    retry.add(peer);
+    return false;
+  }
+  function push(scope: string, peer: string, doc: Document, live = false) {
     if (!scope || network !== scope || !peers.has(peer)) return;
+    const { epoch, records } = doc;
+    if (!live && epoch.counter && !transmit(peer, { kind: "barrier", epoch })) return;
     for (let i = 0; i < records.length; i += 16) {
-      if (!send(peer, channel, { kind: "patch", records: records.slice(i, i + 16) })) break;
+      if (!transmit(peer, { kind: "patch", epoch, live, records: records.slice(i, i + 16) })) break;
     }
   }
-  async function update(scope: string, changes?: CanvasMutation[], incoming?: CanvasRecord[]) {
-    let result: CanvasRecord[] = [],
+  function snapshot(scope: string, peer: string) {
+    void read(scope)
+      .then((doc) => push(scope, peer, doc))
+      .catch(console.warn);
+  }
+
+  async function update(
+    scope: string,
+    changes?: CanvasMutation[],
+    incoming?: Document & { peer: string; live: boolean },
+    purge = false
+  ) {
+    let result: Document = { epoch: zero, records: [] },
       patch: CanvasRecord[] = [],
       changed = false,
-      full = false;
+      error = "",
+      purged = 0;
+    // Compare the epoch, advance the Lamport clock and persist the records
+    // in one transaction, including when two browser tabs edit together.
     await useIdentityStore("readwrite", (store) => {
       const request = store.get(key(scope));
       request.onsuccess = () => {
-        const previous: CanvasRecord[] = request.result ?? [];
-        let counter = previous.reduce((n, r) => Math.max(n, r.stamp.counter), 0);
-        patch = incoming ?? (changes ?? []).map((m) => ({ ...m, stamp: { actor: device, counter: ++counter } }));
-        const merged = mergeCanvasRecords(previous, patch);
-        result = merged.records;
-        full = result.length > 20000 || !patch.every(valid);
-        if (!full && merged.changed) {
-          store.put(result, key(scope));
-          changed = true;
+        if (scope !== network) {
+          error = "Fleet changed. Reopen Apps to continue.";
+          return;
         }
+        const previous = unpack(request.result);
+        let { epoch, records } = previous;
+        let counter = records.reduce((n, r) => Math.max(n, r.stamp.counter), epoch.counter);
+        if (purge) {
+          if (!scope || !managers.has(device)) {
+            error = "Only a fleet owner or manager can purge Apps tombstones.";
+            return;
+          }
+          const retained = records.filter((r) => !r.deleted);
+          purged = records.length - retained.length;
+          if (!purged) return;
+          result = { epoch: { actor: device, counter: counter + 1 }, records: retained };
+          changed = true;
+        } else {
+          if (incoming) {
+            const cmp = compareStamp(incoming.epoch, epoch);
+            if (!peers.has(incoming.peer) || cmp < 0) return;
+            if (cmp > 0) {
+              if (!managers.has(incoming.peer)) return;
+              if (incoming.live) {
+                transmit(incoming.peer, { kind: "pull" });
+                return;
+              }
+              epoch = incoming.epoch;
+              records = [];
+              changed = true;
+            }
+          }
+          patch =
+            incoming?.records ??
+            (changes ?? []).map((m) => ({ ...m, stamp: { actor: device, counter: ++counter } }));
+          if (!patch.every(valid)) {
+            error = "Invalid app record.";
+            return;
+          }
+          const merged = mergeCanvasRecords(records, patch);
+          result = { epoch, records: merged.records };
+          changed ||= merged.changed;
+          // A hub can learn about edits from a returning offline device.
+          // Forward only new winners to the rest of the connected fleet.
+          if (incoming && merged.changed) {
+            const winners = new Set(merged.records);
+            patch = patch.filter((record) => winners.has(record));
+          }
+        }
+        if (result.records.length > 20000 || !validEpoch(result.epoch)) {
+          error = "The fleet app library is full.";
+          return;
+        }
+        if (changed) store.put(result.epoch.counter ? result : result.records, key(scope));
       };
       return request;
     });
-    if (full) throw Error("App data is invalid or the fleet library is full.");
+    if (error) throw Error(error);
     if (changed && network === scope) {
-      if (changes) for (const peer of peers) push(scope, peer, patch);
-      window.dispatchEvent(new CustomEvent("ams-apps-changed", { detail: scope }));
+      notify(scope);
+      tabs?.postMessage(scope);
+      if (purge || patch.length) {
+        for (const peer of peers)
+          if (peer !== incoming?.peer)
+            push(scope, peer, purge ? result : { epoch: result.epoch, records: patch }, !purge);
+      }
     }
-    return result;
+    return { records: result.records, purged };
   }
   const commands: Commands = {
-    app_library_snapshot: ({ scope }) => {
+    app_library_snapshot: async ({ scope }) => {
       if (scope !== network) throw Error("Fleet changed. Reopen Apps to continue.");
-      return read(network);
+      return (await read(network)).records;
     },
-    app_library_apply: ({ scope, mutations }) => {
-      if (scope !== network || !Array.isArray(mutations)) throw Error("Fleet changed. Reopen Apps to continue.");
-      return update(network, mutations);
+    app_library_apply: async ({ scope, mutations }) => {
+      if (scope !== network || !Array.isArray(mutations) || mutations.length > 512)
+        throw Error("Invalid Apps edit or fleet changed.");
+      return (await update(network, mutations)).records;
+    },
+    app_library_purge_tombstones: async ({ scope }) => {
+      if (scope !== network) throw Error("Fleet changed. Reopen Apps to continue.");
+      return (await update(network, undefined, undefined, true)).purged;
     },
   };
   return {
     commands,
-    reconcile(scope: string, online: string[]) {
+    reconcile(scope: string, online: string[], authorities: string[] = []) {
       const before = network === scope ? peers : new Set<string>();
+      if (scope !== network) {
+        digests.clear();
+        retry.clear();
+      }
       network = scope;
       peers = new Set(scope ? online : []);
+      managers = new Set(scope ? authorities : []);
       for (const peer of digests.keys()) if (!before.has(peer) || !peers.has(peer)) digests.delete(peer);
+      for (const peer of retry) if (!peers.has(peer)) retry.delete(peer);
       for (const peer of peers)
-        if (!before.has(peer)) {
-          send(peer, channel, { kind: "pull" });
-          void read(scope)
-            .then((records) => push(scope, peer, records))
-            .catch(console.warn);
+        if (retry.delete(peer) || !before.has(peer)) {
+          transmit(peer, { kind: "pull" });
+          snapshot(scope, peer);
         }
     },
     receive(peer: string, name: string, data: unknown) {
       if (name !== channel) return false;
       const scope = network;
       if (!scope || !peers.has(peer)) return true;
-      const msg = data as { kind?: string; records?: CanvasRecord[]; digest?: string };
-      if (msg?.kind === "pull") {
-        void read(scope)
-          .then((records) => push(scope, peer, records))
-          .catch(console.warn);
-      } else if (
-        msg?.kind === "digest" &&
-        typeof msg.digest === "string" &&
-        msg.digest.length === 16 &&
-        digests.get(peer) !== msg.digest
-      ) {
-        if (send(peer, channel, { kind: "pull" })) digests.set(peer, msg.digest);
-        void read(scope)
-          .then((records) => push(scope, peer, records))
-          .catch(console.warn);
+      const msg = data as {
+        kind?: string;
+        records?: CanvasRecord[];
+        digest?: string;
+        epoch?: CanvasStamp;
+        live?: boolean;
+      };
+      const epoch = msg?.epoch === undefined ? zero : msg.epoch;
+      if (!validEpoch(epoch)) return true;
+      if (msg?.kind === "pull") snapshot(scope, peer);
+      else if (msg?.kind === "digest" && typeof msg.digest === "string" && msg.digest.length === 16) {
+        const token = JSON.stringify([epoch.counter, epoch.actor, msg.digest]);
+        if (digests.get(peer) !== token) {
+          if (transmit(peer, { kind: "pull" })) digests.set(peer, token);
+          snapshot(scope, peer);
+        }
+      } else if (msg?.kind === "barrier" && managers.has(peer)) {
+        void update(scope, undefined, { peer, epoch, records: [], live: false }).catch(console.warn);
       } else if (
         msg?.kind === "patch" &&
         Array.isArray(msg.records) &&
         msg.records.length <= 16 &&
         msg.records.every(valid)
       ) {
-        void update(scope, undefined, msg.records).catch(console.warn);
+        void update(scope, undefined, { peer, epoch, records: msg.records, live: msg.live === true }).catch(
+          console.warn
+        );
       }
       return true;
     },

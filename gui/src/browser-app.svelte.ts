@@ -496,7 +496,8 @@ export async function mountBrowserApp(target: HTMLElement, { downloadUrl, addToH
         connections.reconcile(fleet, identity?.name || device.name, peers.map(p=>p.id),meshId);
         app.webFleetPeers = computers;
         ledger.reconcile(app.webFleetPeers);
-        apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id));
+        apps?.reconcile(fleet?.network_id ?? "",peers.map(peer=>peer.id),
+          fleet?.members.filter(m=>m.role==="owner" || m.role==="controller").map(m=>m.device));
         showNetworkLists();
         updateCatalog();
         reconcileSessionAccess();

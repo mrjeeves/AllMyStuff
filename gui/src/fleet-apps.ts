@@ -30,7 +30,7 @@ export type Attachments = { services: Binding[]; drives: FolderRef[] };
 export type Visibility = "private" | "public";
 export type Audience = { from: string; to: string };
 
-// Keep artwork local and inert. Packages supply only the two catalog keys.
+// Packages can use a catalog symbol and palette or a bounded inline PNG.
 export const symbols = {
   film: "Film",
   music: "Music",
@@ -73,9 +73,81 @@ export function iconStyle(key: string) {
   const [light, dark] = colors[color as keyof typeof colors];
   return { symbol, background: "linear-gradient(145deg," + light + "," + dark + ")" };
 }
+// Icons are static square PNGs. Keep the wire format narrow, including
+// when definitions arrive from another fleet or from a hand-written file.
+export const pngPrefix = "data:image/png;base64,";
+export const maxIconBytes = 32 * 1024;
+export const maxIconEdge = 192;
+const maxIconChars = pngPrefix.length + 4 * Math.ceil(maxIconBytes / 3);
+
+function crc32(data: string, start: number, end: number) {
+  let crc = -1;
+  for (let i = start; i < end; i++) {
+    crc ^= data.charCodeAt(i);
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return ~crc >>> 0;
+}
+
+// Discard encoder-specific metadata only for local canvas output. On
+// receipt reject non-image chunks, animation and trailing data outright.
+export function canonicalIcon(value: string, canvas = false): string | undefined {
+  if (!value.startsWith(pngPrefix) || value.length > (canvas ? 256 * 1024 : maxIconChars)) return;
+  const body = value.slice(pngPrefix.length);
+  if (body.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) return;
+  const raw = atob(body);
+  if (!raw.startsWith("\x89PNG\r\n\x1a\n") || (!canvas && raw.length > maxIconBytes)) return;
+  const u32 = (i: number) =>
+    ((raw.charCodeAt(i) << 24) |
+      (raw.charCodeAt(i + 1) << 16) |
+      (raw.charCodeAt(i + 2) << 8) |
+      raw.charCodeAt(i + 3)) >>>
+    0;
+  let out = raw.slice(0, 8),
+    data = false;
+  for (let i = 8; i + 12 <= raw.length; ) {
+    const n = u32(i),
+      end = i + n + 12,
+      tag = raw.slice(i + 4, i + 8);
+    if (end > raw.length || (!canvas && n > maxIconBytes) || crc32(raw, i + 4, end - 4) !== u32(end - 4))
+      return;
+    if (i === 8) {
+      if (
+        tag !== "IHDR" ||
+        n !== 13 ||
+        !u32(16) ||
+        u32(16) > maxIconEdge ||
+        u32(16) !== u32(20) ||
+        raw.charCodeAt(24) !== 8 ||
+        ![2, 6].includes(raw.charCodeAt(25)) ||
+        raw.charCodeAt(26) ||
+        raw.charCodeAt(27) ||
+        raw.charCodeAt(28)
+      )
+        return;
+    } else if (tag === "IDAT") {
+      if (n) data = true;
+    } else if (tag === "IEND") {
+      if (!data || n !== 0 || end !== raw.length || out.length + 12 > maxIconBytes) return;
+      return pngPrefix + btoa(out + raw.slice(i, end));
+    } else if (canvas && /^[a-z]/.test(tag)) {
+      i = end;
+      continue;
+    } else return;
+    out += raw.slice(i, end);
+    i = end;
+  }
+  return;
+}
+
+export function customIcon(icon: string) {
+  return icon.startsWith(pngPrefix) && canonicalIcon(icon) === icon;
+}
+
 export const appIcon = (def: Definition) => def.icon ?? def.client?.kind ?? def.view;
 export const visibilityLabel = (def: Definition) => (def.visibility === "public" ? "Public" : "Private");
-export const mayShare = (record: Installation) => record.source === "own" || record.app.visibility === "public";
+export const mayShare = (record: Installation) =>
+  record.source === "own" || record.app.visibility === "public";
 export const canBundle = (record: Installation, visibility: Visibility) =>
   mayShare(record) &&
   (visibility === "private" || record.app.visibility === "public") &&
@@ -126,6 +198,15 @@ export type Invitation = {
 
 export const modeNames = { hubs: "Hub", ring: "Ring", full_mesh: "Full Mesh" };
 export const maxPackage = 6144;
+// The primary app and up to four standalone companions. Only validated
+// icon bytes have a separate allowance. All other JSON shares the old cap.
+export const maxAppFile = maxPackage + 5 * maxIconChars;
+export function artworkSize(app: Definition) {
+  return [app, ...(app.setup?.apps.map((item) => item.app) ?? [])].reduce(
+    (n, item) => n + (item.icon?.startsWith(pngPrefix) ? item.icon.length : 0),
+    0
+  );
+}
 export const appKey = (id: string) => "app:" + id;
 export const appIdPattern = /^[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*$/;
 const invalid = (field: string): never => {
@@ -210,7 +291,8 @@ function publicHost(name: string) {
 export const usesServer = (app: Definition) => app.view === "service" || app.client?.server === true;
 export const offersBrowser = (record: Installation) =>
   record.app.client?.kind === "browser" || !!record.app.client?.alternative;
-export const offersBinary = (record: Installation) => record.source !== "hosted" && !!record.app.client?.program;
+export const offersBinary = (record: Installation) =>
+  record.source !== "hosted" && !!record.app.client?.program;
 export function acceptsServicePage(client: Client | undefined) {
   return !!(
     client?.server &&
@@ -296,8 +378,13 @@ export function readClient(value: unknown): Client {
 // Do not accept URLs, argument vectors, paths or new resource requests.
 export function launchSuggestion(record: Installation, value: unknown) {
   const hint = fields(value, ["app", "launch"]);
-  if (record.app.setup?.launch !== "service" || hint.app !== record.app.id) return invalid("launcher response");
-  if (hint.launch === "client" || hint.launch === "manual" || (hint.launch === "link" && record.app.setup.link))
+  if (record.app.setup?.launch !== "service" || hint.app !== record.app.id)
+    return invalid("launcher response");
+  if (
+    hint.launch === "client" ||
+    hint.launch === "manual" ||
+    (hint.launch === "link" && record.app.setup.link)
+  )
     return hint.launch;
   return invalid("launcher choice");
 }
@@ -306,9 +393,8 @@ export function appLink(app: Definition, route: string, key = "") {
   return "ams://app/" + app.id + "/" + route + (key ? "/" + key : "");
 }
 export function readLink(input: string, app?: Definition) {
-  const match = /^ams:\/\/app\/([a-z0-9._-]{1,80})\/([a-z][a-z0-9_-]{0,31})(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(
-    input
-  );
+  const match =
+    /^ams:\/\/app\/([a-z0-9._-]{1,80})\/([a-z][a-z0-9_-]{0,31})(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(input);
   if (!match || !appIdPattern.test(match[1]) || (app && input !== appLink(app, match[2], match[3]))) return;
   return { id: match[1], path: match[2] + (match[3] ? "/" + match[3] : "") };
 }
@@ -385,7 +471,8 @@ export function readApp(raw: unknown): Definition {
   ]);
   if (a.visibility !== undefined && a.visibility !== "public" && a.visibility !== "private")
     return invalid("visibility");
-  if (a.icon !== undefined && (typeof a.icon !== "string" || !iconStyle(a.icon))) return invalid("icon");
+  if (a.icon !== undefined && (typeof a.icon !== "string" || !(iconStyle(a.icon) || customIcon(a.icon))))
+    return invalid("icon");
   const requests = fields(a.requests ?? {}, ["fleet.name", "device.name"]);
   for (const key of Object.keys(requests)) label(requests[key], 140, "reason for " + key);
   const id = label(a.id, 80, "id");
@@ -497,7 +584,9 @@ function readAttachments(
   )
     return invalid("connection count");
   const refs = { services: services.map(readBinding), drives: drives.map(readFolder) };
-  const keys = [binding, folder, ...refs.services, ...refs.drives].filter(Boolean).map((x) => JSON.stringify(x));
+  const keys = [binding, folder, ...refs.services, ...refs.drives]
+    .filter(Boolean)
+    .map((x) => JSON.stringify(x));
   if (new Set(keys).size !== keys.length)
     return invalid("duplicate resource. Choose each server and folder only once.");
   return refs;
@@ -513,13 +602,20 @@ export function allRefs(record: Pick<Installation, "binding" | "folder" | "attac
 export function setupNeedsRefs(app: Definition) {
   return !!(app.setup?.services.length || app.setup?.drives.length);
 }
+// A compact Chat icon can differ in resolution from the same installed
+// artwork. Never replace an installed definition or its icon on this basis.
+function comparableDefinition(value: unknown) {
+  return JSON.stringify(value, (key, field) =>
+    key === "icon" && typeof field === "string" && field.startsWith(pngPrefix) ? "custom-image" : field
+  );
+}
 export function companionState(installed: Installation[], def: Definition) {
   const current = installed.find((r) => r.app.id === def.id);
   if (!current) return "missing";
   return !current.folder &&
     !current.binding &&
     current.source !== "hosted" &&
-    JSON.stringify(current.app) === JSON.stringify(def)
+    comparableDefinition(current.app) === comparableDefinition(def)
     ? "installed"
     : "conflict";
 }
@@ -595,7 +691,8 @@ export function sharePackage(record: Installation, type: Share): Invitation {
 // One ordinary encrypted Chat message. Invitations without a link retain the original wire format.
 // No link handler is registered with the OS. Opening the card only starts review.
 export function chatInvitation(invite: Invitation, audience?: Audience) {
-  if (invite.app.visibility !== "public" && !audience) throw Error("Choose a fleet for this private invitation.");
+  if (invite.app.visibility !== "public" && !audience)
+    throw Error("Choose a fleet for this private invitation.");
   const json = JSON.stringify({ ...invite, audience });
   parsePackageBody(json, true);
   return "AMS app · " + invite.app.name + "\n" + json;
@@ -630,7 +727,8 @@ export function parsePackage(text: string): AppReview {
   return text.startsWith("AMS app · ") ? parseCard(text, false) : parsePackageBody(text, false);
 }
 function parsePackageBody(text: string, chat: boolean, card = false): AppReview {
-  if (new TextEncoder().encode(text).length > maxPackage) throw Error("The app definition exceeds 6 KiB.");
+  const length = new TextEncoder().encode(text).length;
+  if (length > (chat ? maxPackage : maxAppFile)) throw Error("The app package is too large.");
   const raw = JSON.parse(text);
   const invite =
     raw?.format === "ams.invite/v1"
@@ -638,6 +736,7 @@ function parsePackageBody(text: string, chat: boolean, card = false): AppReview 
       : null;
   if (card && !invite) return invalid("invitation");
   const app = readApp(invite ? invite.app : raw);
+  if (length - artworkSize(app) > maxPackage) throw Error("The app definition exceeds 6 KiB.");
   let audience: Audience | undefined;
   if (invite && (invite.audience !== undefined || app.visibility === "private")) {
     if (!chat || app.visibility === "public")
@@ -648,7 +747,8 @@ function parsePackageBody(text: string, chat: boolean, card = false): AppReview 
     if (![from, to].every((v) => /^[a-zA-Z0-9_-]+$/.test(v))) return invalid("audience");
     audience = { from, to };
   }
-  if (invite && !(["hosted", "client", "copy"] as unknown[]).includes(invite.type)) return invalid("invitation");
+  if (invite && !(["hosted", "client", "copy"] as unknown[]).includes(invite.type))
+    return invalid("invitation");
   if (
     invite?.type === "copy" &&
     (invite.binding !== undefined || invite.folder !== undefined || invite.attachments !== undefined)
@@ -673,7 +773,7 @@ function parsePackageBody(text: string, chat: boolean, card = false): AppReview 
 export function sameInvitation(current: Installation, incoming: Installation) {
   const signature = (r: Installation) => {
     const { requests, ...definition } = r.app;
-    return JSON.stringify([
+    return comparableDefinition([
       definition,
       requests["fleet.name"],
       requests["device.name"],
@@ -683,7 +783,8 @@ export function sameInvitation(current: Installation, incoming: Installation) {
     ]);
   };
   return (
-    (current.source === incoming.source || current.source === "own") && signature(current) === signature(incoming)
+    (current.source === incoming.source || current.source === "own") &&
+    signature(current) === signature(incoming)
   );
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { maxPackage, parsePackage, type Installation } from "../../fleet-apps";
+  import { maxAppFile, parsePackage, type Installation } from "../../fleet-apps";
   import Icon from "./Icon.svelte";
 
   let { review, reviewing }: { review: (entry: Installation) => void; reviewing: boolean } = $props();
@@ -20,8 +20,8 @@
     const file = input.files?.[0];
     if (!file) return;
     input.value = "";
-    if (file.size > maxPackage) {
-      problem = "Choose an app file under 6 KiB.";
+    if (file.size > maxAppFile) {
+      problem = "Choose a smaller app file. Each icon can be up to 32 KiB.";
       return;
     }
     reading = true;

@@ -373,8 +373,32 @@ async fn traffic_capture(
     state.traffic_capture.request(action).await
 }
 
+// Only the requesting secondary window can set its own icon. No paths,
+// URLs, codecs, arbitrary dimensions or other window handles cross IPC.
+#[tauri::command]
+fn set_app_window_icon(window: tauri::Window, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(pixels) = request.body() else {
+        return Err("Expected a window icon.".into());
+    };
+    let label = window.label();
+    if pixels.len() != 64 * 64 * 4
+        || !(label == performance_monitor::WINDOW_LABEL
+            || [
+                "ams-app-", "console-", "terminal-", "files-", "room-", "chat-", "video-",
+                "toolbox-", "cec-",
+            ]
+            .iter()
+            .any(|prefix| label.starts_with(prefix)))
+    {
+        return Err("Invalid secondary window icon.".into());
+    }
+    window
+        .set_icon(tauri::image::Image::new_owned(pixels.clone(), 64, 64))
+        .map_err(|error| error.to_string())
+}
+
 // App webviews load only bundled AMS code. No manifest controls the URL,
-// native window label prefix, privileged commands or taskbar identity.
+// native window label prefix, privileged commands or taskbar namespace.
 #[tauri::command]
 async fn launch_app_view(
     app: tauri::AppHandle,
@@ -395,6 +419,7 @@ async fn launch_app_view(
         _ => return Err("Unknown app".into()),
     };
     let mut label = format!("ams-app-{page}");
+    let mut identity = identity.to_owned();
     if page == "userApp" {
         let id = selected.as_deref().unwrap_or_default();
         if id.is_empty()
@@ -407,6 +432,9 @@ async fn launch_app_view(
         }
         label.push('-');
         label.push_str(id);
+        // Keep distinct installed apps in separate Windows taskbar groups.
+        identity.push('.');
+        identity.push_str(id);
     }
     let destination = if title.is_empty()
         || (inline
@@ -425,7 +453,7 @@ async fn launch_app_view(
             &format!("{title} · AllMyStuff"),
             (990.0, 720.0),
             (360.0, 340.0),
-            identity,
+            &identity,
         )
         .await?;
         &label
@@ -1412,7 +1440,7 @@ async fn open_secondary_window(
     title: &str,
     placement: impl Into<secondary_window::InitialPlacement>,
     min_inner_size: (f64, f64),
-    aumid: &'static str,
+    aumid: &str,
 ) -> Result<(), String> {
     let placement = placement.into();
     // Repeated clicks must not build two webviews with the same stable label.
@@ -1669,6 +1697,18 @@ async fn files_namespace_list(
                 "expected_directory_version": expected_directory_version,
             }),
         )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn app_library_purge_tombstones(
+    state: State<'_, AppState>,
+    scope: String,
+) -> Result<Value, String> {
+    state
+        .node
+        .request("app_library_purge_tombstones", json!({ "scope": scope }))
         .await
         .map_err(|e| e.to_string())
 }
@@ -4045,14 +4085,15 @@ const AUMID_CHAT: &str = "works.allmystuff.chat";
 /// initialized COM on (`OleInitialize`) and the one the window belongs to, so
 /// the write happens there.
 #[cfg_attr(not(windows), allow(unused_variables))]
-fn set_taskbar_identity(app: &tauri::AppHandle, label: &str, aumid: &'static str) {
+fn set_taskbar_identity(app: &tauri::AppHandle, label: &str, aumid: &str) {
     #[cfg(windows)]
     {
+        let aumid = aumid.to_owned();
         let label = label.to_string();
         let app_for_lookup = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(window) = app_for_lookup.get_webview_window(&label) {
-                apply_taskbar_identity(&window, aumid);
+                apply_taskbar_identity(&window, &aumid);
             }
         });
     }
@@ -6424,6 +6465,7 @@ fn main() {
             traffic_capture,
             open_performance_window,
             launch_app_view,
+            set_app_window_icon,
             app_client::local_client,
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
@@ -6485,6 +6527,7 @@ fn main() {
             files_namespace_mutate,
             files_namespace_list,
             app_library_snapshot,
+            app_library_purge_tombstones,
             app_library_apply,
             files_canvas_snapshot,
             files_canvas_status,

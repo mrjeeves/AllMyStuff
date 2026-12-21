@@ -1,6 +1,7 @@
 <script lang="ts">
   import {appIcon} from "../../fleet-apps";
-  import { onMount, tick, type Snippet } from "svelte";
+  import { onMount, tick, untrack, type Snippet } from "svelte";
+  import type { AppLibrary } from "../../app-library.svelte";
   import { app } from "../../store.svelte";
   import { isBuiltIn } from "../../task-navigation";
   import { layouts, overviewKey, readBoard, starterKeys, type Shortcut } from "../../quick-access";
@@ -22,8 +23,9 @@
   import DriveUsageMeter from "../DriveUsageMeter.svelte";
   import Displays from "./Displays.svelte";
 
-  import { importWidgets, readWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
-  let { children, items, resolve, go, recentItems, clearRecent, performanceMonitor, query = $bindable("") }: {
+  import { importWidgets, readWidgets, overlayWidgets, widgetKey, type Widget, type WidgetBoard } from "../../widget-grid";
+  let { library, children, items, resolve, go, recentItems, clearRecent, performanceMonitor, query = $bindable("") }: {
+    library: AppLibrary;
     children: Snippet<[WidgetBoard]>;
     performanceMonitor: PerformanceMonitor;
     recentItems: Item[];
@@ -43,8 +45,16 @@
   const widgets = [status, recent];
   const widgetItem = (key: string) => widgets.find(item => item.key === key) ?? resolve(key);
   let hiddenPins = $state.raw<Widget[]>([]);
+  // TasksWorkspace keys this component by fleet. A legacy device layout
+  // is imported into the first scope only, never copied into another fleet.
+  const scope = untrack(() => app.fleetNetworkId ?? "");
+  const cacheKey = widgetKey + ":" + scope;
   function load() {
     try {
+      const scoped = readWidgets(localStorage.getItem(cacheKey));
+      if (scoped) return scoped;
+      const migrated = localStorage.getItem(widgetKey + ":migrated");
+      if (migrated !== null && migrated !== scope) return null;
       const pins = readWidgets(localStorage.getItem(widgetKey));
       if (pins) return pins;
       const old = readBoard(localStorage);
@@ -56,7 +66,20 @@
     } catch { /* Use defaults until storage is available. */ }
     return null;
   }
-  let saved = $state.raw<Widget[] | null>(load());
+  let local = $state.raw<Widget[] | null>(null);
+  const saved = $derived(library.widgets ? overlayWidgets(library.widgets,local ?? []) : local);
+  let migrated = false;
+  $effect(() => {
+    if (!library.ready || migrated || (app.fleetNetworkId ?? "") !== scope) return;
+    migrated = true;
+    untrack(() => {
+      local = load();
+      if (!local) return;
+      try { localStorage.setItem(widgetKey + ":migrated",scope); } catch {}
+      if (!library.widgets) void save(local);
+      else cache(overlayWidgets(library.widgets,local));
+    });
+  });
   const pins = $derived(saved ?? starterKeys.flatMap((key,index): Widget[]=>{
     const item = widgetItem(key);
     return item ? [{
@@ -129,13 +152,24 @@
     return rows;
   });
 
-  function save(value: Widget[]) {
-    saved = value;
-    try { localStorage.setItem(widgetKey, JSON.stringify(value)); }
-    catch { app.toast("warn", "Widget changes will only last for this session."); }
+  function cache(value: Widget[]) {
+    local = value;
+    try { localStorage.setItem(cacheKey, JSON.stringify(value)); }
+    catch { app.toast("warn", "Device-only widget choices will last for this session."); }
+  }
+  async function save(value: Widget[]) {
+    if ((app.fleetNetworkId ?? "") !== scope) return false;
+    try {
+      await library.saveWidgets(value, saved === null ? pins : undefined);
+      cache(value);
+      return true;
+    } catch(error) {
+      app.toast("warn", "Couldn’t save widgets. " + String(error));
+      return false;
+    }
   }
   function chooseDisplay(id: string, source: string) {
-    save(pins.map(w => w.id === id ? {...w,pin:{...w.pin,source}} : w));
+    cache(pins.map(w => w.id === id ? {...w,pin:{...w.pin,source}} : w));
   }
   function resetPicker() {
     search = query = "";

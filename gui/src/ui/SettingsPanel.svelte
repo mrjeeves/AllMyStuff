@@ -28,6 +28,7 @@
     { id: "notifications", label: "Notifications", icon: "bell" },
     { id: "font_size", label: "Font Size", icon: "type" },
     { id: "updates", label: "Updates", icon: "refresh" },
+    { id: "danger", label: "Danger Zone", icon: "alert" },
   ];
   const tabs = $derived<Tab[]>(browser ? webTabs : [
     { id: "device", label: "This Device", icon: isMobile() ? "Phones" : "device" },
@@ -50,7 +51,7 @@
     // On the phone/tablet the App Store owns updates, so the pane is a plain
     // "About" (see UpdatesSection) - the nav entry matches.
     { id: "updates", label: isMobile() ? "About" : "Updates", icon: isMobile() ? "alert" : "refresh" },
-    ...(!isMobile() ? [{ id: "danger" as SettingsTab, label: "Danger Zone", icon: "alert" }] : []),
+    { id: "danger", label: "Danger Zone", icon: "alert" },
     ...(app.devMode && !isMobile() ? [{ id: "dev_tools" as SettingsTab, label: "Dev Tools", icon: "terminal" }] : []),
   ]);
 
@@ -179,8 +180,10 @@
         <AlwaysOnSection />
       {:else if app.settingsTab === "updates"}
         <UpdatesSection />
-      {:else if app.settingsTab === "danger" && !isMobile()}
-        <DangerSection />
+      {:else if app.settingsTab === "danger"}
+        {#key app.fleetNetworkId}
+          <DangerSection {library} appsOnly={browser || isMobile()} />
+        {/key}
       {:else if app.settingsTab === "dev_tools" && app.devMode && !isMobile()}
         <DevToolsSection />
       {/if}

@@ -9,6 +9,7 @@
     "dev": "vite",
     "dev:tauri": "cargo build --manifest-path ../node/Cargo.toml --bin allmystuff-serve && vite",
     "build": "vite build",
+    "test:apps": "node test-apps.mjs --standalone",
     "build:browser": "node build-browser.mjs",
     "test:browser": "node --experimental-strip-types --test test-browser.mjs",
     "test": "node --test --experimental-strip-types \"src/*.test.mjs\" \"src/browser/*.test.mjs\"",

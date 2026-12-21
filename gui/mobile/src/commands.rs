@@ -27,6 +27,17 @@ fn engine_of(app: &tauri::AppHandle) -> Option<std::sync::Arc<crate::engine::Eng
 }
 
 #[tauri::command]
+pub async fn app_library_purge_tombstones(
+    scope: String,
+    state: tauri::State<'_, crate::engine::EngineState>,
+) -> Result<Value, String> {
+    state
+        .engine()?
+        .request("app_library_purge_tombstones", json!({"scope":scope}))
+        .await
+}
+
+#[tauri::command]
 pub async fn app_library_snapshot(
     scope: String,
     state: tauri::State<'_, crate::engine::EngineState>,

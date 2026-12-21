@@ -453,7 +453,7 @@
       </div>
     {:else if isHome(page)}
       {#key app.fleetNetworkId}
-        <QuickAccess bind:this={quick} {performanceMonitor} {items} {resolve} {go} bind:query
+        <QuickAccess bind:this={quick} {library} {performanceMonitor} {items} {resolve} {go} bind:query
           {recentItems} clearRecent={() => saveRecent([])}>
           {#snippet children(board)}
             <Apps {library} {resources} {userApps} {tiles} {remember} {go} {board} {utilities} {actions} />

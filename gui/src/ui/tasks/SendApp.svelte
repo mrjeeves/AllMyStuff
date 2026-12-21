@@ -4,7 +4,8 @@
   import { inbox } from "../../chat.svelte";
   import { address } from "../../chat";
   import { isTauri } from "../../tauri";
-  import { sharePackage, chatInvitation, type Invitation, type Installation } from "../../fleet-apps";
+  import { sharePackage, chatInvitation, artworkSize, maxPackage, type Invitation, type Installation } from "../../fleet-apps";
+  import { compactInvitation } from "../../app-icon-file";
   import { planAppShare, grantAppShare, privateAudience } from "../../app-sharing";
   import Icon from "./Icon.svelte";
   let {
@@ -38,9 +39,27 @@
   const forwarding = $derived(record?.source === "hosted" || record?.source === "client");
   const recipient = $derived(rows.find((t) => t.key === (thread || choice)));
   const audience = $derived(privateApp && recipient ? privateAudience(recipient) : undefined);
+  const original = $derived(invitation && JSON.stringify({ ...invitation, audience }));
+  const shrink = $derived(invitation && original && artworkSize(invitation.app) &&
+    new TextEncoder().encode(original).length > maxPackage);
+  let prepared = $state.raw<{ source: string; text?: string; error?: string }>();
+  $effect(() => {
+    if (!original || !invitation || !shrink || (privateApp && !audience)) return;
+    const source = original, to = audience;
+    let cancelled = false;
+    void compactInvitation($state.snapshot(invitation), to)
+      .then(card => {
+        if (!cancelled) prepared = { source, text: chatInvitation(card, to) };
+      })
+      .catch(() => {
+        if (!cancelled) prepared = { source, error: "The icons won’t fit in Chat. Use fewer companion apps or simpler icons." };
+      });
+    return () => { cancelled = true; };
+  });
   const outbound = $derived.by(() => {
     if (!invitation) return { text: message };
     if (privateApp && !audience) return {};
+    if (shrink) return prepared?.source === original ? prepared ?? {} : {};
     try {
       return { text: chatInvitation(invitation, audience) };
     } catch (e) {
@@ -73,6 +92,7 @@
     if (!recipient || busy || !outbound.text) return;
     const row = recipient,
       text = outbound.text,
+      source = original,
       instance = record?.instance;
     const plan = grant ? review?.plan : undefined;
     const valid = () =>
@@ -82,8 +102,7 @@
       instance === record?.instance &&
       (!invitation ||
         (record &&
-          text ===
-            chatInvitation({ ...sharePackage(record, invitation.type), link: invitation.link }, audience)));
+          source === JSON.stringify({ ...sharePackage(record, invitation.type), link: invitation.link, audience })));
     busy = true;
     error = "";
     try {
@@ -108,6 +127,9 @@
 </script>
 
 <div class="send-app">
+  {#if shrink && (!privateApp || audience) && !outbound.error}
+    <small>{outbound.text ? "Chat includes a compact copy of the artwork." : "Fitting artwork to Chat…"}</small>
+  {/if}
   {#if thread}
     <strong>To {recipient?.title ?? "Chat unavailable"}</strong>
   {:else}

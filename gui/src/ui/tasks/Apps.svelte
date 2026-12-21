@@ -39,6 +39,7 @@
     companionState,
     setupNeedsRefs,
     maxPackage,
+    artworkSize,
     appLink,
     readLink,
     sameInvitation,
@@ -57,6 +58,9 @@
   import type { AppTile, Item } from "./catalog";
   import type { WidgetBoard } from "../../widget-grid";
   import AppGrid from "./AppGrid.svelte";
+  import AppConnections from "../settings/AppConnections.svelte";
+  import type { RecoveryGroup } from "../../fleet-recovery";
+  import { readInstallation } from "../../fleet-apps";
   import { memberKey } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
@@ -87,6 +91,23 @@
     go: (item: Item, direct: boolean, source?: string, link?: string) => void;
   } = $props();
   let dialog = $state<HTMLDialogElement>();
+  let recoveryDialog = $state<HTMLDialogElement>();
+  let recovering = $state.raw<{group: RecoveryGroup; entry: Installation}>();
+  let reconnecting = $state.raw<{scope:string; id:string}>();
+  async function recover(group:RecoveryGroup,entry:Installation) {
+    recovering={group,entry};
+    await tick();
+    recoveryDialog?.showModal();
+  }
+  function reconnect(value:Installation) {
+    if(!recovering || !mayShare(recovering.entry))return;
+    const entry=readInstallation({...value,source:value.source==="own" ? "copy" : value.source});
+    const scope=recovering.group.scope;
+    recoveryDialog?.close();
+    void show("Install app");
+    reconnecting={scope,id:entry.app.id};
+    review(entry);
+  }
   let screen = $state<"Create app" | "Install app" | "Share app">("Install app");
   const creating = $derived(screen === "Create app");
   let session = $state(0);
@@ -266,6 +287,7 @@
     incoming ? appReadiness(incoming, resources, allowed, !!(connect && mappable), library.installed) : []
   );
   async function show(next: typeof screen) {
+    reconnecting=undefined;
     session++;
     step = "Basics";
     thread = folderKey = "";
@@ -287,7 +309,7 @@
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
-    if (new TextEncoder().encode(JSON.stringify(entry)).length > maxPackage)
+    if (new TextEncoder().encode(JSON.stringify(entry)).length - artworkSize(entry.app) > maxPackage)
       throw Error("This setup is too large. Include fewer companion apps.");
     incoming = entry;
     companions = [];
@@ -337,6 +359,7 @@
       if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
       if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
       library.reveal = memberKey(record);
+      if(reconnecting && reconnecting.id===record.app.id)library.forgetPrevious(reconnecting.scope,reconnecting.id);
       if (shareNext && creating && !open && mayShare(record)) {
         incoming = undefined;
         screen = "Share app";
@@ -423,6 +446,7 @@
 
 {#if !chatDialog}
   <AppGrid
+    {recover}
     {utilities}
     {actions}
     {board}
@@ -432,6 +456,29 @@
     {show}
     canShare={!!userApps.length}
   />
+  <dialog bind:this={recoveryDialog} aria-label="Reconnect app" onclose={() => { if (!reconnecting) recovering=undefined; }}>
+    {#if recovering}
+      {@const {group,entry}=recovering}
+      <div class="head">
+        <AppIcon id={appIcon(entry.app)} size={44} />
+        <h2>{entry.app.name}</h2>
+        <button class="btn small" aria-label="Close" onclick={()=>recoveryDialog?.close()}>×</button>
+      </div>
+      <p>From {group.name} · Only on this device. Previous access stays with that fleet.</p>
+      {#if !mayShare(entry)}
+        <p>This app was shared privately. Ask the owner for a new invitation in Chat.</p>
+      {:else if library.installed.some(r=>r.app.id===entry.app.id)}
+        <p>This app ID is already installed here. Review its connections in Settings → Apps.</p>
+      {:else}
+        <p>Review the new connections before installing {app.fleetNetworkId ? "for this fleet" : "on this device"}.</p>
+        <AppConnections record={entry} {library} {resources} {reconnect} close={()=>recoveryDialog?.close()} />
+      {/if}
+      <button class="btn small" onclick={()=>{
+        library.forgetPrevious(group.scope,entry.app.id);
+        recoveryDialog?.close();
+      }}>Remove saved shortcut</button>
+    {/if}
+  </dialog>
 {/if}
 
 <dialog
@@ -798,6 +845,11 @@
             disabled={busy}
             onclick={() => {
               if (installedInstance || chatDialog?.filter === "install") dialog?.close();
+              else if (reconnecting && recovering) {
+                dialog?.close();
+                reconnecting=undefined;
+                recoveryDialog?.showModal();
+              }
               else {
                 incoming = undefined;
                 if (creating) creator?.clearProblem();

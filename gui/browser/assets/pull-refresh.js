@@ -14,6 +14,9 @@ export function enablePullRefresh(root, reloadBrowserApp) {
   const threshold = 108;
   let start;
   let refresh;
+  // A long press can become a Home drag after touchstart. Re-check on
+  // move and release, including a non-cancelable WebKit touch sequence.
+  const moving = () => !!root.querySelector("[data-home-moving]");
 
   function cancel() {
     start = undefined;
@@ -27,7 +30,7 @@ export function enablePullRefresh(root, reloadBrowserApp) {
 
   function begin(event) {
     if (start) cancel();
-    if (refresh || event.touches.length !== 1 || event.defaultPrevented ||
+    if (refresh || moving() || event.touches.length !== 1 || event.defaultPrevented ||
         (window.visualViewport?.scale ?? 1) > 1.01) return;
     const target = event.target;
     if (!(target instanceof Element) ||
@@ -60,7 +63,7 @@ export function enablePullRefresh(root, reloadBrowserApp) {
 
   function move(event) {
     const point = event.touches[0];
-    if (event.touches.length !== 1 || point.identifier !== start.id ||
+    if (!start || moving() || event.touches.length !== 1 || point.identifier !== start.id ||
         !start.panel.isConnected || event.defaultPrevented) return cancel();
     const dy = distance(point);
     if (!dy) return cancel();
@@ -90,6 +93,7 @@ export function enablePullRefresh(root, reloadBrowserApp) {
 
   async function end(event) {
     if (!start) return;
+    if (moving() || event.defaultPrevented) return cancel();
     const point = event.changedTouches[0];
     const release = start.pulling && hint.classList.contains("ready") && !event.touches.length && point?.identifier === start.id &&
       start.panel.isConnected && start.panel.scrollTop <= 0 && distance(point) >= threshold;

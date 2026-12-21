@@ -493,13 +493,11 @@ fn run_injector(rx: mpsc::Receiver<Cmd>, releases: mpsc::Receiver<Cmd>) {
                 down,
             } => {
                 let tracker = keys.entry(state_key).or_default();
-                let k = if down {
-                    tracker.press(key, code.as_deref())
-                } else {
-                    tracker.release(key, code.as_deref())
-                };
-                match k {
-                    Some(k) => enigo.key(k, direction(down)).map_err(|e| e.to_string()),
+                match tracker.native_event(key, code.as_deref(), down) {
+                    Some(NativeKey::Text) => enigo.text(key).map_err(|e| e.to_string()),
+                    Some(NativeKey::Physical(k)) => {
+                        enigo.key(k, direction(down)).map_err(|e| e.to_string())
+                    }
                     None => Ok(()),
                 }
             }
@@ -992,6 +990,12 @@ fn dom_button(button: u8) -> Option<Button> {
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum NativeKey {
+    Text,
+    Physical(Key),
+}
+
 /// One control route's keyboard state: which keys its stream holds down
 /// (each remembered as the enigo key actually injected), in press order.
 ///
@@ -1004,12 +1008,14 @@ fn dom_button(button: u8) -> Option<Button> {
 pub(crate) struct KeyTracker {
     /// (identity, injected key) per held key — identity is the physical
     /// `code` when the sender knew it, else the `key` value itself.
-    pressed: Vec<(String, Key)>,
+    /// None marks an already committed text tap. Consume its keyup even
+    /// if a modifier changed the key value in the meantime.
+    pressed: Vec<(String, Option<Key>)>,
 }
 
 impl KeyTracker {
     fn held(&self, k: Key) -> bool {
-        self.pressed.iter().any(|(_, p)| *p == k)
+        self.pressed.iter().any(|(_, p)| *p == Some(k))
     }
 
     fn identity(key: &str, code: Option<&str>) -> String {
@@ -1019,16 +1025,54 @@ impl KeyTracker {
         }
     }
 
+    /// A phone keyboard commits text, without a physical key or the Shift
+    /// press needed to type e.g. @. Native key mapping can lose that shift
+    /// or emit an unmappable glyph on *both* edges. Inject each committed
+    /// character once. Keep real key holds, shortcuts and named keys intact.
+    fn native_event(&mut self, key: &str, code: Option<&str>, down: bool) -> Option<NativeKey> {
+        if !down {
+            return self.release(key, code).map(NativeKey::Physical);
+        }
+        let mut chars = key.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            // Physical keyboards can also commit a character that has no
+            // corresponding unshifted key on the host (e.g. é on Digit2).
+            let literal = code.is_none_or(str::is_empty)
+                || !c.is_ascii()
+                || (c.is_ascii_punctuation() && code.and_then(base_char) != Some(c));
+            if literal
+                && !c.is_control()
+                && ![Key::Control, Key::Alt, Key::Meta, Key::Shift]
+                    .into_iter()
+                    .any(|modifier| self.held(modifier))
+            {
+                // An auto-repeat can cross a modifier release. A real key
+                // already held by this route must still get its keyup.
+                let id = code.filter(|value| !value.is_empty()).unwrap_or(key);
+                if let Some((_, Some(held))) = self.pressed.iter().find(|(name, _)| name == id) {
+                    return Some(NativeKey::Physical(*held));
+                }
+                self.remember(key, code, None);
+                return Some(NativeKey::Text);
+            }
+        }
+        self.press(key, code).map(NativeKey::Physical)
+    }
+
     /// A keydown: resolve what to inject and remember it as held.
     pub(crate) fn press(&mut self, key: &str, code: Option<&str>) -> Option<Key> {
         let k = self.resolve(key, code)?;
+        self.remember(key, code, Some(k));
+        Some(k)
+    }
+
+    fn remember(&mut self, key: &str, code: Option<&str>, k: Option<Key>) {
         let id = Self::identity(key, code);
         // Auto-repeat arrives as a burst of re-presses (the remote OS won't
         // repeat an injected key on its own); collapse them to a single held
         // entry so the eventual keyup still lifts exactly once.
         self.pressed.retain(|(i, _)| *i != id);
         self.pressed.push((id, k));
-        Some(k)
     }
 
     /// A keyup: release exactly the key the matching keydown pressed. For
@@ -1037,7 +1081,7 @@ impl KeyTracker {
     pub(crate) fn release(&mut self, key: &str, code: Option<&str>) -> Option<Key> {
         let id = Self::identity(key, code);
         if let Some(i) = self.pressed.iter().position(|(i, _)| *i == id) {
-            return Some(self.pressed.remove(i).1);
+            return self.pressed.remove(i).1;
         }
         self.resolve(key, code)
     }
@@ -1045,7 +1089,11 @@ impl KeyTracker {
     /// Everything still held, in reverse press order (chords unwind the
     /// way they wound up: the letter lifts before its modifier).
     pub(crate) fn release_all(&mut self) -> Vec<Key> {
-        self.pressed.drain(..).rev().map(|(_, k)| k).collect()
+        self.pressed
+            .drain(..)
+            .rev()
+            .filter_map(|(_, k)| k)
+            .collect()
     }
 
     /// DOM `KeyboardEvent.key` (+ physical `code`) → enigo key, steered by
@@ -1402,6 +1450,71 @@ mod tests {
             cfg!(windows),
             "Windows relative input must stay on MOUSEEVENTF_MOVE, never cursor-position emulation",
         );
+    }
+
+    #[test]
+    fn soft_keyboard_commits_symbols_and_unicode_once_without_held_keys() {
+        let mut t = KeyTracker::default();
+        for key in ["@", "!", "#", "?", "+", "_", "{", "A", "é", "界", "🦀"] {
+            assert_eq!(t.native_event(key, None, true), Some(NativeKey::Text));
+            assert_eq!(t.native_event(key, None, false), None);
+        }
+        assert!(t.release_all().is_empty());
+        assert_eq!(t.native_event("!", Some(""), true), Some(NativeKey::Text));
+        t.press("Shift", Some("ShiftLeft"));
+        assert_eq!(t.native_event("!", None, false), None);
+        assert_eq!(t.release_all(), vec![Key::Shift]);
+    }
+
+    #[test]
+    fn layout_specific_input_is_committed_once_and_never_replayed_on_cleanup() {
+        let mut t = KeyTracker::default();
+        assert_eq!(
+            t.native_event("é", Some("Digit2"), true),
+            Some(NativeKey::Text)
+        );
+        t.press("Shift", Some("ShiftLeft"));
+        assert_eq!(t.native_event("2", Some("Digit2"), false), None);
+        t.release("Shift", Some("ShiftLeft"));
+        assert_eq!(
+            t.native_event("@", Some("KeyQ"), true),
+            Some(NativeKey::Text)
+        );
+        assert!(t.release_all().is_empty());
+    }
+
+    #[test]
+    fn unmodified_repeat_never_loses_a_physical_release() {
+        let mut t = KeyTracker::default();
+        t.press("Control", Some("ControlLeft"));
+        let c = Some(NativeKey::Physical(Key::Unicode('c')));
+        assert_eq!(t.native_event("ç", Some("KeyC"), true), c);
+        t.release("Control", Some("ControlLeft"));
+        assert_eq!(t.native_event("ç", Some("KeyC"), true), c);
+        assert_eq!(t.native_event("ç", Some("KeyC"), false), c);
+        assert!(t.release_all().is_empty());
+    }
+
+    #[test]
+    fn soft_chords_named_keys_and_physical_shift_still_have_matching_releases() {
+        let mut t = KeyTracker::default();
+        for down in [true, false] {
+            assert_eq!(
+                t.native_event("Enter", None, down),
+                Some(NativeKey::Physical(Key::Return))
+            );
+        }
+        t.press("Control", Some("ControlLeft"));
+        let c = Some(NativeKey::Physical(Key::Unicode('c')));
+        assert_eq!(t.native_event("c", None, true), c);
+        t.release("Control", Some("ControlLeft"));
+        assert_eq!(t.native_event("c", None, false), c);
+        t.press("Shift", Some("ShiftLeft"));
+        let two = Some(NativeKey::Physical(Key::Unicode('2')));
+        assert_eq!(t.native_event("@", Some("Digit2"), true), two);
+        t.release("Shift", Some("ShiftLeft"));
+        assert_eq!(t.native_event("2", Some("Digit2"), false), two);
+        assert!(t.release_all().is_empty());
     }
 
     #[test]

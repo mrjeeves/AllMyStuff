@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
-import { chordedMouseButtonDown } from "./input-mouse.ts";
+import { chordedMouseButtonDown, makeWheelInput } from "./input-mouse.ts";
 import { makeKeyForwarder } from "./input-keys.ts";
 
 const move = (button, buttons, pointerType = "mouse") => ({
@@ -80,3 +80,14 @@ for (const surface of ["Console", "VideoPopout"]) {
     });
   }
 }
+
+test("fine trackpad motion accumulates within a gesture and a control route", () => {
+  const wheel = makeWheelInput();
+  const fine = {deltaMode: 0, deltaX: 0, deltaY: -10, timeStamp: 1};
+  for (let i = 0; i < 3; i++) assert.equal(wheel(fine, "a"), null);
+  assert.equal(wheel(fine, "b"), null);
+  for (let i = 0; i < 3; i++) assert.equal(wheel({...fine, timeStamp: 500 + i}, "b"), null);
+  assert.deepEqual(wheel({...fine, timeStamp: 510}, "b"), {kind: "wheel", dx: 0, dy: -1});
+  assert.deepEqual(wheel({deltaMode: 1, deltaX: 1, deltaY: 3, timeStamp: 550}, "b"),
+    {kind: "wheel", dx: 1, dy: 3});
+});

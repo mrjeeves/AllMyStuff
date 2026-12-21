@@ -938,7 +938,6 @@ test("drag-to-share folds the existing graph, restores it and targets the select
     t.after(() => view.close());
     view.on("pageerror", error => errors.push(error.message));
     await view.goto(server.resolvedUrls.local[0]);
-    await view.getByRole("button", {name:"Tools group", exact:true}).click();
     await view.locator('button[data-app="sharing"]').click();
     await view.locator("#ams-inline-sharing .bar").getByRole("button", { name: "Connect a fleet" }).click();
     const dialog = view.locator("dialog[open]");

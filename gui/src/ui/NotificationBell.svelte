@@ -29,7 +29,12 @@
   <button class="btn bell" bind:this={button} aria-label={label} title={label}
     aria-expanded={open} onclick={() => open = !open}>
     <Icon name="bell" size={18}/>
-    {#if count || attention.length}<span class="dot" aria-hidden="true"></span>{/if}
+    {#if count || attention.length}
+      <span class="dots" aria-hidden="true">
+        {#if attention.length}<span class="attention"></span>{/if}
+        {#if count}<span class="unread"></span>{/if}
+      </span>
+    {/if}
   </button>
   {#if open}
     <div class="flyout">
@@ -42,8 +47,12 @@
   .host { display:flex; }
   .bell { position:relative; justify-content:center; font-size:1rem; padding:.5rem .62rem; min-height:2.35rem; }
   .bell[aria-expanded=true] { border-color:var(--accent); color:var(--accent-ink); background:var(--accent-soft); }
-  .dot { position:absolute; top:.3em; right:.36em; width:.54em; height:.54em; border-radius:50%;
-    background:var(--accent); box-shadow:0 0 0 2px var(--surface); }
+  .dots { position:absolute; top:.3em; right:.36em; display:grid; pointer-events:none;
+    filter:drop-shadow(0 1px 1px #0009); }
+  .dots span { grid-area:1 / 1; width:.56em; height:.56em; border-radius:50%; }
+  .attention { background:#ffd044; }
+  .unread { background:#ff3949; }
+  .attention + .unread { transform:translate(-28%, 12%); }
   .flyout { position:absolute; inset-inline-end:.7rem; top:calc(100% + .45rem); z-index:2;
     width:min(25rem, calc(100% - 1.4rem)); font-size:var(--ui-font-unit,1rem);
     max-height:calc(100dvh - 8rem); overflow:auto; border-radius:var(--r-lg); box-shadow:0 1em 3em #0008; }

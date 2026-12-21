@@ -1,4 +1,4 @@
-//! Local layouts for Remote Control windows. Persist the windowed frame
+//! Local layouts for Remote Control and app windows. Persist the windowed frame
 //! separately from fullscreen and maximize so either mode can be exited.
 use std::{
     collections::{BTreeMap, HashMap},
@@ -26,7 +26,14 @@ pub(crate) struct VideoWindow {
 #[derive(Clone)]
 pub(crate) enum ConsoleWindow {
     Main,
-    Video { video: VideoWindow, restoring: bool },
+    /// Remember geometry only. Opening a console must never relaunch an app.
+    App {
+        key: String,
+    },
+    Video {
+        video: VideoWindow,
+        restoring: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -104,7 +111,53 @@ pub(crate) fn source_key(id: &str) -> String {
     }
 }
 
+// Native window labels must be unique even for two views of the same
+// document. Save placement by app instead of keeping an entry for each
+// terminal session, path, call or short-lived Toolbox child window.
+fn app_key(label: &str) -> Option<&str> {
+    if label.starts_with("ams-app-") {
+        // Built-in pages and individual installed app IDs have stable labels.
+        return Some(label);
+    }
+    if let Some(video) = label.strip_prefix("video-app-") {
+        // Toolbox tools have stable names, nested applets get a fresh
+        // cpl-<nonce> at each launch. Never persist those nonces.
+        return match video.rsplit_once("_application_") {
+            Some((_, tool)) if !tool.starts_with("cpl-") => Some(label),
+            _ => Some("video-app"),
+        };
+    }
+    if label.starts_with("files-workspace-") {
+        return Some("files-workspace");
+    }
+    match label.split_once('-')?.0 {
+        kind @ ("files" | "terminal" | "toolbox" | "chat" | "room") => Some(kind),
+        _ if label == "cec-console" => Some(label),
+        _ => None,
+    }
+}
+
 impl ConsoleWindows {
+    pub(crate) fn app_placement(
+        &self,
+        app: &AppHandle,
+        label: &str,
+        placement: InitialPlacement,
+    ) -> InitialPlacement {
+        if placement.console.is_some() {
+            return placement;
+        }
+        let Some(key) = app_key(label) else {
+            return placement;
+        };
+        self.placement(
+            app,
+            key,
+            placement.inner_size,
+            ConsoleWindow::App { key: key.into() },
+        )
+    }
+
     pub(crate) fn load() -> Self {
         Self::load_from(
             allmystuff_protocol::myownmesh_state_dir()
@@ -216,6 +269,11 @@ impl ConsoleWindows {
         };
         binding.opened = true;
         let video = match &binding.kind {
+            ConsoleWindow::App { key } => {
+                let key = key.clone();
+                state.saved.entry(key).or_default();
+                return;
+            }
             ConsoleWindow::Main => None,
             ConsoleWindow::Video { video, .. } => Some(video.clone()),
         };
@@ -284,10 +342,18 @@ impl ConsoleWindows {
         display: Option<Position>,
     ) {
         let mut state = self.state.lock();
-        if state.exiting || !state.live.contains_key(label) {
+        if state.exiting {
             return;
         }
-        let Some(saved) = state.saved.get_mut(label).filter(|saved| saved.open) else {
+        let State { live, saved, .. } = &mut *state;
+        let Some(binding) = live.get(label).filter(|binding| binding.opened) else {
+            return;
+        };
+        let key = match &binding.kind {
+            ConsoleWindow::App { key } => key.as_str(),
+            _ => label,
+        };
+        let Some(saved) = saved.get_mut(key) else {
             return;
         };
         let previous = saved.clone();
@@ -306,8 +372,9 @@ impl ConsoleWindows {
         if let Some(saved) = state.saved.get_mut(label).filter(|saved| saved.open) {
             saved.open = false;
             state.dirty = true;
-            self.flush(&mut state);
         }
+        // Also commit an app's final move when closed within the debounce interval.
+        self.flush(&mut state);
     }
 
     pub(crate) fn begin_exit(&self) {
@@ -320,7 +387,7 @@ impl ConsoleWindows {
         if state.dirty {
             match window_behavior::persist(self.path.as_deref(), &state.saved) {
                 Ok(()) => state.dirty = false,
-                Err(error) => tracing::warn!(%error, "couldn't save Remote Control window layouts"),
+                Err(error) => tracing::warn!(%error, "couldn't save window layouts"),
             }
         }
     }
@@ -349,6 +416,55 @@ mod tests {
             },
             restoring,
         }
+    }
+
+    #[test]
+    fn app_frames_are_local_independent_and_never_auto_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("popouts.json");
+        let windows = ConsoleWindows::load_from(Some(path.clone()));
+        for (label, x) in [
+            ("ams-app-rooms", -1700),
+            ("ams-app-userApp-studio.clock", 300),
+            ("ams-app-userApp-studio.notes", 900),
+            ("files-workspace-first", 600),
+            ("files-workspace-second", 750),
+        ] {
+            windows.attach(
+                label,
+                ConsoleWindow::App {
+                    key: app_key(label).unwrap().into(),
+                },
+            );
+            windows.opened(label);
+            windows.record(label, Some(test_frame(x, 110)), false, false, None);
+            windows.record(label, None, true, false, None);
+            windows.closed(label);
+        }
+        let reopened = ConsoleWindows::load_from(Some(path));
+        assert!(reopened.open_popouts("desktop").is_empty());
+        let state = reopened.state.lock();
+        assert_eq!(state.saved.len(), 4);
+        for (key, x) in [
+            ("ams-app-rooms", -1700),
+            ("ams-app-userApp-studio.clock", 300),
+            ("ams-app-userApp-studio.notes", 900),
+            ("files-workspace", 750),
+        ] {
+            let saved = &state.saved[key];
+            assert_eq!(saved.frame, Some(test_frame(x, 110)));
+            assert!(saved.maximized && !saved.open && saved.video.is_none());
+        }
+        let tool = "video-app-cap_host_application_event_viewer";
+        assert_eq!(app_key(tool), Some(tool));
+        assert_eq!(
+            app_key("video-app-cap_host_application_cpl-123"),
+            Some("video-app")
+        );
+        assert_eq!(app_key("terminal-Peer-session"), Some("terminal"));
+        assert_eq!(app_key("console-desktop"), None);
+        assert_eq!(app_key("video-cap-desk_display_1"), None);
+        assert_eq!(app_key("performance"), None);
     }
 
     #[test]

@@ -54,12 +54,14 @@ const allKeys = [
   "sharing",
   user,
 ];
-test("new launchers show the same four tools without a first-run write, and remember removing them", () => {
+test("new launchers show only Services and Terminal in Tools without a first-run write, and remember removing them", () => {
   const layout = new Map();
   const [group] = launcherGroups(layout, allKeys);
   assert.equal(layout.size, 0);
   assert.equal(group.name, "Tools");
-  assert.deepEqual(group.members, ["sites", "terminal", "performance", "sharing"]);
+  assert.deepEqual(group.members, ["sites", "terminal"]);
+  assert.deepEqual(launcherGroups(layout, ["sites", "terminal"]), [group]);
+  assert.deepEqual(launcherGroups(layout, ["sites", "performance"]), []);
   update(layout, moveTile(layout, ["rooms", group.id, user], group.id, "rooms"));
   assert.deepEqual(launcherGroups(layout, allKeys), [group]);
   update(layout, editLauncherGroup(layout, group, "Work", ["sites", "terminal", user]));

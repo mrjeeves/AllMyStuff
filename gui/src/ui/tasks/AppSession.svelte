@@ -26,10 +26,12 @@
   import UserApp from "./UserApp.svelte";
   let {
     record,
+    back,
     library,
     resources,
     link,
-  }: { link?: string; record: Installation; library: AppLibrary; resources: Item[] } = $props();
+  }: { back?: () => void; link?: string; record: Installation; library: AppLibrary; resources: Item[] } =
+    $props();
   const def = $derived(record.app);
   const key = $derived(subject(record, app.localId, app.fleetNetworkId));
   const firstSession = untrack(() => permissions.takeFirstSession(key));
@@ -109,7 +111,7 @@
     {:else}{@render reviewButton()}{/if}
   </div>
 {:else if def.client}
-  <ConnectedApp {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
+  <ConnectedApp {back} {link} {record} {library} {resources} {surface} {settings} {permitted} {identity} {key}>
     {#if requests.length}{@render reviewButton()}{/if}
   </ConnectedApp>
 {:else}

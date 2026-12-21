@@ -31,7 +31,7 @@ does. Press Escape to dismiss an explanation.
 
 | What to choose | What to supply | What happens when opened |
 | --- | --- | --- |
-| Browser | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open your browser |
+| Browser | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
 | Binary | Display name of the local program | On each computer, choose the program and launch it explicitly |
 | Browser client + binary server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
 | Binary client + binary server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
@@ -75,16 +75,15 @@ them again. Removal never revokes existing service grants.
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
    and select the service under **Manage apps**. The sample describes both
    clients to exercise the picker. Only the web client is supplied.
-3. Allow the service on this device. Open Studio clock, map the service if
-   needed and select **Open in browser**. Choose **Break**, then **Start**.
-   Timers run independently in each browser.
-4. In the AMS clock view, choose **cue**, enter `break` and choose
+3. Allow the service on this device. Open Studio clock and map the service
+   if needed. Choose **Break**, then **Start**. Timers run independently.
+4. In the clock’s **App controls** menu, choose **cue**, enter `break` and choose
    **Share app at this link**. Select the recipient’s fleet chat and
    review the service. You can also start in Chat and use **Open at**.
-5. On the receiving device choose **Review app**, allow **Use this server**
-   and, if needed, choose **Map service when opening**. Choose **Install & open**.
-   The AMS view shows `cue/break`. **Open in browser** selects the five-minute
-   Break timer. The recipient chooses when to start it.
+5. On the receiving device choose **Review app**. Check the access choices
+   and select **Install & open**. Studio clock opens at the five-minute
+   Break timer. **Back** goes to the conversation. **Open destination**
+   on the same card opens Break again.
 
 ## Install an existing app
 
@@ -94,7 +93,7 @@ Check the publisher and open **App details & privacy**
 to see what the app can do. Choose access in this same install window.
 
 In a fleet, try **Allow** for the private mesh and fleet name for six months
-and **Block** for the device name for one month. Check **Open after installing**
+and **Block** for the device name for one month. Leave **Open after installing** on
 and choose **Install & open**. The checklist opens with the fleet name visible
 and the device name hidden. Use the gear or **Settings → Apps → Sound check**
 to change a duration, choose **Forget** or hide completed items.
@@ -154,7 +153,7 @@ default. Invitations never include layout or consent choices.
 
 ## App permissions
 
-User apps are declarative. Only bundled AMS code runs inside AMS. The renderer has a separate
+App definitions are declarative. Only bundled AMS code runs in the AMS origin. The renderer has a separate
 interface for each view. It receives no shell, command dispatcher, file API,
 device list, credentials or general network client. No app definition can
 supply its own permission decision. This design does not provide a sandbox
@@ -179,10 +178,11 @@ a checklist or room needs permission to start. Service clients let you
 work on a draft first. Choose **Review permissions** to review server
 access or revisit unanswered requests. Saved decisions stay in Settings.
 
-Each row starts at **Later** with the **Default duration**,
-initially **6 months**. Choose **Allow** or **Block** for each request you want to answer,
-then confirm creation or installation, or choose **Save choices** in a later review. **Later** leaves access off and the request
-unanswered. Leaving the review before confirming discards your edits. Select **This session only**
+Installation starts with **Allow** and the **Default duration**, initially
+**6 months**. Device policies still apply. Creation and later reviews
+start at **Later**. Review each choice before confirming. **Block** saves
+a denial and **Later** leaves the request unanswered. Closing the review
+before confirming discards your edits. Select **This session only**
 on any row to answer once.
 Choose 1, 3 or 6 months, 1, 3, 5 or 10 years, or **Never expires**. This
 applies to both remembered approvals and blocks for names, a fleet mesh,
@@ -240,11 +240,14 @@ uses the current shares. Deleting the message or uninstalling the app
 does not revoke them.
 
 On receipt, **Review app** opens one install window with the destination,
-readiness and local permissions. **Allow server & folder** selects only
-those two permissions. Local programs and identifying data always have
-their own choices. The installer also offers an optional local port mapping
-when a shared service is available. Other local programs can use that
-port. It is created without auto-reconnect. Disconnect it in Services.
+readiness and local permissions. **Open after installing** starts on for
+runnable clients. **Map service when opening** also starts on for approved
+remote servers on devices that support local ports. The choice is local
+to this installation and server. Each launch checks the grant again.
+Mapping lets other local programs use the port. Disconnect in Services.
+Disable automatic mapping under **Settings → Apps** to prevent remapping
+on a future launch. Removing an app permission does not close an existing
+system port.
 
 **Install & open** carries the destination into the first session. Normal
 launcher opens still go home. A matching installation offers **Open
@@ -266,7 +269,35 @@ are accepted. Treat the item as untrusted input even after user review.
 
 Chat uses ordinary message delivery. An app cannot read history, enumerate
 recipients or send on its own. A link never installs a missing app. The
-recipient must open the browser or launch the local program explicitly.
+recipient chooses whether to install. Native programs always require an
+explicit launch.
+
+## Where a web app opens
+
+A ready web client fills the content area. **Back** leaves the app even
+after following links inside it. **App controls** holds the service,
+Files, settings and Chat actions. A desktop app can still request a
+separate AMS window.
+
+AMS embeds the page in a sandboxed frame with scripts enabled and no
+AMS bridge, same-origin access, form submission, popups or top navigation.
+A website can still make its own network requests. Sites that refuse
+framing or require browser sign-in may show a blank page. Use **Browser ↗**
+to open the original destination, or set **Open in external browser** in
+Create or this device’s app settings. With that preference, opening a ready
+app goes straight to the browser. Native Linux and Android use the system
+browser because their webviews cannot reliably distinguish iframe IPC.
+
+Browser-only AMS cannot map private ports. For an approved HTTP service,
+it can read a self-contained page over its existing service connection.
+Return HTTP 200 at `GET /`, UTF-8 `text/html`, and `X-AMS-App` matching
+the definition ID. The entire response must fit in 256 KiB. AMS rejects
+redirects, attachment and frame restrictions, and any CSP other than the
+[example’s inline-only policy](../gui/examples/studio-clock/server.mjs).
+It applies that policy to the isolated page even if the header is absent.
+The header opts the page in, without authenticating its author. A service
+that needs more requests, a local address or external browsing needs a
+native mapping.
 
 ## Share a service
 
@@ -291,7 +322,7 @@ authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
-requests access and shows the current service controls. Mapping a port requires an explicit choice. Opening a site requires a separate click. In the Service client template, draft text only leaves the editor when the user
+requests access and shows the current service controls. In the Service client template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
 revoke access in Sharing. The local draft remains available. A hosted
@@ -316,7 +347,8 @@ Use `"view": "connection"` with a `client` object. Set `kind` to `browser`
 or `binary` and `server` to a boolean. Use `url` for a standalone website.
 Use `program` for the native program’s display name. With a server, optional
 `alternative: true` offers the other client too. Optional `routes` lists Chat
-link names. Server and folder references live on the installation or
+link names. Set `external: true` on a web-capable client to request the
+external browser by default. Server and folder references live on the installation or
 invitation, separate from the definition.
 
 The browser receives the selected route as a fragment such as `#cue/break`.

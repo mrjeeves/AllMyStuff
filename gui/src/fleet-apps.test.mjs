@@ -50,6 +50,15 @@ test("four launch combinations and a device-selectable second client round trip"
   assert.throws(() => sharePackage(onlyNative, "hosted"));
   assert.throws(() => parse({ ...sharePackage(onlyNative, "client"), type: "hosted" }));
 });
+test("an external browser preference travels with a web client only", () => {
+  for (const candidate of [web, dual]) {
+    const record = parse(connection({ ...candidate, external: true }));
+    assert.equal(parse(sharePackage(record, "copy")).app.client.external, true);
+    assert.throws(() => parse(connection({ ...candidate, external: "true" })));
+  }
+  assert.throws(() => parse(connection({ ...dual, alternative: undefined, external: true })));
+  assert.ok(!("external" in parse(connection(web)).app.client));
+});
 test("invites use exact resource references and cannot smuggle grants, paths or commands", () => {
   for (const type of ["hosted", "client", "copy"]) {
     const invite = sharePackage(clock, type);

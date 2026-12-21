@@ -70,7 +70,8 @@
   let program = $state(""),
     url = $state(""),
     links = $state(""),
-    alternative = $state(false);
+    alternative = $state(false),
+    external = $state(false);
   const connected = $derived(kind === "browser-server" || kind === "binary-server");
   const browser = $derived(kind === "browser" || kind === "browser-server");
   const custom = $derived(browser || kind === "binary" || kind === "binary-server");
@@ -108,6 +109,7 @@
                 kind: browser ? "browser" : "binary",
                 server: connected,
                 alternative: connected && alternative ? true : undefined,
+                external: (browser || (connected && alternative)) && external ? true : undefined,
                 url: kind === "browser" ? url : undefined,
                 program: needsProgram ? program : undefined,
                 routes: links.trim() ? links.split(",").map((l) => l.trim()) : undefined,
@@ -178,7 +180,7 @@
       {#if kind === "browser"}
         <AppHelp
           label="the website"
-          tip="Use an HTTPS address without a login, query string or fragment. AMS opens the website in your browser."
+          tip="Use an HTTPS address without a login, query string or fragment. By default the website fills the app in AMS."
           ><label
             >Website<input required maxlength="512" bind:value={url} placeholder="https://example.org" /></label
           ></AppHelp
@@ -195,6 +197,14 @@
               ? "Also offer a native client"
               : "Also offer a browser client"}</label
           >
+        </AppHelp>
+      {/if}
+      {#if browser || (connected && alternative)}
+        <AppHelp
+          label="the external browser"
+          tip="Choose this if the site blocks embedded views or needs a browser sign-in. The link opens the site directly. Users can change this in App settings."
+        >
+          <label class="check"><input type="checkbox" bind:checked={external} />Open in external browser</label>
         </AppHelp>
       {/if}
       {#if needsProgram}

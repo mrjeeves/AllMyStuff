@@ -107,6 +107,13 @@ test("install and later reviews list only the connections and names the app can 
     { permission: "service.use", answer: "Later", duration: 36 },
   ]);
   assert.equal(startReview(["device.name"], prefs, false)[0].duration, null);
+  assert.deepEqual(startReview(["service.use"], prefs, true, true), [
+    { permission: "service.use", answer: "Allow", duration: 36 },
+  ]);
+  assert.equal(startReview(["device.name"], { ...prefs, mode: "block" }, false, true)[0].answer, "Later");
+  assert.deepEqual(startReview(["device.name"], prefs, false, true), [
+    { permission: "device.name", answer: "Allow", duration: null },
+  ]);
 });
 
 test("only the installation just reviewed can receive the selected permissions", () => {

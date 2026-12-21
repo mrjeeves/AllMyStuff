@@ -1,7 +1,7 @@
 // Presentation preferences are local. They cannot grant permissions or
 // change the fleet definition. Keys match the existing Recent shortcuts.
 export const builtInKey = (id: string) => "feature:" + (id === "remote" ? "remote-control" : id);
-type Option = "recent" | "attention" | "inline" | "completed" | "native";
+type Option = "recent" | "attention" | "inline" | "completed" | "native" | "external" | "map";
 const key = "ams.app-options.v1";
 type Choices = Record<string, Partial<Record<Option, boolean>>>;
 function read(): Choices {

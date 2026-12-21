@@ -2,10 +2,9 @@
   import EmojiPicker from "../EmojiPicker.svelte";
   import ChatMenu from "./ChatMenu.svelte";
   import { callInvite, callPreview, invitedRoom } from "../../chat-call";
-  import {appKey,readChatInvitation,readLink,sameInvitation} from "../../fleet-apps";
-  import {appOptions} from "../../app-options.svelte";
+  import {readChatInvitation,readLink,sameInvitation} from "../../fleet-apps";
   import type {AppLibrary} from "../../app-library.svelte";
-  let {library,chatApp}:{library:AppLibrary;chatApp:(filter:string,selected:string)=>void}=$props();
+  let {library,chatApp,openChatApp}:{library:AppLibrary;openChatApp:(id:string,link?:string)=>void;chatApp:(filter:string,selected:string)=>void}=$props();
   import ChatText from "../ChatText.svelte";
   import { tick, untrack, onMount } from "svelte";
   import { app } from "../../store.svelte";
@@ -622,11 +621,11 @@
                       <div><strong>{entry.app.name}</strong>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
                       <button class="btn small" onclick={()=>{
                         if(matches && currentApp && library.installed.includes(currentApp)) {
-                          app.openTask("userApp",entry.link,entry.app.id,appOptions.get(appKey(entry.app.id),"inline",entry.app.desktop==="main-if-open"));
+                          openChatApp(entry.app.id,entry.link);
                         } else chatApp("install",m.text);
                       }}>{matches ? (entry.link?"Open destination":"Open app"):"Review app"}</button>
                     </div>
-                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
+                  {:else if !m.attachment || m.text!=="📎 "+m.attachment.name}<ChatText {library} {openChatApp} getApp={link=>chatApp("install-link",link)} text={m.text}/>{/if}
                   {#if m.attachment}<ChatAttachment line={m} conversation={current}/>{/if}
                 </div>
                 {#if full && !current.inactive && !m.deleted && !m.removed}

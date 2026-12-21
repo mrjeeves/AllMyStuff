@@ -7,6 +7,7 @@
   import { appKey, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
+  import { launchUserApp, mapKey } from "../../user-app-launch";
   import {appReadiness} from "../../app-readiness";
   import {decision,subject} from "../../app-permissions";
   import { resolveAppService } from "../../app-host";
@@ -94,7 +95,8 @@
     const remaining = library.lists.get(def.id)?.filter(row=>!row.done).length ?? 0;
     const label = record.source === "client" ? "Client · " : record.source === "hosted" ? "Hosted · " : "";
     const key = subject(record, app.localId, app.fleetNetworkId);
-    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow");
+    const mapOnOpen = !app.browserWorkspace && !!record.instance && !!record.binding && !app.isMe(record.binding.host) && appOptions.get(mapKey(record),"map",false);
+    const [issue] = appReadiness(record, resources, p => decision(permissions.preferences, record, key, p) === "allow", mapOnOpen);
     const status = issue ?? (def.view === "checklist" ? remaining + " open" : def.view === "room" ? "Public room"
       : def.client && !def.client.server ? clientTitle(def.client) : label + (source?.status ?? (record.binding ? "Server unavailable" : "Choose a server")));
     const warning = def.overview.attention && appOptions.get(appKey(def.id),"attention") && (issue || def.view === "checklist" && remaining > 0) ? status : undefined;
@@ -124,8 +126,15 @@
   let browserDepth = 0;
   function back() {
     if (chat?.back()) return;
-    if (browserDepth && history.state?.amsApp === browserDepth) history.back();
-    else previousApp();
+    if (!browserDepth || history.state?.amsApp !== browserDepth) return previousApp();
+    if (page !== "userApp" || !launched?.app.client) return history.back();
+    // Removing the frame first discards its joint history entries. The app
+    // bar goes back to Chat even after navigating within the embedded site.
+    const depth = browserDepth;
+    previousApp();
+    void tick().then(() => {
+      if (history.state?.amsApp === depth && browserDepth === depth - 1) history.back();
+    });
   }
   $effect(() => {
     if (standalone || (!isMobile() && !app.browserWorkspace)) return;
@@ -260,12 +269,17 @@
     }
   }
 
+  function openChatApp(id:string,link?:string) {
+    const item = userApps.find(item=>item.userApp?.app.id===id);
+    if(item) go(item,true,undefined,link);
+  }
+
   function go(item: Item, direct: boolean, source?: string, link?:string) {
     if (item.action) return launch(item.action);
     if (item.userApp) {
       const def = item.userApp.app;
       if (def.overview.recent) remember(item.key);
-      app.openTask("userApp",link,def.id,appOptions.get(item.key,"inline",def.desktop === "main-if-open"));
+      void launchUserApp(library,item.userApp,()=>resources,link);
       return;
     }
     remember(item.key);
@@ -511,7 +525,7 @@
 {/if}
 {#if page !== "devices"}
 <div class="tasks">
-  {#if inApp && !standalone}
+  {#if inApp && !standalone && !(page==="userApp" && launched?.app.client)}
     <div class="app-title">
       <button class="btn small" onclick={back}><Icon name="back" size={16}/> Back</button>
       <strong>{backTitle}</strong>
@@ -525,13 +539,13 @@
     {:else if page === "userApp"}
       {#if launched}
         {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,app.taskLocation.filter])}
-          <AppSession link={app.taskLocation.filter} record={launched} {library} {resources}/>
+          <AppSession back={standalone ? undefined : back} link={app.taskLocation.filter} record={launched} {library} {resources}/>
         {/key}
       {:else}
         <div class="body">{library.error || (library.ready ? "This app is no longer available." : "Loading app…")}</div>
       {/if}
     {:else if page === "rooms"}
-      <ChatTask {library} {chatApp} bind:this={chat} />
+      <ChatTask {library} {chatApp} {openChatApp} bind:this={chat} />
       {#if chatDialog}
         <Apps {library} {resources} {userApps} {remember} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
       {/if}

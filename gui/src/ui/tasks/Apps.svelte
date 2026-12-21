@@ -1,6 +1,8 @@
 <script lang="ts">
   import { appReadiness, canChooseProgram } from "../../app-readiness";
   import { resolveAppService } from "../../app-host";
+  import { appOptions } from "../../app-options.svelte";
+  import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
   import { sharedFolders } from "../../app-folders";
   import SendApp from "./SendApp.svelte";
   import AppHelp from "./AppHelp.svelte";
@@ -124,7 +126,7 @@
         const entry = readChatInvitation(selected);
         if (entry) {
           void show("Install app");
-          review(entry, true);
+          review(entry);
         }
       }
     });
@@ -190,9 +192,17 @@
     policy !== "block" && rows.some((r) => r.permission === p && r.answer === "Allow");
   const shared = $derived(rows.filter((r) => r.permission === "service.use" || r.permission === "folder.use"));
   let connect = $state(false);
+  const canMap = $derived(
+    !!(
+      incoming?.app.client?.server &&
+      incoming.binding &&
+      !app.isMe(incoming.binding.host) &&
+      !app.browserWorkspace &&
+      allowed("service.use")
+    )
+  );
   const mappable = $derived.by(() => {
-    if (!incoming?.app.client?.server || !launchAfterInstall || app.browserWorkspace || !allowed("service.use"))
-      return;
+    if (!incoming || !canMap) return;
     const service = resolveAppService(incoming, resources);
     return service?.live && service.node && service.site && !service.mapping ? service : undefined;
   });
@@ -214,18 +224,19 @@
     await tick();
     dialog?.showModal();
   }
-  function review({ link: destination, ...entry }: AppReview, fromChat = false) {
+  function review({ link: destination, ...entry }: AppReview) {
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
       throw Error("Choose the app and destination from the original Chat link.");
     link = pendingLink || destination || "";
     incoming = entry;
-    connect = false;
+    connect = !creating;
     rows = startReview(
       appRequests(entry, !!app.fleetNetworkId).filter((p) => p !== "binary.launch" || canChooseProgram),
       permissions.preferences,
-      policy === "ask"
+      policy === "ask",
+      !creating
     );
-    openAfter = (!!link || fromChat) && (canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
+    openAfter = !creating && (canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
     context = currentContext;
     problem = "";
     dialog?.scrollTo(0, 0);
@@ -247,7 +258,7 @@
     if (stale || busy) return;
     const open = launchAfterInstall,
       here = sessionOnly || deferred;
-    const mapping = connect ? mappable : undefined;
+    const mapOnOpen = canMap && connect;
     const decisions = rows.map((row) => ({ ...row }));
     busy = true;
     problem = "";
@@ -272,43 +283,13 @@
           (creating ? "App created. " : "App installed. ") + "No permissions were applied. " + permissions.error;
         return;
       }
-      const currentService = mapping && resolveAppService(record, resources);
-      if (
-        mapping &&
-        currentService?.node &&
-        currentService.site &&
-        currentService.live &&
-        !currentService.mapping &&
-        mapping.node?.id === currentService.node.id &&
-        mapping.site?.id === currentService.site.id &&
-        mapping.site?.scheme === currentService.site.scheme
-      ) {
-        const revision = permissions.revision;
-        try {
-          await app.mapSite(currentService.node.id, currentService.site, false, true, false);
-        } catch {
-          app.toast("warn", "Installed. Connect to the service from the app when it’s available.");
-        }
-        if (
-          !dialog.open ||
-          incoming !== entry ||
-          permissions.revision !== revision ||
-          !library.installed.includes(record) ||
-          key !== subject(record, app.localId, app.fleetNetworkId)
-        ) {
-          dialog.close();
-          app.toast("warn", "Installed. The device or app changed. Reopen it from Apps.");
-          return;
-        }
-      }
+      if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
       library.reveal = memberKey(record);
       dialog.close();
       if (!open) return;
       if (here) {
         if (record.app.overview.recent) remember(item.key);
-        await permissions.openFirstSession(key, grants, () =>
-          app.showTask({ page: "userApp", selected: record.app.id, filter: link || undefined })
-        );
+        await launchUserApp(library, record, () => resources, link || undefined, grants);
       } else go(item, true, undefined, link || undefined);
     } catch (error) {
       problem = String(error);
@@ -513,10 +494,13 @@
             {#each issues as issue}<small>{issue}</small>{/each}
           </div>
         {/if}
+        {#if offersBrowser(incoming) && !(app.browserWorkspace && def.client?.server)}
+          <small>{externalBrowser(incoming) ? "Opens directly in your browser." : "Opens inside AMS."}</small>
+        {/if}
         {#if rows.length}
           <div class="access-heading">
             <Icon name="shield" size={16} /><strong>Access on this device</strong>
-            {#if shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
+            {#if creating && shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
               <button
                 class="btn small"
                 disabled={busy}
@@ -536,12 +520,32 @@
             />
           </fieldset>
         {/if}
-        {#if mappable}
+        {#if canMap}
           <label class="check launch"
             ><input type="checkbox" disabled={busy} bind:checked={connect} /> Map service when opening</label
           >
-          <small>Creates a local port that other programs can use. Disconnect in Services.</small>
+          <small>Other programs can use this port. Disconnect in Services.</small>
         {/if}
+        <AppHelp
+          label="opening this app"
+          tip={sessionOnly
+            ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
+            : "Open the app right away. Leave this off to save the app and your access choices for later."}
+        >
+          <label class="check launch">
+            <input
+              type="checkbox"
+              checked={launchAfterInstall}
+              disabled={sessionOnly || busy}
+              onchange={(e) => (openAfter = e.currentTarget.checked)}
+            />
+            {sessionOnly
+              ? "Open here for this session"
+              : creating
+                ? "Open after creating"
+                : "Open after installing"}
+          </label></AppHelp
+        >
         <small class="scope"
           >{app.fleetNetworkId
             ? "The app syncs to your fleet. Access choices stay on this device."
@@ -570,26 +574,6 @@
             names appear only in the AMS view on this device.</small
           >
         </details>
-        <AppHelp
-          label="opening this app"
-          tip={sessionOnly
-            ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
-            : "Open the app right away. Leave this off to save the app and your access choices for later."}
-        >
-          <label class="check launch">
-            <input
-              type="checkbox"
-              checked={launchAfterInstall}
-              disabled={sessionOnly || busy}
-              onchange={(e) => (openAfter = e.currentTarget.checked)}
-            />
-            {sessionOnly
-              ? "Open here for this session"
-              : creating
-                ? "Open after creating"
-                : "Open after installing"}
-          </label></AppHelp
-        >
       {/if}
       <div class="install-actions">
         {#if problem}<p role="alert">{problem}</p>{/if}
@@ -977,6 +961,17 @@
       padding: 0.8rem 0.9rem 0;
       font-size: 0.94rem;
       max-height: 96dvh;
+    }
+    .destination {
+      margin: 0.5em 0;
+      padding: 0.45em 0.75em;
+    }
+    .access-heading,
+    .check.launch {
+      margin-top: 0.55em;
+    }
+    .readiness {
+      margin-bottom: 0.15em;
     }
     .review .head {
       margin-bottom: 0.55rem;

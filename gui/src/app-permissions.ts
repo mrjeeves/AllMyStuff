@@ -182,10 +182,15 @@ export function appRequests(record: Installation, inFleet: boolean): Permission[
   return requests;
 }
 
-export function startReview(requests: Permission[], prefs: Preferences, remember: boolean): ReviewRow[] {
+export function startReview(
+  requests: Permission[],
+  prefs: Preferences,
+  remember: boolean,
+  installing = false
+): ReviewRow[] {
   return requests.map((permission) => ({
     permission,
-    answer: "Later",
+    answer: installing && prefs.mode !== "block" ? "Allow" : "Later",
     duration: remember ? durationOf(prefs.duration) : null,
   }));
 }

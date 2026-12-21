@@ -2,7 +2,16 @@
   import { app, type SettingsTab } from "../../store.svelte";
   import { isMobile } from "../../tauri";
   import { appIds, pages, type BuiltIn } from "../../task-navigation";
-  import { clientTitle, offersBinary, appKey, appAccess, modeNames, type Mode } from "../../fleet-apps";
+  import { canEmbedWebApp, mapKey } from "../../user-app-launch";
+  import {
+    clientTitle,
+    offersBrowser,
+    offersBinary,
+    appKey,
+    appAccess,
+    modeNames,
+    type Mode,
+  } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
   import { permissions } from "../../app-permissions.svelte";
   import { appOptions, builtInKey } from "../../app-options.svelte";
@@ -55,7 +64,7 @@
 {/snippet}
 {#snippet toggle(
   label: string,
-  field: "recent" | "attention" | "inline" | "completed" | "native",
+  field: "recent" | "attention" | "inline" | "completed" | "native" | "external",
   fallback = true
 )}
   <label class="row"
@@ -176,6 +185,24 @@
         <div class="row">
           <span>{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small></span>
         </div>
+        {#if canEmbedWebApp() && offersBrowser(record) && !(app.browserWorkspace && client.server)}
+          {@render toggle("Open in external browser", "external", !!client.external)}
+        {/if}
+        {#if client.server && record.instance && record.binding && !app.isMe(record.binding.host) && !app.browserWorkspace}
+          <label class="row"
+            ><span
+              >Map service when opening<small
+                >Other programs can use the local port. Disconnect in Services.</small
+              ></span
+            >
+            <input
+              type="checkbox"
+              role="switch"
+              checked={appOptions.get(mapKey(record), "map", false)}
+              onchange={(e) => appOptions.set(mapKey(record), "map", e.currentTarget.checked)}
+            />
+          </label>
+        {/if}
         {#if client.alternative && offersBinary(record)}{@render toggle(
             "Prefer the native client",
             "native",

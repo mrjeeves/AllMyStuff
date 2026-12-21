@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
+import { studioClock } from "./examples/studio-clock/server.mjs";
 import { serve } from "./examples/app-rooms/server.mjs";
 const base = process.env.AMS_PREVIEW ?? "http://127.0.0.1:5198/";
 const browser = await chromium.launch(
@@ -10,7 +11,17 @@ const browser = await chromium.launch(
 );
 const coordinator = serve(0);
 await once(coordinator, "listening");
+const timer = studioClock(0);
+await once(timer, "listening");
 const errors = [];
+async function checkBreak(page) {
+  const frame = page.locator(".app-frame iframe");
+  await frame.contentFrame().getByRole("heading", { name: "Break" }).waitFor();
+  assert.match(await frame.getAttribute("src"), /#cue\/break$/);
+  assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
+  assert.equal(await frame.getAttribute("referrerpolicy"), "no-referrer");
+  assert.equal(await frame.contentFrame().locator("output").innerText(), "05:00");
+}
 const button = (page, name) => page.getByRole("button", { name, exact: true }).first();
 const click = (page, name) => button(page, name).click();
 const access = (p) => p.locator('dialog[open][aria-labelledby="access-title"]');
@@ -35,6 +46,16 @@ async function view(mobile) {
     mobile
       ? { viewport: { width: 390, height: 844 }, userAgent: "Android Mobile", isMobile: true, hasTouch: true }
       : { viewport: { width: 1090, height: 780 } }
+  );
+  // Route demo mappings to a real local service without binding the advertised port.
+  await context.route(/^http:\/\/127\.0\.0\.1:\d+\/$/, async (route) => {
+    if (new URL(route.request().url()).origin === new URL(base).origin) return route.continue();
+    await route.fulfill({
+      response: await route.fetch({ url: "http://127.0.0.1:" + timer.address().port + "/" }),
+    });
+  });
+  await context.route("https://studio.example.org/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Studio</h1>" })
   );
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -71,7 +92,10 @@ async function install(page, definition) {
   await click(page, "Install app");
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
-  await click(page.getByRole("dialog", { name: "Install app", exact: true }), "Install app");
+  const review = page.getByRole("dialog", { name: "Install app", exact: true });
+  for (const later of await review.getByRole("button", { name: "Later", exact: true }).all()) await later.click();
+  await review.getByLabel("Open after installing").uncheck();
+  await click(review, "Install app");
 }
 async function checkPages(mobile) {
   const p = await view(mobile);
@@ -456,6 +480,7 @@ async function checkAppDelivery() {
   await d.getByLabel("Chat links (optional)").fill("cue");
   await d.getByLabel("App ID for links (optional)").fill("studio.clock");
   await click(d, "Review app");
+  await click(d.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await click(d, "Create app");
   await open(p, "Chat");
   await p.locator("button").filter({ hasText: /Alex/ }).first().click();
@@ -502,7 +527,8 @@ async function checkAppDelivery() {
   assert.doesNotMatch(message, /grant:|expires|subject|terminal|"path"/);
   assert.ok(message.includes("ams://app/studio.clock/cue/break"));
   await click(p, "Open destination");
-  await p.getByText("From Chat · cue/break").waitFor();
+  await checkBreak(p);
+  await click(p, "App controls");
   await click(p, "Share app at this link");
   assert.equal(await d.getByLabel("Item ID").inputValue(), "break");
   await d.getByLabel("Choose a chat").selectOption("fleet:studio-test");
@@ -552,7 +578,7 @@ async function checkAppDelivery() {
   await screenshot(r, "delivery-chat");
   await click(r, "Review app");
   await rd.getByText("cue/break", { exact: true }).waitFor();
-  assert.equal(await rd.getByRole("button", { name: "Later", pressed: true }).count(), 2);
+  assert.equal(await rd.getByRole("button", { name: "Allow", pressed: true }).count(), 2);
   await r.evaluate(() => {
     window.preview.app.node("studiohost").online = false;
   });
@@ -560,22 +586,72 @@ async function checkAppDelivery() {
   await r.evaluate(() => {
     window.preview.app.node("studiohost").online = true;
   });
-  await click(rd, "Allow server & folder");
-  await rd.getByLabel("Map service when opening").check();
+  assert.ok(await rd.getByLabel("Map service when opening").isChecked());
+  assert.ok(await rd.getByLabel("Open after installing").isChecked());
+  assert.deepEqual(await rd.getByRole("combobox").evaluateAll((rows) => rows.map((r) => r.value)), ["6", "6"]);
   await screenshot(r, "delivery-install");
   await click(rd, "Install & open");
-  await r.getByText("From Chat · cue/break").waitFor();
+  await checkBreak(r);
   await button(r, "Open in browser ↗").waitFor();
   await screenshot(r, "delivery-open");
   assert.equal(await access(r).count(), 0);
   assert.equal(r.context().pages().length, 1);
-  assert.equal(await r.getByLabel("Item ID").inputValue(), "break");
+  const clock = r.frameLocator(".app-frame iframe");
+  await click(clock, "Start");
+  await click(clock, "Pause");
+  await clock.getByRole("link", { name: "Intro" }).click();
+  await clock.getByRole("heading", { name: "Intro" }).waitFor();
   assert.equal(await r.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("cue/break")), false);
   await click(r, "Back");
   await click(r, "Open destination");
-  await r.getByText("From Chat · cue/break").waitFor();
+  await checkBreak(r);
+  // A change to Settings is not a launch. The very next tap on the card
+  // opens the browser directly, preserving the validated Chat fragment.
+  await click(r, "App controls");
+  await click(r, "App settings");
+  const settings = r.getByRole("dialog", { name: "Settings", exact: true });
+  const external = settings.getByRole("switch", { name: "Open in external browser" });
+  assert.equal(await external.isChecked(), false);
+  assert.ok(await settings.getByRole("switch", { name: /Map service when opening/ }).isChecked());
+  await external.check();
+  await r.keyboard.press("Escape");
+  await settings.waitFor({ state: "hidden" });
+  assert.equal(r.context().pages().length, 1);
+  await click(r, "Back");
+  await r.evaluate(() => {
+    window.preview.app.siteMappings = [];
+  });
+  const [tab] = await Promise.all([r.context().waitForEvent("page"), click(r, "Open destination")]);
+  await tab.getByRole("heading", { name: "Break" }).waitFor();
+  assert.match(tab.url(), /^http:\/\/127\.0\.0\.1:\d+\/#cue\/break$/);
+  await tab.close();
+  await button(r, "Open destination").waitFor();
+  // The browser workspace has no native loopback listener. Exercise the
+  // single-document route with a stub for the approved transport.
+  const html = await (await r.request.get("http://127.0.0.1:" + timer.address().port + "/")).text();
+  await r.evaluate((html) => {
+    const { app } = window.preview;
+    app.browserWorkspace = {};
+    app.siteMappings = [];
+    app.webSites = {
+      read: async (peer, site, target, signal, id) => {
+        if (!peer || site.id !== "tcp:5173" || target !== "home" || signal.aborted || id !== "studio.clock")
+          throw Error("Unexpected app request");
+        return { page: "data:text/html;charset=utf-8," + encodeURIComponent(html) };
+      },
+    };
+  }, html);
+  await click(r, "Open destination");
+  await checkBreak(r);
+  assert.match(await r.locator(".app-frame iframe").getAttribute("src"), /^data:text\/html/);
+  assert.equal(await button(r, "Open in browser ↗").count(), 0);
   await click(r, "Back");
   await button(r, "Open destination").waitFor();
+  await r.evaluate(() => {
+    const { app } = window.preview;
+    app.webSites = undefined;
+    app.browserWorkspace = undefined;
+  });
   await r.evaluate(
     async ({ message }) => {
       const { inbox } = window.preview;
@@ -598,7 +674,7 @@ async function checkAppDelivery() {
   await r.context().close();
 }
 
-// Use a demo service. The test never opens it or creates a real grant.
+// Demo services use a test-only route and simulated grants.
 async function checkClientKinds() {
   const p = await view(false);
   const dialog = p.locator("dialog[open]").last();
@@ -627,7 +703,7 @@ async function checkClientKinds() {
       assert.equal(await dialog.getByRole("group", { name: "Launch a local program", exact: true }).count(), 0);
     await dialog.getByLabel("Open after creating").check();
     await click(dialog, "Create & open");
-    await p.locator(".connection").waitFor();
+    await p.locator(".app-frame").waitFor();
     if (kind === "Browser") await button(p, "Open in browser ↗").waitFor();
     else assert.equal(await button(p, "Launch program").count(), 0);
     await click(p, "Back");
@@ -666,14 +742,19 @@ async function checkClientKinds() {
   await click(install.getByRole("group", { name: "Use this server", exact: true }), "Allow");
   await install.getByLabel("Open after installing").check();
   await click(install, "Install & open");
+  await click(phone, "App controls");
   await phone.getByLabel("Item ID").fill("break");
   await phone.getByLabel("Choose a chat").selectOption({ index: 1 });
   await click(phone, "Send to Chat");
   await phone.locator(".app-link").last().click();
-  await phone.getByText("From Chat · cue/break").waitFor();
+  await checkBreak(phone);
   await button(phone, "Open in browser ↗").waitFor();
   assert.equal(phone.context().pages().length, 1);
+  await click(phone, "App controls");
   assert.equal(await phone.getByLabel("Item ID").inputValue(), "break");
+  await click(phone, "Close controls");
+  await click(phone, "Back");
+  await phone.locator(".app-link").last().waitFor();
   await phone.context().close();
 }
 
@@ -833,7 +914,8 @@ async function checkInstallPermissions(mobile) {
   assert.equal(await stored(key), null);
   await selectFile();
   await form.getByLabel("Open after installing").waitFor();
-  assert.equal(await form.getByRole("button", { pressed: true, name: "Later" }).count(), 3);
+  assert.equal(await form.getByRole("button", { pressed: true, name: "Allow" }).count(), 3);
+  assert.ok(await form.getByLabel("Open after installing").isChecked());
   assert.deepEqual(await form.getByRole("combobox").evaluateAll((opts) => opts.map((x) => x.value)), [
     "6",
     "6",
@@ -893,8 +975,9 @@ async function checkPermissionSync() {
     .setInputFiles(fileURLToPath(new URL("./examples/Sound-check.amsapp", import.meta.url)));
   const launch = a.getByLabel("Open after installing");
   await launch.waitFor();
-  assert.equal(await launch.isChecked(), false);
-  await launch.check();
+  assert.equal(await launch.isChecked(), true);
+  for (const later of await a.locator("dialog[open]").getByRole("button", { name: "Later", exact: true }).all())
+    await later.click();
   await click(a, "Install & open");
   await button(a, "Review permissions").waitFor();
   assert.equal(await access(a).count(), 0);
@@ -1103,6 +1186,7 @@ try {
       .locator("dialog textarea")
       .fill(JSON.stringify({ format: "ams.invite/v1", type, app: service, binding }));
     await click(a, "Review invitation");
+    await a.getByLabel("Open after installing").uncheck();
     await click(a, type === "client" ? "Install client" : "Add hosted app");
     await open(a, service.name);
     await a.getByText("Server unavailable.", { exact: false }).waitFor();
@@ -1314,5 +1398,6 @@ try {
   throw error;
 } finally {
   await browser.close();
+  timer.close();
   coordinator.close();
 }

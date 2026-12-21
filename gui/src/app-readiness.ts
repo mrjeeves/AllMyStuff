@@ -25,7 +25,11 @@ export function serviceReadiness(record: Installation, resources: Item[], mappin
     return service.site?.scheme === "http" || service.site?.scheme === "https" || offersBinary(record)
       ? undefined
       : "Choose an HTTP or HTTPS service";
-  if (app.browserWorkspace) return "Open in desktop AMS to map this service";
+  if (app.browserWorkspace) {
+    if (offersBrowser(record) && !record.app.client.external && service.site?.scheme === "http" && app.webSites)
+      return;
+    return "Open in desktop AMS to map this service";
+  }
   const endpoint = serviceEndpoint(record, resources);
   if (!endpoint) return "Map the service to connect";
   if (endpoint.scheme === "tcp" && !offersBinary(record)) return "Choose an HTTP or HTTPS service";

@@ -9,6 +9,7 @@ export type Client = {
   kind: "browser" | "binary";
   server: boolean;
   alternative?: boolean;
+  external?: true;
   url?: string;
   program?: string;
   routes?: string[];
@@ -85,7 +86,7 @@ export function appAccess(record: Installation) {
       return ["Connect to the displayed coordinator after approval", "Exchange text with admitted room peers"];
     case "connection":
       return [
-        ...(offersBrowser(record) ? ["Open the approved address in your browser"] : []),
+        ...(offersBrowser(record) ? ["Open the web interface in AMS or your browser"] : []),
         ...(offersBinary(record) ? ["Launch a program you choose on this device"] : []),
         ...(record.binding ? ["Use one service after approval"] : []),
         ...(record.folder ? ["Open one separately shared folder in Files"] : []),
@@ -124,11 +125,12 @@ export function clientTitle(client: Client) {
 }
 const routePattern = /^[a-z][a-z0-9_-]{0,31}$/;
 function readClient(value: unknown): Client {
-  const c = fields(value, ["kind", "server", "alternative", "url", "program", "routes"]);
-  const { kind, server, alternative, routes } = c;
+  const c = fields(value, ["kind", "server", "alternative", "url", "program", "routes", "external"]);
+  const { kind, server, alternative, routes, external } = c;
   if (
     (kind !== "browser" && kind !== "binary") ||
     typeof server !== "boolean" ||
+    (external !== undefined && (external !== true || (kind !== "browser" && !alternative))) ||
     (alternative !== undefined && (alternative !== true || !server))
   )
     return invalid("client");
@@ -161,7 +163,15 @@ function readClient(value: unknown): Client {
       routes.some((r) => typeof r !== "string" || !routePattern.test(r)))
   )
     return invalid("link names. Use up to eight distinct lowercase names.");
-  return { kind, server, alternative, url, program, routes: routes ? [...routes] : undefined };
+  return {
+    kind,
+    server,
+    alternative,
+    ...(external === true ? { external: true as const } : {}),
+    url,
+    program,
+    routes: routes ? [...routes] : undefined,
+  };
 }
 
 export function appLink(app: Definition, route: string, key = "") {

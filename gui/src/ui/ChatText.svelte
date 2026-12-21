@@ -6,8 +6,7 @@
   import { readLink } from "../fleet-apps";
   import type { AppLibrary } from "../app-library.svelte";
   import { app } from "../store.svelte";
-  import { appOptions } from "../app-options.svelte";
-  let { text, library, getApp }: { text: string; library?:AppLibrary; getApp?:(link:string)=>void } = $props();
+  let { text, library, getApp, openChatApp }: { text: string; openChatApp?:(id:string,link:string)=>void; library?:AppLibrary; getApp?:(link:string)=>void } = $props();
   function target(value:string) {
     const link=readLink(value);
     const record=library?.installed.find(r=>r.app.id===link?.id);
@@ -16,7 +15,7 @@
   function follow(value:string){
     const def=target(value);
     if(!def){if(getApp)getApp(value);else app.openTask("apps","install-link",value);return;}
-    app.openTask("userApp",value,def.id,appOptions.get("app:"+def.id,"inline",def.desktop==="main-if-open"));
+    openChatApp?.(def.id,value);
   }
   const lines = $derived(chatLines(text));
   const standalone = $derived(lines.every(({ count }) => count > 0));

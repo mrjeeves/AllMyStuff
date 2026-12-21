@@ -112,7 +112,9 @@ topology picker.
 The v1 connection view supports all four combinations. The example checklist,
 service draft and Public room continue to work. A service connection resolves
 one TCP endpoint. Protocol conversion and provisioning a new server are
-outside this format. Websites open in the external browser. A native program
+outside this format. A ready website opens in a sandboxed frame by default.
+The app or the device can prefer the external browser. Native Linux and
+Android use the system browser for isolation. A native program
 is chosen through the desktop picker, pinned by file digest and started only
 by explicit action. The user may need to configure the endpoint in an older
 client that does not read the AMS environment variables.
@@ -129,3 +131,5 @@ the recipient. Reopening a card checks the definition and connections.
 An ID alone does not prove who published it.
 The browser workspace can check remote HTTP services, but lacks the native
 listener needed to map a private service to a local browser address.
+Self-contained HTTP apps can opt into the [bounded page reader](APPS.md#where-a-web-app-opens).
+The installed app’s service approval and the host’s share must both be active.

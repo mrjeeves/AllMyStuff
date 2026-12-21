@@ -43,6 +43,7 @@
   import {hostFolders} from "../app-folder-sources.svelte";
   import {appOptions} from "../app-options.svelte";
   import AppWallpaper from "./tasks/AppWallpaper.svelte";
+  import { appIcon } from "../fleet-apps";
   import { builtInKey } from "../app-options.svelte";
   import {AppLibrary} from "../app-library.svelte";
   import { permissions } from "../app-permissions.svelte";
@@ -127,6 +128,30 @@
 
   const mobileInstall = isMobile() ? app.browserWorkspace?.addToHomeScreen : undefined;
   const library=setContext(AppLibrary,new AppLibrary());
+  const windowArtwork = $derived.by(() => {
+    if (mainWindow || !isTauri() || isMobile()) return;
+    if (appTarget === "userApp") {
+      const entry = library.installed.find(r => r.app.id === app.taskLocation.selected);
+      return entry ? appIcon(entry.app) : undefined;
+    }
+    if (appTarget) return appTarget;
+    if (performanceTarget) return "performance";
+    if (filesTarget || filesWorkspaceTarget) return "files";
+    if (consoleTarget || videoTarget) return "remote";
+    if (terminalTarget) return "terminal";
+    if (chatTarget || roomTarget) return "rooms";
+    if (toolboxTarget || cecTarget) return "support";
+    return;
+  });
+  $effect(() => {
+    const icon = windowArtwork;
+    if (!icon) return;
+    let current = true;
+    void import("../window-icon")
+      .then(({ applyWindowIcon }) => applyWindowIcon(icon, () => current))
+      .catch(error => console.warn("Window icon unavailable", error));
+    return () => { current = false; };
+  });
   // Performance deliberately skips app.init(). Follow the roster without
   // starting hardware discovery or opening a second full session there.
   let performanceScope = $state<string>();
@@ -157,7 +182,12 @@
     const scope = app.fleetNetworkId ?? "";
     const browser = !!app.browserWorkspace;
     if ((isTauri() && !app.backendConnected) || ((browser || isTauri()) && app.localId === "this")) return;
-    return untrack(() => library.connect(scope,browser));
+    const device = app.localId;
+    return untrack(() => library.connect(scope,browser,mainWindow && (browser || isTauri()) ? {
+      id:device,
+      name:()=>app.fleetName || app.fleetOwnerName(),
+      belongs:(host)=>app.isMe(host) || app.isFleetMember(host),
+    } : undefined));
   });
 
   $effect(()=>permissions.watchExpiry());

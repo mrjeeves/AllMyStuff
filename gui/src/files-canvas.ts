@@ -186,7 +186,8 @@ export function sharedFilesystemObject(grant: {
 }
 
 export function compareStamp(a: CanvasStamp, b: CanvasStamp): number {
-  return a.counter - b.counter || a.actor.localeCompare(b.actor);
+  // Fleet IDs are ASCII. Match Rust's byte order regardless of UI locale.
+  return a.counter - b.counter || (a.actor < b.actor ? -1 : a.actor > b.actor ? 1 : 0);
 }
 
 /** Merge fleet records as a per-entity LWW map. Concurrent edits to unrelated

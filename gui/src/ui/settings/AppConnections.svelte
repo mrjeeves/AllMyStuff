@@ -12,11 +12,13 @@
     record,
     resources,
     library,
+    reconnect,
     close,
   }: {
     record: Installation;
     resources: Item[];
     library: AppLibrary;
+    reconnect?: (next: Installation) => void;
     close: () => void;
   } = $props();
 
@@ -27,25 +29,31 @@
   const original = untrack(() => record);
   const def = original.app;
   const setup = def.setup;
-  let primary = $state(key(original.binding));
-  let folder = $state(key(original.folder));
-  let services = $state(setup?.services.map((_, i) => key(original.attachments?.services[i])) ?? []);
-  let drives = $state(setup?.drives.map((_, i) => key(original.attachments?.drives[i])) ?? []);
   let busy = $state(false);
   let problem = $state("");
   const servers = $derived(
-    appServers(resources).flatMap((item) => {
+    (reconnect ? resources.filter(item => item.page === "sites" &&
+      (item.filter === "Hosted" || (item.node && item.site && app.siteAllowed(item.node, item.site)))) : appServers(resources)).flatMap((item) => {
       const ref = serviceBinding(item);
       return ref ? [{ key: key(ref), ref, title: item.title, detail: item.detail }] : [];
     })
   );
   const folders = $derived(sharedFolders());
+  function initial(ref?: Binding | FolderRef) {
+    if(!ref || !reconnect) return key(ref);
+    const options="site" in ref ? servers : folders;
+    return options.some(o=>o.key===key(ref)) ? key(ref) : "";
+  }
+  let primary = $state(untrack(()=>initial(original.binding)));
+  let folder = $state(untrack(()=>initial(original.folder)));
+  let services = $state(untrack(()=>setup?.services.map((_, i) => initial(original.attachments?.services[i])) ?? []));
+  let drives = $state(untrack(()=>setup?.drives.map((_, i) => initial(original.attachments?.drives[i])) ?? []));
   function resolve<T extends Binding | FolderRef>(
     choices: { key: string; ref: T }[],
     value: string,
     current?: T
   ) {
-    if (current && value === key(current)) return current;
+    if (!reconnect && current && value === key(current)) return current;
     const ref = choices.find((item) => item.key === value)?.ref;
     if (!ref) throw Error("Choose an available service or folder for each required connection.");
     return ref;
@@ -57,7 +65,7 @@
     try {
       if (JSON.stringify(record) !== JSON.stringify(original))
         throw Error("This app has changed. Cancel and reopen connections to review it.");
-      await library.save({
+      const updated = {
         ...record,
         binding: usesServer(def) ? resolve(servers, primary, original.binding) : undefined,
         folder: folder ? resolve(folders, folder, original.folder) : undefined,
@@ -67,7 +75,9 @@
               drives: drives.map((d, i) => resolve(folders, d, original.attachments?.drives[i])),
             }
           : undefined,
-      });
+      };
+      if (reconnect) return reconnect(updated);
+      await library.save(updated);
       app.toast("ok", "Connections saved");
       close();
     } catch (err) {
@@ -90,7 +100,7 @@
           >{item.key === value ? item.title : item.title + " · " + item.detail}</option
         >
       {/each}
-      {#if value && !servers.some((s) => s.key === value)}
+      {#if !reconnect && value && !servers.some((s) => s.key === value)}
         <option {value}>Keep current service (unavailable)</option>
       {/if}
     </select>
@@ -106,7 +116,11 @@
 >
   <fieldset disabled={busy}>
     <legend>Fleet connections</legend>
-    <small>Changes apply across your fleet. Access is managed separately in Sharing.</small>
+    {#if reconnect}
+      <small>Choose an available service or shared folder for each connection. Ask the host to grant access in Sharing if a resource is missing.</small>
+    {:else}
+      <small>Changes apply across your fleet. Access is managed separately in Sharing.</small>
+    {/if}
     {#if usesServer(def)}
       {@render server("Primary service", primary, (value) => (primary = value))}
     {/if}
@@ -142,7 +156,7 @@
     {#if problem}<small role="alert">{problem}</small>{/if}
     <footer>
       <button type="button" class="btn" onclick={close}>Cancel</button>
-      <button type="submit" class="btn primary">Save connections</button>
+      <button type="submit" class="btn primary">{reconnect ? "Review installation" : "Save connections"}</button>
     </footer>
   </fieldset>
 </form>

@@ -49,7 +49,7 @@
     const home = appIds.filter((id) => !placed.has(id));
     const other = library.installed.map(memberKey).filter((id) => !placed.has(id));
     return [
-      { name: "Quick launch", members: library.shortcuts },
+      { name: "Quick launch", members: library.shortcuts.filter(Boolean) },
       { name: "Home", members: home },
       ...groups,
       { name: "User apps", members: other },

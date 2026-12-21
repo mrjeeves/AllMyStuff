@@ -984,6 +984,10 @@ export function filesCanvasPurgeTombstones(): Promise<FilesCanvasStatus> {
     : Promise.resolve({ liveRecords: 0, tombstones: 0, epoch: 0, canPurge: true, purged: 0 });
 }
 
+export function purgeAppTombstones(scope: string) {
+  return requiredInvoke<number>("app_library_purge_tombstones", { scope });
+}
+
 export function appRecords(scope:string, mutations?:CanvasMutation[]) {
   return requiredInvoke<CanvasRecord[]>(mutations ? "app_library_apply" : "app_library_snapshot", {scope,mutations});
 }

@@ -31,11 +31,12 @@
   let saving = $state(false);
   let error = $state("");
   const order = $derived(library.shortcuts);
+  const visible = $derived(editing ? order.length : order.filter(Boolean).length);
   const choices = $derived([...tiles].sort((a, b) => a.title.localeCompare(b.title)));
   const captions: Record<string, string> = { files: "Files", remote: "Remote" };
 
-  async function press(tile: AppTile, index: number) {
-    if (!editing) return tile.run();
+  async function press(tile: AppTile | undefined, index: number) {
+    if (!editing) return tile?.run();
     if (canPin) return pinSelected(index, selected);
     error = "";
     slot = index;
@@ -60,7 +61,7 @@
   }
 </script>
 
-<div inert={blocked} class="dock" class:editing role="group" aria-label="Quick launch">
+<div inert={blocked} style:--slots={visible} class="dock" class:empty={!visible} class:editing role="group" aria-label="Quick launch">
   {#each order as key, i}
     {@const tile = tiles.find((t) => t.key === key)}
     {#if tile}
@@ -85,6 +86,13 @@
         </span>
         <span class="caption">{captions[key] ?? tile.title}</span>
       </button>
+    {:else if editing}
+      <button type="button" data-drop={canPin ? "dock:" + i : undefined}
+        class:over={over === "dock:" + i} aria-label={"Add shortcut " + (i + 1)}
+        disabled={busy || (!!selected && !canPin)} onclick={() => press(undefined, i)}>
+        <span class="vacant"><Icon name="add" size={21} /></span>
+        <span class="caption">Add</span>
+      </button>
     {/if}
   {/each}
 </div>
@@ -97,6 +105,11 @@
     </div>
     <p>Choose an app for slot {slot + 1}. Choosing another shortcut swaps the two.</p>
     {#if error}<p role="alert">{error}</p>{/if}
+    {#if order[slot]}
+      <button class="choice remove" disabled={saving} onclick={() => pin("")}>
+        <Icon name="close" size={22} /><span>Remove from Quick launch</span>
+      </button>
+    {/if}
     {#each choices as tile (tile.key)}
       {@const current = order.indexOf(tile.key)}
       <button
@@ -116,9 +129,9 @@
 <style>
   .dock {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--slots), minmax(0, 1fr));
     align-self: center;
-    width: min(100%, 23rem);
+    width: min(100%, calc(var(--slots) * 5.6rem + 10px));
     background: color-mix(in srgb, var(--surface-2) 78%, transparent);
     border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
     border-radius: 1.5rem;
@@ -129,6 +142,16 @@
     padding: 4px;
     margin-top: 8px;
   }
+  .dock.empty { display: none; }
+  .vacant {
+    display: grid;
+    place-items: center;
+    width: min(42px, 100%);
+    height: 42px;
+    border: 1px dashed var(--ink-soft);
+    border-radius: 13px;
+  }
+  .choice.remove { color: var(--accent-ink); }
   .dock button {
     display: flex;
     flex-direction: column;
@@ -147,7 +170,7 @@
     display: flex;
   }
   .caption {
-    font-size: clamp(11px, 4.5cqw, 0.82em);
+    font-size: clamp(10px, 3.5cqw, 0.82em);
     line-height: 1.15;
     font-weight: 650;
     max-width: 100%;

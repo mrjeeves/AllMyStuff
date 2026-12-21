@@ -1,3 +1,4 @@
+import type { CanvasRecord } from "./files-canvas";
 import type { Snippet } from "svelte";
 import type { Board, Shortcut } from "./quick-access";
 
@@ -10,13 +11,12 @@ export type WidgetBoard = {
   render: Snippet<[Widget, boolean]>;
   results: Snippet;
   configure: (widget: Widget | null, place: (widget: Widget) => void) => void;
-  save: (pins: Widget[]) => void;
+  save: (pins: Widget[]) => Promise<boolean>;
 };
 type Layout = { columns: number; size: number };
 export const widgetKey = "allmystuff.home.widgets.v1";
 
-// Pins may include local folders and monitor IDs. Never put these records
-// in the fleet's app ordering, or persist resolved actions from the catalog.
+// The device cache can also include local-only folders and display choices.
 export function readWidgets(raw: string | null): Widget[] | null {
   if (raw === null) return null;
   let list;
@@ -116,12 +116,19 @@ export function homePages<T>(layout: Layout, apps: T[], pins: Widget[], starter 
   function fit(pin: Widget, exact: boolean) {
     const { width, height } = footprint(pin, layout);
     const start = origin(pin, pin, layout);
-    const cells = Array.from({ length: width * height }, (_, i) => Math.floor(i / width) * columns + (i % width));
+    const cells = Array.from(
+      { length: width * height },
+      (_, i) => Math.floor(i / width) * columns + (i % width)
+    );
     const positions = exact ? [{ row: start.row, column: start.column, distance: 0 }] : [];
     if (!exact)
       for (let row = 0; row <= size / columns - height; row++)
         for (let column = 0; column <= columns - width; column++)
-          positions.push({ row, column, distance: Math.abs(row - start.row) + Math.abs(column - start.column) });
+          positions.push({
+            row,
+            column,
+            distance: Math.abs(row - start.row) + Math.abs(column - start.column),
+          });
     positions.sort((a, b) => a.distance - b.distance);
     for (let page = pin.page; !exact || page === pin.page; page++) {
       const { occupied, widgets } = pageAt(page);
@@ -150,4 +157,119 @@ export function homePages<T>(layout: Layout, apps: T[], pins: Widget[], starter 
     page.apps.push(app);
   }
   return pages;
+}
+
+// Membership, position and appearance are independent registers. A move
+// cannot recreate membership after another device removed the widget.
+export const widgetPrefix = ":launcher/widget/";
+const position = ":launcher/widget-cell/";
+const face = ":launcher/widget-face/";
+// A legacy slot can be seeded independently by two devices before they
+// meet. Remember a deliberate dismissal even if a later seed arrives
+// after its tombstone is compacted. New pins always have fresh UUIDs.
+const dismissed = ":launcher/widget-dismissed/";
+const initialized = ":launcher/widgets-initialized";
+type WidgetEdit = [string, object | null];
+
+// Only portable catalog references cross the fleet boundary. Titles,
+// directory paths, volume names and selected displays stay on this device.
+export function portableWidget(key: string) {
+  return (
+    /^(?:help|offer|map|share|host|use|files|toolbox|feature:[a-z0-9-]+|app:[a-z0-9._-]+|(?:remote|terminal|browse|host-services):[a-zA-Z0-9._-]+|service:[a-zA-Z0-9._-]+:tcp:\d+|folder:[a-zA-Z0-9._-]+:[a-zA-Z0-9._-]+)$/.test(
+      key
+    ) && key.length <= 512
+  );
+}
+const widgetId = /^(?:slot-\d+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/;
+const cellOf = ({ page, row, column }: Cell) => ({ page, row, column });
+const faceOf = ({ size, pin }: Widget) => ({ size, key: pin.key, pinned: !!pin.pinned });
+export function widgetEdits(before: Widget[] | null, next: Widget[], starters?: Widget[]): WidgetEdit[] {
+  if (before === null && starters) {
+    // Seed the unedited defaults, then write the user's actual move or
+    // resize separately. Two devices can make their first edit offline.
+    const seed = widgetEdits(null, starters);
+    const changes = widgetEdits(starters, next);
+    return [...new Map([...seed, ...changes])];
+  }
+  const old = new Map((before ?? []).filter((w) => portableWidget(w.pin.key)).map((w) => [w.id, w]));
+  const edits: WidgetEdit[] = before === null ? [[initialized, { version: 1 }]] : [];
+  // The first item has placement priority. Write it last so all screens
+  // use the same stable winner when two rectangles overlap.
+  for (const w of [...next].reverse()) {
+    if (!portableWidget(w.pin.key) || !widgetId.test(w.id)) continue;
+    const prev = old.get(w.id);
+    old.delete(w.id);
+    if (!prev) edits.push([widgetPrefix + w.id, { ...cellOf(w), ...faceOf(w) }]);
+    else {
+      if (prev.page !== w.page || prev.row !== w.row || prev.column !== w.column)
+        edits.push([position + w.id, cellOf(w)]);
+      if (prev.size !== w.size || prev.pin.key !== w.pin.key || !!prev.pin.pinned !== !!w.pin.pinned)
+        edits.push([face + w.id, faceOf(w)]);
+    }
+  }
+  for (const id of old.keys()) {
+    if (id.startsWith("slot-")) edits.push([dismissed + id, { removed: true }]);
+    edits.push([widgetPrefix + id, null], [position + id, null], [face + id, null]);
+  }
+  return edits;
+}
+
+export function fleetWidgets(records: readonly CanvasRecord[]): Widget[] | null {
+  const byId = new Map(records.filter((r) => r.kind === "preference" && !r.deleted).map((r) => [r.id, r]));
+  const widgets: { widget: Widget; stamp: CanvasRecord["stamp"] }[] = [];
+  for (const [name, base] of byId) {
+    if (!name.startsWith(widgetPrefix)) continue;
+    const id = name.slice(widgetPrefix.length);
+    if (!widgetId.test(id) || byId.has(dismissed + id)) continue;
+    const cell = byId.get(position + id) ?? base;
+    const appearance = byId.get(face + id) ?? base;
+    const item = appearance.value as Partial<ReturnType<typeof faceOf>> | null;
+    const loc = cell.value as Partial<Cell> | null;
+    if (
+      !item ||
+      !loc ||
+      typeof item.key !== "string" ||
+      !portableWidget(item.key) ||
+      (item.size !== "small" && item.size !== "large") ||
+      ![loc.page, loc.column, loc.row].every(
+        (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 1024
+      )
+    )
+      continue;
+    const pin = { key: item.key, title: "Widget", pinned: item.pinned === true };
+    const stamp =
+      cell.stamp.counter > appearance.stamp.counter ||
+      (cell.stamp.counter === appearance.stamp.counter && cell.stamp.actor > appearance.stamp.actor)
+        ? cell.stamp
+        : appearance.stamp;
+    widgets.push({
+      widget: { id, pin, size: item.size, page: loc.page!, row: loc.row!, column: loc.column! },
+      stamp,
+    });
+  }
+  if (!widgets.length && !byId.has(initialized)) return null;
+  widgets.sort(
+    (a, b) =>
+      b.stamp.counter - a.stamp.counter ||
+      (a.stamp.actor < b.stamp.actor
+        ? 1
+        : a.stamp.actor > b.stamp.actor
+          ? -1
+          : a.widget.id < b.widget.id
+            ? -1
+            : 1)
+  );
+  return widgets.map((w) => w.widget);
+}
+
+export function overlayWidgets(shared: Widget[], local: Widget[]) {
+  const ids = new Set(shared.map((w) => w.id));
+  const privatePins = local.filter((w) => !ids.has(w.id) && !portableWidget(w.pin.key));
+  return [
+    ...privatePins,
+    ...shared.map((w) => {
+      const pin = local.find((p) => p.id === w.id && p.pin.key === w.pin.key)?.pin;
+      return pin ? { ...w, pin: { ...w.pin, title: pin.title, source: pin.source } } : w;
+    }),
+  ];
 }

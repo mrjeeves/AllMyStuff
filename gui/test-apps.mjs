@@ -1,11 +1,22 @@
-// Run against the GUI preview (pnpm dev). No native daemon or live fleet.
+// Run with --standalone or against the GUI preview. No native daemon or live fleet.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { studioClock } from "./examples/studio-clock/server.mjs";
 import { serve } from "./examples/app-rooms/server.mjs";
-const base = process.env.AMS_PREVIEW ?? "http://127.0.0.1:5198/";
+const preview = process.argv.includes("--standalone")
+  ? await (
+      await import("vite")
+    ).createServer({
+      root: fileURLToPath(new URL(".", import.meta.url)),
+      cacheDir: "node_modules/.vite-home-suite",
+      server: { host: "127.0.0.1", port: 5487, strictPort: false, open: false, hmr: false, watch: null },
+      optimizeDeps: { entries: ["index.html"], include: ["@noble/hashes/sha2.js", "@noble/hashes/utils.js"] },
+    })
+  : undefined;
+await preview?.listen();
+const base = preview?.resolvedUrls.local[0] ?? process.env.AMS_PREVIEW ?? "http://127.0.0.1:5198/";
 const browser = await chromium.launch(
   process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: "msedge" }
 );
@@ -68,19 +79,19 @@ async function view(mobile, emptyGrid = false) {
   await page.getByRole("heading", { name: "Home", exact: true }).waitFor();
   await page.locator(".tile").first().waitFor();
   await button(page, "Tools group").waitFor();
-  assert.equal(await page.locator(".tile").count(), 4);
+  assert.equal(await page.locator(".tile").count(), 3);
   assert.deepEqual(await page.locator(".dock button").evaluateAll((els) => els.map((el) => el.ariaLabel)), [
     "Chat",
     "Devices",
     "Settings",
+    "Remote control",
     "Support",
   ]);
   assert.equal(await page.locator(".page-controls .dot").count(), 1);
   assert.ok(await button(page, "Previous page").isDisabled());
   assert.ok(await button(page, "Next page").isDisabled());
   assert.equal(await page.locator("nav[aria-label=Tasks]").count(), 0);
-  for (const name of ["Files & drives", "Agents", "Remote control"])
-    await button(page.locator(".pages"), name).waitFor();
+  for (const name of ["Files & drives", "Agents"]) await button(page.locator(".pages"), name).waitFor();
   for (const name of ["Networking", "This Device"]) await button(page.locator(".topbar"), name).waitFor();
   assert.equal(await page.locator(".topbar .claim,.topbar .gear").count(), 0);
   return page;
@@ -93,10 +104,225 @@ async function install(page, definition, action = "Install app") {
   await page.locator("dialog textarea").fill(JSON.stringify(definition));
   await click(page, "Review invitation");
   const review = page.getByRole("dialog", { name: "Install app", exact: true });
-  for (const later of await review.getByRole("button", { name: "Later", exact: true }).all()) await later.click();
+  for (const later of await review.getByRole("button", { name: "Later", exact: true }).all())
+    await later.click();
   await review.getByLabel("Open after installing").uncheck();
   await click(review, action);
 }
+async function checkFleetChanges() {
+  const p = await view(true);
+  await p.evaluate(async () => {
+    const { createBrowserApps } = await import("/src/browser/browser-apps.ts");
+    const { registerBrowserBackend } = await import("/src/browser/browser-backend.ts");
+    const { AppLibrary } = await import("/src/app-library.svelte.ts");
+    const { parsePackage } = await import("/src/fleet-apps.ts");
+    const { change, pinShortcut } = await import("/src/app-layout.ts");
+    const device = { id: "moving-device", name: () => "Studio", belongs: (id) => id === "oldserver" };
+    const backend = createBrowserApps(device.id, () => false);
+    registerBrowserBackend(backend.commands);
+    const lib = new AppLibrary();
+    let stop;
+    const open = async (scope) => {
+      stop?.();
+      backend.reconcile(scope, []);
+      stop = lib.connect(scope, true, device);
+      for (let i = 0; i < 100 && !lib.ready; i++) await new Promise((r) => setTimeout(r, 10));
+      if (!lib.ready) throw Error(lib.error || "No scoped snapshot");
+    };
+    try {
+      const app = {
+        format: "ams.app/v1",
+        id: "test.studio",
+        name: "Studio service",
+        view: "service",
+        visibility: "private",
+      };
+      await open("");
+      await lib.saveBackground({ preset: "Midnight" });
+      await lib.pin(0, "files");
+      await lib.saveWidgets([]);
+      await open("old-fleet");
+      await lib.install({
+        ...parsePackage(JSON.stringify(app)),
+        source: "own",
+        binding: { host: "oldserver", site: "tcp:443" },
+      });
+      await lib.install({
+        ...parsePackage(JSON.stringify({ ...app, id: "test.invite", name: "Invitation" })),
+        source: "hosted",
+        binding: { host: "oldserver", site: "tcp:8123" },
+      });
+      await lib.install({
+        ...parsePackage(JSON.stringify({ ...app, id: "test.other" })),
+        binding: { host: "elsewhere", site: "tcp:1234" },
+      });
+      await lib.saveBackground({ preset: "Aurora" });
+      await lib.pin(3, "terminal");
+      await open("");
+      if (
+        lib.shortcuts[0] !== "rooms" ||
+        lib.shortcuts[3] !== "remote" ||
+        lib.widgets !== null ||
+        lib.background.preset !== "Sunset" ||
+        lib.installed.length
+      )
+        throw Error("Standalone layout was not reset");
+      const [group] = lib.previousFleets;
+      if (
+        group?.name !== "Studio" ||
+        group.entries.length !== 2 ||
+        group.entries.some((r) => r.instance) ||
+        JSON.stringify(group).includes("tcp:8123")
+      )
+        throw Error("Previous fleet leaked private connections or lost an app");
+      const scope = "new-fleet";
+      stop();
+      backend.reconcile(scope, []);
+      await backend.commands.app_library_apply({
+        scope,
+        mutations: [
+          change(":launcher/background", { preset: "Lagoon" }),
+          ...pinShortcut(lib.shortcuts, 0, "agents"),
+        ],
+      });
+      await open(scope);
+      if (lib.background.preset !== "Lagoon" || lib.shortcuts[0] !== "agents" || !lib.previousFleets.length)
+        throw Error("Did not adopt the destination layout");
+      const data = JSON.stringify(await backend.commands.app_library_snapshot({ scope }));
+      if (/oldserver|old-fleet|Studio|test.invite/.test(data))
+        throw Error("A saved shortcut leaked into the new fleet");
+      // Feed the same local group to the preview renderer without joining a real fleet.
+      const { app: workspace } = await import("/src/store.svelte.ts");
+      const original = AppLibrary.prototype.connect;
+      AppLibrary.prototype.connect = function (scope, browser) {
+        return original.call(this, scope, browser, device);
+      };
+      workspace.ownedFleet = { ...workspace.ownedFleet, network_id: "demo-recovery" };
+    } finally {
+      stop?.();
+      registerBrowserBackend({});
+    }
+  });
+  await click(p, "Fleet: Studio group");
+  await screenshot(p, "Fleet-group");
+  await click(p, "Invitation");
+  await p.getByText(/ask the owner for a new invitation/i).waitFor();
+  await click(p.getByRole("dialog", { name: "Reconnect app" }), "Close");
+  await click(p, "Fleet: Studio group");
+  await click(p, "Studio service");
+  const dialog = p.getByRole("dialog", { name: "Reconnect app" });
+  assert.equal(await dialog.getByLabel("Primary service").inputValue(), "");
+  await screenshot(p, "Reconnect");
+  const primary = dialog.getByLabel("Primary service");
+  await primary.selectOption({ index: 1 });
+  await click(dialog, "Review installation");
+  const install = p.getByRole("dialog", { name: "Install app", exact: true });
+  await install.getByLabel("Open after installing").uncheck();
+  await click(install, "Install app");
+  await button(p, "Studio service").waitFor();
+  const restored = await p.evaluate(
+    () => JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find((r) => r.id === "test.studio")?.value
+  );
+  assert.ok(restored.instance && restored.binding.host !== "oldserver");
+  await p.context().close();
+}
+
+async function checkArtwork() {
+  const p = await view(true);
+  await p.locator(".workspace-wallpaper > [data-preset=Sunset]").waitFor();
+  await screenshot(p, "Home");
+  await click(p, "Launcher menu");
+  await screenshot(p, "Home-menu");
+  await click(p, "Create app");
+  const create = p.getByRole("dialog", { name: "Create app", exact: true });
+  await create.getByLabel("App name").fill("Studio");
+  await click(create, "Choose app icon");
+  const source = await p.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    const paint = ctx.createLinearGradient(0, 0, 340, 490);
+    paint.addColorStop(0, "#fe57af");
+    paint.addColorStop(1, "#5527c3");
+    ctx.fillStyle = paint;
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.font = "bold 200px Arial";
+    ctx.fillStyle = "white";
+    ctx.fillText("AM", 100, 333);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const upload = create.locator('input[aria-label="Custom app icon"]');
+  await upload.setInputFiles({ name: "bad.png", mimeType: "image/png", buffer: Buffer.from("<svg/>") });
+  await create.getByRole("alert").waitFor();
+  await upload.setInputFiles({
+    name: "own.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(source, "base64"),
+  });
+  const image = create.locator('[data-app-icon="custom"]').first();
+  await image.waitFor();
+  const icon = await image.getAttribute("src");
+  assert.ok(Buffer.from(icon.split(",")[1], "base64").length <= 32768);
+  await screenshot(p, "custom-icon");
+  await click(create, "Done");
+  await click(create, "Close");
+  const stats = await p.evaluate(async (icon) => {
+    const { parsePackage, sharePackage, chatInvitation, readChatInvitation, sameInvitation } = await import(
+      "/src/fleet-apps.ts"
+    );
+    const { artworkEdits, artworkReader } = await import("/src/app-artwork.ts");
+    const { compactInvitation } = await import("/src/app-icon-file.ts");
+    const { windowIcon } = await import("/src/window-icon.ts");
+    const { change } = await import("/src/app-layout.ts");
+    const app = {
+      format: "ams.app/v1",
+      id: "test.studio",
+      name: "Studio",
+      view: "checklist",
+      visibility: "public",
+      icon,
+    };
+    const entry = { ...parsePackage(JSON.stringify(app)), source: "own" };
+    const invite = sharePackage(entry, "copy");
+    const full = parsePackage(JSON.stringify(invite));
+    const small = await compactInvitation(invite);
+    const text = chatInvitation(small);
+    const card = readChatInvitation(text);
+    if (!card || !sameInvitation(full, card) || full.app.icon !== icon)
+      throw Error("Artwork changed app identity");
+    const next = { ...entry, app: { ...entry.app, id: "test.second" } };
+    const writes = artworkEdits([change(app.id, entry), change(next.app.id, next)], [], new Map());
+    const pieces = writes.filter((r) => r.id.startsWith(":launcher/art/"));
+    if (!pieces.length || writes.some((r) => JSON.stringify(r.value).length > 8192))
+      throw Error("Unbounded artwork");
+    const record = writes.find((r) => r.id === app.id);
+    if (
+      artworkReader(writes)(record.value).app.icon !== icon ||
+      artworkReader(writes.slice(1))(record.value).app.icon
+    )
+      throw Error("Partial artwork");
+    const layout = new Map(writes.map((r) => [r.id, r.value]));
+    const remove = change(app.id, null);
+    if (
+      artworkEdits([remove], [entry, next], layout).length !== 1 ||
+      artworkEdits([remove], [entry], layout).length !== 1 + pieces.length
+    )
+      throw Error("Incorrect last reference");
+    const pixels = await Promise.all([icon, "rooms", "film:indigo", "performance"].map(windowIcon));
+    if (
+      pixels.some(
+        (p) =>
+          p.length !== 64 * 64 * 4 || p[3] || p[8323] !== 255 || !p.some((v, i) => i % 4 === 0 && v > 245)
+      )
+    )
+      throw Error("Wrong taskbar icon pixels");
+    return [new TextEncoder().encode(text).length, pieces.length, icon.length];
+  }, icon);
+  assert.ok(stats[0] <= 6144 + 60 && stats[1] <= 6 && stats[2] > 6144, JSON.stringify(stats));
+  console.log("Chat bytes, shared chunks and original encoded icon length", stats);
+  await p.context().close();
+}
+
 async function checkPages(mobile) {
   const p = await view(mobile, true);
   const strip = p.locator(".pages");
@@ -105,7 +331,7 @@ async function checkPages(mobile) {
     strip.locator(".tile").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label")));
   if (mobile) await p.setViewportSize({ width: 319, height: 808 });
   const size = mobile ? 12 : 18;
-  const ids = Array.from({ length: size - 3 }, (_, i) => String(i).padStart(2, "0"));
+  const ids = Array.from({ length: size - 2 }, (_, i) => String(i).padStart(2, "0"));
   for (const id of ids) {
     await install(p, { format: "ams.app/v1", id: "test.page" + id, name: "List " + id, view: "checklist" });
   }
@@ -128,7 +354,9 @@ async function checkPages(mobile) {
         footer: box(".dock").bottom,
         headerActions: box(".home-actions").top < box(".pages").top,
         toolbar:
-          box(".pager").bottom <= box(".dock").top && box(".menu-toggle").left > box(".page-controls").right,
+          box(".pager").bottom <= box(".dock").top &&
+          box(".menu-toggle").right <= box(".launcher h1").left &&
+          box(".menu-toggle").bottom <= box(".pages").top,
         overflow: viewport.scrollWidth - viewport.clientWidth,
       };
     });
@@ -184,7 +412,9 @@ async function checkPages(mobile) {
   assert.ok(await viewport.evaluate((el) => el.scrollHeight <= el.clientHeight + 1));
   assert.deepEqual(await names(), manual);
   await p.keyboard.press("/");
-  await p.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Search all your stuff");
+  await p.waitForFunction(
+    () => document.activeElement?.getAttribute("aria-label") === "Search all your stuff"
+  );
   await p.context().close();
 }
 
@@ -270,7 +500,8 @@ async function checkWidgets(mobile) {
   await act("Next page");
   await act("Place at row 2, column 2");
   await performance.waitFor();
-  const position = () => performance.evaluate((el) => [el.dataset.size, el.style.gridRow, el.style.gridColumn]);
+  const position = () =>
+    performance.evaluate((el) => [el.dataset.size, el.style.gridRow, el.style.gridColumn]);
   assert.deepEqual(await position(), ["large", "2 / span 2", "2 / span 2"]);
   assert.equal(await visible.locator(".tile").count(), 0);
   await p.reload();
@@ -316,7 +547,7 @@ async function checkWidgets(mobile) {
   await act("Done");
   assert.equal(await p.locator(".pages .grid").count(), 1);
   assert.equal(await performance.count(), 1);
-  assert.equal(await visible.locator(".tile").count(), 4);
+  assert.equal(await visible.locator(".tile").count(), 3);
   await p.context().close();
 }
 
@@ -351,10 +582,10 @@ async function checkLayout(mobile) {
   await click(p, "Settings");
   const settings = p.getByRole("region", { name: "Settings", exact: true });
   const rail = settings.getByRole("navigation", { name: "Settings sections" });
-  assert.deepEqual(await rail.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)), [
-    "This Device",
-    "Fleet",
-  ]);
+  assert.deepEqual(
+    await rail.locator(".tab").evaluateAll((tabs) => tabs.slice(0, 2).map((t) => t.ariaLabel)),
+    ["This Device", "Fleet"]
+  );
   assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"), "This Device");
   await settings.getByRole("region", { name: "Device name" }).waitFor();
   for (const app of ["Chat", "Performance", "Agents"]) assert.equal(await button(rail, app).count(), 0);
@@ -423,7 +654,14 @@ async function checkLayout(mobile) {
   await click(p, "Done");
   await p.reload();
   await recent.waitFor();
-  assert.deepEqual(await titles(), ["Remote control", "Support", "Files & drives", "Chat", "Sharing", "Devices"]);
+  assert.deepEqual(await titles(), [
+    "Remote control",
+    "Support",
+    "Files & drives",
+    "Chat",
+    "Sharing",
+    "Devices",
+  ]);
   await click(recent, "Clear recent history");
   await recent.getByText(/will appear here/).waitFor();
   assert.deepEqual(await titles(), []);
@@ -457,7 +695,10 @@ async function checkLayout(mobile) {
         };
       });
       assert.notEqual(highlight.color, "rgba(0, 0, 0, 0)");
-      assert.ok(highlight.space > 2 && Math.abs(highlight.top - highlight.bottom) < 1, JSON.stringify(highlight));
+      assert.ok(
+        highlight.space > 2 && Math.abs(highlight.top - highlight.bottom) < 1,
+        JSON.stringify(highlight)
+      );
     }
     await p.setViewportSize(desktop);
   }
@@ -474,6 +715,19 @@ async function checkLayout(mobile) {
     await button(p.locator(".dock"), to).waitFor();
     assert.equal(await button(p.locator(".pages"), to).count(), 0);
   }
+  await launcherAction(p, "Arrange");
+  await click(p, "Change shortcut 4, Remote control");
+  await click(p, "Remove from Quick launch");
+  await click(p, "Done");
+  await p.reload();
+  await button(p.locator(".pages"), "Remote control").waitFor();
+  assert.equal(await p.locator(".dock button").count(), 4);
+  await launcherAction(p, "Arrange");
+  await click(p, "Add shortcut 4");
+  await click(p.getByRole("dialog", { name: "Choose quick launch app" }), "Remote control");
+  await click(p, "Done");
+  await button(p.locator(".dock"), "Remote control").waitFor();
+  assert.equal(await p.locator(".dock button").count(), 5);
   await launcherAction(p, "Arrange");
   if (mobile) {
     await button(p, "Studio notes").tap();
@@ -567,7 +821,7 @@ async function checkLayout(mobile) {
   await click(p.locator("dialog[open]"), "Edit");
   await click(p, "Ungroup");
   await button(p, "Services").waitFor();
-  assert.equal(await p.locator(".tile").count(), 9);
+  assert.equal(await p.locator(".tile").count(), 8);
   await launcherAction(p, "New group");
   await title.fill("Studio");
   for (const name of ["Studio notes", "Before recording"]) await p.getByRole("checkbox", { name }).check();
@@ -601,7 +855,9 @@ async function checkLayout(mobile) {
   await click(p, "Use for fleet");
   await bg.waitFor({ state: "hidden" });
   assert.equal(await p.locator(".workspace-wallpaper > img").count(), 0);
-  assert.ok(!(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes(":launcher/photo/"))));
+  assert.ok(
+    !(await p.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes(":launcher/photo/")))
+  );
   await p.context().close();
   console.log("Verified grouping and backgrounds on " + label);
 }
@@ -800,7 +1056,9 @@ async function checkAppDelivery() {
       const side = (key, name) => ({ key, name, anchor: key, devices: [{ key, label: name }], fleet: true });
       app.direct = {
         ...app.direct,
-        links: [{ id: "studio-test", local: side(app.localId, "Alex"), remote: side("studiohost", "Studio") }],
+        links: [
+          { id: "studio-test", local: side(app.localId, "Alex"), remote: side("studiohost", "Studio") },
+        ],
       };
       app.catalog.nodes.push({
         ...contact,
@@ -843,7 +1101,10 @@ async function checkAppDelivery() {
   });
   assert.ok(await rd.getByLabel("Map service when opening").isChecked());
   assert.ok(await rd.getByLabel("Open after installing").isChecked());
-  assert.deepEqual(await rd.getByRole("combobox").evaluateAll((rows) => rows.map((r) => r.value)), ["6", "6"]);
+  assert.deepEqual(await rd.getByRole("combobox").evaluateAll((rows) => rows.map((r) => r.value)), [
+    "6",
+    "6",
+  ]);
   await rd.getByRole("button", { name: /2 of 2 allowed · 6 months/ }).click();
   await rd.getByLabel("Use this server duration").selectOption("1");
   await rd.getByRole("button", { name: /Mixed durations/ }).waitFor();
@@ -860,7 +1121,10 @@ async function checkAppDelivery() {
   await click(clock, "Pause");
   await clock.getByRole("link", { name: "Intro" }).click();
   await clock.getByRole("heading", { name: "Intro" }).waitFor();
-  assert.equal(await r.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("cue/break")), false);
+  assert.equal(
+    await r.evaluate(() => localStorage.getItem("ams.apps.preview.v1").includes("cue/break")),
+    false
+  );
   await click(r, "Back");
   await click(r, "Open destination");
   await checkBreak(r);
@@ -1064,7 +1328,10 @@ async function checkClientKinds() {
     await click(dialog, "Review app");
     if (server) await click(dialog.getByRole("group", { name: "Use this server", exact: true }), "Allow");
     if (kind === "Binary")
-      assert.equal(await dialog.getByRole("group", { name: "Launch a local program", exact: true }).count(), 0);
+      assert.equal(
+        await dialog.getByRole("group", { name: "Launch a local program", exact: true }).count(),
+        0
+      );
     await dialog.getByLabel("Open after creating").check();
     await click(dialog, "Create & open");
     await p.locator(".app-frame").waitFor();
@@ -1504,8 +1771,9 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await access(p).count(), 0);
   const created = await p.evaluate(
     () =>
-      JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find((r) => r.value?.app?.name === "Private list")
-        .value
+      JSON.parse(localStorage.getItem("ams.apps.preview.v1")).find(
+        (r) => r.value?.app?.name === "Private list"
+      ).value
   );
   assert.equal(created.source, "own");
   assert.equal(created.app.desktop, "main-if-open");
@@ -1598,7 +1866,10 @@ async function checkPermissionSync() {
   const launch = a.getByLabel("Open after installing");
   await launch.waitFor();
   assert.equal(await launch.isChecked(), true);
-  for (const later of await a.locator("dialog[open]").getByRole("button", { name: "Later", exact: true }).all())
+  for (const later of await a
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Later", exact: true })
+    .all())
     await later.click();
   await click(a, "Install & open");
   await button(a, "Review permissions").waitFor();
@@ -1667,6 +1938,8 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkArtwork();
+  await checkFleetChanges();
   await checkWidgets(true);
   await checkWidgets(false);
   await checkBrowserBuilder();
@@ -1781,7 +2054,11 @@ try {
   assert.equal(await duration.inputValue(), "6");
   await screenshot(a, "app-form");
   await duration.selectOption("0");
-  await settings.getByText("Allowed indefinitely", { exact: true }).filter({ visible: true }).first().waitFor();
+  await settings
+    .getByText("Allowed indefinitely", { exact: true })
+    .filter({ visible: true })
+    .first()
+    .waitFor();
   await duration.selectOption("1");
   await settings.getByText(/^Allowed until/).waitFor();
   await settings.getByRole("switch", { name: "Show in Recent" }).uncheck();
@@ -1938,7 +2215,7 @@ try {
     await write("one", moveTile(layout(await read("one")), ["files", original.id], original.id, "files"));
     const shortcuts = (records) =>
       quickLaunch(layout(records), ["rooms", "files", "remote", "support", "terminal"]);
-    await write("two", [setAutoArrange(true), pinShortcut(shortcuts(await read("two")), 1, "terminal")]);
+    await write("two", [setAutoArrange(true), ...pinShortcut(shortcuts(await read("two")), 1, "terminal")]);
     await write("two", editGroup(original, "Tools", [...original.members, "rooms"]));
     await write("two", setBackground({ preset: "Iris" }, new Map()));
     instances.one.reconcile(scope, ["two"]);
@@ -1976,7 +2253,8 @@ try {
     await write("one", setBackground({ preset: "Default" }, layout(await read("one"))));
     await wait(
       "two",
-      (records) => bg(records).preset === "Default" && !records.some((r) => r.id.includes("photo/") && !r.deleted)
+      (records) =>
+        bg(records).preset === "Default" && !records.some((r) => r.id.includes("photo/") && !r.deleted)
     );
     // The browser backend notifies local listeners before the write returns.
     // A delayed snapshot must finish before installation can apply a decision.
@@ -2000,6 +2278,90 @@ try {
       const id = await library.install(definition);
       if (!library.installed.some((entry) => entry.instance === id))
         throw Error("Missing installation after refresh");
+      const { widgetEdits, fleetWidgets } = await import("/src/widget-grid.ts");
+      const { change } = await import("/src/app-layout.ts");
+      const toMutations = (before, next) =>
+        widgetEdits(before, next).map(([key, value]) => change(key, value));
+      const pin = {
+        id: crypto.randomUUID(),
+        pin: { key: "feature:recent", title: "Recent" },
+        size: "small",
+        page: 0,
+        row: 1,
+        column: 1,
+      };
+      await write("two", toMutations(null, [pin]));
+      await wait("one", () => library.widgets?.[0]?.id === pin.id);
+      // No focus event or polling in AppLibrary. Disconnect, move and resize
+      // the SAME widget, then merge with independent changes to the dock.
+      for (const name of ["one", "two"]) instances[name].reconcile(scope, [], ["one"]);
+      const saved = library.shortcuts;
+      await write("one", [...toMutations([pin], [{ ...pin, page: 1 }]), ...pinShortcut(saved, 0, "files")]);
+      await write("two", [
+        ...toMutations([pin], [{ ...pin, size: "large" }]),
+        ...pinShortcut(saved, 4, "agents"),
+      ]);
+      const join = () => {
+        instances.one.reconcile(scope, ["two"], ["one"]);
+        instances.two.reconcile(scope, ["one"], ["one"]);
+      };
+      join();
+      await wait(
+        "one",
+        () =>
+          library.widgets?.[0]?.size === "large" &&
+          library.widgets[0].page === 1 &&
+          library.shortcuts[0] === "files" &&
+          library.shortcuts[4] === "agents"
+      );
+      await wait("two", (rs) => fleetWidgets(rs)?.[0]?.page === 1);
+      // Third device is reachable only through the second. Its link is
+      // already healthy when the first device returns with offline edits.
+      instances.three = createBrowserApps("three", (other, channel, data) =>
+        instances[other].receive("three", channel, data)
+      );
+      instances.one.reconcile(scope, [], ["one"]);
+      instances.two.reconcile(scope, ["three"], ["one"]);
+      instances.three.reconcile(scope, ["two"], ["one"]);
+      await wait("three", (rs) => fleetWidgets(rs)?.[0]?.page === 1);
+      await write("one", pinShortcut(library.shortcuts, 2, "performance"));
+      instances.two.reconcile(scope, ["one", "three"], ["one"]);
+      instances.one.reconcile(scope, ["two"], ["one"]);
+      await wait("three", (rs) => layout(rs).get(":launcher/dock/2")?.key === "performance");
+      await wait("one", () => library.shortcuts[2] === "performance");
+      await write("one", pinShortcut(library.shortcuts, 2, "settings"));
+      await wait("three", (rs) => layout(rs).get(":launcher/dock/2")?.key === "settings");
+      instances.three.reconcile(scope, []);
+      const stale = (await read("two")).filter((r) => r.id.includes(pin.id));
+      for (const name of ["one", "two"]) instances[name].reconcile(scope, [], ["one"]);
+      await write("one", toMutations([pin], []));
+      await write("two", toMutations([pin], [{ ...pin, page: 3 }]));
+      join();
+      await wait("two", (rs) => fleetWidgets(rs)?.length === 0);
+      await wait("one", () => library.widgets?.length === 0);
+      const purge = (name) => instances[name].commands.app_library_purge_tombstones({ scope });
+      if (
+        !(await purge("two").then(
+          () => false,
+          () => true
+        ))
+      )
+        throw Error("Member purged Home");
+      instances.one.receive("two", "allmystuff/apps/v1", {
+        kind: "barrier",
+        epoch: { counter: 9000, actor: "two" },
+      });
+      if (!(await read("one")).length) throw Error("Member advanced Home epoch");
+      if (!(await purge("one"))) throw Error("Missing tombstones");
+      await wait(
+        "two",
+        (rs) => rs.length > 0 && !rs.some((r) => r.deleted) && rs.some((r) => r.id === definition.app.id)
+      );
+      instances.one.receive("two", "allmystuff/apps/v1", { kind: "patch", records: stale });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      if (fleetWidgets(await read("one"))?.length !== 0) throw Error("Stale snapshot resurrected a widget");
+      await write("two", toMutations([], [{ ...pin, id: crypto.randomUUID() }]));
+      await wait("one", () => library.widgets?.length === 1);
     } finally {
       disconnect();
       registerBrowserBackend({});
@@ -2027,4 +2389,5 @@ try {
   await browser.close();
   timer.close();
   coordinator.close();
+  await preview?.close();
 }

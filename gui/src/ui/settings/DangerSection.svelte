@@ -7,18 +7,22 @@
     type FilesCanvasStatus,
   } from "../../tauri";
 
-  type ResetKind = "tombstones" | "leave" | "network" | "factory";
+  import type { AppLibrary } from "../../app-library.svelte";
+  let {library, appsOnly}: {library: AppLibrary; appsOnly: boolean} = $props();
+  type ResetKind = "apps" | "tombstones" | "leave" | "network" | "factory";
+  let reviewed = $state(0);
   let armed = $state<ResetKind | null>(null);
   let resetting = $state<ResetKind | null>(null);
   let resetError = $state<string | null>(null);
   let filesStatus = $state<FilesCanvasStatus | null>(null);
 
   onMount(() => {
-    void filesCanvasStatus().then((value) => (filesStatus = value)).catch(() => {});
+    if (!appsOnly) void filesCanvasStatus().then((value) => (filesStatus = value)).catch(() => {});
   });
 
   async function runReset(kind: ResetKind) {
-    if (armed !== kind) {
+    if (armed !== kind || (kind === "apps" && reviewed !== library.tombstones)) {
+      reviewed = library.tombstones;
       armed = kind;
       return;
     }
@@ -26,7 +30,12 @@
     resetting = kind;
     resetError = null;
     try {
-      if (kind === "tombstones") {
+      if (kind === "apps") {
+        if (!app.canManageFleet || !app.fleetNetworkId) throw Error("Only a fleet owner or manager can purge.");
+        const count = await library.purge(app.fleetNetworkId);
+        resetting = null;
+        app.toast("ok", count ? `Purged ${count} Apps tombstones` : "No Apps tombstones to purge");
+      } else if (kind === "tombstones") {
         const result = await filesCanvasPurgeTombstones();
         filesStatus = result;
         resetting = null;
@@ -45,6 +54,26 @@
   <h3>Danger Zone</h3>
 
   <section class="danger">
+    <div class="danger-row">
+      <div>
+        <div class="danger-title">Purge Apps tombstones</div>
+        <div class="danger-desc">
+          {library.tombstones} deletion records keep removed apps, app data and Home items from returning.
+          Purging keeps the current layout and live apps. Update and reconnect all devices first.
+          Older offline changes to apps and Home will be lost.
+        </div>
+        {#if !app.canManageFleet || !app.fleetNetworkId}
+          <div class="permission">Only a fleet owner or manager can purge.</div>
+        {:else if library.error}<div class="permission">{library.error}</div>{/if}
+      </div>
+      <button class:armed={armed === "apps" && reviewed === library.tombstones}
+        disabled={resetting !== null || !library.ready || !!library.error || !app.canManageFleet || !app.fleetNetworkId || !library.tombstones}
+        onclick={() => runReset("apps")}>
+        {resetting === "apps" ? "Purging…" : armed === "apps" && reviewed === library.tombstones
+          ? "Confirm permanent purge" : library.ready ? `Purge ${library.tombstones}` : "Reading…"}
+      </button>
+    </div>
+    {#if !appsOnly}
     <div class="danger-row">
       <div>
         <div class="danger-title">Dev Mode</div>
@@ -106,6 +135,7 @@
       </button>
     </div>
 
+    {/if}
     {#if armed}<button class="cancel" onclick={() => (armed = null)}>Cancel</button>{/if}
     {#if resetError}<p class="error">Action failed: {resetError}</p>{/if}
   </section>

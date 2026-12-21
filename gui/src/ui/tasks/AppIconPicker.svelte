@@ -1,11 +1,28 @@
 <script lang="ts">
-  import { colors, symbols } from "../../fleet-apps";
+  import { colors, symbols, pngPrefix } from "../../fleet-apps";
+  import { prepareIcon } from "../../app-icon-file";
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
   let { icon = $bindable(), fallback }: { icon?: string; fallback: string } = $props();
   let open = $state(false);
+  let busy = $state(false);
+  let problem = $state("");
+  let upload = $state<HTMLInputElement>();
+  const catalog = $derived(icon?.startsWith(pngPrefix) ? undefined : icon);
+  async function selectFile() {
+    const file = upload?.files?.[0];
+    if (!upload || !file || busy) return;
+    upload.value = "";
+    problem = "";
+    busy = true;
+    try {
+      icon = await prepareIcon(file);
+    } catch (error) {
+      problem = error instanceof DOMException ? "Couldn’t read that image." : (error as Error).message;
+    } finally { busy = false; }
+  }
   const symbol = $derived(
-    icon?.split(":")[0] ??
+    catalog?.split(":")[0] ??
       {
         binary: "code",
         "binary-server": "film",
@@ -17,7 +34,7 @@
       }[fallback] ??
       "cube"
   );
-  const color = $derived(icon?.split(":")[1] ?? "indigo");
+  const color = $derived(catalog?.split(":")[1] ?? "indigo");
 </script>
 
 <button
@@ -32,23 +49,29 @@
   <span><Icon name="edit" size={12} /></span>
 </button>
 {#if open}
-  <div class="picker" role="group" aria-label="App icon">
+  <div class="picker" role="group" aria-label="App icon" inert={busy}>
     <header>
       <strong>App icon</strong>
       <button type="button" class="btn small" disabled={!icon} onclick={() => (icon = undefined)}>Reset</button>
       <button type="button" class="btn small" onclick={() => (open = false)}>Done</button>
     </header>
+    <input type="file" hidden accept="image/png,image/jpeg" aria-label="Custom app icon" bind:this={upload} onchange={selectFile}/>
+    <button type="button" class="btn small upload" onclick={() => upload?.click()}>
+      <Icon name="picture" size={17} />{busy ? "Preparing…" : "Upload icon"}
+    </button>
+    <small>Still PNG or JPEG up to 2 MiB and 2048 × 2048. AMS fits it to 192 × 192 and 32 KiB.</small>
+    {#if problem}<small role="alert">{problem}</small>{/if}
     <div class="colors">
       {#each Object.entries(colors) as [name, stops]}
         <button
           type="button"
           aria-label={"Color " + name}
           title={name}
-          aria-pressed={!!icon && name === color}
+          aria-pressed={!!catalog && name === color}
           onclick={() => (icon = symbol + ":" + name)}
         >
           <span style:background={"linear-gradient(145deg," + stops.join(",") + ")"}
-            >{#if icon && name === color}✓{/if}</span
+            >{#if catalog && name === color}✓{/if}</span
           >
         </button>
       {/each}
@@ -59,7 +82,7 @@
           type="button"
           aria-label={title + " icon"}
           {title}
-          aria-pressed={!!icon && symbol === id}
+          aria-pressed={!!catalog && symbol === id}
           onclick={() => (icon = id + ":" + color)}
         >
           <AppIcon id={id + ":" + color} size={34} />
@@ -70,6 +93,9 @@
 {/if}
 
 <style>
+  .upload { margin-top: .65rem; }
+  small { display:block; margin-top:.4rem; line-height:1.4; color:var(--ink-soft); }
+  [role="alert"] { color: var(--warn); }
   .preview,
   .symbols button,
   .colors button {

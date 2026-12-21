@@ -1,11 +1,13 @@
 <script lang="ts">
-  import {iconStyle} from "../../fleet-apps";
+  import {customIcon,iconStyle} from "../../fleet-apps";
   import Icon from "./Icon.svelte";
   let { id, size = 52 }: { id:string; size?:number } = $props();
   const art=$derived(iconStyle(id));
 </script>
 
-{#if art}
+{#if customIcon(id)}
+  <img alt="" draggable="false" data-app-icon="custom" src={id} width={size} height={size} />
+{:else if art}
   <span aria-hidden="true" data-app-icon={id} style:width={size+"px"} style:height={size+"px"} style:background={art.background}>
     <Icon name={art.symbol} size={size*.65}/>
   </span>
@@ -68,6 +70,7 @@
 {/if}
 
 <style>
+  img {display:block;flex:none;border-radius:24%;}
   span { display:inline-grid; place-items:center; color:white; flex:none; border-radius:24%;
     background:linear-gradient(150deg,#6371ee,#4736ac);
     box-shadow:inset 0 1.5px 1px #ffffff45,inset 0 -1px 2px #14113425,0 3px 6px #18103d20; }

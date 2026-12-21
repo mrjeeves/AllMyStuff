@@ -9,9 +9,9 @@ more. With a tile focused, the left and right arrow keys change pages.
 The order follows your fleet. Each screen fits as many icons per page as
 its layout allows.
 
-**Quick launch** starts with **Chat**, **Devices**, **Settings** and **Support**.
-The page indicator stays above the shortcuts even with one page. Open the
-menu to its right for **Install app**, **Create app** and **Share app**.
+**Quick launch** starts with **Chat**, **Devices**, **Settings**, **Remote control**
+and **Support**. The page indicator stays above the shortcuts even with one page.
+Open the menu to the left of **Home** for **Install app**, **Create app** and **Share app**.
 The same menu has **Arrange**, **Add widget**, **New group**
 and **Background**.
 
@@ -42,7 +42,7 @@ Large for more detail. Add **Performance** for a resource preview or **Recent**
 to reopen the last two items on this device, up to six with Large. **Clear**
 empties the local history and keeps the widget in place.
 
-1. Open the menu beside the page dots and choose **Add widget**. Search
+1. Open the Home menu and choose **Add widget**. Search
    for an app, device, folder, drive, service, share or action.
 2. Preview **Small** or **Large**, then tap **Choose position**. Swipe
    or use the page arrows to reach any page, including a new page at the end.
@@ -51,14 +51,16 @@ empties the local history and keeps the widget in place.
    a new spot. Hold a drag at the edge to turn the page. Use the pencil to
    resize, change or remove just that widget. Choose **Done** to exit.
 
-Each device remembers its own widgets, including any local folder or
-display selections. **Auto A–Z** sorts the apps around your widgets.
+Widget positions and sizes follow your fleet. A smaller screen fits the
+widgets around each other without changing where you put them on a larger one.
+Local folders, mounted drives, display choices and Recent history stay on
+the device. **Auto A–Z** sorts the apps around your widgets.
 Your previous Quick access pins carry over. If you hid a custom layout,
 you can restore it from **Add widget** before placing your first widget.
 
 Quick launch apps stay out of the grid. The starter **Tools** group contains
-**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**,
-**Remote control** and **Agents** launch from the grid. Custom groups and
+**Services**, **Terminal**, **Performance** and **Sharing**. **Files & drives**
+and **Agents** launch from the grid. Custom groups and
 saved dock shortcuts keep their existing assignments.
 A service can run on one computer and appear on every member’s launcher.
 Adding its tile does not start a server or copy its data.
@@ -79,10 +81,18 @@ each service and folder. Plan authentication, capacity and request limits
 before distributing a server-backed app widely. AMS does not provision a
 load balancer. A public app may only bundle public companions.
 
-Click the icon beside **App name**. Choose a symbol and color, then **Done**.
-**Reset** restores the client or template icon. Artwork travels with the
-definition as a catalog key, for example `"icon":"film:indigo"`, with no
-download or script. Definitions use `"visibility":"private"` or
+Click the icon beside **App name**. Choose a symbol and color or **Upload icon**,
+then **Done**. **Reset** restores the built-in icon. Use a still PNG or JPEG
+up to 2 MiB and 2048 × 2048 pixels. AMS fits it into a square without cropping.
+Desktop app windows use the same artwork where the OS supports per-window icons.
+Inline apps keep the main window icon. External programs control their own icons.
+
+An app file can specify a catalog key such as `"icon":"film:indigo"` or
+a `data:image/png;base64,` string. The PNG must be square, at most 192 × 192
+and 32 KiB decoded, 8-bit RGB or RGBA, non-interlaced, with only IHDR, IDAT
+and IEND chunks. The picker removes metadata. AMS rejects remote URLs,
+animation and SVG. The fleet stores identical image content once. Chat
+automatically makes a compact copy when necessary. Definitions use `"visibility":"private"` or
 `"visibility":"public"`. Unmarked apps keep their existing installation
 and permission records and follow the private sharing rules.
 
@@ -247,7 +257,7 @@ boolean. Nested setups and server-dependent companions are rejected. A
 different installed app with the same ID must be resolved explicitly.
 A copy carries the requirements. A connected invitation also carries
 ordered host and resource references in `attachments`. Matching names
-alone never select a share. The package still has to fit in 6 KiB.
+alone never select a share. The definition excluding image data must fit in 6 KiB.
 
 | `setup.launch` | What happens after required items are ready |
 | --- | --- |
@@ -315,14 +325,18 @@ in the app when you’re ready. Other devices decide for themselves.
 
 ## App order, groups and backgrounds
 
-Open the menu beside the pager and choose **Arrange**. Tap an app or
+Open the menu to the left of **Home** and choose **Arrange**. Tap an app or
 group. Its name and **Cancel** appear in the header. The pager shows
 where you can move it. Tap a destination, using the arrows to change
 pages if needed. You can also drag an icon and hold it at the edge of the
 grid to turn a page. Inside an open group, use **Arrange** to change its
-contents’ order. Moves save immediately. Choose **Done** to finish.
+contents’ order. Moves save immediately. Pull-to-refresh pauses during a
+move and in Arrange. Choose **Done** to finish.
 
-To change **Quick launch**, tap a shortcut in Arrange and choose an app,
+Keep up to five shortcuts in **Quick launch**. Saved four-app docks keep
+their order. Tap **Add** in Arrange to fill an empty slot. Tap an existing
+shortcut and choose **Remove from Quick launch** to return it to Home or its
+group. To replace it, tap a shortcut in Arrange and choose an app,
 including one inside a group. Choosing an existing shortcut swaps the two.
 In Manual mode, you can also tap an app and then a shortcut, or drag the
 app onto the shortcut. An app returns to the grid or its saved group when
@@ -348,17 +362,35 @@ Each app has one place in the launcher. Groups cannot contain other groups.
 Choose **Background**, preview a preset or choose a JPEG, PNG or WebP
 photo, then select **Use for fleet**. **Default** restores the original
 background. The same image appears behind Home, Devices, Sharing,
-Networking, This Device and the built-in app views. Cancelling keeps the
+Networking, This Device and the built-in app views. **Sunset** appears when
+you have never selected a background. Cancelling keeps the
 previous background. AMS resizes photos locally and shares a compressed
 JPEG without the original filename or photo metadata. Choose something
 everyone in the fleet can see. Replacing a photo cannot recall a copy a
 device has already received.
 
-App order, Quick launch, groups and backgrounds sync in the current
-fleet’s app library. Outside a fleet they stay local. The four shortcuts
-sync together. Each group name and each app’s position sync independently. If two devices move the same app while offline, one
-placement wins on reconnect. An incomplete photo falls back to the
-default. Invitations never include layout or consent choices.
+### When devices reconnect or change fleets
+
+Connected devices receive Home edits immediately. Offline moves of different
+apps or changes to different dock slots merge independently. A widget can
+move on one device and resize on another. Two edits to the same field use
+the higher logical clock and then the device ID to break ties. Removing a
+widget also removes its membership, so a later move cannot restore it.
+
+Leaving a fleet restores the standalone Home defaults. Joining a fleet uses
+that fleet’s Home. Apps linked to the previous fleet’s machines appear in a
+device-only **Fleet: Name** group. Open a shortcut to choose available
+services and folders, then review a fresh installation. Request missing
+access in Sharing. A received private app requires a new invitation.
+**Remove saved shortcut** forgets that local copy. These groups never sync
+to the next fleet. Grants and app data stay behind.
+
+**Settings → Danger Zone → Purge Apps tombstones** is separate from Files.
+Leave deletion records alone during normal use. Only a fleet owner or
+manager can confirm a permanent purge. First update and reconnect every
+device. Purging keeps current apps and Home but discards older offline
+changes, including changes to app data. Old clients cannot contribute edits
+after a purge until updated.
 
 ## App permissions
 
@@ -560,7 +592,8 @@ mappings separately.
 
 ## Write a definition
 
-Paste JSON or choose a UTF-8 JSON or .amsapp file up to 6 KiB. This first
+Paste JSON or choose a UTF-8 JSON or .amsapp file. The limit is 6 KiB plus
+validated custom icons. A Chat invitation fits in 6 KiB including icons. This first
 format accepts only the four bundled views. It rejects extra fields. Publishers and
 versions are informational, unsigned and unverified. Check them independently.
 There is no executable plugin loader, automatic update or download on open.
@@ -626,7 +659,7 @@ Apps appear in the optional Recent widget and can report Needs attention in Noti
 incomplete items, a service reports missing or unavailable hosts, and a room
 has no background alerts. AMS supplies live counts and status. A widget uses
 the app's `overview.small` or `overview.large` text according to its own
-size. Widgets and Recent stay local.
+size. Recent history stays local even when its widget syncs.
 
 ## Connections
 
@@ -691,10 +724,9 @@ has a 20,000-record ceiling including tombstones, and each value is capped
 at 8 KiB. Older builds do not participate. Update the node and UI together.
 
 From `gui`, run `pnpm test`, `pnpm check` and `pnpm build`. For the interactive
-smoke test run `pnpm dev --host 127.0.0.1 --port 5198` and in another shell
-run `node test-apps.mjs`. Set `CHROME_BIN` to a Chromium executable if Edge
+smoke test run `pnpm test:apps`. Set `CHROME_BIN` to a Chromium executable if Edge
 is unavailable. It uses disposable browser contexts, a local signaling server
-and an in-memory transport between two IndexedDB stores. No real grants or
+and an in-memory transport between three device stores. No real grants or
 fleet devices are required.
 
 Before release, exercise native window refocus and hidden-main fallback,

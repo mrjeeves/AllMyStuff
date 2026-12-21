@@ -23,7 +23,9 @@ import {
 function update(layout, changes) {
   for (const m of changes) {
     assert.equal(m.kind, "preference");
-    assert.ok(m.deleted ? m.value === null : !!m.value && typeof m.value === "object" && !Array.isArray(m.value));
+    assert.ok(
+      m.deleted ? m.value === null : !!m.value && typeof m.value === "object" && !Array.isArray(m.value)
+    );
     assert.ok(m.id.startsWith(layoutPrefix));
     if (m.deleted) layout.delete(m.id);
     else layout.set(m.id, m.value);
@@ -81,23 +83,66 @@ test("first custom folder preserves Tools while existing groups and manually pos
   const custom = update(new Map(), moveTile(new Map(), allKeys, "sites", "rooms"));
   assert.deepEqual(launcherGroups(custom, allKeys), []);
 });
-test("quick launch swaps slots and skips missing or duplicate installations", () => {
-  const defaults = ["rooms", "devices", "settings", "support"];
-  const installed = [...defaults, user, "sites"];
+test("five-slot defaults, explicit gaps, legacy docks and independent offline changes", () => {
+  const defaults = ["rooms", "devices", "settings", "remote", "support"];
   const layout = new Map();
-  const read = () => quickLaunch(layout, installed);
+  const read = () => quickLaunch(layout, allKeys);
   assert.deepEqual(read(), defaults);
   const old = ["rooms", "files", "remote", "support"];
-  const id = pinShortcut(read(), 0, user).id;
-  assert.deepEqual(quickLaunch(new Map([[id, { slots: old }]]), allKeys), old);
-  update(layout, [pinShortcut(read(), 1, "settings")]);
-  assert.deepEqual(read(), ["rooms", "settings", "devices", "support"]);
-  const edit = pinShortcut(read(), 0, user);
-  update(layout, [edit]);
-  assert.deepEqual(read(), [user, "settings", "devices", "support"]);
-  assert.deepEqual(quickLaunch(layout, defaults), ["rooms", "settings", "devices", "support"]);
-  layout.set(edit.id, { slots: ["sites", "sites", "unknown", {}] });
-  assert.deepEqual(read(), ["sites", "devices", "settings", "support"]);
+  assert.deepEqual(quickLaunch(new Map([[layoutPrefix + "quick-launch", { slots: old }]]), allKeys), [
+    ...old,
+    "",
+  ]);
+  const a = pinShortcut(defaults, 0, user),
+    b = pinShortcut(defaults, 4, "files");
+  assert.deepEqual(quickLaunch(update(new Map(), [...b, ...a]), allKeys), [
+    user,
+    "devices",
+    "settings",
+    "remote",
+    "files",
+  ]);
+  update(layout, [...a, ...b]);
+  assert.deepEqual(read(), [user, "devices", "settings", "remote", "files"]);
+  update(layout, pinShortcut(read(), 1, "settings"));
+  assert.deepEqual(read(), [user, "settings", "devices", "remote", "files"]);
+  const remove = pinShortcut(read(), 3, "");
+  assert.ok(remove.some((m) => m.deleted));
+  update(layout, remove);
+  assert.deepEqual(read(), [user, "settings", "devices", "", "files"]);
+  assert.deepEqual(
+    quickLaunch(
+      layout,
+      allKeys.filter((k) => k !== user)
+    ),
+    ["", "settings", "devices", "", "files"]
+  );
+  update(layout, pinShortcut(read(), 3, "rooms"));
+  assert.deepEqual(read(), [user, "settings", "devices", "rooms", "files"]);
+  assert.throws(() => pinShortcut(read(), 5, "remote"));
+  const collisions = quickLaunch(
+    update(new Map(), [...pinShortcut(defaults, 0, user), ...pinShortcut(defaults, 1, user)]),
+    allKeys
+  );
+  assert.equal(collisions.filter((k) => k === user).length, 1);
+});
+
+test("overlapping offline reorders update the moved tile alone and converge", () => {
+  const base = new Map();
+  const a = moveTile(base, keys, user, "rooms");
+  const b = moveTile(base, keys, "sites", "terminal");
+  assert.equal(a.length, 1);
+  assert.equal(b.length, 1);
+  for (const edits of [
+    [...a, ...b],
+    [...b, ...a],
+  ]) {
+    const merged = update(new Map(), edits);
+    assert.deepEqual(
+      arrange(merged, tiles).map((t) => t.key),
+      [user, "rooms", "terminal", "sites"]
+    );
+  }
 });
 
 test("shortcut placement leaves the original folder intact and never hides its last visible app", () => {
@@ -252,4 +297,11 @@ test("layout records cannot inject styling or hide apps with invalid group metad
   }
   for (const photo of ["data:text/html,ok", "/9j/", "A".repeat(photoLimit + 4)])
     assert.throws(() => setBackground({ photo }, layout));
+});
+
+test("an unset background uses Sunset without overriding a saved plain background", () => {
+  const layout = new Map();
+  assert.deepEqual(readBackground(layout), { preset: "Sunset" });
+  update(layout, setBackground({ preset: "Default" }, layout));
+  assert.deepEqual(readBackground(layout), { preset: "Default" });
 });

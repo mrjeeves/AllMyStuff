@@ -49,10 +49,10 @@ and notification history.
 
 Built-in and installed apps share the same Home pages. Swipe
 sideways or use the page arrows to browse. **Quick launch** at the bottom
-starts with **Chat**, **Devices**, **Settings** and **Support**.
+starts with **Chat**, **Devices**, **Settings**, **Remote control** and **Support**.
 **Tools** contains **Services**, **Terminal**, **Performance** and **Sharing**.
-**Files & drives**, **Remote control** and **Agents** start on the grid.
-Choose **Arrange** from the menu beside the pager. Tap an
+**Files & drives** and **Agents** start on the grid.
+Choose **Arrange** from the menu to the left of **Home**. Tap an
 icon and then its destination, or tap a shortcut to change it. The header
 shows what you selected and the pager shows what to do next. Choose
 **Done** when you finish.
@@ -64,7 +64,11 @@ use the title bar’s **Back** button to return.
 Drag two app icons together or choose **New group** to organize them.
 Tap a group to open it or **Edit** to change its name and members.
 From the same menu, choose **Background** to preview a preset or photo
-for all of AllMyStuff. Groups, shortcuts and the background follow your fleet.
+for all of AllMyStuff. New layouts start with Sunset. App order, groups,
+shortcuts, widgets and the background follow your fleet. In Arrange,
+use **Add** or **Remove from Quick launch** to keep up to five shortcuts.
+See [changing fleets and reconnecting apps](APPS.md#when-devices-reconnect-or-change-fleets)
+for the device-only group that appears when you leave.
 
 In **Settings → Apps**, find the app in **Quick launch**, **Home**, or its
 launcher group. Ungrouped installed apps appear under **User apps**.
@@ -100,7 +104,7 @@ hosted access, a client for someone else’s server and an independent copy.
   active claim offers, Toolbox alerts, and drive mappings you
   asked to be notified about.
 
-Open the menu next to the page dots and choose **Add widget**. Find a
+Open the Home menu and choose **Add widget**. Find a
 device, folder, drive, service, app, share or action. Choose **Small** or
 **Large** and then **Choose position**. Swipe to any page, or advance past
 the last page to start a new one. Tap where you want the widget to go.

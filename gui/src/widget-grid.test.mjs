@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { homePages, placeWidget, readWidgets, importWidgets } from "./widget-grid.ts";
+import {
+  homePages,
+  placeWidget,
+  readWidgets,
+  importWidgets,
+  widgetEdits,
+  fleetWidgets,
+  overlayWidgets,
+} from "./widget-grid.ts";
 import { board, layouts } from "./quick-access.ts";
+import { mergeCanvasRecords } from "./files-canvas.ts";
 const phone = { columns: 4, size: 16 };
 const pin = { key: "feature:performance", title: "Performance", pinned: true };
 const small = { id: "one", pin, size: "small", page: 0, row: 1, column: 1 };
@@ -122,4 +131,64 @@ test("a displaced widget leaves other widgets and their pages alone", () => {
   const at = (w) => first.widgets.find((item) => item.id === w.id);
   for (const w of [newcomer, b, c]) assert.deepEqual(at(w), { ...w, width: 2, height: 1 });
   assert.equal(at(a).row, 2);
+});
+
+const edits = (before, next, actor, starters, clock = 0) =>
+  widgetEdits(before, next, starters).map(([id, value]) => ({
+    id,
+    value,
+    deleted: value === null,
+    kind: "preference",
+    stamp: { actor, counter: ++clock },
+  }));
+
+test("offline first edits merge independently and a later starter seed cannot revive a removal", () => {
+  const original = { ...small, id: "slot-0", pin: { key: "help", title: "Help" } };
+  const start = [original];
+  const moved = edits(null, [{ ...original, page: 2 }], "a", start);
+  const resized = edits(null, [{ ...original, size: "large" }], "b", start);
+  const merge = (a, b) => mergeCanvasRecords(a, b).records;
+  const combined = merge(moved, resized);
+  const widgets = fleetWidgets(combined);
+  assert.deepEqual(widgets, fleetWidgets(merge(resized, moved)));
+  assert.equal(widgets[0].page, 2);
+  assert.equal(widgets[0].size, "large");
+  const deletion = edits(null, [], "a", start);
+  const late = edits(null, [{ ...original, page: 3 }], "b", start, 200);
+  assert.deepEqual(fleetWidgets(merge(deletion, late).filter((r) => !r.deleted)), []);
+});
+
+test("only portable widget keys cross the fleet and each device resolves its own display", () => {
+  const screen = {
+    ...small,
+    id: crypto.randomUUID(),
+    pin: { key: "remote:desk", title: "Private title", source: "Private display" },
+  };
+  const folder = {
+    ...small,
+    id: crypto.randomUUID(),
+    pin: { key: "directory:/Private", title: "Private folder" },
+  };
+  const records = edits(null, [screen, folder], "a");
+  assert.doesNotMatch(JSON.stringify(records), /Private/);
+  const received = fleetWidgets(records);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].pin.source, undefined);
+  assert.deepEqual(
+    overlayWidgets(received, [screen, folder]).map((w) => w.pin.title),
+    ["Private folder", "Private title"]
+  );
+  const injected = records.map((r) => ({ ...r, value: { ...r.value, key: folder.pin.key } }));
+  assert.deepEqual(fleetWidgets(injected), []);
+});
+
+test("concurrent placements converge regardless of delivery order and ignore invalid cells", () => {
+  const a = edits(null, [{ ...small, id: crypto.randomUUID() }], "a");
+  const b = edits(null, [{ ...small, id: crypto.randomUUID() }], "b");
+  const left = fleetWidgets(mergeCanvasRecords(a, b).records);
+  const right = fleetWidgets(mergeCanvasRecords(b, a).records);
+  assert.deepEqual(left, right);
+  assert.equal(left.length, 2);
+  assert.deepEqual(homePages(phone, apps, left), homePages(phone, apps, right));
+  assert.deepEqual(fleetWidgets(a.map((r) => ({ ...r, value: { ...r.value, page: 1e9 } }))), []);
 });

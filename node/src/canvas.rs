@@ -297,6 +297,30 @@ impl CanvasStore {
         incoming: Vec<CanvasRecord>,
         allow_advance: bool,
     ) -> bool {
+        self.merge_records(epoch, incoming, allow_advance, |_| {})
+    }
+
+    /// Include only accepted edits for an event-driven relay. A reconnect
+    /// snapshot may contain many records we have already sent to our peers.
+    /// An empty delta can still signal a successfully committed new epoch.
+    pub(crate) fn merge_with_delta(
+        &self,
+        epoch: CanvasStamp,
+        incoming: Vec<CanvasRecord>,
+        allow_advance: bool,
+    ) -> Option<Vec<CanvasRecord>> {
+        let mut delta = Vec::new();
+        self.merge_records(epoch, incoming, allow_advance, |r| delta.push(r.clone()))
+            .then_some(delta)
+    }
+
+    fn merge_records(
+        &self,
+        epoch: CanvasStamp,
+        incoming: Vec<CanvasRecord>,
+        allow_advance: bool,
+        mut accepted: impl FnMut(&CanvasRecord),
+    ) -> bool {
         if incoming.len() > MAX_RECORDS {
             return false;
         }
@@ -335,6 +359,7 @@ impl CanvasStore {
                 .entry(record.stamp.actor.clone())
                 .and_modify(|n| *n = (*n).max(record.stamp.counter))
                 .or_insert(record.stamp.counter);
+            accepted(&record);
             inner.records.insert(record.id.clone(), record);
             changed = true;
         }

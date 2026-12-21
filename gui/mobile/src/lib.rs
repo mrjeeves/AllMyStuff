@@ -194,6 +194,7 @@ pub fn run() {
             app_venue::app_room_codec,
             app_venue::app_launch_hint,
             commands::app_library_snapshot,
+            commands::app_library_purge_tombstones,
             commands::app_library_apply,
             commands::connect_route,
             commands::disconnect_route,

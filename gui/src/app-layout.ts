@@ -70,7 +70,8 @@ const tools: AppGroup = {
 function useStarterGroup(layout: ReadonlyMap<string, unknown>) {
   if (layout.has(groupSetup)) return false;
   // Leave existing custom groups and manually placed tools alone.
-  for (const key of layout.keys()) if (key.startsWith(groupPrefix) || key.startsWith(memberPrefix)) return false;
+  for (const key of layout.keys())
+    if (key.startsWith(groupPrefix) || key.startsWith(memberPrefix)) return false;
   return !tools.members.some((key) => layout.has(positionKey(key, false)));
 }
 export function launcherGroups(layout: ReadonlyMap<string, unknown>, available: string[]): AppGroup[] {
@@ -99,22 +100,31 @@ export function editLauncherGroup(
   return [change(groupSetup, { version: 1 }), ...edits.values()];
 }
 
-const starters = ["rooms", "devices", "settings", "support"];
-// Resolve only current installation keys. A removed shortcut must never
-// silently start a different installation of an app with the same name.
+const starters = ["rooms", "devices", "settings", "remote", "support"];
+export const dockSize = starters.length;
+const slotKey = (index: number) => layoutPrefix + "dock/" + index;
+// Keep an explicit empty slot empty even after tombstone compaction.
+const usedKey = (index: number) => layoutPrefix + "dock-edited/" + index;
 export function quickLaunch(layout: ReadonlyMap<string, unknown>, available: string[]) {
-  const saved = (layout.get(dockKey) as { slots?: unknown } | undefined)?.slots;
+  const old = (layout.get(dockKey) as { slots?: unknown } | undefined)?.slots;
+  const initial = Array.isArray(old) ? old : starters;
   const valid = new Set(available);
   const slots = starters.map((_, i) => {
-    const key = Array.isArray(saved) && saved[i];
-    return typeof key === "string" && valid.delete(key) ? key : "";
+    const saved = (layout.get(slotKey(i)) as { key?: unknown } | undefined)?.key;
+    const key = saved ?? (layout.has(usedKey(i)) ? "" : initial[i]);
+    return typeof key === "string" && valid.has(key) ? key : "";
   });
-  return slots.map((key, i) => {
-    if (key) return key;
-    const fallback = valid.has(starters[i]) ? starters[i] : starters.find((k) => valid.has(k));
-    if (fallback) valid.delete(fallback);
-    return fallback ?? "";
-  });
+  // Concurrent pins can pick the same app. Prefer an explicit assignment
+  // over a default, then use the lower slot. Never hide a displaced app.
+  const seen = new Set<string>();
+  for (const explicit of [true, false]) {
+    slots.forEach((key, i) => {
+      if (!key || layout.has(slotKey(i)) !== explicit) return;
+      if (seen.has(key)) slots[i] = "";
+      else seen.add(key);
+    });
+  }
+  return slots;
 }
 
 // Pinning changes presentation only. Keep membership so that an app can
@@ -126,12 +136,17 @@ export function gridGroups(groups: AppGroup[], shortcuts: string[]) {
 }
 
 export function pinShortcut(current: string[], index: number, key: string) {
-  if (!Number.isInteger(index) || !current[index] || !key) throw Error("Choose an available shortcut.");
+  if (!Number.isInteger(index) || index < 0 || index >= dockSize)
+    throw Error("Choose an available shortcut.");
   const slots = [...current];
-  const from = slots.indexOf(key);
+  const from = key ? slots.indexOf(key) : -1;
   if (from !== -1) slots[from] = slots[index];
   slots[index] = key;
-  return change(dockKey, { slots });
+  return slots.flatMap((next, i) =>
+    next === current[i]
+      ? []
+      : [change(usedKey(i), { edited: true }), change(slotKey(i), next ? { key: next } : null)]
+  );
 }
 
 // Devices share one ordering. Each screen can fit a different number of icons.
@@ -155,28 +170,52 @@ const alphabetical = new Intl.Collator("en", { numeric: true, sensitivity: "base
 
 // Always start with the real tiles. Missing, stale or conflicting placements
 // can affect order but can never invent, duplicate or hide an app.
-export function arrange<T extends Tile>(layout: ReadonlyMap<string, unknown>, items: T[], inside = false): T[] {
+export function arrange<T extends Tile>(
+  layout: ReadonlyMap<string, unknown>,
+  items: T[],
+  inside = false
+): T[] {
   if (autoArrange(layout))
     return [...items].sort(
       (a, b) => alphabetical.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
     );
-  function rank(key: string) {
-    const value = (layout.get(positionKey(key, inside)) as { rank?: unknown } | undefined)?.rank;
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  }
-  // New folders initially take the place of their first member.
-  const position = (t: Tile) => rank(t.key) ?? (t.group && rank(t.group.members[0])) ?? Infinity;
-  return [...items].sort((a, b) => position(a) - position(b));
+  const rank = tileRanks(layout, items, inside);
+  return [...items].sort(
+    (a, b) => rank.get(a.key)! - rank.get(b.key)! || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+  );
 }
 
-// Top-level and in-folder positions are independent. Keep the manual
-// ranks intact while automatic sorting is on, even across installations.
+// Preserve 0.6.0 integer ranks. Unplaced apps follow them in their natural
+// order. A move writes only its own fractional position, so moving two
+// different apps offline does not replace the whole list on either peer.
+function tileRanks(
+  layout: ReadonlyMap<string, unknown>,
+  items: Pick<Tile, "key" | "group">[],
+  inside: boolean
+) {
+  function explicit(key: string) {
+    const value = layout.get(positionKey(key, inside)) as { rank?: number; order?: number } | undefined;
+    if (typeof value?.order === "number" && Number.isFinite(value.order) && Math.abs(value.order) < 2 ** 51)
+      return value.order;
+    return typeof value?.rank === "number" && Number.isSafeInteger(value.rank) && value.rank >= 0
+      ? value.rank
+      : undefined;
+  }
+  return new Map(
+    items.map((t, i) => [
+      t.key,
+      explicit(t.key) ?? (t.group && explicit(t.group.members[0])) ?? 2 ** 30 + i * 1024,
+    ])
+  );
+}
+
 export function moveTile(
   layout: ReadonlyMap<string, unknown>,
   keys: string[],
   from: string,
   to: string,
-  inside = false
+  inside = false,
+  natural: Pick<Tile, "key" | "group">[] = keys.map((key) => ({ key }))
 ): CanvasMutation[] {
   const start = keys.indexOf(from),
     end = keys.indexOf(to);
@@ -184,10 +223,19 @@ export function moveTile(
   const next = [...keys];
   next.splice(start, 1);
   next.splice(end, 0, from);
-  return next.flatMap((key, rank) => {
-    const id = positionKey(key, inside);
-    return (layout.get(id) as { rank?: unknown } | undefined)?.rank === rank ? [] : [change(id, { rank })];
-  });
+  const ranks = tileRanks(layout, natural, inside);
+  const left = ranks.get(next[end - 1]),
+    right = ranks.get(next[end + 1]);
+  const order = left === undefined ? right! - 1024 : right === undefined ? left + 1024 : (left + right) / 2;
+  if (
+    Number.isFinite(order) &&
+    Math.abs(order) < 2 ** 51 &&
+    (left === undefined || order > left) &&
+    (right === undefined || order < right)
+  )
+    return [change(positionKey(from, inside), { order })];
+  // Equal ranks after concurrent moves, or no representable midpoint.
+  return next.map((key, i) => change(positionKey(key, inside), { order: i * 1024 }));
 }
 
 export function forgetPosition(layout: ReadonlyMap<string, unknown>, key: string) {
@@ -202,6 +250,8 @@ const size = 3800,
   slots = 15;
 export const photoLimit = size * slots;
 export function readBackground(layout: ReadonlyMap<string, unknown>): Background {
+  // Unset is distinct from explicitly choosing the plain Default background.
+  if (!layout.has(backdropKey)) return { preset: "Sunset" };
   const fallback: Background = { preset: "Default" };
   const header = layout.get(backdropKey);
   const preset = backgrounds.find((p) => p === (header as { preset?: unknown } | undefined)?.preset);
@@ -213,7 +263,13 @@ export function readBackground(layout: ReadonlyMap<string, unknown>): Background
   let photo = "";
   for (let i = 0; i < count; i++) {
     const part = layout.get(partKey(i)) as { id: string; data: string } | undefined;
-    if (!part || part.id !== id || typeof part.data !== "string" || !part.data.length || part.data.length > size)
+    if (
+      !part ||
+      part.id !== id ||
+      typeof part.data !== "string" ||
+      !part.data.length ||
+      part.data.length > size
+    )
       return fallback;
     photo += part.data;
   }

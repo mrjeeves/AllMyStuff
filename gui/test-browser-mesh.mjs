@@ -71,6 +71,30 @@ async function homeScreen(t, { skipSetup = true, desktop = false, roomRelay } = 
   return { page, origin, assets, server, button };
 }
 
+test("Home moves suppress pull-to-refresh through release and restore it after Done", async t => {
+  const {page, button} = await homeScreen(t);
+  page.setDefaultTimeout(7000);
+  await button("Launcher menu").click();
+  await button("Arrange").click();
+  const client = await page.context().newCDPSession(page);
+  const drag = (type, ...touchPoints) => client.send("Input.dispatchTouchEvent", {type,touchPoints});
+  const target = await button("Files & drives").boundingBox();
+  const x=target.x+target.width/2, y=target.y+target.height/2;
+  await drag("touchStart",{x,y});
+  await page.locator(".ghost").waitFor();
+  await drag("touchMove",{x,y:y+140});
+  assert.equal(await page.locator(".pull-refresh").isVisible(),false);
+  await drag("touchEnd");
+  await button("Done").click();
+  await page.locator("[data-home-moving]").waitFor({state:"detached"});
+  const header=await page.locator(".launcher h1").boundingBox();
+  await drag("touchStart",{x:header.x+10,y:header.y+10});
+  await drag("touchMove",{x:header.x+10,y:header.y+68});
+  await page.getByText("Pull to refresh",{exact:true}).waitFor();
+  await drag("touchCancel");
+  await client.detach();
+});
+
 test("mobile Networking opens the picker first, then the page from either button", async t => {
   const {page, button} = await homeScreen(t);
   page.setDefaultTimeout(6000);
@@ -141,7 +165,11 @@ test("Home Screen refresh finds a new web build and preserves saved identity and
   await Promise.all([page.waitForEvent("domcontentloaded"), button("Reload & update").click()]);
   await button("Settings").click();
   const rail = page.getByRole("navigation", { name: "Settings sections" });
-  assert.equal(await rail.getByRole("button").count(), 9);
+  assert.equal(await rail.getByRole("button").count(), 10);
+  await rail.getByRole("button", { name: "Danger Zone" }).click();
+  await page.getByText("Purge Apps tombstones", {exact:true}).waitFor();
+  assert.equal(await page.getByText("Factory reset",{exact:true}).count(),0);
+  await rail.getByRole("button", { name: "This Device", exact:true }).click();
   assert.equal(await rail.locator(".tab[aria-current]").getAttribute("aria-label"),"This Device");
   await rail.getByRole("button", { name: "Apps", exact: true }).waitFor();
   assert.ok(await rail.evaluate(el => el.scrollWidth <= el.clientWidth));

@@ -83,8 +83,9 @@ against both Tauri and the node dispatcher.
 | Adapted | Share from this browser | Offer a read-only selection of files to a connected peer, browse incoming grants, stop offers and close active routes. No background folder service. | `share_grant`, `share_revoke`, `folder_share`, `folder_unshare`, `folders` |
 | Adapted | Browse a drive | Open a granted folder, save a shortcut and reopen or refresh the view without an OS mount. | `drive_map_from`, `drive_refresh` |
 | Connected | Call messages | Use the shared Rust wire codec for temporary call rosters, in-call chat and presence. | `room_send` |
-| Connected | User apps | Fleet-scoped records over the authenticated fleet link, cached in IndexedDB. | `app_library_snapshot`, `app_library_apply` |
+| Connected | User apps and Home | Fleet-scoped records over the authenticated fleet link, cached in IndexedDB. Owners and managers can purge Apps tombstones. | `app_library_snapshot`, `app_library_apply`, `app_library_purge_tombstones` |
 | Adapted | Apps | Open the shared app view in the current tab with a Back button. | `launch_app_view` |
+| Native | App window icon | The browser owns its taskbar identity. | `set_app_window_icon` |
 | Adapted | Call views | Open the shared call panel and chat in the tab. | `open_room_window`, `open_chat_window` |
 | Connected | Remote Toolbox | Authorized peer requests with matching request, identity and active session checks. The remote peer executes tools. | `toolbox` |
 | Adapted | Toolbox workspace | Open the shared Toolbox in the tab, including approved Support sessions with control access. | `open_toolbox_window` |

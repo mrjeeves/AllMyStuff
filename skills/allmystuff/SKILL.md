@@ -38,7 +38,9 @@ For a headless machine, append `-NoGui` or `--no-gui` respectively. Reopen the s
 
 Use **Home** to launch apps and **Services** for just an endpoint. AMS connects existing software. A dashboard that reads a private drive on its host usually needs only the dashboard service shared.
 
-Use the authorized AMS UI. Home is the launcher. Devices, Sharing and Settings open as apps. Networking, Notifications and This Device are in the header. Use Back to return. Check **Settings → Apps** for an existing installation. The app list follows Quick launch, Home and launcher groups, with ungrouped installations in User apps. The default dock contains Chat, Devices, Settings and Support. Files & drives starts on Home. Services, Terminal, Performance and Sharing start in Tools. Match IDs, host, port and shares before duplicating anything. Use **Services → Hosted** and **Files & drives** to reuse working resources. Test the listener on the host. Expose a new service to the fleet only when authorized.
+Use the authorized AMS UI. Home is the launcher. Devices, Sharing and Settings open as apps. Networking, Notifications and This Device are in the header. Use Back to return. Check **Settings → Apps** for an existing installation. The app list follows Quick launch, Home and launcher groups, with ungrouped installations in User apps. The menu is left of the Home title. The dock holds up to five apps and starts with Chat, Devices, Settings, Remote control and Support. Use Arrange to add, swap or remove shortcuts. Files & drives starts on Home. Services, Terminal, Performance and Sharing start in Tools. Match IDs, host, port and shares before duplicating anything. Use **Services → Hosted** and **Files & drives** to reuse working resources. Test the listener on the host. Expose a new service to the fleet only when authorized.
+
+Home edits sync across the fleet. Local folders, display choices and Recent history stay on the device. After leaving, check the device-only **Fleet: Name** group for apps that relied on those machines. Choose an available service or folder and review the fresh installation before granting access. Ask for a new invitation for private apps received from others. Avoid purging Apps tombstones during ordinary troubleshooting. An authorized purge under **Settings → Danger Zone** discards older offline changes.
 
 `amst` can test the software but has no Apps commands. If the controls are missing, prepare a portable file or exact builder choices and report the pending step. Never write AMS state or fabricate invitations or grants.
 
@@ -46,7 +48,7 @@ Use the authorized AMS UI. Home is the launcher. Devices, Sharing and Settings o
 
 Open the menu beside the Home page dots. Use **Create app** on the owning fleet or **Create app from service** to preselect a service. Choose **Private** unless redistribution is intended. Only the creating fleet can invite others to a private app. Installing a private file creates a copy without invitation rights. **Public** permits forwarding, including connection details. The host still controls access and capacity. Visibility controls redistribution, independently of networking.
 
-1. In **Basics**, name the app, pick an icon and choose **Browser app** (default) or **Desktop program**. Use **Next**, **Back** or any numbered step. Built-in checklists and chat rooms have a shorter **Setup** page.
+1. In **Basics**, name the app, pick a symbol and color or use **Upload icon** (still PNG or JPEG, up to 2 MiB and 2048 × 2048 pixels) and choose **Browser app** (default) or **Desktop program**. Use **Next**, **Back** or any numbered step. Built-in checklists and chat rooms have a shorter **Setup** page.
 2. In **Source**, match the actual app. For a simple app, choose **Review now**.
 
    | What the user has | Choose | Supply |

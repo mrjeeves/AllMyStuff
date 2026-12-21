@@ -1662,6 +1662,9 @@ pub async fn dispatch(
                 expected_directory_version,
             ))
         }
+        "app_library_purge_tombstones" => {
+            json_result(mesh.purge_app_tombstones(try_arg!(arg(a, "scope"))).await)
+        }
         "app_library_snapshot" => {
             json_result(mesh.app_library(try_arg!(arg(a, "scope")), None).await)
         }

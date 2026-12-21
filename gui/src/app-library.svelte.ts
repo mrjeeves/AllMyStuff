@@ -1,4 +1,7 @@
-import { appRecords, isTauri, onApps } from "./tauri";
+import { fleetWidgets, widgetEdits, type Widget } from "./widget-grid";
+import { artworkReader, artworkEdits } from "./app-artwork";
+import { FleetRecovery, type HomeDevice, type RecoveryGroup } from "./fleet-recovery";
+import { appRecords, isTauri, onApps, purgeAppTombstones } from "./tauri";
 import {
   layoutPrefix,
   change,
@@ -29,9 +32,28 @@ import { canBundle, companionState, readInstallation, type Installation } from "
 export type Entry = { id: string; text: string; done: boolean };
 const localKey = "ams.apps.preview.v1";
 export class AppLibrary {
+  previousFleets = $state.raw<RecoveryGroup[]>([]);
+  private recovery?: FleetRecovery;
+  forgetPrevious(scope: string, id: string) {
+    this.recovery?.forget(scope, id);
+    this.previousFleets = this.recovery?.previous ?? [];
+  }
   installed = $state.raw<Installation[]>([]);
   lists = $state.raw(new Map<string, Entry[]>());
   private layout = $state.raw(new Map<string, unknown>());
+  widgets = $state.raw<Widget[] | null>(null);
+  tombstones = $state(0);
+  saveWidgets(value: Widget[], starters?: Widget[]) {
+    return this.apply(widgetEdits(this.widgets, value, starters).map(([id, data]) => change(id, data)));
+  }
+  async purge(scope: string) {
+    if (!this.ready || scope !== this.scope || !scope || this.local)
+      throw Error("Reopen Danger Zone in your fleet.");
+    const epoch = this.generation;
+    const count = await purgeAppTombstones(scope);
+    if (epoch === this.generation) await this.refreshing;
+    return count;
+  }
   private keys = $derived([...appIds, ...this.installed.map(memberKey)]);
   shortcuts = $derived(quickLaunch(this.layout, this.keys));
   private allGroups = $derived(launcherGroups(this.layout, this.keys));
@@ -41,8 +63,8 @@ export class AppLibrary {
   launcherWidget = "";
   reveal = $state("");
   pin(index: number, key: string) {
-    if (!this.keys.includes(key)) throw Error("This app is no longer installed.");
-    return this.apply([pinShortcut(this.shortcuts, index, key)]);
+    if (key && !this.keys.includes(key)) throw Error("This app is no longer installed.");
+    return this.apply(pinShortcut(this.shortcuts, index, key));
   }
   automatic = $derived(autoArrange(this.layout));
   arrange<T extends { key: string; title: string }>(tiles: T[], inside = false) {
@@ -51,8 +73,14 @@ export class AppLibrary {
   setAutomatic(enabled: boolean) {
     return this.apply([setAutoArrange(enabled)]);
   }
-  move(keys: string[], from: string, to: string, inside = false) {
-    return this.apply(moveTile(this.layout, keys, from, to, inside));
+  move(
+    keys: string[],
+    from: string,
+    to: string,
+    inside = false,
+    natural?: { key: string; group?: AppGroup }[]
+  ) {
+    return this.apply(moveTile(this.layout, keys, from, to, inside, natural));
   }
   background = $derived(readBackground(this.layout));
   customBackground = $derived(!("preset" in this.background) || this.background.preset !== "Default");
@@ -64,9 +92,14 @@ export class AppLibrary {
   private scope = "";
   private local = false;
   private read(records: CanvasRecord[]) {
+    const restoreArtwork = artworkReader(records);
     const apps: Installation[] = [],
       lists = new Map<string, Entry[]>();
     const layout = new Map<string, unknown>();
+    const existing = new Map(this.installed.map((r) => [r.app.id, r]));
+    this.tombstones = records.filter((r) => r.deleted).length;
+    const widgets = fleetWidgets(records);
+    if (JSON.stringify(widgets) !== JSON.stringify(this.widgets)) this.widgets = widgets;
     for (const record of records) {
       if (record.kind !== "preference" || record.deleted) continue;
       const key = record.id;
@@ -76,8 +109,12 @@ export class AppLibrary {
       }
       try {
         if (!key.includes(":")) {
-          const entry = readInstallation(record.value);
-          if (entry.app.id === key) apps.push(entry);
+          const entry = readInstallation(restoreArtwork(record.value));
+          if (entry.app.id === key) {
+            const old = existing.get(key);
+            // Keep running apps and pending reviews valid across unrelated layout events.
+            apps.push(old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry);
+          }
         } else {
           const [app, id, ...rest] = key.split(":");
           const value = record.value as Entry;
@@ -97,20 +134,31 @@ export class AppLibrary {
         /* Unsupported records do not block unrelated apps. */
       }
     }
-    this.installed = apps.sort((a, b) => a.app.name.localeCompare(b.app.name));
+    this.installed = apps.sort(
+      (a, b) => a.app.name.localeCompare(b.app.name, "en") || a.app.id.localeCompare(b.app.id, "en")
+    );
     this.layout = layout;
     this.lists = lists;
+    if (this.recovery) {
+      this.recovery.observe(this.scope, this.installed);
+      this.previousFleets = this.recovery.previous;
+    }
     this.ready = true;
     this.error = "";
   }
   private preview(): CanvasRecord[] {
     return JSON.parse(localStorage.getItem(localKey) ?? "[]");
   }
-  connect(scope: string, browser: boolean) {
+  connect(scope: string, browser: boolean, device?: HomeDevice) {
+    this.previousFleets = [];
+    this.recovery = device ? new FleetRecovery(device) : undefined;
     this.launcherOffset = -1;
     this.launcherWidget = "";
     this.reveal = "";
     this.scope = scope;
+    this.tombstones = 0;
+    this.widgets = null;
+    this.error = "";
     this.local = !isTauri() && !browser;
     this.ready = false;
     this.installed = [];
@@ -121,7 +169,30 @@ export class AppLibrary {
     const fetchLatest = async () => {
       const token = ++this.revision;
       try {
-        const records = this.local ? this.preview() : await appRecords(scope);
+        let records = this.local ? this.preview() : await appRecords(scope);
+        if (epoch !== this.generation || token !== this.revision) return;
+        if (!scope && this.recovery?.resetStandalone) {
+          // Never issue a reset against a fleet. Keep standalone installs,
+          // their artwork and data, clearing just old standalone placements.
+          const reset = records.filter(
+            (r) => !r.deleted && r.id.startsWith(layoutPrefix) && !r.id.startsWith(":launcher/art/")
+          );
+          if (reset.length) {
+            if (this.local) {
+              records = records.filter((r) => !reset.includes(r));
+              localStorage.setItem(localKey, JSON.stringify(records));
+            } else {
+              records = await appRecords(
+                "",
+                reset.slice(0, 512).map((r) => change(r.id, null))
+              );
+              if (reset.length > 512 && epoch === this.generation && token === this.revision) {
+                refresh();
+                return;
+              }
+            }
+          }
+        }
         if (epoch === this.generation && token === this.revision) this.read(records);
       } catch (err) {
         if (epoch === this.generation && token === this.revision) this.error = String(err);
@@ -156,13 +227,15 @@ export class AppLibrary {
   private async apply(mutations: CanvasMutation[]) {
     if (!this.ready) throw Error("The app library is still loading.");
     if (!mutations.length) return;
+    mutations = artworkEdits(mutations, this.installed, this.layout);
     if (mutations.length > 512) throw Error("Change fewer apps at a time.");
     const epoch = this.generation;
     if (this.local) {
       const records = new Map(this.preview().map((r) => [r.id, r]));
+      let counter = Math.max(Date.now(), ...Array.from(records.values(), (r) => r.stamp.counter));
       for (const mutation of mutations) {
         if (mutation.deleted) records.delete(mutation.id);
-        else records.set(mutation.id, { ...mutation, stamp: { actor: "preview", counter: Date.now() } });
+        else records.set(mutation.id, { ...mutation, stamp: { actor: "preview", counter: ++counter } });
       }
       const snapshot = [...records.values()];
       localStorage.setItem(localKey, JSON.stringify(snapshot));
@@ -171,6 +244,7 @@ export class AppLibrary {
       const token = ++this.revision;
       const records = await appRecords(this.scope, mutations);
       if (epoch === this.generation && token === this.revision) this.read(records);
+      else if (epoch === this.generation) await this.refreshing;
     }
   }
   async saveGroup(original: AppGroup | undefined, name: string, members: string[]) {
@@ -186,7 +260,12 @@ export class AppLibrary {
     if (members.some((k) => !available.has(k))) throw Error("An app moved or was removed. Reopen the group.");
     const stored = this.allGroups.find((g) => g.id === current?.id);
     const pinned = stored?.members.filter((key) => this.shortcuts.includes(key)) ?? [];
-    const edits = editLauncherGroup(this.layout, stored, name, members.length < 2 ? [] : [...members, ...pinned]);
+    const edits = editLauncherGroup(
+      this.layout,
+      stored,
+      name,
+      members.length < 2 ? [] : [...members, ...pinned]
+    );
     if (current && members.length < 2) edits.push(...forgetPosition(this.layout, current.id));
     await this.apply(edits);
   }
@@ -254,7 +333,15 @@ export class AppLibrary {
           group.members.filter((k) => k !== key)
         )
       : [];
-    if (key) edits.push(...forgetPosition(this.layout, key));
+    if (key) {
+      edits.push(...forgetPosition(this.layout, key));
+      const slot = this.shortcuts.indexOf(key);
+      if (slot >= 0) edits.push(...pinShortcut(this.shortcuts, slot, ""));
+    }
+    if (this.widgets) {
+      const keep = this.widgets.filter((w) => w.pin.key !== "app:" + id);
+      edits.push(...widgetEdits(this.widgets, keep).map(([name, value]) => change(name, value)));
+    }
     if (group && group.members.length === 2) edits.push(...forgetPosition(this.layout, group.id));
     return this.apply([...edits, change(id, null)]);
   }

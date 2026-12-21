@@ -4,7 +4,7 @@
   import AppIcon from "./AppIcon.svelte";
   import Icon from "./Icon.svelte";
 
-  type Shortcut = { key: string; title: string; icon: string; run: () => void; badge?: number };
+  import type { AppTile } from "./catalog";
   let {
     library,
     tiles,
@@ -15,7 +15,7 @@
     busy,
   }: {
     library: AppLibrary;
-    tiles: Shortcut[];
+    tiles: AppTile[];
     editing: boolean;
     selected: string;
     over: string;
@@ -32,7 +32,7 @@
   const choices = $derived([...tiles].sort((a, b) => a.title.localeCompare(b.title)));
   const captions: Record<string, string> = { files: "Files", remote: "Remote" };
 
-  async function press(tile: Shortcut, index: number) {
+  async function press(tile: AppTile, index: number) {
     if (!editing) return tile.run();
     if (canPin) return pinSelected(index, selected);
     error = "";

@@ -7,14 +7,7 @@
   import AppBackground from "./AppBackground.svelte";
   import QuickLaunch from "./QuickLaunch.svelte";
   import { appDrag, type Drag } from "./app-drag";
-  type Tile = {
-    key: string;
-    icon: string;
-    title: string;
-    detail?: string;
-    run: () => void;
-    badge?: number;
-  };
+  import type { AppTile as Tile } from "./catalog";
   type Folder = {
     key: string;
     title: string;

@@ -4,7 +4,9 @@
   import {appOptions} from "../../app-options.svelte";
   import {permissions} from "../../app-permissions.svelte";
   import type { AppLibrary } from "../../app-library.svelte";
-  import { privateCard,appKey, clientTitle } from "../../fleet-apps";
+  import AppIcon from "./AppIcon.svelte";
+  import { memberKey } from "../../app-layout";
+  import { privateCard,appKey, appIcon, clientTitle } from "../../fleet-apps";
   import { tick, untrack, type Snippet } from "svelte";
   import { app } from "../../store.svelte";
   import { launchUserApp, mapKey } from "../../user-app-launch";
@@ -15,7 +17,7 @@
   import { displayName, deviceTotals } from "../../types";
   import { isMobile, isTauri, localFileLocations, type LocalFileLocation } from "../../tauri";
   import { readRecent, recentKey, recentKeys } from "../../quick-access";
-  import { appPage, browserTaskFilters, primaryTasks, type TaskDestination } from "../../task-navigation";
+  import { appIds, appPage, browserTaskFilters, primaryTasks, type BuiltIn, type TaskDestination } from "../../task-navigation";
   import type { FleetServiceProfile } from "../../tauri";
   import ThisDeviceTask from "./ThisDeviceTask.svelte";
   import NetworkingTask from "./NetworkingTask.svelte";
@@ -39,7 +41,7 @@
   import FilesTask from "./FilesTask.svelte";
   import type { FilesStorageAttention } from "../../files-storage-attention";
   import Icon from "./Icon.svelte";
-  import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type Action } from "./catalog";
+  import { pages, catalog, connectDisplay, folderShortcut, matches, recentDescription, type Page, type Item, type AppTile, type Action } from "./catalog";
 
   import { graphFleetDevices } from "../../fleet-groups";
   import DeviceArt from "../DeviceArt.svelte";
@@ -110,6 +112,39 @@
     if(standalone && launched) void setWindowTitle(launched.app.name+" · AllMyStuff");
   });
   const inApp = $derived(appPage(page));
+  // The sidebar and launcher share the same identities, artwork and launch behavior.
+  const appDetails = $derived<Record<BuiltIn, string>>({
+    rooms: inbox.total ? inbox.total + " unread" : "Conversations & calls",
+    files: "Fleetfiles & drives",
+    sites: app.siteMappings.length ? app.siteMappings.length + " mapped" : "Hosted & available",
+    support: "Get or offer help",
+    terminal: "Hosts & sessions",
+    performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
+    remote: "Computers & KVMs",
+  });
+  function launchBuiltIn(id: BuiltIn) {
+    remember("feature:" + (id === "remote" ? "remote-control" : id));
+    app.openTask(id);
+  }
+  const tiles = $derived<AppTile[]>([
+    ...appIds.map((id) => ({
+      key: id,
+      title: pages[id],
+      icon: id,
+      detail: appDetails[id],
+      badge: id === "rooms" ? inbox.total : 0,
+      run: () => launchBuiltIn(id),
+    })),
+    ...userApps.map((item) => ({
+      key: memberKey(item.userApp!),
+      title: item.title,
+      icon: appIcon(item.userApp!.app),
+      detail: item.status,
+      run: () => go(item, true),
+    })),
+  ]);
+  const currentAppKey = $derived(page === "userApp" && launched ? memberKey(launched) : page);
+  const currentSection = $derived(inApp && !library.shortcuts.includes(currentAppKey) ? "apps" : currentAppKey);
   const backTitle = $derived(page==="userApp" ? launched?.app.name || "User app" : pages[page]);
   let chat = $state<ReturnType<typeof ChatTask>>();
   let chatDialog = $state<{filter: string; selected: string}>();
@@ -477,15 +512,31 @@
   </div>
   <nav aria-label="Tasks">
     {#each primaryTasks as section}
-      <button aria-current={(inApp ? "apps" : page) === section ? "page" : undefined} aria-label={pages[section]}
+      <button aria-current={currentSection === section ? "page" : undefined} aria-label={pages[section]}
         title={pages[section]} onclick={() => { expanded=false; navigate(section); }}>
         <Icon name={sidebarIcons[section]} /><span>{pages[section]}</span>
-        {#if section === "apps" && inbox.total}
+        {#if section === "apps" && inbox.total && !library.shortcuts.includes("rooms")}
           <strong class="incoming" aria-label={inbox.attention.label}>{inbox.total}</strong>
         {:else if section === "sharing" && app.direct.requests.some(r => r.inbound)}
           <strong class="incoming" aria-label="New connection request">●</strong>
         {/if}
       </button>
+      {#if section === "apps"}
+        <div class="sidebar-apps" role="group" aria-label="Pinned apps">
+          {#each library.shortcuts as key (key)}
+            {@const tile = tiles.find(t => t.key === key)}
+            {#if tile}
+              <button aria-current={currentSection === key ? "page" : undefined}
+                aria-label={"Quick launch " + tile.title} title={tile.title}
+                onclick={() => { expanded = false; tile.run(); }}>
+                <i aria-hidden="true"><AppIcon id={tile.icon} size={27} /></i>
+                <span>{tile.title}</span>
+                {#if tile.badge}<strong class="incoming" aria-label={inbox.attention.label}>{tile.badge}</strong>{/if}
+              </button>
+            {/if}
+          {/each}
+        </div>
+      {/if}
     {/each}
   </nav>
   <div class="meshes" role="group" aria-label="Mesh controls"
@@ -535,7 +586,7 @@
     {#if standalone && page==="home"}
       <div class="body" role="status">Opening app…</div>
     {:else if page === "apps"}
-      {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {remember} {go}/>{/key}
+      {#key app.fleetNetworkId}<Apps {library} {resources} {userApps} {tiles} {remember} {go}/>{/key}
     {:else if page === "userApp"}
       {#if launched}
         {#key JSON.stringify([permissions.revision,app.localId,app.fleetNetworkId,launched.instance,launched.app,launched.source,launched.binding,launched.folder,launched.attachments,app.taskLocation.filter])}
@@ -547,7 +598,7 @@
     {:else if page === "rooms"}
       <ChatTask {library} {chatApp} {openChatApp} bind:this={chat} />
       {#if chatDialog}
-        <Apps {library} {resources} {userApps} {remember} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
+        <Apps {library} {resources} {userApps} {tiles} {remember} {go} {chatDialog} dismiss={()=>chatDialog=undefined}/>
       {/if}
     {:else if page === "files"}
       <FilesTask {items} {locations} {refreshPlaces} {remember} initial={resolve(selected)}
@@ -837,6 +888,11 @@
     background:var(--workspace-panel,var(--surface)); border-right:1px solid var(--line); }
   nav { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:.2em;
     min-height:0; overflow-x:hidden; overflow-y:auto; margin-bottom:auto; }
+  .sidebar-apps { display:grid; grid-template-columns:minmax(0,1fr); gap:.1em; position:relative; }
+  .sidebar-apps button { min-height:44px; padding:.42em .65em .42em 1.35em; gap:.6em; }
+  .sidebar-apps i { display:grid; flex:none; }
+  .sidebar-apps span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:.93em; }
+  .sidebar-apps .incoming { font-size:.82em; }
   .rail-actions { display:none; }
   .picker { box-sizing:border-box; width:min(24rem,94vw); max-height:94dvh; overflow:auto; margin:auto; padding:1.25rem; border:1px solid var(--line-strong); border-radius:1rem;
     background:var(--surface); color:var(--ink); }
@@ -992,6 +1048,8 @@
     .task-rail:not(.expanded,.dragging) {
       & :is(nav button,.local,.meshes .net) { justify-content:center; }
       & :is(nav button,.local,.meshes .net) > span:not(.rail-art), & .meshes .net :global(svg:last-child) { display:none; }
+      & .sidebar-apps button { padding-inline:0; }
+      & .sidebar-apps .incoming { background:var(--surface); padding:0 .22em; border-radius:.5em; }
       & .incoming { position:absolute; right:.25em; top:.25em; font-size:.7em; }
     }
     @media (prefers-reduced-motion:no-preference) {

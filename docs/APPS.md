@@ -11,11 +11,13 @@ its layout allows.
 
 **Install**, **Create** and **Share** are at the top right. At the bottom,
 **Quick launch** starts with **Chat**, **Files & drives**, **Remote control**
-and **Support**. The page indicator stays above the shortcuts even with
+and **Support**. The same four shortcuts appear in the left sidebar under
+**Apps**, above **Devices** and **Sharing**. Change them in **Arrange**
+to update both places. The page indicator stays above the shortcuts even with
 one page. The menu to its right contains **Arrange**, **New group**,
 **Background** and **Manage apps**.
 
-Each app appears once. **Tools** initially shows **Services**, **Terminal**
+Quick launch apps stay out of the grid. **Tools** initially shows **Services**, **Terminal**
 and **Performance**. Replacing the Files shortcut returns Files to Tools.
 An existing custom layout keeps its groups.
 A service can run on one computer and appear on every member’s launcher.

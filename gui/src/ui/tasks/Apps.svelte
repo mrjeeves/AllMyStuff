@@ -29,8 +29,6 @@
   } from "../../app-permissions";
   import { tick, untrack } from "svelte";
   import { app, canonicalNodeId } from "../../store.svelte";
-  import { inbox } from "../../chat.svelte";
-  import { appIds, pages, type BuiltIn } from "../../task-navigation";
   import {
     appAccess,
     mayShare,
@@ -55,7 +53,7 @@
     type Share,
   } from "../../fleet-apps";
   import type { AppLibrary } from "../../app-library.svelte";
-  import type { Item } from "./catalog";
+  import type { AppTile, Item } from "./catalog";
   import AppGrid from "./AppGrid.svelte";
   import { memberKey } from "../../app-layout";
   import AppIcon from "./AppIcon.svelte";
@@ -67,6 +65,7 @@
     dismiss,
     resources,
     userApps,
+    tiles,
     remember,
     go,
   }: {
@@ -75,18 +74,10 @@
     dismiss?: () => void;
     resources: Item[];
     userApps: Item[];
+    tiles: AppTile[];
     remember: (key: string) => void;
     go: (item: Item, direct: boolean, source?: string, link?: string) => void;
   } = $props();
-  const detail = $derived<Record<BuiltIn, string>>({
-    rooms: inbox.total ? inbox.total + " unread" : "Conversations & calls",
-    files: "Fleetfiles & drives",
-    sites: app.siteMappings.length ? app.siteMappings.length + " mapped" : "Hosted & available",
-    support: "Get or offer help",
-    terminal: "Hosts & sessions",
-    performance: app.browserWorkspace ? "Network traffic" : "System & traffic",
-    remote: "Computers & KVMs",
-  });
   let dialog = $state<HTMLDialogElement>();
   let screen = $state<"Manage apps" | "Create app" | "Install app" | "Share app">("Manage apps");
   const creating = $derived(screen === "Create app");
@@ -482,27 +473,6 @@
     }
     dialog?.close();
   }
-  function launch(id: BuiltIn) {
-    remember("feature:" + (id === "remote" ? "remote-control" : id));
-    app.openTask(id);
-  }
-  const tiles = $derived([
-    ...appIds.map((id) => ({
-      key: id,
-      title: pages[id],
-      icon: id,
-      detail: detail[id],
-      badge: id === "rooms" ? inbox.total : 0,
-      run: () => launch(id),
-    })),
-    ...userApps.map((item) => ({
-      key: memberKey(item.userApp!),
-      title: item.title,
-      icon: appIcon(item.userApp!.app),
-      detail: item.status,
-      run: () => go(item, true),
-    })),
-  ]);
 </script>
 
 {#if !chatDialog}

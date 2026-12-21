@@ -81,7 +81,16 @@ async function view(mobile) {
     await page
       .locator("nav[aria-label=Tasks] button")
       .evaluateAll((nodes) => nodes.map((b) => b.getAttribute("aria-label"))),
-    ["Home", "Apps", "Devices", "Sharing"]
+    [
+      "Home",
+      "Apps",
+      "Quick launch Chat",
+      "Quick launch Files & drives",
+      "Quick launch Remote control",
+      "Quick launch Support",
+      "Devices",
+      "Sharing",
+    ]
   );
   return page;
 }
@@ -242,6 +251,16 @@ async function checkOrder(p, mobile) {
 async function checkLayout(mobile) {
   const p = await view(mobile);
   const label = mobile ? "phone" : "desktop";
+  const rail = p.locator("nav[aria-label=Tasks]");
+  await click(rail, "Home");
+  for (const name of ["Chat", "Files & drives", "Remote control", "Support"]) {
+    await click(rail, "Quick launch " + name);
+    await p.locator(".app-title strong").filter({ hasText: name }).waitFor();
+    if (!mobile) assert.equal(await rail.locator('[aria-current="page"]').getAttribute("title"), name);
+    await click(p, "Back");
+    await rail.locator('[aria-current="page"][title="Home"]').waitFor();
+  }
+  await click(rail, "Apps");
   await install(p, { format: "ams.app/v1", id: "studio.sheet", name: "Studio notes", view: "checklist" });
   await install(p, { format: "ams.app/v1", id: "studio.todo", name: "Before recording", view: "checklist" });
   const group = button(p, "Tools group");
@@ -282,6 +301,7 @@ async function checkLayout(mobile) {
     await click(p, "Done");
     await p.reload();
     await button(p.locator(".dock"), to).waitFor();
+    assert.equal(await p.locator(".sidebar-apps button").nth(1).getAttribute("title"), to);
     assert.equal(await button(p.locator(".pages"), to).count(), 0);
   }
   await launcherAction(p, "Arrange");
@@ -295,6 +315,14 @@ async function checkLayout(mobile) {
   await click(p, "Done");
   await p.reload();
   await button(p.locator(".dock"), "Studio notes").waitFor();
+  const pin = p.locator(".sidebar-apps button").nth(1);
+  assert.equal(await pin.getAttribute("title"), "Studio notes");
+  await pin.click();
+  await p.locator(".app-title strong").filter({ hasText: "Studio notes" }).waitFor();
+  await choose(p, mesh, "Allow");
+  await saveChoices(p);
+  if (!mobile) assert.equal(await pin.getAttribute("aria-current"), "page");
+  await click(p, "Back");
   assert.equal(await button(p.locator(".pages"), "Studio notes").count(), 0);
   await group.click();
   await button(p.locator("dialog[open]"), "Files & drives").waitFor();

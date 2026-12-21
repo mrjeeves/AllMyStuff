@@ -1,4 +1,5 @@
 import { app, canonicalNodeId } from "./store.svelte";
+import { hostFolders } from "./app-folder-sources.svelte";
 import type { FolderRef } from "./fleet-apps";
 
 export function sharedFolders() {
@@ -8,9 +9,11 @@ export function sharedFolders() {
     const key = ref.host + ":" + id;
     rows.set(key, { key, ref, label });
   }
+  for (const { host, id, label } of hostFolders.folders) add(host, id, label);
   for (const { grant } of app.sharedDriveGrants) {
     const [host, type, id, extra] = grant.capability?.split(":") ?? [];
-    if (host && type === "folder" && id && !extra && app.isMyDevice(host)) add(host, id, app.sharedFolderLabel(grant));
+    if (host && type === "folder" && id && !extra && app.isMyDevice(host))
+      add(host, id, app.sharedFolderLabel(grant));
   }
   for (const node of app.catalog.nodes) {
     for (const folder of app.sharedFoldersFrom(node)) add(node.id, folder.id, folder.label + " · " + node.label);

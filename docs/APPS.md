@@ -84,9 +84,25 @@ does. Press Escape to dismiss an explanation.
 For a server app, enable the second client if both understand the same
 service. Set a preference under **Settings → Apps** or switch in the app.
 You can also start from **Create app from service** in Services or the
-Apps button beside a shared folder in Files & drives. An optional folder
-must already exist in Files shares. Manage it later under
-**Manage apps**. A template can also provide the complete interface.
+Apps button beside a shared folder in Files & drives. Use **Shared folder (optional)** for a Files shortcut.
+For automatic mapping, turn on **Prepare connections before launch** instead.
+
+Under **Folders to map**, choose **+ Add drive**. In the new row choose an
+existing share or, in desktop AMS, **Browse** this computer or an online
+computer you manage with Files enabled. Pick the folder that actually holds
+the files. An empty folder for output works too. No drive letter, previous
+mount or recipient is needed. Choose a dedicated folder since a grant covers
+the folder and its contents. The host registers it with Files. This desktop
+remembers its ID and label for this fleet. The host path stays out of app
+records, invitations and grants. Only a later sharing decision gives access.
+A recipient can let AMS map it when the app opens or connect manually.
+
+Use **+ Add service** or **+ Add app** to add available services or installed
+standalone companion apps. Each section takes up to four rows. **Remove**
+takes that row out of the draft and leaves existing shares, folders, apps
+and mounts alone. In **Manage apps**, the owner can change which resources
+fill the saved slots. Add or remove slots and companions while creating
+the app. A template can also provide the complete interface.
 
 1. Pick **Shared checklist**, **Service connection** or **Chat room**.
    Try a **Shared checklist**. Name it, choose **Continue**, then select **Use the main window when open**
@@ -119,7 +135,9 @@ device IDs, project data, credentials, executable or paths.
    **Desktop program with a server**. Choose **Continue**, select the
    project database and enter *DaVinci Resolve* as the program name. Turn on **Prepare connections
    before launch**. Add the render queue as a second service. Under
-   **Mapped drives** choose Source footage and Shared assets.
+   **Folders to map** add Source footage and Shared assets. To include
+   a destination for renders, add another drive, browse the studio host
+   and choose an empty Renders folder.
 2. Add a required Project notes checklist and an optional Studio Chat room.
    To offer them in Create, first add these standalone apps to your library.
    Choose **Open the program or website** under **After setup**. Include instructions about which

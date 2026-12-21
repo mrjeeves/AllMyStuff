@@ -5,10 +5,11 @@
   import { fileSend, watchFiles } from "../tauri";
   import type { FileEntry, FileEvent, FileVolume } from "../types";
 
-  let { source, onpick, oncancel }: {
+  let { source, onpick, oncancel, chooseLabel }: {
     source: string;
     onpick: (path: string, label: string) => void;
     oncancel: () => void;
+    chooseLabel?: string;
   } = $props();
 
   let routeId = $state<string | null>(null);
@@ -131,9 +132,9 @@
 
 <div class="remote-picker">
   <div class="picker-head">
-    <button title="Back to source machines" onclick={oncancel}>‹</button>
-    <button title="Up one folder" disabled={loading || !parent} onclick={() => { if (parent) list(parent); }}>↑</button>
-    <button title="Home" disabled={loading} onclick={() => list(home || "~")}>⌂</button>
+    <button type="button" title="Back to source machines" onclick={oncancel}>‹</button>
+    <button type="button" title="Up one folder" disabled={loading || !parent} onclick={() => { if (parent) list(parent); }}>↑</button>
+    <button type="button" title="Home" disabled={loading} onclick={() => list(home || "~")}>⌂</button>
     <span title={path}>{path}</span>
   </div>
   {#if volumes.length}
@@ -149,22 +150,22 @@
   {/if}
   {#if error}
     <div class="picker-note bad">{error}</div>
-    <button class="retry" onclick={() => void connect()}>Try again</button>
+    <button type="button" class="retry" onclick={() => void connect()}>Try again</button>
   {:else if loading}
     <div class="picker-note">Opening remote folders…</div>
   {:else}
     <div class="folder-list">
       {#each folders as folder (folder.name)}
-        <button onclick={() => list(nativeFolderChild(path, folder.name))}><span>📁</span>{folder.name}<b>›</b></button>
+        <button type="button" onclick={() => list(nativeFolderChild(path, folder.name))}><span>📁</span>{folder.name}<b>›</b></button>
       {/each}
       {#if nextCursor}
-        <button onclick={() => { if (nextCursor) list(path, nextCursor); }}>Load more</button>
+        <button type="button" onclick={() => { if (nextCursor) list(path, nextCursor); }}>Load more</button>
       {:else if folders.length === 0}
         <div class="picker-note">No folders inside this folder.</div>
       {/if}
     </div>
-    <button class="choose-here" onclick={() => onpick(path, currentVolume?.name || driveSourceLabel(path))}>
-      {currentVolume ? "Map this volume" : "Map this folder"}
+    <button type="button" class="choose-here" onclick={() => onpick(path, currentVolume?.name || driveSourceLabel(path))}>
+      {chooseLabel ?? (currentVolume ? "Map this volume" : "Map this folder")}
     </button>
   {/if}
 </div>

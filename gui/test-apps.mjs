@@ -422,7 +422,8 @@ async function previewState(page) {
     const { app } = await getModule("store.svelte");
     const { inbox } = await getModule("chat.svelte");
     if (app.backendConnected) throw Error("This test needs the offline preview");
-    window.preview = { app, inbox };
+    const { hostFolders } = await getModule("app-folder-sources.svelte");
+    window.preview = { app, inbox, hostFolders };
   });
 }
 async function checkAppDelivery() {
@@ -434,17 +435,18 @@ async function checkAppDelivery() {
     app.localNode.label = "Studio Mac";
     app.exposedSites = { ...app.exposedSites, "tcp:5173": "Studio clock" };
     app.syncLocalSites();
-    const folder = { id: "exports", label: "Exports", path: "" };
-    const prior = app.shareCapGrants("person:old", "files", "studiohost", "Studio Mac", [folder], []);
+    // A normal folder, never mounted or granted to another fleet. Only
+    // the native picker and Files registration cross the desktop boundary.
+    app.localNode.features = [...(app.localNode.features ?? []), "files"];
+    const { hostFolders } = window.preview;
+    hostFolders.desktop = true;
+    hostFolders.pick = async () => (window.cancelPicker ? null : "/private/studio/Exports");
+    hostFolders.register = async (...args) => {
+      window.registered = args;
+      return { id: "exports", label: "Exports", path: args[1] };
+    };
     const existing = app.shareCapGrants("person:alex", "terminal", "studiohost", "Studio Mac");
     app.durableShares = [
-      {
-        person: { id: "person:old", name: "Old" },
-        nodes: ["old"],
-        grants: prior,
-        out_grants: prior,
-        in_grants: [],
-      },
       {
         person: { id: "direct:alex", name: "Alex" },
         nodes: ["alex"],
@@ -467,7 +469,7 @@ async function checkAppDelivery() {
     app.replaceDeviceShare = async (sender, peer, grants, expected, route) => {
       window.edits.push(JSON.parse(JSON.stringify({ sender, peer, grants, expected, route })));
       if (window.failGrant) return false;
-      app.durableShares[1].out_grants = grants;
+      app.durableShares[0].out_grants = grants;
       return true;
     };
   });
@@ -482,7 +484,24 @@ async function checkAppDelivery() {
   await d.getByLabel("App name").fill("Studio clock");
   await click(d, "Continue");
   await d.locator("select").first().selectOption("host:tcp:5173");
-  await d.getByLabel("Shared folder (optional)").selectOption({ index: 1 });
+  const shortcut = d.getByLabel("Shared folder (optional)");
+  await p.evaluate(() => (window.cancelPicker = true));
+  await shortcut.selectOption("browse/studiohost");
+  assert.equal(await shortcut.inputValue(), "");
+  assert.equal(await p.evaluate(() => window.registered), undefined);
+  await p.evaluate(() => (window.cancelPicker = false));
+  await shortcut.selectOption("browse/studiohost");
+  assert.equal(await shortcut.inputValue(), "studiohost:exports");
+  assert.deepEqual(await p.evaluate(() => window.registered), ["studiohost", "/private/studio/Exports", ""]);
+  assert.equal(await p.evaluate(() => window.edits.length), 0);
+  await d.getByLabel("Prepare connections before launch").check();
+  await click(d, "+ Add drive");
+  const folderRow = d.getByLabel("Folders to map 1");
+  await folderRow.selectOption("browse/studiohost");
+  await d.getByText("This folder is already in the setup.").waitFor();
+  assert.equal(await folderRow.inputValue(), "");
+  await click(d, "Remove drive 1");
+  await d.getByLabel("Prepare connections before launch").uncheck();
   await d.getByText("Open specific items from Chat").click();
   await d.getByLabel("Chat links (optional)").fill("cue");
   await d.getByLabel("App ID for links (optional)").fill("studio.clock");
@@ -500,6 +519,8 @@ async function checkAppDelivery() {
   assert.equal(await button(d, "Copy invitation").count(), 0);
   const grant = d.getByLabel("Grant missing access");
   await button(d, "Send invitation only").waitFor();
+  assert.equal(await p.evaluate(() => window.edits.length), 0);
+  assert.equal(await p.evaluate(() => JSON.stringify(localStorage).includes("/private/studio")), false);
   await grant.check();
   await d.getByLabel("Item ID").fill("pause");
   assert.equal(await grant.isChecked(), false);
@@ -537,7 +558,8 @@ async function checkAppDelivery() {
     grants.map((g) => g.capability),
     ["studiohost:terminal", "studiohost:site:tcp:5173", "studiohost:folder:exports"]
   );
-  assert.doesNotMatch(message, /grant:|expires|subject|terminal|"path"/);
+  assert.doesNotMatch(message, /grant:|expires|subject|terminal|"path"|\/private\/studio/);
+  assert.doesNotMatch(JSON.stringify(grants), /\/private\/studio/);
   assert.ok(message.includes("ams://app/studio.clock/cue/break"));
   await click(p, "Open destination");
   await checkBreak(p);
@@ -865,19 +887,32 @@ async function checkPreparation() {
   await dialog.getByLabel("Prepare connections before launch").check();
   for (const [kind, title, id] of [
     ["service", "Services 1", "studiohost:tcp:9200"],
-    ["drive", "Mapped drives 1", "studiohost:footage"],
-    ["drive", "Mapped drives 2", "studiohost:assets"],
+    ["drive", "Folders to map 1", "studiohost:footage"],
+    ["drive", "Folders to map 2", "studiohost:assets"],
     ["app", "Companion apps 1", "project.notes"],
     ["app", "Companion apps 2", "studio.chat"],
   ]) {
     await click(dialog, "+ Add " + kind);
     await dialog.getByLabel(title).selectOption(id);
   }
+  for (const [kind, title, id] of [
+    ["drive", "Folders to map 2", "studiohost:assets"],
+    ["app", "Companion apps 2", "studio.chat"],
+  ]) {
+    const add = button(dialog, "+ Add " + kind);
+    assert.ok(await add.isVisible());
+    assert.ok(await add.isDisabled());
+    await click(dialog, "Remove " + kind + " 2");
+    assert.equal(await dialog.getByLabel(title).count(), 0);
+    assert.ok(await add.isEnabled());
+    await add.click();
+    await dialog.getByLabel(title).selectOption(id);
+  }
   await dialog.getByLabel("app 1 requirement").selectOption({ label: "Required" });
   await dialog.getByLabel("After setup").selectOption("manual");
   await click(dialog, "Review app");
   await click(dialog, "Back");
-  assert.equal(await dialog.getByLabel("Mapped drives 1").inputValue(), "studiohost:footage");
+  assert.equal(await dialog.getByLabel("Folders to map 1").inputValue(), "studiohost:footage");
   await click(dialog, "Review app");
   await click(dialog, "Create & share");
   await dialog.getByRole("heading", { name: "What should they get?" }).waitFor();

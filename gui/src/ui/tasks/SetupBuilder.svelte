@@ -4,6 +4,8 @@
   import { app, canonicalNodeId } from "../../store.svelte";
   import { canBundle, type Visibility, type Installation, type Setup, type Attachments } from "../../fleet-apps";
   import { sharedFolders } from "../../app-folders";
+  import AppFolderSelect from "./AppFolderSelect.svelte";
+  import { hostFolders } from "../../app-folder-sources.svelte";
   import AppHelp from "./AppHelp.svelte";
   let {
     servers,
@@ -56,7 +58,7 @@
       options: serviceChoices.map((s) => ({ id: key(s.ref), title: s.name + " · " + s.detail })),
     },
     {
-      title: "Mapped drives",
+      title: "Folders to map",
       label: "drive",
       list: folders,
       options: drives.map((d) => ({ id: d.key, title: d.label })),
@@ -109,8 +111,11 @@
   </AppHelp>
   {#if !enabled}<small>Connect more services, map drives or include other apps.</small>{/if}
   {#if enabled}
-    <small>AMS waits for required items. You can skip optional ones.</small>
+    <small>AMS waits for required items. Removing a row only changes this setup.</small>
     {#each groups as group}
+      {@const full = group.list.length >= 4}
+      {@const browse = group.label === "drive" && hostFolders.hosts.length > 0}
+      {@const used = !browse && group.list.length >= group.options.length}
       <div class="bar">
         <strong
           ><Icon
@@ -121,26 +126,47 @@
         <button
           type="button"
           class="btn small"
-          disabled={group.list.length >= 4 || group.list.length >= group.options.length}
+          disabled={full || used}
           onclick={() => group.list.push({ id: "", optional: group.label === "app" })}>+ Add {group.label}</button
         >
       </div>
-      {#if !group.options.length}<small
+      {#if group.label === "drive"}
+        <small
+          >{browse
+            ? "Browse a computer or choose a share. Empty output folders work too."
+            : "Choose an existing share. To browse folders on your computers, use desktop AMS."} AMS maps the folder
+          on the recipient’s computer at launch. Choosing it grants no access.</small
+        >
+      {/if}
+      {#if full}
+        <small>Four per setup. Remove a row to add another.</small>
+      {:else if used && group.options.length}
+        <small>All available {group.label === "drive" ? "folders" : group.label + "s"} are in this setup.</small>
+      {:else if !group.options.length && group.label !== "drive"}<small
           >{group.label === "service"
             ? "Add another service in Services."
-            : group.label === "drive"
-              ? "Share a folder in Files & drives."
-              : "Install a standalone app first."}</small
+            : "Install a standalone app first."}</small
         >{/if}
-      {#each group.list as choice, i}
+      {#each group.list as choice, i (choice)}
         <div class="item">
-          <select required aria-label={group.title + " " + (i + 1)} bind:value={choice.id}>
-            <option value="">Choose {group.label}</option>
-            {#each group.options as option}<option
-                value={option.id}
-                disabled={group.list.some((c) => c !== choice && c.id === option.id)}>{option.title}</option
-              >{/each}
-          </select>
+          {#if group.label === "drive"}
+            <div class="drive">
+              <AppFolderSelect
+                label={group.title + " " + (i + 1)}
+                bind:value={choice.id}
+                options={drives}
+                taken={folders.filter((c) => c !== choice).map((c) => c.id)}
+              />
+            </div>
+          {:else}
+            <select required aria-label={group.title + " " + (i + 1)} bind:value={choice.id}>
+              <option value="">Choose {group.label}</option>
+              {#each group.options as option}<option
+                  value={option.id}
+                  disabled={group.list.some((c) => c !== choice && c.id === option.id)}>{option.title}</option
+                >{/each}
+            </select>
+          {/if}
           <select aria-label={group.label + " " + (i + 1) + " requirement"} bind:value={choice.optional}
             ><option value={false}>Required</option><option value={true}>Optional</option></select
           >
@@ -148,7 +174,10 @@
             class="btn small"
             type="button"
             aria-label={"Remove " + group.label + " " + (i + 1)}
-            onclick={() => group.list.splice(i, 1)}>×</button
+            title={"Remove " +
+              (group.options.find((o) => o.id === choice.id)?.title ?? group.label) +
+              " from this setup"}
+            onclick={() => group.list.splice(i, 1)}>Remove</button
           >
         </div>
       {/each}
@@ -248,13 +277,17 @@
     outline: 2px solid var(--accent-ink);
     outline-offset: 1px;
   }
+  .drive {
+    min-width: 0;
+  }
+  .drive,
   .item select {
     font-size: 0.94em;
     padding-inline: 0.55em;
   }
   .item button {
     height: 2.4rem;
-    width: 2.4rem;
+    padding-inline: 0.8em;
   }
   .bar strong {
     display: flex;
@@ -265,9 +298,20 @@
   }
   .bar button {
     color: var(--accent-ink);
+    flex-shrink: 0;
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   }
   .bar button:disabled {
-    display: none;
+    opacity: 1;
+    color: var(--ink-soft);
+    border-color: var(--line);
+    cursor: not-allowed;
+  }
+  .bar {
+    flex-wrap: wrap;
+  }
+  .item + .item {
+    margin-top: 0.55em;
   }
   textarea {
     resize: vertical;
@@ -290,8 +334,11 @@
   }
   @media (max-width: 450px) {
     .item {
-      grid-template-columns: 1fr auto;
+      padding-top: 0.5em;
+      border-top: 1px solid var(--line);
+      grid-template-columns: minmax(0, 1fr) auto;
     }
+    .drive,
     .item select:first-child {
       grid-column: span 2;
     }

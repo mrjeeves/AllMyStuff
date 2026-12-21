@@ -40,6 +40,7 @@
   import NodeDrawer from "./NodeDrawer.svelte";
   import RoomHost from "./RoomHost.svelte";
   import RoomPanel from "./RoomPanel.svelte";
+  import {hostFolders} from "../app-folder-sources.svelte";
   import {appOptions} from "../app-options.svelte";
   import AppWallpaper from "./tasks/AppWallpaper.svelte";
   import {AppLibrary} from "../app-library.svelte";
@@ -163,9 +164,11 @@
   onMount(() => {
     window.addEventListener("storage",permissions.sync);
     window.addEventListener("storage",appOptions.sync);
+    window.addEventListener("storage",hostFolders.sync);
     return ()=>{
       window.removeEventListener("storage",permissions.sync);
       window.removeEventListener("storage",appOptions.sync);
+      window.removeEventListener("storage",hostFolders.sync);
     };
   });
   $effect(() => {

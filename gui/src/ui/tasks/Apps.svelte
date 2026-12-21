@@ -4,6 +4,8 @@
   import { resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
   import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
+  import AppFolderSelect from "./AppFolderSelect.svelte";
+  import { hostFolders } from "../../app-folder-sources.svelte";
   import { sharedFolders } from "../../app-folders";
   import SendApp from "./SendApp.svelte";
   import AppHelp from "./AppHelp.svelte";
@@ -1048,12 +1050,15 @@
           >
         {/each}
         {#each def.setup.drives as slot, i}
-          <label
-            >{slot.name}<select bind:value={otherDrives[i]}
-              ><option value="">Choose shared folder</option>
-              {#each folders as f}<option value={f.key}>{f.label}</option>{/each}</select
-            ></label
-          >
+          <div class="folder-field">
+            <span>{slot.name}</span>
+            <AppFolderSelect
+              label={slot.name}
+              options={folders}
+              bind:value={otherDrives[i]}
+              taken={[folderKey, ...otherDrives.filter((_, j) => j !== i)]}
+            />
+          </div>
         {/each}
         <button class="btn" disabled={busy} onclick={() => commit(() => bindSetup(record))}
           >Save connections</button
@@ -1086,17 +1091,16 @@
 {#snippet chooseFolder()}
   <AppHelp
     label="the shared folder"
-    tip="Use an existing Files share. AMS checks access again when opening the folder. Sharing an app never grants folder access."
+    tip="Offer a shortcut in Files. To mount a drive automatically, use Prepare connections before launch. Choosing a folder grants no access."
   >
-    <label
-      >Shared folder (optional)<select bind:value={folderKey}>
-        <option value="">No shared folder</option>
-        {#each folders as item}<option value={item.key}>{item.label}</option>{/each}
-        {#if folderKey && !folder}<option value={folderKey}>Share unavailable</option>{/if}
-      </select></label
-    >
+    <div class="folder-field">
+      <span>Shared folder (optional)</span>
+      <AppFolderSelect label="Shared folder (optional)" optional options={folders} bind:value={folderKey} />
+    </div>
   </AppHelp>
-  {#if !folders.length}<small>Share a folder in Files &amp; drives to list it here.</small>{/if}
+  {#if !folders.length && !hostFolders.hosts.length}<small
+      >Use desktop AMS to choose a folder on a computer you manage.</small
+    >{/if}
 {/snippet}
 
 {#snippet chooseServer()}
@@ -1595,6 +1599,7 @@
   .choice span {
     flex: 1;
   }
+  .folder-field,
   label {
     display: grid;
     gap: 0.4em;

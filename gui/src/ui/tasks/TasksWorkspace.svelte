@@ -246,6 +246,11 @@
     const rows: Attention[] = app.claimables.map(device => ({
       title: displayName(device), message: "Ready to claim", icon: "claim", run: () => app.openClaim(device.id),
     }));
+    for (const ticket of app.incomingClaims) rows.unshift({
+      title: ticket.label || ticket.device.slice(0, 12),
+      message: (app.deviceLabel(ticket.requester) || ticket.requester.slice(0, 12)) + " requests fleet approval",
+      icon: "claim", run: () => { app.claimReview = ticket.id; },
+    });
     if (deviceLock.missing.length) rows.push({
       title:"Security", message:"Review " + deviceLock.missing.join(" and ") + " access on this device",
       icon:"shield", run:()=>app.openTask("security")
@@ -388,7 +393,7 @@
   let setupPage = $state<"computer" | "phone" | null>(null);
 
   let picker: HTMLDialogElement;
-  const addBlocked = $derived(app.addDeviceBlockReason);
+  const addBlocked = $derived(app.nearbyClaimBlockReason);
 
   export function addDevice() {
     picker.showModal();
@@ -461,8 +466,8 @@
   {#if page === "devices"}
     <div class="device-claiming">
       <FleetOption icon="claim" title="Device claiming" claiming bind:open={claimingOpen}
-        description="Find a nearby device or claim one by ID."
-        status={app.claimables.length ? app.claimables.length + " ready" : ""} active={!!app.claimables.length}>
+        description={app.canRequestLocalClaim ? "Ask an owner to add a nearby device." : "Find a nearby device or claim one by ID."}
+        status={app.claimStatus} active={!!app.claimStatus}>
         {#if claimingOpen}
           {#if addBlocked}<p>{addBlocked}</p>
           {:else}<ClaimDiscovery review={id=>app.openClaim(id)} onclaimed={()=>claimingOpen=false} />{/if}
@@ -644,9 +649,9 @@
 
 <dialog class="picker" bind:this={picker} aria-labelledby="add-heading" aria-describedby={addBlocked ? "add-blocked" : undefined}>
   <h2 id="add-heading">Add device</h2>
-  <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); showPhone = true; }}>
+  <button class="choice" disabled={!!app.addDeviceBlockReason} onclick={() => { picker.close(); showPhone = true; }}>
     <span><DeviceArt art={{icon:"phone"}} /></span>
-    <strong>Phone or tablet<small>Scan a code or use a private ID</small></strong><Icon name="next" />
+    <strong>Phone or tablet<small>{app.canRequestLocalClaim ? "Requires an owner or manager" : "Scan a code or use a private ID"}</small></strong><Icon name="next" />
   </button>
   {#if addBlocked}
     <div class="add-blocked" id="add-blocked" role="status">
@@ -656,7 +661,7 @@
   {/if}
   <button class="choice" disabled={!!addBlocked} onclick={() => { picker.close(); setupPage = "computer"; }}>
     <span><DeviceArt art={{icon:"desktop"}} /></span>
-    <strong>Other device<small>Link a computer, KVM or browser</small></strong><Icon name="next" />
+    <strong>Other device<small>{app.canRequestLocalClaim ? "Ask an owner to add a nearby computer or KVM" : "Link a computer, KVM or browser"}</small></strong><Icon name="next" />
   </button>
   <button class="btn" onclick={() => picker.close()}>Cancel</button>
 </dialog>

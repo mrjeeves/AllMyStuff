@@ -105,6 +105,7 @@ export function setDeviceStyle(edit: StyleEdit) {
 
 /** Live peer presence, sharing state and routes from the node. */
 export interface SessionSnapshot {
+  local_claim_offers?: string[];
   device_styles?: DeviceStyles | null;
   direct?: ConnectionState;
   managed_devices?: string[];

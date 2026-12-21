@@ -769,7 +769,7 @@
    *  same `standing().claimable` the node's visual reads, so the tap target
    *  and the look never disagree. */
   function isAdoptable(n: MeshNode): boolean {
-    return app.canClaimDevice && app.standingOf(n).claimable;
+    return app.standingOf(n).claimable && app.canReviewClaim(n.id);
   }
 
   /** The claimable node whose inline "Claim" button is currently dropped out
@@ -1084,12 +1084,12 @@
         data-tip="Offer this device so another of your machines can adopt it into a fleet"
         onclick={(e) => { e.stopPropagation(); void app.setLocalClaimable(true); }}
       >🔒 Make claimable</button>
-    {:else if st.claimable && app.canClaimDevice && claimRevealed === n.id}
+    {:else if st.claimable && app.canReviewClaim(n.id) && claimRevealed === n.id}
       <!-- A claimable device you tapped: the Claim button slides in. -->
       <button
         class="node-drawer claim-go"
         onclick={(e) => { e.stopPropagation(); app.openClaim(n.id); claimRevealed = null; }}
-      >＋ Claim this device</button>
+      >＋ {app.canRequestLocalClaim ? "Ask owner" : "Claim this device"}</button>
     {:else if bar.targets.link && app.kvmRevealed === n.id}
       {@const targets = attachmentTargets(n)}
       <!-- The attach picker, dropped out by the card's link button: pick

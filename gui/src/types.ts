@@ -588,6 +588,9 @@ export interface OwnedMember {
  *  roster** — authenticated membership, not gossip. An empty `key` means you
  *  haven't claimed anything yet. */
 export interface OwnedRoster {
+  claim_requests?: {
+    id: string; requester: string; owner: string; device: string; label: string;
+  }[];
   key: string;
   /** The fleet's display name ("Casey") — cosmetic. Absent/empty = unnamed. */
   name?: string;

@@ -226,6 +226,7 @@ impl Mesh {
             body,
             RequestBody::Host { .. }
                 | RequestBody::Handoff { .. }
+                | RequestBody::ProxyClaim { .. }
                 | RequestBody::RosterLocal { .. }
         ) {
             vec![self.fleet_network_id().ok_or(STALE)?]

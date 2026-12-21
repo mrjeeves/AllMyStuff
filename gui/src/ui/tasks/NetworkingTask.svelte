@@ -45,7 +45,7 @@
   // Until the roster arrives, a fleet mesh could look like an ordinary mesh.
   const ready = $derived(app.browserWorkspace ? !!app.identity : !isTauri() || (app.backendConnected && !!app.ownedFleet));
 
-  const canShowClaim = $derived(!!(app.canAddToFleet && !app.publicOffer && (app.browserWorkspace
+  const canShowClaim = $derived(!!((app.canAddToFleet || app.canRequestLocalClaim) && !app.publicOffer && (app.browserWorkspace
       ? app.browserFleet && !app.browserFleetStatus.offering && !app.browserFleetStatus.joining
       : app.backendConnected && app.ownedFleet)));
 

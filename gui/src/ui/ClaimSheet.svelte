@@ -10,6 +10,14 @@
   let multiple = $state(false);
   let sending = $state("");
   let error = $state("");
+  const proxy = $derived(app.canRequestLocalClaim);
+  const owners = $derived((app.ownedFleet?.members ?? []).filter(m => m.role === "owner")
+    .filter(m => {
+      const node = app.machineByAnyId(m.device);
+      return node?.online && !app.isKvm(node);
+    }));
+  let selectedOwner = $state("");
+  const owner = $derived(owners.find(m => m.device === selectedOwner) ?? (!selectedOwner ? owners[0] : undefined));
   const name = $derived(choice ? fleetLabel(endpoint(choice).name) : app.fleetName ? fleetLabel(app.fleetName) : "my fleet");
 
   function visibleToSigner(id: string) {
@@ -17,6 +25,19 @@
   }
   async function claim(id: string) {
     if (busy) return;
+    if (proxy) {
+      if (!owner || app.outgoingClaim) return;
+      sending = id;
+      error = "";
+      const sheet = app.claimSheet;
+      try {
+        await fleetManagement({kind:"request_claim", device:canonicalNodeId(id), owner:canonicalNodeId(owner.device)});
+        app.toast("info", "Approval requested. Keep the nearby device online for up to five minutes.");
+        if (sheet === app.claimSheet) close();
+      } catch (e) { error = String(e); }
+      finally { sending = ""; }
+      return;
+    }
     const selected = choice;
     if (!selected) return app.claim(id);
     if (!selected.ready || !visibleToSigner(id)) return;
@@ -93,7 +114,25 @@
     </header>
 
     <div class="lead">
-      <ClaimFleet bind:choice bind:multiple disabled={busy} onselect={() => error = ""}/>
+      {#if proxy}
+        {#if app.outgoingClaim}
+          <p role="status">Waiting for owner approval for {app.outgoingClaim.label || "a nearby device"}. Requests expire in five minutes.</p>
+        {:else if owners.length}
+          <label class="owner">Request approval from
+            <select value={owner?.device ?? ""} disabled={busy} onchange={e => selectedOwner = e.currentTarget.value}>
+              {#if !owner}<option value="" disabled>Choose an online owner</option>{/if}
+              {#each owners as m (m.device)}
+                <option value={m.device}>{app.deviceLabel(m.device, m.label) || m.device.slice(0,12)}</option>
+              {/each}
+            </select>
+          </label>
+          <p>Only devices on this local network can be requested. An owner has five minutes to approve.</p>
+        {:else}
+          <p role="status">Open AMS on a fleet owner’s computer to request approval.</p>
+        {/if}
+      {:else}
+        <ClaimFleet bind:choice bind:multiple disabled={busy} onselect={() => error = ""}/>
+      {/if}
       <span>Devices in the same fleet trust each other for screen, files and control.</span>
       {#if choice?.ready && claimables.some(n => !visibleToSigner(n.id))}
         <p>The signing device can only claim offers it can see. For a remote device, use its ID in Settings → Fleet.</p>
@@ -108,6 +147,7 @@
           <span class="avatar" aria-hidden="true">🖥</span>
           <div class="who">
             <div class="who-name">{displayName(n)}</div>
+            {#if proxy}<code class="device-id">{canonicalNodeId(n.id)}</code>{/if}
             <div class="who-sub">
               {#if n.summary}{n.summary.os} · {n.summary.cpu} · {humanBytes(n.summary.ram_bytes)}{:else}offering itself for adoption{/if}
             </div>
@@ -115,9 +155,9 @@
               <div class="nets">{#each n.networks as net}<span class="net-chip">{net}</span>{/each}</div>
             {/if}
           </div>
-          <button class="btn small primary claim-btn" disabled={busy || !!choice && (!choice.ready || !visibleToSigner(n.id))}
+          <button class="btn small primary claim-btn" disabled={busy || (proxy ? !owner || !!app.outgoingClaim : !!choice && (!choice.ready || !visibleToSigner(n.id)))}
             onclick={() => void claim(n.id)}>
-            {pending ? "Asking…" : multiple ? "Claim into " + name : "Claim"}
+            {pending ? "Asking…" : proxy ? "Ask owner" : multiple ? "Claim into " + name : "Claim"}
           </button>
         </div>
       {/each}
@@ -135,6 +175,9 @@
 </div>
 
 <style>
+  .owner { display: grid; gap: .35rem; font-weight: 650; }
+  .owner select { min-width: 0; padding: .5rem; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: .55rem; }
+  .device-id { display:block; font-size:.77rem; overflow-wrap:anywhere; }
   .mark.warning { background: var(--warn); }
   .confirm-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .6rem; padding: 1.2rem; }
   .head-text, .lead { overflow-wrap: anywhere; }

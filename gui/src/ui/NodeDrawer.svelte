@@ -715,7 +715,11 @@
           <p class="claim-card-what">
             Check the device and its destination before granting access to fleet resources.
           </p>
-          <button class="btn primary claim-go" onclick={claimThis}>Claim this device</button>
+          {#if app.canReviewClaim(node.id)}
+            <button class="btn primary claim-go" onclick={claimThis}>{app.canRequestLocalClaim ? "Ask owner to approve" : "Claim this device"}</button>
+          {:else}
+            <p class="muted">Only an owner or manager can claim remotely. Members can request approval on the local network.</p>
+          {/if}
           {#if !app.isKvm(node)}
             <button class="btn small add-share" onclick={addShare}>＋ Add Share</button>
           {/if}

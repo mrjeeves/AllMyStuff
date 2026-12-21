@@ -839,6 +839,7 @@ class AppStore {
    *  the top-bar nudge or a device's drawer. Claiming is the step right after
    *  joining a network, so it gets the same prominence the join nudge has. */
   claimSheet = $state<{ deviceId?: string; confirmPublic?: boolean; fromList?: boolean } | null>(null);
+  claimReview = $state<string | null>(null);
   private sendingClaims = $state<string[]>([]);
   manageShareNodeId = $state<string | null>(null);
   /** The KVM node whose attach-target dropdown is currently dropped out
@@ -1726,6 +1727,7 @@ class AppStore {
         n.online === true &&
         n.relationship.kind === "unclaimed" &&
         n.claimable === true &&
+        (!this.canRequestLocalClaim || this.localClaimOffers.includes(canonicalNodeId(n.id))) &&
         !(n.owner && !this.isMe(n.owner)),
     ),
   );
@@ -2722,6 +2724,8 @@ class AppStore {
    *  nodes (keeping any relationship the user already set), and live route
    *  states are reflected. */
   applySessionSnapshot(snap: SessionSnapshot) {
+    const offers = snap.local_claim_offers ?? [];
+    if (!sameMeshSnapshot(this.localClaimOffers, offers)) this.localClaimOffers = offers;
     const managed = snap.ready ? snap.managed_devices ?? [] : [];
     if (!sameMeshSnapshot(this.managedDevices,managed)) this.managedDevices=managed;
     if (!snap.ready) return;
@@ -7570,6 +7574,30 @@ class AppStore {
   get canAddToFleet() {
     return !this.inFleet || this.canManageFleet;
   }
+
+  // LAN offers only. Phone invites and remote-ID claims still require a signer.
+  get canRequestLocalClaim() {
+    return isTauri() && !this.browserWorkspace && this.backendConnected && this.inFleet &&
+      !!this.ownedFleet?.network_id && !this.canManageFleet && this.myFleetRole === "member";
+  }
+
+  get nearbyClaimBlockReason() {
+    return this.canRequestLocalClaim ? null : this.addDeviceBlockReason;
+  }
+
+  private localClaimOffers = $state.raw<string[]>([]);
+
+  canReviewClaim(id: string) {
+    return this.canClaimDevice || (this.canRequestLocalClaim && this.localClaimOffers.includes(canonicalNodeId(id)));
+  }
+
+  incomingClaims = $derived((this.ownedFleet?.claim_requests ?? []).filter(t => this.isMe(t.owner)));
+  outgoingClaim = $derived(this.ownedFleet?.claim_requests?.find(t => this.isMe(t.requester)));
+  claimStatus = $derived(
+    this.incomingClaims.length ? this.incomingClaims.length + " to review" :
+    this.outgoingClaim ? "Awaiting owner" :
+    this.claimables.length ? this.claimables.length + " ready" : ""
+  );
 
   get addDeviceBlockReason(): string | null {
     if (!this.backendConnected) return "Waiting for this device to reconnect.";

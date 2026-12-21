@@ -51,6 +51,7 @@
   import NetworkingButton from "./NetworkingButton.svelte";
   import { isHome } from "../task-navigation";
   import ClaimSheet from "./ClaimSheet.svelte";
+  import ProxyClaimReview from "./ProxyClaimReview.svelte";
   import FleetCodePrompt from "./FleetCodePrompt.svelte";
   import CecApprovalPrompt from "./CecApprovalPrompt.svelte";
   import SupportModal from "./SupportModal.svelte";
@@ -536,6 +537,9 @@
   {/if}
   {#if app.claimSheet}
     <ClaimSheet />
+  {/if}
+  {#if app.claimReview}
+    {#key app.claimReview}<ProxyClaimReview id={app.claimReview}/>{/key}
   {/if}
   {#if app.fleetCodePrompt}
     <FleetCodePrompt />

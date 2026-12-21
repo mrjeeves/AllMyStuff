@@ -6,6 +6,7 @@ use super::*;
 mod access;
 mod bridge;
 mod handoff;
+mod proxy_claim;
 mod roster;
 const NO_LIVE: &str = "No live route";
 use access::Access;
@@ -32,15 +33,18 @@ struct Contact {
 }
 impl Contact {
     fn valid(&self) -> bool {
-        self.peer.len() == 52
-            && self
-                .peer
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
+        valid_device(&self.peer)
             && self.fleet.len() == 64
             && self.fleet.bytes().all(|c| c.is_ascii_hexdigit())
             && self.name.len() <= 256
     }
+}
+
+fn valid_device(id: &str) -> bool {
+    id.len() == 52
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || (b'2'..=b'7').contains(&c))
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -265,6 +269,9 @@ impl Task {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestBody {
+    ProxyClaim {
+        step: proxy_claim::Step,
+    },
     RosterLocal {
         op: roster::Local,
     },
@@ -323,6 +330,9 @@ impl RequestBody {
     fn timeout(&self) -> Duration {
         let normal = Duration::from_secs(15);
         match self {
+            Self::ProxyClaim {
+                step: proxy_claim::Step::Prepare { .. },
+            } => CLAIM_REPLY_TIMEOUT + normal,
             Self::Handoff { .. } => normal * 5,
             Self::ReadRoster { .. } => Duration::from_secs(6),
             Self::RosterLocal {
@@ -372,6 +382,7 @@ fn valid_id(id: &str) -> bool {
 
 type Pending = HashMap<(String, String), oneshot::Sender<Answer>>;
 pub(super) struct Management {
+    claims: Mutex<proxy_claim::Inbox>,
     withdrawals: Mutex<HashSet<String>>,
     bridges: Mutex<HashMap<String, String>>,
     networks: tokio::sync::Mutex<()>,
@@ -387,6 +398,7 @@ pub(super) struct Management {
 impl Default for Management {
     fn default() -> Self {
         Self {
+            claims: Default::default(),
             withdrawals: Default::default(),
             bridges: Default::default(),
             networks: Default::default(),
@@ -644,6 +656,7 @@ impl Mesh {
                     body,
                     RequestBody::Host { .. }
                         | RequestBody::Handoff { .. }
+                        | RequestBody::ProxyClaim { .. }
                         | RequestBody::RosterLocal { .. }
                 ) && !self.is_fleet_network(&network)
                 {
@@ -696,6 +709,15 @@ impl Mesh {
         #[derive(Deserialize)]
         #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
         enum Local {
+            RequestClaim {
+                device: String,
+                owner: String,
+            },
+            ReviewClaim {
+                id: String,
+                approve: bool,
+                code: Option<String>,
+            },
             Invite,
             Bridges,
             Move {
@@ -730,6 +752,12 @@ impl Mesh {
         let home = self.manager_home()?;
         let (gateway, body) =
             match serde_json::from_value(input).map_err(|_| "Invalid management command")? {
+                Local::RequestClaim { device, owner } => {
+                    return self.request_proxy_claim(&home, device, owner).await
+                }
+                Local::ReviewClaim { id, approve, code } => {
+                    return self.review_proxy_claim(&home, id, approve, code).await
+                }
                 Local::Move {
                     gateway,
                     id,
@@ -828,6 +856,9 @@ impl Mesh {
     async fn answer_management(self: &Arc<Self>, from: &str, body: RequestBody) -> Answer {
         let home = self.manager_home()?;
         let (via, mut route, task, as_manager, hosting_manager, device_access) = match body {
+            RequestBody::ProxyClaim { step } => {
+                return self.receive_proxy_claim(&home, from, step).await
+            }
             RequestBody::RosterLocal { op } => return self.local_roster(&home, from, op).await,
             RequestBody::ReadRoster { token, manager } => {
                 return self.replica_read(&home, from, &token, manager).await

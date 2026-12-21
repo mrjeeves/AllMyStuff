@@ -115,6 +115,51 @@ function peer(deviceId, label, endpoints) {
   };
 }
 
+test("local requests leave member privileges and remote claims restricted", async (t) => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: { getItem: () => null }, configurable: true });
+  const originalWindow = globalThis.window;
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  t.after(async () => {
+    await server.close();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  });
+  globalThis.window = { location: { search: "" }, __TAURI_INTERNALS__: {} };
+  const { app } = await server.ssrLoadModule("/src/store.svelte.ts");
+  const request = { id: "invite", requester: "assistant", owner: "owner", device: "target", label: "Computer" };
+  app.localId = "assistant-12345";
+  app.backendConnected = true;
+  app.ownedFleet = { in_fleet: true, network_id: "closed", members: [
+    { device: "assistant", role: "member" }, { device: "owner", role: "owner" },
+  ], claim_requests: [request] };
+  assert.equal(app.canRequestLocalClaim, true);
+  app.applySessionSnapshot({ready:true, local_claim_offers:["target"]});
+  assert.equal(app.canReviewClaim("target-12345"), true);
+  assert.equal(app.canReviewClaim("public"), false);
+  app.applySessionSnapshot({ready:true, local_claim_offers:[]});
+  assert.equal(app.canReviewClaim("target"), false);
+  assert.equal(app.nearbyClaimBlockReason, null);
+  assert.equal(app.canClaimDevice, false);
+  assert.equal(app.canManageFleet, false);
+  assert.equal(app.outgoingClaim.id, "invite");
+  assert.equal(app.claimStatus, "Awaiting owner");
+  assert.deepEqual(app.incomingClaims, []);
+  app.localId = "owner";
+  assert.equal(app.incomingClaims[0].id, "invite");
+  assert.equal(app.claimStatus, "1 to review");
+  assert.equal(app.canRequestLocalClaim, false);
+  assert.equal(app.canClaimDevice, true);
+  app.localId = "assistant";
+  app.ownedFleet.members[0].role = "controller";
+  assert.equal(app.canClaimDevice, true);
+  assert.equal(app.canRequestLocalClaim, false);
+  app.backendConnected = false;
+  assert.ok(app.nearbyClaimBlockReason);
+});
+
 test("offline fleet names survive sparse profiles and restart, while pending keys stay separate", async (t) => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const originalWindow = globalThis.window;

@@ -111,6 +111,7 @@
   {#if thread}
     <strong>To {recipient?.title ?? "Chat unavailable"}</strong>
   {:else}
+    <strong class="recipient"><Icon name="rooms" size={17} />Send to</strong>
     <select
       aria-label="Choose a chat"
       bind:value={choice}
@@ -129,7 +130,7 @@
     <small
       >{recipient
         ? "Private apps need a verified fleet chat. Select one fleet instead of a group."
-        : "Choose a fleet to receive this private app. Only your fleet can send invitations."}</small
+        : "Choose one fleet. They won’t be able to forward this app."}</small
     >
   {:else if outbound.error}<small role="alert">{outbound.error}</small>
   {:else if forwarding}<small
@@ -137,13 +138,21 @@
     >
   {:else if review?.plan}
     {@const plan = review.plan}
+    {@const commonHost =
+      plan.scopes.length > 1 && plan.scopes.every((s) => s.host === plan.scopes[0].host)
+        ? plan.scopes[0].host
+        : undefined}
     <div class="scopes">
-      <strong>Fleet access · {plan.fleet}</strong>
+      <strong
+        >Access for {plan.fleet}{#if commonHost}<small>From {commonHost}</small>{/if}</strong
+      >
       {#each plan.scopes as scope}
         <div class="scope">
-          <div>{scope.label}<small>{scope.host}</small></div>
+          <div>
+            {scope.label}{#if !commonHost}<small>{scope.host}</small>{/if}
+          </div>
           <small class:accent={scope.existing || grant}
-            >{scope.existing ? "Already shared" : grant ? "Will share" : "Off"}</small
+            >{scope.existing ? "Already shared" : grant ? "Will share" : "Not shared"}</small
           >
         </div>
       {/each}
@@ -154,11 +163,12 @@
             disabled={busy}
             checked={grant}
             onchange={(e) => (approval = e.currentTarget.checked ? (review?.stamp ?? "") : "")}
-          />Grant missing access with this invitation</label
+          />Grant missing access to {plan.fleet}</label
         >
         <small
-          >The entire fleet gets access to the full service or folder, including items outside this link. Revoke
-          access in Sharing.</small
+          >{grant
+            ? "Their whole fleet gets the full services and folders, even outside this link. Revoke access in Sharing."
+            : "Check to share the full services and folders with their whole fleet. Otherwise they may need to ask for access."}</small
         >
       {:else}
         <small>Sending won’t change access. Manage it in Sharing.</small>
@@ -167,7 +177,7 @@
   {:else if review?.reason}
     <small>{review.reason} Only the invitation will be sent.</small>
   {:else if invitation && (invitation.binding || invitation.folder || invitation.attachments) && !recipient}
-    <small>Choose a fleet chat to review access. Copying the invitation grants nothing.</small>
+    <small>Choose a chat to see which services and folders they need.</small>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <button class="btn primary" disabled={busy || !recipient || !outbound.text} onclick={send}
@@ -224,6 +234,19 @@
   }
   .scope > small {
     flex: none;
+    max-width: 40%;
+    text-align: right;
+  }
+  .recipient {
+    display: flex;
+    gap: 0.45em;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+  .send-app button.primary {
+    flex-basis: 100%;
+    justify-content: center;
+    min-height: 2.9rem;
   }
   small {
     display: block;
@@ -243,6 +266,15 @@
     height: 1.12em;
     flex: none;
     margin: 0;
+  }
+  @media (max-width: 540px) {
+    .send-app button.primary {
+      position: sticky;
+      bottom: 0.6rem;
+      box-shadow:
+        0 0 0 0.4rem var(--surface),
+        0 0.7rem 0 0.4rem var(--surface);
+    }
   }
   p {
     margin: 0;

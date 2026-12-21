@@ -34,6 +34,7 @@
   const selected = $derived(app.appSettingsTarget);
   const builtin = $derived(appIds.find((id) => builtInKey(id) === selected));
   const record = $derived(library.installed.find((r) => appKey(r.app.id) === selected));
+  const hostName = (id: string) => (app.isMe(id) ? "This device" : (app.machineByAnyId(id)?.label ?? id));
   const key = $derived(record && subject(record, app.localId, app.fleetNetworkId));
   const settings = $derived<Partial<Record<BuiltIn, SettingsTab>>>({
     rooms: "chat",
@@ -97,11 +98,15 @@
     <AppIcon id={record ? appIcon(record.app) : builtin!} size={54} />
     <div>
       <h2>{record?.app.name ?? pages[builtin!]}</h2>
-      <small>{record ? record.app.id + " · v" + record.app.version : "Built into AllMyStuff"}</small>
+      <small
+        >{record
+          ? visibilityLabel(record.app) + " · Version " + record.app.version
+          : "Built into AllMyStuff"}</small
+      >
     </div>
   </div>
   {#if record}
-    <h3>Allow access</h3>
+    <h3>Permissions on this device</h3>
     <section>
       {#each names.filter((p) => declared(record!, p)) as permission}
         {@const saved = permissions.preferences.choices.find(
@@ -149,7 +154,9 @@
         </div>
       {:else}<p>No additional permissions requested.</p>{/each}
     </section>
-    <p>Changing a duration starts a new term today. Forget removes this choice and allows a new request.</p>
+    {#if permissions.preferences.choices.some((c) => c.subject === key)}<p>
+        A new duration starts today. Choose <strong>Forget</strong> to let the app ask again.
+      </p>{/if}
   {/if}
   <h3>On this device</h3>
   <section>
@@ -202,7 +209,7 @@
           {@render toggle("Open in external browser", "external", !!client.external)}
         {/if}
         {#if client.alternative && offersBinary(record)}{@render toggle(
-            "Prefer the native client",
+            "Prefer the desktop program",
             "native",
             client.kind === "binary"
           )}{/if}
@@ -210,13 +217,13 @@
             <span
               >Service<small
                 >{record.binding
-                  ? record.binding.host + " · " + record.binding.site
+                  ? hostName(record.binding.host) + " · Port " + record.binding.site.slice(4)
                   : "Choose a server in Manage apps"}</small
               ></span
             >
           </div>{/if}
         {#if record.folder}<div class="row">
-            <span>Shared folder<small>{record.folder.host} · {record.folder.id}</small></span>
+            <span>Shared folder<small>{hostName(record.folder.host)} · {record.folder.id}</small></span>
           </div>{/if}
         {#if client.routes}<div class="row">
             <span>Chat links<small>{client.routes.join(", ")}</small></span>
@@ -226,7 +233,7 @@
           <span
             >Service<small
               >{record.binding
-                ? record.binding.host + " · " + record.binding.site
+                ? hostName(record.binding.host) + " · Port " + record.binding.site.slice(4)
                 : "Choose a server in Manage apps"}</small
             ></span
           >
@@ -272,7 +279,14 @@
           ? "Only your fleet can share it."
           : "Only the creator can share it."}
     </p>
-    <p>{appAccess(record).join(" · ")}</p>
+    <details>
+      <summary>App details & privacy</summary>
+      <p>{record.app.id} · v{record.app.version}</p>
+      {#if record.binding}<p>{record.binding.host} · {record.binding.site}</p>{/if}
+      <ul>
+        {#each appAccess(record) as action}<li>{action}</li>{/each}
+      </ul>
+    </details>
   {/if}
   {#if problem || permissions.error || appOptions.error}<p role="alert">
       {problem || permissions.error || appOptions.error}
@@ -282,7 +296,7 @@
   <section>
     <button class="row" onclick={() => show("permissions")}
       ><Icon name="settings" /><span
-        >App permissions<small>Request policy and default access duration</small></span
+        >App permissions<small>Choose when apps ask and how long access lasts</small></span
       ><Icon name="next" size={17} /></button
     >
   </section>
@@ -311,6 +325,20 @@
 {/if}
 
 <style>
+  details {
+    padding: 0.6em 0.8em;
+    overflow-wrap: anywhere;
+    font-size: 0.95em;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--accent-ink);
+  }
+  ul {
+    padding-left: 1.2em;
+    color: var(--ink-soft);
+    line-height: 1.5;
+  }
   section {
     background: var(--bg);
     border: 1px solid var(--line);

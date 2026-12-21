@@ -473,15 +473,17 @@ async function checkAppDelivery() {
   });
   const d = p.locator("dialog[open]").last();
   await click(p, "Create app");
-  await d.getByRole("radio", { name: "Browser client + binary server", exact: true }).check();
+  await d.getByRole("radio", { name: "Web app on a server", exact: true }).check();
   assert.ok(await d.getByRole("radio", { name: "Private", exact: true }).isChecked());
   await click(d, "Choose app icon");
   await click(d, "Film icon");
   await click(d, "Color ocean");
   await click(d, "Done");
   await d.getByLabel("App name").fill("Studio clock");
+  await click(d, "Continue");
   await d.locator("select").first().selectOption("host:tcp:5173");
   await d.getByLabel("Shared folder (optional)").selectOption({ index: 1 });
+  await d.getByText("Open specific items from Chat").click();
   await d.getByLabel("Chat links (optional)").fill("cue");
   await d.getByLabel("App ID for links (optional)").fill("studio.clock");
   await click(d, "Review app");
@@ -491,7 +493,7 @@ async function checkAppDelivery() {
   await p.locator("button").filter({ hasText: /Alex/ }).first().click();
   await click(p, "Share app in Chat");
   await d.locator(".choice").filter({ hasText: "Studio clock" }).click();
-  await d.locator(".choice").filter({ hasText: "Install the client" }).click();
+  await d.locator(".choice").filter({ hasText: "Connect to my server" }).click();
   await d.getByLabel("Open at").selectOption("cue");
   await d.getByLabel("Item ID").fill("break");
   assert.equal(await d.locator("textarea").count(), 0);
@@ -605,6 +607,10 @@ async function checkAppDelivery() {
   assert.ok(await rd.getByLabel("Map service when opening").isChecked());
   assert.ok(await rd.getByLabel("Open after installing").isChecked());
   assert.deepEqual(await rd.getByRole("combobox").evaluateAll((rows) => rows.map((r) => r.value)), ["6", "6"]);
+  await rd.getByRole("button", { name: /2 of 2 allowed · 6 months/ }).click();
+  await rd.getByLabel("Use this server duration").selectOption("1");
+  await rd.getByRole("button", { name: /Mixed durations/ }).waitFor();
+  await rd.getByLabel("Use this server duration").selectOption("6");
   await screenshot(r, "delivery-install");
   await click(rd, "Install & open");
   await checkBreak(r);
@@ -718,17 +724,26 @@ async function checkClientKinds() {
     ["Binary", true],
     ["Browser", true],
   ]) {
-    const title = kind + (server ? " client + binary server" : "");
+    const title =
+      kind === "Browser"
+        ? server
+          ? "Web app on a server"
+          : "Website"
+        : server
+          ? "Desktop program with a server"
+          : "Desktop program";
     const name = kind + (server ? " clock" : " standalone");
     await click(p, "Create app");
     await dialog.getByRole("radio", { name: "Public", exact: true }).check();
     await dialog.getByRole("radio", { name: title, exact: true }).check();
     await dialog.getByLabel("App name").fill(name);
+    await click(dialog, "Continue");
     if (server) await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
     if (kind === "Browser" && !server)
-      await dialog.getByLabel("Website", { exact: true }).fill("https://studio.example.org");
+      await dialog.getByRole("textbox", { name: "Website", exact: true }).fill("https://studio.example.org");
     if (kind === "Binary") await dialog.getByLabel("Program name").fill("Clock");
     if (server && kind === "Browser") {
+      await dialog.getByText("Open specific items from Chat").click();
       await dialog.getByLabel("Chat links (optional)").fill("cue");
       await dialog.getByLabel("App ID for links (optional)").fill("studio.clock");
     }
@@ -746,7 +761,7 @@ async function checkClientKinds() {
   await open(p, "Chat");
   await click(p, "Share app in Chat");
   await dialog.locator(".choice").filter({ hasText: "Browser clock" }).click();
-  await dialog.locator(".choice").filter({ hasText: "Install the client" }).click();
+  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
   const payload = await dialog.locator("textarea").inputValue();
   assert.equal(JSON.parse(payload).app.id, "studio.clock");
   await click(dialog, "Send to Chat");
@@ -841,9 +856,10 @@ async function checkPreparation() {
   );
   const dialog = p.locator("dialog[open]").last();
   await click(p, "Create app");
-  await dialog.getByRole("radio", { name: "Binary client + binary server" }).check();
+  await dialog.getByRole("radio", { name: "Desktop program with a server" }).check();
   await dialog.getByRole("radio", { name: "Public", exact: true }).check();
   await dialog.getByLabel("App name").fill("Resolve Studio");
+  await click(dialog, "Continue");
   await dialog.locator("select").first().selectOption("host:tcp:5432");
   await dialog.getByLabel("Program name").fill("DaVinci Resolve");
   await dialog.getByLabel("Prepare connections before launch").check();
@@ -863,10 +879,10 @@ async function checkPreparation() {
   await click(dialog, "Back");
   assert.equal(await dialog.getByLabel("Mapped drives 1").inputValue(), "studiohost:footage");
   await click(dialog, "Review app");
-  await click(dialog, "Create app");
-  await click(p, "Share app");
-  await dialog.locator(".choice").filter({ hasText: "Resolve Studio" }).click();
-  await dialog.locator(".choice").filter({ hasText: "Install the client" }).click();
+  await click(dialog, "Create & share");
+  await dialog.getByRole("heading", { name: "What should they get?" }).waitFor();
+  assert.equal(await dialog.getByRole("heading", { name: "Resolve Studio" }).count(), 1);
+  await dialog.locator(".choice").filter({ hasText: "Connect to my server" }).click();
   const invite = JSON.parse(await dialog.locator("textarea").inputValue());
   assert.equal(invite.app.setup.apps[0].optional, false);
   assert.equal(invite.app.setup.apps[1].optional, true);
@@ -925,6 +941,7 @@ async function checkPreparation() {
   assert.ok(await review.getByLabel("Map drives when opening").isChecked());
   assert.equal(await review.getByLabel(/Studio Chat · Optional/).isChecked(), false);
   await click(review.getByRole("group", { name: "Map Assets" }), "Later");
+  await review.getByRole("button", { name: /3 of 4 allowed/ }).waitFor();
   await click(review, "Install & open");
   await r.getByText("Access off", { exact: true }).waitFor();
   assert.deepEqual(await r.evaluate(() => window.mounts), ["footage"]);
@@ -937,6 +954,7 @@ async function checkPreparation() {
   await r.getByText(/Open DaVinci Resolve yourself/).waitFor();
   assert.deepEqual(await r.evaluate(() => window.mounts), ["footage", "assets"]);
   assert.equal(await r.evaluate(() => window.preview.app.siteMappings.length), 2);
+  await r.getByText(/Connections and apps/).click();
   await click(r, "Install Studio Chat");
   await r.getByText("Installed", { exact: true }).nth(1).waitFor();
   await r.evaluate(() => {
@@ -956,8 +974,9 @@ async function checkService(p) {
   await click(p, "Create app");
   const form = p.getByRole("dialog", { name: "Create app", exact: true });
   await form.getByRole("radio", { name: "Public", exact: true }).check();
-  await form.getByRole("radio", { name: "Service client" }).check();
+  await form.getByRole("radio", { name: "Service connection" }).check();
   await form.getByLabel("App name").fill("Studio service");
+  await click(form, "Continue");
   const servers = form.locator("select");
   assert.ok((await servers.locator("option").count()) > 1);
   await servers.selectOption({ index: 1 });
@@ -973,9 +992,9 @@ async function checkService(p) {
   assert.equal(await button(p, "Review permissions").count(), 0);
   await click(p, "Back");
   for (const [expected, label] of [
-    ["hosted", "Use mine"],
-    ["client", "Install the client, use my server"],
-    ["copy", "Install a copy"],
+    ["hosted", "Use my hosted app"],
+    ["client", "Connect to my server"],
+    ["copy", "Send a separate copy"],
   ]) {
     await click(p, "Share app");
     const share = p.getByRole("dialog", { name: "Share app", exact: true });
@@ -1028,7 +1047,17 @@ async function checkSeparateFlows(mobile) {
   await click(create, "Music icon");
   await click(create, "Color lagoon");
   await click(create, "Done");
-  await create.locator('[data-app-icon="music:lagoon"]').waitFor();
+  await create.locator('[data-app-icon="music:lagoon"]:visible').waitFor();
+  await create.getByRole("radio", { name: "Chat room" }).check();
+  assert.equal(
+    await create
+      .locator('[aria-current="step"]')
+      .innerText()
+      .then((t) => t.endsWith("Basics")),
+    true
+  );
+  await click(create, "Continue");
+  await create.locator('[aria-current="step"]').filter({ hasText: "Setup" }).waitFor();
   const tip = create.getByRole("tooltip");
   const hint = button(create, "About the main window");
   if (mobile) await hint.tap();
@@ -1038,7 +1067,6 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await create.getByLabel("Use the main window when open").isChecked(), false);
   await p.keyboard.press("Escape");
   await tip.waitFor({ state: "hidden" });
-  await create.getByRole("radio", { name: "Chat room" }).check();
   await create.getByText("Use a custom coordinator").click();
   await create.getByLabel("STUN server (optional)").press("Tab");
   await tip.waitFor();
@@ -1059,9 +1087,14 @@ async function checkSeparateFlows(mobile) {
   await create.getByLabel("Room signaling server").fill("wss://rooms.example.org");
   await click(create, "Review app");
   await create.getByRole("group", { name: "Public room connections" }).waitFor();
+  await create.locator('[aria-current="step"]').filter({ hasText: "Review" }).waitFor();
   await click(create, "Back");
   assert.equal(await create.getByLabel("Room signaling server").inputValue(), "wss://rooms.example.org");
+  await click(create, "Back");
+  assert.equal(await create.getByLabel("App name").inputValue(), "Private list");
+  await create.locator('[data-app-icon="music:lagoon"]').first().waitFor();
   await create.getByRole("radio", { name: "Shared checklist" }).check();
+  await click(create, "Continue");
   await create.getByText("Optional name requests").click();
   await create.getByLabel("Ask to display the fleet name").check();
   await create.getByLabel("Use the main window when open").check();
@@ -1264,6 +1297,7 @@ try {
   await a.getByRole("radio", { name: "Public", exact: true }).check();
   await a.getByRole("radio", { name: "Shared checklist" }).check();
   await a.getByLabel("App name").fill("Studio notes");
+  await click(a, "Continue");
   await click(a, "Review app");
   await click(a.getByRole("dialog", { name: "Create app" }), "Create app");
   await open(a, "Studio notes");
@@ -1277,7 +1311,7 @@ try {
   await screenshot(a, "apps");
   await click(a, "Share app");
   await a.locator("dialog[open] .choice").first().click();
-  await a.locator("dialog[open] .choice").filter({ hasText: "Install a copy" }).click();
+  await a.locator("dialog[open] .choice").filter({ hasText: "Send a separate copy" }).click();
   const copy = JSON.parse(await a.locator("dialog textarea").inputValue());
   assert.equal(copy.type, "copy");
   assert.ok(!JSON.stringify(copy).includes("Check the lights"));

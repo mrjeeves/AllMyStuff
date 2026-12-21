@@ -57,18 +57,29 @@ access on the host.
 
 ## Create your own app
 
-Choose **Create app** to describe the client or start from a template. Choose
-**Install app** when you already have an app file or invitation. On narrow
-screens the buttons read **Install**, **Create** and **Share**.
+If someone sent you an app in Chat, choose **Review app** in their message.
+For a file or copied invitation, use **Install app**. To make an app, choose
+**Create app**. On a phone the buttons read **Install**, **Create** and **Share**.
+
+1. In **Basics**, leave **Private** on to control invitations. Choose **Public**
+   only if you want others to pass the app on. Name the app, pick its icon
+   and choose what it opens. Choose **Continue**.
+2. In **Setup**, tell AMS where to find the site or program. For a more
+   involved setup, turn on **Prepare connections before launch**. Use
+   **Back** to change the app name or type.
+3. In **Review**, check what the app will do. Choose **Create app** to save
+   it for later or **Create & share** to pick a recipient. No invitation
+   goes out until you send it. Your own access choices stay on this device.
+
 Hover over an option, focus its **?** button or tap **?** to see what it
 does. Press Escape to dismiss an explanation.
 
 | What to choose | What to supply | What happens when opened |
 | --- | --- | --- |
-| Browser | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
-| Binary | Display name of the local program | On each computer, choose the program and launch it explicitly |
-| Browser client + binary server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
-| Binary client + binary server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
+| Website | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
+| Desktop program | Display name of the local program | On each computer, choose the program and launch it explicitly |
+| Web app on a server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
+| Desktop program with a server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
 
 For a server app, enable the second client if both understand the same
 service. Set a preference under **Settings → Apps** or switch in the app.
@@ -77,8 +88,8 @@ Apps button beside a shared folder in Files & drives. An optional folder
 must already exist in Files shares. Manage it later under
 **Manage apps**. A template can also provide the complete interface.
 
-1. Pick **Shared checklist**, **Service client** or **Chat room**.
-   Try a **Shared checklist**. Name it and choose **Use the main window when open**
+1. Pick **Shared checklist**, **Service connection** or **Chat room**.
+   Try a **Shared checklist**. Name it, choose **Continue**, then select **Use the main window when open**
    if you want it beside the sidebar on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
@@ -88,7 +99,7 @@ must already exist in Files shares. Manage it later under
    count under **Needs attention**. Use **Edit** in Quick access to pin it.
 3. Open the same checklist on another updated device in the same fleet.
    Checking off one row leaves concurrent edits to other rows intact.
-4. Choose **Share app → Install a copy**. Select a fleet in Chat and send
+4. Choose **Share app → Send a separate copy**. Select a fleet in Chat and send
    the invitation. The recipient reviews it and gets an empty list.
 
 Outside a fleet the library is local. Joining a fleet selects a different
@@ -104,28 +115,30 @@ The file installs a private copy. To invite another fleet, create the
 original in the builder using the steps below. The example includes no
 device IDs, project data, credentials, executable or paths.
 
-1. **Create** a **Private** app with **Binary client + binary server**. Name the app
-   *Resolve Studio* and the program *DaVinci Resolve*. Choose the existing
-   project database as its primary service. Turn on **Prepare connections
+1. Choose **Create**. Keep **Private**, name it *Resolve Studio* and select
+   **Desktop program with a server**. Choose **Continue**, select the
+   project database and enter *DaVinci Resolve* as the program name. Turn on **Prepare connections
    before launch**. Add the render queue as a second service. Under
    **Mapped drives** choose Source footage and Shared assets.
 2. Add a required Project notes checklist and an optional Studio Chat room.
    To offer them in Create, first add these standalone apps to your library.
-   Choose the client as the launch method. Include instructions about which
+   Choose **Open the program or website** under **After setup**. Include instructions about which
    shared library to select and where to find media.
-3. **Share** the client from a direct Chat. Check which resources the other
-   fleet already has. **Grant missing access** and **Grant & send** apply
-   the reviewed additions to the host grants and send one invitation.
+3. Choose **Review app** and **Create & share**. Choose **Connect to my
+   server** and select the recipient’s fleet chat. Check the list of services
+   and folders. Tick **Grant missing access** and choose
+   **Grant & send** to grant the listed access and send one invitation.
    This can give the recipient's fleet access outside this app. Check the
    existing permissions on your shares before sending.
-4. **Install** from the Chat card. Review each resource and the local launch
-   permission together. Decide whether to add Studio Chat. Required companions
+4. The recipient chooses **Review app** in Chat. **Review access** jumps
+   to the list of requests in the same window. Check the resources and the
+   local launch permission together. Decide whether to add Studio Chat. Required companions
    install with the parent. Each companion keeps its own access decisions.
    Leaving **Open after installing** and the connection choices on starts
    preparation immediately after approval. Turning them off leaves manual
    setup available. Seeing a Chat card alone does nothing.
-5. **Launch** once every required row is ready. A missing optional app can
-   be installed later. Choose the trusted local program on first use, then
+5. Choose **Install & open**. After **Ready to launch** appears, expand
+   **Connections and apps** to check drive letters or install an optional app. Choose the trusted local program on first use, then
    press **Launch DaVinci Resolve**. AMS rechecks the selected file before
    starting it. In Resolve, select the shared project library and check the
    media paths. Standard Resolve installations may need those connections
@@ -142,7 +155,7 @@ further use by AMS and leaves other users of the mapping undisturbed.
 ### What a developer can specify
 
 In `ams.app/v1`, optional `setup` adds preparation to a connection or
-Service client. It holds up to four extra `services`, four `drives` and
+Service connection. It holds up to four extra `services`, four `drives` and
 four `apps`. Each resource has a display name and an `optional` boolean.
 Each companion carries its own standalone definition and an `optional`
 boolean. Nested setups and server-dependent companions are rejected. A
@@ -178,8 +191,9 @@ user and keeps the access that account already has.
    It serves a countdown at `http://127.0.0.1:5489/`. It has no login or
    sensitive data. In **Services**, expose only this listener if you want
    other devices to use it. Stop the example with Ctrl+C.
-2. Choose **Create app → Browser client + binary server**. Name it Studio
-   clock, select that service, enter `cue` under **Chat links** and
+2. Choose **Create app → Web app on a server**. Name it Studio
+   clock, choose **Continue** and select that service. Expand **Open specific items
+   from Chat**, enter `cue` under **Chat links** and
    `studio.clock` under **App ID for links**. Alternatively, install
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
    and select the service under **Manage apps**. The sample describes both
@@ -283,7 +297,7 @@ Use **Settings → Apps → App permissions** to choose how this device responds
   available. AMS still synchronizes its own library and Home summaries.
 
 After installation, AMS groups outstanding requests in one review. On a later launch it opens when
-a checklist or room needs permission to start. Service clients let you
+a checklist or room needs permission to start. Service connections let you
 work on a draft first. Choose **Review permissions** to review server
 access or revisit unanswered requests. Saved decisions stay in Settings.
 
@@ -335,7 +349,7 @@ Only public apps can be forwarded or sent to a group.
 
 **Grant & send** is available for a verified fleet chat on a native client.
 Review the fleet, source device, service and folder. Check **Grant missing
-access with this invitation** to add just the listed resources. The grant
+access** to add just the listed resources. The grant
 covers the entire service or folder for the receiving fleet, even when
 the invitation points to one item. Existing permissions stay in place.
 Use **Send invitation only** to skip changes. Group messages, copies,
@@ -412,26 +426,26 @@ native mapping.
 
 Expose the intended service in **Apps → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
-choose a server-backed client or the **Service client** template, give it a name and select the service on one of
+choose a server-backed client or the **Service connection** template, give it a name, choose **Continue** and select the service on one of
 your devices. Choose **Review app** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.
 
 | Choice | Recipient gets | What stays with the sender |
 | --- | --- | --- |
-| Use mine | A hosted shortcut and service access controls | The server and its data |
-| Install the client, use my server | Client description and the specific server reference | The server and its data |
-| Install a copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
+| Use my hosted app | A hosted shortcut and service access controls | The server and its data |
+| Connect to my server | Client description and the specific server reference | The server and its data |
+| Send a separate copy | An independent definition. Choose a replacement service under Manage apps | Any original binding, grants and saved content |
 
 A server invitation identifies the host and TCP service. It contains no
 credential. You can grant the service from the Chat review above or use
-**Review Sharing** on desktop to edit the source and site separately.
+**Manage service access** on desktop to edit the source and site separately.
 Review the recipient, previous grants and the **whole service** before saving. Sharing a site can expose
 every operation that site offers. Use a dedicated service with its own
 authorization for narrower access. The recipient must also have a working
 AMS connection and current permission. The host must remain available.
 
 Recipients review the definition before installation. **Use this server**
-requests access and shows the current service controls. In the Service client template, draft text only leaves the editor when the user
+requests access and shows the current service controls. In the Service connection template, draft text only leaves the editor when the user
 copies it elsewhere. The browser supports its existing HTTP preview. Port
 mapping requires a capable native client. Remove a mapping in Services and
 revoke access in Sharing. The local draft remains available. A public hosted
@@ -439,7 +453,7 @@ reference or client invitation can be forwarded from its tile without granting
 the next recipient any access.
 
 An optional folder uses its own host and ID. **Review folder share** opens
-the folder grant separately. For standalone clients, **Install with my folder**
+the folder grant separately. For standalone clients, **Use my shared connections**
 can include just that reference. A copy strips both references. Incoming
 shares require both the exact active Files grant and local app approval.
 Opening or mapping a share is a separate action. The app never receives the

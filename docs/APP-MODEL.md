@@ -20,10 +20,10 @@ only watches a video needs access to the service. They do not need a mount
 of the media library, the Exports folder or access to the rest of the PC.
 The server’s own access to media stays on the server.
 
-If the owner chooses **Install the client, use my server**, the recipient
+If the owner chooses **Connect to my server**, the recipient
 gets the client description and a reference to that service. The owner
-keeps the server and its data. **Install a copy** leaves the recipient to
-choose a server and any folders. **Use mine** opens the hosted interface
+keeps the server and its data. **Send a separate copy** leaves the recipient to
+choose a server and any folders. **Use my hosted app** opens the hosted interface
 when the app offers one.
 
 ## Who can share the app
@@ -41,10 +41,10 @@ answers give four starting points.
 
 | App kind | What opens on this device | What AMS connects it to |
 | --- | --- | --- |
-| Browser | A web interface or an interface rendered by AMS | No separate app server required. A shared checklist can use fleet sync directly. |
-| Binary | A native application registered on this device | No separate app server required. A local editor can optionally open a shared project. |
-| Browser client + binary server | A web UI or an AMS-rendered client | A specific server, such as the media service on the studio PC |
-| Binary client + binary server | An approved native client | A compatible server, such as that same media service |
+| Website | A web interface or an interface rendered by AMS | No separate app server required. A shared checklist can use fleet sync directly. |
+| Desktop program | A native application registered on this device | No separate app server required. A local editor can optionally open a shared project. |
+| Web app on a server | A web UI or an AMS-rendered client | A specific server, such as the media service on the studio PC |
+| Desktop program with a server | An approved native client | A compatible server, such as that same media service |
 
 These are **ways to run an app**. One app may offer more than one. Store the
 available clients and server requirement separately so adding a web client

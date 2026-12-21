@@ -617,9 +617,9 @@
                     {@const entry=readChatInvitation(m.text)!}
                     {@const currentApp=library.installed.find(r=>r.app.id===entry.app.id)}
                     {@const matches=library.ready && currentApp && sameInvitation(currentApp,entry)}
-                    <div class="invitation">
-                      <AppIcon id={appIcon(entry.app)} size={38}/>
-                      <div><strong>{entry.app.name}</strong><small>{visibilityLabel(entry.app)} · {entry.app.visibility==="public"?"Can be shared":"Only the creator can share"}</small>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Install a copy":entry.source==="hosted"?"Use a hosted app":entry.binding?"Install client · use sender’s server":"Install with shared folder"} · Unsigned</small></div>
+                    <div class="invitation app-invite">
+                      <AppIcon id={appIcon(entry.app)} size={42}/>
+                      <div><strong>{entry.app.name}</strong><small>{visibilityLabel(entry.app)} · {entry.app.visibility==="public"?"Can be shared":"By invitation only"}</small>{#if entry.link}<small>Open at {readLink(entry.link)?.path}</small>{/if}<small>{matches?"Installed":entry.source==="copy"?"Independent copy":entry.source==="hosted"?"Hosted app":entry.binding?"Uses the sender’s server":"Uses shared files"} · Unsigned</small></div>
                       {#if !audienceMatches(entry,m.author,inbox.ownDevices,current.kind==="group")}
                         <small>Ask the creator to invite your fleet directly.</small>
                       {:else}<button class="btn small" onclick={()=>{
@@ -760,6 +760,9 @@
   .invitation { display:flex; align-items:center; flex-wrap:wrap; gap:.75em; padding:.3em; white-space:normal; max-width:22em; }
   .invitation div { flex:1 1 8em; }
   .invitation small { display:block; margin-top:.25em; line-height:1.35; }
+  .app-invite { gap:.65em; padding:.55em; overflow-wrap:anywhere; }
+  .app-invite button { flex:1 0 100%; justify-content:center; min-height:2.65em; }
+  .app-invite strong { font-size:1.08em; }
   .invitation button { color:var(--ink); background:var(--surface-2); min-width:4.6em; }
 
   section{position:relative}

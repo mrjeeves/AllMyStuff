@@ -13,12 +13,14 @@
   import GrantDuration from "../settings/GrantDuration.svelte";
   let {
     record,
+    serverName,
     rows = $bindable(),
     required,
     remember,
     blocked = false,
   }: {
     record: Installation;
+    serverName?: string;
     rows: ReviewRow[];
     required?: Permission;
     remember: boolean;
@@ -37,14 +39,16 @@
       (row.permission === "service.use" && (!!record.app.client?.server || !!record.app.setup)) ||
       (row.permission === "binary.launch" && !offersBrowser(record))}
     <div class="row">
-      <div class="title">
-        <strong>{label}</strong>
-        <small class:required={essential}>{essential ? "Required" : "Optional"}</small>
+      <div class="request">
+        <div class="title">
+          <strong>{row.permission === "service.use" && serverName ? "Connect to " + serverName : label}</strong>
+          <small class:required={essential}>{essential ? "Required" : "Optional"}</small>
+        </div>
+        <p>
+          {#if identifying(row.permission)}<q>{permissionReason(record, row.permission, hostLabel)}</q
+            >{:else}{permissionReason(record, row.permission, hostLabel)}{/if}
+        </p>
       </div>
-      <p>
-        {#if identifying(row.permission)}<q>{permissionReason(record, row.permission, hostLabel)}</q
-          >{:else}{permissionReason(record, row.permission, hostLabel)}{/if}
-      </p>
       {#if blocked}
         <small>Blocked by device policy</small>
       {:else}
@@ -92,6 +96,7 @@
     line-height: 1.4;
   }
   section {
+    container: permissions / inline-size;
     background: var(--bg);
     border: 1px solid var(--line);
     border-radius: 1rem;
@@ -99,6 +104,10 @@
   }
   .row {
     padding: 0.78em 1em;
+    display: grid;
+    align-items: center;
+    gap: 0.55rem;
+    overflow-wrap: anywhere;
   }
   .row + .row {
     border-top: 1px solid var(--line-strong);
@@ -111,7 +120,7 @@
     color: var(--accent-ink);
   }
   .row p {
-    margin: 0.3em 0 0.7em;
+    margin: 0.2em 0 0;
   }
   .controls {
     flex-wrap: wrap;
@@ -157,16 +166,46 @@
     outline: 2px solid var(--accent-ink);
   }
 
-  @media (max-width: 480px) {
+  @container permissions (min-width:31rem) {
+    .row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 1rem;
+    }
+    .title {
+      justify-content: start;
+      gap: 0.5em;
+      flex-wrap: wrap;
+    }
+    .title strong {
+      font-size: 1em;
+    }
+    .title small {
+      font-size: 0.83em;
+    }
+    .controls {
+      font-size: 0.9em;
+      flex-wrap: nowrap;
+    }
+    .controls :global(select) {
+      padding: 0.65em 0.35em;
+      field-sizing: content;
+      min-width: 7.6em;
+      max-width: 10.5em;
+    }
+    .options button {
+      padding: 0.45em 0.65em;
+    }
+  }
+  @container permissions (max-width: 27em) {
     .row {
       padding: 0.62rem;
     }
     .options button {
-      padding: 0.4em 0.42em;
+      padding: 0.4em 0.38em;
       flex: 1 0 auto;
     }
     .controls {
-      font-size: 0.9rem;
+      font-size: 0.92em;
       gap: 0.4em;
     }
     .options {
@@ -175,10 +214,10 @@
     .controls :global(select) {
       padding: 0.52em 0.24em;
       field-sizing: content;
-      min-width: 6.6em;
+      min-width: 6.3em;
     }
   }
-  @media (max-width: 349px) {
+  @container permissions (max-width: 275px) {
     .controls :global(select) {
       max-width: none;
       width: 100%;

@@ -13,6 +13,7 @@
   import { permissions } from "../../app-permissions.svelte";
   import {
     appRequests,
+    durations,
     servicePermission,
     drivePermission,
     requiredAccess,
@@ -86,11 +87,20 @@
   let screen = $state<"Manage apps" | "Create app" | "Install app" | "Share app">("Manage apps");
   const creating = $derived(screen === "Create app");
   let session = $state(0);
+  let step = $state<1 | 2>(1);
+  let heading: HTMLHeadingElement;
+  async function showStep(next: 1 | 2 = step) {
+    step = next;
+    await tick();
+    dialog?.scrollTo(0, 0);
+    heading?.focus({ preventScroll: true });
+  }
   let selected = $state(""),
     problem = $state("");
   let incoming = $state.raw<Installation>(),
     busy = $state(false),
     confirmRemove = $state(false);
+  const activeStep = $derived(incoming ? 3 : step);
   let server = $state("");
   let folderKey = $state(""),
     thread = $state("");
@@ -215,6 +225,18 @@
   const policy = $derived(permissions.preferences.mode);
   const stale = $derived(context !== currentContext);
   const required = $derived(incoming && requiredAccess(incoming, !!app.fleetNetworkId));
+  let accessHeading = $state<HTMLDivElement>();
+  const accessSummary = $derived.by(() => {
+    if (policy === "block") return "Access blocked on this device";
+    const grants = rows.filter((r) => r.answer === "Allow");
+    if (!grants.length) return "No access on this device";
+    const count = grants.length + " of " + rows.length + " allowed";
+    const first = grants[0].duration;
+    if (!grants.every((r) => r.duration === first)) return count + " · Mixed durations";
+    return (
+      count + " · " + (first === null ? "This session only" : durations.find(([months]) => months === first)?.[1])
+    );
+  });
   const sessionOnly = $derived(rows.some((r) => r.duration === null && r.answer !== "Later"));
   const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
   const launchAfterInstall = $derived(openAfter || sessionOnly);
@@ -248,6 +270,7 @@
   );
   async function show(next: typeof screen) {
     session++;
+    step = 1;
     thread = folderKey = "";
     installedInstance = "";
     rows = [];
@@ -262,6 +285,7 @@
     server = "";
     await tick();
     dialog?.showModal();
+    if (creating || incoming) void showStep();
   }
   function review({ link: destination, audience: _audience, ...entry }: AppReview) {
     if (pendingLink && (!readLink(pendingLink, entry.app) || (destination && destination !== pendingLink)))
@@ -282,7 +306,7 @@
       !creating && (!!entry.app.setup || canChooseProgram || !offersBinary(entry) || offersBrowser(entry));
     context = currentContext;
     problem = "";
-    dialog?.scrollTo(0, 0);
+    void showStep();
   }
   async function commit(change: () => Promise<void>) {
     if (busy) return;
@@ -297,7 +321,7 @@
       busy = false;
     }
   }
-  async function confirmApp(entry: Installation) {
+  async function confirmApp(entry: Installation, shareNext = false) {
     if (stale || busy) return;
     const open = launchAfterInstall,
       here = sessionOnly || deferred;
@@ -330,6 +354,12 @@
       if (mapOnOpen) appOptions.set(mapKey(record), "map", true);
       if (mountOnOpen) appOptions.set(mapKey(record), "mount", true);
       library.reveal = memberKey(record);
+      if (shareNext && creating && !open && mayShare(record)) {
+        incoming = undefined;
+        screen = "Share app";
+        choose(record);
+        return;
+      }
       dialog.close();
       if (!open) return;
       if (here) {
@@ -377,12 +407,13 @@
     delivery = undefined;
     confirmRemove = false;
     route = itemId = problem = server = "";
+    void showStep();
   }
   function share(type: Share) {
     if (!record || !mayShare(record) || (forwarding ? type !== forwarding : type !== "copy" && !ownedBinding))
       return;
     delivery = type;
-    dialog?.scrollTo(0, 0);
+    void showStep();
     problem = "";
   }
   function reviewSharing(resource: "folder" | "service") {
@@ -472,13 +503,30 @@
   }}
 >
   <div class="head">
-    <h2>{delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}</h2>
+    <h2 bind:this={heading} tabindex="-1">
+      {delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}{#if creating}<span
+          class="sr-only"
+        >
+          · Step {activeStep} of 3</span
+        >{/if}
+    </h2>
     <button class="btn small" aria-label="Close" disabled={busy} onclick={() => dialog?.close()}>×</button>
   </div>
+  {#if creating}
+    <ol class="steps" aria-label="Create app progress">
+      {#each ["Basics", "Setup", "Review"] as title, i}
+        <li aria-current={activeStep === i + 1 ? "step" : undefined} class:done={activeStep > i + 1}>
+          <span aria-hidden="true">{activeStep > i + 1 ? "✓" : i + 1}</span>{title}
+        </li>
+      {/each}
+    </ol>
+  {/if}
   {#if creating || screen === "Install app"}
     {#key session}
       {#if creating}
         <CreateApp
+          basics={step === 1}
+          changeStep={showStep}
           initialService={target}
           {servers}
           installed={library.installed}
@@ -518,7 +566,7 @@
                 : def.view === "room"
                   ? "Chat room"
                   : def.view === "service"
-                    ? "Service client"
+                    ? "Service connection"
                     : app.fleetNetworkId
                       ? "Shared checklist"
                       : "Checklist"} · {def.desktop === "window"
@@ -526,8 +574,10 @@
                 : "Main window when open"}</small
             >
           {:else}
-            <small>{def.id} · v{def.version}</small>
-            <small>{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned definition"}</small>
+            <small
+              >{def.publisher ? def.publisher + " · Unverified publisher" : "Unsigned app"} · Only install if you trust
+              the sender.</small
+            >
           {/if}
         </div>
       </div>
@@ -536,8 +586,11 @@
         >
           {def.description}
         </p>{/if}
-      {#if def.client && !creating}
-        <p class="description">{clientTitle(def.client)} {def.client.url ?? ""}</p>
+      {#if def.client?.url}<p class="destination"><Icon name="sites" size={17} />{def.client.url}</p>{/if}
+      {#if def.client?.program && offersBinary(incoming)}
+        <p class="description">
+          Requires <strong>{def.client.program}</strong> on your computer. It runs with your account’s access.
+        </p>
       {/if}
       {#if link}<p class="destination">
           <Icon name="rooms" size={16} /> Open at <strong>{readLink(link)?.path}</strong>
@@ -555,15 +608,9 @@
             : "Go back and review the app again."}
         </p>
       {:else}
-        {#if !creating && (def.client || incoming.binding || usesServer(def) || required)}
+        {#if !creating && issues.length}
           <div class="readiness" role="status">
-            <strong
-              >{issues.length
-                ? "Needs setup"
-                : connect && mappable
-                  ? "Will connect when opened"
-                  : "Ready to open"}</strong
-            >
+            <strong>Next steps</strong>
             {#each issues as issue}<small>{issue}</small>{/each}
           </div>
         {/if}
@@ -574,23 +621,15 @@
           <div class="included">
             <strong
               >{def.setup.launch === "manual"
-                ? "Open manually"
+                ? "Open the program yourself after setup"
                 : def.setup.launch === "link"
-                  ? "Open companion"
+                  ? "Open a companion app after setup"
                   : def.setup.launch === "service"
-                    ? "Ask the service"
-                    : "Prepare before launch"}</strong
+                    ? "The server will suggest how to open the app"
+                    : "Before the app opens"}</strong
             >
-            {#if incoming.attachments}
-              <small
-                >{[
-                  resolveAppService(incoming, resources)?.title,
-                  ...def.setup.services.map((s) => s.name),
-                  ...def.setup.drives.map((d) => d.name),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}</small
-              >
+            {#if (incoming.attachments || incoming.binding) && !def.setup.instructions}
+              <small>AMS checks your connections first.</small>
             {/if}
             {#if def.setup.instructions}<small>{def.setup.instructions}</small>{/if}
             {#if def.setup.link}<small>{def.setup.link}</small>{/if}
@@ -599,33 +638,53 @@
               >{/if}
             {#if def.setup.apps.length}
               <h4>Companion apps</h4>
+              <small
+                >{creating
+                  ? "Required apps install with your app. Recipients choose the optional ones."
+                  : "Checked apps install together. Each has its own permissions."}</small
+              >
               {#each def.setup.apps as c}
                 {@const state = companionState(library.installed, c.app)}
-                <label class="check launch">
+                <label class="companion">
                   {#if c.optional && state === "missing"}
-                    <input type="checkbox" bind:group={companions} value={c.app.id} disabled={busy} />
-                  {:else}<input type="checkbox" checked={!c.optional || state === "installed"} disabled />{/if}
-                  {c.app.name} · {c.optional ? "Optional" : "Required"}
+                    <input
+                      type="checkbox"
+                      aria-label={c.app.name + " · Optional"}
+                      bind:group={companions}
+                      value={c.app.id}
+                      disabled={busy}
+                    />
+                  {:else}<input
+                      type="checkbox"
+                      aria-label={c.app.name + (c.optional ? " · Optional" : " · Required")}
+                      checked={!c.optional || state === "installed"}
+                      disabled
+                    />{/if}
+                  <AppIcon id={appIcon(c.app)} size={30} />
+                  <span
+                    >{c.app.name}<small
+                      >{c.app.client?.url ??
+                        c.app.client?.program ??
+                        c.app.signal ??
+                        (c.app.view === "room" ? "Chat room" : "Checklist")}</small
+                    ></span
+                  >
+                  <small
+                    >{state === "installed" && !creating
+                      ? "Installed"
+                      : state === "conflict"
+                        ? "Different version"
+                        : c.optional
+                          ? "Optional"
+                          : "Required"}</small
+                  >
                 </label>
-                <small
-                  >{state === "installed"
-                    ? "Already installed"
-                    : state === "conflict"
-                      ? "Different definition installed"
-                      : "Install with this app"} · {c.app.id} · v{c.app.version}</small
-                >
-                <small
-                  >{c.app.client?.url ??
-                    c.app.client?.program ??
-                    c.app.signal ??
-                    (c.app.view === "room" ? "Chat room" : "Checklist")} · Separate permissions</small
-                >
               {/each}
             {/if}
           </div>
         {/if}
         {#if rows.length}
-          <div class="access-heading">
+          <div class="access-heading" bind:this={accessHeading} tabindex="-1">
             <Icon name="shield" size={16} /><strong>Access on this device</strong>
             {#if creating && shared.length === 2 && policy !== "block" && !shared.every((r) => r.answer === "Allow")}
               <button
@@ -637,9 +696,13 @@
               >
             {/if}
           </div>
+          {#if creating}<small class="local-note"
+              >These choices apply only here. People you invite choose their own access.</small
+            >{/if}
           <fieldset disabled={busy}>
             <AppPermissionFields
               record={incoming}
+              serverName={resolveAppService(incoming, resources)?.title}
               bind:rows
               {required}
               remember={policy === "ask"}
@@ -647,41 +710,50 @@
             />
           </fieldset>
         {/if}
-        {#if canMap}
-          <label class="check launch"
-            ><input type="checkbox" disabled={busy} bind:checked={connect} />
-            {incoming.attachments?.services.length
-              ? "Map services when opening"
-              : "Map service when opening"}</label
+        <div class="opening">
+          {#if canMap}
+            <label class="check launch"
+              ><input type="checkbox" disabled={busy} bind:checked={connect} />
+              {incoming.attachments?.services.length
+                ? "Map services when opening"
+                : "Map service when opening"}</label
+            >
+          {/if}
+          {#if canMount}
+            <label class="check launch"
+              ><input type="checkbox" disabled={busy} bind:checked={mount} /> Map drives when opening</label
+            >
+          {/if}
+          <AppHelp
+            label="opening this app"
+            tip={sessionOnly
+              ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
+              : "Open the app right away. Leave this off to save the app and your access choices for later."}
           >
-          <small>Other programs can use mapped ports. Disconnect in Services.</small>
-        {/if}
-        {#if canMount}
-          <label class="check launch"
-            ><input type="checkbox" disabled={busy} bind:checked={mount} /> Map drives when opening</label
+            <label class="check launch">
+              <input
+                type="checkbox"
+                checked={launchAfterInstall}
+                disabled={sessionOnly || busy}
+                onchange={(e) => (openAfter = e.currentTarget.checked)}
+              />
+              {sessionOnly
+                ? "Open here for this session"
+                : creating
+                  ? "Open after creating"
+                  : "Open after installing"}
+            </label></AppHelp
           >
-          <small>Other programs can use these drives. Disconnect in Files &amp; drives.</small>
+        </div>
+        {#if (canMap && connect) || (canMount && mount)}
+          <small
+            >Other programs can use these connections. Disconnect in {canMap && connect
+              ? canMount && mount
+                ? "Services or Files & drives"
+                : "Services"
+              : "Files & drives"}.</small
+          >
         {/if}
-        <AppHelp
-          label="opening this app"
-          tip={sessionOnly
-            ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
-            : "Open the app right away. Leave this off to save the app and your access choices for later."}
-        >
-          <label class="check launch">
-            <input
-              type="checkbox"
-              checked={launchAfterInstall}
-              disabled={sessionOnly || busy}
-              onchange={(e) => (openAfter = e.currentTarget.checked)}
-            />
-            {sessionOnly
-              ? "Open here for this session"
-              : creating
-                ? "Open after creating"
-                : "Open after installing"}
-          </label></AppHelp
-        >
         <small class="scope"
           >{app.fleetNetworkId
             ? "The app syncs to your fleet. Access choices stay on this device."
@@ -691,6 +763,10 @@
         >
         <details class="limits">
           <summary>App details & privacy</summary>
+          <small>{def.id} · v{def.version}</small>
+          {#each def.setup?.apps ?? [] as c}
+            <small>{c.app.name} · {c.app.id} · v{c.app.version}</small>
+          {/each}
           <small
             >{def.desktop === "window" ? "Separate desktop window" : "Main window when open"} · {def.view ===
             "checklist"
@@ -713,13 +789,30 @@
       {/if}
       <div class="install-actions">
         {#if problem}<p role="alert">{problem}</p>{/if}
+        {#if rows.length && !duplicate && !stale && !creating}
+          <button
+            class="jump"
+            disabled={busy}
+            onclick={() => {
+              accessHeading?.focus({ preventScroll: true });
+              accessHeading?.scrollIntoView({ block: "start" });
+            }}
+          >
+            <Icon name="shield" size={16} /><span aria-live="polite">{accessSummary}</span><strong
+              >Review<span class="access-word">{" access"}</span></strong
+            >
+          </button>
+        {/if}
         <div class="actions">
           <button
             class="btn"
             disabled={busy}
             onclick={() => {
               if (installedInstance || chatDialog?.filter === "install") dialog?.close();
-              else incoming = undefined;
+              else {
+                incoming = undefined;
+                void showStep();
+              }
               problem = "";
             }}>{installedInstance ? "Close" : chatDialog?.filter === "install" ? "Cancel" : "Back"}</button
           >
@@ -746,8 +839,15 @@
               }}>Manage existing app</button
             >
           {:else if !stale}
+            {#if creating && !launchAfterInstall && !installedInstance}
+              <button
+                class="btn share-next"
+                disabled={busy || !library.ready}
+                onclick={() => confirmApp(incoming!, true)}>Create & share</button
+              >
+            {/if}
             <button class="btn primary" disabled={busy || !library.ready} onclick={() => confirmApp(incoming!)}
-              >{confirmLabel(incoming)}</button
+              >{busy ? "Saving…" : confirmLabel(incoming)}</button
             >
           {/if}
         </div>
@@ -794,10 +894,14 @@
           >
         </div>
       </div>
-      <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
       {#if screen === "Share app"}
-        <details class="limits"><summary>App details & privacy</summary>{@render access(record)}</details>
+        <details class="limits">
+          <summary>App details & privacy</summary><small
+            >{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</small
+          >{@render access(record)}
+        </details>
       {:else}
+        <p>{def.id} · v{def.version} · {def.client ? clientTitle(def.client) : def.view}</p>
         {@render access(record)}
       {/if}
     {/if}
@@ -812,40 +916,48 @@
           ></button
         >
       {:else if !delivery}
+        <h3 class="prompt">What should they get?</h3>
         {#if ownedBinding}
           {#if record.binding && (!def.client || offersBrowser(record))}<button
               class="choice"
               onclick={() => share("hosted")}
-              ><Icon name="sites" /><span>Use mine<small>Use the service through AMS.</small></span></button
+              ><Icon name="sites" /><span
+                >Use my hosted app<small>Open the service through AMS without a desktop program.</small></span
+              ></button
             >
           {/if}<button class="choice" onclick={() => share("client")}
-            ><Icon name="device" /><span
-              >{record.binding ? "Install the client, use my server" : "Install with my folder"}<small
+            ><Icon name="devices" /><span
+              >{record.binding ? "Connect to my server" : "Use my shared connections"}<small
                 >{record.binding
-                  ? "Keep the server and data on your device."
-                  : "Choose a chat to review folder access."}</small
+                  ? "They install the app and connect to your setup. You control access."
+                  : "They install the app with your services or shared files."}</small
               ></span
             ></button
           >
         {/if}
         <button class="choice" onclick={() => share("copy")}
           ><Icon name="copy" /><span
-            >Install a copy<small>Definition only. No saved content or server grants.</small></span
+            >Send a separate copy<small
+              >They get the app setup without your connections, files or saved content.</small
+            ></span
           ></button
         >
       {:else}
         <fieldset disabled={busy}>
-          <p>
-            {forwarding
-              ? "Forward public invitation"
-              : delivery === "copy"
-                ? "Independent copy"
-                : delivery === "hosted"
-                  ? "Use my hosted app"
-                  : record.binding
-                    ? "Install the client, use my server"
-                    : "Install with my folder"}
-          </p>
+          <div class="delivery-kind">
+            <AppIcon id={appIcon(def)} size={36} />
+            <div>
+              {visibilityLabel(def)} · {forwarding
+                ? "Forward public invitation"
+                : delivery === "copy"
+                  ? "Independent copy"
+                  : delivery === "hosted"
+                    ? "Use my hosted app"
+                    : record.binding
+                      ? "Connect to my server"
+                      : "Use my shared connections"}
+            </div>
+          </div>
           {#if def.client?.routes}
             <div class="route">
               <label
@@ -884,7 +996,7 @@
                 >
               {/if}
               {#if !forwarding && invitation?.binding}
-                <button class="btn small" onclick={() => reviewSharing("service")}>Review Sharing</button>
+                <button class="btn small" onclick={() => reviewSharing("service")}>Manage service access</button>
               {/if}
               {#if !forwarding && invitation.folder}
                 <button class="btn small" onclick={() => reviewSharing("folder")}>Review folder share</button>
@@ -1041,16 +1153,152 @@
   .delivering .actions {
     margin-top: 0.75em;
   }
-  .delivering fieldset > p {
-    margin: 0.7em 0 0;
+  .delivery-kind {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+    margin: 0.85em 0;
   }
-  dialog.creating {
+  .prompt {
+    font-size: 1em;
+    margin: 1.35em 0 0.45em;
+  }
+  .prompt ~ .choice {
+    border: 1px solid var(--line);
+    border-radius: 0.85em;
+    margin-top: 0.5em;
+    cursor: pointer;
+  }
+  .prompt ~ .choice:hover {
+    border-color: var(--accent-ink);
+  }
+  .choice span {
+    font-weight: 600;
+  }
+  .choice small {
+    font-weight: 400;
+    margin-top: 0.18em;
+  }
+  h2:focus {
+    outline: none;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .steps {
+    display: flex;
+    gap: 0.7em;
+    padding: 0;
+    list-style: none;
+    margin: 0 0 1.2rem;
+    font-size: 0.91em;
+    font-weight: 600;
+    color: var(--ink-soft);
+  }
+  .steps li,
+  .steps span {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+  }
+  .steps li:not(:first-child) {
+    flex: 1;
+  }
+  .steps li:not(:first-child)::before {
+    content: "";
+    height: 1px;
+    background: var(--line-strong);
+    flex: 1;
+  }
+  .steps span {
+    justify-content: center;
+    width: 1.8em;
+    height: 1.8em;
+    background: var(--bg);
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+  }
+  .steps [aria-current],
+  .steps .done span {
+    color: var(--accent-ink);
+  }
+  .steps [aria-current] span {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    border-color: var(--accent);
+  }
+  .companion {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.65rem;
+    margin: 0.6em 0 0;
+  }
+  .companion > small {
+    max-width: 7em;
+  }
+  .companion input {
+    accent-color: var(--accent);
+  }
+  .opening {
+    margin: 0.65em 0;
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 1em;
+  }
+  .opening .check.launch {
+    margin: 0.28em 0;
+  }
+  .opening > :global(div) {
+    align-self: center;
+  }
+  @media (max-width: 450px) {
+    .steps {
+      gap: 0.35em;
+      font-size: 0.83em;
+    }
+    .steps li {
+      gap: 0.32em;
+    }
+    .review .actions .btn {
+      font-size: 0.9em;
+      padding-inline: 0.7em;
+      min-height: 40px;
+    }
+    .review .actions:has(.share-next) {
+      gap: 0.28em;
+    }
+    .companion {
+      gap: 0.4rem;
+    }
+  }
+  dialog.creating,
+  dialog.review {
     width: min(44rem, 94vw);
+    max-height: 94dvh;
+    padding-bottom: 0;
+    scroll-padding-bottom: 5rem;
+    overscroll-behavior: contain;
+  }
+  .creating .head {
+    margin-bottom: 0.8em;
   }
   dialog.review {
     padding: 1.1rem 1.2rem 0;
     max-height: 94dvh;
     overscroll-behavior: contain;
+  }
+  @media (max-width: 360px) {
+    .review .actions:has(.share-next) {
+      display: grid;
+      grid-template-columns: auto 1fr;
+    }
+    .share-next {
+      grid-area: 2/1/3/-1;
+    }
   }
   .review .head {
     margin-bottom: 0.85rem;
@@ -1096,7 +1344,9 @@
     margin: 0.5em 0;
   }
   .readiness {
-    margin: 0.55em 0;
+    margin: 0.65em 0;
+    border-left: 3px solid var(--accent);
+    padding-left: 0.7em;
     font-size: 0.94em;
   }
   .access-heading button {
@@ -1117,6 +1367,65 @@
     min-width: 0;
     border: none;
   }
+  .jump {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.45em;
+    flex-wrap: wrap;
+    font: inherit;
+    font-size: 0.92em;
+    cursor: pointer;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    text-align: left;
+    min-height: 2.6em;
+    padding: 0 0 0.52em;
+  }
+  .jump strong {
+    margin-left: auto;
+    color: var(--accent-ink);
+  }
+  @media (max-width: 480px) {
+    .jump {
+      font-size: 0.88em;
+      gap: 0.35em;
+      flex-wrap: nowrap;
+      min-height: 2.7rem;
+      padding: 0;
+    }
+    .jump strong {
+      flex: none;
+    }
+    .access-word {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .review .install-actions:has(.jump) {
+      padding-top: 0;
+    }
+    .review .identity small,
+    .review .included small,
+    .review .scope {
+      font-size: 0.88em;
+    }
+  }
+  .jump:hover strong {
+    text-decoration: underline;
+  }
+  .local-note {
+    margin-bottom: 0.65em;
+  }
+  .access-heading {
+    scroll-margin-top: 1em;
+  }
+  .review:has(.jump) {
+    scroll-padding-bottom: 7rem;
+  }
   .scope,
   .limits {
     margin-top: 0.6em;
@@ -1132,13 +1441,19 @@
     margin-top: 0.6em;
   }
   .install-actions {
+    border-top: 1px solid var(--line);
+    margin-top: 0.8em;
+    z-index: 1;
     position: sticky;
     bottom: 0;
     background: var(--surface);
     padding: 0.6rem 0 1rem;
   }
   .install-actions .actions {
-    justify-content: space-between;
+    justify-content: flex-end;
+  }
+  .install-actions .actions .btn:first-child {
+    margin-right: auto;
   }
   .check.launch {
     margin: 0.8rem 0 0.2rem;
@@ -1184,6 +1499,9 @@
     display: flex;
     align-items: center;
     gap: 0.6em;
+  }
+  .btn + .identity {
+    margin-top: 1em;
   }
   .identity {
     gap: 1em;

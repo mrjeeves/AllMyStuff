@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import type { Item } from "./catalog";
   import { app, canonicalNodeId } from "../../store.svelte";
   import { canBundle, type Visibility, type Installation, type Setup, type Attachments } from "../../fleet-apps";
@@ -106,10 +107,17 @@
     <label class="check"><input type="checkbox" bind:checked={enabled} /> Prepare connections before launch</label
     >
   </AppHelp>
+  {#if !enabled}<small>Connect more services, map drives or include other apps.</small>{/if}
   {#if enabled}
+    <small>AMS waits for required items. You can skip optional ones.</small>
     {#each groups as group}
       <div class="bar">
-        <strong>{group.title}</strong>
+        <strong
+          ><Icon
+            name={group.label === "service" ? "sites" : group.label === "drive" ? "files" : "apps"}
+            size={17}
+          />{group.title}</strong
+        >
         <button
           type="button"
           class="btn small"
@@ -119,10 +127,10 @@
       </div>
       {#if !group.options.length}<small
           >{group.label === "service"
-            ? "Expose another service in Services."
+            ? "Add another service in Services."
             : group.label === "drive"
               ? "Share a folder in Files & drives."
-              : "Install a standalone app to include its definition."}</small
+              : "Install a standalone app first."}</small
         >{/if}
       {#each group.list as choice, i}
         <div class="item">
@@ -156,10 +164,10 @@
     >
       <label
         >After setup<select bind:value={launch}>
-          <option value="client">Open the selected client</option>
+          <option value="client">Open the program or website</option>
           <option value="manual">Let the user open the program</option>
           <option value="link">Open a companion app link</option>
-          {#if connected}<option value="service">Ask the primary service</option>{/if}
+          {#if connected}<option value="service">Let the main service suggest what to open</option>{/if}
         </select></label
       >
     </AppHelp>
@@ -249,6 +257,9 @@
     width: 2.4rem;
   }
   .bar strong {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
     font-size: 1em;
     color: var(--ink);
   }

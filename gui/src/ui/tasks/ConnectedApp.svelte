@@ -319,7 +319,7 @@
       <section>
         {#if offersBrowser(record) && offersBinary(record) && desktop}
           <div class="buttons">
-            {#each ["Browser", "Native client"] as name, i}
+            {#each ["Website", "Desktop program"] as name, i}
               <button
                 class="btn small"
                 aria-pressed={native === !!i}
@@ -337,10 +337,14 @@
           {#if !desktop}<p>Open {client.program} yourself, or use desktop AMS to choose and launch it.</p>
           {:else if !allowed}<p>Local program access is off.</p>
           {:else}
-            <p>Choose a trusted program on this computer. It runs with your account’s access.</p>
+            <p>
+              {program
+                ? "Check the file below before you launch. It runs with your account’s access."
+                : "Choose your installed copy of " + client.program + ". AMS will remember it on this computer."}
+            </p>
             {#if program}<code>{program.path}</code>{/if}
             <div class="buttons">
-              <button class="btn" disabled={busy} onclick={() => local("choose")}
+              <button class="btn" class:primary={!program} disabled={busy} onclick={() => local("choose")}
                 >{program ? "Change program" : "Choose program"}</button
               >
               {#if program}

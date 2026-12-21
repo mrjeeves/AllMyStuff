@@ -237,15 +237,8 @@ export function permissionReason(
   const slot = attachment(record, p);
   if (slot)
     return "site" in slot.ref
-      ? hostLabel(slot.ref.host) +
-          " · port " +
-          slot.ref.site.slice(4) +
-          ". Allow a local connection when this app opens."
-      : "Map “" +
-          slot.ref.id +
-          "” from " +
-          hostLabel(slot.ref.host) +
-          " when opening. Other programs can use this drive. Disconnect it in Files.";
+      ? hostLabel(slot.ref.host) + " · port " + slot.ref.site.slice(4) + ". Connect when you open the app."
+      : "Map “" + slot.ref.id + "” from " + hostLabel(slot.ref.host) + ". Other programs can use this drive.";
   switch (p) {
     default:
       return "This connection is unavailable.";
@@ -265,9 +258,7 @@ export function permissionReason(
       );
     case "binary.launch":
       return (
-        "Choose your own installed copy of " +
-        def.client?.program +
-        ". This runs outside AMS with your account’s normal access. No program is included."
+        "Choose " + def.client?.program + " on this computer. It runs outside AMS with your account’s access."
       );
     case "folder.use":
       return (
@@ -283,7 +274,7 @@ export function permissionReason(
         hostLabel(record.binding?.host ?? "") +
         " on port " +
         record.binding?.site.slice(4) +
-        ". AMS checks the host’s grant before connecting."
+        ". The host must allow access."
       );
   }
 }

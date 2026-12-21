@@ -37,6 +37,10 @@
 </script>
 
 {#if !reviewing}
+  <p>
+    Got an app in Chat? Choose <strong>Review app</strong> in the message. For a file or a copied invitation, start
+    here.
+  </p>
   <label class="file">
     <input
       type="file"
@@ -52,7 +56,7 @@
   <label
     >Or paste an invitation
     <textarea
-      placeholder="Paste an invitation or app definition"
+      placeholder="Paste the invitation you copied"
       bind:value={text}
       oninput={() => (problem = "")}
       rows="4"
@@ -69,6 +73,10 @@
 {/if}
 
 <style>
+  p {
+    line-height: 1.5;
+    color: var(--ink-soft);
+  }
   label {
     display: grid;
     gap: 0.55em;

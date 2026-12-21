@@ -94,26 +94,37 @@
 </script>
 
 <div class="preparation">
-  <div class="summary">
+  <div class="summary" role="status">
     <strong>{ready ? "Ready to launch" : "Preparing " + record.app.name}</strong><small
-      >{done} of {count} required</small
+      >{count ? done + " of " + count + " required items ready" : "No required connections"}</small
     >
   </div>
   <progress value={done || (!count ? 1 : 0)} max={count || 1} aria-label="Required connections"></progress>
-  {#each steps as step}
-    <div class="step">
-      <span class:ok={step.ready} aria-hidden="true">{step.ready ? "✓" : step.optional ? "–" : "○"}</span>
-      <div>
-        <strong>{step.name}</strong>{#if step.optional}<small>Optional</small>{/if}
-        {#if step.detail}<small>{step.detail}</small>{/if}
-      </div>
-      {#if step.action === "install"}
-        <button class="btn small" disabled={busy} onclick={() => run(() => install(step.index!))}
-          >Install {step.name}</button
-        >
-      {:else}<small class:ok={step.ready}>{step.status}</small>{/if}
-    </div>
-  {/each}
+  {#if ready && setup.instructions}<p>{setup.instructions}</p>{/if}
+  {#if steps.length}
+    <details open={!ready}>
+      <summary
+        >{ready
+          ? "Connections and apps"
+          : "Setup progress"}{#if ready && steps.some((s) => s.optional && !s.ready)}
+          · Optional items available{/if}</summary
+      >
+      {#each steps as step}
+        <div class="step">
+          <span class:ok={step.ready} aria-hidden="true">{step.ready ? "✓" : step.optional ? "–" : "○"}</span>
+          <div>
+            <strong>{step.name}</strong>{#if step.optional}<small>Optional</small>{/if}
+            {#if step.detail}<small>{step.detail}</small>{/if}
+          </div>
+          {#if step.action === "install"}
+            <button class="btn small" disabled={busy} onclick={() => run(() => install(step.index!))}
+              >Install {step.name}</button
+            >
+          {:else}<small class:ok={step.ready}>{step.status}</small>{/if}
+        </div>
+      {/each}
+    </details>
+  {/if}
   {#if steps.some((s) => s.action === "map" || s.action === "mount")}
     <button
       class="btn"
@@ -122,7 +133,6 @@
       >Connect approved resources</button
     >
   {/if}
-  {#if ready && setup.instructions}<p>{setup.instructions}</p>{/if}
   {#if ready && setup.launch === "service" && !suggestion}
     <button class="btn primary" disabled={busy} onclick={() => run(recommend)}>Check launch method</button>
     <button class="btn" onclick={() => (suggestion = "manual")} disabled={busy}>Open manually</button>
@@ -154,6 +164,22 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.65em;
+  }
+  .summary {
+    flex-wrap: wrap;
+  }
+  .summary small {
+    color: var(--ink-soft);
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--accent-ink);
+    padding: 0.6em 0;
+  }
+  p {
+    line-height: 1.5;
+    margin: 0.3em 0 0.5em;
   }
   .summary strong {
     font-size: 1.12em;

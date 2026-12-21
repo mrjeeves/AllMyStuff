@@ -209,8 +209,9 @@ export const offersBrowser = (record: Installation) =>
   record.app.client?.kind === "browser" || !!record.app.client?.alternative;
 export const offersBinary = (record: Installation) => record.source !== "hosted" && !!record.app.client?.program;
 export function clientTitle(client: Client) {
-  const name = client.kind === "browser" ? "Browser" : "Binary";
-  return client.server ? (client.alternative ? "Browser or binary" : name) + " client + binary server" : name;
+  if (client.alternative) return "Website or desktop program with a server";
+  if (client.kind === "browser") return client.server ? "Web app on a server" : "Website";
+  return client.server ? "Desktop program with a server" : "Desktop program";
 }
 const routePattern = /^[a-z][a-z0-9_-]{0,31}$/;
 function readClient(value: unknown): Client {

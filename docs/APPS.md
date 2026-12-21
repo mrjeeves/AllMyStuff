@@ -61,17 +61,27 @@ If someone sent you an app in Chat, choose **Review app** in their message.
 For a file or copied invitation, use **Install app**. To make an app, choose
 **Create app**. On a phone the buttons read **Install**, **Create** and **Share**.
 
-1. In **Basics**, leave **Private** on to control invitations. Choose **Public**
-   only if you want others to pass the app on. Name the app, pick its icon
-   and choose what it opens. Choose **Continue**.
-2. In **Setup**, tell AMS where to find the site or program. For a more
-   involved setup, turn on **Prepare connections before launch**. Use
-   **Back** to change the app name or type.
-3. In **Review**, check what the app will do. Choose **Create app** to save
-   it for later or **Create & share** to pick a recipient. No invitation
-   goes out until you send it. Your own access choices stay on this device.
+Use **Next** and **Back** or choose any numbered step. Your draft stays
+in place. If Review needs a missing field, it takes you to that page.
 
-Watch the device summary beside **Continue** and **Review app**. Expand it
+1. **Basics** asks who can share the app. Keep **Private** to control
+   invitations. Choose **Public** only if others should pass it on. Name
+   the app, pick an icon and choose what it opens. Browser app is selected
+   by default. Checklists and chat rooms have a shorter **Setup** page.
+2. **Source** asks where it runs. Use **Web address** for a reachable
+   HTTPS site or **Fleet service** for an existing service. For a desktop
+   program, enter its display name and choose whether it uses a server.
+   Expand **Device requirements** for a computer restriction or hardware
+   the recipient should check. For a simple app, choose **Review now**.
+3. **Connect** adds extra services, drives and companion apps. Skip it
+   when the source works on its own.
+4. **Launch** sets what happens after setup, where the app opens, what
+   links it accepts from Chat and any optional name requests.
+5. **Review** lets you jump back to each section and check local access.
+   Review permissions again after editing. Choose **Create app** to save
+   it or **Create & share** to choose a recipient. Sending is separate.
+
+Watch the device summary beside **Next** and **Review app**. Expand it
 for the choices that affect phone access. **Review** shows the explanation
 again. For example, a desktop program or a required drive needs a computer.
 Making a drive optional lets a phone skip that drive. Only do this when the
@@ -79,7 +89,7 @@ app can actually run without it. A browser alternative needs a web service
 on the selected port. A database alone cannot serve a web client.
 
 **Check phone support** means the service still needs testing. For a private
-HTTP page, use the exact response header shown in Setup. After editing a
+HTTP page, use the exact response header shown in Source. After editing a
 Chat link ID, check the header again. A private HTTPS service, an external
 browser for a private service or a required extra port needs a native
 connection. See [phone options](PHONE-APPS.md). The builder checks the
@@ -90,16 +100,16 @@ does. Press Escape to dismiss an explanation.
 
 | What to choose | What to supply | What happens when opened |
 | --- | --- | --- |
-| Website | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
-| Desktop program | Display name of the local program | On each computer, choose the program and launch it explicitly |
-| Web app on a server | Existing web service in Services | Use the host or an active local mapping to open its web interface |
-| Desktop program with a server | Program name and existing service | Launch the chosen program with the resolved local endpoint |
+| Browser app → Web address | Public HTTPS address without credentials, port overrides, query or fragment | Review the address and open it in AMS or your browser |
+| Desktop program → Standalone | Display name of the local program | On each computer, choose the program and launch it explicitly |
+| Browser app → Fleet service | Existing web service in Services | Use the host or an active local mapping to open its web interface |
+| Desktop program → Fleet service | Program name and existing service | Launch the chosen program with the resolved local endpoint |
 
 For a server app, enable the second client if both understand the same
 service. Set a preference under **Settings → Apps** or switch in the app.
 You can also start from **Create app from service** in Services or the
 Apps button beside a shared folder in Files & drives. Use **Shared folder (optional)** for a Files shortcut.
-For automatic mapping, turn on **Prepare connections before launch** instead.
+For automatic mapping use **Connect → Folders to map**.
 
 Under **Folders to map**, choose **+ Add drive**. In the new row choose an
 existing share or, in desktop AMS, **Browse** this computer or an online
@@ -119,7 +129,7 @@ fill the saved slots. Add or remove slots and companions while creating
 the app. A template can also provide the complete interface.
 
 1. Pick **Shared checklist**, **Service connection** or **Chat room**.
-   Try a **Shared checklist**. Name it, choose **Continue**, then select **Use the main window when open**
+   Try a **Shared checklist**. Name it, choose **Next**, then select **Use the main window when open**
    if you want it beside the sidebar on desktop. **Optional name requests**
    defines which names the app can ask for. Each device decides what to allow.
    Choose **Review app**. In a fleet, allow **One private fleet mesh** to sync items.
@@ -146,15 +156,15 @@ original in the builder using the steps below. The example includes no
 device IDs, project data, credentials, executable or paths.
 
 1. Choose **Create**. Keep **Private**, name it *Resolve Studio* and select
-   **Desktop program with a server**. Choose **Continue**, select the
-   project database and enter *DaVinci Resolve* as the program name. Turn on **Prepare connections
-   before launch**. Add the render queue as a second service. Under
+   **Desktop program**. Choose **Next → Fleet service**, select the
+   project database and enter *DaVinci Resolve* as the program name.
+   In **Connect**, add the render queue as a second service. Under
    **Folders to map** add Source footage and Shared assets. To include
    a destination for renders, add another drive, browse the studio host
    and choose an empty Renders folder.
 2. Add a required Project notes checklist and an optional Studio Chat room.
    To offer them in Create, first add these standalone apps to your library.
-   Choose **Open the program or website** under **After setup**. Include instructions about which
+   In **Launch**, choose **Open the program or website** under **After setup**. Include instructions about which
    shared library to select and where to find media.
 3. Choose **Review app** and **Create & share**. Choose **Connect to my
    server** and select the recipient’s fleet chat. Check the list of services
@@ -223,8 +233,9 @@ user and keeps the access that account already has.
    It serves a countdown at `http://127.0.0.1:5489/`. It has no login or
    sensitive data. In **Services**, expose only this listener if you want
    other devices to use it. Stop the example with Ctrl+C.
-2. Choose **Create app → Web app on a server**. Name it Studio
-   clock, choose **Continue** and select that service. Expand **Open specific items
+2. Choose **Create app → Browser app**. Name it Studio clock, choose
+   **Next → Fleet service** and select that service. Choose **Self-contained
+   page**. Jump to **Launch** and expand **Open specific items
    from Chat**, enter `cue` under **Chat links** and
    `studio.clock` under **App ID for links**. Alternatively, install
    [Studio-clock.amsapp](../gui/examples/studio-clock/Studio-clock.amsapp)
@@ -446,6 +457,14 @@ Create or this device’s app settings. With that preference, opening a ready
 app goes straight to the browser. Native Linux and Android use the system
 browser because their webviews cannot reliably distinguish iframe IPC.
 
+A reachable website uses its own APIs and WebSockets. For a **Live web
+app** on a fleet service, serve assets, API calls and WebSocket upgrades
+from that same service where possible. It must accept the mapped address
+and the browser's request origin. For a separate backend, consider
+routing requests through the app's own server with its own authorization.
+**+ Add service** prepares an independent local port. AMS does not inject
+addresses into a website or forward arbitrary browser requests.
+
 Browser-only AMS cannot map private ports. For an approved HTTP service,
 it can read a self-contained page over its existing service connection.
 Return HTTP 200 at `GET /`, UTF-8 `text/html`, and `X-AMS-App` matching
@@ -461,8 +480,9 @@ native mapping.
 
 Expose the intended service in **Apps → Tools → Services** first, or open
 **Services** wherever you’ve placed it. In **Create app**,
-choose a server-backed client or the **Service connection** template, give it a name, choose **Continue** and select the service on one of
-your devices. Choose **Review app** and then **Create app**.
+choose **Browser app**, **Desktop program** or **Service connection**.
+Name it, choose **Next**, then select your fleet service. Choose
+**Review now** and then **Create app**.
 Open **Share app** and choose what the recipient should receive.
 
 | Choice | Recipient gets | What stays with the sender |
@@ -509,6 +529,13 @@ Use `program` for the native program’s display name. With a server, optional
 link names. Set `external: true` on a web-capable client to request the
 external browser by default. Server and folder references live on the installation or
 invitation, separate from the definition.
+
+Set `liveService: true` on a server-backed web client that needs ongoing
+requests. Omitting it keeps the existing single-response option for an
+eligible service. Set `desktopOnly: true` on a web client that requires
+a computer. Optional `hardware` is a display label of up to 96 characters.
+AMS does not detect or authorize hardware. Omit unused fields. Older
+strict readers may reject definitions containing these new fields.
 
 The browser receives the selected route as a fragment such as `#cue/break`.
 The desktop picker stores the selected executable and its SHA-256 digest

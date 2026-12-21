@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { serve } from "../examples/app-rooms/server.mjs";
 import {
+  acceptsServicePage,
   appLink,
   mayShare,
   canBundle,
@@ -242,6 +243,28 @@ test("four launch combinations and a device-selectable second client round trip"
   const onlyNative = { ...clock, app: readApp(connection({ ...dual, alternative: undefined })) };
   assert.throws(() => sharePackage(onlyNative, "hosted"));
   assert.throws(() => parse({ ...sharePackage(onlyNative, "client"), type: "hosted" }));
+});
+test("service delivery and device requirements survive a shared installation", () => {
+  for (const base of [dual, { kind: "browser", server: true }]) {
+    assert.equal(acceptsServicePage(base), true);
+    assert.equal(acceptsServicePage({ ...base, external: true }), false);
+    const client = { ...base, liveService: true, desktopOnly: true, hardware: "USB mixer" };
+    const record = { ...clock, app: readApp(connection(client)) };
+    const received = parse(sharePackage(record, "hosted"));
+    assert.deepEqual(received.app.client, record.app.client);
+    assert.equal(acceptsServicePage(received.app.client), false);
+  }
+  assert.equal(acceptsServicePage(web), false);
+  for (const client of [
+    { ...web, liveService: true },
+    { ...dual, liveService: false },
+    { ...dual, alternative: undefined, liveService: true },
+    { ...dual, alternative: undefined, desktopOnly: true },
+    { ...web, desktopOnly: 1 },
+    { ...web, hardware: "x".repeat(97) },
+    { ...web, hardware: "a\nb" },
+  ])
+    assert.throws(() => parse(connection(client)));
 });
 test("an external browser preference travels with a web client only", () => {
   for (const candidate of [web, dual]) {

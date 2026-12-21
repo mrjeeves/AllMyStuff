@@ -4,7 +4,7 @@ import { resolveAppService, serviceEndpoint } from "./app-host";
 import { drivePermission, servicePermission, type Permission } from "./app-permissions";
 import {
   companionState,
-  offersBrowser,
+  acceptsServicePage,
   setupNeedsRefs,
   type Binding,
   type FolderRef,
@@ -77,8 +77,7 @@ export function preparation(
     const endpoint = serviceEndpoint(row, resources);
     const page =
       index === undefined &&
-      offersBrowser(record) &&
-      !record.app.client?.external &&
+      acceptsServicePage(record.app.client) &&
       app.browserWorkspace &&
       app.webSites &&
       target?.site?.scheme === "http";

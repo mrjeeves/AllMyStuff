@@ -1,13 +1,23 @@
 import { preparation } from "./app-preparation";
 import { app } from "./store.svelte";
 import { isMobile, isTauri } from "./tauri";
-import { offersBinary, offersBrowser, usesServer, type Installation } from "./fleet-apps";
+import { acceptsServicePage, offersBinary, offersBrowser, usesServer, type Installation } from "./fleet-apps";
 import { requiredAccess, type Permission } from "./app-permissions";
 import { resolveAppService, serviceEndpoint } from "./app-host";
 import { folderFor, sharedFolders } from "./app-folders";
 import type { Item } from "./ui/tasks/catalog";
 
 export const canChooseProgram = isTauri() && !isMobile();
+
+// Hard client constraints travel with the invitation. Recheck them at
+// launch as well as at install, including direct links to an existing app.
+export function clientRestriction(record: Installation) {
+  const client = record.app.client;
+  if (client?.desktopOnly && isMobile()) return "The author requires a computer for this app.";
+  if (client?.liveService && app.browserWorkspace)
+    return "This web app needs a live connection to its fleet service. Open it in desktop AMS.";
+  return undefined;
+}
 
 export function serviceReadiness(record: Installation, resources: Item[], mapping = false) {
   const binding = record.binding;
@@ -27,8 +37,7 @@ export function serviceReadiness(record: Installation, resources: Item[], mappin
       ? undefined
       : "Choose an HTTP or HTTPS service";
   if (app.browserWorkspace) {
-    if (offersBrowser(record) && !record.app.client.external && service.site?.scheme === "http" && app.webSites)
-      return;
+    if (acceptsServicePage(record.app.client) && service.site?.scheme === "http" && app.webSites) return;
     return "Open in desktop AMS to map this service";
   }
   const endpoint = serviceEndpoint(record, resources);
@@ -44,6 +53,8 @@ export function appReadiness(
   mapping = false,
   installed?: Installation[]
 ) {
+  const blocker = clientRestriction(record);
+  if (blocker) return [blocker];
   const issues: string[] = [];
   const required = requiredAccess(record, !!app.fleetNetworkId);
   if (required && !allowed(required))

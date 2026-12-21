@@ -10,6 +10,9 @@ export type Client = {
   server: boolean;
   alternative?: boolean;
   external?: true;
+  liveService?: true;
+  desktopOnly?: true;
+  hardware?: string;
   url?: string;
   program?: string;
   routes?: string[];
@@ -208,19 +211,41 @@ export const usesServer = (app: Definition) => app.view === "service" || app.cli
 export const offersBrowser = (record: Installation) =>
   record.app.client?.kind === "browser" || !!record.app.client?.alternative;
 export const offersBinary = (record: Installation) => record.source !== "hosted" && !!record.app.client?.program;
+export function acceptsServicePage(client: Client | undefined) {
+  return !!(
+    client?.server &&
+    (client.kind === "browser" || client.alternative) &&
+    !client.external &&
+    !client.liveService
+  );
+}
 export function clientTitle(client: Client) {
   if (client.alternative) return "Website or desktop program with a server";
   if (client.kind === "browser") return client.server ? "Web app on a server" : "Website";
   return client.server ? "Desktop program with a server" : "Desktop program";
 }
 const routePattern = /^[a-z][a-z0-9_-]{0,31}$/;
-function readClient(value: unknown): Client {
-  const c = fields(value, ["kind", "server", "alternative", "url", "program", "routes", "external"]);
-  const { kind, server, alternative, routes, external } = c;
+export function readClient(value: unknown): Client {
+  const c = fields(value, [
+    "kind",
+    "server",
+    "alternative",
+    "url",
+    "program",
+    "routes",
+    "external",
+    "liveService",
+    "desktopOnly",
+    "hardware",
+  ]);
+  const { kind, server, alternative, routes, external, liveService, desktopOnly, hardware } = c;
+  const web = kind === "browser" || alternative === true;
   if (
     (kind !== "browser" && kind !== "binary") ||
     typeof server !== "boolean" ||
-    (external !== undefined && (external !== true || (kind !== "browser" && !alternative))) ||
+    (external !== undefined && (external !== true || !web)) ||
+    (liveService !== undefined && (liveService !== true || !server || !web)) ||
+    (desktopOnly !== undefined && (desktopOnly !== true || !web)) ||
     (alternative !== undefined && (alternative !== true || !server))
   )
     return invalid("client");
@@ -258,6 +283,9 @@ function readClient(value: unknown): Client {
     server,
     alternative,
     ...(external === true ? { external: true as const } : {}),
+    ...(liveService === true ? { liveService: true as const } : {}),
+    ...(desktopOnly === true ? { desktopOnly: true as const } : {}),
+    ...(hardware !== undefined ? { hardware: label(hardware, 96, "required hardware") } : {}),
     url,
     program,
     routes: routes ? [...routes] : undefined,

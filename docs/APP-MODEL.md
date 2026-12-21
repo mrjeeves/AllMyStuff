@@ -36,8 +36,9 @@ of how the app connects. See [Public and Private apps](APPS.md#public-and-privat
 
 ## Four choices in Create
 
-Ask **What opens on this device?** and **Does it need a server?** The
-answers give four starting points.
+In **Basics**, choose a browser app or desktop program. **Source** asks
+where the web app runs or whether the program needs a server. Those two
+answers determine the client and service requirements.
 
 | App kind | What opens on this device | What AMS connects it to |
 | --- | --- | --- |
@@ -53,7 +54,7 @@ the owner of its server. A device can remember its preferred compatible
 client. If none is available, show what is missing.
 
 Select a primary service on the host. Both clients must understand that
-endpoint. Use **Prepare connections before launch** to attach additional
+endpoint. Use **Connect** to attach additional
 services, mapped folders and companion apps. A separate optional folder
 can also provide a shortcut to Files.
 The share stays independent of the service. A single sender review can
@@ -61,8 +62,7 @@ add the requested grants to an identified fleet using the existing Sharing contr
 Separate hosts save independently. Recipients approve local use in their own
 install window.
 
-A checklist, chat room or media library is a **template**. A template can
-preselect a client and describe what it needs. A browser client can be a
+Checklists and chat rooms are built-in tools. A browser client can be a
 complete app with no app-specific executable or downloaded script. Opening
 an existing website is a different trust decision from rendering a constrained
 AMS form. A native AMS window around a form does not turn it into a binary app.

@@ -14,7 +14,7 @@
     connected,
     primary,
     folder,
-    enabled = $bindable(false),
+    page,
   }: {
     servers: Item[];
     installed: Installation[];
@@ -22,7 +22,7 @@
     connected: boolean;
     primary?: Installation["binding"];
     folder?: Installation["folder"];
-    enabled: boolean;
+    page: string;
   } = $props();
   const serviceChoices = $derived(
     servers
@@ -42,6 +42,9 @@
   let launch = $state<Setup["launch"]>("client"),
     instructions = $state(""),
     link = $state("");
+  $effect(() => {
+    if (!connected && launch === "service") launch = "client";
+  });
   type Choice = { id: string; optional: boolean };
   let services = $state<Choice[]>([]),
     folders = $state<Choice[]>([]),
@@ -69,7 +72,8 @@
   // Only data and stable references leave this form. Labels are for review,
   // never for locating a service or choosing a drive.
   export function collect(preview = false): { setup?: Setup; attachments?: Attachments } {
-    if (!enabled) return {};
+    if (launch === "client" && !instructions.trim() && !services.length && !folders.length && !others.length)
+      return {};
     const sites = services.map((c) => serviceChoices.find((s) => key(s.ref) === c.id));
     const shares = folders.map((c) => drives.find((d) => d.key === c.id));
     const companions = others.map((c) => apps.find((r) => r.app.id === c.id));
@@ -98,17 +102,10 @@
   }
 </script>
 
-<section class="builder">
-  <AppHelp
-    label="launch setup"
-    tip="Prepare services and drives before opening the app. Required items must be ready. Optional items can be skipped."
-  >
-    <label class="check"><input type="checkbox" bind:checked={enabled} /> Prepare connections before launch</label
-    >
-  </AppHelp>
-  {#if !enabled}<small>Connect more services, map drives or include other apps.</small>{/if}
-  {#if enabled}
-    <small>AMS waits for required items. Removing a row only changes this setup.</small>
+{#if page === "Connect"}
+  <section class="builder">
+    <strong>What else does it need?</strong>
+    <small>Skip this page if the app works on its own. AMS waits for required items before opening it.</small>
     {#each groups as group}
       {@const full = group.list.length >= 4}
       {@const browse = group.label === "drive" && hostFolders.hosts.length > 0}
@@ -136,7 +133,8 @@
         >
       {/if}
       {#if group.label === "service" && services.length}<small
-          >The phone web app can’t map extra services. Only require them if the app can’t work without them.</small
+          >Extra services use local ports. A web page can’t discover them through AMS. For browser access, have
+          your server connect to them.</small
         >{/if}
       {#if full}
         <small>Four per setup. Remove a row to add another.</small>
@@ -187,6 +185,10 @@
           ? "Only public standalone apps can be included."
           : "Private apps from other fleets can’t be included."} Each app keeps separate permissions.</small
       >{/if}
+  </section>
+{:else if page === "Launch"}
+  <section class="builder">
+    <strong>How should it open?</strong>
     <AppHelp
       label="the launch method"
       tip="Use the selected client, give instructions for another program, open a companion’s declared link, or let the primary HTTP service recommend a supported action. No commands or local paths."
@@ -223,8 +225,8 @@
         placeholder="Open Resolve and select the shared project library."
       ></textarea></label
     >
-  {/if}
-</section>
+  </section>
+{/if}
 
 <style>
   .builder {
@@ -235,8 +237,7 @@
     border-radius: 1em;
   }
   .bar,
-  .item,
-  .check {
+  .item {
     display: flex;
     align-items: center;
     gap: 0.45em;
@@ -252,17 +253,14 @@
   }
   select,
   textarea,
-  input:not([type="checkbox"]) {
+  input {
     box-sizing: border-box;
     min-width: 0;
     width: 100%;
   }
-  input[type="checkbox"] {
-    accent-color: var(--accent);
-  }
   select,
   textarea,
-  input:not([type="checkbox"]) {
+  input {
     border: 1px solid var(--line-strong);
     color: var(--ink);
     background: var(--surface);
@@ -318,14 +316,10 @@
     min-height: 4.5em;
     line-height: 1.4;
   }
-  label:not(.check) {
+  label {
     display: grid;
     gap: 0.25em;
     margin-top: 0.75em;
-  }
-  .check {
-    margin: 0;
-    font-weight: 600;
   }
   small {
     display: block;

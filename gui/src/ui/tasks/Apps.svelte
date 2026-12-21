@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isMobile } from "../../tauri";
-  import { appReadiness, canChooseProgram } from "../../app-readiness";
+  import { appReadiness, canChooseProgram, clientRestriction } from "../../app-readiness";
   import { resolveAppService } from "../../app-host";
   import { appOptions } from "../../app-options.svelte";
   import { launchUserApp, mapKey, externalBrowser } from "../../user-app-launch";
@@ -11,7 +11,7 @@
   import { sharedFolders } from "../../app-folders";
   import SendApp from "./SendApp.svelte";
   import AppHelp from "./AppHelp.svelte";
-  import CreateApp from "./CreateApp.svelte";
+  import CreateApp, { type BuilderPage } from "./CreateApp.svelte";
   import InstallApp from "./InstallApp.svelte";
   import AppPermissionFields from "./AppPermissionFields.svelte";
   import { permissions } from "../../app-permissions.svelte";
@@ -91,9 +91,10 @@
   let screen = $state<"Manage apps" | "Create app" | "Install app" | "Share app">("Manage apps");
   const creating = $derived(screen === "Create app");
   let session = $state(0);
-  let step = $state<1 | 2>(1);
+  let step = $state<BuilderPage>("Basics");
+  let creator = $state<CreateApp>();
   let heading: HTMLHeadingElement;
-  async function showStep(next: 1 | 2 = step) {
+  async function showStep(next: BuilderPage = step) {
     step = next;
     await tick();
     dialog?.scrollTo(0, 0);
@@ -104,7 +105,20 @@
   let incoming = $state.raw<Installation>(),
     busy = $state(false),
     confirmRemove = $state(false);
-  const activeStep = $derived(incoming ? 3 : step);
+  const buildPages = $derived<BuilderPage[]>(creator?.pages() ?? ["Basics", "Setup", "Review"]);
+  const activePage = $derived(incoming ? "Review" : step);
+  const activeStep = $derived(buildPages.indexOf(activePage) + 1);
+  function jump(page: BuilderPage) {
+    if (busy || installedInstance || activePage === page) return;
+    if (page === "Review") {
+      creator?.prepare();
+      return;
+    }
+    incoming = undefined;
+    problem = "";
+    creator?.clearProblem();
+    void showStep(page);
+  }
   let server = $state("");
   let folderKey = $state(""),
     thread = $state("");
@@ -248,7 +262,8 @@
   });
   const sessionOnly = $derived(rows.some((r) => r.duration === null && r.answer !== "Later"));
   const deferred = $derived(rows.some((r) => r.permission === required && r.answer === "Later"));
-  const launchAfterInstall = $derived(openAfter || sessionOnly);
+  const blockedClient = $derived(incoming && clientRestriction(incoming));
+  const launchAfterInstall = $derived(!blockedClient && (openAfter || sessionOnly));
 
   const allowed = (p: Permission) =>
     policy !== "block" && rows.some((r) => r.permission === p && r.answer === "Allow");
@@ -257,6 +272,7 @@
     mount = $state(false);
   const canMap = $derived(
     !!incoming &&
+      !blockedClient &&
       !app.browserWorkspace &&
       (((incoming.app.client?.server || incoming.app.setup) &&
         incoming.binding &&
@@ -279,7 +295,7 @@
   );
   async function show(next: typeof screen) {
     session++;
-    step = 1;
+    step = "Basics";
     thread = folderKey = "";
     installedInstance = "";
     rows = [];
@@ -380,6 +396,15 @@
     } finally {
       busy = false;
     }
+  }
+  function launchLabel({ client, setup }: Installation["app"]) {
+    if (setup?.launch === "manual") return "Manually";
+    if (setup?.launch === "service") return "Server choice";
+    if (setup?.launch === "link") return "Companion link";
+    if (!client) return "Connection";
+    if (client.alternative) return "Client choice";
+    if (client.external) return "External browser";
+    return client.kind === "binary" ? "Program" : "Web page";
   }
   function confirmLabel(entry: Installation) {
     if (installedInstance) return "Retry saving choices";
@@ -506,6 +531,7 @@
   aria-label={screen}
   class:delivering={screen === "Share app" && !!delivery}
   class:creating={creating && !incoming}
+  class:building={creating}
   class:review={!!incoming}
   oncancel={(e) => {
     if (busy) e.preventDefault();
@@ -516,16 +542,23 @@
       {delivery && screen === "Share app" && record ? "Share " + record.app.name : screen}{#if creating}<span
           class="sr-only"
         >
-          · Step {activeStep} of 3</span
+          · Step {activeStep} of {buildPages.length} · {activePage}</span
         >{/if}
     </h2>
     <button class="btn small" aria-label="Close" disabled={busy} onclick={() => dialog?.close()}>×</button>
   </div>
   {#if creating}
     <ol class="steps" aria-label="Create app progress">
-      {#each ["Basics", "Setup", "Review"] as title, i}
-        <li aria-current={activeStep === i + 1 ? "step" : undefined} class:done={activeStep > i + 1}>
-          <span aria-hidden="true">{activeStep > i + 1 ? "✓" : i + 1}</span>{title}
+      {#each buildPages as title, i}
+        <li aria-current={activePage === title ? "step" : undefined}>
+          <button
+            type="button"
+            aria-label={"Go to " + title}
+            disabled={busy || !!installedInstance}
+            onclick={() => jump(title)}
+          >
+            <span aria-hidden="true">{i + 1}</span>{title}
+          </button>
         </li>
       {/each}
     </ol>
@@ -534,7 +567,8 @@
     {#key session}
       {#if creating}
         <CreateApp
-          basics={step === 1}
+          bind:this={creator}
+          page={step}
           changeStep={showStep}
           initialService={target}
           {scheme}
@@ -592,6 +626,28 @@
         </div>
       </div>
       {#if creating}
+        {#if def.client || def.view === "service"}
+          {@const count =
+            (def.setup?.services.length ?? 0) +
+            (def.setup?.drives.length ?? 0) +
+            (def.setup?.apps.length ?? 0) +
+            Number(!!incoming.folder)}
+          <div class="edit-links">
+            <button type="button" disabled={busy || !!installedInstance} onclick={() => jump("Source")}>
+              <span>Source</span>{incoming.binding
+                ? (resolveAppService(incoming, resources)?.title ?? "Fleet service")
+                : def.client?.url
+                  ? "Web address"
+                  : def.client?.program}
+            </button>
+            <button type="button" disabled={busy || !!installedInstance} onclick={() => jump("Connect")}>
+              <span>Connect</span>{count === 0 ? "No extras" : count === 1 ? "1 item" : count + " items"}
+            </button>
+            <button type="button" disabled={busy || !!installedInstance} onclick={() => jump("Launch")}>
+              <span>Launch</span>{launchLabel(def)}
+            </button>
+          </div>
+        {/if}
         <AppCompatibility info={compatibility(def, scheme, !!incoming.folder)} review />
       {/if}
       {#if def.description && !creating && (!def.client || def.description !== clientTitle(def.client))}<p
@@ -600,6 +656,14 @@
           {def.description}
         </p>{/if}
       {#if def.client?.url}<p class="destination"><Icon name="sites" size={17} />{def.client.url}</p>{/if}
+      {#if !creating && def.client?.hardware}
+        <p class="description">
+          <strong>Required hardware</strong> · {def.client.hardware}. Check this device before installing.
+        </p>
+      {/if}
+      {#if !creating && def.client?.liveService && !blockedClient}
+        <p class="description">This web app needs a live connection through the mapped service.</p>
+      {/if}
       {#if def.client?.program && offersBinary(incoming)}
         <p class="description">
           {offersBrowser(incoming) ? "For the desktop option, install" : "Requires"}
@@ -628,7 +692,7 @@
             {#each issues as issue}<small>{issue}</small>{/each}
           </div>
         {/if}
-        {#if (!def.setup || def.setup.launch === "client") && offersBrowser(incoming) && !(app.browserWorkspace && def.client?.server)}
+        {#if !blockedClient && (!def.setup || def.setup.launch === "client") && offersBrowser(incoming) && !(app.browserWorkspace && def.client?.server)}
           <small>{externalBrowser(incoming) ? "Opens directly in your browser." : "Opens inside AMS."}</small>
         {/if}
         {#if def.setup}
@@ -676,7 +740,8 @@
                     />{/if}
                   <AppIcon id={appIcon(c.app)} size={30} />
                   <span
-                    >{c.app.name}<small
+                    >{c.app.name}{#if c.app.client?.hardware}<small>Needs {c.app.client.hardware}</small
+                      >{/if}<small
                       >{c.app.client?.url ??
                         c.app.client?.program ??
                         c.app.signal ??
@@ -738,26 +803,30 @@
               ><input type="checkbox" disabled={busy} bind:checked={mount} /> Map drives when opening</label
             >
           {/if}
-          <AppHelp
-            label="opening this app"
-            tip={sessionOnly
-              ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
-              : "Open the app right away. Leave this off to save the app and your access choices for later."}
-          >
-            <label class="check launch">
-              <input
-                type="checkbox"
-                checked={launchAfterInstall}
-                disabled={sessionOnly || busy}
-                onchange={(e) => (openAfter = e.currentTarget.checked)}
-              />
-              {sessionOnly
-                ? "Open here for this session"
-                : creating
-                  ? "Open after creating"
-                  : "Open after installing"}
-            </label></AppHelp
-          >
+          {#if blockedClient}
+            <small>{creating ? blockedClient : "You can still save this app for a compatible device."}</small>
+          {:else}
+            <AppHelp
+              label="opening this app"
+              tip={sessionOnly
+                ? "A session-only choice opens this app here so the permission can stay in memory. It ends when you leave the app."
+                : "Open the app right away. Leave this off to save the app and your access choices for later."}
+            >
+              <label class="check launch">
+                <input
+                  type="checkbox"
+                  checked={launchAfterInstall}
+                  disabled={sessionOnly || busy}
+                  onchange={(e) => (openAfter = e.currentTarget.checked)}
+                />
+                {sessionOnly
+                  ? "Open here for this session"
+                  : creating
+                    ? "Open after creating"
+                    : "Open after installing"}
+              </label></AppHelp
+            >
+          {/if}
         </div>
         {#if (canMap && connect) || (canMount && mount)}
           <small
@@ -825,6 +894,7 @@
               if (installedInstance || chatDialog?.filter === "install") dialog?.close();
               else {
                 incoming = undefined;
+                if (creating) creator?.clearProblem();
                 void showStep();
               }
               problem = "";
@@ -1103,7 +1173,7 @@
 {#snippet chooseFolder()}
   <AppHelp
     label="the shared folder"
-    tip="Offer a shortcut in Files. To mount a drive automatically, use Prepare connections before launch. Choosing a folder grants no access."
+    tip="Offer a shortcut in Files. To mount a drive automatically, choose Add drive on the Connect page. Choosing a folder grants no access."
   >
     <div class="folder-field">
       <span>Shared folder (optional)</span>
@@ -1206,45 +1276,90 @@
     clip-path: inset(50%);
   }
   .steps {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--surface);
     display: flex;
-    gap: 0.7em;
-    padding: 0;
+    padding: 0.35rem 0 0.5rem;
+    margin: 0 0 1rem;
+    border-bottom: 1px solid var(--line);
     list-style: none;
-    margin: 0 0 1.2rem;
     font-size: 0.91em;
     font-weight: 600;
     color: var(--ink-soft);
   }
-  .steps li,
+  .steps li {
+    flex: 1;
+    min-width: 0;
+  }
+  .steps button,
   .steps span {
     display: flex;
+    justify-content: center;
     align-items: center;
-    gap: 0.5em;
   }
-  .steps li:not(:first-child) {
-    flex: 1;
+  .steps button {
+    gap: 0.4em;
+    min-height: 44px;
+    width: 100%;
+    background: transparent;
+    border: 0;
+    padding: 0.35em 0;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    border-radius: 0.75em;
   }
-  .steps li:not(:first-child)::before {
-    content: "";
-    height: 1px;
-    background: var(--line-strong);
-    flex: 1;
+  .steps button:hover {
+    background: var(--bg);
   }
   .steps span {
-    justify-content: center;
-    width: 1.8em;
-    height: 1.8em;
+    width: 1.75em;
+    height: 1.75em;
     background: var(--bg);
     border-radius: 50%;
     border: 1px solid var(--line-strong);
   }
-  .steps [aria-current],
-  .steps .done span {
+  .steps [aria-current] button {
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
     color: var(--accent-ink);
   }
   .steps [aria-current] span {
-    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
     border-color: var(--accent);
+  }
+  @media (max-width: 610px) {
+    .steps button {
+      flex-direction: column;
+      gap: 0.2em;
+      font-size: clamp(0.69rem, 3.25vw, 0.88rem);
+    }
+  }
+  .edit-links {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.45em;
+    margin-top: 0.8em;
+  }
+  .edit-links button {
+    background: var(--bg);
+    text-align: left;
+    border: 1px solid var(--line);
+    border-radius: 0.8em;
+    color: var(--ink);
+    padding: 0.48em 0.72em;
+    font-size: 0.88em;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .edit-links button:hover {
+    border-color: var(--accent);
+  }
+  .edit-links span {
+    display: block;
+    color: var(--accent-ink);
+    font-weight: 650;
+    margin-bottom: 0.22em;
   }
   .companion {
     display: grid;
@@ -1272,13 +1387,6 @@
     align-self: center;
   }
   @media (max-width: 450px) {
-    .steps {
-      gap: 0.35em;
-      font-size: 0.83em;
-    }
-    .steps li {
-      gap: 0.32em;
-    }
     .review .actions .btn {
       font-size: 0.9em;
       padding-inline: 0.7em;
@@ -1296,8 +1404,15 @@
     width: min(44rem, 94vw);
     max-height: 94dvh;
     padding-bottom: 0;
-    scroll-padding-bottom: 5rem;
+    scroll-padding-bottom: 8rem;
     overscroll-behavior: contain;
+  }
+  dialog.building {
+    scroll-padding-top: 4.6rem;
+    padding-top: 0;
+  }
+  .building .head {
+    padding-top: 1rem;
   }
   .creating .head {
     margin-bottom: 0.8em;

@@ -46,20 +46,23 @@ Use the authorized AMS UI. Check **Manage apps** in the Apps menu for an existin
 
 Use **Apps → Create** on the owning fleet or **Create app from service** to preselect a service. Choose **Private** unless redistribution is intended. Only the creating fleet can invite others to a private app. Installing a private file creates a copy without invitation rights. **Public** permits forwarding, including connection details. The host still controls access and capacity. Visibility controls redistribution, independently of networking.
 
-1. **Basics** — Name the app, pick an icon and choose what opens. Select **Continue**.
+1. In **Basics**, name the app, pick an icon and choose **Browser app** (default) or **Desktop program**. Use **Next**, **Back** or any numbered step. Built-in checklists and chat rooms have a shorter **Setup** page.
+2. In **Source**, match the actual app. For a simple app, choose **Review now**.
 
    | What the user has | Choose | Supply |
    | --- | --- | --- |
-   | Public HTTPS URL | Website | Clean address without credentials, custom port, query or fragment |
-   | Installed program | Desktop program | Display name only |
-   | Hosted web UI | Web app on a server | Existing HTTP(S) service |
-   | Native client and backend | Desktop program with a server | Program name and primary TCP service |
+   | Reachable HTTPS site | Browser app → Web address | Clean address without credentials, custom port, query or fragment |
+   | Private web UI | Browser app → Fleet service | HTTP(S) service. Keep **Live web app** for assets, APIs or WebSockets. Use **Self-contained page** only for a single response. |
+   | Installed program | Desktop program → Standalone | Display name only |
+   | Native client and backend | Desktop program → Fleet service | Program name and primary TCP service |
 
-2. **Setup** — For a Files shortcut select **Shared folder**. For drive mapping, extra services or companions enable **Prepare connections before launch**.
+   Under **Device requirements**, mark **Requires a computer** if needed. State necessary hardware. Verify it separately.
+3. In **Connect**, use **Shared folder** for a Files shortcut.
    - Under **Folders to map** choose **+ Add drive**. In the row choose an existing share or, on desktop, **Browse** the named computer for the exact folder. It can be empty. No prior mapping or grant is needed. Confirm the host and directory, especially for output. Avoid a whole drive when a subfolder will do. The host registers the folder. The recipient maps it at launch with permission.
-   - Use **+ Add service** or **+ Add app** for existing services or eligible installed companions. **Remove** drops a row from this draft. Mark only launch blockers **Required**. Under **After setup** choose the client, manual instructions, a required companion’s link or a suggestion from the primary HTTP service.
-   - Read **Device compatibility** beside **Review app** and expand it for details. Keep real requirements intact. Phones can’t run desktop programs or mount drives. The phone web app can open a website or one self-contained page from an approved HTTP service with the matching `X-AMS-App` header. It can’t provide local ports. Verify the target device before promising phone access. See [phone options](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/PHONE-APPS.md).
-3. For deep links expand **Open specific items from Chat**. Enter supported route names and the app’s stable ID. Choose **Review app** and check resources and local permissions. **Create app** saves it. **Create & share** opens the sharing choices.
+   - Use **+ Add service** or **+ Add app** for existing services or eligible installed companions. **Remove** drops a row from this draft. Mark only launch blockers **Required**. Extra services provide local ports. A web app must handle its own endpoints. Prefer routing private APIs and sockets through the app’s own server.
+   - Read **Device compatibility** beside **Next** or **Review app** and expand it for details. Keep real requirements intact. Phones can’t run desktop programs or mount drives. The phone web app can open a website or one self-contained page from an approved HTTP service with the matching `X-AMS-App` header. It can’t provide local ports. Verify the target device before promising phone access. See [phone options](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/PHONE-APPS.md).
+4. In **Launch**, choose the client, manual instructions, a required companion’s link or a suggestion from the primary HTTP service. For deep links expand **Open specific items from Chat**. Enter supported route names and the app’s stable ID.
+5. Choose **Review app** and check resources and local permissions. **Create app** saves it. **Create & share** opens the sharing choices.
 
 For Resolve, use the project database as primary, add the render queue and media drives, require Project notes and offer Studio Chat. Choose the program on the editor’s computer. Verify the shared library and media there. AMS does not install Resolve or relink media.
 
@@ -87,6 +90,7 @@ A portable `.amsapp` is UTF-8 JSON up to 6 KiB. Use a stable lowercase ID. Omit 
 ```
 
 - Read the actual loopback endpoint from `AMS_SERVICE_URL`. Parse `AMS_SERVICE_URLS` as an ordered JSON array of extra URLs, preserving unavailable slots as `null`. Treat missing variables as unavailable. Mapped drives use OS paths. For an unmodified program configure its mapped address manually.
+- Set `client.liveService` to `true` for live server-backed web apps. Set `client.desktopOnly` to `true` for web clients restricted to computers. Optional `client.hardware` is a display label up to 96 characters. Omit unused fields. Older readers can reject new fields.
 - For a hosted web UI set `kind` to `browser` and omit `program`. For a standalone website also set `server` to `false` and add `url`. The Chat link `ams://app/studio.review/cut/42` becomes `#cut/42` in the browser or `cut/42` in `AMS_APP_LINK`. Validate the item and enforce access in the app. Test with a known item.
 - For a launch suggestion use `setup.launch` of `service`. The approved HTTP service can return `{"app":"studio.review","launch":"client"}` from `GET /.well-known/ams-launch.json`. AMS limits recommendations to reviewed actions.
 - Services use the specified host. Only the built-in Chat room offers Hub, Ring and Full Mesh. Checklists inherit fleet sync. Apps get no general mesh credentials. For browser-only service pages, room options and examples see the [Apps guide](https://github.com/mrjeeves/AllMyStuff/blob/main/docs/APPS.md).

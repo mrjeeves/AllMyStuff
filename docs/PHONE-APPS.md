@@ -26,6 +26,21 @@ choose a different port if the preferred one is busy. Other local programs
 may reach that listener. A temporary mapping can remain active until
 disconnected. It is a separate decision from the duration of app access.
 
+## Make the choice while building
+
+In **Source**, choose **Web address** when the phone can reach the site and its
+own API and WebSocket endpoints. For a **Fleet service**, **Live web app**
+assumes ongoing requests. Private live services require local connectivity.
+Choose **Self-contained page** only for one approved HTTP response. The
+builder shows the matching header. Recheck it after changing the Chat app ID.
+
+In **Connect**, each required extra service needs a separate port. To support
+browsers, the app server can handle its own additional connections. AMS does
+not give arbitrary web pages access to those ports. Required drive mappings
+need a computer. A Files shortcut lets people find a folder without mapping it.
+Under **Device requirements** in Source, mark a computer requirement or state
+necessary hardware. The hardware note is for the user to check.
+
 ## Proposed work, in order
 
 1. **Extend the builder’s device summary to handoff.** Create already

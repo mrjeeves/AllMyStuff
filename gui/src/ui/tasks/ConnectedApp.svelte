@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appIcon, mayShare } from "../../fleet-apps";
+  import { acceptsServicePage, appIcon, mayShare } from "../../fleet-apps";
   import type { Snippet } from "svelte";
   import { onDestroy, untrack } from "svelte";
   import { localClient, openExternal, isTauri, type AppProgram } from "../../tauri";
@@ -16,7 +16,7 @@
     readLink,
     type Installation,
   } from "../../fleet-apps";
-  import { serviceReadiness, canChooseProgram } from "../../app-readiness";
+  import { serviceReadiness, canChooseProgram, clientRestriction } from "../../app-readiness";
   import { resolveAppService, serviceEndpoint, type AppSurface } from "../../app-host";
   import { folderFor, sharedFolders } from "../../app-folders";
   import type { AppLibrary } from "../../app-library.svelte";
@@ -59,7 +59,8 @@
   let suggestion = $state("");
   const ready = $derived(prepared(preparation(record, resources, library.installed, permitted)));
   const method = $derived(def.setup?.launch === "service" ? suggestion : (def.setup?.launch ?? "client"));
-  const canLaunch = $derived(ready && method === "client");
+  const restriction = $derived(clientRestriction(record));
+  const canLaunch = $derived(!restriction && ready && method === "client");
   const service = $derived(surface.kind === "service" ? surface.service : undefined);
   const endpoint = $derived(service ? serviceEndpoint(record, resources) : undefined);
   const website = $derived(canLaunch ? webAddress(record, resources, permitted("service.use"), link) : undefined);
@@ -83,8 +84,7 @@
       isTauri() ||
       !app.webSites ||
       native ||
-      !offersBrowser(record) ||
-      client.external ||
+      !acceptsServicePage(client) ||
       !service ||
       !record.binding ||
       (link && !path)
@@ -242,7 +242,17 @@
       >
     {/if}
   </div>
-  {#if frame || pageHost}
+  {#if restriction}
+    <div class="setup">
+      <div class="connection">
+        <h2>{def.name}</h2>
+        <p role="status">{restriction}</p>
+        {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
+        {#if path}<p>From Chat · {path}</p>{/if}
+        {@render settings()}
+      </div>
+    </div>
+  {:else if frame || pageHost}
     {#if frame}
       {#key frame}
         <iframe
@@ -281,6 +291,7 @@
       </div>
       {@render settings()}
     </header>
+    {#if client.hardware}<p>Required hardware · {client.hardware}</p>{/if}
     {#each ["fleet.name", "device.name"] as field}
       {@const value = identity(field as "fleet.name" | "device.name")}
       {#if value}<p>{value}</p>{/if}

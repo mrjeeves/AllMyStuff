@@ -4,6 +4,7 @@ import { readLink, type Definition } from "./fleet-apps";
 // device's grants, online state and launch preferences. Never probe a host
 // or create a mapping just to show a preview.
 export type Compatibility = {
+  fixAt?: "Source" | "Launch";
   level: "both" | "desktop" | "port" | "check" | "conflict";
   title: string;
   reason: string;
@@ -20,7 +21,13 @@ export function compatibility(
   const web = client?.kind === "browser" || !!client?.alternative;
   const primary = !!client?.server || view === "service";
   const details: string[] = [];
-  const result = (level: Compatibility["level"], title: string, reason: string): Compatibility => ({
+  const result = (
+    level: Compatibility["level"],
+    title: string,
+    reason: string,
+    fixAt?: Compatibility["fixAt"]
+  ): Compatibility => ({
+    ...(fixAt ? { fixAt } : {}),
     level,
     title,
     reason,
@@ -30,10 +37,16 @@ export function compatibility(
   const companion = setup?.apps.find((c) => !c.optional && setup.link && readLink(setup.link, c.app))?.app;
   const computer: string[] = [];
   const ports: string[] = [];
+  if (client?.hardware)
+    details.push("Check for " + client.hardware + " before use. AMS doesn’t detect hardware.");
+  if (client?.desktopOnly) {
+    computer.push("Set by the author");
+    details.push("This app is limited to computers in Device requirements.");
+  }
   if (action === "link") {
-    if (companion?.client?.kind === "binary") {
+    if (companion?.client?.kind === "binary" || companion?.client?.desktopOnly) {
       computer.push("Desktop companion");
-      details.push(companion.name + " needs its desktop program to open this link.");
+      details.push(companion.name + " needs a computer to open this link.");
     } else if (!companion)
       details.push("Choose a link in a required companion to check which device can open it.");
   } else if (client && !web) {
@@ -66,7 +79,8 @@ export function compatibility(
     return result(
       "conflict",
       "Change launch method",
-      "Server suggestions need HTTP. Pick another launch method or an HTTP service."
+      "Server suggestions need HTTP. Pick another launch method or an HTTP service.",
+      "Launch"
     );
   if (client?.server && web && scheme !== undefined && scheme !== "http" && scheme !== "https")
     return result(
@@ -74,11 +88,17 @@ export function compatibility(
       "No web interface",
       client.kind === "binary"
         ? "Turn off “Also offer a web version” or choose an HTTP or HTTPS service."
-        : "Choose an HTTP or HTTPS service, or switch to a desktop program."
+        : "Choose an HTTP or HTTPS service, or switch to a desktop program.",
+      "Source"
     );
   if (primary) {
     if (!web) ports.push("Service mapping");
-    else if (client?.external) {
+    else if (client?.liveService) {
+      ports.push("Live fleet service");
+      details.push(
+        "The phone web app can’t keep a private WebSocket or API connection open. Use a web address the phone can reach or provide a self-contained page."
+      );
+    } else if (client?.external) {
       ports.push("External browser");
       details.push(
         "A private service opened outside AMS needs a local port. Turn off external browsing for a compatible self-contained page."
@@ -98,6 +118,7 @@ export function compatibility(
     details.push("Use desktop AMS for local ports. The phone web app can’t open them.");
   if (computer.length) return result("desktop", "Computer required", computer.join(" · "));
   if (ports.length) return result("port", "Local port required", ports.join(" · "));
+  if (client?.hardware) return result("check", "Check hardware", client.hardware);
   if (primary && web)
     return result(
       "check",

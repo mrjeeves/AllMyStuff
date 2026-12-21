@@ -203,7 +203,12 @@
       {:else if record.app.client}
         {@const client = record.app.client}
         <div class="row">
-          <span>{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small></span>
+          <span
+            >{clientTitle(client)}<small>{client.url ?? client.program ?? "Web interface"}</small>
+            {#if client.liveService}<small>Live service connection required</small>{/if}
+            {#if client.desktopOnly}<small>Computer required</small>{/if}
+            {#if client.hardware}<small>Required hardware · {client.hardware}</small>{/if}
+          </span>
         </div>
         {#if canEmbedWebApp() && offersBrowser(record) && !(app.browserWorkspace && client.server)}
           {@render toggle("Open in external browser", "external", !!client.external)}

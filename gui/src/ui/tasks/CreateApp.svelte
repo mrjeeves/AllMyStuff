@@ -1,15 +1,26 @@
+<script module lang="ts">
+  export type BuilderPage = "Basics" | "Source" | "Connect" | "Launch" | "Setup" | "Review";
+</script>
+
 <script lang="ts">
   import type { Item } from "./catalog";
   import { untrack } from "svelte";
   import { app } from "../../store.svelte";
   import { siteIsWeb } from "../../types";
   import type { Snippet } from "svelte";
-  import { readInstallation, type FolderRef, type Binding, type Installation } from "../../fleet-apps";
+  import {
+    readClient,
+    clientTitle,
+    readInstallation,
+    type Visibility,
+    type Client,
+    type FolderRef,
+    type Binding,
+    type Installation,
+  } from "../../fleet-apps";
   import AppIconPicker from "./AppIconPicker.svelte";
   import Icon from "./Icon.svelte";
-  import type { Visibility } from "../../fleet-apps";
   import SetupBuilder from "./SetupBuilder.svelte";
-  import type { Client } from "../../fleet-apps";
   import { compatibility } from "../../app-compatibility";
   import AppCompatibility from "./AppCompatibility.svelte";
   import AppHelp from "./AppHelp.svelte";
@@ -22,7 +33,7 @@
     installed,
     review,
     reviewing,
-    basics,
+    page,
     changeStep,
     chooseServer,
     chooseFolder,
@@ -36,8 +47,8 @@
     installed: Installation[];
     review: (entry: Installation) => void;
     reviewing: boolean;
-    basics: boolean;
-    changeStep: (step: 1 | 2) => void;
+    page: BuilderPage;
+    changeStep: (step: BuilderPage) => void;
     chooseServer: Snippet;
     chooseFolder: Snippet;
     folder?: FolderRef;
@@ -47,27 +58,15 @@
   const templates = $derived([
     {
       id: "browser",
-      title: "Website",
-      description: "Open a site from its web address.",
+      title: "Browser app",
+      description: "Open a web address or a service on your fleet.",
       placeholder: "Project dashboard",
     },
     {
       id: "binary",
       title: "Desktop program",
-      description: "Launch a program already on your computer.",
+      description: "Start an installed program, with or without a server.",
       placeholder: "Photo editor",
-    },
-    {
-      id: "browser-server",
-      title: "Web app on a server",
-      description: "View a dashboard or library hosted on one of your devices.",
-      placeholder: "Studio library",
-    },
-    {
-      id: "binary-server",
-      title: "Desktop program with a server",
-      description: "Connect a program like Resolve to a shared server.",
-      placeholder: "Studio player",
     },
     {
       id: "checklist",
@@ -92,7 +91,7 @@
   const site =
     initial?.site ?? (initial?.portId ? app.myExposedSites.find((s) => s.id === initial.portId) : undefined);
   let kind = $state<(typeof templates)[number]["id"]>(
-    initial ? (site && siteIsWeb(site) ? "browser-server" : "binary-server") : "browser"
+    initial && !(site && siteIsWeb(site)) ? "binary" : "browser"
   );
   let visibility = $state<Visibility>("private"),
     icon = $state<string>();
@@ -101,9 +100,14 @@
     links = $state(""),
     alternative = $state(false),
     external = $state(false);
-  const connected = $derived(kind === "browser-server" || kind === "binary-server");
-  const browser = $derived(kind === "browser" || kind === "browser-server");
-  const custom = $derived(browser || kind === "binary" || kind === "binary-server");
+  const browser = $derived(kind === "browser");
+  const custom = $derived(browser || kind === "binary");
+  let hasServer = $state(!!initial);
+  const connected = $derived(custom && hasServer);
+  let live = $state(true),
+    desktopOnly = $state(false),
+    hardware = $state("");
+  const web = $derived(browser || (connected && alternative));
   const needsProgram = $derived(!browser || (connected && alternative));
   const template = $derived(templates.find((t) => t.id === kind)!);
   const id = "local." + crypto.randomUUID();
@@ -117,8 +121,20 @@
     askFleet = $state(false),
     expanded = $state(false);
 
-  let builder = $state<SetupBuilder>(),
-    enabled = $state(false);
+  let builder = $state<SetupBuilder>();
+  const configurable = $derived(custom || kind === "service");
+  export function pages(): BuilderPage[] {
+    return configurable ? ["Basics", "Source", "Connect", "Launch", "Review"] : ["Basics", "Setup", "Review"];
+  }
+  const basics = $derived(page === "Basics");
+  const source = $derived(page === "Source" || page === "Setup");
+  const preferences = $derived(page === "Launch" || page === "Setup");
+  const order = $derived(pages());
+  const index = $derived(order.indexOf(page));
+  const next = $derived(order[index + 1]);
+  export function clearProblem() {
+    problem = "";
+  }
   const view = $derived(kind === "room" || kind === "checklist" || kind === "service" ? kind : "connection");
   const client = $derived<Client | undefined>(
     custom
@@ -126,8 +142,11 @@
           kind: browser ? "browser" : "binary",
           server: connected,
           alternative: connected && alternative ? true : undefined,
-          external: (browser || (connected && alternative)) && external ? true : undefined,
-          url: kind === "browser" ? url : undefined,
+          external: web && external ? true : undefined,
+          liveService: connected && web && live ? true : undefined,
+          desktopOnly: web && desktopOnly ? true : undefined,
+          hardware: hardware.trim() || undefined,
+          url: browser && !connected ? url : undefined,
           program: needsProgram ? program : undefined,
           routes: links.trim() ? links.split(",").map((l) => l.trim()) : undefined,
         }
@@ -136,19 +155,70 @@
   const appId = $derived(custom && links.trim() && linkId.trim() ? linkId.trim() : id);
   const info = $derived(
     compatibility(
-      { view, client, setup: basics ? undefined : builder?.collect(true).setup },
-      basics ? undefined : scheme,
+      { view, client, setup: configurable ? builder?.collect(true).setup : undefined },
+      connected || kind === "service" ? scheme : undefined,
       custom && !!folder
     )
   );
-  function prepare() {
-    if (info.level === "conflict") return;
-    if ((connected || kind === "service") && !binding) {
-      problem = "Choose a service exposed to your fleet first.";
+  const sourceMissing = $derived.by(() => {
+    if ((connected || kind === "service") && !binding) return "Choose a service exposed to your fleet first.";
+    if (browser && !connected && !url.trim()) return "Enter the website address.";
+    if (custom && needsProgram && !program.trim()) return "Enter the program’s display name.";
+    return "";
+  });
+  function fail(at: BuilderPage, message: string) {
+    problem = message;
+    changeStep(at);
+    return false;
+  }
+  function validateSource() {
+    if (sourceMissing) return fail("Source", sourceMissing);
+    if (client) {
+      try {
+        readClient({ ...client, routes: undefined });
+      } catch (e) {
+        return fail(
+          "Source",
+          e instanceof TypeError
+            ? "Enter a valid HTTPS website address."
+            : String(e instanceof Error ? e.message : e)
+        );
+      }
+    }
+    if (info.fixAt === "Source") return fail("Source", info.reason);
+    return true;
+  }
+  function advance() {
+    if (next === "Review") {
+      prepare();
       return;
     }
+    if (source && !validateSource()) return;
+    if (page === "Connect") {
+      try {
+        builder?.collect();
+      } catch (e) {
+        fail("Connect", e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
+    clearProblem();
+    changeStep(next);
+  }
+  export function prepare() {
+    if (!name.trim()) {
+      fail("Basics", "Give your app a name.");
+      return;
+    }
+    if (!validateSource()) return;
+    if (info.fixAt) {
+      fail(info.fixAt, info.reason);
+      return;
+    }
+    let at: BuilderPage = configurable ? "Connect" : "Setup";
     try {
-      const { setup, attachments } = builder?.collect() ?? {};
+      const { setup, attachments } = configurable ? (builder?.collect() ?? {}) : {};
+      if (custom) at = "Launch";
       const entry = readInstallation({
         attachments,
         source: "own",
@@ -164,8 +234,8 @@
           name,
           view,
           client,
-          description: custom
-            ? template.title
+          description: client
+            ? clientTitle(client)
             : kind === "checklist"
               ? "Shared checklist"
               : kind === "room"
@@ -181,14 +251,17 @@
         },
       });
       problem = "";
+      if (configurable) at = "Connect";
       review(entry);
     } catch (error) {
-      problem =
+      fail(
+        at,
         kind === "room" && (error instanceof TypeError || String(error).includes("signaling address"))
           ? "Enter a valid wss:// signaling server address."
           : error instanceof Error
             ? error.message
-            : String(error);
+            : String(error)
+      );
     }
   }
 </script>
@@ -197,9 +270,7 @@
   <form
     onsubmit={(event) => {
       event.preventDefault();
-      if (basics) {
-        if (name.trim()) changeStep(2);
-      } else prepare();
+      advance();
     }}
     oninput={() => (problem = "")}
   >
@@ -236,8 +307,8 @@
         <legend>What should it open?</legend>
         <div class="templates">
           {#each templates as option, i}
-            {#if i === 4}<strong class="divider">Or use a built-in tool</strong>{/if}
-            <label class:selected={kind === option.id} class:preset={i >= 4} title={option.description}>
+            {#if i === 2}<strong class="divider">Or use a built-in tool</strong>{/if}
+            <label class:selected={kind === option.id} class:preset={i >= 2} title={option.description}>
               <input
                 type="radio"
                 name="template"
@@ -260,98 +331,168 @@
       <div class="summary">
         <AppIcon id={icon ?? kind} size={42} />
         <div>
-          <strong>{name}</strong><small
+          <strong>{name || "Untitled app"}</strong><small
             >{template.title} · {visibility === "private" ? "Private" : "Public"}</small
           >
         </div>
-      </div>
-      {#if custom}
-        {#if kind === "browser"}
-          <AppHelp
-            label="the website"
-            tip="Use an HTTPS address without a login, query string or fragment. By default the website fills the app in AMS."
-            ><label
-              >Website<input required maxlength="512" bind:value={url} placeholder="https://example.org" /></label
-            ></AppHelp
-          >
+        {#if configurable && page !== "Launch" && name.trim() && !sourceMissing && !info.fixAt}
+          <button type="button" class="btn small" onclick={prepare}>Review now</button>
         {/if}
-        {#if connected}
-          {@render chooseServer()}
-          {#if (browser || alternative) && scheme === "http" && !external}
+      </div>
+      {#if source}
+        {#if custom}
+          <fieldset class="distribution">
+            <legend>{browser ? "Where is the web app?" : "Does it need a server?"}</legend>
+            <div class="modes">
+              <label class:selected={!hasServer}
+                ><input type="radio" name="source" value={false} bind:group={hasServer} />{browser
+                  ? "Web address"
+                  : "Standalone"}</label
+              >
+              <label class:selected={hasServer}
+                ><input type="radio" name="source" value={true} bind:group={hasServer} />Fleet service</label
+              >
+            </div>
+          </fieldset>
+          {#if browser && !connected}
+            <AppHelp
+              label="the website"
+              tip="Use an HTTPS address without a login, query string or fragment. By default the website fills the app in AMS."
+              ><label
+                >Website<input
+                  required
+                  maxlength="512"
+                  inputmode="url"
+                  autocapitalize="off"
+                  spellcheck={false}
+                  bind:value={url}
+                  placeholder="https://example.org"
+                /></label
+              ></AppHelp
+            >
             <small
-              >For phone browsers, serve one self-contained page with the response header <code
-                >X-AMS-App: {appId}</code
-              >.</small
+              >The site connects to its own APIs and WebSockets. No AMS port is needed for those connections.</small
             >
           {/if}
-          <AppHelp
-            label="another client"
-            tip="Offer both clients for the same service. Each device can remember which one to use. The service must also have a web interface."
-          >
-            <label class="check"
-              ><input type="checkbox" bind:checked={alternative} />{browser
-                ? "Also offer a desktop program"
-                : "Also offer a web version"}</label
+          {#if connected}
+            {@render chooseServer()}
+            {#if web}
+              <AppHelp
+                label="how the page loads"
+                tip="Live apps load more files or use an API or WebSocket through this service. A single page runs after one request and needs no live connection."
+              >
+                <label
+                  >How does it work?<select bind:value={live}>
+                    <option value={true}>Live web app</option>
+                    <option value={false}>Self-contained page</option>
+                  </select></label
+                >
+              </AppHelp>
+              {#if live}
+                <small
+                  >Use this for files, APIs or WebSockets on this service. A phone browser can’t map the local
+                  port. If the site has a reachable HTTPS address, choose Web address.</small
+                >
+              {:else if scheme === "http" && !external}
+                <small
+                  >Serve one page up to 256 KiB with no further requests. For phone browsers include <code
+                    >X-AMS-App: {appId}</code
+                  >.</small
+                >
+              {:else if external}
+                <small>Opening a fleet service outside AMS needs a local port, even for a single page.</small>
+              {:else if scheme === "https"}
+                <small
+                  >Private HTTPS services need a local port. For phone browsers, use a reachable web address.</small
+                >
+              {/if}
+            {/if}
+            <AppHelp
+              label="another client"
+              tip="Offer both clients for the same service. Each device can remember which one to use. The service must also have a web interface."
             >
-          </AppHelp>
-        {/if}
-        {#if browser || (connected && alternative)}
-          <AppHelp
-            label="the external browser"
-            tip="Choose this if the site blocks embedded views or needs a browser sign-in. The link opens the site directly. Users can change this in App settings."
-          >
-            <label class="check"><input type="checkbox" bind:checked={external} />Open in external browser</label>
-          </AppHelp>
-        {/if}
-        {#if needsProgram}
-          <AppHelp
-            label="the program"
-            tip="Only the display name is shared. Each user chooses a trusted program on their computer before they can launch it."
-          >
+              <label class="check"
+                ><input type="checkbox" bind:checked={alternative} />{browser
+                  ? "Also offer a desktop program"
+                  : "Also offer a web version"}</label
+              >
+            </AppHelp>
+          {/if}
+          {#if web}
+            <AppHelp
+              label="the external browser"
+              tip="Choose this if the site blocks embedded views or needs a browser sign-in. The link opens the site directly. Users can change this in App settings."
+            >
+              <label class="check"
+                ><input type="checkbox" bind:checked={external} />Open in external browser</label
+              >
+            </AppHelp>
+          {/if}
+          {#if needsProgram}
+            <AppHelp
+              label="the program"
+              tip="Only the display name is shared. Each user chooses a trusted program on their computer before they can launch it."
+            >
+              <label
+                >Program name<input
+                  required
+                  maxlength="64"
+                  bind:value={program}
+                  placeholder="Studio Player"
+                /></label
+              >
+            </AppHelp>
+          {/if}
+          {#if needsProgram}<small
+              >Each person chooses an installed copy on their computer. Phones can’t run desktop programs.</small
+            >{/if}
+          <details class="extra" open={!!hardware.trim() || (web && desktopOnly)}>
+            <summary>Device requirements{(web && desktopOnly) || hardware.trim() ? " · On" : ""}</summary>
+            {#if web}<label class="check"
+                ><input type="checkbox" bind:checked={desktopOnly} />Requires a computer</label
+              >{/if}
             <label
-              >Program name<input
-                required
-                maxlength="64"
-                bind:value={program}
-                placeholder="Studio Player"
+              >Required hardware (optional)<input
+                maxlength="96"
+                bind:value={hardware}
+                placeholder="USB audio interface"
               /></label
             >
-          </AppHelp>
+            <small
+              >People will see this before installing. AMS doesn’t inspect the device or grant hardware access.</small
+            >
+          </details>
+        {:else if kind === "service"}
+          {@render chooseServer()}
+        {:else if kind === "room"}
+          <p>
+            Share a room number or match with a guest. The temporary room uses MyOwnMesh and keeps guests outside
+            your fleet.
+          </p>
+          <details open={!!signal.trim() || !!stun.trim()}>
+            <summary>Use a custom coordinator</summary>
+            <AppHelp
+              label="the signaling server"
+              tip="Enter the secure WebSocket address of the server that matches room numbers. It helps participants find each other and can see their network addresses."
+            >
+              <label>Room signaling server<input bind:value={signal} placeholder="wss://…" /></label>
+            </AppHelp>
+            <AppHelp
+              label="STUN"
+              tip="A STUN server helps devices find their public network address. It can see that address. Leave this blank for local testing."
+            >
+              <label>STUN server (optional)<input bind:value={stun} placeholder="stun:example.org:3478" /></label>
+            </AppHelp>
+          </details>
+        {:else}
+          <p>
+            {fleet
+              ? "Your devices will share the same list. Add your first task when you open it."
+              : "Your list will stay on this device. Add your first task when you open it."}
+          </p>
         {/if}
-        {#if needsProgram}<small
-            >Each person chooses an installed copy on their computer. Phones can’t run desktop programs.</small
-          >{/if}
-        {@render chooseFolder()}
-      {:else if kind === "service"}
-        {@render chooseServer()}
-      {:else if kind === "room"}
-        <p>
-          Share a room number or match with a guest. The temporary room uses MyOwnMesh and keeps guests outside
-          your fleet.
-        </p>
-        <details>
-          <summary>Use a custom coordinator</summary>
-          <AppHelp
-            label="the signaling server"
-            tip="Enter the secure WebSocket address of the server that matches room numbers. It helps participants find each other and can see their network addresses."
-          >
-            <label>Room signaling server<input bind:value={signal} placeholder="wss://…" /></label>
-          </AppHelp>
-          <AppHelp
-            label="STUN"
-            tip="A STUN server helps devices find their public network address. It can see that address. Leave this blank for local testing."
-          >
-            <label>STUN server (optional)<input bind:value={stun} placeholder="stun:example.org:3478" /></label>
-          </AppHelp>
-        </details>
-      {:else}
-        <p>
-          {fleet
-            ? "Your devices will share the same list. Add your first task when you open it."
-            : "Your list will stay on this device. Add your first task when you open it."}
-        </p>
       {/if}
-      {#if custom || kind === "service"}
+      {#if configurable}
         <SetupBuilder
           bind:this={builder}
           {servers}
@@ -360,66 +501,77 @@
           connected={connected || kind === "service"}
           primary={connected || kind === "service" ? binding : undefined}
           folder={custom ? folder : undefined}
-          bind:enabled
+          {page}
         />
+        {#if page === "Connect" && custom}
+          {@render chooseFolder()}
+        {/if}
       {/if}
-      <AppHelp
-        label="the main window"
-        tip="On desktop, open this app inside AllMyStuff when the main window is visible. Otherwise it opens in its own window. Phones always use the main screen."
-      >
-        <label class="check"><input type="checkbox" bind:checked={primary} />Use the main window when open</label>
-      </AppHelp>
-      {#if custom}
-        <details class="extra">
-          <summary>Open specific items from Chat{links.trim() ? " · On" : ""}</summary>
-          <small>Only set this up if the app supports links to items like projects or playlists.</small>
-          <AppHelp
-            label="Chat links"
-            tip="List the link names your app understands, separated by commas. For example, album lets Chat open a link to album/42. The browser receives a URL fragment and native clients receive AMS_APP_LINK."
+      {#if preferences}
+        <AppHelp
+          label="the main window"
+          tip="On desktop, open this app inside AllMyStuff when the main window is visible. Otherwise it opens in its own window. Phones always use the main screen."
+        >
+          <label class="check"
+            ><input type="checkbox" bind:checked={primary} />Use the main window when open</label
           >
-            <label
-              >Chat links (optional)<input maxlength="270" bind:value={links} placeholder="album, track" /></label
-            >
-          </AppHelp>
-          {#if links.trim()}
+        </AppHelp>
+        {#if custom}
+          <details class="extra" open={!!links.trim()}>
+            <summary>Open specific items from Chat{links.trim() ? " · On" : ""}</summary>
+            <small>Only set this up if the app supports links to items like projects or playlists.</small>
             <AppHelp
-              label="the link ID"
-              tip="If the app already makes Chat links, enter its published ID. Otherwise AMS creates a unique ID. Everyone who opens a link needs an installed app with that ID."
+              label="Chat links"
+              tip="List the link names your app understands, separated by commas. For example, album lets Chat open a link to album/42. The browser receives a URL fragment and native clients receive AMS_APP_LINK."
             >
               <label
-                >App ID for links (optional)<input maxlength="80" bind:value={linkId} placeholder={id} /></label
+                >Chat links (optional)<input
+                  maxlength="270"
+                  bind:value={links}
+                  placeholder="album, track"
+                /></label
               >
             </AppHelp>
-          {/if}
-        </details>
-      {/if}
-      <AppHelp
-        label="optional requests"
-        tip="Choose which names the app may ask to display. Each device decides whether to allow them. Both are off by default."
-      >
-        <button type="button" class="disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}
-          ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>Optional name requests</button
+            {#if links.trim()}
+              <AppHelp
+                label="the link ID"
+                tip="If the app already makes Chat links, enter its published ID. Otherwise AMS creates a unique ID. Everyone who opens a link needs an installed app with that ID."
+              >
+                <label
+                  >App ID for links (optional)<input maxlength="80" bind:value={linkId} placeholder={id} /></label
+                >
+              </AppHelp>
+            {/if}
+          </details>
+        {/if}
+        <AppHelp
+          label="optional requests"
+          tip="Choose which names the app may ask to display. Each device decides whether to allow them. Both are off by default."
         >
-      </AppHelp>
-      {#if expanded}
-        <div class="optional">
-          <AppHelp
-            label="the fleet name"
-            tip="Show the fleet’s display name in this app after approval. The app can still run without it."
+          <button type="button" class="disclosure" aria-expanded={expanded} onclick={() => (expanded = !expanded)}
+            ><span aria-hidden="true">{expanded ? "▾" : "▸"}</span>Optional name requests</button
           >
-            <label class="check"
-              ><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
+        </AppHelp>
+        {#if expanded}
+          <div class="optional">
+            <AppHelp
+              label="the fleet name"
+              tip="Show the fleet’s display name in this app after approval. The app can still run without it."
             >
-          </AppHelp>
-          <AppHelp
-            label="the device name"
-            tip="Show the name of the device using the app after approval. This does not give the app a list of other devices."
-          >
-            <label class="check"
-              ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
+              <label class="check"
+                ><input type="checkbox" bind:checked={askFleet} />Ask to display the fleet name</label
+              >
+            </AppHelp>
+            <AppHelp
+              label="the device name"
+              tip="Show the name of the device using the app after approval. This does not give the app a list of other devices."
             >
-          </AppHelp>
-        </div>
+              <label class="check"
+                ><input type="checkbox" bind:checked={askDevice} />Ask to display this device’s name</label
+              >
+            </AppHelp>
+          </div>
+        {/if}
       {/if}
     </fieldset>
     <footer>
@@ -429,11 +581,11 @@
           class="btn"
           onclick={() => {
             problem = "";
-            changeStep(1);
+            changeStep(order[index - 1]);
           }}>Back</button
         >
       {/if}
-      {#key basics}<AppCompatibility {info} />{/key}
+      {#key page}<AppCompatibility {info} />{/key}
       {#if problem}<small role="alert">{problem}</small>
       {/if}
       <button
@@ -441,9 +593,9 @@
         class="btn primary"
         disabled={basics
           ? !name.trim()
-          : ((connected || kind === "service") && !binding) || info.level === "conflict"}
+          : (source && (connected || kind === "service") && !binding) || info.fixAt === page}
       >
-        {basics ? "Continue" : "Review app"}
+        {next === "Review" ? "Review app" : "Next"}
         <Icon name="next" size={14} />
       </button>
     </footer>
@@ -451,6 +603,16 @@
 </div>
 
 <style>
+  select {
+    width: 100%;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    min-height: 2.65rem;
+    padding: 0.55em 0.7em;
+    border-radius: 0.6em;
+    font: inherit;
+  }
   code {
     overflow-wrap: anywhere;
     user-select: text;
@@ -682,7 +844,15 @@
     margin-bottom: 0.85em;
     border-bottom: 1px solid var(--line);
   }
+  .summary button {
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .summary > div {
+    min-width: 0;
+  }
   .summary strong {
+    overflow-wrap: anywhere;
     font-size: 1.15em;
   }
   .summary small,

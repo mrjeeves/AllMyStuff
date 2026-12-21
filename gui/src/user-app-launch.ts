@@ -6,7 +6,7 @@ import { permissions } from "./app-permissions.svelte";
 import { decision, subject, type Permission } from "./app-permissions";
 import { serviceEndpoint } from "./app-host";
 import { appKey, offersBrowser, offersBinary, readLink, type Installation } from "./fleet-apps";
-import { canChooseProgram } from "./app-readiness";
+import { canChooseProgram, clientRestriction } from "./app-readiness";
 import type { AppLibrary } from "./app-library.svelte";
 import type { Item } from "./ui/tasks/catalog";
 
@@ -74,6 +74,10 @@ export async function launchUserApp(
   };
   if (!current() || (link && !readLink(link, def))) {
     app.toast("warn", "The app or link changed. Reopen it from Apps.");
+    return;
+  }
+  if (clientRestriction(record)) {
+    app.showTask({ page: "userApp", selected: def.id, filter: link });
     return;
   }
   const map = !!record.instance && appOptions.get(mapKey(record), "map", false);

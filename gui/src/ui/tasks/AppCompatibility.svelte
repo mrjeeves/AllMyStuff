@@ -24,8 +24,15 @@
   role="group"
 >
   {#if review}
-    {@render status()}
-    {@render tips()}
+    {#if info.details.length > 1}
+      <details>
+        <summary>{@render status()}<span class="explain">Why?</span><Icon name="next" size={13} /></summary>
+        {@render tips()}
+      </details>
+    {:else}
+      {@render status()}
+      {@render tips()}
+    {/if}
   {:else if info.details.length}
     <details>
       <summary>{@render status()}<Icon name="next" size={13} /></summary>
@@ -68,6 +75,16 @@
   .status strong,
   .reason {
     display: block;
+  }
+  .explain {
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .review summary > :global(svg) {
+    transform: rotate(90deg);
+  }
+  .review details[open] summary > :global(svg) {
+    transform: rotate(-90deg);
   }
   .reason,
   p {

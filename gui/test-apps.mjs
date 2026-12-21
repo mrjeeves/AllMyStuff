@@ -475,21 +475,31 @@ async function checkAppDelivery() {
   });
   const d = p.locator("dialog[open]").last();
   await click(p, "Create app");
-  await d.getByRole("radio", { name: "Web app on a server", exact: true }).check();
+  assert.ok(await d.getByRole("radio", { name: "Browser app", exact: true }).isChecked());
+  await click(d, "Go to Review");
+  await d.getByRole("alert").filter({ hasText: "name" }).waitFor();
   assert.ok(await d.getByRole("radio", { name: "Private", exact: true }).isChecked());
   await click(d, "Choose app icon");
   await click(d, "Film icon");
   await click(d, "Color ocean");
   await click(d, "Done");
   await d.getByLabel("App name").fill("Studio clock");
-  await click(d, "Continue");
+  await click(d, "Next");
+  await d.getByRole("radio", { name: "Fleet service" }).check();
   await d.locator("select").first().selectOption("host:tcp:5173");
   const support = d.getByRole("group", { name: "Device compatibility" });
+  await support.getByText("Local port required").waitFor();
+  await d.getByText("Device requirements", { exact: true }).click();
+  await d.getByLabel("Requires a computer").check();
+  await support.getByText("Computer required").waitFor();
+  await d.getByLabel("Requires a computer").uncheck();
+  await d.getByLabel("How does it work?").selectOption({ label: "Self-contained page" });
   await support.getByText("Check phone support").waitFor();
   await d.getByLabel("Open in external browser").check();
   await support.getByText("Local port required").waitFor();
   await d.getByLabel("Open in external browser").uncheck();
   await support.getByText("Check phone support").waitFor();
+  await click(d, "Next");
   const shortcut = d.getByLabel("Shared folder (optional)");
   await p.evaluate(() => (window.cancelPicker = true));
   await shortcut.selectOption("browse/studiohost");
@@ -500,7 +510,6 @@ async function checkAppDelivery() {
   assert.equal(await shortcut.inputValue(), "studiohost:exports");
   assert.deepEqual(await p.evaluate(() => window.registered), ["studiohost", "/private/studio/Exports", ""]);
   assert.equal(await p.evaluate(() => window.edits.length), 0);
-  await d.getByLabel("Prepare connections before launch").check();
   await click(d, "+ Add drive");
   const folderRow = d.getByLabel("Folders to map 1");
   await support.getByText("Computer required").waitFor();
@@ -510,7 +519,7 @@ async function checkAppDelivery() {
   await d.getByText("This folder is already in the setup.").waitFor();
   assert.equal(await folderRow.inputValue(), "");
   await click(d, "Remove drive 1");
-  await d.getByLabel("Prepare connections before launch").uncheck();
+  await click(d, "Next");
   await d.getByText("Open specific items from Chat").click();
   await d.getByLabel("Chat links (optional)").fill("cue");
   await d.getByLabel("App ID for links (optional)").fill("studio.clock");
@@ -777,6 +786,46 @@ async function checkAppDelivery() {
   await r.context().close();
 }
 
+async function checkBrowserBuilder() {
+  const p = await view(true);
+  const d = p.locator("dialog[open]").last();
+  await click(p, "Create app");
+  await d.getByLabel("App name").fill("Mix desk");
+  await click(d, "Go to Review");
+  const website = d.getByLabel("Website", { exact: true });
+  await website.waitFor();
+  await website.fill("not an address");
+  await click(d, "Review now");
+  await d.getByRole("alert").filter({ hasText: "HTTPS" }).waitFor();
+  await website.fill("https://studio.example.org");
+  await d.getByText("Device requirements", { exact: true }).click();
+  await d.getByLabel("Required hardware (optional)").fill("USB mixer");
+  await d.getByLabel("Requires a computer").check();
+  await click(d, "Review now");
+  await d.getByText("Why?", { exact: true }).click();
+  await d
+    .getByRole("group", { name: "Device compatibility" })
+    .getByText(/Check for USB mixer/)
+    .waitFor();
+  assert.equal(await d.getByLabel("Open after creating").count(), 0);
+  await d.getByRole("button", { name: /^Connect.*No extras/ }).click();
+  await click(d, "+ Add service");
+  await click(d, "Go to Launch");
+  await click(d, "Go to Review");
+  await d.getByRole("alert").filter({ hasText: "unfinished row" }).waitFor();
+  await click(d, "Remove service 1");
+  await click(d, "Back");
+  assert.equal(await website.inputValue(), "https://studio.example.org");
+  assert.ok(await d.getByLabel("Requires a computer").isChecked());
+  assert.equal(await d.getByLabel("Required hardware (optional)").inputValue(), "USB mixer");
+  await click(d, "Review now");
+  await click(d, "Create app");
+  await open(p, "Mix desk");
+  await p.getByText("The author requires a computer for this app.").waitFor();
+  assert.equal(await p.locator(".app-frame iframe").count(), 0);
+  await p.context().close();
+}
+
 // Demo services use a test-only route and simulated grants.
 async function checkClientKinds() {
   const p = await view(false);
@@ -787,21 +836,17 @@ async function checkClientKinds() {
     ["Binary", true],
     ["Browser", true],
   ]) {
-    const title =
-      kind === "Browser"
-        ? server
-          ? "Web app on a server"
-          : "Website"
-        : server
-          ? "Desktop program with a server"
-          : "Desktop program";
+    const title = kind === "Browser" ? "Browser app" : "Desktop program";
     const name = kind + (server ? " clock" : " standalone");
     await click(p, "Create app");
     await dialog.getByRole("radio", { name: "Public", exact: true }).check();
     await dialog.getByRole("radio", { name: title, exact: true }).check();
     await dialog.getByLabel("App name").fill(name);
-    await click(dialog, "Continue");
-    if (server) await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
+    await click(dialog, "Next");
+    if (server) {
+      await dialog.getByRole("radio", { name: "Fleet service" }).check();
+      await dialog.locator("select").first().selectOption({ value: "host:tcp:5173" });
+    }
     if (kind === "Browser" && !server)
       await dialog
         .getByRole("group", { name: "Device compatibility" })
@@ -810,6 +855,7 @@ async function checkClientKinds() {
     if (kind === "Browser" && !server)
       await dialog.getByRole("textbox", { name: "Website", exact: true }).fill("https://studio.example.org");
     if (kind === "Binary") await dialog.getByLabel("Program name").fill("Clock");
+    await click(dialog, "Go to Launch");
     if (server && kind === "Browser") {
       await dialog.getByText("Open specific items from Chat").click();
       await dialog.getByLabel("Chat links (optional)").fill("cue");
@@ -849,9 +895,19 @@ async function checkClientKinds() {
     .fill(JSON.stringify({ format: "ams.app/v1", name: "Other app", id: "another", view: "checklist" }));
   await click(fileReview, "Review invitation");
   await fileReview.getByRole("alert").waitFor();
+  assert.equal(JSON.parse(payload).app.client.liveService, true);
+  await previewState(phone);
+  await phone.evaluate(() => {
+    window.preview.app.browserWorkspace = {};
+  });
   await fileReview.locator("textarea").fill(payload);
   await click(fileReview, "Review invitation");
   await fileReview.getByText("cue/break", { exact: true }).waitFor();
+  await fileReview.getByText(/needs a live connection to its fleet service/).waitFor();
+  assert.equal(await fileReview.getByLabel("Open after installing").count(), 0);
+  await phone.evaluate(() => {
+    window.preview.app.browserWorkspace = undefined;
+  });
   await click(fileReview, "Close");
   await message.fill("AMS app · Browser clock\n" + payload);
   await click(phone, "Send message");
@@ -924,20 +980,21 @@ async function checkPreparation() {
   );
   const dialog = p.locator("dialog[open]").last();
   await click(p, "Create app");
-  await dialog.getByRole("radio", { name: "Desktop program with a server" }).check();
+  await dialog.getByRole("radio", { name: "Desktop program" }).check();
   await dialog.getByRole("radio", { name: "Public", exact: true }).check();
   await dialog.getByLabel("App name").fill("Resolve Studio");
-  await click(dialog, "Continue");
+  await click(dialog, "Next");
+  await dialog.getByRole("radio", { name: "Fleet service" }).check();
   await dialog.locator("select").first().selectOption("host:tcp:5432");
   const support = dialog.getByRole("group", { name: "Device compatibility" });
   await support.getByText("Computer required").waitFor();
   const web = dialog.getByLabel("Also offer a web version");
   await web.check();
   await support.getByText("No web interface").waitFor();
-  assert.ok(await button(dialog, "Review app").isDisabled());
+  assert.ok(await button(dialog, "Next").isDisabled());
   await web.uncheck();
   await dialog.getByLabel("Program name").fill("DaVinci Resolve");
-  await dialog.getByLabel("Prepare connections before launch").check();
+  await click(dialog, "Next");
   for (const [kind, title, id] of [
     ["service", "Services 1", "studiohost:tcp:9200"],
     ["drive", "Folders to map 1", "studiohost:footage"],
@@ -963,15 +1020,19 @@ async function checkPreparation() {
   }
   await dialog.getByLabel("app 1 requirement").selectOption({ label: "Required" });
   await support.getByText(/2 required drives/).waitFor();
+  await click(dialog, "Next");
   await dialog.getByLabel("After setup").selectOption("service");
   await support.getByText("Change launch method").waitFor();
   assert.ok(await button(dialog, "Review app").isDisabled());
   await dialog.getByLabel("After setup").selectOption("manual");
   await click(dialog, "Review app");
+  await support.getByText("Why?", { exact: true }).click();
   await support.getByText(/Phones can’t mount Footage and Assets/).waitFor();
   await click(dialog, "Back");
+  assert.equal(await dialog.getByLabel("After setup").inputValue(), "manual");
+  await click(dialog, "Go to Connect");
   assert.equal(await dialog.getByLabel("Folders to map 1").inputValue(), "studiohost:footage");
-  await click(dialog, "Review app");
+  await click(dialog, "Go to Review");
   await click(dialog, "Create & share");
   await dialog.getByRole("heading", { name: "What should they get?" }).waitFor();
   assert.equal(await dialog.getByRole("heading", { name: "Resolve Studio" }).count(), 1);
@@ -1069,11 +1130,11 @@ async function checkService(p) {
   await form.getByRole("radio", { name: "Public", exact: true }).check();
   await form.getByRole("radio", { name: "Service connection" }).check();
   await form.getByLabel("App name").fill("Studio service");
-  await click(form, "Continue");
+  await click(form, "Next");
   const servers = form.locator("select");
   assert.ok((await servers.locator("option").count()) > 1);
   await servers.selectOption({ index: 1 });
-  await click(p, "Review app");
+  await click(form, "Go to Review");
   await click(form, "Create app");
   await open(p, "Studio service");
   await click(p, "Review permissions");
@@ -1135,7 +1196,7 @@ async function checkSeparateFlows(mobile) {
   await click(p, "Create app");
   await create.getByLabel("App name").fill("Private list");
   assert.equal(await create.locator("input[type=file],textarea,[role=alert]").count(), 0);
-  assert.equal(await create.getByRole("radio").count(), 9);
+  assert.equal(await create.getByRole("radio").count(), 7);
   await click(create, "Choose app icon");
   await click(create, "Music icon");
   await click(create, "Color lagoon");
@@ -1149,7 +1210,7 @@ async function checkSeparateFlows(mobile) {
       .then((t) => t.endsWith("Basics")),
     true
   );
-  await click(create, "Continue");
+  await click(create, "Next");
   await create.locator('[aria-current="step"]').filter({ hasText: "Setup" }).waitFor();
   const tip = create.getByRole("tooltip");
   const hint = button(create, "About the main window");
@@ -1187,7 +1248,7 @@ async function checkSeparateFlows(mobile) {
   assert.equal(await create.getByLabel("App name").inputValue(), "Private list");
   await create.locator('[data-app-icon="music:lagoon"]').first().waitFor();
   await create.getByRole("radio", { name: "Shared checklist" }).check();
-  await click(create, "Continue");
+  await click(create, "Next");
   await create.getByText("Optional name requests").click();
   await create.getByLabel("Ask to display the fleet name").check();
   await create.getByLabel("Use the main window when open").check();
@@ -1372,6 +1433,7 @@ async function checkPermissionSync() {
   await a.context().close();
 }
 try {
+  await checkBrowserBuilder();
   await checkPreparation();
   await checkPages(true);
   await checkClientKinds();
@@ -1390,7 +1452,7 @@ try {
   await a.getByRole("radio", { name: "Public", exact: true }).check();
   await a.getByRole("radio", { name: "Shared checklist" }).check();
   await a.getByLabel("App name").fill("Studio notes");
-  await click(a, "Continue");
+  await click(a, "Next");
   await click(a, "Review app");
   await click(a.getByRole("dialog", { name: "Create app" }), "Create app");
   await open(a, "Studio notes");
